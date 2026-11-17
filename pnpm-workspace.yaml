@@ -7,3 +7,5 @@ packages:
 allowBuilds:
   esbuild: false
   workerd: false
+minimumReleaseAgeExclude:
+  - aui-auth@0.2.3
