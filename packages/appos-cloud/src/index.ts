@@ -218,10 +218,15 @@ export function explain(error: CloudError, room?: Room) {
         actions: [{ label: "Sign in with assistant-ui", primary: true, run: () => void ask("appos:sign-in").catch(() => {}) }],
       });
       break;
-    case "update-required":
+    case "update-required": {
+      const { version, build } = error.details;
+      const runs =
+        typeof version !== "string"
+          ? `a newer ${appName}`
+          : `${appName} ${typeof build === "number" ? labelOf({ version, build }) : version}`;
       showSheet({
         title: "Update to join",
-        text: `This ${room ? "room" : "backend"} runs ${appName} ${error.details.version}. Update to join.`,
+        text: `This ${room ? "room" : "backend"} runs ${runs}. Update to join.`,
         actions: [
           {
             label: "Update",
@@ -231,6 +236,7 @@ export function explain(error: CloudError, room?: Room) {
         ],
       });
       break;
+    }
     case "upgrade-pending":
     case "upgrade-denied":
       showSheet({
