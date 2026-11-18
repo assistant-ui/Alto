@@ -135,3 +135,27 @@ test("whoever has the link can delete the file; it ends open sockets", async () 
   expect(await closed).toBe(4000);
   expect((await info(f.id, f.key)).status).toBe(404);
 });
+
+test("agents write over plain HTTP; baseRev refuses stale writes", async () => {
+  const f = await made("one");
+  const a = await connect(f.id, f.key);
+  await a.next("welcome");
+  const put = (body: unknown, origin: string | null = DASHBOARD) =>
+    fetch(`${DASHBOARD}/api/cloud/files/${f.id}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-appos-file-key": f.key, ...(origin ? { origin } : {}) },
+      body: JSON.stringify(body),
+    });
+  expect((await put({ data: "two" }, null)).status).toBe(403);
+  const ok = await put({ data: "two", baseRev: 1 });
+  expect(await ok.json()).toEqual({ rev: 2 });
+  // Everyone with the file open sees it at once.
+  expect(await a.next("data")).toEqual({ t: "data", rev: 2, data: "two" });
+  const stale = await put({ data: "lost", baseRev: 1 });
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({ error: "conflict", rev: 2, data: "two" });
+  expect((await put({ data: "three" })).status).toBe(200);
+  expect(await (await info(f.id, f.key)).json()).toMatchObject({ rev: 3, data: "three" });
+  expect((await put({ nope: 1 })).status).toBe(400);
+  a.ws.close();
+});

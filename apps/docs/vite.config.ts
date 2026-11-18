@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { Marked } from "marked";
 import { defineConfig, type Plugin } from "vite";
-import { TOOL_DEFS } from "../../src/lib/tool-defs.ts";
+import { DOCUMENT_TOOL_DEFS, TOOL_DEFS } from "../../src/lib/tool-defs.ts";
 
 const root = import.meta.dirname;
 const contentDir = resolve(root, "content");
@@ -46,7 +46,7 @@ function headingId(text: string): string {
 function toolsHtml(): string {
   return (
     `<ul class="tools">` +
-    TOOL_DEFS.map((t) => `<li><code>${escape(t.name)}</code> ${escape(t.description)}</li>`).join("") +
+    [...TOOL_DEFS, ...DOCUMENT_TOOL_DEFS].map((t) => `<li><code>${escape(t.name)}</code> ${escape(t.description)}</li>`).join("") +
     `</ul>`
   );
 }

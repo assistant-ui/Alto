@@ -48,6 +48,17 @@ pnpm sandbox    # sandbox on :10032 (<key>.localhost:10032 per app)
 - **MCP**: the dev server serves the same tools at `/__appos/mcp`
   (streamable HTTP, `Authorization: Bearer <token>`). Calls run in the
   newest open dashboard tab.
+- **Documents**: Markdown documents agents read and write, for specs
+  written together. Each is a live file of the Markdown app in the appOS
+  cloud (`/f/<id>#k=<key>`), so an open copy shows every write at once.
+  The dev server runs `list_documents`, `read_document`, `write_document`
+  (`baseRev`: a stale write gets 409 with the current text),
+  `create_document` and `add_document` (by link) itself, as MCP tools and
+  as JSON at `/__appos/api/documents[/<id>]` (same token). No tab needs to
+  be open. It keeps the documents it knows in `~/.appos/documents.json`
+  (`APPOS_DOCUMENTS_FILE`; cloud: `APPOS_CLOUD_URL`).
+  `APPOS_DOCUMENTS_NO_AUTH=1` drops the token for these routes only; off
+  by default. `scripts/documents.ts`.
 - **Push**: `pnpm appos push <dir|file.wbn>` builds a folder if needed,
   signs it with a per-folder key in `~/.config/appos/keys/` (its `did:key`)
   and installs it in the open dashboard, or updates that app. Other

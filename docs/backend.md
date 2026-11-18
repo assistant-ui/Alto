@@ -354,6 +354,7 @@ open. No merging: two people typing in the same second overwrite each other.
 | `POST /api/cloud/files` `{ app, data, hash? }` | → 201 `{ id, key }` |
 | `GET /api/cloud/files/<id>` with `x-appos-file-key: <key>` | `{ app, hash, rev, data }` |
 | `GET /api/cloud/files/<id>/connect` | WebSocket, key in the subprotocol `appos.file-key.<key>` |
+| `PUT /api/cloud/files/<id>` `{ data, baseRev? }` with the key | `{ rev }`, sent to everyone who has it open. With `baseRev` and a newer file: 409 `{ rev, data }`. For agents (the dev relay's documents API). |
 | `DELETE /api/cloud/files/<id>` with `x-appos-file-key: <key>` | 204; open sockets close with 4000. Whoever may edit may delete. |
 
 The socket sends `welcome { rev, data, peers }` first, then `data { rev,

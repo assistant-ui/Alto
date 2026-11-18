@@ -178,3 +178,101 @@ describe("push", () => {
     d.close();
   });
 });
+
+describe("documents API", () => {
+  // A fake appOS cloud: live files with revs and compare-and-set PUTs.
+  let cloud: Server;
+  let docsBase: string;
+  let dir: string;
+  const files = new Map<string, { key: string; data: string; rev: number }>();
+  const origins: (string | undefined)[] = [];
+
+  beforeEach(async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { createDocuments } = await import("../../scripts/documents");
+    dir = mkdtempSync(join(tmpdir(), "appos-docs-"));
+    files.clear();
+    origins.length = 0;
+    cloud = createServer(async (req, res) => {
+      origins.push(req.headers.origin);
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+      const send = (status: number, b: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(b));
+      };
+      if (req.url === "/api/cloud/files" && req.method === "POST") {
+        const id = `doc${files.size}`.padEnd(11, "x");
+        files.set(id, { key: "k".repeat(22), data: body.data, rev: 1 });
+        return send(201, { id, key: "k".repeat(22) });
+      }
+      const f = files.get(req.url!.split("/").pop()!);
+      if (!f || req.headers["x-appos-file-key"] !== f.key) return send(404, { error: "not-found" });
+      if (req.method === "GET") return send(200, { app: "did:x", hash: null, rev: f.rev, data: f.data });
+      if (body.baseRev !== undefined && body.baseRev !== f.rev) return send(409, { error: "conflict", rev: f.rev, data: f.data });
+      f.data = body.data;
+      f.rev++;
+      return send(200, { rev: f.rev });
+    });
+    await new Promise<void>((r) => cloud.listen(0, "127.0.0.1", r));
+    const cloudUrl = `http://127.0.0.1:${(cloud.address() as { port: number }).port}`;
+    // A relay with these documents, on its own server.
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    relay = createRelay(TOKEN, { documents: createDocuments({ file: join(dir, "documents.json"), cloud: cloudUrl }) });
+    server = createServer((req, res) => relay.handle(req, res, () => res.end()));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    docsBase = `${base}/__appos/api/documents`;
+  });
+
+  afterEach(async () => {
+    cloud.closeAllConnections();
+    await new Promise((r) => cloud.close(r));
+  });
+
+  const api = (path: string, init: RequestInit = {}, headers: Record<string, string> = auth) =>
+    fetch(docsBase + path, { ...init, headers: { "content-type": "application/json", ...headers } });
+
+  it("needs the token", async () => {
+    expect((await api("", {}, {})).status).toBe(401);
+  });
+
+  it("creates, lists, reads and writes with no dashboard open", async () => {
+    const made = await (await api("", { method: "POST", body: JSON.stringify({ title: "appOS spec", markdown: "- one\n" }) })).json();
+    expect(made).toMatchObject({ title: "appOS spec", rev: 1 });
+    expect(made.link).toMatch(/\/f\/\w{11}#k=k{22}$/);
+    expect(origins[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    const list = await (await api("")).json();
+    expect(list.documents).toEqual([{ id: made.id, title: "appOS spec", rev: 1, link: made.link }]);
+    const read = await (await api(`/${made.id}`)).json();
+    expect(read.markdown).toBe("# appOS spec\n\n- one\n");
+    const put = await api(`/${made.id}`, { method: "PUT", body: JSON.stringify({ markdown: "# appOS spec\n- two\n", baseRev: 1 }) });
+    expect(await put.json()).toEqual({ ok: true, id: made.id, rev: 2 });
+    // A write against an old rev gets the current text back, unchanged.
+    const stale = await api(`/${made.id}`, { method: "PUT", body: JSON.stringify({ markdown: "lost", baseRev: 1 }) });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ conflict: true, rev: 2, markdown: "# appOS spec\n- two\n" });
+    expect((await api("/nope0000000")).status).toBe(404);
+  });
+
+  it("serves the same as MCP tools, and adds documents by link", async () => {
+    const list = await mcp({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(list.json.result.tools.map((t: { name: string }) => t.name)).toContain("write_document");
+    const call = (name: string, args: unknown) =>
+      mcp({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }).then((r) => r.json.result);
+    const made = (await call("create_document", { title: "Notes", markdown: "# Own title\n" })).structuredContent;
+    expect(made.title).toBe("Own title");
+    const conflict = await call("write_document", { id: made.id, markdown: "x", baseRev: 7 });
+    expect(conflict).toMatchObject({ isError: true, structuredContent: { conflict: true, rev: 1, markdown: "# Own title\n" } });
+    expect((await call("read_document", { id: made.id })).structuredContent.markdown).toBe("# Own title\n");
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(`${dir}/documents.json`, "{}");
+    expect((await call("read_document", { id: made.id })).isError).toBe(true);
+    const added = (await call("add_document", { link: made.link })).structuredContent;
+    expect(added).toMatchObject({ id: made.id, title: "Own title", rev: 1 });
+  });
+});

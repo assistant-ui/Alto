@@ -30,6 +30,22 @@ claude mcp add --transport http appos "$APPOS_URL/__appos/mcp" \
   --header "Authorization: Bearer $APPOS_TOKEN"
 ```
 
+## Documents
+
+Markdown documents you and an agent both edit, such as specs. Each is a live file of the Markdown app in the appOS cloud: its link opens it in any appOS, and an open copy shows every write at once. The dev server runs these tools itself, so no appOS tab needs to be open: `list_documents`, `read_document`, `write_document`, `create_document`, `add_document`. The same calls are plain JSON at `$APPOS_URL/__appos/api/documents` with the same token.
+
+```sh
+H="Authorization: Bearer $APPOS_TOKEN"
+curl -s -H "$H" $APPOS_URL/__appos/api/documents                       # list
+curl -s -H "$H" -X POST $APPOS_URL/__appos/api/documents \
+  -d '{"title":"Spec","markdown":"- first rule"}'                       # create
+curl -s -H "$H" $APPOS_URL/__appos/api/documents/<id>                  # { markdown, rev }
+curl -s -H "$H" -X PUT $APPOS_URL/__appos/api/documents/<id> \
+  -d '{"markdown":"# Spec\n- two rules","baseRev":3}'                   # 409 if it changed
+```
+
+Write with the `rev` you read as `baseRev`. If someone changed the document since, the write is refused with 409 and the current text, so you merge instead of overwriting. To give an agent a document you made, use Copy link in Markdown and pass the link to `add_document` (or POST `{"link": …}`).
+
 ## Push a folder or bundle
 
 ```sh

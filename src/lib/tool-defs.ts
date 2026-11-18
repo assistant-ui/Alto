@@ -155,3 +155,81 @@ export const TOOL_DEFS: ToolDef[] = [
     },
   },
 ];
+
+const docId = {
+  type: "string",
+  description: "Id of a document, from list_documents or create_document.",
+};
+
+/**
+ * Markdown documents agents can read and write. They are live files in the
+ * appOS cloud (docs/backend.md, "Live files"), so the dev relay runs these
+ * itself (scripts/documents.ts): they work with no appOS tab open, and an
+ * open document shows each write at once. Not on WebMCP.
+ */
+export const DOCUMENT_TOOL_DEFS: ToolDef[] = [
+  {
+    name: "list_documents",
+    title: "List documents",
+    description: "Lists the Markdown documents agents can edit: id, title, rev and the link that opens each in appOS.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "read_document",
+    title: "Read document",
+    description: "Reads a document's Markdown and its rev. Pass the rev back to write_document as baseRev.",
+    inputSchema: {
+      type: "object",
+      properties: { id: docId },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "write_document",
+    title: "Write document",
+    description:
+      "Replaces a document's Markdown; anyone who has it open sees it at once. With baseRev, the write " +
+      "only lands if nobody changed the document since that rev; otherwise it returns conflict with the " +
+      "current markdown and rev, to merge and retry.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: docId,
+        markdown: { type: "string", description: "The full document." },
+        baseRev: { type: "number", description: "The rev you read. Recommended." },
+      },
+      required: ["id", "markdown"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_document",
+    title: "Create document",
+    description:
+      "Makes a Markdown document and returns its id and link (open the link in appOS to see it). " +
+      "The first # heading is its title; a title is added as one when the Markdown has none.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        markdown: { type: "string", description: "Starting text. Default: empty." },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_document",
+    title: "Add document",
+    description: "Adds an existing document by its link (/f/<id>#k=<key>, from Copy link in Markdown) so agents can edit it.",
+    inputSchema: {
+      type: "object",
+      properties: { link: { type: "string" } },
+      required: ["link"],
+      additionalProperties: false,
+    },
+  },
+];

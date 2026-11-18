@@ -9,6 +9,8 @@
 //                                       rate-limited per client IP (FileQuota)
 //   GET  /api/cloud/files/<id>          { app, hash, rev, data }; the key in x-appos-file-key
 //   GET  /api/cloud/files/<id>/connect  WebSocket; the key in the subprotocol appos.file-key.<key>
+//   PUT  /api/cloud/files/<id>          { data, baseRev? } → { rev }; the key in x-appos-file-key.
+//                                       With baseRev, 409 { rev, data } unless it is the current rev.
 //   DELETE /api/cloud/files/<id>        deletes it; the key in x-appos-file-key (whoever has
 //                                       the link may edit, so may delete)
 //
@@ -96,6 +98,7 @@ export class LiveFile extends DurableObject {
       await this.ctx.storage.deleteAll();
       return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
     }
+    if (request.method === "PUT") return this.#put(meta, request);
     await this.#opened(meta);
     const data = this.ctx.storage.kv.get<string>("data") ?? "";
     if (!upgrade) return json({ app: meta.app, hash: meta.hash ?? null, rev: meta.rev, data });
@@ -108,6 +111,25 @@ export class LiveFile extends DurableObject {
     this.#send(server, { t: "welcome", rev: meta.rev, data, peers });
     this.#broadcast({ t: "peers", peers }, server);
     return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": FILE_PROTOCOL } } as ResponseInit);
+  }
+
+  /** A write over plain HTTP (agents): compare-and-set when baseRev is given. */
+  async #put(meta: Meta, request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => null)) as { data?: unknown; baseRev?: unknown } | null;
+    if (typeof body?.data !== "string") return fail("bad-request", "Send { data, baseRev? }.", 400);
+    if (body.baseRev !== undefined && typeof body.baseRev !== "number") return fail("bad-request", "baseRev is a number.", 400);
+    if (byteLength(body.data) > MAX_FILE_BYTES) return fail("too-big", `Files are capped at ${MAX_FILE_BYTES / 1024} KB.`, 413);
+    const current = this.ctx.storage.kv.get<string>("data") ?? "";
+    if (body.baseRev !== undefined && body.baseRev !== meta.rev) {
+      return json({ error: "conflict", message: "The file changed since baseRev.", rev: meta.rev, data: current }, 409);
+    }
+    if (body.data !== current) {
+      meta.rev++;
+      this.ctx.storage.kv.put("data", body.data);
+      this.#broadcast({ t: "data", rev: meta.rev, data: body.data });
+    }
+    await this.#opened(meta);
+    return json({ rev: meta.rev });
   }
 
   #send(ws: WebSocket, msg: FileMessage | string) {
@@ -201,7 +223,7 @@ export async function liveFileRoute(request: Request, path: string, exports: any
   }
   const m = /^\/files\/([A-Za-z0-9_-]{11})(\/connect)?$/.exec(path);
   if (!m) return undefined;
-  if (request.method !== "GET" && !(request.method === "DELETE" && !m[2])) return fail("method", "Not allowed.", 405);
+  if (request.method !== "GET" && !(["DELETE", "PUT"].includes(request.method) && !m[2])) return fail("method", "Not allowed.", 405);
   const file = exports.LiveFile.getByName(m[1]);
   const headers = new Headers();
   if (m[2]) {
@@ -213,6 +235,11 @@ export async function liveFileRoute(request: Request, path: string, exports: any
   } else {
     const key = request.headers.get(FILE_KEY_HEADER);
     if (key) headers.set(FILE_KEY_HEADER, key);
+  }
+  if (request.method === "PUT") {
+    const length = Number(request.headers.get("content-length") ?? "0");
+    if (length > MAX_FILE_BYTES * 2 + 4096) return fail("too-big", `Files are capped at ${MAX_FILE_BYTES / 1024} KB.`, 413);
+    return file.fetch(new Request(request.url, { method: "PUT", headers, body: await request.text() }));
   }
   return file.fetch(new Request(request.url, { method: request.method, headers }));
 }
