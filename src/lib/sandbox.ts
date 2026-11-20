@@ -93,7 +93,7 @@ async function cloudRequest(app: InstalledApp, grain: Grain | undefined, msg: Re
     case "appos:files-open-in": {
       // The Files app only: every file's place, never its data (src/lib/files-app.ts).
       if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app lists every file.");
-      if (msg.type === "appos:files-all") return { ...(await allFiles()) };
+      if (msg.type === "appos:files-all") return { ...(await allFiles(did)) };
       const id = typeof msg.key === "string" ? await grainToOpen(msg.key) : undefined;
       if (!id) throw new CloudError("no-file", "That file is gone.");
       window.dispatchEvent(new CustomEvent(OPEN_GRAIN, { detail: id }));

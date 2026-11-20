@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { TODO_WBN, activeTab, appFrame, goHome, homeFile, homeIcon, iconlessBundle, installByDrop, openApps } from "./helpers";
+import { TODO_WBN, activeTab, appFrame, goHome, homeFile, homeIcon, iconlessBundle, installByDrop, openApps, openRecentFiles } from "./helpers";
 
-// Files, not installs (decision 19): Home lists files; Apps opens an app on
-// its only file or a new one, or lists its files with New; deleting a file
-// takes its data. Files from other hosts: tests/cloud/home-ui.spec.ts.
-const dir = process.env.SCREENSHOT_DIR ?? "test-results/screens";
+// App-centric Home (decision 26): Home shows apps; opening one goes straight
+// into its last-used file, or a new one; App info lists its files and where
+// each is stored; Recent files is the files-first list (decision 19).
+// Deleting a file takes its data. Files from other hosts:
+// tests/cloud/home-ui.spec.ts.
 
 const rows = (page: Page) => page.locator(".home .file-row");
 
@@ -25,48 +25,66 @@ async function openFile(page: Page, name: string, bytes: Uint8Array) {
   return id;
 }
 
-test("installing makes no file; Apps opens one; New makes another; then Apps lists them", async ({ page }) => {
+test("Home shows apps; opening one makes a file, then opens the last-used one; App info lists its files", async ({ page }) => {
   await page.goto("/");
   await installByDrop(page);
+  await expect(page.locator("#home-title")).toHaveText("Apps");
+  await openRecentFiles(page);
   await expect(rows(page)).toHaveCount(0);
-  await expect(page.locator(".home-empty")).toHaveText("No files yet. Open an app in Apps.");
+  await expect(page.locator(".home-empty")).toHaveText("No files yet. Open an app.");
 
-  // No file yet: Apps makes one and opens it.
+  // No file yet: opening the app makes one and opens it, with no sheet in between.
   await (await openApps(page)).getByRole("button", { name: "Todo", exact: true }).click();
   await expect(page).toHaveURL(/\/apps\/[\w-]+$/);
   const first = new URL(page.url()).pathname;
   await expect(appFrame(page).getByRole("button", { name: "Add" })).toBeVisible();
-  await goHome(page);
+  await openRecentFiles(page);
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText("This device");
 
-  // One file: Apps opens it again.
+  // One file: the app opens it again.
   await (await openApps(page)).getByRole("button", { name: "Todo", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${first}$`));
 
   await openApps(page);
   await homeIcon(page, "Todo").click({ button: "right" });
   await page.getByRole("menu", { name: "Todo" }).getByRole("menuitem", { name: "New" }).click();
+  await expect(activeTab(page)).toContainText("Todo 2");
+  await expect(page).toHaveURL(/\/apps\/[\w-]+$/);
   await expect(page).not.toHaveURL(new RegExp(`${first}$`));
+  const second = new URL(page.url()).pathname;
   await expect(activeTab(page)).toContainText("Todo 2");
   await expect(page.locator(".app-tabs .app-tab")).toHaveCount(2);
 
-  // Both on Home, newest first.
-  await goHome(page);
+  // Both in Recent files, newest first.
+  await openRecentFiles(page);
   await expect(rows(page)).toHaveCount(2);
   await expect(rows(page).first()).toContainText("Todo 2");
-  await page.screenshot({ path: join(dir, "home-files-desktop.png") });
 
-  // Several: Apps lists them, with New.
+  // Several: the app opens straight into the one used last, no sheet.
+  await homeFile(page, "Todo").click();
+  await expect(page).toHaveURL(new RegExp(`${first}$`));
   await (await openApps(page)).getByRole("button", { name: "Todo", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Todo" });
-  await expect(sheet.getByRole("list", { name: "Todo files" }).getByRole("listitem")).toHaveCount(2);
-  await page.setViewportSize({ width: 390, height: 760 });
-  await page.screenshot({ path: join(dir, "launcher-phone.png") });
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page).toHaveURL(new RegExp(`${first}$`));
+  await expect(page.getByRole("dialog", { name: "Todo" })).toHaveCount(0);
 
-  // Deleting a file asks first, then its tab closes.
-  await sheet.getByRole("button", { name: "Delete Todo 2" }).click();
+  // App info lists its files, where each is stored, and opens one.
+  await openApps(page);
+  await homeIcon(page, "Todo").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "App info" }).click();
+  const info = page.getByRole("dialog", { name: "Todo" });
+  const list = info.getByRole("region", { name: "Files" }).getByRole("list", { name: "Todo files" });
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByRole("listitem").first()).toContainText("Todo");
+  await expect(list.getByRole("listitem").first()).toContainText("This device");
+  await list.getByRole("button", { name: /^Todo 2/ }).click();
+  await expect(info).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`${second}$`));
+
+  // Deleting a file (in Recent files) asks first, then its tab closes.
+  await openRecentFiles(page);
+  await page.getByRole("button", { name: "More for Todo 2" }).click();
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
   const confirm = page.getByRole("alertdialog", { name: "Delete Todo 2?" });
   await expect(confirm).toContainText("Its data on this device is deleted.");
   await confirm.getByRole("button", { name: "Delete" }).click();
@@ -80,11 +98,11 @@ test("an opened file just runs and is on Home; Home's menu deletes it", async ({
   await page.goto("/");
   await openFile(page, "todo.wbn", readFileSync(TODO_WBN));
   await expect(appFrame(page).getByRole("button", { name: "Add" })).toBeVisible();
-  await goHome(page);
+  await openRecentFiles(page);
   await expect(homeFile(page, "Todo")).toBeVisible();
 
   await openFile(page, "notes.wbn", iconlessBundle("Notes"));
-  await goHome(page);
+  await openRecentFiles(page);
   await expect(rows(page)).toHaveCount(2);
   await page.getByRole("button", { name: "More for Notes" }).click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
@@ -122,6 +140,8 @@ test("removing an app deletes its files and their data on its origin", async ({ 
   await homeIcon(page, "Todo").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Remove" }).click();
   await page.getByRole("alertdialog", { name: "Remove Todo?" }).getByRole("button", { name: "Remove" }).click();
+  await expect(homeIcon(page, "Todo")).toHaveCount(0);
+  await openRecentFiles(page);
   await expect(rows(page)).toHaveCount(0);
   await installByDrop(page);
   await (await openApps(page)).getByRole("button", { name: "Todo", exact: true }).click();

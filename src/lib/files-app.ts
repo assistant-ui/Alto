@@ -24,9 +24,9 @@ export function mayListFiles(did: string): boolean {
   }
 }
 
-/** appos.files.all(): every file on every host, read-only. */
-export async function allFiles(): Promise<FileIndex> {
-  return fileIndex(await loadAllFiles(), actorHosts().map((h) => h.id));
+/** appos.files.all(): every file on every host, read-only; not the Files app's own (`self`, its DID). */
+export async function allFiles(self: string): Promise<FileIndex> {
+  return fileIndex((await loadAllFiles()).filter((f) => f.app.bundleId !== self), actorHosts().map((h) => h.id));
 }
 
 /** appos.files.openInApp(key): the grain to open, for a file appos.files.all() listed. */

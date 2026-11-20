@@ -30,15 +30,15 @@ export function AppRoute() {
     openTab(id);
     // Built-in terminals and browsers (desktop shell) are not grains.
     if (isBuiltinId(id)) return;
-    // Opening a file (not selecting its open tab) checks its app for an update.
-    if (opening) {
-      void getGrain(id).then((g) => {
-        const appId = g?.app ?? id;
-        checkOnOpen(appId);
-        void updateApp(appId, { lastOpenedAt: Date.now() });
-        if (g) void updateGrain(g.id, { openedAt: Date.now() });
-      });
-    }
+    void getGrain(id).then((g) => {
+      const appId = g?.app ?? id;
+      // Selecting its tab uses it too: opening the app comes back to it (decision 26).
+      if (g) void updateGrain(g.id, { openedAt: Date.now() });
+      // Opening a file (not selecting its open tab) checks its app for an update.
+      if (!opening) return;
+      checkOnOpen(appId);
+      void updateApp(appId, { lastOpenedAt: Date.now() });
+    });
   }, [id]);
   return null;
 }
