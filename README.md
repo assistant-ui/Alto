@@ -136,6 +136,18 @@ IndexedDB, and asks once per app (`src/lib/permissions.ts`, grants keyed by
 DID, revocable in Settings and App info). A granted microphone also puts
 `allow="microphone"` on the app's frame from its next launch.
 
+## Embedding apps in a website
+
+`packages/appos-host` lets any website be an app's shell:
+`<AppOSApp src="…/app.swbn" services={{ ai: aiGateway({ url: "/api/ai" }) }} permissions={{ ai: "granted" }} />`.
+The app runs unchanged in this sandbox, on its own origin; the site answers
+its capability calls with its own services (`appos-host/server` is the
+gateway end) and sets default permissions. Signed `.swbn` bundles keep their
+DID; unsigned `.wbn` bundles from the site itself run on the origin of their
+URL (`appos pack`, or `pack()` from `appos-host/pack`). The site's origin must
+be an allowed sandbox parent (`sandbox/src/config.ts`). Design, security
+model and limits: `packages/appos-host/README.md`.
+
 ## Riff
 
 `apps/riff` is Riff (live conversation map) as an appOS app: each recording

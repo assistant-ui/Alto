@@ -1,4 +1,5 @@
-# The appOS runtime libraries apps import (packages/*): appos-client, appos-statewire.
+# The appOS libraries (packages/*): appos-client and appos-statewire, which apps
+# import, and appos-host, which a website imports to embed apps.
 packages:
   - "."
   - "packages/*"
