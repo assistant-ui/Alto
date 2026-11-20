@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
-import { goHome, installByDrop, openLauncher, openMenu, placeWindow, clickApp, openApps } from "./helpers";
+import { goHome, installByDrop, openLauncher, openMenu, placeWindow, clickApp, openApps, appsSheet } from "./helpers";
 import { mockBridge, useCanvasLayout } from "./desktop-mock";
 
 // The built-in Terminal (src/terminal) is an app on Home inside appOS
@@ -8,15 +8,14 @@ import { mockBridge, useCanvasLayout } from "./desktop-mock";
 // records calls and echoes input.
 const dir = process.env.SCREENSHOT_DIR ?? "test-results/screens";
 
-const terminalIcon = (page: Page) => page.getByRole("dialog", { name: "Apps" }).getByRole("button", { name: "Terminal", exact: true });
+const terminalIcon = (page: Page) => appsSheet(page).getByRole("button", { name: "Terminal", exact: true });
 
 test("terminal: no Terminal or Browser app in the browser", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".home")).toBeVisible();
   await openApps(page);
   await expect(terminalIcon(page)).toHaveCount(0);
-  await expect(page.getByRole("dialog", { name: "Apps" }).getByRole("button", { name: "Browser", exact: true })).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  await expect(appsSheet(page).getByRole("button", { name: "Browser", exact: true })).toHaveCount(0);
   const menu = await openMenu(page);
   await expect(menu.getByRole("menuitem", { name: /terminal/i })).toHaveCount(0);
 });
@@ -31,7 +30,6 @@ test("terminal: an app on Home in appOS Desktop, opens terminals as tabs", async
   // Not in appOS's menu any more.
   const menu = await openMenu(page);
   await expect(menu.getByRole("menuitem", { name: /terminal/i })).toHaveCount(0);
-  await page.keyboard.press("Escape");
 
   // None open: the icon starts one, in a tab.
   await goHome(page);

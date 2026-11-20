@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
-import { goHome, installByDrop, openLauncher, openMenu, placeWindow, clickApp, openApps } from "./helpers";
+import { goHome, installByDrop, openLauncher, openMenu, placeWindow, clickApp, openApps, appsSheet } from "./helpers";
 import { mockBridge, useCanvasLayout } from "./desktop-mock";
 
 // The built-in Browser (src/browser) is an app on Home inside appOS Desktop.
@@ -9,7 +9,7 @@ import { mockBridge, useCanvasLayout } from "./desktop-mock";
 // where the pane asks main to put the view.
 const dir = process.env.SCREENSHOT_DIR ?? "test-results/screens";
 
-const browserIcon = (page: Page) => page.getByRole("dialog", { name: "Apps" }).getByRole("button", { name: "Browser", exact: true });
+const browserIcon = (page: Page) => appsSheet(page).getByRole("button", { name: "Browser", exact: true });
 const lastPlace = (page: Page, id: string) =>
   page.evaluate((id) => window.__desktop.browser.places.filter((p) => p.id === id).at(-1) ?? null, id);
 const tabId = (page: Page) => new URL(page.url()).pathname.split("/").pop()!;
@@ -18,7 +18,7 @@ test("browser: no Browser icon on a desktop build without browser views", async 
   await mockBridge(page, { browser: false });
   await page.goto("/");
   await openApps(page);
-  await expect(page.getByRole("dialog", { name: "Apps" }).getByRole("button", { name: "Terminal", exact: true })).toBeVisible();
+  await expect(appsSheet(page).getByRole("button", { name: "Terminal", exact: true })).toBeVisible();
   await expect(browserIcon(page)).toHaveCount(0);
 });
 
@@ -26,7 +26,6 @@ test("browser: an app on Home; opens a tab, places the page, follows its title",
   await mockBridge(page);
   await page.goto("/");
   await installByDrop(page);
-  await openApps(page);
   await openApps(page);
   await expect(browserIcon(page)).toBeVisible();
   await page.screenshot({ path: join(dir, "home-builtins.png") });

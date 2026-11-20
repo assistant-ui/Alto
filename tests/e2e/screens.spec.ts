@@ -28,7 +28,7 @@ for (const colorScheme of ["light", "dark"] as const) {
         // Four columns on a phone.
         await openApps(page);
         const tops = await page
-          .locator(".apps-sheet .app-grid li")
+          .locator(".home .home-grid > li")
           .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
         expect(tops.filter((t) => t === tops[0])).toHaveLength(4);
       }

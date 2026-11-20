@@ -1,7 +1,7 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PREVIEW, PREVIEW_DIR, TODO_WBN, goHome, homeIcon, homeTab, openMenu, openApps, homeFile } from "./helpers";
+import { PREVIEW, PREVIEW_DIR, TODO_WBN, goHome, homeIcon, homeTab, openMenu, openApps, homeFile, openRecentFiles } from "./helpers";
 
 // appOS as an installable PWA, against a production build (`vite preview`;
 // see playwright.config.ts): the manifest, the service worker, offline and
@@ -193,7 +193,7 @@ test("a bundle opened with installed appOS just runs, and its file is on Home (l
   // No install step: it opens in a tab.
   await expect(page).toHaveURL(new RegExp(`^${PREVIEW}/apps/[\\w-]+$`));
   await expect(page.locator(".app-tabs .app-tab.active")).toContainText("Todo");
-  await goHome(page);
+  await openRecentFiles(page);
   await expect(homeFile(page, "Todo")).toBeVisible();
 });
 

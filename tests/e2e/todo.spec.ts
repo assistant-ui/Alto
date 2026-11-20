@@ -59,7 +59,7 @@ test("home screen: icon from the manifest, App info and Remove", async ({ page }
 
   await icon.click({ button: "right" });
   const menu = page.getByRole("menu", { name: "Todo" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["New", "Files", "App info", "Download", "Remove"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["New", "App info", "Download", "Remove"]);
   await menu.getByRole("menuitem", { name: "App info" }).click();
 
   const info = page.getByRole("dialog", { name: "Todo" });
@@ -82,7 +82,7 @@ test("home screen: icon from the manifest, App info and Remove", async ({ page }
   const confirm = page.getByRole("alertdialog", { name: "Remove Todo?" });
   await expect(confirm).toContainText("Its files on this device and their data are deleted.");
   await confirm.getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText("No files yet. Drag an app file here.")).toBeVisible();
+  await expect(page.getByText("No apps yet. Drag an app file here.")).toBeVisible();
   await openApps(page);
   await expect(icon).toHaveCount(0);
 });

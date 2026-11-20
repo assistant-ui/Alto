@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { join } from "node:path";
 import { labelForUrl } from "../../src/lib/swbn/identity";
-import { activeTab, appFrame, goHome, homeIcon, openMenu, originForLabel, clickApp, openApps, homeFile } from "./helpers";
+import { activeTab, appFrame, goHome, homeIcon, openMenu, originForLabel, clickApp, openApps, homeFile, openRecentFiles } from "./helpers";
 
 // Apps from a URL (decision 17): a server with a web app manifest, opened
 // by URL, run in the sandbox on the origin of its URL's hash, through the
@@ -87,7 +87,7 @@ test("an app from a URL runs in its own sandbox origin, hosted by its server", a
   await expect(frame.locator("#count")).toHaveText("Count 1");
 
   // Like any file: on Home, and the app in Apps.
-  await goHome(page);
+  await openRecentFiles(page);
   await expect(homeFile(page, "Hosted Notes")).toBeVisible();
   await openApps(page);
   await expect(homeIcon(page, "Hosted Notes").locator("img")).toHaveAttribute("src", /^data:image\/svg\+xml;base64,/);
@@ -98,7 +98,7 @@ test("an app from a URL runs in its own sandbox origin, hosted by its server", a
   // App info says what it is: a URL, hosted by its server, nothing to download.
   await clickApp(page, "Hosted Notes", { button: "right" });
   const items = page.getByRole("menu", { name: "Hosted Notes" }).getByRole("menuitem");
-  await expect(items).toHaveText(["New", "Files", "App info", "Remove"]);
+  await expect(items).toHaveText(["New", "App info", "Remove"]);
   await page.getByRole("menuitem", { name: "App info" }).click();
   const info = page.getByRole("dialog", { name: "Hosted Notes" });
   await expect(info).toContainText(`Hosted by 127.0.0.1:${PORT}`);

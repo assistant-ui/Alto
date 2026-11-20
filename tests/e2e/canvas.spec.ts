@@ -207,10 +207,10 @@ test("canvas: the launcher searches Home, opens at the viewport centre, and keys
   const launcher = page.getByRole("dialog", { name: "Launcher" });
   await expect(launcher).toBeVisible();
   await expect(launcher.getByRole("searchbox")).toBeFocused();
-  await expect(launcher.getByRole("button", { name: "Apps", exact: true })).toBeVisible();
+  await expect(launcher.getByRole("button", { name: "Recent files", exact: true })).toBeVisible();
   await page.screenshot({ path: join(dir, "canvas-launcher.png"), animations: "disabled" });
   await page.keyboard.type("dra");
-  const found = launcher.locator(".home-found");
+  const found = launcher.locator(".home .app-grid");
   await expect(found.getByRole("button", { name: "Todo", exact: true })).toHaveCount(0);
   await expect(found.getByRole("button", { name: "Draw", exact: true })).toBeVisible();
   await page.keyboard.press("Enter");
@@ -227,9 +227,10 @@ test("canvas: the launcher searches Home, opens at the viewport centre, and keys
   await page.getByTestId("canvas").focus();
   await page.keyboard.press("ControlOrMeta+k");
   await expect(launcher).toBeVisible();
-  // The Apps button, then Draw's file (opened above).
-  const items = launcher.locator(".home-apps, .file-row-open");
-  await expect(items).toHaveCount(2);
+  // The Recent files button, then the apps.
+  const items = launcher.locator(".home-view, .app-icon");
+  await expect(items.first()).toHaveText("Recent files");
+  await expect(items.nth(1)).toBeVisible();
   await page.keyboard.press("ArrowDown");
   await expect(items.first()).toBeFocused();
   await page.keyboard.press("ArrowRight");

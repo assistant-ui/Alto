@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateRawSync } from "node:zlib";
-import { activeTab, appFrame, dropFile, goHome, homeIcon, clickApp, openApps } from "./helpers";
+import { activeTab, appFrame, dropFile, goHome, homeIcon, clickApp, openApps, openRecentFiles } from "./helpers";
 
 // The Markdown app (apps/markdown) and file links: /a/<DID>/<name>#d=<data>
 // opens a local file filled from the link, and reopens the same one.
@@ -75,7 +75,7 @@ test("a file link opens the document, titled by its H1, and reopens the same fil
   // The link again: the same file, with the edit, not a second copy.
   await page.goto(linkFor(DOC));
   await expect(appFrame(page).locator(".doc h1")).toHaveText("Renamed");
-  await goHome(page);
+  await openRecentFiles(page);
   await expect(page.locator(".home .file-row", { hasText: "Renamed" })).toHaveCount(1);
 });
 

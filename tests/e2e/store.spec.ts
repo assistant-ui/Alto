@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { activeTab, appFrame, goHome, homeIcon, openApps, clickApp } from "./helpers";
+import { activeTab, appFrame, goHome, homeIcon, openApps, clickApp, appsSheet } from "./helpers";
 
 // The built-in App Store (src/store): lists public/apps/catalog.json, adds an
 // app through the normal install path, and shows Open once it's on Home.
@@ -32,12 +32,11 @@ test("the App Store is in Apps, gets Docs, and opens it", async ({ page }) => {
   await page.goto("/");
   await openApps(page);
   await expect(homeIcon(page, "App Store")).toBeVisible();
-  await page.keyboard.press("Escape");
   const store = await openStore(page);
   await expect(activeTab(page)).toContainText("App Store");
   const list = store.getByRole("list", { name: "Apps" });
-  await expect(list.getByRole("listitem")).toHaveCount(4);
-  await expect(list.locator(".store-name")).toHaveText(["Docs", "Draw", "Riff", "Markdown"]);
+  await expect(list.getByRole("listitem")).toHaveCount(5);
+  await expect(list.locator(".store-name")).toHaveText(["Docs", "Draw", "Riff", "Markdown", "Files"]);
   await expect(store.getByRole("button", { name: "Get Draw" })).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/store-desktop.png` });
 
@@ -47,7 +46,7 @@ test("the App Store is in Apps, gets Docs, and opens it", async ({ page }) => {
   // It is in Apps, and the App Store after it.
   await openApps(page);
   await expect(homeIcon(page, "Docs")).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "Apps" }).locator(".app-grid > li").last()).toHaveAttribute("data-id", "store");
+  await expect(appsSheet(page).locator(":scope > li").last()).toHaveAttribute("data-id", "store");
 
   await homeIcon(page, "App Store").click();
   await open.click();
@@ -79,7 +78,7 @@ test("the App Store fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   const store = await openStore(page);
-  await expect(store.locator(".store-row")).toHaveCount(4);
+  await expect(store.locator(".store-row")).toHaveCount(5);
   // No sideways scroll, and every button on screen.
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   for (const b of await store.locator(".store-get").all()) await expect(b).toBeInViewport({ ratio: 1 });
