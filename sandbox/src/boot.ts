@@ -53,6 +53,10 @@ import { identitySummary, verifyBundle, verifyStored } from "../../src/lib/swbn/
 //   parent -> boot    appos:erase                 the user deleted the app's last
 //                     local file: erases the origin's data and stored bundle
 //   boot   -> parent  appos:erased
+//   parent -> boot    appos:color-scheme { scheme: "light" | "dark" }  any
+//                     time, embedders too: kept in sessionStorage so the
+//                     app's first paint has it (inject.ts); app pages get
+//                     the same message after that.
 //
 // `bundle` is a Signed Web Bundle (.swbn). It is stored only after its
 // signatures and identity check out for this origin (verify.ts), and
@@ -210,12 +214,27 @@ async function eraseAppData() {
 /** Who may drive this page: an appOS shell, or an embedding site (frame-policy.ts). */
 const parent = parentFrame();
 /** What an embedding site may ask: open or load a bundle. Takeover, updates, URL apps and erase are appOS's. */
-const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url"]);
+const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url", "appos:color-scheme"]);
+
+/** Light or dark: shown here, and kept for the app's first paint (inject.ts reads it). */
+function setColorScheme(scheme: unknown) {
+  if (scheme !== "light" && scheme !== "dark") return;
+  document.documentElement.style.colorScheme = scheme;
+  try {
+    sessionStorage.setItem("appos:color-scheme", scheme);
+  } catch {
+    // Storage blocked: the app falls back to its media query.
+  }
+}
 
 window.addEventListener("message", async (event) => {
   if (event.source !== window.parent) return;
   if (!parent || !("trusted" in parent) || event.origin !== parent.origin) return;
   if (!parent.trusted && !EMBED_MESSAGES.has((event.data as { type?: string } | null)?.type ?? "")) return;
+  if ((event.data as { type?: unknown } | null)?.type === "appos:color-scheme") {
+    setColorScheme((event.data as { scheme?: unknown }).scheme);
+    return;
+  }
   const data = event.data as {
     type?: string;
     bundle?: unknown;

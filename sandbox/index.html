@@ -6,17 +6,12 @@
     <title>appOS sandbox</title>
     <meta name="color-scheme" content="light dark" />
     <style>
-      /* Same surface as the appOS dashboard, so nothing flashes. */
+      /* Same surface as the appOS dashboard, so nothing flashes. The shell's
+         appos:color-scheme sets :root's color-scheme (boot.ts). */
       :root {
         color-scheme: light dark;
-        background: #ffffff;
-        color: #6b6b6b;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          background: #0a0a0a;
-          color: #8f8f8f;
-        }
+        background: light-dark(#ffffff, #0a0a0a);
+        color: light-dark(#6b6b6b, #8f8f8f);
       }
       body {
         margin: 0;

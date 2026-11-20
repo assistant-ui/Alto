@@ -12,9 +12,12 @@
 //   host -> boot  appos:load { bundle, hash }   (unsigned: appos:load-url { bundle, url, hash })
 //   boot -> host  appos:loaded { identity }, then navigates to the app
 //   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
+//   host -> frame appos:color-scheme { scheme }  after appos:ready, after each
+//                 app page's appos:location, and on every change
 import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../src/lib/swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity";
 import { readBundleMeta } from "../../../src/lib/bundle-meta";
+import { colorSchemeMessage, watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme";
 import { serveAiPort, type AiService } from "./ai";
 
 /** The hosted sandbox: one origin per app identity. */
@@ -66,6 +69,13 @@ export interface EmbedOptions {
   src: string | URL | ArrayBuffer | Uint8Array;
   services?: Services;
   permissions?: Permissions;
+  /**
+   * Light or dark for the app. "system" (the default) follows this page's
+   * prefers-color-scheme. Pass your site's own theme to have the app follow
+   * your toggle. Sets the iframe's CSS color-scheme and tells the app, whose
+   * page gets the "dark" class on <html> before it paints.
+   */
+  colorScheme?: ColorSchemePreference;
   /**
    * The sandbox origin template, with `{key}` for the app's label. Default
    * DEFAULT_SANDBOX. The host's origin must be one of the sandbox's allowed
@@ -202,6 +212,16 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   const answered = new Map<Capability, boolean>();
   const asking = new Map<Capability, Promise<boolean>>();
   let destroyed = false;
+  /** Posts to the frame once its origin is known. */
+  let post: ((msg: unknown, transfer?: Transferable[]) => void) | undefined;
+  let scheme: ColorScheme = "light";
+  let preference = options.colorScheme ?? "system";
+  const setScheme = (next: ColorScheme) => {
+    scheme = next;
+    iframe.style.colorScheme = next;
+    post?.(colorSchemeMessage(next));
+  };
+  let unwatch = watchColorScheme(preference, setScheme);
 
   const fail = (error: unknown) => {
     if (destroyed) return;
@@ -245,11 +265,12 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       READY_TIMEOUT_MS,
     );
 
-    const post = (msg: unknown, transfer: Transferable[] = []) => iframe.contentWindow?.postMessage(msg, origin, transfer);
+    const send = (msg: unknown, transfer: Transferable[] = []) => iframe.contentWindow?.postMessage(msg, origin, transfer);
+    post = send;
     const sendBundle = () => {
       const copy = bundle.bytes.slice(0);
-      if (bundle.signed) post({ type: "appos:load", bundle: copy, hash: bundle.hash }, [copy]);
-      else post({ type: "appos:load-url", bundle: copy, url: bundle.id, hash: bundle.hash }, [copy]);
+      if (bundle.signed) send({ type: "appos:load", bundle: copy, hash: bundle.hash }, [copy]);
+      else send({ type: "appos:load-url", bundle: copy, url: bundle.id, hash: bundle.hash }, [copy]);
     };
 
     const onMessage = (event: MessageEvent) => {
@@ -260,13 +281,19 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       switch (type) {
         case "appos:ready":
           clearTimeout(silent);
-          post({ type: "appos:open", hash: bundle.hash });
+          // First, so the boot page keeps it for the app's first paint.
+          send(colorSchemeMessage(scheme));
+          send({ type: "appos:open", hash: bundle.hash });
           return;
         case "appos:need-bundle":
           sendBundle();
           return;
         case "appos:loaded":
           expectAppLoad = true;
+          return;
+        case "appos:location":
+          // A new app page (or a route change): it may have missed a change.
+          send(colorSchemeMessage(scheme));
           return;
         case "appos:error": {
           const d = event.data as { message?: unknown; code?: unknown };
@@ -284,7 +311,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           return;
         }
         case "appos:permission": {
-          const reply = (body: Record<string, unknown>) => post({ type: "appos:permission:reply", id, ...body });
+          const reply = (body: Record<string, unknown>) => send({ type: "appos:permission:reply", id, ...body });
           if (data?.cap !== "ai") {
             reply({ state: "denied" });
             return;
@@ -295,7 +322,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           return;
         }
         case "appos:open-settings":
-          post({ type: "appos:open-settings:reply", id });
+          send({ type: "appos:open-settings:reply", id });
           return;
         case "appos:voice": {
           // Voice speaks in events (appos-client's transcribe).
@@ -314,7 +341,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         port.postMessage({ error: { code: "unavailable", message } });
         port.close();
       }
-      if (UNSERVED_REQUESTS.has(type)) post({ type: `${type}:reply`, id, error: "unavailable", message });
+      if (UNSERVED_REQUESTS.has(type)) send({ type: `${type}:reply`, id, error: "unavailable", message });
     };
     const onLoad = () => {
       if (!expectAppLoad) return;
@@ -337,9 +364,17 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   return {
     update(next) {
       live = next;
+      const nextPreference = next.colorScheme ?? "system";
+      if (nextPreference !== preference) {
+        preference = nextPreference;
+        unwatch();
+        unwatch = watchColorScheme(preference, setScheme);
+      }
     },
     destroy() {
       destroyed = true;
+      unwatch();
+      post = undefined;
       abort.abort();
       for (const c of cleanups.splice(0)) c();
       iframe.removeAttribute("src");

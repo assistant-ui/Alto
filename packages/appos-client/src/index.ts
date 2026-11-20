@@ -12,7 +12,12 @@
 // given: requests go through the backend handle (`backend.fetch`,
 // `backend.connect`), a MessagePort to the appOS shell, which adds the app's
 // token and sends them on. The app never sees a token or a key.
+//
+// Light or dark comes from the shell too (theme.ts): appos.theme.get().
 import { updateRequiredText } from "./update-text";
+import { theme } from "./theme";
+
+export { theme, type ColorScheme } from "./theme";
 
 const VERSION_KEY = "appos:version";
 /** Request bodies through the handle, like the cloud's own cap. */
@@ -1099,6 +1104,8 @@ export const appos = {
   ai: { stream: aiStream },
   /** Live transcription through the shell (the "microphone" capability). */
   voice: { transcribe },
+  /** Light or dark, from the shell: get(), onChange(fn), autoApply(false). Applied to <html> by default. */
+  theme,
 };
 
 export default appos;

@@ -24,6 +24,7 @@ import { forwardPinch, pinchInPage, readInnerPinch } from "../canvas/pinch";
 import { askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permissions";
 import { serveAi } from "./capabilities/ai";
 import { serveVoice } from "./capabilities/voice";
+import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-scheme";
 
 /** Where each grain was opened from, when it was a share link: sign-in comes back there. */
 export const launchLinks = new Map<string, string>();
@@ -299,6 +300,15 @@ export function launch(
   let latest: Promise<InstalledApp> | undefined;
   const currentApp = () => (latest ??= getApp(app.id).then((a) => a ?? app));
   const offApps = onAppsChanged(() => (latest = undefined));
+  // The dashboard's own light or dark (it follows the system): on the frame
+  // element, and as appos:color-scheme to each page it shows.
+  let scheme: ColorScheme = "light";
+  const sendScheme = () => iframe.contentWindow?.postMessage(colorSchemeMessage(scheme), origin);
+  const offScheme = watchColorScheme("system", (next) => {
+    scheme = next;
+    iframe.style.colorScheme = next;
+    sendScheme();
+  });
 
   const reveal = () => {
     if (revealed || disposed) return;
@@ -338,6 +348,8 @@ export function launch(
 
     switch (data?.type) {
       case "appos:ready":
+        // First, so the boot page keeps it for the app's first paint.
+        sendScheme();
         hash ??= await sha256Hex(app.bundle);
         if (disposed) return;
         if (app.remote) {
@@ -399,8 +411,10 @@ export function launch(
       }
       case "appos:location":
         if (typeof data.path === "string") onLocation?.(data.path);
-        // A new document's runtime asks nothing; tell it who owns pinch.
+        // A new document's runtime asks nothing; tell it who owns pinch,
+        // and the current scheme (it may have changed since the boot page).
         post({ type: "appos:pinch-mode", forward: pinchToCanvas });
+        sendScheme();
         break;
       case "appos:pinch": {
         if (!pinchToCanvas) break;
@@ -527,6 +541,7 @@ export function launch(
     disposed = true;
     unmark();
     offApps();
+    offScheme();
     for (const close of backendPorts) close();
     clearTimeout(timer);
     window.removeEventListener("message", onMessage);

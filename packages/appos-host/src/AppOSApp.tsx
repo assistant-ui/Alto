@@ -24,7 +24,9 @@ const LABELS: Record<Capability, string> = { ai: "use AI" };
  * An appOS app in a sandboxed frame, with this page as its shell. `services`
  * answer its capability calls; `permissions` are the defaults ("prompt" when
  * missing). Without onPermissionRequest, a "prompt" shows a small built-in
- * question over the frame. Changing services, permissions or callbacks
+ * question over the frame. `colorScheme` ("light", "dark", default
+ * "system") is the app's light or dark; pass the site's theme to have the
+ * app follow it. Changing services, permissions, colorScheme or callbacks
  * doesn't reload the app; changing `src` or `sandbox` does.
  */
 export function AppOSApp({ src, sandbox, className, style, title, ...live }: AppOSAppProps) {
@@ -84,7 +86,12 @@ export function AppOSApp({ src, sandbox, className, style, title, ...live }: App
   };
 
   return (
-    <div className={className} style={{ position: "relative", ...style }} data-appos-app={app?.id}>
+    <div
+      className={className}
+      // The loading, error and permission overlays follow the app's scheme too.
+      style={{ position: "relative", colorScheme: live.colorScheme && live.colorScheme !== "system" ? live.colorScheme : undefined, ...style }}
+      data-appos-app={app?.id}
+    >
       <iframe
         ref={frame}
         title={title ?? app?.name ?? "appOS app"}

@@ -3,8 +3,9 @@ import { frameParent } from "./frame-policy";
 
 // A small script the service worker puts at the top of every HTML document
 // it serves. It forwards the app's console output and errors to the appOS
-// parent (for the log panel and get_app_logs) and reports the current path,
-// so a dev reload can come back to the same page.
+// parent (for the log panel and get_app_logs), reports the current path,
+// so a dev reload can come back to the same page, and applies the shell's
+// light or dark scheme before the app paints.
 
 /**
  * Runs inside the app's page. Kept free of imports; it is stringified, with
@@ -28,6 +29,49 @@ function apposAgent(parents: string[], suffixes: string[], policy: typeof frameP
   }
   if (!("trusted" in parent)) return;
   const target = parent.origin;
+
+  // Light or dark, from the shell (src/lib/color-scheme.ts). Applied here,
+  // before the app's own scripts and its first paint: the "dark" class on
+  // <html> and its color-scheme, unless <html data-appos-theme="manual">.
+  // data-appos-color-scheme always says the shell's scheme; appos-client's
+  // theme reads it and hears the "appos:color-scheme" event. The boot page
+  // keeps the first value in sessionStorage; later ones come as messages.
+  const root = document.documentElement;
+  const SCHEME_KEY = "appos:color-scheme";
+  const applyScheme = (scheme: "light" | "dark") => {
+    const changed = root.dataset.apposColorScheme !== scheme;
+    root.dataset.apposColorScheme = scheme;
+    if (root.dataset.apposTheme !== "manual") {
+      root.classList.toggle("dark", scheme === "dark");
+      root.style.colorScheme = scheme;
+    }
+    if (changed) window.dispatchEvent(new CustomEvent("appos:color-scheme", { detail: scheme }));
+  };
+  let stored: string | null = null;
+  try {
+    stored = sessionStorage.getItem(SCHEME_KEY);
+  } catch {
+    // Storage blocked: fall back to the media query.
+  }
+  applyScheme(
+    stored === "light" || stored === "dark"
+      ? stored
+      : matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light",
+  );
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent || e.origin !== target) return;
+    const d = e.data as { type?: unknown; scheme?: unknown } | null;
+    if (!d || d.type !== "appos:color-scheme" || (d.scheme !== "light" && d.scheme !== "dark")) return;
+    try {
+      sessionStorage.setItem(SCHEME_KEY, d.scheme);
+    } catch {
+      // The next page falls back to the media query.
+    }
+    applyScheme(d.scheme);
+  });
+
   const post = (data: unknown) => {
     try {
       window.parent.postMessage(data, target);
