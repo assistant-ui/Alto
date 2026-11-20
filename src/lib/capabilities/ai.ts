@@ -73,7 +73,7 @@ function plainPart(part: Record<string, unknown>): Record<string, unknown> | und
  * { done } or { error }, out. { abort } from the app stops it. `allowed`
  * runs the permission check (and prompt) first.
  */
-export function serveAi(port: MessagePort, allowed: () => Promise<boolean>): () => void {
+export function serveAi(port: MessagePort, allowed: () => Promise<boolean>, onNotConfigured?: () => void): () => void {
   const abort = new AbortController();
   const send = (m: unknown) => {
     try {
@@ -101,7 +101,10 @@ export function serveAi(port: MessagePort, allowed: () => Promise<boolean>): () 
       }
       send({ done: true });
     } catch (err) {
-      send({ error: plainError(err) });
+      const error = plainError(err);
+      // The shell offers Settings itself; the app only sees the code.
+      if (error.code === "not-configured") onNotConfigured?.();
+      send({ error });
     } finally {
       port.close();
     }

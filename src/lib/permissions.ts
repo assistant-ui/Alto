@@ -125,3 +125,30 @@ export function answerPrompt(id: number, grant: Grant | undefined) {
   p.answer(grant);
   changed();
 }
+
+// --- "Set up AI": an app's AI call failed because no provider is set up.
+// The shell offers Settings itself, so apps need no button for it. One
+// notice at a time; more failures while it shows change nothing.
+
+export interface SetupNotice {
+  appName: string;
+  icon?: string;
+  appKey: string;
+}
+
+let setup: SetupNotice | undefined;
+
+export function currentSetupNotice(): SetupNotice | undefined {
+  return setup;
+}
+
+export function askToSetUpAi(app: { name: string; icon?: string; key: string }) {
+  if (setup) return;
+  setup = { appName: app.name, icon: app.icon, appKey: app.key };
+  changed();
+}
+
+export function dismissSetupNotice() {
+  setup = undefined;
+  changed();
+}

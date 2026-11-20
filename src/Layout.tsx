@@ -28,7 +28,7 @@ export function Layout() {
   useEffect(() => {
     const open = (e: Event) => navigate(`/apps/${(e as CustomEvent<string>).detail}`);
     window.addEventListener(OPEN_GRAIN, open);
-    // An app's "Set up AI" button (appos.openSettings()).
+    // The shell's "Set up AI" prompt, or an app's appos.openSettings().
     const settings = () => navigate("/settings");
     window.addEventListener(OPEN_SETTINGS, settings);
     return () => {

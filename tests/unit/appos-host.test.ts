@@ -1,0 +1,220 @@
+// appos-host: the AI wire between an embedded app, the host page and the
+// host's gateway, and the bundle checks the host runs before booting.
+import { describe, expect, it } from "vitest";
+import { AiError, sanitizeAiOptions } from "../../packages/appos-host/src/ai-call";
+import { aiGateway, serveAiPort, type AiService } from "../../packages/appos-host/src/ai";
+import { aiErrorResponse, aiResponse } from "../../packages/appos-host/src/server";
+import { EmbedError, loadBundle, sandboxOrigin } from "../../packages/appos-host/src/embed";
+import { didKeyFor, labelForId } from "../../src/lib/swbn/identity";
+import { signBundle, webCryptoSigner } from "../../src/lib/swbn/integrity";
+import { packFiles } from "../../src/lib/pack";
+
+const prompt = [{ role: "user", content: [{ type: "text", text: "Hi" }] }];
+
+describe("sanitizeAiOptions", () => {
+  it("keeps call options and drops the rest", () => {
+    const out = sanitizeAiOptions({
+      prompt,
+      maxOutputTokens: 10,
+      headers: { authorization: "x" },
+      abortSignal: "nope",
+      providerOptions: { anthropic: { container: "c", mcpServers: [], thinking: { type: "enabled" } } },
+    });
+    expect(out).toEqual({ prompt, maxOutputTokens: 10, providerOptions: { anthropic: { thinking: { type: "enabled" } } } });
+  });
+
+  it("refuses calls without a prompt, and huge ones", () => {
+    expect(() => sanitizeAiOptions({})).toThrow(AiError);
+    expect(() => sanitizeAiOptions(null)).toThrow(/call options/);
+    expect(() => sanitizeAiOptions({ prompt: ["x".repeat(4 * 1024 * 1024)] })).toThrow(expect.objectContaining({ code: "too-large" }));
+  });
+});
+
+/** A fake LanguageModelV4 that streams `parts`. */
+function fakeModel(parts: Record<string, unknown>[], seen: Record<string, unknown>[] = []) {
+  return {
+    async doStream(options: Record<string, unknown>) {
+      seen.push(options);
+      return {
+        stream: new ReadableStream({
+          start(c) {
+            for (const p of parts) c.enqueue(p);
+            c.close();
+          },
+        }),
+      };
+    },
+  };
+}
+
+async function collect(service: AiService, options: Record<string, unknown> = { prompt }) {
+  const out: Record<string, unknown>[] = [];
+  for await (const p of service({ options, signal: new AbortController().signal }) as AsyncIterable<Record<string, unknown>>) out.push(p);
+  return out;
+}
+
+/** aiGateway against aiResponse, with `fetch` going straight to `handler`. */
+function wire(handler: (body: unknown) => Promise<Response>) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => handler(JSON.parse(String(init.body)))) as typeof fetch;
+  return () => (globalThis.fetch = realFetch);
+}
+
+describe("aiGateway + aiResponse", () => {
+  it("streams parts from the gateway's model, filtered, in order", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const hints: (string | undefined)[] = [];
+    const model = fakeModel(
+      [
+        { type: "stream-start", warnings: [] },
+        { type: "response-metadata", timestamp: new Date(0) },
+        { type: "raw", rawValue: { secret: 1 } },
+        { type: "text-delta", id: "1", delta: "Hi " },
+        { type: "text-delta", id: "1", delta: "there" },
+        { type: "finish", finishReason: "stop", usage: {} },
+      ],
+      seen,
+    );
+    const restore = wire((body) =>
+      aiResponse(body, {
+        model: (hint) => {
+          hints.push(hint);
+          return model as never;
+        },
+      }),
+    );
+    try {
+      const parts = await collect(async function* (req) {
+        yield* aiGateway({ url: "/api/ai" })({ ...req, model: "claude-x" }) as AsyncIterable<never>;
+      });
+      expect(parts.map((p) => p.type)).toEqual(["stream-start", "response-metadata", "text-delta", "text-delta", "finish"]);
+      expect(parts[1].timestamp).toBeInstanceOf(Date);
+      expect(hints).toEqual(["claude-x"]);
+      expect(seen[0].prompt).toEqual(prompt);
+      expect(seen[0].abortSignal).toBeInstanceOf(AbortSignal);
+    } finally {
+      restore();
+    }
+  });
+
+  it("passes a 429 through with its code and message", async () => {
+    const restore = wire(async () => aiErrorResponse(429, "rate-limited", "Too many requests. Try again in 20 s.", { "retry-after": "20" }));
+    try {
+      await expect(collect(aiGateway({ url: "/api/ai" }))).rejects.toMatchObject({ code: "rate-limited", message: "Too many requests. Try again in 20 s." });
+    } finally {
+      restore();
+    }
+  });
+
+  it("calls a 429 without a body rate-limited too", async () => {
+    const restore = wire(async () => new Response("slow down", { status: 429 }));
+    try {
+      await expect(collect(aiGateway({ url: "/api/ai" }))).rejects.toMatchObject({ code: "rate-limited" });
+    } finally {
+      restore();
+    }
+  });
+
+  it("answers 400 to a bad call, without calling the model", async () => {
+    let called = false;
+    const res = await aiResponse({ options: { nope: 1 } }, { model: () => ((called = true), fakeModel([])) as never });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: { code: "bad-request", message: "ai needs a prompt." } });
+    expect(called).toBe(false);
+  });
+
+  it("ends the stream with the model's error", async () => {
+    const res = await aiResponse(
+      { options: { prompt } },
+      {
+        model: () => ({
+          doStream: async () => {
+            throw Object.assign(new Error("overloaded"), { statusCode: 529 });
+          },
+        }),
+      },
+    );
+    const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines).toEqual([{ error: { code: "provider", message: "overloaded" } }]);
+  });
+});
+
+/** Runs serveAiPort on one end of a channel and a call from the other. */
+async function call(service: AiService | undefined, allowed: () => Promise<boolean>) {
+  const ch = new MessageChannel();
+  serveAiPort(ch.port1, service, allowed);
+  const got: Record<string, unknown>[] = [];
+  return new Promise<Record<string, unknown>[]>((resolve) => {
+    ch.port2.onmessage = (e) => {
+      got.push(e.data);
+      if (e.data.done || e.data.error) {
+        ch.port2.close();
+        resolve(got);
+      }
+    };
+    ch.port2.postMessage({ op: "stream", options: { prompt, headers: { a: "b" } }, model: "m" });
+  });
+}
+
+describe("serveAiPort", () => {
+  const echo: AiService = async function* ({ options, model }) {
+    yield { type: "text-delta", id: "1", delta: `${model}:${Object.keys(options).join(",")}` };
+  };
+
+  it("serves a granted call with the host's service", async () => {
+    expect(await call(echo, async () => true)).toEqual([{ part: { type: "text-delta", id: "1", delta: "m:prompt" } }, { done: true }]);
+  });
+
+  it("refuses when the permission is denied, before calling the service", async () => {
+    let called = false;
+    const got = await call(async function* () {
+      called = true;
+    }, async () => false);
+    expect(got).toEqual([{ error: { code: "denied", message: expect.any(String) } }]);
+    expect(called).toBe(false);
+  });
+
+  it("says unavailable when the host has no AI service", async () => {
+    expect(await call(undefined, async () => true)).toEqual([{ error: { code: "unavailable", message: expect.any(String) } }]);
+  });
+
+  it("passes the service's error code to the app", async () => {
+    const got = await call(async function* () {
+      throw new AiError("rate-limited", "Slow down.");
+    }, async () => true);
+    expect(got).toEqual([{ error: { code: "rate-limited", message: "Slow down." } }]);
+  });
+});
+
+describe("loadBundle", () => {
+  async function signed() {
+    const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    const raw = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+    const did = didKeyFor(raw);
+    const wbn = packFiles([{ path: "/index.html", body: "<!doctype html><title>Hi</title>" }]);
+    return { did, bytes: await signBundle(wbn, did, [webCryptoSigner(pair.privateKey, raw)]) };
+  }
+
+  it("reads the identity and origin label of a signed bundle", async () => {
+    const { did, bytes } = await signed();
+    const b = await loadBundle(bytes);
+    expect(b.did).toBe(did);
+    expect(b.key).toBe(await labelForId(did));
+    expect(b.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(sandboxOrigin("https://{key}.apps.auiusercontent.com", b.key)).toBe(`https://${b.key}.apps.auiusercontent.com`);
+  });
+
+  it("refuses unsigned and tampered bundles", async () => {
+    const wbn = packFiles([{ path: "/index.html", body: "x" }]);
+    await expect(loadBundle(wbn)).rejects.toMatchObject({ code: "unsigned" });
+    const { bytes } = await signed();
+    const tampered = bytes.slice();
+    tampered[tampered.length - 5] ^= 1;
+    await expect(loadBundle(tampered)).rejects.toBeInstanceOf(EmbedError);
+    await expect(loadBundle(tampered)).rejects.toMatchObject({ code: "bad-signature" });
+  });
+
+  it("needs {key} in the sandbox template", () => {
+    expect(() => sandboxOrigin("https://apps.example.com", "abc")).toThrow(/\{key\}/);
+  });
+});

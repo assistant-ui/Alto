@@ -20,7 +20,7 @@ import { compareReleases, type Release } from "./swbn/release";
 import { logFromMessage, markRunning, pushLog } from "./logs";
 import { installVerifiedUpdate } from "./updates";
 import { forwardPinch, pinchInPage, readInnerPinch } from "../canvas/pinch";
-import { grantsOf, isCapability, requestPermission } from "./permissions";
+import { askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permissions";
 import { serveAi } from "./capabilities/ai";
 import { serveVoice } from "./capabilities/voice";
 
@@ -438,7 +438,7 @@ export function launch(
         const a = await currentApp();
         backendPorts.push(
           data.type === "appos:ai"
-            ? serveAi(port, () => requestPermission(a, "ai"))
+            ? serveAi(port, () => requestPermission(a, "ai"), () => askToSetUpAi(a))
             : serveVoice(port, a.bundleId, () => requestPermission(a, "microphone")),
         );
         break;
