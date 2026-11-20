@@ -220,6 +220,7 @@ const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url", "a
 function setColorScheme(scheme: unknown) {
   if (scheme !== "light" && scheme !== "dark") return;
   document.documentElement.style.colorScheme = scheme;
+  document.documentElement.dataset.scheme = scheme;
   try {
     sessionStorage.setItem("appos:color-scheme", scheme);
   } catch {

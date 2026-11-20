@@ -5,6 +5,7 @@
 // prefers-color-scheme, so there only the class (and color-scheme) follow.
 import { expect, test, type Page } from "@playwright/test";
 import { aiProbeWbn, signedAiProbe } from "./ai-probe";
+import { labelForId } from "../../src/lib/swbn/identity";
 import { SANDBOX_PORT, appFrame, dropFile, openApp, openApps } from "./helpers";
 
 const SANDBOX = `http://{key}.localhost:${SANDBOX_PORT}`;
@@ -78,4 +79,21 @@ test("the dashboard passes its own theme to the apps it opens", async ({ page, b
   await expect(scheme).toHaveText("class:dark mq:dark");
   await page.emulateMedia({ colorScheme: "light" });
   await expect(scheme).toHaveText("class:light mq:light");
+});
+
+test("the boot page shows the site's scheme, not the system's", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/tests/e2e/embed/index.html");
+  const origin = SANDBOX.replace("{key}", await labelForId((await signedAiProbe()).did));
+  // A bare boot page: once it says ready, the scheme alone.
+  await page.evaluate(async (origin) => {
+    const f = document.createElement("iframe");
+    f.src = `${origin}/__appos/boot.html`;
+    const ready = new Promise((r) => addEventListener("message", (e) => e.source === f.contentWindow && r(undefined)));
+    document.body.append(f);
+    await ready;
+    f.contentWindow!.postMessage({ type: "appos:color-scheme", scheme: "dark" }, origin);
+  }, origin);
+  const boot = page.frames().find((f) => f.url().includes("/__appos/boot.html"))!;
+  await expect.poll(() => boot.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgb(10, 10, 10)");
 });

@@ -131,7 +131,10 @@ Only light or dark crosses over: no colors or fonts. Two channels carry it:
 So in every browser an app follows when it uses class-based dark mode
 (Tailwind's `dark:` with `@custom-variant dark (&:is(.dark *))`, shadcn),
 `light-dark()`, or system colors (`Canvas`, `CanvasText`). Only the media
-query alone is WebKit-only.
+query alone is WebKit-only. Watch `light-dark()` in a build: Vite's
+default CSS target (lightningcss) rewrites it into a media query, which
+then follows the system again. Raise `build.cssTarget` (Chrome 123,
+Safari 17.5) or use the class.
 
 In the app, `appos-client`'s `theme` reads it:
 `theme.get()` (`"light"` or `"dark"`), `theme.onChange(fn)` (returns an
