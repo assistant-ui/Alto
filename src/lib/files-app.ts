@@ -1,0 +1,36 @@
+// The Files app (01-spec/01-app-files.md, "The Files app"): a real app from
+// the App Store, and the only one that may list the user's files across
+// apps. It sees where each file is (host, app, title, size, when), never its
+// data, and can ask the shell to open one in its own app. The capability is
+// the shell's to give, by DID: no prompt, no grant in Settings. The DID is a
+// did:web on appOS's own domain, so only appOS's key signs a bundle that
+// passes as it.
+import { actorHosts } from "./actors/hosts";
+import { fileIndex, loadAllFiles, openHomeFile, type FileIndex } from "./files";
+
+export const FILES_APP_DID = "did:web:appos.assistant-ui.workers.dev:apps:files";
+
+/** Dev builds only (the e2e suite signs its own copy with a did:key): a DID that passes as the Files app. */
+export const DEV_FILES_DID = "appos:dev-files-did";
+
+/** Whether the app with this DID may list every file (appos.files.all) and open one in its app. */
+export function mayListFiles(did: string): boolean {
+  if (did === FILES_APP_DID) return true;
+  if (!import.meta.env.DEV) return false;
+  try {
+    return localStorage.getItem(DEV_FILES_DID) === did;
+  } catch {
+    return false;
+  }
+}
+
+/** appos.files.all(): every file on every host, read-only. */
+export async function allFiles(): Promise<FileIndex> {
+  return fileIndex(await loadAllFiles(), actorHosts().map((h) => h.id));
+}
+
+/** appos.files.openInApp(key): the grain to open, for a file appos.files.all() listed. */
+export async function grainToOpen(key: string): Promise<string | undefined> {
+  const f = (await loadAllFiles()).find((x) => x.key === key);
+  return f && openHomeFile(f);
+}

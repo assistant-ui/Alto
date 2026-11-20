@@ -14,6 +14,7 @@ import { parseActorId } from "./actors/model";
 import { getGrain, takeRemoved, updateGrain, type Grain } from "./grains";
 import { newFile } from "./files";
 import { pickFiles } from "./picker";
+import { allFiles, grainToOpen, mayListFiles } from "./files-app";
 import { MAX_FILE_BYTES, byteLength, liveFileUrl } from "../livefile/protocol";
 import { serveLiveFile } from "../livefile/serve";
 import { compareReleases, type Release } from "./swbn/release";
@@ -87,6 +88,16 @@ async function cloudRequest(app: InstalledApp, grain: Grain | undefined, msg: Re
       const picked = await pickFiles(current, { multiple: msg.multiple === true });
       if (!picked) throw new CloudError("cancelled", "Nothing was picked.");
       return picked;
+    }
+    case "appos:files-all":
+    case "appos:files-open-in": {
+      // The Files app only: every file's place, never its data (src/lib/files-app.ts).
+      if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app lists every file.");
+      if (msg.type === "appos:files-all") return { ...(await allFiles()) };
+      const id = typeof msg.key === "string" ? await grainToOpen(msg.key) : undefined;
+      if (!id) throw new CloudError("no-file", "That file is gone.");
+      window.dispatchEvent(new CustomEvent(OPEN_GRAIN, { detail: id }));
+      return {};
     }
     case "appos:set-title": {
       // The app names the file it runs, as a document names itself.
@@ -468,6 +479,8 @@ export function launch(
       case "appos:hello":
       case "appos:new-grain":
       case "appos:files-open":
+      case "appos:files-all":
+      case "appos:files-open-in":
       case "appos:set-title":
       case "appos:share-link":
       case "appos:share-file":

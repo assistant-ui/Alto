@@ -100,6 +100,32 @@ interface Hello {
  * grains existed. A cloud grain is an actor someone shared: open it with
  * appos.actors.open(grain.actor).
  */
+/** One file in appos.files.all(): where it is and what it is, never its data. */
+export interface IndexedFile {
+  key: string;
+  title: string;
+  app: { did: string; name: string; icon?: string };
+  /** "device", "cloud" or a host's name. */
+  host: string;
+  hostLabel: string;
+  /** Where it is stored, in words. */
+  location: string;
+  size?: number;
+  /** When it was last opened on this device. */
+  at?: number;
+  shared?: true;
+  /** A workspace: how many files it names. */
+  workspace?: number;
+  /** Its app isn't on this device yet: opening the file gets it. */
+  install?: true;
+}
+
+/** appos.files.all(): every host (this device first) and every file. */
+export interface FileIndex {
+  hosts: { id: string; label: string }[];
+  files: IndexedFile[];
+}
+
 export interface Grain {
   id: string;
   kind: "local" | "cloud";
@@ -1028,6 +1054,18 @@ export const appos = {
         if (e instanceof CloudError && e.code === "cancelled") return null;
         throw e;
       }
+    },
+    /**
+     * The Files app only (did:web:appos.assistant-ui.workers.dev:apps:files):
+     * every file of every app, on this device and every host, read-only:
+     * where each is, never its data. Other apps get CloudError "forbidden".
+     */
+    all(): Promise<FileIndex> {
+      return ask<FileIndex>("appos:files-all", {}, 60_000);
+    },
+    /** The Files app only: opens a file all() listed in its own app, in a tab. */
+    openInApp(key: string): Promise<void> {
+      return ask<void>("appos:files-open-in", { key }, 60_000);
     },
   },
   /** Makes a new file of this app (an actor when it has them) and opens it in its own tab. */

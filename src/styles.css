@@ -1364,7 +1364,7 @@ button.app-icon {
   font-weight: 500;
   color: var(--muted);
 }
-.home-apps {
+.home-view {
   gap: 6px;
   font-size: 12px;
 }
@@ -1458,21 +1458,49 @@ button.file-row-open {
 .home-found {
   margin-bottom: 24px;
 }
-.apps-sheet {
-  width: min(520px, calc(100vw - 32px));
+/* Home's apps (decision 26). */
+.home-grid {
+  margin-top: 16px;
 }
-.apps-sheet h2 {
-  margin-bottom: 16px;
-}
-.apps-sheet .app-grid {
+.home-found {
   --icon: 60px;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
   gap: 20px 4px;
 }
 @media (max-width: 520px) {
-  .apps-sheet .app-grid {
+  .home-found {
     grid-template-columns: repeat(4, 1fr);
   }
+}
+
+/* App info's Files: the app's files and where each is stored. */
+.app-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.app-files-head h3 {
+  margin: 0;
+}
+.app-files-head button {
+  font-size: 12px;
+}
+.app-files .file-list {
+  margin-top: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.app-files .file-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-files-empty {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 /* Sheets: an app's files, a folder, the folder picker, confirms. */

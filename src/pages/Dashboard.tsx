@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { AppIcon } from "../components/AppIcon";
-import { AppInfo } from "../components/AppInfo";
+import { AppInfo, ago } from "../components/AppInfo";
 import {
-  AppsSheet,
+  AppGrid,
   BuiltinSheet,
   ConfirmDialog,
-  LauncherSheet,
   Menu,
   OPEN_URL,
   OpenUrlSheet,
@@ -43,19 +42,7 @@ import { releaseLabel } from "../lib/swbn/release";
 import { useTabs } from "../lib/tabs";
 import { desktop, isBrowserId, isTerminalId, newBrowserId, newTerminalId, STORE_ID } from "../terminal/bridge";
 
-/** How long ago, tersely: "now", "5m", "3h", "2d", or a date. */
-export function ago(t: number, now = Date.now()): string {
-  const s = Math.max(0, (now - t) / 1000);
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
-  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
 type Sheet =
-  | { kind: "apps" }
-  | { kind: "launcher"; appId: string }
   | { kind: "info"; appId: string }
   | { kind: "open-url" }
   | { kind: "trash" }
@@ -90,11 +77,26 @@ function builtinApps(): Builtin[] {
 }
 
 /**
- * Home: the user's files, from every host the shell is signed in to and this
- * device, newest first (src/lib/files.ts). Apps are behind Apps. `query`
- * filters by name (the canvas launcher's search, src/canvas/Launcher.tsx).
+ * What Home shows first. App-centric (decision 26): the apps; opening one
+ * goes straight into it. "files" is the files-first Home from before it,
+ * kept as Recent files.
+ */
+export const HOME_VIEW: "apps" | "files" = "apps";
+/** The view Home was left on: until a reload, Home comes back to it. */
+let lastView: "apps" | "files" = HOME_VIEW;
+
+/**
+ * Home: the user's apps (decision 26), and behind Recent files, their files
+ * from every host the shell is signed in to and this device, newest first
+ * (src/lib/files.ts). `query` filters both by name (the canvas launcher's
+ * search, src/canvas/Launcher.tsx).
  */
 export function Dashboard({ query = "" }: { query?: string } = {}) {
+  const [view, setViewState] = useState<"apps" | "files">(lastView);
+  const setView = (v: "apps" | "files") => {
+    lastView = v;
+    setViewState(v);
+  };
   const [apps, setApps] = useState<Map<string, AppSummary> | null>(null);
   const [grains, setGrains] = useState<Grain[]>([]);
   const [actors, setActors] = useState<Map<string, ActorEntry[]>>(new Map());
@@ -193,9 +195,8 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
     navigate(`/apps/${grainId}`);
   };
 
-  /** An app opened without a file: the home rule, else its only file, a new one, or its list. */
-  const launch = (appId: string) =>
-    openApp(appId).then((id) => (id ? go(id) : setSheet({ kind: "launcher", appId })), fail);
+  /** An app opened without a file: the home rule, else its last-used file, or a new one. */
+  const launch = (appId: string) => openApp(appId).then(go, fail);
 
   // appOS's menu: Open by URL.
   useEffect(() => {
@@ -213,7 +214,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
     if (handled.current.has(installUrl)) return;
     handled.current.add(installUrl);
     installFromUrl(installUrl).then(
-      (app) => void openApp(app.id).then((id) => (id ? go(id) : setSheet({ kind: "launcher", appId: app.id })), fail),
+      (app) => void openApp(app.id).then(go, fail),
       (e: Error) => setError(`Could not install ${installUrl}: ${e.message}`),
     );
   }, [installUrl, setParams]);
@@ -306,7 +307,6 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
   function appMenuItems(app: AppSummary): MenuItem[] {
     return [
       { label: "New", run: () => void makeNew(app.id).catch(fail) },
-      { label: "Files", run: () => setSheet({ kind: "launcher", appId: app.id }) },
       { label: "App info", run: () => setSheet({ kind: "info", appId: app.id }) },
       ...(app.remote
         ? []
@@ -327,15 +327,8 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
         icon: a.icon,
         appKey: a.key,
         update: a.updates?.available && releaseLabel(a.updates.available),
-        open: () => {
-          setSheet(null);
-          void launch(a.id);
-        },
-        // Apps is modal (the page under it is inert): the menu replaces it.
-        menu: (x, y) => {
-          setSheet(null);
-          setMenu({ label: a.name, x, y, items: appMenuItems(a) });
-        },
+        open: () => void launch(a.id),
+        menu: (x, y) => setMenu({ label: a.name, x, y, items: appMenuItems(a) }),
       }),
     ),
     ...builtins.map(
@@ -344,10 +337,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
         name: b.name,
         icon: b.icon,
         appKey: b.key,
-        open: () => {
-          setSheet(null);
-          openBuiltin(b);
-        },
+        open: () => openBuiltin(b),
       }),
     ),
     ...(store
@@ -357,17 +347,14 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
             name: "App Store",
             icon: "/icons/store.svg",
             appKey: "store",
-            open: () => {
-              setSheet(null);
-              navigate(`/apps/${STORE_ID}`);
-            },
+            open: () => navigate(`/apps/${STORE_ID}`),
           },
         ]
       : []),
   ].filter((a) => matches(a.name));
 
   const infoApp = sheet?.kind === "info" ? apps?.get(sheet.appId) : undefined;
-  const launcherApp = sheet?.kind === "launcher" ? apps?.get(sheet.appId) : undefined;
+  const showFiles = view === "files" || !!q;
 
   return (
     <div className="home">
@@ -377,41 +364,41 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
         </p>
       )}
       <div className="home-head">
-        <h2 id="files-title">Files</h2>
+        <h2 id="home-title">{view === "apps" ? "Apps" : "Recent files"}</h2>
         <span className="home-head-actions">
           {trashed.length > 0 && (
             <button type="button" className="ghost home-trash" aria-haspopup="dialog" onClick={() => setSheet({ kind: "trash" })}>
               Trash
             </button>
           )}
-          <button type="button" className="ghost home-apps" aria-haspopup="dialog" onClick={() => setSheet({ kind: "apps" })}>
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
-            {[3, 8, 13].flatMap((x) => [3, 8, 13].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.4" fill="currentColor" />))}
-          </svg>
-          Apps
-        </button>
+          {view === "apps" ? (
+            <button type="button" className="ghost home-view" onClick={() => setView("files")}>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+                <path d="M8 3.5V8l3 2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+              </svg>
+              Recent files
+            </button>
+          ) : (
+            <button type="button" className="ghost home-view" onClick={() => setView("apps")}>
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+                {[3, 8, 13].flatMap((x) => [3, 8, 13].map((y) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.4" fill="currentColor" />))}
+              </svg>
+              Apps
+            </button>
+          )}
         </span>
       </div>
-      {/* A search finds apps too (the canvas launcher's "Search apps and files"). */}
-      {q && appItems.length > 0 && (
-        <ul className="app-grid home-found" aria-label="Apps">
-          {appItems.map((a) => (
-            <li key={a.key} data-id={a.key}>
-              <button type="button" className="app-icon" onClick={a.open}>
-                <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
-                <span className="app-label">{a.name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {apps && shownFiles.length === 0 && !(q && appItems.length) && (
+      {/* The apps first; a search (the canvas launcher's "Search apps and files") finds files too. */}
+      {(view === "apps" || q) && appItems.length > 0 && <AppGrid items={appItems} className={view === "apps" ? "home-grid" : "home-found"} />}
+      {apps && view === "apps" && !q && appItems.length === 0 && <p className="home-empty">No apps yet. Drag an app file here, or get one in the App Store.</p>}
+      {apps && showFiles && shownFiles.length === 0 && !(q && appItems.length) && (
         <p className="home-empty">
-          {q ? "Nothing matches." : apps.size === 0 ? "No files yet. Drag an app file here." : "No files yet. Open an app in Apps."}
+          {q ? "Nothing matches." : apps.size === 0 ? "No files yet. Drag an app file here." : "No files yet. Open an app."}
         </p>
       )}
-      {shownFiles.length > 0 && (
-        <ul className="files" aria-labelledby="files-title">
+      {showFiles && shownFiles.length > 0 && (
+        <ul className="files" aria-label={view === "apps" ? "Files" : "Recent files"}>
           {shownFiles.map((f) => (
             <li key={f.key} className="file-row" data-file={f.key} data-host={f.host}>
               <button
@@ -469,24 +456,20 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
       )}
 
       {menu && <Menu {...menu} onClose={closeMenu} />}
-      {sheet?.kind === "apps" && <AppsSheet items={appItems} onClose={() => setSheet(null)} />}
-      {infoApp && <AppInfo app={infoApp} onClose={() => setSheet(null)} />}
-      {launcherApp && (
-        <LauncherSheet
-          app={launcherApp}
-          files={files.filter((f) => f.app.id === launcherApp.id)}
+      {infoApp && (
+        <AppInfo
+          app={infoApp}
           onClose={() => setSheet(null)}
-          onOpen={(f) => {
-            setSheet(null);
-            void openHomeFile(f).then(go, fail);
-          }}
-          onNew={() => {
-            setSheet(null);
-            void makeNew(launcherApp.id).catch(fail);
-          }}
-          onDelete={(f) => {
-            setSheet(null);
-            void confirmDelete(f);
+          files={{
+            files: files.filter((f) => f.app.id === infoApp.id),
+            onOpen: (f) => {
+              setSheet(null);
+              void openHomeFile(f).then(go, fail);
+            },
+            onNew: () => {
+              setSheet(null);
+              void makeNew(infoApp.id).catch(fail);
+            },
           }}
         />
       )}

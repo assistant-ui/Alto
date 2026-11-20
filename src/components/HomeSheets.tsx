@@ -1,11 +1,10 @@
-// Home's menus and sheets: Apps, an app's files (with New) and a confirm
-// dialog. Native <dialog>s, styled like App info.
+// Home's apps grid, menus and sheets: Trash, built-ins, Open by URL and a
+// confirm dialog. Native <dialog>s, styled like App info.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AppIcon } from "./AppIcon";
 import { useTabInfo } from "../lib/tabs";
-import { publisherLabel, type AppSummary } from "../lib/apps";
-import { deleteKind, hostLabel, type HomeFile, type TrashFile } from "../lib/files";
+import { type TrashFile } from "../lib/files";
 import { daysLeft } from "../lib/actors/model";
 
 /** Asks Home to show "Open by URL" (appOS's menu sends it). */
@@ -88,7 +87,7 @@ function useSheet(onClose: () => void) {
   };
 }
 
-/** One app shown in Apps: its icon and name, opened by a click; its menu by the button or a right-click. */
+/** One app on Home: its icon and name, opened by a click; its menu by a right-click or a long press. */
 export interface AppsItem {
   key: string;
   name: string;
@@ -100,100 +99,56 @@ export interface AppsItem {
   menu?: (x: number, y: number) => void;
 }
 
-/** Apps: every app here, the built-ins and the App Store. Opening one follows the home rule (src/lib/files.ts). */
-export function AppsSheet({ items, onClose }: { items: AppsItem[]; onClose: () => void }) {
-  const sheet = useSheet(onClose);
+/**
+ * Home's apps (decision 26): every app here, the built-ins and the App
+ * Store. Opening one goes straight into it (src/lib/files.ts, openApp).
+ */
+export function AppGrid({ items, label = "Apps", className = "" }: { items: AppsItem[]; label?: string; className?: string }) {
+  // A long press on a phone opens an app's menu, like a right-click; the click that ends it opens nothing.
+  const pressed = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
   return (
-    <dialog {...sheet} className="app-info sheet apps-sheet" aria-labelledby="apps-title">
-      <h2 id="apps-title">Apps</h2>
-      {items.length === 0 ? (
-        <p className="sheet-empty">No apps yet. Drag an app file here.</p>
-      ) : (
-        <ul className="app-grid" aria-label="Apps">
-          {items.map((a) => (
-            <li key={a.key} data-id={a.key}>
-              <button
-                type="button"
-                className="app-icon"
-                aria-description={a.update ? "Update available" : undefined}
-                onClick={a.open}
-                onContextMenu={(e) => {
-                  if (!a.menu) return;
-                  e.preventDefault();
-                  const r = e.currentTarget.getBoundingClientRect();
-                  a.menu(e.clientX || r.left + r.width / 2, e.clientY || r.bottom);
-                }}
-              >
-                <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
-                {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}
-                <span className="app-label">{a.name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <form method="dialog" className="app-info-actions">
-        <button className="ghost">Done</button>
-      </form>
-    </dialog>
-  );
-}
-
-/** An app's files, newest first, and New. */
-export function LauncherSheet({
-  app,
-  files,
-  onClose,
-  onOpen,
-  onNew,
-  onDelete,
-}: {
-  app: AppSummary;
-  files: HomeFile[];
-  onClose: () => void;
-  onOpen: (f: HomeFile) => void;
-  onNew: () => void;
-  onDelete: (f: HomeFile) => void;
-}) {
-  const sheet = useSheet(onClose);
-  const publisher = publisherLabel(app);
-  return (
-    <dialog {...sheet} className="app-info sheet launcher" aria-labelledby="launcher-title">
-      <div className="app-info-head">
-        <AppIcon name={app.name} icon={app.icon} appKey={app.key} />
-        <div>
-          <h2 id="launcher-title">{app.name}</h2>
-          <p className={`app-publisher${publisher.verified ? " verified" : ""}`}>{publisher.text}</p>
-        </div>
-      </div>
-      {files.length === 0 ? (
-        <p className="sheet-empty">No files yet.</p>
-      ) : (
-        <ul className="file-list" aria-label={`${app.name} files`}>
-          {files.map((f) => (
-            <li key={f.key}>
-              <button className="file-open" onClick={() => onOpen(f)}>
-                <span className="file-title">{f.title}</span>
-                <span className="file-meta">{hostLabel(f.host)}</span>
-              </button>
-              {deleteKind(f) !== "remove" && (
-                <button className="ghost file-delete" aria-label={`Delete ${f.title}`} onClick={() => onDelete(f)}>
-                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
-                    <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-                  </svg>
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <form method="dialog" className="app-info-actions">
-        <button className="ghost">Done</button>
-        <button type="button" onClick={onNew}>
-          New
-        </button>
-      </form>
-    </dialog>
+    <ul className={`app-grid ${className}`.trim()} aria-label={label}>
+      {items.map((a) => (
+        <li key={a.key} data-id={a.key}>
+          <button
+            type="button"
+            className="app-icon"
+            aria-description={a.update ? "Update available" : undefined}
+            onClick={(e) => {
+              if (pressed.current) {
+                pressed.current = false;
+                e.preventDefault();
+                return;
+              }
+              a.open();
+            }}
+            onContextMenu={(e) => {
+              if (!a.menu) return;
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              a.menu(e.clientX || r.left + r.width / 2, e.clientY || r.bottom);
+            }}
+            onPointerDown={(e) => {
+              pressed.current = false;
+              if (e.pointerType !== "touch" || !a.menu) return;
+              const { clientX: x, clientY: y } = e;
+              window.clearTimeout(timer.current);
+              timer.current = window.setTimeout(() => {
+                pressed.current = true;
+                a.menu?.(x, y);
+              }, 500);
+            }}
+            onPointerUp={() => window.clearTimeout(timer.current)}
+            onPointerCancel={() => window.clearTimeout(timer.current)}
+          >
+            <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
+            {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}
+            <span className="app-label">{a.name}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

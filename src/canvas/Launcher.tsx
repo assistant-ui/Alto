@@ -7,8 +7,8 @@ import { Dashboard } from "../pages/Dashboard";
 import { PRODUCT_NAME } from "../name";
 
 // Home on the canvas: a launcher over it (Cmd+K or the appOS button), with
-// a search field over Home itself, so apps, folders, built-ins and Recent
-// work exactly as on Home. What it opens isn't placed at once: the canvas
+// a search field over Home itself, so apps, built-ins and Recent files work
+// exactly as on Home. What it opens isn't placed at once: the canvas
 // arms its place tool, and the window opens where it is drawn.
 
 interface Point {
@@ -64,8 +64,8 @@ export const useLauncherOpen = () =>
     () => open,
   );
 
-/** The items arrow keys move between: Home's Apps button, the apps a search finds, and the files. */
-const NAV = ".home .home-apps, .home .home-found .app-icon, .home .file-row-open";
+/** The items arrow keys move between: Home's Recent files / Apps button, the apps, and the files. */
+const NAV = ".home .home-view, .home .app-grid .app-icon, .home .file-row-open";
 
 export function Launcher() {
   const isOpen = useLauncherOpen();
@@ -129,8 +129,8 @@ export function Launcher() {
     if (e.target === input.current) {
       if (e.key === "Enter") {
         e.preventDefault();
-        // The first match, not the Apps button.
-        (all.find((el) => !el.classList.contains("home-apps")) ?? all[0])?.click();
+        // The first match, not the Recent files / Apps button.
+        (all.find((el) => !el.classList.contains("home-view")) ?? all[0])?.click();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
         all[0]?.focus();

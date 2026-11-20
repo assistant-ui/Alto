@@ -44,25 +44,38 @@ export const appFrame = (page: Page) => page.frameLocator(ACTIVE_FRAME);
 export const activeTab = (page: Page) => page.locator(".app-tabs .app-tab.active");
 /** The full-pane error of the app on screen. */
 export const appError = (page: Page) => page.locator(".app-pane.active [role=alert] p");
-/** Home's Apps sheet. */
-export const appsSheet = (page: Page) => page.getByRole("dialog", { name: "Apps" });
-/** Opens Apps on Home (going Home first) and returns it. */
-export async function openApps(page: Page) {
-  const sheet = appsSheet(page);
-  if (await sheet.isVisible()) return sheet;
+/** Home's apps (decision 26: Home shows apps). */
+export const appsSheet = (page: Page) => page.locator(".home .home-grid").filter({ visible: true });
+/** Home (or the canvas launcher's), showing its apps (going Home first). */
+async function homeView(page: Page, view: "Apps" | "Recent files") {
   // On the canvas, Home is in its launcher.
   const launcher = page.locator(".canvas-launcher .home");
   const home = (await launcher.isVisible()) ? launcher : (await goHome(page), page.locator(".home"));
-  await home.getByRole("button", { name: "Apps", exact: true }).click();
-  await expect(sheet).toBeVisible();
-  return sheet;
+  const other = view === "Apps" ? "Recent files" : "Apps";
+  await expect(home.locator("#home-title")).toHaveText(/^(Apps|Recent files)$/);
+  if ((await home.locator("#home-title").textContent()) !== view) await home.getByRole("button", { name: view, exact: true }).click();
+  await expect(home.locator("#home-title")).toHaveText(view);
+  await expect(home.getByRole("button", { name: other, exact: true })).toBeVisible();
+  return home;
+}
+/** Home's apps (going Home first), once one is there. */
+export async function openApps(page: Page) {
+  const grid = appsSheet(page);
+  if (await grid.isVisible()) return grid;
+  await homeView(page, "Apps");
+  await expect(grid).toBeVisible();
+  return grid;
+}
+/** Home's Recent files (going Home first): the files-first list from before decision 26. */
+export async function openRecentFiles(page: Page) {
+  return homeView(page, "Recent files");
 }
 /** Opens an app from Apps (or right-clicks it for its menu). */
 export async function clickApp(page: Page, name: string, opts?: Parameters<Locator["click"]>[0]) {
   await openApps(page);
   await homeIcon(page, name).click(opts);
 }
-/** An app's icon in Apps (open it first: openApps). */
+/** An app's icon on Home (show it first: openApps). */
 export const homeIcon = (page: Page, name: string) => appsSheet(page).getByRole("button", { name, exact: true });
 /** A file on Home, by its title. */
 export const homeFile = (page: Page, title: string) =>
@@ -71,11 +84,6 @@ export const homeFile = (page: Page, title: string) =>
 export const homeTab = (page: Page) => page.getByRole("button", { name: "appOS", exact: true });
 /** Back to the home screen through appOS's tab. */
 export async function goHome(page: Page) {
-  // Apps is modal: it closes first.
-  if (await appsSheet(page).isVisible()) {
-    await page.keyboard.press("Escape");
-    await expect(appsSheet(page)).toBeHidden();
-  }
   if (new URL(page.url()).pathname !== "/") await homeTab(page).click();
   await expect(page.locator(".home-tab")).toHaveClass(/active/);
 }
@@ -120,8 +128,6 @@ export async function installByDrop(page: Page, path = TODO_WBN, appName = "Todo
   await expect(page.getByText(`Added ${appName}`)).toBeVisible();
   await openApps(page);
   await expect(homeIcon(page, appName)).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(appsSheet(page)).toBeHidden();
 }
 
 /** Opens an installed app from Apps on Home. */

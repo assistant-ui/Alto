@@ -1,14 +1,16 @@
-// Home's files (01-spec/01-app-files.md): every actor the user has on every
-// host the shell is signed in to, and the files on this device (grains). A
-// file opens its app bound to it. An app opened without a file follows the
-// home rule: an app with appos.home opens its home file on the default host,
-// made on first open; others open their only file, or list their files.
+// The user's files (01-spec/01-app-files.md): every actor the user has on
+// every host the shell is signed in to, and the files on this device
+// (grains). Home shows apps (app-centric, decision 26); the files are in each
+// app's App info, in Recent files on Home, and in the Files app. A file opens
+// its app bound to it. An app opened without a file follows the home rule:
+// an app with appos.home opens its home file on the default host, made on
+// first open; others open their last-used file (or workspace), or a new one.
 import { CLOUD, parseActorId, type Role } from "./actors/model";
 import { actorHosts, defaultActorHost, type ActorEntry, type AppRef, type HostFile } from "./actors/hosts";
 import { fetchBundle, getApp, installBundle, listApps, type AppSummary, type InstalledApp } from "./apps";
 import { actorCall, backendApp, listActors, listTrash, newActor, type TrashEntry } from "./backend";
 import { CloudError, cloudFiles, loadAccount } from "./cloud";
-import { createGrain, deleteActorGrains, deleteGrain, findActorGrain, grainsOf, hideActor, newGrain, type Eraser, type Grain } from "./grains";
+import { createGrain, deleteActorGrains, deleteGrain, findActorGrain, grainsOf, hiddenActors, hideActor, listGrains, newGrain, type Eraser, type Grain } from "./grains";
 import { innerBundle, isSigned, parseSignedBundle } from "./swbn/integrity";
 import { readManifest } from "./swbn/manifest";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
@@ -36,9 +38,19 @@ export interface HomeFile {
   at?: number;
   /** Its app isn't on this device: `app` is a stand-in, and opening the file installs it from here first. */
   install?: AppRef;
+  /** Its storage in bytes, when its host reports it. */
+  size?: number;
 }
 
 export const hostLabel = (host: FileHost) => (host === DEVICE ? "This device" : host === CLOUD ? "appOS cloud" : host);
+
+/** Where a file is stored, in words: its host, and how it is shared. */
+export function fileLocation(f: Pick<HomeFile, "host" | "role" | "grain" | "workspace">): string {
+  if (f.workspace) return `Workspace on ${hostLabel(DEVICE).toLowerCase()} · ${f.workspace.length} files`;
+  if (f.grain?.live) return `${hostLabel(CLOUD)} · shared by link`;
+  if (f.role && f.role !== "owner") return `${hostLabel(f.host)} · shared with you`;
+  return hostLabel(f.host);
+}
 
 /**
  * Home's list: each app's actors (by app id) and this device's grains, one
@@ -84,6 +96,7 @@ export function homeFiles(apps: AppSummary[], grains: Grain[], actors: Map<strin
         role: e.role,
         ...(had?.grain ? { grain: had.grain, at: had.at } : {}),
         ...(e.home ? { home: true as const } : {}),
+        ...(typeof e.size === "number" ? { size: e.size } : {}),
       });
     }
   }
@@ -252,11 +265,12 @@ function firstClass(app: InstalledApp): string | undefined {
 }
 
 /**
- * What opening an app (from Apps, or an install link) does: its home file
- * (appos.home), else its only file, else a new one. Several: undefined, and
- * Home lists them with New.
+ * What opening an app (from Home, or an install link) does: its home file
+ * (appos.home), else its last-used file or workspace, else a new one. No
+ * sheet in between: an app that handles several files shows its own view or
+ * asks with appos.files.open().
  */
-export async function openApp(appId: string): Promise<string | undefined> {
+export async function openApp(appId: string): Promise<string> {
   const app = await getApp(appId);
   if (!app) throw new Error("That app is gone.");
   const b = backendApp(app);
@@ -270,9 +284,9 @@ export async function openApp(appId: string): Promise<string | undefined> {
     });
     return grainForActor(app, actor);
   }
-  const own = homeFiles([app], await grainsOf(app.id), new Map([[app.id, actors]]));
-  if (own.length === 1) return openHomeFile(own[0]);
-  if (own.length > 1) return undefined;
+  const own = homeFiles([app], await grainsOf(app.id), new Map([[app.id, actors]]), await hiddenActors());
+  // Newest first: the one opened last here.
+  if (own.length) return openHomeFile(own[0]);
   return newFile(app);
 }
 
@@ -287,4 +301,61 @@ export async function newFile(app: InstalledApp): Promise<string> {
     if (e instanceof CloudError && (e.code === "signed-out" || e.code === "unavailable")) return (await newGrain(app)).id;
     throw e;
   }
+}
+
+// --- The Files app (01-spec/01-app-files.md, "The Files app")
+
+/** One file as the Files app sees it: where it is and what it is, never its data. */
+export interface IndexedFile {
+  /** Its actor's id, or its grain's id: what appos.files.openInApp() takes. */
+  key: string;
+  title: string;
+  app: { did: string; name: string; icon?: string };
+  host: FileHost;
+  hostLabel: string;
+  /** Where it is stored, in words ("appOS cloud · shared with you"). */
+  location: string;
+  size?: number;
+  /** When it was last opened here. */
+  at?: number;
+  shared?: true;
+  /** A workspace: how many files it names. */
+  workspace?: number;
+  /** Its app isn't on this device yet: opening the file gets it. */
+  install?: true;
+}
+
+export interface FileIndex {
+  /** Every place files can be: this device, the appOS cloud, then each saved host. */
+  hosts: { id: FileHost; label: string }[];
+  files: IndexedFile[];
+}
+
+/** What appos.files.all() answers: every file, read-only, and every host, this device first. */
+export function fileIndex(files: HomeFile[], savedHosts: string[]): FileIndex {
+  const ids = [DEVICE, CLOUD, ...savedHosts];
+  for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
+  return {
+    hosts: ids.map((id) => ({ id, label: hostLabel(id) })),
+    files: files.map((f) => ({
+      key: f.key,
+      title: f.title,
+      app: { did: f.app.bundleId, name: f.app.name, ...(f.app.icon ? { icon: f.app.icon } : {}) },
+      host: f.host,
+      hostLabel: hostLabel(f.host),
+      location: fileLocation(f),
+      ...(f.size !== undefined ? { size: f.size } : {}),
+      ...(f.at !== undefined ? { at: f.at } : {}),
+      ...(f.grain?.live || (f.role && f.role !== "owner") ? { shared: true as const } : {}),
+      ...(f.workspace ? { workspace: f.workspace.length } : {}),
+      ...(f.install ? { install: true as const } : {}),
+    })),
+  };
+}
+
+/** Every file, as Home lists them: this device's grains and every host's actors, without Trash and what was removed from Home. */
+export async function loadAllFiles(): Promise<HomeFile[]> {
+  const [apps, grains, hidden, all] = await Promise.all([listApps(), listGrains(), hiddenActors(), listAllActors()]);
+  const trashed = trashFiles(apps, all.trash).map((t) => t.key);
+  return homeFiles(apps, grains, all.actors, new Set([...hidden, ...trashed]), all.others);
 }

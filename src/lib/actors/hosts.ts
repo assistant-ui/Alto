@@ -18,6 +18,8 @@ export interface ActorEntry {
   url?: string;
   /** The app's home file on its host (01-spec/01-app-files.md, "Home files"). */
   home?: true;
+  /** Its storage in bytes, when its host measures it (the appOS cloud does). */
+  size?: number;
 }
 
 /**

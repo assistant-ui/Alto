@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./AppIcon";
 import { appFileName, downloadApp, publisherLabel, sourceLabel, type AppSummary } from "../lib/apps";
+import { fileLocation, type HomeFile } from "../lib/files";
 import { sandboxOrigin } from "../lib/sandbox";
 import { releaseLabel } from "../lib/swbn/release";
 import { GrantList, useGrants } from "../pages/Settings";
@@ -24,7 +25,29 @@ export function formatSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function AppInfo({ app, onClose }: { app: AppSummary; onClose: () => void }) {
+/** How long ago, tersely: "now", "5m", "3h", "2d", or a date. */
+export function ago(t: number, now = Date.now()): string {
+  const s = Math.max(0, (now - t) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
+  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+/** A file's line under its name: where it is stored, its size when known, and when it was last opened. */
+export function fileMeta(f: Pick<HomeFile, "host" | "role" | "grain" | "workspace" | "size" | "at">): string {
+  return [fileLocation(f), f.size !== undefined && formatSize(f.size), f.at !== undefined && ago(f.at)].filter(Boolean).join(" · ");
+}
+
+/** App info's Files: what Home's file list was, per app (decision 26). */
+export interface AppFilesProps {
+  files: HomeFile[];
+  onOpen: (f: HomeFile) => void;
+  onNew: () => void;
+}
+
+export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () => void; files?: AppFilesProps }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -90,6 +113,7 @@ export function AppInfo({ app, onClose }: { app: AppSummary; onClose: () => void
           </code>
         </dd>
       </dl>
+      {files && <AppFiles app={app} {...files} />}
       {takesUpdates(app) && <AppUpdates app={app} />}
       <AppPermissions did={app.bundleId} />
       <form method="dialog" className="app-info-actions">
@@ -103,6 +127,34 @@ export function AppInfo({ app, onClose }: { app: AppSummary; onClose: () => void
         <button className="ghost">Done</button>
       </form>
     </dialog>
+  );
+}
+
+/** The app's files on this device and every host, newest first: where each is stored, and Open. */
+function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesProps) {
+  return (
+    <section className="app-updates app-files" aria-label="Files">
+      <div className="app-files-head">
+        <h3>Files</h3>
+        <button type="button" className="ghost" onClick={onNew}>
+          New
+        </button>
+      </div>
+      {files.length === 0 ? (
+        <p className="app-files-empty">No files yet.</p>
+      ) : (
+        <ul className="file-list" aria-label={`${app.name} files`}>
+          {files.map((f) => (
+            <li key={f.key} data-host={f.host}>
+              <button type="button" className="file-open" onClick={() => onOpen(f)}>
+                <span className="file-title">{f.title}</span>
+                <span className="file-meta">{fileMeta(f)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

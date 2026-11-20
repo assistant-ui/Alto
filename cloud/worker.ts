@@ -243,7 +243,8 @@ export class AppStore extends DurableObject<Env> {
     // Each user's home file of this app (01-spec/01-app-files.md, "Home files").
     sql.exec(`CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, class TEXT, name TEXT)`);
     // Trash: when the owner deleted it (null: not deleted) and the title it had on Home.
-    for (const col of ["deleted INTEGER", "title TEXT"]) {
+    // size: its storage in bytes, as its runner last measured it (the Files app shows it).
+    for (const col of ["deleted INTEGER", "title TEXT", "size INTEGER"]) {
       try {
         sql.exec(`ALTER TABLE rooms ADD COLUMN ${col}`);
       } catch {
@@ -331,21 +332,27 @@ export class AppStore extends DurableObject<Env> {
     else sql.exec(`INSERT OR REPLACE INTO grants (class, name, user, role) VALUES (?, ?, ?, ?)`, className, name, user, role);
   }
 
-  /** The actors a user owns or holds a role in, newest owned first. */
-  actorsOf(user: string): { id: string; name: string; role: Role; home?: true }[] {
+  /** An actor's storage in bytes, as its runner measured it. */
+  setSize(className: string, name: string, size: number) {
+    this.ctx.storage.sql.exec(`UPDATE rooms SET size = ? WHERE class = ? AND name = ?`, size, className, name);
+  }
+
+  /** The actors a user owns or holds a role in, newest owned first, with their size once measured. */
+  actorsOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number }[] {
     const sql = this.ctx.storage.sql;
-    const out: { id: string; name: string; role: Role; home?: true }[] = [];
+    const out: { id: string; name: string; role: Role; home?: true; size?: number }[] = [];
     const home = this.homeOf(user);
-    for (const r of sql.exec(`SELECT class, name FROM rooms WHERE owner = ? AND deleted IS NULL ORDER BY rowid DESC`, user).toArray()) {
+    const size = (r: Record<string, unknown>) => (typeof r.size === "number" ? { size: r.size } : {});
+    for (const r of sql.exec(`SELECT class, name, size FROM rooms WHERE owner = ? AND deleted IS NULL ORDER BY rowid DESC`, user).toArray()) {
       const isHome = !!home && home.className === r.class && home.name === r.name;
-      out.push({ id: actorId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: "owner", ...(isHome && { home: true as const }) });
+      out.push({ id: actorId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: "owner", ...(isHome && { home: true as const }), ...size(r) });
     }
     const granted = sql.exec(
-      `SELECT g.class, g.name, g.role FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
+      `SELECT g.class, g.name, g.role, r.size FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
       user,
     );
     for (const r of granted.toArray()) {
-      out.push({ id: actorId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: r.role as Role });
+      out.push({ id: actorId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: r.role as Role, ...size(r) });
     }
     return out;
   }
@@ -1007,6 +1014,9 @@ export class AppRunner extends DurableObject<Env> {
     if (stale && this.#running()) {
       const size = Number(await (await this.#facet()).__apposSize());
       this.#kv.put("usage", { size, at: Date.now() });
+      // For the Files app: what each file holds (best effort).
+      const meta = this.#meta();
+      if (meta) await this.#store(meta.app).setSize(meta.className, meta.name, size).catch(() => {});
       return size > LIMITS.storageBytes;
     }
     return (usage?.size ?? 0) > LIMITS.storageBytes;
