@@ -39,7 +39,7 @@ export const ALLOWED_PARENTS = [
 ];
 
 // CSP sources for embedding sites (frame-policy.ts has the full rule).
-export const EMBEDDER_SOURCES = ["https:", "http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"];
+export const EMBEDDER_SOURCES = ["https:", "http://localhost:*", "http://127.0.0.1:*"];
 
 // Paths under this prefix belong to the sandbox itself and are never
 // answered from a bundle.
