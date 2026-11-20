@@ -846,66 +846,55 @@ function postPlain(port: MessagePort, msg: unknown) {
 
 const capError = (e: { code?: string; message?: string }) => new CloudError(e.code ?? "error", e.message ?? "The call failed.");
 
-type StreamPart = { type: string; [k: string]: unknown };
+export type StreamPart = { type: string; [k: string]: unknown };
 
 /**
- * A language model the shell serves, in the AI SDK's LanguageModelV4 shape,
- * so `streamText({ model: appos.ai.model("claude-haiku-5-5"), ... })` works.
- * The id is a hint: the provider the user set up decides. Errors with code
- * "not-configured" mean no AI is set up; offer appos.openSettings().
+ * One AI call to the shell (the "appos:ai" port): AI SDK LanguageModelV4
+ * call options in (prompt, tools, maxOutputTokens…; no headers or signal),
+ * its stream parts out. `model` is a hint: the provider the user set up
+ * decides. Errors with code "not-configured" mean no AI is set up; offer
+ * appos.openSettings(). The AI SDK model on top is appos-client/ai-sdk.
  */
-function aiModel(modelId = "default") {
-  return {
-    specificationVersion: "v4" as const,
-    provider: "appos",
-    modelId,
-    supportedUrls: {} as Record<string, RegExp[]>,
-    async doGenerate(): Promise<never> {
-      throw new CloudError("unsupported", "appos.ai models stream: use streamText.");
-    },
-    async doStream(options: Record<string, unknown>) {
-      const { abortSignal, headers: _headers, includeRawChunks: _raw, ...rest } = options as Record<string, unknown> & { abortSignal?: AbortSignal };
-      const port = shellPort("appos:ai");
-      const abort = () => {
-        postPlain(port, { op: "abort" });
-        port.close();
-      };
-      abortSignal?.addEventListener("abort", abort, { once: true });
-      const stream = new ReadableStream<StreamPart>({
-        start(controller) {
-          port.onmessage = (e: MessageEvent) => {
-            const d = e.data as { part?: StreamPart; done?: boolean; error?: { code?: string; message?: string } };
-            if (d.part) {
-              const p = d.part;
-              controller.enqueue(p.type === "error" ? { type: "error", error: capError(p.error as { code?: string; message?: string }) } : p);
-            } else if (d.done) {
-              controller.close();
-              port.close();
-            } else if (d.error) {
-              controller.error(capError(d.error));
-              port.close();
-            }
-          };
-          postPlain(port, { op: "stream", model: modelId === "default" ? undefined : modelId, options: rest });
-        },
-        cancel: abort,
-      });
-      // Typed loosely so the SDK needs no AI SDK import; the parts are LanguageModelV4StreamPart.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return { stream: stream as ReadableStream<any> };
-    },
+export function aiCall(options: Record<string, unknown>, model?: string, signal?: AbortSignal): ReadableStream<StreamPart> {
+  const port = shellPort("appos:ai");
+  const abort = () => {
+    postPlain(port, { op: "abort" });
+    port.close();
   };
+  signal?.addEventListener("abort", abort, { once: true });
+  return new ReadableStream<StreamPart>({
+    start(controller) {
+      port.onmessage = (e: MessageEvent) => {
+        const d = e.data as { part?: StreamPart; done?: boolean; error?: { code?: string; message?: string } };
+        if (d.part) {
+          const p = d.part;
+          controller.enqueue(p.type === "error" ? { type: "error", error: capError(p.error as { code?: string; message?: string }) } : p);
+        } else if (d.done) {
+          controller.close();
+          port.close();
+        } else if (d.error) {
+          controller.error(capError(d.error));
+          port.close();
+        }
+      };
+      postPlain(port, { op: "stream", model, options });
+    },
+    cancel: abort,
+  });
 }
 
 /** Text deltas for one prompt: `for await (const t of appos.ai.stream({ prompt: "Hi" }))`. */
 async function* aiStream(opts: { prompt: string; system?: string; model?: string; maxOutputTokens?: number }): AsyncGenerator<string> {
-  const { stream } = await aiModel(opts.model).doStream({
-    prompt: [
-      ...(opts.system ? [{ role: "system", content: opts.system }] : []),
-      { role: "user", content: [{ type: "text", text: opts.prompt }] },
-    ],
-    maxOutputTokens: opts.maxOutputTokens ?? 4096,
-  });
+  const stream = aiCall(
+    {
+      prompt: [
+        ...(opts.system ? [{ role: "system", content: opts.system }] : []),
+        { role: "user", content: [{ type: "text", text: opts.prompt }] },
+      ],
+      maxOutputTokens: opts.maxOutputTokens ?? 4096,
+    },
+    opts.model,
+  );
   const reader = stream.getReader();
   for (;;) {
     const { done, value } = await reader.read();
@@ -1068,7 +1057,8 @@ export const appos = {
   },
   permissions,
   /** Language models through the shell (the "ai" capability). */
-  ai: { model: aiModel, stream: aiStream },
+  /** Text deltas for one prompt. For the AI SDK, use apposModel() from appos-client/ai-sdk. */
+  ai: { stream: aiStream },
   /** Live transcription through the shell (the "microphone" capability). */
   voice: { transcribe },
 };

@@ -18,13 +18,14 @@ await appos.permissions.request("microphone"); // asks if never asked
 
 ## AI
 
-`appos.ai.model(id)` is a language model in the AI SDK's shape (LanguageModelV4), so `streamText` and tools work as usual:
+`apposModel(id)`, from `appos-client/ai-sdk`, is a language model in the AI SDK's shape (LanguageModelV4), so `streamText` and tools work as usual:
 
 ```js
 import { streamText } from "ai";
+import { apposModel } from "appos-client/ai-sdk";
 
 const result = streamText({
-  model: appos.ai.model("claude-haiku-5-5"),
+  model: apposModel("claude-haiku-5-5"),
   system: "Answer in one line.",
   prompt: "What is appOS?",
 });
@@ -34,7 +35,8 @@ for await (const text of result.textStream) show(text);
 - The id is a hint. The provider maps it, or uses its default.
 - Without the AI SDK: `for await (const t of appos.ai.stream({ prompt, system }))` yields text.
 - Calls go out from appOS, not the app's frame. The app never sees a key.
-- Errors carry a `code`. `not-configured`: no AI is set up; show a button that calls `appos.openSettings()`. `denied`: the user turned AI off for this app.
+- Errors carry a `code`. `not-configured`: no AI is set up; show a button that calls `appos.openSettings()`. `denied`: the user turned AI off for this app. `rate-limited`: the host's AI gateway refused the call for now (embedded apps).
+- `appos-client/ai-sdk` is its own subpath so the core SDK needs no AI SDK. `@ai-sdk/provider` is an optional peer, for types.
 
 ## Voice
 

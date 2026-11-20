@@ -2,9 +2,19 @@
   "name": "appos-client",
   "private": true,
   "version": "0.0.1",
-  "description": "The appOS cloud client for apps: the user's own instance, shared rooms, share links, versions",
+  "description": "The appOS SDK for apps: capabilities (AI, voice, permissions), the backend handle, actors, share links, versions",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./ai-sdk": "./src/ai-sdk.ts"
+  },
+  "peerDependencies": {
+    "@ai-sdk/provider": "^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@ai-sdk/provider": { "optional": true }
+  },
+  "devDependencies": {
+    "@ai-sdk/provider": "4.0.26"
   }
 }

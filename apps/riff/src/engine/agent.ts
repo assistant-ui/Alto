@@ -1,6 +1,6 @@
-// Ported from Riff's server (server/agent.ts). The models come from appOS (appos.ai): the shell holds the key and
+// Ported from Riff's server (server/agent.ts). The models come from appOS (apposModel, appos-client/ai-sdk): the shell holds the key and
 // picks the provider, so this file names a model only as a hint.
-import { appos } from "appos-client";
+import { apposModel } from "appos-client/ai-sdk";
 import { type ModelMessage, streamText, tool } from "ai";
 import { z } from "zod";
 import type { Segment } from "@shared/protocol.ts";
@@ -187,7 +187,7 @@ export class Updater {
 
     const edits = editTools(session, runId, pending[0]?.start ?? partial?.start ?? 0, (text) => (this.knownText = text));
     const result = streamText({
-      model: appos.ai.model(modelId),
+      model: apposModel(modelId),
       instructions: { role: "system", content: `${UPDATER_INSTRUCTIONS}\n- ${speakerNote(speaker)}`, providerOptions: cached },
       // Only the newest message carries a breakpoint (the API allows four); the next request reads up to it.
       messages: [...this.messages, { ...user, providerOptions: cached }],
@@ -255,7 +255,7 @@ const commandNote = (instruction: string) =>
 export async function runReorganize(session: Session, runId: string, reason: string, instruction?: string) {
   const edits = editTools(session, runId, session.transcript.at(-1)?.start ?? 0, undefined, true);
   const result = streamText({
-    model: appos.ai.model(REORGANIZE_MODEL),
+    model: apposModel(REORGANIZE_MODEL),
     instructions: { role: "system", content: `${REORGANIZE_INSTRUCTIONS}\n${speakerNote(session.speakerName)}`, providerOptions: cached },
     messages: [
       {

@@ -128,8 +128,8 @@ pnpm cloud:deploy    # deploy the cloud worker (before the sandbox and dashboard
 
 Apps ask appOS for capabilities by type, never by provider
 (`src/lib/capabilities/`, the Docs app's "AI, voice and permissions"):
-`appos.ai.model(id)` is an AI SDK language model the shell serves over a
-port, `appos.voice.transcribe()` streams text from the shell's microphone.
+`apposModel(id)` (`appos-client/ai-sdk`) is an AI SDK language model the
+shell serves over a port, `appos.voice.transcribe()` streams text from the shell's microphone.
 The shell picks the provider from Settings → AI & voice (the user's
 Anthropic key; on-device speech or ElevenLabs), holds the keys in its own
 IndexedDB, and asks once per app (`src/lib/permissions.ts`, grants keyed by
