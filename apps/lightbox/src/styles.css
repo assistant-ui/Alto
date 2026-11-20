@@ -132,7 +132,9 @@ button[aria-pressed="true"] {
 }
 .section-title {
   position: absolute;
-  font-size: 64px;
+  /* About 22px on screen, within reason. */
+  font-size: clamp(64px, calc(22px * var(--inv)), 600px);
+  line-height: 1;
   font-weight: 650;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -158,11 +160,14 @@ button[aria-pressed="true"] {
 .frame-label {
   position: absolute;
   left: 0;
-  height: 44px;
+  bottom: calc(100% + 8px);
   display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 20px;
+  align-items: baseline;
+  gap: 0.3em;
+  /* About 12px on screen, but never wider than a frame's gap allows. */
+  font-size: clamp(20px, calc(12px * var(--inv)), 120px);
+  line-height: 1.1;
+  overflow: hidden;
   color: var(--muted);
   white-space: nowrap;
 }

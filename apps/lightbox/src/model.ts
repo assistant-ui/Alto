@@ -252,3 +252,29 @@ export const newPinId = () => `lbx_${Array.from(crypto.getRandomValues(new Uint8
 export function framePoint(box: { left: number; top: number; width: number; height: number }, frame: { width: number; height: number }, clientX: number, clientY: number) {
   return { x: Math.round(((clientX - box.left) / box.width) * frame.width), y: Math.round(((clientY - box.top) / box.height) * frame.height) };
 }
+
+/** A source URL as typed: http(s) only, ending in "/" (a lightbox.json URL means its folder). */
+export function normalizeUrl(raw: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+  url.hash = "";
+  url.search = "";
+  if (url.pathname.endsWith("/lightbox.json")) url.pathname = url.pathname.slice(0, -"lightbox.json".length);
+  if (!url.pathname.endsWith("/")) url.pathname += "/";
+  return url.href;
+}
+
+/** A file link's data: the source URL, base64url. */
+export function decodeLaunch(data: string | undefined): string | undefined {
+  if (!data) return undefined;
+  try {
+    return normalizeUrl(new TextDecoder().decode(Uint8Array.from(atob(data.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
+  } catch {
+    return undefined;
+  }
+}

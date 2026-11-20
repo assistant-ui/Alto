@@ -8,6 +8,7 @@
 // - A URL kept with a file on this device: typed into the app, or brought by
 //   a file link (/a/<did>/<name>#d=<base64url of the URL>).
 import { appos, type Actor } from "appos-client";
+import { decodeLaunch, normalizeUrl } from "./model";
 
 export interface Source {
   name: string;
@@ -19,32 +20,6 @@ export interface Source {
 }
 
 const keyFor = (grain: string | undefined) => `lightbox:source:${grain ?? "primary"}`;
-
-/** A source URL as typed: http(s) only, ending in "/" (a lightbox.json URL means its folder). */
-export function normalizeUrl(raw: string): string | undefined {
-  let url: URL;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    return undefined;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
-  url.hash = "";
-  url.search = "";
-  if (url.pathname.endsWith("/lightbox.json")) url.pathname = url.pathname.slice(0, -"lightbox.json".length);
-  if (!url.pathname.endsWith("/")) url.pathname += "/";
-  return url.href;
-}
-
-/** A file link's data: the source URL, base64url. */
-export function decodeLaunch(data: string | undefined): string | undefined {
-  if (!data) return undefined;
-  try {
-    return normalizeUrl(new TextDecoder().decode(Uint8Array.from(atob(data.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
-  } catch {
-    return undefined;
-  }
-}
 
 async function fromActor(actor: Actor): Promise<Source> {
   const res = await actor.fetch("/source");

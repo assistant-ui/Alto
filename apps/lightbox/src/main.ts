@@ -14,9 +14,9 @@ import {
   framePoint,
   keepLoaded,
   layout,
-  LAYOUT,
   LIVE_ZOOM,
   newPinId,
+  normalizeUrl,
   panBy,
   parsePins,
   parseRegistry,
@@ -30,7 +30,7 @@ import {
   type Scheme,
   type Section,
 } from "./model";
-import { fromUrl, normalizeUrl, openSource, type Opened, type Source } from "./source";
+import { fromUrl, openSource, type Opened, type Source } from "./source";
 import "./styles.css";
 
 const KEEP = 24;
@@ -133,7 +133,7 @@ function draw(refit: boolean) {
       const box = el("div", { className: "frame", style: `left:${f.x}px;top:${f.y}px;width:${f.width}px;height:${f.height}px` });
       box.dataset.frame = f.id;
       box.dataset.scheme = f.scheme;
-      const label = el("div", { className: "frame-label", style: `top:${-LAYOUT.label}px` }, el("strong", {}, f.scene.title), ` ${DEVICES[f.device].label} · ${f.scheme}`);
+      const label = el("div", { className: "frame-label", style: `max-width:${f.width}px` }, el("strong", {}, f.scene.title), el("span", {}, `${DEVICES[f.device].label} · ${f.scheme}`));
       const hit = el("div", { className: "hit", title: f.scene.note ?? f.scene.title });
       hit.dataset.hit = f.id;
       box.append(label, el("div", { className: "placeholder" }, f.scene.title), hit);
@@ -367,7 +367,7 @@ viewport.addEventListener("pointerdown", (e) => {
     openDraft(f, p.x, p.y, e.clientX, e.clientY);
     return;
   }
-  if ((e.target as HTMLElement).closest(".pin, .draft, iframe")) return;
+  if ((e.target as HTMLElement).closest(".pin, .draft, .open-source, iframe")) return;
   drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
   viewport.setPointerCapture(e.pointerId);
   viewport.classList.add("dragging");
