@@ -9,7 +9,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { dropFile } from "../e2e/helpers";
+import { appsSheet, dropFile, openApps, openRecentFiles } from "../e2e/helpers";
 import { makeApp, newSigner } from "./apps";
 
 const TOKEN = "h".repeat(43);
@@ -80,6 +80,7 @@ async function install(page: Page, name: string, appos: Record<string, unknown> 
   await page.goto("/");
   await dropFile(page, `${name}.swbn`, app.swbn);
   await expect(page.getByText(`Added ${name}`)).toBeVisible();
+  await openRecentFiles(page);
   return app;
 }
 
@@ -134,12 +135,11 @@ test("an appos.home app opens its home file on the default host: made on the fir
   await addHost(page, "https://work.test", true);
   await install(page, "Board", { home: true, actors: { Board: { main: "backend.js" } } });
   // Installing makes no file.
-  await expect(page.locator(".home-empty")).toHaveText("No files yet. Open an app in Apps.");
+  await expect(page.locator(".home-empty")).toHaveText("No files yet. Open an app.");
 
   const openFromApps = async () => {
     await page.goto("/");
-    await page.locator(".home").getByRole("button", { name: "Apps", exact: true }).click();
-    await page.getByRole("dialog", { name: "Apps" }).getByRole("button", { name: "Board", exact: true }).click();
+    await (await openApps(page)).getByRole("button", { name: "Board", exact: true }).click();
     await expect(page).toHaveURL(/\/apps\/[\w-]+$/);
     return new URL(page.url()).pathname.split("/").pop()!;
   };
@@ -151,8 +151,9 @@ test("an appos.home app opens its home file on the default host: made on the fir
   expect(await openFromApps()).toBe(first);
   expect(work.filter((s) => s.startsWith("POST /actors/"))).toHaveLength(1);
 
-  // It is a file on Home like any other, named after the app.
+  // It is a file in Recent files like any other, named after the app.
   await page.goto("/");
+  await openRecentFiles(page);
   await expect(files(page)).toHaveCount(1);
   await expect(files(page).first()).toContainText("Board");
   await expect(files(page).first()).toHaveAttribute("data-host", "work.test");
@@ -187,11 +188,12 @@ test("screenshots of Home with files from two hosts", async ({ page }) => {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto("/");
+      await openRecentFiles(page);
       await expect(files(page)).toHaveCount(3);
       await page.screenshot({ path: join(dir!, `home-${name}-${scheme}.png`) });
       if (scheme === "light") {
-        await page.locator(".home").getByRole("button", { name: "Apps", exact: true }).click();
-        await expect(page.getByRole("dialog", { name: "Apps" })).toBeVisible();
+        await openApps(page);
+        await expect(appsSheet(page)).toBeVisible();
         await page.screenshot({ path: join(dir!, `apps-${name}-${scheme}.png`) });
       }
     }
@@ -223,10 +225,8 @@ test("the shell's picker: this app's files on every host; the app gets only the 
   await install(page, notes.name, {}, notes);
   await install(page, other.name, {}, other);
 
-  // Two files: Apps lists them; open one.
-  await page.locator(".home").getByRole("button", { name: "Apps", exact: true }).click();
-  await page.getByRole("dialog", { name: "Apps" }).getByRole("button", { name: "Notes", exact: true }).click();
-  await page.getByRole("dialog", { name: "Notes" }).getByRole("button", { name: /home\.test/ }).click();
+  // Two files, none opened here yet: the app opens straight into one.
+  await (await openApps(page)).getByRole("button", { name: "Notes", exact: true }).click();
   await expect(page.locator(".app-pane.active iframe.app-frame")).toBeVisible();
   await expect.poll(() => page.frames().some((f) => /\.localhost:\d+/.test(f.url()))).toBe(true);
 
@@ -263,6 +263,7 @@ test("the shell's picker: this app's files on every host; the app gets only the 
   expect(ws.ids).toEqual(["home.test-Probe-h1", "work.test-Probe-w1"]);
   expect(typeof ws.workspace).toBe("string");
   await page.goto("/");
+  await openRecentFiles(page);
   const row = page.locator(".home .file-row", { hasText: "Notes workspace" });
   await expect(row).toContainText("2 files");
   await expect(page.locator('.home .file-row[data-file="home.test-Probe-h1"]')).toHaveCount(0);

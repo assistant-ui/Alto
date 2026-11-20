@@ -9,7 +9,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { dropFile, openMenu } from "../e2e/helpers";
+import { dropFile, openMenu, openRecentFiles } from "../e2e/helpers";
 import { makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
 
@@ -80,6 +80,7 @@ test("delete from Home: Trash for cloud files, this device's files, a workspace,
   await putGrain(page, { id: "g-ws", kind: "cloud", actors: [ws1, ws2], title: "Board workspace", appName: "Board" });
   await putGrain(page, { id: "g-note", kind: "local", title: "Groceries", appName: "Notes" });
   await page.goto("/");
+  await openRecentFiles(page);
   for (const k of [plan, sketch, shared, "g-foreign", "g-ws", "g-note"]) await expect(row(page, k === "g-foreign" ? foreign : k)).toBeVisible();
 
   /** Opens a file's menu the way this form factor does. */
@@ -162,6 +163,7 @@ test("delete from Home: Trash for cloud files, this device's files, a workspace,
   await menu.getByRole("menuitem", { name: "Remove from Home" }).click();
   await expect(row(page, shared)).toHaveCount(0);
   await page.reload();
+  await openRecentFiles(page);
   await expect(row(page, plan)).toBeVisible();
   await expect(row(page, shared)).toHaveCount(0);
   expect((await theirs.json("/actors")).body.actors.map((a: { id: string }) => a.id)).toContain(shared);

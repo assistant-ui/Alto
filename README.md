@@ -9,10 +9,14 @@ and identity before storing a bundle, and a service worker at
 are in `src/lib/swbn/identity.ts` and the Docs app's "Signing and identity"
 page (`apps/docs/content/02-signing.md`).
 
-There is no install step. Home shows files, not apps: every actor on every
-host the shell is signed in to, and files on this device, in one list
-(`src/lib/files.ts`, `docs/backend.md` "Files"). Apps are behind Apps; an
-app with `appos.home` opens its home file.
+There is no install step. Home shows apps (app-centric, Nov 20): opening
+one goes straight into its home file (`appos.home`), its last-used file, or
+a new one. Recent files on Home lists every actor on every host the shell is
+signed in to and the files on this device (`src/lib/files.ts`,
+`docs/backend.md` "Files"); App info lists an app's files and where each is
+stored. The Files app (`apps/files`, in the App Store) lists every app's
+files by host, through `appos.files.all()`, which only its DID gets
+(`src/lib/files-app.ts`).
 
 The App Store (`src/store`) is built in, in Apps for members of the
 assistant-ui organization (the `orgs` claim by slug, or accounts staff;

@@ -4,12 +4,14 @@ An appOS app is a signed Web Bundle (`.swbn`): a static web app packed into one 
 
 ## Apps and files
 
-There is no install step. An app is code. What you open are files. Home shows your files, not apps.
+There is no install step. An app is code; its data is in files. Home shows your apps: you go through the app you want to use, and the app knows best how to show and group its files (a photos app shows all its photos at once instead of a picker per photo).
 
-- **A file is an actor** on one of your hosts ([Web actors](08-web-actors.md)), or a file on this device. Home lists them from every host the shell is signed in to, in one list, newest first: the app's icon, the file's name, its host and when you last opened it.
+- **Decision (Nov 20):** app-centric. Home shows apps, and opening one goes straight into it. This reverses the files-first Home of decision 19, which stays one tap away as **Recent files**. Where data lives is in each app's App info and in the Files app.
+- **A file is an actor** on one of your hosts ([Web actors](08-web-actors.md)), or a file on this device. **Recent files** (on Home) lists them from every host the shell is signed in to, in one list, newest first: the app's icon, the file's name, its host and when you last opened it.
 - **Open a file** and its app opens on it, in a tab.
 - **Files from other devices**: a host lists every file with its app (`GET /files` on a host, `/api/cloud/actors` in the cloud: `{ did, name?, src }`, `src` the app's `.swbn` or update feed). Home shows them even when the app isn't on this device yet; opening one gets the app from `src` (only if it is that DID), then opens the file. Until then, its menu has only **Remove from Home**.
-- **Apps** (on Home) lists the apps you have. Open one and it opens on its home file, if it has one. Otherwise it opens its only file, or lists its files with **New**.
+- **Open an app** (on Home) and it opens on its home file, if it has one. Otherwise it opens the file or workspace you used last (opening or switching to its tab counts), or a new one. No sheet in between: an app with several files shows its own view, or asks with `appos.files.open()`.
+- **App info** (an app's menu) lists the app's files: name, where each is stored (this device, the appOS cloud or a host, shared with you or by link), its size when the host reports it (the appOS cloud does), and when you last opened it. Open one, or New.
 - **Open** a share link, or a `.swbn` opened with appOS, and it just runs, in a tab. Its file is on Home from then on.
 - **Drag** a `.swbn` onto appOS to get the app. An unsigned `.wbn` works too: it is signed on this device and becomes an app of your own. From a URL: `/?install=<url-of-bundle>` (the URL must allow cross-origin requests).
 - **Delete** a file: right-click it, long-press it on a phone, or press Delete on it. One confirm, Cancel first.
@@ -30,7 +32,7 @@ There is no install step. An app is code. What you open are files. Home shows yo
 - `appos.home: true`: the app has one home file per user, named after the app.
 - Opened from Apps or an install link, the app opens on its home file: the default host's, else the one another host has. If no host has one yet, the shell makes it on the default host (`appos.actors.create` of the first actor class, marked as home).
 - A home file is an ordinary file. It is on Home like any other, and the app can still make more files.
-- Without the flag, an app opens to its files and New, as above.
+- Without the flag, an app opens its last-used file, or a new one, as above.
 - Later: an app that opts in shows its home file from every host in one view.
 
 ### Open and New
@@ -53,6 +55,20 @@ const many = await appos.files.open({ multiple: true }); // { ids, workspace } w
 - Later: workspaces on a host, so they reach your other devices.
 
 Opening the same DID again updates the app and keeps its data. A share link `/a/<did>` with no actor finds the app in the appOS cloud or through its DID document's update feed (an `AppOSUpdates` service).
+
+## The Files app
+
+Files is an app in the App Store (`apps/files`, `did:web:appos.assistant-ui.workers.dev:apps:files`), not part of the shell. It lists every app's files by host (this device, the appOS cloud, then each saved host, empty ones too), then by app: name, where it is stored, size and when it was opened, with **Open in <app>**.
+
+```js
+const { hosts, files } = await appos.files.all(); // the Files app only
+await appos.files.openInApp(files[0].key);        // opens it in its own app, in a tab
+```
+
+- `appos.files.all()` is read-only: each file's key, title, app (DID, name, icon), host, where it is stored, size, when it was opened, and whether it is shared. Never its data, link keys or tokens. The Files app's own files are left out.
+- `appos.files.openInApp(key)` asks the shell to open the file in its app, as Recent files does. It gives the caller nothing.
+- Only the Files app's DID gets either; every other app gets `forbidden`. There is no prompt and no grant in Settings: the shell gives it by DID, and the DID is a did:web on appOS's own domain, so only appOS's key signs a bundle that passes as it. Dev builds also let one DID set in `localStorage["appos:dev-files-did"]` pass, for tests.
+- Why an app, not a built-in: it shows the capability model can carry a system view (a signed DID, a scoped read-only API), and it ships and updates through the store like any app.
 
 ## Apps from a URL
 

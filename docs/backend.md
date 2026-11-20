@@ -259,7 +259,7 @@ resolves the bundle in this order. Every bundle is fully verified
    service entry, highest version.
 
 The actor becomes a cloud grain (a file) on this device, or reuses the one
-it has for that actor, and opens in a tab. It is on Home from then on.
+it has for that actor, and opens in a tab. It is in Recent files from then on.
 There is no install sheet: the
 tab's tooltip and App info show the publisher, and the backend can only
 reach the hosts its signed manifest lists.
@@ -272,10 +272,14 @@ sessionStorage across the redirect).
 
 A grain is this device's record of a file: one instance of an app, local
 to the device, or an actor on any host. It references the app's code, the
-verified bundle the dashboard caches. Home lists every file: the actors
-each host lists for each app (`appos.actors.list` across hosts) and the
-grains, newest first (`src/lib/files.ts`, `src/pages/Dashboard.tsx`).
-Opening an actor makes its grain the first time. Apps are behind Apps.
+verified bundle the dashboard caches. Home shows apps; Recent files lists
+every file: the actors each host lists for each app (`appos.actors.list`
+across hosts) and the grains, newest first (`src/lib/files.ts`,
+`src/pages/Dashboard.tsx`). Opening an actor makes its grain the first
+time. Opening an app opens its last-used grain (`openedAt`, set when its tab
+opens or is selected), or a new one. The cloud's actor list carries each
+actor's `size` (bytes, as its runner last measured it, in AppStore's
+`rooms.size`).
 
 - **Store:** the dashboard's IndexedDB `grains` (v4): `{ id, app, did,
   kind, actor?, link?, live?, title?, from, primary?, createdAt, openedAt? }`.

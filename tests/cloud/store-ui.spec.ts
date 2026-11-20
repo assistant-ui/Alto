@@ -2,10 +2,10 @@
 // signed out and outside the assistant-ui organization, there for members,
 // and Riff adds from it. alice is a member, bob is not (mock-accounts.ts).
 import { expect, test, type Page } from "@playwright/test";
-import { openMenu, openApps } from "../e2e/helpers";
+import { goHome, openMenu } from "../e2e/helpers";
 
-/** The App Store in Apps (opens Apps first). */
-const storeIcon = async (page: Page) => (await openApps(page)).getByRole("button", { name: "App Store", exact: true });
+/** The App Store on Home (goes Home first). */
+const storeIcon = async (page: Page) => (await goHome(page), page.locator(".home").getByRole("button", { name: "App Store", exact: true }));
 
 async function signIn(page: Page, who: string) {
   await page.goto("/");

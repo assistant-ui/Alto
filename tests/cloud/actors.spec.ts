@@ -47,10 +47,11 @@ test("create an actor in the cloud, open it, and read claims; grants and invites
   expect((await dave.json(`${base}/_join`, { method: "POST", body: JSON.stringify({ key: editorKey }) })).body).toEqual({ joined: true, role: "editor" });
   expect((await dave.rpc<{ roles: string[] }>(base, "identity")).result?.roles).toEqual(["editor"]);
 
-  // list(): every actor the user owns or holds a role in.
-  expect((await alice.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "owner" }]);
-  expect((await bob.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "viewer" }]);
-  expect((await dave.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "editor" }]);
+  // list(): every actor the user owns or holds a role in, with its size once its runner measured it (the Files app shows it).
+  const size = expect.any(Number);
+  expect((await alice.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "owner", size }]);
+  expect((await bob.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "viewer", size }]);
+  expect((await dave.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "editor", size }]);
 
   // Revoke.
   await alice.json(`${base}/_members`, { method: "DELETE", body: JSON.stringify({ user: b }) });

@@ -11,6 +11,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { didKeyOf, makeApp, newSigner } from "./apps";
+import { openRecentFiles } from "../e2e/helpers";
 
 test.use({ bypassCSP: true });
 
@@ -135,6 +136,7 @@ test("a host's file whose app isn't here shows on Home; opening it installs the 
   });
   await addHost(page, host);
   await page.goto("/");
+  await openRecentFiles(page);
 
   const id = `${host.id}-Board-main`;
   await expect(row(page, id)).toContainText("Life Board");
@@ -159,6 +161,7 @@ test("a host's file whose app isn't here shows on Home; opening it installs the 
 
   // Still one file on Home, opened just now.
   await page.goto("/");
+  await openRecentFiles(page);
   await expect(page.locator(".home .file-row")).toHaveCount(1);
   await expect(row(page, id)).toContainText("now");
 });
@@ -184,6 +187,7 @@ test("src may be the app's update feed: the newest build it lists; a bundle of a
   });
   await addHost(page, host);
   await page.goto("/");
+  await openRecentFiles(page);
 
   // Unnamed: the actor's class names it until the app is here.
   await expect(row(page, `${host.id}-Notes-n1`)).toContainText("Notes");

@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { packFiles } from "../../src/lib/pack";
 import { signBundle, type Signer } from "../../src/lib/swbn/integrity";
-import { clickApp, dropFile, homeTab, openMenu } from "../e2e/helpers";
+import { clickApp, dropFile, homeTab, openMenu, openRecentFiles } from "../e2e/helpers";
 import { DASHBOARD, didDocument, newSigner, sha512Hex } from "./apps";
 import { mockRoute } from "./client";
 import { innerBundle } from "../../src/lib/swbn/integrity";
@@ -174,7 +174,7 @@ test("Bob, signed out, opens a share link: it just runs; he signs in, joins and 
   // Back on the link (its #k restored), onto the actor.
   await expect.poll(() => strokes(b), { timeout: 30_000 }).toBe(2);
   // On Home: a file in the appOS cloud.
-  await homeTab(b).click();
+  await openRecentFiles(b);
   await expect(b.locator('.home .file-row').first()).toContainText("appOS cloud");
   for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 760 }]) {
     await b.setViewportSize(viewport);
@@ -196,7 +196,7 @@ test("Bob, signed out, opens a share link: it just runs; he signs in, joins and 
   await expect.poll(() => strokes(b)).toBe(4);
 
   // It opens from Home too, newest first: the same board.
-  await homeTab(b).click();
+  await openRecentFiles(b);
   await b.locator(".home .file-row-open").first().click();
   await expect.poll(() => strokes(b), { timeout: 20_000 }).toBe(4);
 });
@@ -213,8 +213,9 @@ test("Bob's new board is a new file, his alone, in a cloud actor", async () => {
   await expect.poll(() => strokes(b)).toBe(0);
   await stroke(b);
   await expect.poll(() => strokes(b)).toBe(1);
-  // Apps lists Draw's two files.
-  await clickApp(b, "Draw");
+  // App info lists Draw's two files.
+  await clickApp(b, "Draw", { button: "right" });
+  await b.getByRole("menuitem", { name: "App info" }).click();
   const files = b.getByRole("dialog", { name: "Draw" }).getByRole("list", { name: "Draw files" });
   // At least these two (the cloud keeps Bob's boards from other runs).
   await expect(files).toContainText("Draw 2");
