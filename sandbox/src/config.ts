@@ -22,6 +22,11 @@ export const ALLOWED_PARENTS = [
   "https://home.simonfarshid.com",
   "http://localhost:3200",
   "http://127.0.0.1:3200",
+  // The appos-host example (aui-with-appos/host, pnpm dev on :10081) and
+  // its tailnet URL: a website embedding an app with <AppOSApp>.
+  "http://localhost:10081",
+  "http://127.0.0.1:10081",
+  "https://mac-mini.taile68139.ts.net:10080",
   // Test dashboards (APPOS_PORT=10071 pnpm test:e2e).
   "http://localhost:10071",
   "http://127.0.0.1:10071",

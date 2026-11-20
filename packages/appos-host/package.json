@@ -1,0 +1,17 @@
+{
+  "name": "appos-host",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Embed appOS apps in a website: <AppOSApp src>, host services, default permissions",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/server.ts"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": { "optional": true }
+  }
+}

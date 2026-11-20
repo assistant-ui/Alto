@@ -1,0 +1,323 @@
+// Runs a signed appOS app in an iframe on the host's page, with the host as
+// its shell. The same sandbox appOS uses: the bundle goes to the app's own
+// origin (`{key}` = the hash of its DID), whose boot page checks every
+// signature and the identity before it stores or serves a byte. The host
+// then answers the app's capability calls (appos:ai, appos:permission) with
+// its own services and default permissions.
+//
+// Wire (sandbox/src/boot.ts has the boot side, src/lib/sandbox.ts appOS's):
+//   boot -> host  appos:ready
+//   host -> boot  appos:open { hash }        the origin may hold it already
+//   boot -> host  appos:need-bundle
+//   host -> boot  appos:load { bundle, hash }
+//   boot -> host  appos:loaded { identity }, then navigates to the app
+//   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
+import { labelForId, parseDid } from "../../../src/lib/swbn/identity";
+import { isSigned, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity";
+import { readBundleMeta } from "../../../src/lib/bundle-meta";
+import { serveAiPort, type AiService } from "./ai";
+
+/** The hosted sandbox: one origin per app identity. */
+export const DEFAULT_SANDBOX = "https://{key}.apps.auiusercontent.com";
+
+/** The capabilities a host can serve. */
+export type Capability = "ai";
+export type PermissionState = "granted" | "denied" | "prompt";
+/** Default answers. Missing means "prompt". */
+export type Permissions = Partial<Record<Capability, PermissionState>>;
+
+/** What the host provides. A capability with no service is unavailable to the app. */
+export interface Services {
+  ai?: AiService;
+}
+
+/** The app as the host knows it once the bundle's signatures check out. */
+export interface EmbeddedApp {
+  /** The app's identity: the bundle's webBundleId. */
+  did: string;
+  name: string;
+  /** data: URL, if the bundle has an icon. */
+  icon?: string;
+  /** The sandbox origin it runs on. */
+  origin: string;
+}
+
+export interface PermissionRequest {
+  capability: Capability;
+  app: EmbeddedApp;
+}
+
+export class EmbedError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "EmbedError";
+    this.code = code;
+  }
+}
+
+export interface EmbedOptions {
+  /** The signed bundle (.swbn): a URL the page can fetch, or its bytes. */
+  src: string | URL | ArrayBuffer | Uint8Array;
+  services?: Services;
+  permissions?: Permissions;
+  /**
+   * The sandbox origin template, with `{key}` for the app's label. Default
+   * DEFAULT_SANDBOX. The host's origin must be one of the sandbox's allowed
+   * parents (sandbox/src/config.ts).
+   */
+  sandbox?: string;
+  /** Answers a "prompt" permission. Without it, "prompt" is a no. */
+  onPermissionRequest?: (request: PermissionRequest) => boolean | Promise<boolean>;
+  /** The bundle verified; the frame is booting it. */
+  onVerified?: (app: EmbeddedApp) => void;
+  /** The app's own document has loaded. */
+  onLoad?: (app: EmbeddedApp) => void;
+  onError?: (error: EmbedError) => void;
+  /** The app's console output and errors. */
+  onLog?: (entry: { level: string; text: string; time: number }) => void;
+}
+
+/** What embedApp's handle can change without reloading the app. */
+export type LiveOptions = Omit<EmbedOptions, "src" | "sandbox">;
+
+export interface Embed {
+  /** Swaps services, permissions or callbacks; the app keeps running. */
+  update(options: LiveOptions): void;
+  /** Stops listening, aborts open calls and blanks the frame. */
+  destroy(): void;
+}
+
+/** The iframe's sandbox flags: the same as appOS's app frames. */
+export const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups";
+
+/** The app's origin for a sandbox template. */
+export function sandboxOrigin(template: string, key: string): string {
+  if (!template.includes("{key}")) throw new EmbedError("bad-sandbox", `The sandbox "${template}" has no {key}.`);
+  const origin = new URL(template.replace("{key}", key)).origin;
+  return origin;
+}
+
+export interface LoadedBundle {
+  bytes: ArrayBuffer;
+  /** SHA-256 of the bytes, hex: what the sandbox stores it under. */
+  hash: string;
+  did: string;
+  /** The origin label: hash of the DID. */
+  key: string;
+  name: string;
+  icon?: string;
+}
+
+async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Fetches a .swbn and checks it as far as the host can: a valid integrity
+ * block, every signature valid, a DID the sandbox runs. The sandbox checks
+ * it again, fully (keys for did:web/did:plc, the label, downgrades), before
+ * it runs; this is for early, clear errors and the app's name.
+ */
+export async function loadBundle(src: EmbedOptions["src"], signal?: AbortSignal): Promise<LoadedBundle> {
+  let bytes: ArrayBuffer;
+  if (typeof src === "string" || src instanceof URL) {
+    const res = await fetch(src, { signal, credentials: "omit" });
+    if (!res.ok) throw new EmbedError("fetch-failed", `Could not load ${String(src)}: ${res.status} ${res.statusText}`);
+    bytes = await res.arrayBuffer();
+  } else {
+    bytes = src instanceof Uint8Array ? (src.slice().buffer as ArrayBuffer) : src.slice(0);
+  }
+  const view = new Uint8Array(bytes);
+  if (!isSigned(view)) throw new EmbedError("unsigned", "Not a signed app bundle (.swbn). Sign it with `appos sign`.");
+  let signed;
+  try {
+    signed = parseSignedBundle(view);
+    await verifySignatures(signed);
+  } catch (e) {
+    throw new EmbedError("bad-signature", `The bundle's signature does not check out: ${(e as Error).message}`);
+  }
+  if (!parseDid(signed.webBundleId)) {
+    throw new EmbedError("bad-identity", `"${signed.webBundleId}" is not a DID appOS runs (did:key, did:web, did:plc).`);
+  }
+  let meta: { name?: string; icon?: string } = {};
+  try {
+    meta = readBundleMeta(signed.bundle);
+  } catch {
+    // The sandbox refuses a bundle it can't read; the name is cosmetic.
+  }
+  return {
+    bytes,
+    hash: await sha256Hex(bytes),
+    did: signed.webBundleId,
+    key: await labelForId(signed.webBundleId),
+    name: meta.name ?? "This app",
+    icon: meta.icon,
+  };
+}
+
+/** How long the boot page has to say it is ready. */
+const READY_TIMEOUT_MS = 15_000;
+
+/** Requests from appos-client this host doesn't serve: answered so the app doesn't wait. */
+const UNSERVED_REQUESTS = new Set([
+  "appos:hello",
+  "appos:new-grain",
+  "appos:files-open",
+  "appos:set-title",
+  "appos:share-link",
+  "appos:share-file",
+  "appos:sign-in",
+  "appos:update-from-cloud",
+  "appos:backend",
+  "appos:live-file",
+]);
+
+/**
+ * Runs the app at `src` in `iframe`. Returns at once; progress and errors
+ * come through the callbacks.
+ */
+export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed {
+  let live: LiveOptions = options;
+  const abort = new AbortController();
+  const cleanups: (() => void)[] = [];
+  /** Answers given to prompts in this embed; a reload asks again. */
+  const answered = new Map<Capability, boolean>();
+  const asking = new Map<Capability, Promise<boolean>>();
+  let destroyed = false;
+
+  const fail = (error: unknown) => {
+    if (destroyed) return;
+    const e = error instanceof EmbedError ? error : new EmbedError("error", error instanceof Error ? error.message : String(error));
+    live.onError?.(e);
+  };
+
+  const state = (cap: Capability): PermissionState => {
+    const answer = answered.get(cap);
+    if (answer !== undefined) return answer ? "granted" : "denied";
+    return live.permissions?.[cap] ?? "prompt";
+  };
+
+  const allowed = (app: EmbeddedApp, cap: Capability): Promise<boolean> => {
+    const now = state(cap);
+    if (now !== "prompt") return Promise.resolve(now === "granted");
+    let p = asking.get(cap);
+    if (!p) {
+      const ask = live.onPermissionRequest;
+      p = Promise.resolve(ask ? ask({ capability: cap, app }) : false)
+        .then((yes) => {
+          answered.set(cap, yes === true);
+          return yes === true;
+        })
+        .finally(() => asking.delete(cap));
+      asking.set(cap, p);
+    }
+    return p;
+  };
+
+  void (async () => {
+    const bundle = await loadBundle(options.src, abort.signal);
+    if (destroyed) return;
+    const origin = sandboxOrigin(options.sandbox ?? DEFAULT_SANDBOX, bundle.key);
+    const app: EmbeddedApp = { did: bundle.did, name: bundle.name, icon: bundle.icon, origin };
+    live.onVerified?.(app);
+    let expectAppLoad = false;
+    // A sandbox that refuses this page as a parent (frame-ancestors) never says so.
+    const silent = setTimeout(
+      () => fail(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer. Is ${location.origin} one of its allowed parents?`)),
+      READY_TIMEOUT_MS,
+    );
+
+    const post = (msg: unknown, transfer: Transferable[] = []) => iframe.contentWindow?.postMessage(msg, origin, transfer);
+    const sendBundle = () => {
+      const copy = bundle.bytes.slice(0);
+      post({ type: "appos:load", bundle: copy, hash: bundle.hash }, [copy]);
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== origin || event.source !== iframe.contentWindow) return;
+      const data = event.data as { type?: unknown; id?: unknown; cap?: unknown; request?: unknown } | null;
+      const type = typeof data?.type === "string" ? data.type : "";
+      const id = typeof data?.id === "string" ? data.id : "";
+      switch (type) {
+        case "appos:ready":
+          clearTimeout(silent);
+          post({ type: "appos:open", hash: bundle.hash });
+          return;
+        case "appos:need-bundle":
+          sendBundle();
+          return;
+        case "appos:loaded":
+          expectAppLoad = true;
+          return;
+        case "appos:error": {
+          const d = event.data as { message?: unknown; code?: unknown };
+          fail(new EmbedError(typeof d.code === "string" ? d.code : "sandbox", String(d.message ?? "The sandbox refused the app.")));
+          return;
+        }
+        case "appos:log": {
+          const d = event.data as { level?: unknown; text?: unknown; time?: unknown };
+          live.onLog?.({ level: String(d.level ?? "log"), text: String(d.text ?? ""), time: Number(d.time) || Date.now() });
+          return;
+        }
+        case "appos:ai": {
+          const port = event.ports[0];
+          if (port) cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(app, "ai")));
+          return;
+        }
+        case "appos:permission": {
+          const reply = (body: Record<string, unknown>) => post({ type: "appos:permission:reply", id, ...body });
+          if (data?.cap !== "ai") {
+            reply({ state: "denied" });
+            return;
+          }
+          if (!live.services?.ai) reply({ state: "denied" });
+          else if (data.request) void allowed(app, "ai").then((yes) => reply({ state: yes ? "granted" : "denied" }));
+          else reply({ state: state("ai") });
+          return;
+        }
+        case "appos:open-settings":
+          post({ type: "appos:open-settings:reply", id });
+          return;
+      }
+      // Anything else that waits on an answer: a port gets an error, a
+      // request its reply, so the app sees "unavailable" instead of hanging.
+      const port = event.ports[0];
+      const message = "This site doesn't offer that to embedded apps.";
+      if (port) {
+        port.postMessage({ error: { code: "unavailable", message } });
+        port.close();
+      }
+      if (UNSERVED_REQUESTS.has(type)) post({ type: `${type}:reply`, id, error: "unavailable", message });
+    };
+    const onLoad = () => {
+      if (!expectAppLoad) return;
+      expectAppLoad = false;
+      live.onLoad?.(app);
+    };
+    window.addEventListener("message", onMessage);
+    iframe.addEventListener("load", onLoad);
+    cleanups.push(() => {
+      clearTimeout(silent);
+      window.removeEventListener("message", onMessage);
+      iframe.removeEventListener("load", onLoad);
+    });
+    iframe.setAttribute("sandbox", SANDBOX_FLAGS);
+    iframe.src = `${origin}/__appos/boot.html`;
+  })().catch((e) => {
+    if (!abort.signal.aborted) fail(e);
+  });
+
+  return {
+    update(next) {
+      live = next;
+    },
+    destroy() {
+      destroyed = true;
+      abort.abort();
+      for (const c of cleanups.splice(0)) c();
+      iframe.removeAttribute("src");
+    },
+  };
+}
