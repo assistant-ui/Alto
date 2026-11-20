@@ -1,11 +1,11 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { Bundle } from "wbn";
 import { checkIdentity, labelForId } from "../../src/lib/swbn/identity";
 import { parseSignedBundle, verifySignatures } from "../../src/lib/swbn/integrity";
@@ -236,4 +236,91 @@ describe("appos publish", () => {
   it("prints its version", async () => {
     expect((await cli("--version")).stdout.trim()).toBe("0.0.1");
   });
+});
+
+describe("appos dev", () => {
+  it("pushes to a dev slot, opens it, and pushes again once per burst of source changes", async () => {
+    const pushes: { slot: string | null; dev: string | null; body: Buffer }[] = [];
+    const calls: { name: string; arguments: unknown }[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const url = new URL(req.url!, "http://x");
+        const body = Buffer.concat(chunks);
+        res.writeHead(200, { "content-type": "application/json" });
+        if (url.pathname === "/__appos/mcp") {
+          calls.push(JSON.parse(body.toString()).params);
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [], isError: false } }));
+          return;
+        }
+        pushes.push({ slot: url.searchParams.get("slot"), dev: url.searchParams.get("dev"), body });
+        res.end(JSON.stringify({ status: pushes.length === 1 ? "installed" : "updated", appId: "a1", name: "Watched" }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    // A folder with a build step: src/msg.txt → dist/index.html; "BROKEN" fails it.
+    const app = join(dir, "watched");
+    mkdirSync(join(app, "src"), { recursive: true });
+    mkdirSync(join(app, "node_modules"), { recursive: true });
+    writeFileSync(join(app, "package.json"), JSON.stringify({ name: "watched", scripts: { build: "node build.mjs" } }));
+    writeFileSync(
+      join(app, "build.mjs"),
+      `import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+const msg = readFileSync("src/msg.txt", "utf8");
+if (msg.includes("BROKEN")) { console.error("build failed: BROKEN"); process.exit(1); }
+mkdirSync("dist", { recursive: true });
+writeFileSync("dist/index.html", "<!doctype html><title>Watched</title>" + msg);
+`,
+    );
+    writeFileSync(join(app, "src/msg.txt"), "v1");
+
+    let stderr = "";
+    const child = spawn(process.execPath, [CLI, "dev", "watched", "--url", url, "--token", "t"], {
+      cwd: dir,
+      env: { ...env, APPOS_DEV_DEBOUNCE_MS: "100" },
+    });
+    child.stderr.on("data", (d) => (stderr += d));
+    const settle = () => new Promise((r) => setTimeout(r, 800));
+    const has = (i: number, text: string) => pushes[i]?.body.includes(text);
+    try {
+      await vi.waitFor(() => expect(calls.length).toBe(1), { timeout: 15_000 });
+      await vi.waitFor(() => expect(stderr).toContain("Watching"), { timeout: 5_000 });
+      expect(pushes).toHaveLength(1);
+      expect(pushes[0]).toMatchObject({ slot: "watched-dev", dev: "1" });
+      expect(has(0, "v1")).toBe(true);
+      // The dev slot opens in the dashboard.
+      expect(calls[0]).toEqual({ name: "open_app", arguments: { appId: "a1" } });
+      // Signed with a dev key of its own, not the folder's push key.
+      expect(readdirSync(join(dir, "keys")).some((f) => /^watched-dev-[0-9a-f]{12}\.pem$/.test(f))).toBe(true);
+
+      // A burst of edits: one rebuild, with the last one.
+      for (const v of ["v2", "v3", "v4"]) writeFileSync(join(app, "src/msg.txt"), v);
+      await vi.waitFor(() => expect(pushes).toHaveLength(2), { timeout: 15_000 });
+      await settle();
+      expect(pushes).toHaveLength(2);
+      expect(has(1, "v4")).toBe(true);
+
+      // Output and dependency folders are not sources.
+      writeFileSync(join(app, "dist/extra.txt"), "x");
+      writeFileSync(join(app, "node_modules/dep.js"), "x");
+      await settle();
+      expect(pushes).toHaveLength(2);
+
+      // A failing build is reported, nothing is pushed, and the watch goes on.
+      writeFileSync(join(app, "src/msg.txt"), "BROKEN");
+      await vi.waitFor(() => expect(stderr).toContain("keeps the last good version"), { timeout: 15_000 });
+      expect(pushes).toHaveLength(2);
+      writeFileSync(join(app, "src/msg.txt"), "v5");
+      await vi.waitFor(() => expect(pushes).toHaveLength(3), { timeout: 15_000 });
+      expect(has(2, "v5")).toBe(true);
+      expect(child.exitCode).toBe(null);
+      expect(calls).toHaveLength(1);
+    } finally {
+      child.kill();
+      server.close();
+    }
+  }, 60_000);
 });

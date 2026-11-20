@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -183,6 +183,41 @@ test("appos push of the todo example installs it, pushing again updates it", asy
     env: { ...env, APPOS_TOKEN: "wrong" },
   }).catch((e: { stderr: string }) => e);
   expect((bad as { stderr: string }).stderr).toMatch(/401/);
+});
+
+test("appos dev opens the app, and a push after an edit reloads it in every dashboard tab", async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-relay", "connected");
+  const token = readFileSync(resolve(repo, ".appos-token"), "utf8").trim();
+  const keys = mkdtempSync(join(tmpdir(), "appos-e2e-keys-"));
+  const app = mkdtempSync(join(tmpdir(), "appos-e2e-dev-"));
+  const html = (text: string) => `<!doctype html><title>Watch me</title><h1>${text}</h1>`;
+  writeFileSync(join(app, "index.html"), html("First build"));
+  const child = spawn(process.execPath, ["scripts/appos.mjs", "dev", app], {
+    cwd: repo,
+    env: { ...process.env, APPOS_URL: DASHBOARD, APPOS_TOKEN: token, APPOS_KEYS_DIR: keys, APPOS_DEV_DEBOUNCE_MS: "100" },
+  });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (out += d));
+  try {
+    // The first push installs the dev slot and opens it in this tab.
+    await expect(appFrame(page).getByRole("heading", { name: "First build" })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => out).toContain("Watching");
+
+    // A newer dashboard tab gets the next push; the app open in the first one reloads.
+    const other = await context.newPage();
+    await other.goto("/");
+    await expect(other.locator("html")).toHaveAttribute("data-relay", "connected");
+    writeFileSync(join(app, "index.html"), html("Second build"));
+    await expect(other.getByRole("status")).toHaveText("Updated Watch me");
+    await expect(appFrame(page).getByRole("heading", { name: "Second build" })).toBeVisible({ timeout: 20_000 });
+    expect(out).toMatch(/Updated Watch me → http:\/\/localhost:\d+\/apps\/[\w-]+/);
+    await other.close();
+  } finally {
+    child.kill();
+  }
 });
 
 test("MCP endpoint runs tools in the open dashboard", async ({ page, request }) => {

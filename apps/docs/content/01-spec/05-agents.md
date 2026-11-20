@@ -55,6 +55,14 @@ node /tmp/appos.mjs push ./my-app      # anywhere, after the curl below
 
 Folders with a `build` script are built first, then `dist/` is packed and signed with a key kept for that folder in `~/.config/appos/keys/`. The app's DID is that key's `did:key`, so pushing again updates the same app and keeps its data. The open dashboard installs it; with no dashboard open, the upload waits for the next one. To sign as your own domain, see [Signing and identity](02-signing.md).
 
+## Watch a folder while it changes
+
+```sh
+pnpm appos dev examples/todo
+```
+
+`appos dev` builds and pushes the folder the way `push` does, to a dev slot of its own (`<folder>-dev`, or `--name`, signed with a separate dev key, so it has its own origin and data), and opens it in a tab of the open dashboard (or opens the dashboard in your browser). Then it watches the folder, ignoring `dist/`, `node_modules/` and dot-folders, and rebuilds and pushes after each burst of changes. Every dashboard tab with the app open reloads it. A failed build prints its error and appOS keeps the last good version. There is no hot module reloading: each change is a full rebuild and reload. `--no-open` skips opening it.
+
 ## Instructions for Codex or Claude Code
 
 Paste this into the agent, with your dashboard's URL:

@@ -5,6 +5,7 @@
 //
 //   appos push <dir|file.wbn|file.swbn> [--name <slot>] [--key <keyfile>] [--did <did>]
 //              [--url <appos>] [--token <t>] [--no-build]
+//   appos dev <dir> [--name <slot>] [--url <appos>] [--token <t>] [--no-build] [--no-open]
 //   appos sign <dir|file.wbn> --key <keyfile> [--did <did>] [--out <file.swbn>] [--no-build]
 //   appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]
 //                 [--force] [--no-build]
@@ -21,7 +22,7 @@
 // did:key, origin and data across pushes.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -36,6 +37,8 @@ function usage(code = 1) {
     "usage:\n" +
       "  appos push <dir|file.wbn|file.swbn> [--name <slot>] [--key <keyfile>] [--did <did>]\n" +
       "             [--url <appos-url>] [--token <token>] [--no-build]\n" +
+      "  appos dev <dir> [--name <slot>] [--url <appos-url>] [--token <token>] [--no-build] [--no-open]\n" +
+      "             push, open it in appOS, then rebuild and push again on every change\n" +
       "  appos sign <dir|file.wbn> --key <keyfile> [--did <did>] [--out <file.swbn>] [--no-build]\n" +
       "  appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]\n" +
       "                [--force] [--no-build]\n" +
@@ -50,7 +53,11 @@ function usage(code = 1) {
   process.exit(code);
 }
 
+/** Set by `appos dev`: errors throw (and the watch goes on) instead of exiting. */
+let keepAlive = false;
+
 function die(message) {
+  if (keepAlive) throw new Error(message);
   console.error(message);
   process.exit(1);
 }
@@ -60,6 +67,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--no-build") out.build = false;
+    else if (a === "--no-open") out.open = false;
     else if (a === "--force") out.force = true;
     else if (a === "-h" || a === "--help") usage(0);
     else if (a.startsWith("--")) {
@@ -345,16 +353,20 @@ function resolveDid(flag, privateKey, declared) {
   return did;
 }
 
-/** The stable dev key for a folder or file: ~/.config/appos/keys/<name>-<hash>.pem */
-function devKeyFile(path) {
+/**
+ * The stable dev key for a folder or file: ~/.config/appos/keys/<name>-<hash>.pem.
+ * `appos dev` uses its own (<name>-dev-<hash>.pem), so the dev slot is a
+ * separate app, with its own origin and data, from what `appos push` installs.
+ */
+function devKeyFile(path, variant = "") {
   const dir = process.env.APPOS_KEYS_DIR ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "appos", "keys");
   const tag = crypto.createHash("sha256").update(resolve(path)).digest("hex").slice(0, 12);
   const name = basename(path).replace(/\.s?wbn$/i, "").replace(/[^\w.-]+/g, "_").slice(0, 40) || "app";
-  return join(dir, `${name}-${tag}.pem`);
+  return join(dir, `${name}${variant}-${tag}.pem`);
 }
 
-function devKey(path) {
-  const file = devKeyFile(path);
+function devKey(path, variant) {
+  const file = devKeyFile(path, variant);
   if (existsSync(file)) return readKey(file);
   console.error(`New signing key for ${basename(path)}: ${file}`);
   return writeKey(file);
@@ -722,20 +734,12 @@ function origin(did, opts) {
   console.log(template.replace("{key}", originLabel(did)));
 }
 
-async function push(target, opts) {
+/** Uploads a bundle to appOS's relay. Returns the HTTP status and its JSON. */
+async function upload(bytes, slot, opts, { dev = false } = {}) {
   const url = appUrl(opts);
-  const token = findToken(opts.token);
-  let { path, bytes, slot, declared } = await load(target, opts);
-  slot = opts.name ?? slot;
-  if (!isSigned(bytes)) {
-    const key = opts.key ? readKey(resolve(opts.key)) : devKey(path);
-    const did = resolveDid(opts.did ?? opts.id, key, declared);
-    bytes = await signBundle(bytes, key, did);
-    console.error(`Signed as ${did}`);
-  }
-  const res = await fetch(`${url}/__appos/push?slot=${encodeURIComponent(slot)}`, {
+  const res = await fetch(`${url}/__appos/push?slot=${encodeURIComponent(slot)}${dev ? "&dev=1" : ""}`, {
     method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/webbundle" },
+    headers: { authorization: `Bearer ${findToken(opts.token)}`, "content-type": "application/webbundle" },
     body: bytes,
   }).catch((e) => die(`Could not reach appOS at ${url}: ${e.cause?.message ?? e.message}`));
   const text = await res.text();
@@ -745,14 +749,172 @@ async function push(target, opts) {
   } catch {
     out = { message: text };
   }
-  if (res.status === 200) {
+  if (res.status !== 200 && res.status !== 202) die(`appOS: ${res.status} ${out.message ?? out.error ?? text}`);
+  return { status: res.status, out };
+}
+
+async function signFor(path, bytes, declared, opts, variant) {
+  if (isSigned(bytes)) return bytes;
+  const key = opts.key ? readKey(resolve(opts.key)) : devKey(path, variant);
+  const did = resolveDid(opts.did ?? opts.id, key, declared);
+  console.error(`Signed as ${did}`);
+  return signBundle(bytes, key, did);
+}
+
+async function push(target, opts) {
+  const url = appUrl(opts);
+  findToken(opts.token);
+  let { path, bytes, slot, declared } = await load(target, opts);
+  slot = opts.name ?? slot;
+  bytes = await signFor(path, bytes, declared, opts);
+  const { status, out } = await upload(bytes, slot, opts);
+  if (status === 200) {
     console.log(`${out.status === "updated" ? "Updated" : "Installed"} ${out.name} → ${url}/apps/${out.appId}`);
-  } else if (res.status === 202) {
-    console.log(out.message);
   } else {
-    die(`appOS: ${res.status} ${out.message ?? out.error ?? text}`);
+    console.log(out.message);
   }
 }
+
+// --- appos dev: push, open, then rebuild and push again on every change
+
+/** Folders and files a change in which is not a source change. */
+const OUTPUT = new Set(["node_modules", "dist", "build", "out", ".git"]);
+
+/** Whether a changed path (relative to the app folder) should trigger a rebuild. */
+function isSourceChange(rel) {
+  if (!rel) return true;
+  const parts = rel.split(/[\\/]/);
+  if (parts.some((p) => OUTPUT.has(p) || (p.startsWith(".") && p.length > 1))) return false;
+  return !/\.(s?wbn|tsbuildinfo|swp|tmp)$/i.test(rel) && !rel.endsWith("~");
+}
+
+/**
+ * Runs `task` `ms` after the last `trigger()`. Never runs two at once: a
+ * trigger during a run starts one more run after it.
+ */
+function coalesce(task, ms) {
+  let timer;
+  let running = false;
+  let again = false;
+  const fire = async () => {
+    timer = undefined;
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      await task();
+    } finally {
+      running = false;
+      if (again) {
+        again = false;
+        trigger();
+      }
+    }
+  };
+  const trigger = () => {
+    clearTimeout(timer);
+    timer = setTimeout(fire, ms);
+  };
+  return { trigger, cancel: () => clearTimeout(timer) };
+}
+
+/** Calls an appOS tool over MCP (it runs in the newest dashboard tab). */
+async function callTool(name, args, opts) {
+  const res = await fetch(`${appUrl(opts)}/__appos/mcp`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${findToken(opts.token)}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  }).catch(() => undefined);
+  const body = res?.ok ? await res.json().catch(() => undefined) : undefined;
+  return body?.result && !body.result.isError ? body.result : undefined;
+}
+
+function openInBrowser(link) {
+  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  try {
+    execFileSync(cmd, [link], { stdio: "ignore" });
+  } catch {}
+}
+
+async function dev(target, opts) {
+  const base = process.env.INIT_CWD ?? process.cwd();
+  const dir = resolve(base, target);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) die("appos dev takes an app folder.");
+  const url = appUrl(opts);
+  findToken(opts.token);
+  const slot = opts.name ?? `${basename(dir)}-dev`;
+  const ms = Number(process.env.APPOS_DEV_DEBOUNCE_MS ?? 300);
+  keepAlive = true;
+
+  let lastHash;
+  let opened = opts.open === false;
+  let first = true;
+
+  /** Opens the app in a tab of the newest dashboard, or the dashboard in a browser. */
+  const open = async (appId) => {
+    opened = true;
+    if (await callTool("open_app", { appId }, opts)) console.log("Opened it in appOS.");
+    else openInBrowser(`${url}/apps/${appId}`);
+  };
+
+  const cycle = async () => {
+    const started = Date.now();
+    try {
+      if (!first) console.error(`\nChange in ${relative(process.cwd(), dir) || "."}: rebuilding…`);
+      first = false;
+      const { bytes: wbn, declared } = await load(dir, opts);
+      const hash = crypto.createHash("sha256").update(wbn).digest("hex");
+      if (hash === lastHash) {
+        console.error("No change in the built app; not pushed.");
+        return;
+      }
+      const bytes = await signFor(dir, wbn, declared, opts, "-dev");
+      let { status, out } = await upload(bytes, slot, opts, { dev: true });
+      if (status === 202 && !opened) {
+        // No appOS tab is open: open one, wait for it, then push again.
+        console.log(`${out.message} Opening ${url} …`);
+        openInBrowser(`${url}/`);
+        for (let i = 0; i < 120 && !(await callTool("list_apps", {}, opts)); i++) await sleep(500);
+        ({ status, out } = await upload(bytes, slot, opts, { dev: true }));
+      }
+      lastHash = hash;
+      if (status !== 200) {
+        console.log(out.message);
+        return;
+      }
+      console.log(
+        `${out.status === "updated" ? "Updated" : "Installed"} ${out.name} → ${url}/apps/${out.appId} (${Date.now() - started} ms)`,
+      );
+      if (!opened) await open(out.appId);
+    } catch (error) {
+      // Build or push failed: appOS keeps the last good version.
+      console.error(`\nNot pushed: ${error instanceof Error ? error.message.split("\n")[0] : error}`);
+      console.error("appOS keeps the last good version. Watching for changes…");
+    }
+  };
+
+  const runner = coalesce(cycle, ms);
+  await cycle();
+  console.error(`Watching ${relative(process.cwd(), dir) || "."} for changes (Ctrl-C to stop).`);
+  const watcher = watch(dir, { recursive: true }, (_event, file) => {
+    if (isSourceChange(file ? String(file) : "")) runner.trigger();
+  });
+  const stop = () => {
+    runner.cancel();
+    watcher.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const [cmd, ...rest] = process.argv.slice(2);
 if (cmd === "--version" || cmd === "version") {
@@ -761,6 +923,7 @@ if (cmd === "--version" || cmd === "version") {
 }
 const opts = parseArgs(rest);
 if (cmd === "push" && opts._.length === 1) await push(opts._[0], opts);
+else if (cmd === "dev" && opts._.length === 1) await dev(opts._[0], opts);
 else if (cmd === "sign" && opts._.length === 1) await sign(opts._[0], opts);
 else if (cmd === "publish" && opts._.length === 1) await publish(opts._[0], opts);
 else if (cmd === "promote" && opts._.length === 1) promote(opts._[0], opts);

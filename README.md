@@ -63,6 +63,12 @@ pnpm sandbox    # sandbox on :10032 (<key>.localhost:10032 per app)
   signs it with a per-folder key in `~/.config/appos/keys/` (its `did:key`)
   and installs it in the open dashboard, or updates that app. Other
   machines can fetch the CLI from `/__appos/cli.mjs`.
+- **Dev**: `pnpm appos dev <dir> [--name <slot>] [--no-open]` pushes to a
+  dev slot (`<dir>-dev`, its own dev key), opens it in the dashboard, then
+  watches the folder (not `dist/`, `node_modules/`, dot-folders) and
+  rebuilds and pushes on every change. The push carries `?dev=1`, so the
+  relay sends `changed` to every dashboard tab and open views of the app
+  reload. A failed build is printed and the last good version stays. No HMR.
 - **Sign**: `pnpm appos keygen <keyfile> [--did did:web:…]` makes a key and
   prints its `did:key` and a `did.json`; `pnpm appos sign <dir|file.wbn>
   --key <keyfile> [--did <did>]` writes a `.swbn` (the DID defaults to the

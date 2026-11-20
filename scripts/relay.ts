@@ -1,6 +1,8 @@
 // The appOS dev relay: a few endpoints on the dashboard's Vite dev server.
 //
-//   POST /__appos/push          `appos push` uploads an app (token required)
+//   POST /__appos/push          `appos push` uploads an app (token required);
+//                               ?dev=1 (`appos dev`) also tells every open
+//                               dashboard, so open views of it reload
 //   POST /__appos/pack          packs uploaded files into a .wbn for `appos
 //                               push`/`sign` to sign (token required)
 //   POST /__appos/mcp           MCP (streamable HTTP) with the appOS tools (token required)
@@ -177,6 +179,11 @@ export function createRelay(
       return;
     }
     const reply = await ask("push", { id: push.id, slot: push.slot } as never, PUSH_TIMEOUT_MS);
+    // A dev push: every dashboard tab re-reads its apps, and a view of this
+    // app in any of them reloads with the new bundle (AppPane, by hash).
+    if (reply.ok && url.searchParams.get("dev") === "1") {
+      for (const client of clients) send(client, "changed", reply.result);
+    }
     if (reply.ok) json(res, 200, reply.result);
     else if (reply.error === "timeout") {
       json(res, 504, { status: "timeout", message: "appOS did not answer in time." });

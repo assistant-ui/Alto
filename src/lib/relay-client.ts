@@ -1,4 +1,4 @@
-import { installOrUpdate } from "./apps";
+import { installOrUpdate, notifyAppsChanged } from "./apps";
 import { callTool, type ToolImpl } from "./tools";
 
 // Connects the open dashboard to the dev relay on the appOS dev server, so
@@ -86,6 +86,9 @@ export function connectRelay(
     source.addEventListener("error", () => onStatus?.("connecting"));
     source.addEventListener("push", (e) => void onPush(e as MessageEvent));
     source.addEventListener("call", (e) => void onCall(e as MessageEvent));
+    // `appos dev` pushed a new build (installed by the newest tab): open
+    // views of that app in this tab reload.
+    source.addEventListener("changed", () => notifyAppsChanged());
   })();
 
   return () => {
