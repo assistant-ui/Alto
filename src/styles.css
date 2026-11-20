@@ -966,7 +966,8 @@ a.ghost:hover {
   border: none;
   /* The app paints its own background; never force one behind it. A
      color-scheme matching the dashboard's keeps the browser from adding an
-     opaque white backdrop to a dark frame. */
+     opaque white backdrop to a dark frame. launch() sets the resolved
+     scheme inline, and the sandbox gives the app's <html> the same one. */
   background: transparent;
   color-scheme: light dark;
   /* Hidden through the boot page and the navigation to the app, so neither
