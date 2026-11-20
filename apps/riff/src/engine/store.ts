@@ -5,7 +5,7 @@
 // behind a proxy that marks it dirty; the page re-renders from snapshots,
 // and the record is saved a moment after each change.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { appos } from "appos-cloud";
+import { appos } from "appos-client";
 import type { SessionState } from "@shared/protocol";
 import { restoreSessionState, Session } from "./session.ts";
 

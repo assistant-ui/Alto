@@ -1,5 +1,5 @@
 {
-  "name": "appos-cloud",
+  "name": "appos-client",
   "private": true,
   "version": "0.0.1",
   "description": "The appOS cloud client for apps: the user's own instance, shared rooms, share links, versions",

@@ -44,7 +44,7 @@ export default {
       return Response.json(
         {
           error: "no-fetch-path",
-          message: "App backends have no URL. Use the backend handle from appos-cloud (backend.fetch, backend.connect).",
+          message: "App backends have no URL. Use the backend handle from appos-client (backend.fetch, backend.connect).",
         },
         { status: 404, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } },
       );

@@ -1,5 +1,5 @@
 import { MicOff, Settings, X } from "lucide-react";
-import { appos } from "appos-cloud";
+import { appos } from "appos-client";
 import { Button } from "@/components/ui/button";
 import type { TranscriptionStatus } from "@/hooks/use-transcription";
 

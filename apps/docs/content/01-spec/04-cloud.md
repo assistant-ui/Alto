@@ -46,7 +46,7 @@ export class Notes extends DurableObject {
 ## Use it from the app
 
 ```js
-import { appos } from "appos-cloud";
+import { appos } from "appos-client";
 
 const { id } = await appos.actors.create("Notes"); // on the default host, the cloud unless the user picked another
 const notes = await appos.actors.open(id);
@@ -59,7 +59,7 @@ const link = await appos.share(id); // others join with it
 `fetch()` never reaches an actor, whatever URL it gets. A link, a message or another site can't be turned into a call to your app's private backend. Actors are reached through a handle:
 
 ```js
-import { backend } from "appos-cloud";
+import { backend } from "appos-client";
 
 const res = await backend.fetch(`/actor/${id}/list`); // the class's fetch()
 const ws = await backend.connect(`/actor/${id}/live`);

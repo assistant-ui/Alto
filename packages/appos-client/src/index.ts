@@ -1,7 +1,7 @@
-// appos-cloud: what an app's frame uses to reach its actors
+// appos-client: what an app's frame uses to reach its actors
 // (01-spec/08-web-actors.md), and to know its own version.
 //
-//   import { appos } from "appos-cloud";
+//   import { appos } from "appos-client";
 //   const { id } = await appos.actors.create("Board"); // on the user's default host
 //   const board = await appos.actors.open(id);
 //   await board.call("addStroke", stroke);              // RPC to a method of the class

@@ -1,6 +1,6 @@
 // Ported from Riff's server (server/agent.ts). The models come from appOS (appos.ai): the shell holds the key and
 // picks the provider, so this file names a model only as a hint.
-import { appos } from "appos-cloud";
+import { appos } from "appos-client";
 import { type ModelMessage, streamText, tool } from "ai";
 import { z } from "zod";
 import type { Segment } from "@shared/protocol.ts";

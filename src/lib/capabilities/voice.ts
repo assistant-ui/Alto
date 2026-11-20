@@ -1,5 +1,5 @@
 // The "voice" capability: live transcription for apps (appos.voice in
-// appos-cloud). The shell holds the microphone, not the app's frame, so it
+// appos-client). The shell holds the microphone, not the app's frame, so it
 // works without delegating the mic into the sandbox, and the app gets text
 // only, never audio.
 //

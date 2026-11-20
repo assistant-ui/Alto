@@ -44,7 +44,7 @@ async function updateFromCloud(appId: string, did: string, name: string, hash: s
   return { version: result.version, ...(result.build !== undefined ? { build: result.build } : {}) };
 }
 
-/** What the appos-cloud SDK in an app's frame asks its shell. */
+/** What the appos-client SDK in an app's frame asks its shell. */
 async function cloudRequest(app: InstalledApp, grain: Grain | undefined, msg: Record<string, unknown>): Promise<Record<string, unknown>> {
   // The newest copy: an update may have replaced the bundle since launch.
   const current = (await getApp(app.id)) ?? app;
@@ -473,7 +473,7 @@ export function launch(
       case "appos:share-file":
       case "appos:sign-in":
       case "appos:update-from-cloud": {
-        // The appos-cloud SDK in the frame (packages/appos-cloud). Answers go
+        // The appos-client SDK in the frame (packages/appos-client). Answers go
         // to this app's own origin only.
         const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;
         const reply = (body: Record<string, unknown>) =>

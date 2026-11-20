@@ -5,7 +5,7 @@ signed-in assistant-ui users: one instance per actor (01-spec/08-web-actors.md).
 Each instance is sandboxed and has its own SQLite. Anonymous and local use of
 appOS stays as it is, without backends.
 
-The code lives in `cloud/` (the worker), `packages/appos-cloud` (the SDK
+The code lives in `cloud/` (the worker), `packages/appos-client` (the SDK
 apps import), `packages/appos-statewire` (the recommended sync layer) and
 `examples/draw` (the demo). The Docs app's "Cloud backends" page
 (`apps/docs/content/04-cloud.md`) is the short version for app authors.
@@ -14,7 +14,7 @@ apps import), `packages/appos-statewire` (the recommended sync layer) and
 
 ```
 app frame (https://<label>.apps.auiusercontent.com)
-  │  backend.fetch / backend.connect (appos-cloud): a MessagePort, no URL
+  │  backend.fetch / backend.connect (appos-client): a MessagePort, no URL
   ▼
 dashboard page (the shell) ── adds the app token and the running build
   │  fetch / SSE / WebSocket to /api/cloud/app/v1/…   (its own origin, no cookies)
@@ -202,7 +202,7 @@ redirect), so if a URL could name the backend, code that fetches URLs could
 be turned into calls to it.
 
 - **Frontends:** the backend has no URL. `backend.fetch(path, init)` and
-  `backend.connect(path, protocols)` in `appos-cloud` post to a
+  `backend.connect(path, protocols)` in `appos-client` post to a
   MessagePort the frame hands the shell (`appos:backend`). The shell
   (`src/lib/backend.ts`) resolves the path under `/api/cloud/app/v1/`
   (dot segments and `%2e` resolved first; anything outside is refused),
@@ -431,10 +431,10 @@ update. Keep local data versioned: an IndexedDB `version` with
 - Statewire actors also negotiate their wire version (`Statewire-Version`,
   `Statewire-Protocol`) on top of this.
 
-## The client SDK (`appos-cloud`)
+## The client SDK (`appos-client`)
 
 ```ts
-import { appos } from "appos-cloud";
+import { appos } from "appos-client";
 
 const { id } = await appos.actors.create("Notes"); // signed out: CloudError "signed-out" (and the sheet)
 const notes = await appos.actors.open(id);     // info; shows the owner a waiting upgrade

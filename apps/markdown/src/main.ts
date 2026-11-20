@@ -4,7 +4,7 @@
 // document, or open the text as a new one. Copy link moves the document to
 // the appOS cloud as a live file (no account; the link is the key) and copies
 // its short link: anyone who opens it sees the document and edits it live.
-import { appos, type LiveFile } from "appos-cloud";
+import { appos, type LiveFile } from "appos-client";
 import { decodeDoc } from "./link";
 import { render, titleOf } from "./render";
 import { channel, currentFileId, loadDoc, saveDoc } from "./store";

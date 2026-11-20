@@ -1,6 +1,6 @@
-// The "Update to join" sheet (packages/appos-cloud): never "Draw undefined".
+// The "Update to join" sheet (packages/appos-client): never "Draw undefined".
 import { describe, expect, it } from "vitest";
-import { releaseText, updateRequiredText } from "../../packages/appos-cloud/src/update-text";
+import { releaseText, updateRequiredText } from "../../packages/appos-client/src/update-text";
 
 describe("update-required text", () => {
   it("names the version and build the actor runs", () => {

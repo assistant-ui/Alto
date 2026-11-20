@@ -1,7 +1,7 @@
 import { motion } from "motion/react";
 import { Mic, ScrollText, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { appos } from "appos-cloud";
+import { appos } from "appos-client";
 import type { Segment } from "@shared/protocol";
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom";
 import { TRANSCRIPT_COOKIE, useTranscriptPanel } from "@/hooks/use-transcript-panel";

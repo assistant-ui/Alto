@@ -1,4 +1,4 @@
-// The "ai" capability: language models for apps (appos.ai in appos-cloud).
+// The "ai" capability: language models for apps (appos.ai in appos-client).
 //
 // The app sends AI SDK language-model call options (LanguageModelV4:
 // prompt, tools, maxOutputTokens, providerOptions…) over a MessagePort and

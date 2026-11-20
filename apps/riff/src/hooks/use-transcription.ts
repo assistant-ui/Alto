@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { appos, type VoiceEvent } from "appos-cloud";
+import { appos, type VoiceEvent } from "appos-client";
 import type { Segment } from "@shared/protocol";
 
 export type TranscriptionStatus = "idle" | "connecting" | "listening" | "error";

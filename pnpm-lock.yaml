@@ -26,9 +26,9 @@ importers:
       '@xterm/xterm':
         specifier: 6.0.0
         version: 6.0.0
-      appos-cloud:
+      appos-client:
         specifier: workspace:*
-        version: link:packages/appos-cloud
+        version: link:packages/appos-client
       appos-statewire:
         specifier: workspace:*
         version: link:packages/appos-statewire
@@ -99,9 +99,9 @@ importers:
       ai:
         specifier: 7.0.137
         version: 7.0.137(zod@4.6.5)
-      appos-cloud:
+      appos-client:
         specifier: workspace:*
-        version: link:../../packages/appos-cloud
+        version: link:../../packages/appos-client
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -152,16 +152,16 @@ importers:
         specifier: 8.3.5
         version: 8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)
 
-  packages/appos-cloud: {}
+  packages/appos-client: {}
 
   packages/appos-statewire:
     dependencies:
       '@statewire/cloudflare':
         specifier: 0.7.0
         version: 0.7.0(@types/react@19.3.0)(react@19.3.1)
-      appos-cloud:
+      appos-client:
         specifier: workspace:*
-        version: link:../appos-cloud
+        version: link:../appos-client
       statewire:
         specifier: 0.28.2
         version: 0.28.2(@types/react@19.3.0)(react@19.3.1)

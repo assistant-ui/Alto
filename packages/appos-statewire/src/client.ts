@@ -11,7 +11,7 @@
 // is Statewire's own (Statewire-Version and Statewire-Protocol headers), on
 // top of the cloud's upgrade rules.
 import { StatewireHttp, type Statewire } from "statewire";
-import { backend, explain, CloudError, type Actor } from "appos-cloud";
+import { backend, explain, CloudError, type Actor } from "appos-client";
 
 type HttpOptions = Parameters<typeof StatewireHttp>[0];
 

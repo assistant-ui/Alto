@@ -107,8 +107,8 @@ Codex and Claude Code.
 A bundle can carry actors (`appos.actors` in its manifest). The cloud
 worker `appos-cloud` (`cloud/`) runs each actor as a Durable Object facet
 with its own SQLite, loaded with
-the Worker Loader from the verified bundle. Apps use `appos-cloud`
-(`packages/appos-cloud`) and, for shared state, `appos-statewire`. A
+the Worker Loader from the verified bundle. Apps use `appos-client`
+(`packages/appos-client`) and, for shared state, `appos-statewire`. A
 backend has no URL: apps reach it through the SDK's handle
 (`backend.fetch`, `backend.connect`), which the shell relays to
 `/api/cloud/app/*` with the app's token (`src/lib/backend.ts`). Sign-in

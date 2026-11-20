@@ -32,7 +32,7 @@
 ## Use them
 
 ```js
-import { appos } from "appos-cloud";
+import { appos } from "appos-client";
 
 const { id, url } = await appos.actors.create("Board"); // the user owns it
 const board = await appos.actors.open(id);

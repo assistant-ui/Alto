@@ -1,7 +1,7 @@
 // One document = one appOS file (grain). Its Markdown is one record in this
 // origin's IndexedDB, keyed by the grain's id; every file of the app shares
 // the origin, so the id keeps them apart.
-import { appos } from "appos-cloud";
+import { appos } from "appos-client";
 
 const DB = "markdown";
 const STORE = "docs";

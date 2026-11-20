@@ -9,7 +9,7 @@
     "./client": "./src/client.ts"
   },
   "dependencies": {
-    "appos-cloud": "workspace:*"
+    "appos-client": "workspace:*"
   },
   "peerDependencies": {
     "@statewire/cloudflare": "0.7.0",

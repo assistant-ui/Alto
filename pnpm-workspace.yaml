@@ -1,4 +1,4 @@
-# The appOS runtime libraries apps import (packages/*): appos-cloud, appos-statewire.
+# The appOS runtime libraries apps import (packages/*): appos-client, appos-statewire.
 packages:
   - "."
   - "packages/*"

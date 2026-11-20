@@ -7,7 +7,7 @@ appOS gives apps two capabilities beyond their sandbox: AI (language models) and
 The first time an app uses a capability, appOS asks: "Riff wants to use AI", "Riff wants to use your microphone". The answer is kept per app DID, so updates keep it and the app can't change it. The user changes it in Settings or App info.
 
 ```js
-import { appos } from "appos-cloud";
+import { appos } from "appos-client";
 
 await appos.permissions.query("microphone");   // "granted" | "denied" | "prompt"
 await appos.permissions.request("microphone"); // asks if never asked

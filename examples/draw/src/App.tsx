@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStatewire } from "statewire";
-import { appos, CloudError, type Actor } from "appos-cloud";
+import { appos, CloudError, type Actor } from "appos-client";
 import { cloudTransport } from "appos-statewire/client";
 import { COLORS, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
 

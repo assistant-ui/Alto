@@ -1,4 +1,4 @@
-// The shell's end of an app's backend handle (packages/appos-cloud,
+// The shell's end of an app's backend handle (packages/appos-client,
 // `backend.fetch` / `backend.connect`). The app's frame hands the shell a
 // MessagePort; requests on it go to /api/cloud/app/v1/<path> on this origin
 // with the app's token and its running build, which the shell adds itself.
