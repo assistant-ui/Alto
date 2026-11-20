@@ -297,6 +297,14 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         case "appos:open-settings":
           post({ type: "appos:open-settings:reply", id });
           return;
+        case "appos:voice": {
+          // Voice speaks in events (appos-client's transcribe).
+          const port = event.ports[0];
+          port?.postMessage({ event: "error", code: "unavailable", message: "This site doesn't offer voice to embedded apps." });
+          port?.postMessage({ event: "end" });
+          port?.close();
+          return;
+        }
       }
       // Anything else that waits on an answer: a port gets an error, a
       // request its reply, so the app sees "unavailable" instead of hanging.
