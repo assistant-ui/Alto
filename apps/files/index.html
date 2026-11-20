@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Files</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <meta name="color-scheme" content="light dark" />
+  </head>
+  <body>
+    <main class="files">
+      <header class="head">
+        <div>
+          <h1>Files</h1>
+          <p class="sub">Every app's files, by where they're stored.</p>
+        </div>
+        <button type="button" data-action="refresh">Refresh</button>
+      </header>
+      <p class="status" role="status" aria-live="polite">Loading…</p>
+      <div class="hosts"></div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

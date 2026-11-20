@@ -21,7 +21,7 @@
     {
       "id": "did:key:z6MkvtRyWNF8kyho8pikh4n4vaAnPxyFMHjymGKNYgdYjXFx",
       "name": "Riff",
-      "description": "Maps your conversation as you talk. Add your Anthropic key in Settings → AI & voice.",
+      "description": "Maps your conversation as you talk. Add your Anthropic key in Settings \u2192 AI & voice.",
       "icon": "riff/icon.svg",
       "publisher": "assistant-ui",
       "feed": "riff/updates.json",
@@ -35,6 +35,15 @@
       "publisher": "appos.assistant-ui.workers.dev",
       "feed": "markdown/updates.json",
       "bundle": "markdown/markdown.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:files",
+      "name": "Files",
+      "description": "Every app's files, by host: where your data lives.",
+      "icon": "files/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "files/updates.json",
+      "bundle": "files/files.swbn"
     }
   ]
 }

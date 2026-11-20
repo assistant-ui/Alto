@@ -1,0 +1,163 @@
+/* appOS's tokens (src/styles.css in the shell). */
+:root {
+  --bg: #ffffff;
+  --fg: #0a0a0a;
+  --muted: #6b6b6b;
+  --border: #e6e6e6;
+  --subtle: #fafafa;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0a0a;
+    --fg: #ededed;
+    --muted: #8f8f8f;
+    --border: #262626;
+    --subtle: #111111;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.4 var(--sans);
+}
+.files {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 28px 16px 48px;
+}
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+h1 {
+  margin: 0;
+  font-size: 20px;
+}
+.sub {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover {
+  background: var(--subtle);
+}
+button:disabled {
+  opacity: 0.5;
+}
+.status:empty {
+  display: none;
+}
+.status {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.host {
+  margin-top: 28px;
+}
+.host h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+}
+.host-meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.empty {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.app {
+  margin-top: 12px;
+}
+.app h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  flex: none;
+}
+.monogram {
+  display: inline-grid;
+  place-items: center;
+  background: var(--muted);
+  color: var(--bg);
+  font-size: 11px;
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 28px;
+}
+.file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.file:hover {
+  background: var(--subtle);
+}
+.file-text {
+  min-width: 0;
+  display: grid;
+}
+.title,
+.meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.title {
+  font-weight: 500;
+  font-size: 13px;
+}
+.meta {
+  color: var(--muted);
+  font-size: 12px;
+}
+.meta:empty {
+  display: none;
+}
+@media (max-width: 520px) {
+  ul {
+    padding-left: 0;
+  }
+}

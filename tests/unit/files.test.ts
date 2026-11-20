@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { packFiles } from "../../src/lib/pack";
 import { readManifest } from "../../src/lib/swbn/manifest";
 import { createActor, registerActorHost, setDefaultActorHost, type ActorEntry, type ActorHost, type CloudSide } from "../../src/lib/actors/hosts";
-import { deleteKind, homeFile, homeFiles, trashFiles } from "../../src/lib/files";
+import { deleteKind, fileIndex, fileLocation, homeFile, homeFiles, trashFiles } from "../../src/lib/files";
+import { FILES_APP_DID, mayListFiles } from "../../src/lib/files-app";
 import { daysLeft, purgeAt, trashExpired } from "../../src/lib/actors/model";
 import type { AppSummary } from "../../src/lib/apps";
 import type { Grain } from "../../src/lib/grains";
@@ -83,6 +84,53 @@ describe("Home's list", () => {
   it("keeps an actor's file from its grain when its host doesn't list it (offline, or removed)", () => {
     const files = homeFiles([draw], [grain({ id: "g1", app: "a2", kind: "cloud", actor: "home.example.com-Board-h1" })], new Map());
     expect(files.map((f) => [f.key, f.host])).toEqual([["home.example.com-Board-h1", "home.example.com"]]);
+  });
+});
+
+describe("The Files app's index (appos.files.all)", () => {
+  const draw = app("a2", "Draw");
+  const notes = app("a3", "Notes");
+
+  it("says where each file is stored: its host, and how it is shared", () => {
+    expect(fileLocation({ host: "device" })).toBe("This device");
+    expect(fileLocation({ host: "cloud", role: "owner" })).toBe("appOS cloud");
+    expect(fileLocation({ host: "work.example.com", role: "editor" })).toBe("work.example.com · shared with you");
+    expect(fileLocation({ host: "cloud", grain: grain({ id: "g", app: "a2", live: { id: "f1", key: "secret" } }) })).toBe("appOS cloud · shared by link");
+    expect(fileLocation({ host: "device", workspace: ["a", "b"] })).toBe("Workspace on this device · 2 files");
+  });
+
+  it("lists every host, this device first, then the cloud and the saved hosts; sizes from the hosts", () => {
+    const files = homeFiles(
+      [draw, notes],
+      [grain({ id: "g1", app: "a3", title: "Groceries", openedAt: 20 }), grain({ id: "g2", app: "a3", live: { id: "f1", key: "the-link-key" }, title: "Shared", openedAt: 10 })],
+      new Map([["a2", [entry("cloud-Board-c1", { size: 2048 }), entry("other.example.com-Board-o1", { role: "viewer" })]]]),
+    );
+    const index = fileIndex(files, ["work.example.com"]);
+    expect(index.hosts.map((h) => [h.id, h.label])).toEqual([
+      ["device", "This device"],
+      ["cloud", "appOS cloud"],
+      ["work.example.com", "work.example.com"],
+      // A host only a file names comes last.
+      ["other.example.com", "other.example.com"],
+    ]);
+    expect(index.files.map((f) => [f.key, f.title, f.app.name, f.host, f.location, f.size ?? null, f.shared ?? false])).toEqual([
+      ["g1", "Groceries", "Notes", "device", "This device", null, false],
+      ["g2", "Shared", "Notes", "cloud", "appOS cloud · shared by link", null, true],
+      ["cloud-Board-c1", "Draw", "Draw", "cloud", "appOS cloud", 2048, false],
+      ["other.example.com-Board-o1", "Draw", "Draw", "other.example.com", "other.example.com · shared with you", null, true],
+    ]);
+    expect(index.files[0].app).toEqual({ did: "did:key:za3", name: "Notes" });
+    // Where files are, never what's in them or how to reach it: no link keys, no grains.
+    const json = JSON.stringify(index);
+    expect(json).not.toContain("the-link-key");
+    expect(json).not.toContain('"grain"');
+  });
+
+  it("is the Files app's alone, by its DID", () => {
+    expect(mayListFiles(FILES_APP_DID)).toBe(true);
+    expect(mayListFiles("did:web:appos.assistant-ui.workers.dev:apps:markdown")).toBe(false);
+    expect(mayListFiles("did:key:z6MkFiles")).toBe(false);
+    expect(mayListFiles("")).toBe(false);
   });
 });
 
