@@ -88,6 +88,7 @@ or `sandbox` reloads the app):
 | `src` | a `.swbn` (URL or bytes), or a `.wbn` URL on this site |
 | `services` | `{ ai?: AiService }` |
 | `permissions` | `{ ai?: "granted" \| "denied" \| "prompt" }` |
+| `colorScheme` | `"light" \| "dark" \| "system"` (default); see [Light and dark](#light-and-dark) |
 | `sandbox` | origin template with `{key}`; default `https://{key}.apps.auiusercontent.com` |
 | `onPermissionRequest` | `({ capability, app }) => boolean \| Promise<boolean>`; replaces the built-in dialog |
 | `onVerified`, `onLoad`, `onError`, `onLog` | progress, the app's console |
@@ -99,6 +100,48 @@ Without React: `embedApp(iframe, options)` returns `{ update(options), destroy()
 `options` are AI SDK `LanguageModelV4` call options, already filtered;
 `model` is the app's hint. Throw `new AiError(code, message)` to fail a call
 with a code the app sees (`rate-limited`, `denied`, `unavailable`, …).
+
+### Light and dark
+
+Pass your site's theme, and the app follows it, live:
+
+```tsx
+const { resolvedTheme } = useTheme(); // next-themes, or your own toggle
+<AppOSApp src="/app.wbn" colorScheme={resolvedTheme === "dark" ? "dark" : "light"} />;
+```
+
+`"system"` (the default) follows your page's own `prefers-color-scheme`.
+Only light or dark crosses over: no colors or fonts. Two channels carry it:
+
+- **CSS `color-scheme` on the iframe.** WebKit (Playwright's WebKit 27.2) maps it onto
+  the app's `prefers-color-scheme`, so an app styled with the media query
+  follows. Chromium (156 to 158, Chrome stable included) doesn't: the
+  app's media query always follows the system there. An inherited
+  `color-scheme` (from your `<html>`) or `light dark` doesn't count in
+  either; it has to be `light` or `dark` on the element, which appos-host
+  sets.
+- **The `appos:color-scheme` message**, `{ type, scheme: "light" | "dark" }`,
+  checked by origin and value. The host sends it after `appos:ready` (the
+  boot page keeps it in sessionStorage), after each app page's
+  `appos:location`, and on every change. The sandbox's script at the top of
+  every app page (`sandbox/src/inject.ts`) applies it before the app's own
+  scripts run, so the first paint is right: the `dark` class on `<html>`,
+  `color-scheme` on `<html>`, and `data-appos-color-scheme="light|dark"`.
+
+So in every browser an app follows when it uses class-based dark mode
+(Tailwind's `dark:` with `@custom-variant dark (&:is(.dark *))`, shadcn),
+`light-dark()`, or system colors (`Canvas`, `CanvasText`). Only the media
+query alone is WebKit-only.
+
+In the app, `appos-client`'s `theme` reads it:
+`theme.get()` (`"light"` or `"dark"`), `theme.onChange(fn)` (returns an
+unsubscribe). Opt out of the class and `color-scheme` with
+`<html data-appos-theme="manual">` (before the first paint) or
+`theme.autoApply(false)`; `data-appos-color-scheme` and `theme` still say
+the host's scheme. Outside a shell, `appos-client` follows the system.
+
+The appOS dashboard does the same for the apps it opens, with its own theme
+(the system's).
 
 ### "Set up AI" is the host's job
 
@@ -155,7 +198,8 @@ Any website. The sandbox knows two kinds of parent
   replacing an app whose keys changed.
 - **Embedders**: any https origin, or http on `localhost`/`127.0.0.1` for
   dev. They may open and load a bundle (`appos:open`, `appos:load`,
-  `appos:load-url`) and answer the app's capability calls, nothing else.
+  `appos:load-url`), set light or dark (`appos:color-scheme`) and answer
+  the app's capability calls, nothing else.
   The sandbox's `frame-ancestors` allows `https:` and local http for this.
 
 Why the parent's identity doesn't need a list:
