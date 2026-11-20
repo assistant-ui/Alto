@@ -1,6 +1,6 @@
 // The Files app (apps/files): appos.files.all() grouped by host, then by app.
 import { describe, expect, it } from "vitest";
-import type { FileIndex, IndexedFile } from "appos-cloud";
+import type { FileIndex, IndexedFile } from "appos-client";
 import { fileMeta, groupFiles, hostMeta } from "../../apps/files/src/group";
 
 const file = (f: Partial<IndexedFile> & Pick<IndexedFile, "key" | "host">): IndexedFile => ({

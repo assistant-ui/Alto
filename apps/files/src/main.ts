@@ -2,7 +2,7 @@
 // grouped by host, then by app, with where each is stored and its size.
 // "Open in <app>" asks the shell to open the file in its own app. It reads
 // only what appos.files.all() gives, which the shell gives this app alone.
-import { appos, CloudError, type FileIndex } from "appos-cloud";
+import { appos, CloudError, type FileIndex } from "appos-client";
 import { fileMeta, groupFiles, hostMeta } from "./group";
 import "./styles.css";
 

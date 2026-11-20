@@ -2,7 +2,7 @@
 // first, then the appOS cloud and each saved host, in the shell's order),
 // then by app (by name), newest file first. Hosts with no files stay listed,
 // so the user sees every place their data could be.
-import type { FileIndex, IndexedFile } from "appos-cloud";
+import type { FileIndex, IndexedFile } from "appos-client";
 
 export interface AppGroup {
   did: string;
