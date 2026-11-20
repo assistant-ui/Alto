@@ -1,0 +1,12 @@
+{
+  "name": "Lightbox",
+  "short_name": "Lightbox",
+  "description": "Every screen of an app as live frames on one canvas. Pin feedback anywhere.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:lightbox",
+    "update": "https://appos.assistant-ui.workers.dev/apps/lightbox/updates.json"
+  }
+}

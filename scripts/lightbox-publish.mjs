@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+// Publishes a build of the Lightbox app (apps/lightbox) to its public feed,
+// public/apps/lightbox/, which the dashboard Worker serves at
+// https://appos.assistant-ui.workers.dev/apps/lightbox/updates.json. The DID
+// document next to it (did.json) makes the app
+// did:web:appos.assistant-ui.workers.dev:apps:lightbox and lists that feed,
+// so /a/<DID>/… links find the app on devices that don't have it.
+//
+//   pnpm lightbox:publish            the next build, version 0.0.<build>
+//
+// Signed with ~/.config/appos/keys/appos-lightbox.pem (also the nomOS secret
+// APPOS_LIGHTBOX_KEY), or --key <file>. Commit and push; CI deploys it.
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+const repo = resolve(import.meta.dirname, "..");
+const app = join(repo, "apps/lightbox");
+const FEED_DIR = join(repo, "public/apps/lightbox");
+
+const args = process.argv.slice(2);
+const flag = (name) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+const key = resolve(flag("--key") ?? join(homedir(), ".config/appos/keys/appos-lightbox.pem"));
+const out = resolve(flag("--out") ?? FEED_DIR);
+if (!existsSync(key)) {
+  console.error(`lightbox:publish: no key at ${key} (the nomOS secret APPOS_LIGHTBOX_KEY holds it).`);
+  process.exit(1);
+}
+
+function highestBuild() {
+  const file = join(out, "updates.json");
+  if (!existsSync(file)) return 0;
+  return (JSON.parse(readFileSync(file, "utf8")).versions ?? []).reduce((m, v) => (Number.isInteger(v?.build) && v.build > m ? v.build : m), 0);
+}
+
+const build = highestBuild() + 1;
+const version = `0.0.${build}`;
+const env = { ...process.env, INIT_CWD: repo, APPOS_LIGHTBOX_VERSION: version, APPOS_LIGHTBOX_BUILD: String(build) };
+const node = (a) => execFileSync(process.execPath, a, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });
+node([join(repo, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "vite.config.ts"), "--logLevel", "warn"]);
+node([join(repo, "scripts/appos.mjs"), "publish", app, "--key", key, "--out", out, "--feed", "updates.json", "--no-build"]);
+// A stable name for install links.
+copyFileSync(join(out, `lightbox-${version}-${build}.swbn`), join(out, "lightbox.swbn"));
+console.log(`\nLightbox ${version} → ${out}\nInstall: https://appos.assistant-ui.workers.dev/?install=/apps/lightbox/lightbox.swbn`);

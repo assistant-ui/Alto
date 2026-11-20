@@ -44,6 +44,15 @@
       "publisher": "appos.assistant-ui.workers.dev",
       "feed": "files/updates.json",
       "bundle": "files/files.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:lightbox",
+      "name": "Lightbox",
+      "description": "Every screen of an app as live frames on one canvas. Pin feedback anywhere.",
+      "icon": "lightbox/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "lightbox/updates.json",
+      "bundle": "lightbox/lightbox.swbn"
     }
   ]
 }
