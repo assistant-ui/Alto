@@ -1,19 +1,33 @@
+import { APP_HOST_SUFFIXES } from "./config";
+import { frameParent } from "./frame-policy";
+
 // A small script the service worker puts at the top of every HTML document
 // it serves. It forwards the app's console output and errors to the appOS
 // parent (for the log panel and get_app_logs) and reports the current path,
 // so a dev reload can come back to the same page.
 
-/** Runs inside the app's page. Kept free of imports; it is stringified. */
-function apposAgent(parents: string[]) {
+/**
+ * Runs inside the app's page. Kept free of imports; it is stringified, with
+ * frame-policy.ts's frameParent passed in as `policy`. Under another app
+ * (appOS → app A → app B) the page stops before the app's own scripts run:
+ * B would be on appOS's storage with A as its shell.
+ */
+function apposAgent(parents: string[], suffixes: string[], policy: typeof frameParent) {
   if (window.parent === window) return;
-  let origin: string | undefined;
+  let chain: string[] | undefined;
   try {
-    origin = location.ancestorOrigins?.[0];
+    chain = location.ancestorOrigins ? Array.from(location.ancestorOrigins) : undefined;
   } catch {
-    origin = undefined;
+    chain = undefined;
   }
-  if (!origin || !parents.includes(origin)) return;
-  const target = origin;
+  const parent = policy(chain, undefined, parents, suffixes);
+  if ("appAncestor" in parent && parent.appAncestor) {
+    window.stop();
+    document.documentElement.replaceChildren();
+    throw new Error(`appOS: ${parent.refused}`);
+  }
+  if (!("trusted" in parent)) return;
+  const target = parent.origin;
   const post = (data: unknown) => {
     try {
       window.parent.postMessage(data, target);
@@ -120,8 +134,8 @@ function apposAgent(parents: string[]) {
   for (const t of ["gesturestart", "gesturechange", "gestureend"]) window.addEventListener(t, onGesture, opts);
 }
 
-export function agentScript(parents: string[]): string {
-  return `<script>(${apposAgent.toString()})(${JSON.stringify(parents)});</script>`;
+export function agentScript(parents: string[], suffixes: string[] = APP_HOST_SUFFIXES): string {
+  return `<script>(${apposAgent.toString()})(${JSON.stringify(parents)}, ${JSON.stringify(suffixes)}, ${frameParent.toString()});</script>`;
 }
 
 /** Puts `script` first in the document's head, or as early as it can. */

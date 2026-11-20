@@ -145,22 +145,64 @@ fail at startup, or answer `unavailable`.
   Rate-limit it, cap `maxOutputTokens` if you need to, and pick the model on
   the server.
 
-## Third-party hosts
+## Who may embed
 
-The sandbox only boots apps for parent origins on its list
-(`ALLOWED_PARENTS` in `sandbox/src/config.ts`, also its `frame-ancestors`).
-Today that means:
+Any website. The sandbox knows two kinds of parent
+(`sandbox/src/frame-policy.ts`):
 
-- **Hosted sandbox:** add your origin to that list (a PR to appOS). The
-  example host (`aui-with-appos/host`) is on it.
-- **Your own sandbox:** deploy `sandbox/` on a wildcard domain you control,
-  with your origins in `VITE_APPOS_TEST_PARENTS` at build time and your
-  domain in `APP_HOST_SUFFIXES`, and pass `sandbox="https://{key}.apps.example.com"`.
-- **Locally:** `pnpm sandbox` in appOS serves `http://{key}.localhost:10032`.
+- **appOS shells** (`ALLOWED_PARENTS` in `sandbox/src/config.ts`): the whole
+  protocol, including updates, apps from a URL, erasing an origin and
+  replacing an app whose keys changed.
+- **Embedders**: any https origin, or http on `localhost`/`127.0.0.1` for
+  dev. They may open and load a bundle (`appos:open`, `appos:load`,
+  `appos:load-url`) and answer the app's capability calls, nothing else.
+  The sandbox's `frame-ancestors` allows `https:` and local http for this.
 
-Opening the hosted sandbox to any parent is the next decision: the list is
-not what protects an app's data (signatures and storage partitioning are),
-but it is what stops any site from framing any app.
+Why the parent's identity doesn't need a list:
+
+- **The parent can't choose the code.** It only delivers bytes. The sandbox
+  runs a signed bundle only on the origin of its DID and only if the DID's
+  keys signed it, and an unsigned one only on the origin of a URL on the
+  parent's own origin.
+- **The parent can't reach anyone else's data.** Browsers partition a framed
+  origin's storage, service workers included, by the top-level site. An
+  embedder gets a fresh copy of the app with its own data, separate from
+  the app in appOS or on any other site. A downgrade or erase only touches
+  its own copy, and takeover and erase are shell-only anyway.
+- **What the parent does see** is its own copy: the app's capability calls
+  (prompts included), its console output, and what it renders. That is the
+  shell's role.
+- **What the app can do to its parent**: post messages, which appos-host
+  checks by origin and source and answers only for the services the host
+  gave it. The frame has no `allow-top-navigation`, so it can't navigate the
+  page. It can open popups (`allow-popups`), as in appOS.
+
+The one dangerous chain is appOS on top with something else in between:
+appOS → app A → app B, or appOS → app A → some site → app B. B would then
+run on appOS's partition, with the user's real data, and A's side as its
+shell. So:
+
+- an embed is accepted only when the whole ancestor chain is visible
+  (`location.ancestorOrigins`) and every ancestor is an embedder, with no
+  appOS shell and no app origin among them;
+- every app page, even one served straight from the service worker, stops
+  before its own scripts run when an app origin is among its ancestors.
+
+Limits of this choice:
+
+- Browsers without `location.ancestorOrigins` (Firefox today) only show
+  apps inside appOS shells. Embeds there get a clear error, not the app.
+- An embedder on the same site as an appOS shell shares its partition. The
+  tailnet dev setup (`mac-mini.taile68139.ts.net:10031` and `:10090`) and
+  `localhost` ports are one site each, so dev embeds there share data with
+  the dev appOS. Production appOS and the sandbox are on their own sites.
+- Cookies an app sets with `SameSite=None` are not partitioned in Chrome
+  while third-party cookies are on, so they would be shared across
+  embedders. Apps should keep their data in storage, not cookies.
+
+Your own sandbox: deploy `sandbox/` on a wildcard domain you control, add
+it to `APP_HOST_SUFFIXES`, and pass `sandbox="https://{key}.apps.example.com"`.
+Locally, `pnpm sandbox` in appOS serves `http://{key}.localhost:10032`.
 
 ## Not supported yet
 

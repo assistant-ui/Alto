@@ -4,7 +4,7 @@
 // index.html, the "no app here" page, which tells appOS to boot the app.
 // Once the service worker is installed it answers app paths itself.
 import { handleApi, type RateLimiter } from "./api";
-import { ALLOWED_PARENTS, RESERVED_PREFIX } from "./src/config";
+import { ALLOWED_PARENTS, EMBEDDER_SOURCES, RESERVED_PREFIX } from "./src/config";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -34,7 +34,10 @@ const PAGE_CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
-  `frame-ancestors ${ALLOWED_PARENTS.join(" ")}`,
+  // appOS shells, and any site embedding an app (appos-host). The boot page
+  // checks the rest itself (src/frame-policy.ts): no appOS and no other
+  // app among the ancestors of an embed.
+  `frame-ancestors ${[...ALLOWED_PARENTS, ...EMBEDDER_SOURCES].join(" ")}`,
 ].join("; ");
 
 export default {

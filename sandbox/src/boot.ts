@@ -1,8 +1,8 @@
 import { bundleUrlId, checkIdentity, IdentityError, KeysChangedError, labelForUrl, type VerifiedIdentity } from "../../src/lib/swbn/identity";
 import { isSigned, isWebBundle } from "../../src/lib/swbn/integrity";
 import { normalizeAppUrl } from "../../src/lib/remote";
-import { ALLOWED_PARENTS, RESERVED_PREFIX, originLabel } from "./config";
-import { allowedParentOrigin } from "./parent";
+import { RESERVED_PREFIX, originLabel } from "./config";
+import { parentFrame } from "./parent";
 import {
   clearBundle,
   openStore,
@@ -207,9 +207,15 @@ async function eraseAppData() {
   }
 }
 
+/** Who may drive this page: an appOS shell, or an embedding site (frame-policy.ts). */
+const parent = parentFrame();
+/** What an embedding site may ask: open or load a bundle. Takeover, updates, URL apps and erase are appOS's. */
+const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url"]);
+
 window.addEventListener("message", async (event) => {
   if (event.source !== window.parent) return;
-  if (!ALLOWED_PARENTS.includes(event.origin)) return;
+  if (!parent || !("trusted" in parent) || event.origin !== parent.origin) return;
+  if (!parent.trusted && !EMBED_MESSAGES.has((event.data as { type?: string } | null)?.type ?? "")) return;
   const data = event.data as {
     type?: string;
     bundle?: unknown;
@@ -369,7 +375,7 @@ window.addEventListener("message", async (event) => {
   try {
     say("Checking signature…");
     const bytes = new Uint8Array(data.bundle);
-    const takeover = data.takeover === true;
+    const takeover = data.takeover === true && parent.trusted;
     const [hash, db] = await Promise.all([sha256Hex(bytes), openStore()]);
     const meta = await readMeta(db);
     const highest = await readHighest(db);
@@ -400,15 +406,18 @@ window.addEventListener("message", async (event) => {
   }
 });
 
-const parent = allowedParentOrigin();
 if (!parent) {
-  say("This sandbox only runs apps opened from appOS.");
+  say("This sandbox only runs apps opened from appOS or embedded in a site.");
+} else if (!("trusted" in parent)) {
+  say(parent.refused);
+  // Tell the page why, so it can show it (appos-host does).
+  if (parent.origin) window.parent.postMessage({ type: "appos:error", message: parent.refused, code: "refused-parent" }, parent.origin);
 } else if (!label) {
   say("This origin does not belong to an app.");
   window.parent.postMessage(
     { type: "appos:error", message: `${location.host} is not a per-app origin, so it cannot run apps.` },
-    parent,
+    parent.origin,
   );
 } else {
-  window.parent.postMessage({ type: "appos:ready" }, parent);
+  window.parent.postMessage({ type: "appos:ready" }, parent.origin);
 }

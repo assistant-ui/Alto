@@ -239,9 +239,9 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     const app: EmbeddedApp = { id: bundle.id, signed: bundle.signed, name: bundle.name, icon: bundle.icon, origin };
     live.onVerified?.(app);
     let expectAppLoad = false;
-    // A sandbox that refuses this page as a parent (frame-ancestors) never says so.
+    // A sandbox that refuses to be framed (frame-ancestors) or is down never says so.
     const silent = setTimeout(
-      () => fail(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer. Is ${location.origin} one of its allowed parents?`)),
+      () => fail(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer. Check that it is reachable and lets ${location.origin} frame it.`)),
       READY_TIMEOUT_MS,
     );
 

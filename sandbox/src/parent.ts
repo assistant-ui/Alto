@@ -1,15 +1,14 @@
-import { ALLOWED_PARENTS } from "./config";
+import { ALLOWED_PARENTS, APP_HOST_SUFFIXES } from "./config";
+import { frameParent, type FrameParent } from "./frame-policy";
 
-/** The embedding appOS origin, if it is allowed. */
-export function allowedParentOrigin(): string | undefined {
+/** This frame's parent: an appOS shell, an embedding site, or refused (frame-policy.ts). */
+export function parentFrame(): FrameParent | undefined {
   if (window.parent === window) return undefined;
-  let origin: string | undefined = location.ancestorOrigins?.[0];
-  if (!origin) {
-    try {
-      origin = document.referrer ? new URL(document.referrer).origin : undefined;
-    } catch {
-      origin = undefined;
-    }
+  let chain: string[] | undefined;
+  try {
+    chain = location.ancestorOrigins ? Array.from(location.ancestorOrigins) : undefined;
+  } catch {
+    chain = undefined;
   }
-  return origin && ALLOWED_PARENTS.includes(origin) ? origin : undefined;
+  return frameParent(chain, document.referrer || undefined, ALLOWED_PARENTS, APP_HOST_SUFFIXES);
 }

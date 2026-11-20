@@ -1,7 +1,8 @@
-// Parent origins allowed to load bundles into this sandbox. The boot page
-// checks it, the injected log agent only reports to it, and the deployed
-// worker (sandbox/worker.ts) turns it into the CSP frame-ancestors. Add the
-// production dashboard origin here, then run `pnpm sandbox:deploy`.
+// appOS shells: parent origins that get the whole protocol (updates, apps
+// from a URL, erase, takeover). Any other https site (or http on
+// localhost) may still embed apps with appos-host, with less: see
+// frame-policy.ts. Add the production dashboard origin here, then run
+// `pnpm sandbox:deploy`.
 //
 // This list is not what keeps an app's origin safe. The boot page stores and
 // the service worker serves only bundles whose signature checks out for the
@@ -22,11 +23,6 @@ export const ALLOWED_PARENTS = [
   "https://home.simonfarshid.com",
   "http://localhost:3200",
   "http://127.0.0.1:3200",
-  // The appos-host example (aui-with-appos/host, pnpm dev on :10081) and
-  // its tailnet URL: a website embedding an app with <AppOSApp>.
-  "http://localhost:10081",
-  "http://127.0.0.1:10081",
-  "https://mac-mini.taile68139.ts.net:10080",
   // Test dashboards (APPOS_PORT=10071 pnpm test:e2e).
   "http://localhost:10071",
   "http://127.0.0.1:10071",
@@ -41,6 +37,9 @@ export const ALLOWED_PARENTS = [
     .map((s) => s.trim())
     .filter(Boolean),
 ];
+
+// CSP sources for embedding sites (frame-policy.ts has the full rule).
+export const EMBEDDER_SOURCES = ["https:", "http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"];
 
 // Paths under this prefix belong to the sandbox itself and are never
 // answered from a bundle.
