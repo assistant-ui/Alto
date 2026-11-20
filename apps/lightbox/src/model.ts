@@ -107,7 +107,8 @@ export interface Section extends Rect {
   frames: Placed[];
 }
 
-export const LAYOUT = { gap: 40, sceneGap: 160, label: 44, header: 120, rowGap: 120, sectionGap: 360, rowWidth: 15000 };
+/** Canvas pixels: between frames, between scenes, a frame's label, a section's header, between rows and sections. */
+export const LAYOUT = { gap: 40, sceneGap: 160, label: 44, header: 400, rowGap: 200, sectionGap: 360, rowWidth: 15000 };
 
 /** A section per surface, top to bottom; in one, each scene's frames side by side, scenes left to right, wrapping. */
 export function layout(scenes: Scene[], schemes: Scheme[]): Section[] {

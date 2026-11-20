@@ -18,6 +18,19 @@ stored. The Files app (`apps/files`, in the App Store) lists every app's
 files by host, through `appos.files.all()`, which only its DID gets
 (`src/lib/files-app.ts`).
 
+Lightbox (`apps/lightbox`, in the App Store) lays out every screen of an
+app as live frames on one canvas, by surface, on a desktop and a phone, light
+and dark, and pins feedback anywhere (C, then click). Its files are scene
+sources: a URL that serves `lightbox.json` (`{ name, scenes: [{ id, surface,
+title, page, phoneQuery?, devices?, schemes? }], feedback?, pins? }`, URLs
+relative to it) and the pages. A page answers `{ type: "lightbox:inspect",
+id, x, y }` from its parent with `{ type: "lightbox:inspected", id, element,
+crop }` (a PNG data URL), since the app can't read another origin's DOM. A
+pin is `POST feedback { pin, crop }`; `GET pins` lists them with a state and
+label. A host can serve the app an actor whose `/source` answers a signed
+source URL (nomOS does: its release's design scenes, pins as threads to nom).
+Typed URLs and file links (`/a/<did>/<name>#d=<base64url URL>`) work too.
+
 The App Store (`src/store`) is built in, in Apps for members of the
 assistant-ui organization (the `orgs` claim by slug, or accounts staff;
 `dashboard/store.ts`). The hosted worker answers the catalog and store-only

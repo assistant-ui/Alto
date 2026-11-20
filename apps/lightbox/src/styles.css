@@ -111,7 +111,8 @@ button[aria-pressed="true"] {
 /* The canvas */
 .viewport {
   position: relative;
-  overflow: hidden;
+  /* Not a scroll container: a scene page focusing its own input mustn't scroll the canvas. */
+  overflow: clip;
   touch-action: none;
   cursor: grab;
   min-width: 0;
@@ -133,8 +134,10 @@ button[aria-pressed="true"] {
 .section-title {
   position: absolute;
   /* About 22px on screen, within reason. */
-  font-size: clamp(64px, calc(22px * var(--inv)), 600px);
+  font-size: clamp(64px, calc(22px * var(--inv)), 300px);
   line-height: 1;
+  /* Grows up from the middle of its header. */
+  transform: translateY(-100%);
   font-weight: 650;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -165,7 +168,7 @@ button[aria-pressed="true"] {
   align-items: baseline;
   gap: 0.3em;
   /* About 12px on screen, but never wider than a frame's gap allows. */
-  font-size: clamp(20px, calc(12px * var(--inv)), 120px);
+  font-size: clamp(20px, calc(12px * var(--inv)), 100px);
   line-height: 1.1;
   overflow: hidden;
   color: var(--muted);
@@ -188,8 +191,11 @@ button[aria-pressed="true"] {
   text-align: center;
   padding: 24px;
 }
-.frame[data-loaded] .placeholder {
+.frame[data-ready] .placeholder {
   display: none;
+}
+.frame[data-loaded]:not([data-ready]) .placeholder::after {
+  content: "…";
 }
 .hit {
   position: absolute;

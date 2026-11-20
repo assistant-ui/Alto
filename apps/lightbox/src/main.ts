@@ -14,6 +14,7 @@ import {
   framePoint,
   keepLoaded,
   layout,
+  LAYOUT,
   LIVE_ZOOM,
   newPinId,
   normalizeUrl,
@@ -59,6 +60,9 @@ let commenting = false;
 let using: string | undefined;
 let pins: PinState[] = [];
 let pending: { frame: Placed; x: number; y: number } | undefined;
+/** Pages loading now, and how each one gives its slot back. */
+let loading = 0;
+const pendingLoad = new WeakMap<HTMLIFrameElement, () => void>();
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: (Node | string)[]) {
   const { style, ...rest } = props;
@@ -91,6 +95,7 @@ async function sourceFetch(path: string, init: RequestInit = {}): Promise<Respon
   const res = await go();
   if (res.status === 401 && source?.refresh) {
     source = await source.refresh();
+    keepFresh(source);
     return go();
   }
   return res;
@@ -118,7 +123,24 @@ async function load(src: Source) {
   say(registry.scenes.length ? "" : "This source has no scenes.");
   draw(true);
   void refreshPins();
-  if (src.expires) setTimeout(() => void src.refresh?.().then((s) => (source = s)), Math.max(60_000, src.expires - Date.now() - 10 * 60_000));
+  keepFresh(src);
+}
+
+/** An actor's source URL expires: a new one ten minutes before, so frames that load later still can. */
+function keepFresh(src: Source) {
+  if (!src.expires || !src.refresh) return;
+  setTimeout(
+    () =>
+      void src.refresh!().then(
+        (next) => {
+          if (source !== src) return;
+          source = next;
+          keepFresh(next);
+        },
+        () => setTimeout(() => keepFresh(src), 60_000),
+      ),
+    Math.max(60_000, src.expires - Date.now() - 10 * 60_000),
+  );
 }
 
 // --- The canvas
@@ -127,8 +149,9 @@ function draw(refit: boolean) {
   if (!registry || !source) return;
   sections = layout(registry.scenes, schemes);
   frames = sections.flatMap((s) => s.frames);
+  for (const iframe of world.querySelectorAll("iframe")) pendingLoad.get(iframe)?.();
   world.replaceChildren(
-    ...sections.map((s) => el("div", { className: "section-title", style: `left:${s.x}px;top:${s.y}px` }, s.surface)),
+    ...sections.map((s) => el("div", { className: "section-title", style: `left:${s.x}px;top:${s.y + LAYOUT.header / 2}px` }, s.surface)),
     ...frames.map((f) => {
       const box = el("div", { className: "frame", style: `left:${f.x}px;top:${f.y}px;width:${f.width}px;height:${f.height}px` });
       box.dataset.frame = f.id;
@@ -141,7 +164,11 @@ function draw(refit: boolean) {
     }),
   );
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-schemes]")) b.setAttribute("aria-pressed", String(b.dataset.schemes === schemes.join("+")));
-  if (refit) camera = sections[0] ? fit(sections[0], viewport.clientWidth, viewport.clientHeight) : camera;
+  if (refit && frames[0]) {
+    // The first row's first few scenes, readable; the rest is a scroll away.
+    const first = frames.filter((f) => f.y === frames[0]!.y && f.x < frames[0]!.x + 6000);
+    camera = fit(bounds(first), viewport.clientWidth, viewport.clientHeight);
+  }
   drawPins();
   apply();
 }
@@ -159,27 +186,52 @@ function apply() {
   });
 }
 
+/** Pages loading at once: a canvas of live pages starts a few at a time, nearest the middle of the screen first. */
+const AT_ONCE = 6;
+
 function loadVisible() {
   if (!source) return;
-  const onScreen = camera.zoom < LIVE_ZOOM ? [] : visible(camera, viewport.clientWidth, viewport.clientHeight, frames).map((f) => f.id);
+  const vw = viewport.clientWidth;
+  const vh = viewport.clientHeight;
+  const mid = { x: camera.x + vw / 2 / camera.zoom, y: camera.y + vh / 2 / camera.zoom };
+  const near = (f: Placed) => Math.hypot(f.x + f.width / 2 - mid.x, f.y + f.height / 2 - mid.y);
+  const onScreen = camera.zoom < LIVE_ZOOM ? [] : visible(camera, vw, vh, frames).sort((a, b) => near(a) - near(b)).map((f) => f.id);
   recent = [...new Set([...onScreen, ...recent])].slice(0, 200);
-  const keep = new Set(keepLoaded(onScreen, recent, KEEP));
-  if (using) keep.add(using);
-  for (const f of frames) {
-    const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(f.id)}"]`);
-    if (!box) continue;
-    const frame = box.querySelector("iframe");
-    if (keep.has(f.id) && !frame) {
-      const iframe = el("iframe", { src: frameSrc(source.url, f.scene, f.device, f.scheme), title: `${f.scene.title}, ${f.device}, ${f.scheme}`, referrerPolicy: "no-referrer" });
-      iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
-      iframe.width = String(f.width);
-      iframe.height = String(f.height);
-      box.insertBefore(iframe, box.querySelector(".hit"));
-      box.dataset.loaded = "";
-    } else if (!keep.has(f.id) && frame) {
-      frame.remove();
-      delete box.dataset.loaded;
-    }
+  const keep = keepLoaded(onScreen, recent, KEEP);
+  if (using && !keep.includes(using)) keep.unshift(using);
+  const wanted = new Set(keep);
+  for (const box of world.querySelectorAll<HTMLElement>(".frame[data-loaded]")) {
+    if (wanted.has(box.dataset.frame!)) continue;
+    const iframe = box.querySelector("iframe");
+    if (iframe) pendingLoad.get(iframe)?.();
+    iframe?.remove();
+    delete box.dataset.loaded;
+    delete box.dataset.ready;
+  }
+  for (const id of keep) {
+    if (loading >= AT_ONCE) break;
+    const box = world.querySelector<HTMLElement>(`[data-frame="${CSS.escape(id)}"]`);
+    const f = frames.find((x) => x.id === id);
+    if (!box || !f || box.dataset.loaded !== undefined) continue;
+    const iframe = el("iframe", { src: frameSrc(source.url, f.scene, f.device, f.scheme), title: `${f.scene.title}, ${f.device}, ${f.scheme}`, referrerPolicy: "no-referrer" });
+    iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+    iframe.width = String(f.width);
+    iframe.height = String(f.height);
+    loading++;
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      pendingLoad.delete(iframe);
+      loading--;
+      if (iframe.isConnected) box.dataset.ready = "";
+      apply();
+    };
+    pendingLoad.set(iframe, done);
+    iframe.addEventListener("load", done, { once: true });
+    setTimeout(done, 20_000);
+    box.insertBefore(iframe, box.querySelector(".hit"));
+    box.dataset.loaded = "";
   }
 }
 
