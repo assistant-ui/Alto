@@ -1,13 +1,29 @@
 // A tiny app that makes one appos:ai call per click, the way appos-client
-// does, and shows the streamed text or the error code. For the shell's AI
-// tests (ai-setup.spec.ts) and the embed tests (embed.spec.ts).
+// does, and shows the streamed text or the error code, and the light or
+// dark its shell set. For the shell's AI tests (ai-setup.spec.ts) and the
+// embed tests (embed.spec.ts, embed-color-scheme.spec.ts).
 import { BundleBuilder } from "wbn";
 import { didKeyFor } from "../../src/lib/swbn/identity";
 import { signBundle, webCryptoSigner } from "../../src/lib/swbn/integrity";
 
-const HTML = `<!doctype html><meta charset="utf-8"><title>AI Probe</title>
-<body><button id="ask">Ask</button><pre id="out"></pre>
+const HTML = `<!doctype html><html><head><meta charset="utf-8"><title>AI Probe</title>
 <script>
+// What the app's first script sees: the sandbox applied the shell's scheme already.
+const r = document.documentElement;
+window.firstScheme = (r.dataset.apposColorScheme || "none") + (r.classList.contains("dark") ? " .dark" : "");
+</script></head>
+<body><button id="ask">Ask</button><pre id="out"></pre><output id="scheme"></output>
+<script>
+// The shell's scheme as the page sees it: the "dark" class, and the media query.
+const mq = matchMedia("(prefers-color-scheme: dark)");
+const showScheme = () => {
+  document.getElementById("scheme").textContent =
+    "class:" + (document.documentElement.classList.contains("dark") ? "dark" : "light") + " mq:" + (mq.matches ? "dark" : "light");
+};
+showScheme();
+addEventListener("appos:color-scheme", showScheme);
+mq.addEventListener("change", showScheme);
+
 document.getElementById("ask").onclick = () => {
   const out = document.getElementById("out");
   out.textContent = "";

@@ -1,9 +1,16 @@
 // A website embedding an app with appos-host, for embed.spec.ts. The page
 // is served by the dev dashboard (an allowed sandbox parent); the query says
-// which bundle, sandbox and default permission to use, and how the fake AI
-// service answers.
+// which bundle, sandbox, default permission and color scheme to use, and how
+// the fake AI service answers.
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AiError, AppOSApp, type AiService, type PermissionState } from "../../../packages/appos-host/src/index";
+import {
+  AiError,
+  AppOSApp,
+  type AiService,
+  type ColorSchemePreference,
+  type PermissionState,
+} from "../../../packages/appos-host/src/index";
 
 const q = new URLSearchParams(location.search);
 const mode = q.get("ai") ?? "echo";
@@ -20,12 +27,20 @@ const ai: AiService = async function* ({ options, model }) {
   yield { type: "finish", finishReason: "stop", usage: {} };
 };
 
-createRoot(document.getElementById("root")!).render(
-  <AppOSApp
-    src={q.get("src")!}
-    sandbox={q.get("sandbox")!}
-    services={{ ai }}
-    permissions={{ ai: (q.get("permission") ?? "granted") as PermissionState }}
-    style={{ height: "100%" }}
-  />,
-);
+/** The site's theme toggle: window.setScheme("dark") in tests. */
+function Page() {
+  const [scheme, setScheme] = useState((q.get("scheme") ?? "system") as ColorSchemePreference);
+  (window as unknown as { setScheme: typeof setScheme }).setScheme = setScheme;
+  return (
+    <AppOSApp
+      src={q.get("src")!}
+      sandbox={q.get("sandbox")!}
+      services={{ ai }}
+      permissions={{ ai: (q.get("permission") ?? "granted") as PermissionState }}
+      colorScheme={scheme}
+      style={{ height: "100%" }}
+    />
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<Page />);

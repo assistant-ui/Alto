@@ -23,6 +23,8 @@ export default defineConfig({
     { name: "pwa", testMatch: /pwa\.spec\.ts$/ },
     // iPhone Safari: the shell never scrolls (WebKit, iPhone screen and touch).
     { name: "iphone", testMatch: /layout\.spec\.ts$/, use: { ...devices["iPhone 15"] } },
+    // WebKit maps an iframe's color-scheme onto the app's media query; Chromium doesn't.
+    { name: "webkit", testMatch: /embed-color-scheme\.spec\.ts$/, use: { ...devices["Desktop Safari"] } },
     // Every open dashboard connects to the dev relay, and pushes and MCP
     // calls go to the newest one. These tests run alone, after the rest.
     { name: "relay", testMatch: /dev\.spec\.ts$/, dependencies: ["main"], workers: 1 },

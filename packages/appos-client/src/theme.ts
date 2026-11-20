@@ -17,7 +17,11 @@ export type ColorScheme = "light" | "dark";
 
 const EVENT = "appos:color-scheme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
-const hasDom = typeof document !== "undefined" && typeof window !== "undefined";
+const hasDom =
+  typeof document !== "undefined" &&
+  !!document.documentElement &&
+  typeof window !== "undefined" &&
+  typeof window.addEventListener === "function";
 
 function isScheme(v: unknown): v is ColorScheme {
   return v === "light" || v === "dark";
