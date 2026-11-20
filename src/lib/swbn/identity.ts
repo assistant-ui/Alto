@@ -126,6 +126,25 @@ export async function labelForUrl(base: string): Promise<string> {
 }
 
 /**
+ * The identity of an unsigned .wbn served at `raw` (appos-host embeds): its
+ * URL without query or fragment. Only https, or http on localhost for dev;
+ * its origin label is labelForUrl of it. Undefined if not allowed.
+ */
+export function bundleUrlId(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length > 2048) return undefined;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return undefined;
+  if (u.username || u.password) return undefined;
+  return `${u.origin}${u.pathname}`;
+}
+
+/**
  * appOS's own hosts: app origins, the dashboard and its account's
  * workers.dev names. Nothing fetches these on an app's behalf.
  */

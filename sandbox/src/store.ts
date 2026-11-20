@@ -47,6 +47,38 @@ const HIGHEST_KEY = "highest";
 /** An app from a URL: { base } (src/lib/remote.ts). Never alongside a bundle. */
 const REMOTE_KEY = "remote";
 
+/** An unsigned bundle from the parent's own URL (appos:load-url). Never alongside a signed one. */
+const URL_BUNDLE_KEY = "url-bundle";
+
+export interface UrlBundleMeta {
+  /** The bundle's URL (bundleUrlId); this origin's label is its hash. */
+  url: string;
+  /** SHA-256 of the .wbn (the parent's cache key). */
+  hash: string;
+  /** SHA-512 of the .wbn, hex: its key in BUNDLES. */
+  bundleHash: string;
+  primaryPath: string;
+}
+
+export async function readUrlBundle(db: IDBDatabase): Promise<UrlBundleMeta | undefined> {
+  const m = (await req(db.transaction(META).objectStore(META).get(URL_BUNDLE_KEY))) as UrlBundleMeta | undefined;
+  return m && typeof m.url === "string" && typeof m.bundleHash === "string" ? m : undefined;
+}
+
+/** Replaces whatever this origin holds with an unsigned bundle from a URL. */
+export async function writeUrlBundle(db: IDBDatabase, parsed: ParsedBundle, meta: UrlBundleMeta, wbn: Uint8Array): Promise<void> {
+  const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");
+  const responses = tx.objectStore(RESPONSES);
+  responses.clear();
+  for (const record of parsed.records) responses.put(record);
+  tx.objectStore(BUNDLES).clear();
+  tx.objectStore(BUNDLES).put(wbn, meta.bundleHash);
+  tx.objectStore(META).delete(META_KEY);
+  tx.objectStore(META).delete(REMOTE_KEY);
+  tx.objectStore(META).put(meta, URL_BUNDLE_KEY);
+  return done(tx);
+}
+
 export interface RemoteMeta {
   /** The app's normalized URL; this origin's label is its hash. */
   base: string;
@@ -65,6 +97,7 @@ export async function writeRemote(db: IDBDatabase, remote: RemoteMeta): Promise<
   tx.objectStore(RESPONSES).clear();
   tx.objectStore(BUNDLES).clear();
   tx.objectStore(META).delete(META_KEY);
+  tx.objectStore(META).delete(URL_BUNDLE_KEY);
   tx.objectStore(META).put(remote, REMOTE_KEY);
   return done(tx);
 }
@@ -142,7 +175,7 @@ export async function sha512Hex(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The stored .swbn for the current bundle. */
+/** The stored .swbn for the current bundle (or the .wbn of an unsigned one). */
 export async function readSignedBundle(db: IDBDatabase, bundleHash: string): Promise<Uint8Array | undefined> {
   const value = await req(db.transaction(BUNDLES).objectStore(BUNDLES).get(bundleHash));
   return value instanceof Uint8Array ? value : undefined;
@@ -179,6 +212,7 @@ export async function clearBundle(db: IDBDatabase): Promise<void> {
   tx.objectStore(RESPONSES).clear();
   tx.objectStore(META).delete(META_KEY);
   tx.objectStore(META).delete(REMOTE_KEY);
+  tx.objectStore(META).delete(URL_BUNDLE_KEY);
   tx.objectStore(BUNDLES).clear();
   return done(tx);
 }
@@ -206,6 +240,7 @@ export async function writeBundle(
     ...(signed.build !== undefined ? { build: signed.build } : {}),
     identity,
   };
+  tx.objectStore(META).delete(URL_BUNDLE_KEY);
   tx.objectStore(META).put(meta, META_KEY);
   const highest: Highest = {
     ...(signed.highest.version !== undefined ? { version: signed.highest.version } : {}),
@@ -240,7 +275,7 @@ export async function lookup(
   }
   if (!opts.navigate) return undefined;
 
-  const meta = await readMeta(db);
+  const meta = (await readMeta(db)) ?? (await readUrlBundle(db));
   for (const p of [meta?.primaryPath, "/", "/index.html"]) {
     if (!p) continue;
     const hit = await get(p);

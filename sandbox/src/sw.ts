@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { ALLOWED_PARENTS, RESERVED_PREFIX, originLabel } from "./config";
 import { agentScript, injectIntoHtml } from "./inject";
-import { lookup, openStore, readMeta, readRemote, readSignedBundle, toResponse, type RemoteMeta, type StoredResponse } from "./store";
+import { lookup, openStore, readMeta, readRemote, readSignedBundle, readUrlBundle, sha512Hex, toResponse, type RemoteMeta, type StoredResponse } from "./store";
 import { verifyStored } from "../../src/lib/swbn/verify";
 import { labelForUrl } from "../../src/lib/swbn/identity";
 
@@ -48,6 +48,25 @@ async function storeIsVerified(database: IDBDatabase): Promise<boolean> {
     console.error("[appos] stored app failed verification", error);
   }
   return verified;
+}
+
+let unsignedOk = false;
+/**
+ * True if this origin holds an unsigned bundle from a URL (boot.ts,
+ * appos:load-url) that belongs here: the URL hashes to this origin's label
+ * and the stored .wbn still matches its SHA-512. Checked once per worker.
+ */
+async function urlBundleIsValid(database: IDBDatabase): Promise<boolean> {
+  if (unsignedOk) return true;
+  const meta = await readUrlBundle(database);
+  if (!LABEL || !meta) return false;
+  try {
+    const wbn = await readSignedBundle(database, meta.bundleHash);
+    unsignedOk = !!wbn && LABEL === (await labelForUrl(meta.url)) && (await sha512Hex(wbn)) === meta.bundleHash;
+  } catch {
+    unsignedOk = false;
+  }
+  return unsignedOk;
 }
 
 let remote: RemoteMeta | null | undefined;
@@ -194,7 +213,7 @@ self.addEventListener("fetch", (event) => {
         const database = await getDb();
         const app = await remoteApp(database);
         if (app) return await serveRemote(app, event.request, url);
-        const record = (await storeIsVerified(database))
+        const record = (await storeIsVerified(database)) || (await urlBundleIsValid(database))
           ? await lookup(database, url.pathname, { navigate: event.request.mode === "navigate" })
           : undefined;
         if (record) return serve(record);

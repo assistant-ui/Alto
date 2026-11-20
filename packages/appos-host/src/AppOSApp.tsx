@@ -10,7 +10,7 @@ import {
 } from "./embed";
 
 export interface AppOSAppProps extends Omit<EmbedOptions, "src"> {
-  /** The signed bundle (.swbn): a URL the page can fetch, or its bytes. A new value reloads the app. */
+  /** The bundle: a signed .swbn (URL or bytes) or an unsigned .wbn URL on this site. A new value reloads the app. */
   src: EmbedOptions["src"];
   className?: string;
   style?: CSSProperties;
@@ -84,7 +84,7 @@ export function AppOSApp({ src, sandbox, className, style, title, ...live }: App
   };
 
   return (
-    <div className={className} style={{ position: "relative", ...style }} data-appos-app={app?.did}>
+    <div className={className} style={{ position: "relative", ...style }} data-appos-app={app?.id}>
       <iframe
         ref={frame}
         title={title ?? app?.name ?? "appOS app"}

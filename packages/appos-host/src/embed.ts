@@ -9,11 +9,11 @@
 //   boot -> host  appos:ready
 //   host -> boot  appos:open { hash }        the origin may hold it already
 //   boot -> host  appos:need-bundle
-//   host -> boot  appos:load { bundle, hash }
+//   host -> boot  appos:load { bundle, hash }   (unsigned: appos:load-url { bundle, url, hash })
 //   boot -> host  appos:loaded { identity }, then navigates to the app
 //   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
-import { labelForId, parseDid } from "../../../src/lib/swbn/identity";
-import { isSigned, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity";
+import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../src/lib/swbn/identity";
+import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity";
 import { readBundleMeta } from "../../../src/lib/bundle-meta";
 import { serveAiPort, type AiService } from "./ai";
 
@@ -33,8 +33,10 @@ export interface Services {
 
 /** The app as the host knows it once the bundle's signatures check out. */
 export interface EmbeddedApp {
-  /** The app's identity: the bundle's webBundleId. */
-  did: string;
+  /** The app's identity: the signed bundle's DID, or an unsigned bundle's URL. */
+  id: string;
+  /** Signed (.swbn): its keys decide what runs. Unsigned (.wbn): its URL does. */
+  signed: boolean;
   name: string;
   /** data: URL, if the bundle has an icon. */
   icon?: string;
@@ -57,7 +59,10 @@ export class EmbedError extends Error {
 }
 
 export interface EmbedOptions {
-  /** The signed bundle (.swbn): a URL the page can fetch, or its bytes. */
+  /**
+   * The bundle: a signed .swbn (a URL or its bytes), or an unsigned .wbn at
+   * a URL on this page's own origin, https or http on localhost.
+   */
   src: string | URL | ArrayBuffer | Uint8Array;
   services?: Services;
   permissions?: Permissions;
@@ -102,8 +107,10 @@ export interface LoadedBundle {
   bytes: ArrayBuffer;
   /** SHA-256 of the bytes, hex: what the sandbox stores it under. */
   hash: string;
-  did: string;
-  /** The origin label: hash of the DID. */
+  /** The DID (signed) or the URL (unsigned). */
+  id: string;
+  signed: boolean;
+  /** The origin label: hash of the DID or URL. */
   key: string;
   name: string;
   icon?: string;
@@ -115,22 +122,34 @@ async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
 }
 
 /**
- * Fetches a .swbn and checks it as far as the host can: a valid integrity
- * block, every signature valid, a DID the sandbox runs. The sandbox checks
- * it again, fully (keys for did:web/did:plc, the label, downgrades), before
- * it runs; this is for early, clear errors and the app's name.
+ * Fetches a bundle and checks it as far as the host can. Signed: a valid
+ * integrity block, every signature valid, a DID the sandbox runs; the
+ * sandbox checks it again, fully (keys for did:web/did:plc, the label,
+ * downgrades), before it runs. Unsigned: a .wbn from this page's own
+ * origin, whose URL becomes its identity; the sandbox checks that too.
  */
 export async function loadBundle(src: EmbedOptions["src"], signal?: AbortSignal): Promise<LoadedBundle> {
   let bytes: ArrayBuffer;
+  let url: string | undefined;
   if (typeof src === "string" || src instanceof URL) {
-    const res = await fetch(src, { signal, credentials: "omit" });
-    if (!res.ok) throw new EmbedError("fetch-failed", `Could not load ${String(src)}: ${res.status} ${res.statusText}`);
+    url = new URL(src, location.href).href;
+    const res = await fetch(url, { signal, credentials: "omit" });
+    if (!res.ok) throw new EmbedError("fetch-failed", `Could not load ${url}: ${res.status} ${res.statusText}`);
     bytes = await res.arrayBuffer();
   } else {
-    bytes = src instanceof Uint8Array ? (src.slice().buffer as ArrayBuffer) : src.slice(0);
+    bytes = src instanceof Uint8Array ? (new Uint8Array(src).buffer as ArrayBuffer) : src.slice(0);
   }
   const view = new Uint8Array(bytes);
-  if (!isSigned(view)) throw new EmbedError("unsigned", "Not a signed app bundle (.swbn). Sign it with `appos sign`.");
+  const hash = await sha256Hex(bytes);
+  if (!isSigned(view)) {
+    if (!isWebBundle(view)) throw new EmbedError("not-a-bundle", "Not an app bundle (.wbn or .swbn).");
+    const id = url ? bundleUrlId(url) : undefined;
+    if (!url || !id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost).");
+    if (new URL(id).origin !== location.origin) {
+      throw new EmbedError("unsigned", `An unsigned bundle must come from this site (${location.origin}). Sign it (appos sign) to embed it from ${new URL(id).origin}.`);
+    }
+    return { bytes, hash, id, signed: false, key: await labelForUrl(id), ...nameOf(view) };
+  }
   let signed;
   try {
     signed = parseSignedBundle(view);
@@ -141,20 +160,17 @@ export async function loadBundle(src: EmbedOptions["src"], signal?: AbortSignal)
   if (!parseDid(signed.webBundleId)) {
     throw new EmbedError("bad-identity", `"${signed.webBundleId}" is not a DID appOS runs (did:key, did:web, did:plc).`);
   }
-  let meta: { name?: string; icon?: string } = {};
+  return { bytes, hash, id: signed.webBundleId, signed: true, key: await labelForId(signed.webBundleId), ...nameOf(signed.bundle) };
+}
+
+function nameOf(wbn: Uint8Array): { name: string; icon?: string } {
   try {
-    meta = readBundleMeta(signed.bundle);
+    const meta = readBundleMeta(wbn);
+    return { name: meta.name ?? "This app", icon: meta.icon };
   } catch {
     // The sandbox refuses a bundle it can't read; the name is cosmetic.
+    return { name: "This app" };
   }
-  return {
-    bytes,
-    hash: await sha256Hex(bytes),
-    did: signed.webBundleId,
-    key: await labelForId(signed.webBundleId),
-    name: meta.name ?? "This app",
-    icon: meta.icon,
-  };
 }
 
 /** How long the boot page has to say it is ready. */
@@ -220,7 +236,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     const bundle = await loadBundle(options.src, abort.signal);
     if (destroyed) return;
     const origin = sandboxOrigin(options.sandbox ?? DEFAULT_SANDBOX, bundle.key);
-    const app: EmbeddedApp = { did: bundle.did, name: bundle.name, icon: bundle.icon, origin };
+    const app: EmbeddedApp = { id: bundle.id, signed: bundle.signed, name: bundle.name, icon: bundle.icon, origin };
     live.onVerified?.(app);
     let expectAppLoad = false;
     // A sandbox that refuses this page as a parent (frame-ancestors) never says so.
@@ -232,7 +248,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     const post = (msg: unknown, transfer: Transferable[] = []) => iframe.contentWindow?.postMessage(msg, origin, transfer);
     const sendBundle = () => {
       const copy = bundle.bytes.slice(0);
-      post({ type: "appos:load", bundle: copy, hash: bundle.hash }, [copy]);
+      if (bundle.signed) post({ type: "appos:load", bundle: copy, hash: bundle.hash }, [copy]);
+      else post({ type: "appos:load-url", bundle: copy, url: bundle.id, hash: bundle.hash }, [copy]);
     };
 
     const onMessage = (event: MessageEvent) => {

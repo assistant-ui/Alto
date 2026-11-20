@@ -7,6 +7,8 @@
 //              [--url <appos>] [--token <t>] [--no-build]
 //   appos dev <dir> [--name <slot>] [--url <appos>] [--token <t>] [--no-build] [--no-open]
 //   appos sign <dir|file.wbn> --key <keyfile> [--did <did>] [--out <file.swbn>] [--no-build]
+//   appos pack <dir> [--out <file.wbn>] [--no-build]
+//              an unsigned .wbn, for a site that embeds it (appos-host)
 //   appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]
 //                 [--force] [--no-build]
 //   appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]
@@ -40,6 +42,8 @@ function usage(code = 1) {
       "  appos dev <dir> [--name <slot>] [--url <appos-url>] [--token <token>] [--no-build] [--no-open]\n" +
       "             push, open it in appOS, then rebuild and push again on every change\n" +
       "  appos sign <dir|file.wbn> --key <keyfile> [--did <did>] [--out <file.swbn>] [--no-build]\n" +
+      "  appos pack <dir> [--out <file.wbn>] [--no-build]\n" +
+      "             an unsigned .wbn, for a site that embeds it (appos-host)\n" +
       "  appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]\n" +
       "                [--force] [--no-build]\n" +
       "  appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]\n" +
@@ -436,6 +440,16 @@ async function sign(target, opts) {
   if (!did.startsWith("did:key:")) {
     console.log(`The DID document must list ${multikey(rawPublicKey(key))} (Ed25519 Multikey).`);
   }
+}
+
+/** Builds and packs a folder into an unsigned .wbn. */
+async function packCmd(target, opts) {
+  const { path, bytes } = await load(target, opts);
+  if (isSigned(bytes)) die(`${target} is signed; embed the .swbn as it is.`);
+  const out = resolve(process.env.INIT_CWD ?? process.cwd(), opts.out ?? `${path.replace(/\.wbn$/i, "").replace(/\/+$/, "")}.wbn`);
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, bytes);
+  console.log(`Packed → ${relative(process.cwd(), out) || out} (${bytes.length} bytes, unsigned)`);
 }
 
 // --- Publishing updates (see src/lib/swbn/updates.ts for the format)
@@ -925,6 +939,7 @@ const opts = parseArgs(rest);
 if (cmd === "push" && opts._.length === 1) await push(opts._[0], opts);
 else if (cmd === "dev" && opts._.length === 1) await dev(opts._[0], opts);
 else if (cmd === "sign" && opts._.length === 1) await sign(opts._[0], opts);
+else if (cmd === "pack" && opts._.length === 1) await packCmd(opts._[0], opts);
 else if (cmd === "publish" && opts._.length === 1) await publish(opts._[0], opts);
 else if (cmd === "promote" && opts._.length === 1) promote(opts._[0], opts);
 else if (cmd === "keygen" && opts._.length <= 1) keygen(opts._[0], opts);

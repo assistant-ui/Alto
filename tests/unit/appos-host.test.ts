@@ -198,7 +198,8 @@ describe("loadBundle", () => {
   it("reads the identity and origin label of a signed bundle", async () => {
     const { did, bytes } = await signed();
     const b = await loadBundle(bytes);
-    expect(b.did).toBe(did);
+    expect(b.id).toBe(did);
+    expect(b.signed).toBe(true);
     expect(b.key).toBe(await labelForId(did));
     expect(b.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(sandboxOrigin("https://{key}.apps.auiusercontent.com", b.key)).toBe(`https://${b.key}.apps.auiusercontent.com`);
@@ -206,6 +207,7 @@ describe("loadBundle", () => {
 
   it("refuses unsigned and tampered bundles", async () => {
     const wbn = packFiles([{ path: "/index.html", body: "x" }]);
+    // Unsigned bytes have no URL to be.
     await expect(loadBundle(wbn)).rejects.toMatchObject({ code: "unsigned" });
     const { bytes } = await signed();
     const tampered = bytes.slice();
@@ -216,5 +218,26 @@ describe("loadBundle", () => {
 
   it("needs {key} in the sandbox template", () => {
     expect(() => sandboxOrigin("https://apps.example.com", "abc")).toThrow(/\{key\}/);
+  });
+});
+
+describe("pack", () => {
+  it("packs a built folder into a .wbn, with the hash in the name", async () => {
+    const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { Bundle } = await import("wbn");
+    const { pack } = await import("../../packages/appos-host/src/pack");
+    const dir = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    mkdirSync(join(dir, "assets"));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
+    writeFileSync(join(dir, "assets", "app.js"), "console.log(1)");
+    writeFileSync(join(dir, ".DS_Store"), "junk");
+    const r = await pack({ dir, out: join(dir, "out", "app.[hash].wbn") });
+    expect(r.out).toBe(join(dir, "out", `app.${r.hash.slice(0, 12)}.wbn`));
+    expect(r.files).toBe(2);
+    const bundle = new Bundle(readFileSync(r.out));
+    expect(bundle.urls.sort()).toEqual(["/", "/assets/app.js", "/index.html"]);
+    expect(bundle.getResponse("/assets/app.js").headers["content-type"]).toMatch(/javascript/);
   });
 });
