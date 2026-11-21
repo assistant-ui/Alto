@@ -24,7 +24,13 @@ const ai: AiService = async function* ({ options, model }) {
   if (mode === "limited") throw new AiError("rate-limited", "Too many requests. Try again in 30 s.");
   yield { type: "stream-start", warnings: [] };
   for (const word of ["fake", " reply", ` to ${text}`]) yield { type: "text-delta", id: "1", delta: word };
-  yield { type: "finish", finishReason: "stop", usage: {} };
+  // AI SDK v4 shapes: streamText reads them (tests/e2e/next.spec.ts).
+  const tokens = { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined };
+  yield {
+    type: "finish",
+    finishReason: { unified: "stop", raw: undefined },
+    usage: { inputTokens: tokens, outputTokens: { total: undefined, text: undefined, reasoning: undefined } },
+  };
 };
 
 /** The site's theme toggle: window.setScheme("dark") in tests. */

@@ -22,11 +22,16 @@ export default defineConfig({
         index: here("./src/index.ts"),
         server: here("./src/server.ts"),
         pack: here("./src/pack.ts"),
+        // The Next.js adapter (Node) and the files it bundles into apps (browser).
+        next: here("./src/next/adapter.ts"),
+        "next-runtime": here("./src/next/runtime.ts"),
+        "next-page": here("./src/next/page.ts"),
+        "next-server": here("./src/next/server.ts"),
       },
       formats: ["es"],
     },
     rolldownOptions: {
-      external: [/^node:/, /^react(\/|$)/, "wbn"],
+      external: [/^node:/, /^react(\/|$)/, "wbn", "esbuild"],
       output: { chunkFileNames: "chunks/[name].js" },
     },
   },

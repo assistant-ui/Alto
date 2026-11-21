@@ -101,15 +101,32 @@ function walk(dir) {
   });
 }
 
-function run(cmd, args, cwd) {
+function run(cmd, args, cwd, env) {
   console.error(`$ ${[cmd, ...args].join(" ")}`);
-  execFileSync(cmd, args, { cwd, stdio: ["ignore", "inherit", "inherit"] });
+  execFileSync(cmd, args, { cwd, stdio: ["ignore", "inherit", "inherit"], env: env ? { ...process.env, ...env } : undefined });
+}
+
+/** A Next.js app: its build runs with appOS's adapter, which writes .next/appos/ (docs/nextjs.md). */
+function isNext(dir, pkg) {
+  return ["next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs"].some((f) => existsSync(join(dir, f))) || !!(pkg?.dependencies?.next ?? pkg?.devDependencies?.next);
+}
+
+function nextAdapter() {
+  const adapter = resolve(here, "../packages/appos-host/dist/next.js");
+  if (!existsSync(adapter)) die(`The Next.js adapter is missing (${adapter}); run pnpm host:build in the appOS repo.`);
+  return adapter;
 }
 
 function build(dir) {
   const pkgPath = join(dir, "package.json");
   if (existsSync(pkgPath)) {
     const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    if (isNext(dir, pkg)) {
+      const bin = join(dir, "node_modules/.bin/next");
+      const [cmd, ...args] = existsSync(bin) ? [bin, "build"] : ["npx", "next", "build"];
+      run(cmd, args, dir, { NEXT_ADAPTER_PATH: nextAdapter() });
+      return;
+    }
     if (pkg.scripts?.build) {
       const pm = existsSync(join(dir, "pnpm-lock.yaml"))
         ? "pnpm"
@@ -131,11 +148,11 @@ function build(dir) {
 }
 
 function appRoot(dir) {
-  for (const sub of ["dist", "build", "out"]) {
+  for (const sub of [".next/appos", "dist", "build", "out"]) {
     if (existsSync(join(dir, sub, "index.html"))) return join(dir, sub);
   }
   if (existsSync(join(dir, "index.html"))) return dir;
-  die(`No index.html in ${dir} (or its dist/, build/, out/).`);
+  die(`No index.html in ${dir} (or its .next/appos/, dist/, build/, out/).`);
 }
 
 /** The web app manifest of a built folder, parsed, if it has one. */

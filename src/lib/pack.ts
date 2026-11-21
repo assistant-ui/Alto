@@ -31,6 +31,7 @@ export const MIME: Record<string, string> = {
   ".md": "text/markdown; charset=utf-8",
   ".xml": "application/xml",
   ".webmanifest": "application/manifest+json",
+  ".rsc": "text/x-component",
 };
 
 export function mimeFor(path: string): string {
@@ -60,7 +61,10 @@ export function normalizePath(input: string): string {
   return path;
 }
 
-/** Builds a .wbn. `/index.html` is also served at `/`, the primary URL. */
+/**
+ * Builds a .wbn. `/index.html` is also served at `/`, the primary URL, and
+ * `/a/index.html` at `/a`.
+ */
 export function packFiles(files: PackFile[]): Uint8Array {
   const sorted = [...files]
     .map((f) => ({ ...f, path: normalizePath(f.path) }))
@@ -71,7 +75,11 @@ export function packFiles(files: PackFile[]): Uint8Array {
   for (const file of sorted) {
     const headers = { "content-type": mimeFor(file.path) };
     builder.addExchange(file.path, 200, headers, file.body);
-    if (file.path === "/index.html") builder.addExchange("/", 200, headers, file.body);
+    if (file.path.endsWith("/index.html")) {
+      const dir = file.path.slice(0, -"index.html".length);
+      const alias = dir === "/" ? "/" : dir.slice(0, -1);
+      if (!sorted.some((f) => f.path === alias)) builder.addExchange(alias, 200, headers, file.body);
+    }
   }
   builder.setPrimaryURL("/");
   return builder.createBundle();

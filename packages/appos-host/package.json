@@ -4,7 +4,10 @@
   "version": "0.0.1",
   "description": "Embed appOS apps in a website: <AppOSApp src>, host services, default permissions",
   "type": "module",
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "exports": {
     ".": {
       "types": "./dist/types/packages/appos-host/src/index.d.ts",
@@ -17,9 +20,14 @@
     "./pack": {
       "types": "./dist/types/packages/appos-host/src/pack.d.ts",
       "default": "./dist/pack.js"
+    },
+    "./next": {
+      "types": "./dist/types/packages/appos-host/src/next/adapter.d.ts",
+      "default": "./dist/next.js"
     }
   },
   "dependencies": {
+    "esbuild": "0.28.2",
     "wbn": "0.0.10"
   },
   "peerDependencies": {

@@ -1,0 +1,403 @@
+export { theme, type ColorScheme } from "./theme";
+export declare class CloudError extends Error {
+    readonly code: string;
+    readonly status: number;
+    readonly details: Record<string, unknown>;
+    constructor(code: string, message: string, status?: number, details?: Record<string, unknown>);
+}
+/**
+ * The file this frame runs: one instance of the app. Local grains of one
+ * app share its origin's storage, so keep each one's data under its id.
+ * The primary grain (the app's first) owns what the origin held before
+ * grains existed. A cloud grain is an actor someone shared: open it with
+ * appos.actors.open(grain.actor).
+ */
+/** One file in appos.files.all(): where it is and what it is, never its data. */
+export interface IndexedFile {
+    key: string;
+    title: string;
+    app: {
+        did: string;
+        name: string;
+        icon?: string;
+    };
+    /** "device", "cloud" or a host's name. */
+    host: string;
+    hostLabel: string;
+    /** Where it is stored, in words. */
+    location: string;
+    size?: number;
+    /** When it was last opened on this device. */
+    at?: number;
+    shared?: true;
+    /** A workspace: how many files it names. */
+    workspace?: number;
+    /** Its app isn't on this device yet: opening the file gets it. */
+    install?: true;
+}
+/** appos.files.all(): every host (this device first) and every file. */
+export interface FileIndex {
+    hosts: {
+        id: string;
+        label: string;
+    }[];
+    files: IndexedFile[];
+}
+export interface Grain {
+    id: string;
+    kind: "local" | "cloud";
+    primary: boolean;
+    actor?: string;
+    /** A workspace (appos.multiple): the actors it names, on any hosts. Open each and merge them. */
+    actors?: string[];
+    title?: string;
+}
+declare function ready(): Promise<{
+    version: string;
+    build?: number;
+    previousVersion?: string;
+    upgrade?: {
+        from: string;
+        to: string;
+    };
+}>;
+/** A small modal sheet inside the app's frame. */
+export declare function showSheet(opts: {
+    title: string;
+    text: string;
+    actions?: {
+        label: string;
+        primary?: boolean;
+        run: () => void | Promise<void>;
+    }[];
+    dismissable?: boolean;
+}): void;
+/** Shows the built-in sheet for a cloud problem the user can act on. */
+export declare function explain(error: CloudError): void;
+/**
+ * The app's backend. It has no URL: `fetch()` can't reach it, so a URL that
+ * came from anywhere (a link, a message, another site) never becomes a call
+ * to it. Paths name an actor and what to send it:
+ *
+ *   /whoami
+ *   /actors                    GET: the user's actors; POST /actors/<Class>: a new one
+ *   /actor/<id>/<path>         one actor
+ */
+export declare const backend: {
+    /** Sends a request to the backend; resolves to its streamed response. */
+    fetch(input: string | Request, init?: RequestInit): Promise<Response>;
+    /** A WebSocket to the backend, relayed by the shell. */
+    connect(path: string, protocols?: string | string[]): Promise<BackendSocket>;
+};
+/** A WebSocket-like socket over the handle: send, close, open/message/close/error events. */
+export declare class BackendSocket extends EventTarget {
+    #private;
+    private readonly port;
+    private readonly id;
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
+    readyState: number;
+    protocol: string;
+    binaryType: "arraybuffer";
+    onopen: ((e: Event) => void) | null;
+    onmessage: ((e: MessageEvent) => void) | null;
+    onclose: ((e: CloseEvent) => void) | null;
+    onerror: ((e: Event) => void) | null;
+    constructor(port: MessagePort, id: number);
+    send(data: string | ArrayBuffer | ArrayBufferView): void;
+    close(code?: number, reason?: string): void;
+    /** @internal */
+    _opened(protocol: string): void;
+    /** @internal */
+    _message(data: string | ArrayBuffer): void;
+    /** @internal */
+    _closed(code: number, reason: string, clean: boolean): void;
+}
+export type ActorRole = "owner" | "editor" | "viewer";
+export interface ActorEntry {
+    id: string;
+    /** The actor's class, as appos.actors names it. */
+    name: string;
+    /** The signed-in user's role in it. */
+    role: ActorRole;
+    /** Opens the app on this actor, for people who hold a role in it. */
+    url?: string;
+}
+export interface ActorInfo {
+    id: string;
+    className: string;
+    owner: string;
+    isOwner: boolean;
+    /** The signed-in user's roles here. */
+    roles: ActorRole[];
+    /** The owner sees every grant: user → role. */
+    grants?: Record<string, "editor" | "viewer">;
+    running?: {
+        version: string;
+        build?: number;
+        hash: string;
+    };
+    /** A newer build a member asked for, waiting for the owner. */
+    pending?: {
+        version: string;
+        build?: number;
+        hash: string;
+        by: string;
+        denied: boolean;
+    };
+}
+/** A connection to one actor: RPC, fetch and a live socket, each with the user's claims. */
+export declare class Actor {
+    readonly id: string;
+    readonly path: string;
+    /** The signed-in user's roles, as of open(). */
+    roles: ActorRole[];
+    constructor(id: string);
+    /** backend.fetch() to the actor's own fetch handler, at `sub` under it. Problems the user can act on get the SDK's sheets. */
+    fetch(sub?: string, init?: RequestInit): Promise<Response>;
+    /** Calls a method of the actor's class. Throws CloudError on failure. */
+    call<T = unknown>(method: string, ...args: unknown[]): Promise<T>;
+    /** A WebSocket to the actor's fetch handler. */
+    websocket(sub?: string, protocols?: string | string[]): Promise<BackendSocket>;
+    /** Owner, roles, the build it runs. Shows the owner a newer build a member asked for (Approve / Deny). */
+    info(): Promise<ActorInfo>;
+}
+/**
+ * A link that opens this app on actor `id` and gives whoever opens it `role`
+ * (editor by default; viewers can share only as viewers). The app shows it
+ * in its own share sheet.
+ */
+declare function share(id: string, role?: "editor" | "viewer"): Promise<string>;
+export type LiveFileStatus = {
+    state: "connecting";
+} | {
+    state: "live";
+    peers: number;
+} | {
+    state: "offline";
+    message: string;
+} | {
+    state: "error";
+    code: string;
+    message: string;
+};
+/** The live file this frame runs (appos.liveFile()). */
+export declare class LiveFile {
+    #private;
+    /** The link that opens this file, to copy and send. */
+    readonly url: string;
+    /** @internal */
+    constructor(port: MessagePort, url: string);
+    /** The file's text as this frame last saw it; undefined until loaded(). */
+    get data(): string | undefined;
+    get rev(): number;
+    get status(): LiveFileStatus;
+    /** Resolves with the file's text once the cloud has sent it. */
+    loaded(): Promise<string>;
+    /** Runs `fn` with the text whenever someone else changed the file. */
+    onChange(fn: (data: string) => void): () => void;
+    /** Runs `fn` when the connection changes (connecting, live with N people, offline). */
+    onStatus(fn: (s: LiveFileStatus) => void): () => void;
+    /** Replaces the file's text for everyone. Resent after a reconnect until the cloud confirms it. */
+    save(data: string): void;
+    /** True while a local write is not yet in the cloud. */
+    get saving(): boolean;
+    close(): void;
+}
+declare function liveFile(): Promise<LiveFile | undefined>;
+/**
+ * Moves the file this frame runs to the appOS cloud as a live file holding
+ * `data` (text, at most 512 KB), and returns its link. Anyone with the link
+ * opens the file and edits it live; no sign-in. Already live: its link.
+ * Afterwards appos.liveFile() connects to it.
+ */
+declare function shareFile(data: string): Promise<{
+    url: string;
+    created: boolean;
+}>;
+export type Capability = "ai" | "microphone";
+export type PermissionState = "granted" | "denied" | "prompt";
+export type StreamPart = {
+    type: string;
+    [k: string]: unknown;
+};
+/**
+ * One AI call to the shell (the "appos:ai" port): AI SDK LanguageModelV4
+ * call options in (prompt, tools, maxOutputTokens…; no headers or signal),
+ * its stream parts out. `model` is a hint: the provider the user set up
+ * decides. Errors with code "not-configured" mean no AI is set up; offer
+ * appos.openSettings(). The AI SDK model on top is appos-client/ai-sdk.
+ */
+export declare function aiCall(options: Record<string, unknown>, model?: string, signal?: AbortSignal): ReadableStream<StreamPart>;
+/** Text deltas for one prompt: `for await (const t of appos.ai.stream({ prompt: "Hi" }))`. */
+declare function aiStream(opts: {
+    prompt: string;
+    system?: string;
+    model?: string;
+    maxOutputTokens?: number;
+}): AsyncGenerator<string>;
+export type VoiceEvent = {
+    event: "listening";
+    provider: string;
+    onDevice: boolean;
+    downloading?: boolean;
+} | {
+    event: "level";
+    level: number;
+} | {
+    event: "partial";
+    text: string;
+    start: number;
+} | {
+    event: "final";
+    text: string;
+    start: number;
+    end: number;
+    speaker?: number;
+} | {
+    event: "error";
+    code: string;
+    message: string;
+} | {
+    event: "end";
+};
+/**
+ * Live transcription. The shell holds the mic and the provider; the app gets
+ * text. Times are seconds since listening started. Ends with an "end" event
+ * (after an "error" one when it failed).
+ */
+declare function transcribe(options: {
+    language?: string;
+    keyterms?: string[];
+}, onEvent: (e: VoiceEvent) => void): {
+    stop(): void;
+    ended: Promise<void>;
+};
+export declare const appos: {
+    /** The app's backend: backend.fetch(path), backend.connect(path). No URL reaches it. */
+    backend: {
+        /** Sends a request to the backend; resolves to its streamed response. */
+        fetch(input: string | Request, init?: RequestInit): Promise<Response>;
+        /** A WebSocket to the backend, relayed by the shell. */
+        connect(path: string, protocols?: string | string[]): Promise<BackendSocket>;
+    };
+    /** The app's actors: create, open, list, grant, revoke, launched (appos.actors in the manifest). */
+    actors: {
+        /**
+         * A new actor of class `name`, owned by the user, on their default host.
+         * `host` says where it went: "cloud" or the host's name.
+         */
+        create(name: string): Promise<ActorEntry & {
+            url: string;
+            host: string;
+        }>;
+        /** A connection to an actor the user holds a role in. Rejects with "not-member" otherwise. */
+        open(id: string): Promise<Actor>;
+        /** The actors the user owns or holds a role in, on every host. */
+        list(): Promise<ActorEntry[]>;
+        /** Owner only: gives `user` a role in actor `id`. */
+        /** Owner only: gives `user` (their appOS ID) a role in actor `id`. */
+        grant(id: string, user: string, role: "editor" | "viewer"): Promise<void>;
+        /** Owner only: takes `user`'s role in actor `id` away. */
+        revoke(id: string, user: string): Promise<void>;
+        /**
+         * The actor a share link opened this app on, joined with the link's key
+         * (once per launch). Undefined when the app was not opened from one.
+         */
+        launched(): Promise<Actor | undefined>;
+    };
+    /** A share link to an actor for a role: share(id, "viewer"). */
+    share: typeof share;
+    /** { version, previousVersion }: previousVersion only on the first launch after an update. */
+    ready: typeof ready;
+    /** This build's manifest version (after ready()). */
+    readonly version: string | undefined;
+    /** This build's appos.build, if the app has builds (after ready()). */
+    readonly build: number | undefined;
+    /**
+     * What this origin ran before, on the first launch after an update (after
+     * ready()): the version, or "0.0.1 (12)" for apps with builds.
+     */
+    readonly previousVersion: string | undefined;
+    /** Runs once, on the first launch after an update: migrate local data here. */
+    onUpgrade(fn: (from: string, to: string) => void | Promise<void>): void;
+    /**
+     * The data a file link opened this app with (/a/<did>/<name>#d=<data>),
+     * the first time it is asked: base64url text in the app's own format. The
+     * file is local and the link reopens it, so fill the file only when it is
+     * new. It came from a link: treat it as untrusted input.
+     */
+    launchData(): string | undefined;
+    /**
+     * The live file this frame runs, connected: load with loaded(), write with
+     * save(), hear others with onChange(). Undefined when the file is not live
+     * (see shareFile()).
+     */
+    liveFile: typeof liveFile;
+    /** Moves this frame's file to the cloud as a live file; resolves to its link. */
+    shareFile: typeof shareFile;
+    /** The file (grain) this frame runs; undefined in appOS from before grains. */
+    grain(): Promise<Grain | undefined>;
+    /**
+     * The shell's file picker: this app's files on every host the user is
+     * signed in to, and New (on the host the user picks). Resolves to what the
+     * user picked or made, or null when they cancelled. Apps with
+     * appos.multiple may ask for several; the shell saves them as a workspace.
+     */
+    files: {
+        open({ multiple }?: {
+            multiple?: boolean;
+        }): Promise<{
+            ids: string[];
+            workspace?: string;
+        } | null>;
+        /**
+         * The Files app only (did:web:appos.assistant-ui.workers.dev:apps:files):
+         * every file of every app, on this device and every host, read-only:
+         * where each is, never its data. Other apps get CloudError "forbidden".
+         */
+        all(): Promise<FileIndex>;
+        /** The Files app only: opens a file all() listed in its own app, in a tab. */
+        openInApp(key: string): Promise<void>;
+    };
+    /** Makes a new file of this app (an actor when it has them) and opens it in its own tab. */
+    newGrain(): Promise<{
+        id: string;
+        kind: "local" | "cloud";
+    }>;
+    /**
+     * Local grains the user deleted since the app last ran: delete their data
+     * (it shares this origin). Called once per launch with the ids.
+     */
+    onGrainRemoved(fn: (ids: string[]) => void | Promise<void>): void;
+    /** Names the app in the SDK's sheets. */
+    setName(name: string): void;
+    /** Names the file this frame runs, as Home and the tab show it. */
+    setTitle(title: string): Promise<void>;
+    /** Opens appOS Settings (AI & voice, permissions), e.g. after a "not-configured" error. */
+    openSettings(): Promise<void>;
+    permissions: {
+        /** The grant now: "prompt" until the user has answered. */
+        query(cap: Capability): Promise<PermissionState>;
+        /** Asks the user (the shell's prompt) if they never have; the answer is remembered per app. */
+        request(cap: Capability): Promise<PermissionState>;
+    };
+    /** Language models through the shell (the "ai" capability). */
+    /** Text deltas for one prompt. For the AI SDK, use apposModel() from appos-client/ai-sdk. */
+    ai: {
+        stream: typeof aiStream;
+    };
+    /** Live transcription through the shell (the "microphone" capability). */
+    voice: {
+        transcribe: typeof transcribe;
+    };
+    /** Light or dark, from the shell: get(), onChange(fn), autoApply(false). Applied to <html> by default. */
+    theme: {
+        get: () => import("./theme").ColorScheme;
+        onChange: (fn: (scheme: import("./theme").ColorScheme) => void) => () => void;
+        autoApply: (on: boolean) => void;
+    };
+};
+export default appos;

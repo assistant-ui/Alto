@@ -141,6 +141,17 @@ pnpm test:cloud      # dashboard, sandbox and cloud under wrangler dev, mock acc
 pnpm cloud:deploy    # deploy the cloud worker (before the sandbox and dashboard)
 ```
 
+## Next.js apps
+
+An unchanged Next.js app builds into an appOS app: `pnpm appos pack|sign|push|dev
+<dir>` on a Next.js folder runs `next build` with appOS's build adapter
+(`NEXT_ADAPTER_PATH`, `appos-host/next`), which writes `.next/appos/`.
+Prerendered pages and static files become the bundle; route handlers become
+one `export default { fetch }` module that runs in the app's origin, and
+`streamText({ model: "openai/gpt-5" })` goes to appOS's AI (the AI SDK's
+default provider). `next dev`, `next build` and Vercel are untouched. Design,
+mapping and limits: `docs/nextjs.md`; example: `examples/next-hello`.
+
 ## AI, voice and permissions
 
 Apps ask appOS for capabilities by type, never by provider

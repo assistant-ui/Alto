@@ -95,8 +95,19 @@ describe("apposModel", () => {
     expect(seen.map((m) => (m as { op: string }).op)).toEqual(["stream", "abort"]);
   });
 
-  it("does not generate: appOS models stream", async () => {
+  it("generates by collecting the stream", async () => {
     const { apposModel } = await import("../../packages/appos-client/src/ai-sdk");
-    await expect(apposModel().doGenerate({ prompt: prompt as never })).rejects.toMatchObject({ code: "unsupported" });
+    const usage = { inputTokens: { total: 1 }, outputTokens: { total: 2 } };
+    shell = (port) => {
+      port.postMessage({ part: { type: "stream-start", warnings: [] } });
+      port.postMessage({ part: { type: "text-start", id: "1" } });
+      port.postMessage({ part: { type: "text-delta", id: "1", delta: "Hel" } });
+      port.postMessage({ part: { type: "text-delta", id: "1", delta: "lo" } });
+      port.postMessage({ part: { type: "text-end", id: "1" } });
+      port.postMessage({ part: { type: "finish", finishReason: { unified: "stop", raw: "end_turn" }, usage } });
+      port.postMessage({ done: true });
+    };
+    const result = await apposModel().doGenerate({ prompt: prompt as never });
+    expect(result).toMatchObject({ content: [{ type: "text", text: "Hello" }], finishReason: { unified: "stop" }, usage, warnings: [] });
   });
 });

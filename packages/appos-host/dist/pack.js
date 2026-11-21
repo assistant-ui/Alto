@@ -30,7 +30,8 @@ var MIME = {
 	".txt": "text/plain; charset=utf-8",
 	".md": "text/markdown; charset=utf-8",
 	".xml": "application/xml",
-	".webmanifest": "application/manifest+json"
+	".webmanifest": "application/manifest+json",
+	".rsc": "text/x-component"
 };
 function mimeFor(path) {
 	const dot = path.lastIndexOf(".");
@@ -48,7 +49,10 @@ function normalizePath(input) {
 	if (path.startsWith("/__appos/") || path === "/__appos") throw new Error("Paths under /__appos/ are reserved");
 	return path;
 }
-/** Builds a .wbn. `/index.html` is also served at `/`, the primary URL. */
+/**
+* Builds a .wbn. `/index.html` is also served at `/`, the primary URL, and
+* `/a/index.html` at `/a`.
+*/
 function packFiles(files) {
 	const sorted = [...files].map((f) => ({
 		...f,
@@ -59,7 +63,11 @@ function packFiles(files) {
 	for (const file of sorted) {
 		const headers = { "content-type": mimeFor(file.path) };
 		builder.addExchange(file.path, 200, headers, file.body);
-		if (file.path === "/index.html") builder.addExchange("/", 200, headers, file.body);
+		if (file.path.endsWith("/index.html")) {
+			const dir = file.path.slice(0, -10);
+			const alias = dir === "/" ? "/" : dir.slice(0, -1);
+			if (!sorted.some((f) => f.path === alias)) builder.addExchange(alias, 200, headers, file.body);
+		}
 	}
 	builder.setPrimaryURL("/");
 	return builder.createBundle();

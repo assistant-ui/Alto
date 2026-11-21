@@ -10,5 +10,8 @@ export interface PackFile {
  * paths reserved by the sandbox.
  */
 export declare function normalizePath(input: string): string;
-/** Builds a .wbn. `/index.html` is also served at `/`, the primary URL. */
+/**
+ * Builds a .wbn. `/index.html` is also served at `/`, the primary URL, and
+ * `/a/index.html` at `/a`.
+ */
 export declare function packFiles(files: PackFile[]): Uint8Array;
