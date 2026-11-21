@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.0.2",
+      "build": 2,
+      "src": "lightbox-0.0.2-2.swbn",
+      "hash": "7831ac5e1a25345f3bd9c4457980388fa0d7eba169fca60dcda86448cff0cdfe49b3ae7f9a80b6a0a66dc3299f1dcbcf86ab3c5fa74733f2b915aa390ec882aa"
+    },
+    {
       "version": "0.0.1",
       "build": 1,
       "src": "lightbox-0.0.1-1.swbn",
