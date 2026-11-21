@@ -25,6 +25,7 @@ import { askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permi
 import { serveAi } from "./capabilities/ai";
 import { serveVoice } from "./capabilities/voice";
 import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-scheme";
+import { forwardFramePinch } from "./frame-pinch";
 
 /** Where each grain was opened from, when it was a share link: sign-in comes back there. */
 export const launchLinks = new Map<string, string>();
@@ -518,24 +519,9 @@ export function launch(
   };
   window.addEventListener("message", onMessage);
   iframe.addEventListener("load", onLoad);
-  // A trackpad pinch over the frame that lands here, on the frame element:
-  // Chrome sends a touchpad pinch over a cross-site frame that isn't at the
-  // page's top left to the embedding page instead (seen in Chrome 158). The
-  // app gets it as a ctrl+wheel inside (appos:pinch-in, sandbox/src/inject.ts)
-  // and the page doesn't zoom. This listener also makes the pinch cancelable
-  // here: without a blocking wheel listener, Chrome zooms the whole page. In
-  // the canvas layout the canvas takes pinches over windows itself.
-  const onFrameWheel = (e: WheelEvent) => {
-    if (!e.ctrlKey || pinchToCanvas) return;
-    e.preventDefault();
-    const r = iframe.getBoundingClientRect();
-    const k = iframe.offsetWidth ? r.width / iframe.offsetWidth : 1;
-    iframe.contentWindow?.postMessage(
-      { type: "appos:pinch-in", x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k, deltaY: e.deltaY, deltaMode: e.deltaMode },
-      origin,
-    );
-  };
-  iframe.addEventListener("wheel", onFrameWheel, { passive: false });
+  // Chrome's misrouted pinch over the frame goes to the app (src/lib/frame-pinch.ts).
+  // In the canvas layout the canvas takes pinches over windows itself.
+  const offPinch = forwardFramePinch(iframe, origin, () => pinchToCanvas);
   iframe.setAttribute("sandbox", SANDBOX_FLAGS);
 
   const known = app.sandbox;
@@ -564,6 +550,6 @@ export function launch(
     clearTimeout(timer);
     window.removeEventListener("message", onMessage);
     iframe.removeEventListener("load", onLoad);
-    iframe.removeEventListener("wheel", onFrameWheel);
+    offPinch();
   };
 }

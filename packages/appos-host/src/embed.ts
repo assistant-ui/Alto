@@ -14,11 +14,14 @@
 //   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
 //   host -> frame appos:color-scheme { scheme }  after appos:ready, after each
 //                 app page's appos:location, and on every change
+//   host -> frame appos:pinch-in { x, y, deltaY, deltaMode }  a trackpad pinch
+//                 Chrome gave this page instead of the app (src/lib/frame-pinch.ts)
 import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../src/lib/swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity";
 import { readBundleMeta } from "../../../src/lib/bundle-meta";
 import { frameAllow, readManifest, type FramePermission } from "../../../src/lib/swbn/manifest";
 import { colorSchemeMessage, watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme";
+import { forwardFramePinch } from "../../../src/lib/frame-pinch";
 import { serveAiPort, type AiService } from "./ai";
 
 /** The hosted sandbox: one origin per app identity. */
@@ -353,10 +356,13 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     };
     window.addEventListener("message", onMessage);
     iframe.addEventListener("load", onLoad);
+    // Chrome's misrouted pinch over the frame goes to the app, and this page doesn't zoom.
+    const offPinch = forwardFramePinch(iframe, origin);
     cleanups.push(() => {
       clearTimeout(silent);
       window.removeEventListener("message", onMessage);
       iframe.removeEventListener("load", onLoad);
+      offPinch();
     });
     iframe.setAttribute("sandbox", SANDBOX_FLAGS);
     // What the app declared (appos.permissions), before the frame loads: allow is read at navigation.

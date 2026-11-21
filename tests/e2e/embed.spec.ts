@@ -9,13 +9,13 @@ import { SANDBOX_PORT } from "./helpers";
 
 const SANDBOX = `http://{key}.localhost:${SANDBOX_PORT}`;
 
-async function embed(page: Page, query: Record<string, string> = {}) {
+async function embed(page: Page, query: Record<string, string> = {}, host = "") {
   const { did, bytes } = await signedAiProbe();
   await page.route("**/__test/probe.swbn", (route) =>
     route.fulfill({ body: Buffer.from(bytes), contentType: "application/octet-stream" }),
   );
   const params = new URLSearchParams({ src: "/__test/probe.swbn", sandbox: SANDBOX, ...query });
-  await page.goto(`/tests/e2e/embed/index.html?${params}`);
+  await page.goto(`${host}/tests/e2e/embed/index.html?${params}`);
   const frame = page.frameLocator("iframe");
   await frame.getByRole("button", { name: "Ask" }).click();
   return { did, frame, out: frame.locator("#out") };
@@ -113,4 +113,64 @@ test("the sandbox itself refuses an unsigned bundle claimed for another origin",
     { origin, url, wbn },
   );
   expect(answer).toMatchObject({ type: "appos:error", message: expect.stringContaining("own origin") });
+});
+
+test("a pinch the browser hands the host page, on the frame element, goes to the app at the same point", async ({ page }) => {
+  // Chrome 158 sends a touchpad pinch over a cross-site frame below the page's
+  // top left to the page, aimed at the iframe element (src/lib/frame-pinch.ts).
+  const { frame, out } = await embed(page, { inset: "120px 0 0 200px" });
+  await expect(out).toHaveText("fake reply to ping");
+  const iframe = page.locator("iframe");
+  const box = (await iframe.boundingBox())!;
+  const prevented = await iframe.evaluate(
+    (el, [x, y]) => {
+      const e = new WheelEvent("wheel", { ctrlKey: true, deltaY: -10, clientX: x, clientY: y, bubbles: true, cancelable: true });
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    },
+    [box.x + 300, box.y + 200],
+  );
+  // Taken here, so the browser doesn't zoom the page.
+  expect(prevented).toBe(true);
+  await expect(frame.locator("#pinches")).toHaveText("1");
+  await expect(frame.locator("#pinch-at")).toHaveText("300,200");
+  // A plain wheel on the frame element is not a pinch.
+  await iframe.evaluate((el) => el.dispatchEvent(new WheelEvent("wheel", { deltaY: 10, bubbles: true, cancelable: true })));
+  await page.waitForTimeout(200);
+  await expect(frame.locator("#pinches")).toHaveText("1");
+});
+
+test("Chrome's own trackpad pinch over the app zooms the app, not the host page", async ({ playwright, page: fallback, baseURL }) => {
+  // Real Chrome when it's installed: Chrome 158 misroutes the pinch (the test
+  // above) and Playwright's bundled Chromium 156 doesn't. The host page is on
+  // 127.0.0.1, its own site, so the app's frame is cross-site; and the app sits
+  // below and right of the page's top left. Both are needed to see it.
+  const chrome = await playwright.chromium.launch({ channel: "chrome" }).catch(() => undefined);
+  const page = chrome ? await chrome.newPage() : fallback;
+  try {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    const host = new URL(baseURL!);
+    host.hostname = "127.0.0.1";
+    const { frame, out } = await embed(page, { inset: "120px 0 0 200px" }, host.origin);
+    await expect(out).toHaveText("fake reply to ping");
+    await expect(frame.locator("#pinches")).toHaveText("0");
+    const box = (await page.locator("iframe").boundingBox())!;
+    const at = { x: box.x + 300, y: box.y + 200 };
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.synthesizePinchGesture", { x: at.x, y: at.y, scaleFactor: 1.5, gestureSourceType: "mouse" });
+    await cdp.detach();
+    await expect.poll(async () => Number(await frame.locator("#pinches").textContent())).toBeGreaterThan(0);
+    await expect(frame.locator("#pinch-at")).toHaveText("300,200");
+    expect(await page.evaluate(() => visualViewport!.scale)).toBe(1);
+
+    // Two-finger scroll over the frame is not a pinch.
+    const pinches = await frame.locator("#pinches").textContent();
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.wheel(0, 40);
+    await page.waitForTimeout(200);
+    await expect(frame.locator("#pinches")).toHaveText(pinches!);
+  } finally {
+    await chrome?.close();
+  }
 });

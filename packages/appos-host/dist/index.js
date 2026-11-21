@@ -807,6 +807,29 @@ function watchColorScheme(preference, onScheme) {
 	query.addEventListener("change", onChange);
 	return () => query.removeEventListener("change", onChange);
 }
+// src/lib/frame-pinch.ts
+/**
+* Hands ctrl+wheel on `iframe` to the app at `origin`, at the same point in
+* the frame's own pixels. `skip` leaves the pinch to the page (the canvas
+* layout zooms the canvas). Returns the cleanup.
+*/
+function forwardFramePinch(iframe, origin, skip) {
+	const onWheel = (e) => {
+		if (!e.ctrlKey || skip?.()) return;
+		e.preventDefault();
+		const r = iframe.getBoundingClientRect();
+		const k = iframe.offsetWidth ? r.width / iframe.offsetWidth : 1;
+		iframe.contentWindow?.postMessage({
+			type: "appos:pinch-in",
+			x: (e.clientX - r.left) / k,
+			y: (e.clientY - r.top) / k,
+			deltaY: e.deltaY,
+			deltaMode: e.deltaMode
+		}, origin);
+	};
+	iframe.addEventListener("wheel", onWheel, { passive: false });
+	return () => iframe.removeEventListener("wheel", onWheel);
+}
 // packages/appos-host/src/ai.ts
 /**
 * An AiService that streams through the host's own backend: POST { model?,
@@ -1203,10 +1226,12 @@ function embedApp(iframe, options) {
 		};
 		window.addEventListener("message", onMessage);
 		iframe.addEventListener("load", onLoad);
+		const offPinch = forwardFramePinch(iframe, origin);
 		cleanups.push(() => {
 			clearTimeout(silent);
 			window.removeEventListener("message", onMessage);
 			iframe.removeEventListener("load", onLoad);
+			offPinch();
 		});
 		iframe.setAttribute("sandbox", SANDBOX_FLAGS);
 		const extra = frameAllow(bundle.permissions);

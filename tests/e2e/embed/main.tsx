@@ -1,7 +1,7 @@
 // A website embedding an app with appos-host, for embed.spec.ts. The page
 // is served by the dev dashboard (an allowed sandbox parent); the query says
-// which bundle, sandbox, default permission and color scheme to use, and how
-// the fake AI service answers.
+// which bundle, sandbox, default permission and color scheme to use, how
+// the fake AI service answers, and (inset) a margin around the app.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -38,7 +38,7 @@ function Page() {
       services={{ ai }}
       permissions={{ ai: (q.get("permission") ?? "granted") as PermissionState }}
       colorScheme={scheme}
-      style={{ height: "100%" }}
+      style={{ height: "100%", boxSizing: "border-box", padding: q.get("inset") ?? 0 }}
     />
   );
 }

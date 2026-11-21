@@ -150,7 +150,7 @@ function apposAgent(parents: string[], suffixes: string[], policy: typeof frameP
     if (e.source !== window.parent || e.origin !== target) return;
     const d = e.data as { type?: unknown; forward?: unknown; x?: unknown; y?: unknown; deltaY?: unknown; deltaMode?: unknown } | null;
     if (d && d.type === "appos:pinch-mode") pinch = d.forward === true;
-    // A pinch over this frame that the browser gave the shell instead (src/lib/sandbox.ts):
+    // A pinch over this frame that the browser gave the shell instead (src/lib/frame-pinch.ts):
     // the app gets it as the ctrl+wheel it would have had, at the same point.
     if (d && d.type === "appos:pinch-in" && !pinch) {
       const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
