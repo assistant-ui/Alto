@@ -18,12 +18,14 @@ const calls: { model?: string; text: string }[] = [];
 (window as unknown as { aiCalls: typeof calls }).aiCalls = calls;
 
 const ai: AiService = async function* ({ options, model }) {
-  const prompt = options.prompt as { content: { text: string }[] }[];
-  const text = prompt[0]?.content[0]?.text ?? "";
+  const prompt = options.prompt as { role: string; content: { text: string }[] }[];
+  const text = prompt.findLast((m) => m.role === "user")?.content[0]?.text ?? "";
   calls.push({ model, text });
   if (mode === "limited") throw new AiError("rate-limited", "Too many requests. Try again in 30 s.");
   yield { type: "stream-start", warnings: [] };
+  yield { type: "text-start", id: "1" };
   for (const word of ["fake", " reply", ` to ${text}`]) yield { type: "text-delta", id: "1", delta: word };
+  yield { type: "text-end", id: "1" };
   // AI SDK v4 shapes: streamText reads them (tests/e2e/next.spec.ts).
   const tokens = { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined };
   yield {
