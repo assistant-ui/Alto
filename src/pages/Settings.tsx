@@ -1,4 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
+import { AiSpendRow } from "../components/SpendLimit";
+import { loadCloudAi, onCloudAiChanged, removeCloudKey, saveCloudKey, type CloudAi } from "../lib/ai-account";
+import { useAccount } from "../lib/cloud";
 import { listApps, onAppsChanged, type AppSummary } from "../lib/apps";
 import {
   loadAiSettings,
@@ -28,18 +31,13 @@ export function Settings() {
       <section aria-labelledby="ai-voice">
         <h2 id="ai-voice">AI &amp; voice</h2>
         <p className="settings-hint">
-          Apps that use AI or transcription call them through appOS. Your keys stay here, in appOS on this device; apps never
-          see them. A stopgap until appOS has a credential vault.
+          Apps that use AI or transcription call them through appOS; apps never see your keys. Signed in, your AI key is kept
+          in your appOS account, encrypted, and serves every app's AI calls, in appOS and in the cloud. Each app spends up to
+          the daily limit you set for it.
         </p>
         {ai && (
           <>
-            <KeyField
-              label="Anthropic API key"
-              placeholder="sk-ant-…"
-              value={ai.anthropicKey}
-              onSave={(v) => saveAiSettings({ anthropicKey: v })}
-              help="Serves apps' AI calls."
-            />
+            <AiKeyField local={ai.anthropicKey} />
             <label className="settings-row">
               <span>Transcription</span>
               <select
@@ -145,34 +143,79 @@ function ActorHosts() {
   );
 }
 
+/**
+ * The one AI key. Signed in, it is saved in the account (and on this device,
+ * for when signed out); the account's copy shows only as its last four.
+ */
+function AiKeyField({ local }: { local: string | undefined }) {
+  const account = useAccount();
+  const [cloud, setCloud] = useState<CloudAi | null>(null);
+  const signedIn = account.status === "signed-in";
+  useEffect(() => {
+    if (!signedIn) return setCloud(null);
+    const load = () => void loadCloudAi().then(setCloud);
+    load();
+    return onCloudAiChanged(load);
+  }, [signedIn]);
+  const saved = signedIn && cloud?.key.saved;
+  return (
+    <KeyField
+      label="Anthropic API key"
+      placeholder="sk-ant-…"
+      value={saved ? undefined : local}
+      display={saved ? `sk-ant-${cloud!.key.hint}` : undefined}
+      onSave={async (v) => {
+        if (signedIn) await (v ? saveCloudKey(v) : removeCloudKey());
+        await saveAiSettings({ anthropicKey: v });
+      }}
+      help={
+        signedIn
+          ? saved
+            ? "In your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
+            : "Saved in your appOS account, encrypted. Serves your apps' AI calls on every device and in the cloud."
+          : "On this device. Sign in to keep it in your appOS account, for apps' servers in the cloud too."
+      }
+    />
+  );
+}
+
 function KeyField({
   label,
   placeholder,
   value,
+  display,
   onSave,
   help,
 }: {
   label: string;
   placeholder: string;
   value: string | undefined;
+  /** What to show for a saved value held elsewhere (the account's hint). */
+  display?: string;
   onSave: (v: string | undefined) => Promise<void>;
   help: string;
 }) {
   const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string>();
+  const save = (v: string | undefined) =>
+    onSave(v).then(
+      () => (setDraft(""), setError(undefined)),
+      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+    );
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const v = draft.trim();
     if (!v) return;
-    void onSave(v).then(() => setDraft(""));
+    void save(v);
   };
   return (
     <form className="settings-key" onSubmit={submit}>
       <label className="settings-row">
         <span>{label}</span>
-        {value ? (
+        {value || display ? (
           <span className="settings-saved">
-            <code>{maskKey(value)}</code>
-            <button type="button" className="ghost" onClick={() => void onSave(undefined)}>
+            <code>{display ?? maskKey(value)}</code>
+            <button type="button" className="ghost" onClick={() => void save(undefined)}>
               Remove
             </button>
           </span>
@@ -192,6 +235,11 @@ function KeyField({
         )}
       </label>
       <p className="settings-hint">{help}</p>
+      {error && (
+        <p className="settings-hint" role="alert">
+          {error}
+        </p>
+      )}
     </form>
   );
 }
@@ -199,13 +247,14 @@ function KeyField({
 const GRANT_LABEL = { granted: "Allowed", denied: "Not allowed" } as const;
 
 /** Every app's grants, revocable. Shared with App info. */
-export function GrantList({ did, grants }: { did: string; grants: Grants }) {
+export function GrantList({ did, appName, grants }: { did: string; appName: string; grants: Grants }) {
   const caps = Object.keys(grants) as Capability[];
   if (caps.length === 0) return <p className="settings-hint">Nothing asked for yet.</p>;
   return (
     <ul className="grant-list">
       {caps.map((cap) => (
-        <li key={cap}>
+        <Fragment key={cap}>
+        <li>
           <span>{CAPABILITIES[cap].label}</span>
           <span className="settings-saved">
             <span className="settings-hint">{GRANT_LABEL[grants[cap]!]}</span>
@@ -224,6 +273,8 @@ export function GrantList({ did, grants }: { did: string; grants: Grants }) {
             </button>
           </span>
         </li>
+        {cap === "ai" && grants.ai === "granted" && <AiSpendRow did={did} appName={appName} />}
+        </Fragment>
       ))}
     </ul>
   );
@@ -257,7 +308,7 @@ function AppPermissions() {
         asked.map((a) => (
           <div key={a.id} className="settings-app">
             <h3>{a.name}</h3>
-            <GrantList did={a.bundleId} grants={grants[a.bundleId]!} />
+            <GrantList did={a.bundleId} appName={a.name} grants={grants[a.bundleId]!} />
           </div>
         ))
       )}

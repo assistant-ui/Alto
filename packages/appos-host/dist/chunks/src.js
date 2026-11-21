@@ -1021,6 +1021,19 @@ var appos = {
 	async setTitle(title) {
 		await ask("appos:set-title", { title });
 	},
+	/**
+	* Opens a web page (https) as a new top-level page with no opener: sign-in pages, docs, anything outside the
+	* app. Call it from the tap or click itself. A popup the app's sandboxed frame opens inherits the sandbox,
+	* and browsers won't show pages that send Cross-Origin-Opener-Policy there; the shell opens it instead.
+	* Outside appOS it opens the page itself.
+	*/
+	async openExternal(url) {
+		if (window.parent === window) {
+			window.open(url, "_blank", "noopener,noreferrer");
+			return;
+		}
+		await ask("appos:open-external", { url });
+	},
 	/** Opens appOS Settings (AI & voice, permissions), e.g. after a "not-configured" error. */
 	async openSettings() {
 		await ask("appos:open-settings");

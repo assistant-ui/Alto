@@ -1,0 +1,41 @@
+// Users' AI keys at rest (cloud/ai-account.ts): AES-GCM with a key from the
+// APPOS_AI_KEYS_SECRET cloud secret, the user's id as associated data, so a
+// ciphertext opens only for its own user. No Workers imports: unit tests run it.
+
+const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+let cryptoKey: { secret: string; key: Promise<CryptoKey> } | undefined;
+
+/** The AES-GCM key from the secret; throws if it is missing or malformed. */
+export function keysKey(secret: string | undefined): Promise<CryptoKey> {
+  if (!secret) throw new Error("APPOS_AI_KEYS_SECRET is not set");
+  if (cryptoKey?.secret !== secret) {
+    const raw = unb64(secret);
+    if (raw.length !== 32) throw new Error("APPOS_AI_KEYS_SECRET is not 32 bytes");
+    cryptoKey = { secret, key: crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]) };
+  }
+  return cryptoKey.key;
+}
+
+export async function sealKey(key: CryptoKey, user: string, plain: string): Promise<{ iv: string; ct: string }> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(user) }, key, new TextEncoder().encode(plain));
+  return { iv: b64(iv), ct: b64(new Uint8Array(ct)) };
+}
+
+export async function openKey(key: CryptoKey, user: string, sealed: { iv: string; ct: string }): Promise<string> {
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: unb64(sealed.iv), additionalData: new TextEncoder().encode(user) },
+    key,
+    unb64(sealed.ct),
+  );
+  return new TextDecoder().decode(plain);
+}
+
+/** "…a1b2": enough to recognize a key in Settings, never enough to use it. */
+export const keyHint = (key: string) => `…${key.slice(-4)}`;
+
+/** A key as Settings sends it: an Anthropic key's shape, no whitespace. */
+export const isAiKey = (v: unknown): v is string => typeof v === "string" && /^sk-ant-[A-Za-z0-9_-]{16,300}$/.test(v);
+

@@ -7,6 +7,8 @@ export interface FakeCall {
   max_tokens: number;
   stream: boolean;
   text: string;
+  /** The x-api-key it was called with, when the caller passes it. */
+  key?: string;
 }
 
 function lastText(body: { messages?: { role: string; content: string | { type: string; text?: string }[] }[] }): string {
@@ -15,9 +17,9 @@ function lastText(body: { messages?: { role: string; content: string | { type: s
   return typeof last.content === "string" ? last.content : last.content.map((c) => c.text ?? "").join("");
 }
 
-export function fakeAnthropicResponse(body: Record<string, unknown>, calls: FakeCall[]): Response {
+export function fakeAnthropicResponse(body: Record<string, unknown>, calls: FakeCall[], key?: string): Response {
   const text = lastText(body as Parameters<typeof lastText>[0]);
-  const call = { model: String(body.model), max_tokens: Number(body.max_tokens), stream: body.stream === true, text };
+  const call: FakeCall = { model: String(body.model), max_tokens: Number(body.max_tokens), stream: body.stream === true, text, ...(key !== undefined ? { key } : {}) };
   calls.push(call);
   const reply = `fake reply to ${text}`;
   const usage = { input_tokens: 5, output_tokens: 4 };

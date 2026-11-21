@@ -87,7 +87,7 @@ createServer(async (req, res) => {
       return void res.end(await issuer.mintAccessToken({ sub, clientId, name: sub, email: emailOf(sub), orgs: orgsOf(sub) }));
     }
     if (url.pathname === "/__mock/anthropic/v1/messages" && req.method === "POST") {
-      return void (await send(res, fakeAnthropicResponse(JSON.parse((await body(req)).toString()), aiCalls)));
+      return void (await send(res, fakeAnthropicResponse(JSON.parse((await body(req)).toString()), aiCalls, String(req.headers["x-api-key"] ?? ""))));
     }
     if (url.pathname === "/__control/ai-calls") {
       res.writeHead(200, { "content-type": "application/json" });

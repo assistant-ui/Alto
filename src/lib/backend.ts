@@ -180,11 +180,21 @@ export async function newActor(app: BackendApp, name: string, { home = false, ho
   return body;
 }
 
+/** Whether one of the app server's model calls since `since` (the cloud's ms) was refused, and why. */
+async function aiRefusedSince(did: string, since: string): Promise<string | null> {
+  const res = await fetch(`/api/cloud/ai/refused?app=${encodeURIComponent(did)}&since=${encodeURIComponent(since)}`, {
+    credentials: "same-origin",
+    cache: "no-store",
+  }).catch(() => undefined);
+  if (!res?.ok) return null;
+  return ((await res.json().catch(() => null)) as { refused?: string | null } | null)?.refused ?? null;
+}
+
 /**
  * Serves one frame's handle port. `current` returns the app as it is now
  * (an update can replace the bundle while it runs). Returns a cleanup.
  */
-export function serveBackend(port: MessagePort, current: () => Promise<BackendApp>): () => void {
+export function serveBackend(port: MessagePort, current: () => Promise<BackendApp>, onAiRefused?: (refused: string) => void): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
   const send = (m: unknown, transfer: Transferable[] = []) => port.postMessage(m, transfer);
@@ -212,7 +222,12 @@ export function serveBackend(port: MessagePort, current: () => Promise<BackendAp
           (await routeActor(app, { method, path: m.path, headers, body, signal: abort.signal }, cloudSide(app))) ??
           (await sendToCloud(app, url, method, headers, body, abort.signal));
       }
-      send({ op: "head", id: m.id, status: res.status, statusText: res.statusText, headers: [...res.headers] });
+      // cloud/worker.ts AI_REFUSED_HEADER and AI_SINCE_HEADER: for the shell, not the app.
+      const refused = res.headers.get("x-appos-ai-refused");
+      const since = res.headers.get("x-appos-ai-since");
+      if (refused) onAiRefused?.(refused);
+      const headers = [...res.headers].filter(([k]) => !/^x-appos-ai-/i.test(k));
+      send({ op: "head", id: m.id, status: res.status, statusText: res.statusText, headers });
       if (res.body) {
         const reader = res.body.getReader();
         for (;;) {
@@ -222,6 +237,11 @@ export function serveBackend(port: MessagePort, current: () => Promise<BackendAp
         }
       }
       send({ op: "end", id: m.id });
+      // A streamed server response makes its model calls as it streams: once it ends, was one refused?
+      if (onAiRefused && !refused && since && !res.headers.get("content-length")) {
+        const app = await current();
+        void aiRefusedSince(app.did, since).then((r) => r && onAiRefused(r));
+      }
     } catch (e) {
       if (!abort.signal.aborted) send({ op: "error", id: m.id, code: "network", message: e instanceof Error ? e.message : String(e) });
     } finally {

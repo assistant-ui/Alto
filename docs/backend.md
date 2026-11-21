@@ -94,7 +94,8 @@ WebSockets from a facet. `wrangler dev` runs all of it locally (wrangler
 - It is signed with the rest of the bundle, so only the publisher sets it.
 - `server: { main, routes }`: one `export default { fetch }` module, the
   app's stateless Web Actor, reached at `backend.fetch("/server/<path>")`.
-  It gets the app's secrets as `env`, its `network`, and appOS's AI gateway.
+  It gets the app's secrets as `env`, its `network`, and appOS's AI gateway,
+  which serves the calling user's own key within their limit for the app.
   A Next.js app's route handlers build into one (docs/nextjs.md). An app
   may declare `server`, `actors`, or both.
 
@@ -508,7 +509,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 | Schedules | 100 pending per instance |
 | Notifications | 30 per instance per hour; 100 kept per user |
 | Live files | 512 KB each; 30 new per IP an hour, 200 a day; deleted after 90 days unopened ("Live files") |
-| AI gateway (app servers) | 200 model calls per app per UTC day, 1,000 across apps; 4,096 output tokens a call (docs/nextjs.md, "AI") |
+| AI gateway (app servers) | The user's own key and each app's daily spend limit; under those, 200 model calls per app per UTC day, 1,000 across apps, and 4,096 output tokens a call (docs/nextjs.md, "AI") |
 | Server secrets | 64 per app, 8 KB each (docs/nextjs.md, "Server secrets") |
 
 ## Logs

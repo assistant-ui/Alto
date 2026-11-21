@@ -151,7 +151,8 @@ An unchanged Next.js app builds into an appOS app: `pnpm appos pack|sign|push|de
 Prerendered pages and static files become the bundle; route handlers become
 one `export default { fetch }` module, the app's Web Actor in the appOS cloud
 (in the page when there is no cloud). `streamText({ model: "openai/gpt-5" })`
-keeps the AI SDK's stock gateway provider; appOS's AI gateway answers it.
+keeps the AI SDK's stock gateway provider; appOS's AI gateway answers it,
+with the user's own AI key and the app's daily spend limit.
 Server env goes to the cloud with `appos secrets`. `next dev`, `next build`
 and Vercel are untouched. Design, mapping and limits: `docs/nextjs.md`;
 example: `examples/next-hello`.

@@ -1779,3 +1779,100 @@ label.file-open .file-title {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* AI spend limits (src/components/SpendLimit.tsx) */
+
+.limit-picker {
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.limit-picker legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.limit-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.limit-choices button {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.limit-choices button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.limit-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+
+.limit-custom input {
+  width: 96px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.grant-list .ai-spend strong {
+  font-weight: 600;
+}
+
+.grant-list .ai-spend-edit {
+  display: block;
+}
+
+.limit-editor .permission-actions {
+  margin-top: 12px;
+  gap: 8px;
+}
+
+.ai-limit-notice {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + var(--safe-bottom));
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+}
+
+.ai-limit-notice span {
+  flex: 1;
+  min-width: 0;
+}

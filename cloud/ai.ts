@@ -1,5 +1,5 @@
 // appOS's AI Gateway: the Vercel AI Gateway's wire protocol, served with
-// appOS's own provider key and budgets. An app's server code keeps the AI
+// the calling user's own AI key (cloud/ai-account.ts) and budgets. An app's server code keeps the AI
 // SDK's stock gateway provider (`streamText({ model: "openai/gpt-5" })`, as
 // on Vercel); its runtime sets AI_GATEWAY_API_KEY to APPOS_GATEWAY_KEY, and
 // the app's outbound gateway (worker.ts, Gateway) answers requests to the
@@ -15,6 +15,7 @@
 // Embedding, image and the other model kinds answer not_found.
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { sanitizeAiOptions } from "../packages/appos-host/src/ai-call";
+import type { AiUsage } from "../src/lib/ai-spend";
 
 /** The host @ai-sdk/gateway calls by default (https://ai-gateway.vercel.sh/v4/ai). */
 export const VERCEL_GATEWAY_HOST = "ai-gateway.vercel.sh";
@@ -39,7 +40,12 @@ export function isApposGatewayCall(request: Request): boolean {
   return url.hostname === VERCEL_GATEWAY_HOST && request.headers.get("authorization") === `Bearer ${APPOS_GATEWAY_KEY}`;
 }
 
-type ErrorType = "invalid_request_error" | "rate_limit_exceeded" | "not_found" | "internal_server_error" | "failed_dependency";
+type ErrorType =
+  | "invalid_request_error"
+  | "rate_limit_exceeded"
+  | "not_found"
+  | "internal_server_error"
+  | "failed_dependency";
 
 export function gatewayError(status: number, type: ErrorType, message: string): Response {
   return Response.json({ error: { message, type } }, { status, headers: { "cache-control": "no-store" } });
@@ -53,56 +59,98 @@ function plain(e: unknown): { message: string; status?: number } {
   };
 }
 
-export interface GatewayOptions {
-  /** appOS's Anthropic key; without one the gateway answers 424. */
-  apiKey: string | undefined;
-  /** Counts one call against the budgets; a message when one is spent. */
-  charge: () => Promise<string | null>;
+/** Why a call is refused, as the gateway answers it. `code` is appOS's (the shell reads it). */
+export interface Refusal {
+  status: number;
+  type: ErrorType;
+  code: string;
+  message: string;
+}
+
+export interface CallBudget {
+  /** Runs once the request parses: the provider key to call with, or why not. */
+  authorize(model: string): Promise<{ apiKey: string } | Refusal>;
+  /** What a call used, once it finishes (src/lib/ai-spend.ts prices it). */
+  spend(model: string, usage: AiUsage | undefined): Promise<void>;
+}
+
+export interface GatewayOptions extends CallBudget {
   /** Tests: the model's fetch. */
   fetch?: typeof fetch;
 }
 
+export const refusalResponse = (r: Refusal) =>
+  Response.json({ error: { message: r.message, type: r.type, code: r.code } }, { status: r.status, headers: { "cache-control": "no-store" } });
+
 /** Answers one request to the gateway protocol. */
-export async function gatewayResponse(request: Request, { apiKey, charge, fetch: f }: GatewayOptions): Promise<Response> {
+export async function gatewayResponse(request: Request, opts: GatewayOptions): Promise<Response> {
   const url = new URL(request.url);
   if (!/^\/v\d+\/ai\/language-model$/.test(url.pathname)) {
     return gatewayError(404, "not_found", `appOS's AI gateway serves language models only, not ${url.pathname}.`);
   }
   if (request.method !== "POST") return gatewayError(404, "not_found", "POST a language model call.");
-  if (!apiKey) return gatewayError(424, "failed_dependency", "appOS's AI gateway has no provider key yet.");
   if (Number(request.headers.get("content-length")) > MAX_BODY) return gatewayError(413, "invalid_request_error", "The AI request is over 4 MB.");
-  let options: Record<string, unknown>;
+  let raw: unknown;
   try {
-    options = sanitizeAiOptions(JSON.parse(await request.text()));
+    raw = JSON.parse(await request.text());
   } catch (e) {
     return gatewayError(400, "invalid_request_error", plain(e).message);
   }
-  const spent = await charge();
-  if (spent) return gatewayError(429, "rate_limit_exceeded", spent);
+  return modelCall(
+    { modelId: request.headers.get("ai-language-model-id"), streaming: request.headers.get("ai-language-model-streaming") === "true", options: raw, signal: request.signal },
+    opts,
+  );
+}
+
+/**
+ * One model call in the gateway's wire format: SSE stream parts, or the
+ * generate result as JSON. The shell's own AI calls (ShellEntry /ai/call)
+ * use it too, streaming.
+ */
+export async function modelCall(
+  call: { modelId: string | null; streaming: boolean; options: unknown; signal?: AbortSignal },
+  { authorize, spend, fetch: f }: GatewayOptions,
+): Promise<Response> {
+  let options: Record<string, unknown>;
+  try {
+    options = sanitizeAiOptions(call.options);
+  } catch (e) {
+    return gatewayError(400, "invalid_request_error", plain(e).message);
+  }
+  const modelId = modelFor(call.modelId);
+  const auth = await authorize(modelId);
+  if (!("apiKey" in auth)) return refusalResponse(auth);
   const asked = Number(options.maxOutputTokens);
   options.maxOutputTokens = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS;
 
-  const model = createAnthropic({ apiKey, ...(f ? { fetch: f } : {}) })(modelFor(request.headers.get("ai-language-model-id")));
-  const call = { ...options, abortSignal: request.signal } as Parameters<typeof model.doStream>[0];
+  const model = createAnthropic({ apiKey: auth.apiKey, ...(f ? { fetch: f } : {}) })(modelId);
+  const opts = { ...options, abortSignal: call.signal } as Parameters<typeof model.doStream>[0];
   try {
-    if (request.headers.get("ai-language-model-streaming") !== "true") {
-      const { content, finishReason, usage, providerMetadata, warnings } = await model.doGenerate(call);
+    if (!call.streaming) {
+      const { content, finishReason, usage, providerMetadata, warnings } = await model.doGenerate(opts);
+      await spend(modelId, usage as AiUsage);
       return Response.json({ content, finishReason, usage, providerMetadata, warnings }, { headers: { "cache-control": "no-store" } });
     }
-    const { stream } = await model.doStream(call);
+    const { stream } = await model.doStream(opts);
     const enc = new TextEncoder();
+    let usage: AiUsage | undefined;
     const body = stream.pipeThrough(
-      new TransformStream<{ type: string; error?: unknown }, Uint8Array>({
+      new TransformStream<{ type: string; error?: unknown; usage?: unknown }, Uint8Array>({
         transform(part, controller) {
           if (part.type === "raw") return;
+          if (part.type === "finish") usage = part.usage as AiUsage;
           const out = part.type === "error" ? { type: "error", error: plain(part.error).message } : part;
           controller.enqueue(enc.encode(`data: ${JSON.stringify(out)}\n\n`));
+        },
+        async flush() {
+          await spend(modelId, usage);
         },
       }),
     );
     return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
   } catch (e) {
     const { message, status } = plain(e);
+    if (status === 401) return refusalResponse({ status: 403, type: "invalid_request_error", code: "bad-key", message: "Anthropic refused the AI key saved in appOS Settings." });
     if (status === 429) return gatewayError(429, "rate_limit_exceeded", message);
     if (status === 400) return gatewayError(400, "invalid_request_error", message);
     return gatewayError(502, "internal_server_error", message);

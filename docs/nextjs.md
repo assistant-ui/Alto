@@ -66,7 +66,15 @@ const result = streamText({ model: "openai/gpt-5", messages });
 - **Routing.** `@ai-sdk/gateway` has no base-URL env var (only the `baseURL` option), so appOS answers its default host. The server module's `AI_GATEWAY_API_KEY` is `appos` (the runtime sets it unless the app sets its own). Requests to `ai-gateway.vercel.sh` with that key go to appOS:
   - in the cloud, the actor's outbound gateway (`Gateway` with `props.ai`) answers them itself, like a service binding;
   - in the page, the service worker hands them to the page shim, which serves them with `apposModel` (the shell's AI, or an embedding site's `aiGateway`).
-- **The cloud gateway** holds the provider key (`APPOS_AI_ANTHROPIC_KEY`, a cloud secret) and the budgets: 200 calls per app per UTC day, 1,000 across apps, at most 4,096 output tokens a call. The binding is the capability: it knows the app, and the app holds no key.
+- **The cloud gateway** serves each call with the calling user's own AI key, which they save in Settings (kept encrypted in their account, `cloud/ai-account.ts`). There is no shared key. The binding is the capability: it knows the app and the user, and the app holds no key. One server Worker loads per build, secrets revision and user, so its gateway knows whose call it is.
+- **Per user, per app:**
+  - Never asked: the call is refused ("The user hasn't allowed AI for this app yet") and the shell shows "<App> wants to use AI" with a spend limit.
+  - Turned off: refused.
+  - No key: refused with "Add your AI key in appOS Settings."; the shell offers Settings.
+  - Over the app's daily spend limit ($5/day unless the user picked $1, $20, no limit or another amount): a rate-limit error naming the limit; the shell offers "Raise limit".
+  - Spend is the call's token usage times the model's price (`src/lib/ai-spend.ts`, the one price table), per UTC day.
+- **Backstop caps** under the limits: 200 calls per app per UTC day, 1,000 across apps, at most 4,096 output tokens a call.
+- **Telling the shell.** A refused call marks the server's response `x-appos-ai-refused: <why>` when the refusal came before the headers. A streamed response carries `x-appos-ai-since`, and the shell asks `GET /api/cloud/ai/refused` once the body ends. The shell strips both headers before the frame sees them, and the cloud drops any `x-appos-*` header the app set.
 - **Models.** `anthropic/claude-*` picks that Claude model (`claude-sonnet-4.5` as `claude-sonnet-4-5`). Anything else is a hint: `claude-haiku-5-5` serves it. In the page, the shell decides, as before.
 - Language models only. Embedding, image and the other model kinds answer `not_found`.
 - An app with its own `AI_GATEWAY_API_KEY` secret talks to Vercel itself; it must list `ai-gateway.vercel.sh` in `appos.network`.

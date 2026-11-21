@@ -5,7 +5,8 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createGateway, generateText, streamText } from "../../examples/next-hello/node_modules/ai/dist/index.js";
-import { gatewayResponse, isApposGatewayCall, modelFor, MAX_OUTPUT_TOKENS } from "../../cloud/ai";
+import { gatewayResponse, isApposGatewayCall, modelFor, refusalResponse, MAX_OUTPUT_TOKENS, type CallBudget } from "../../cloud/ai";
+import { costMicros } from "../../src/lib/ai-spend";
 import { verifyDeploy } from "../../cloud/deploy";
 import { parseTarget } from "../../cloud/routing";
 import { verifySecrets } from "../../cloud/secrets";
@@ -74,23 +75,33 @@ describe("server secrets", () => {
 });
 
 describe("appOS's AI gateway", () => {
-  /** The AI SDK's own gateway provider, its requests answered by gatewayResponse. */
-  function setup(charge: () => Promise<string | null> = async () => null) {
+  /** The AI SDK's own gateway provider, its requests answered by gatewayResponse with `budget`. */
+  function setup(budget: Partial<CallBudget> = {}) {
     const calls: FakeCall[] = [];
-    const anthropic = (async (_url: unknown, init?: RequestInit) => fakeAnthropicResponse(JSON.parse(String(init!.body)), calls)) as typeof fetch;
+    const spent: { model: string; micros: number }[] = [];
+    const keys: string[] = [];
+    const anthropic = (async (_url: unknown, init?: RequestInit) => {
+      keys.push(new Headers(init!.headers).get("x-api-key") ?? "");
+      return fakeAnthropicResponse(JSON.parse(String(init!.body)), calls);
+    }) as typeof fetch;
     const gateway = createGateway({
       apiKey: "appos",
       fetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(url, init);
         expect(isApposGatewayCall(request)).toBe(true);
-        return gatewayResponse(request, { apiKey: "test-key", charge, fetch: anthropic });
+        return gatewayResponse(request, {
+          authorize: async () => ({ apiKey: "sk-ant-user-key" }),
+          spend: async (model, usage) => void spent.push({ model, micros: costMicros(model, usage) }),
+          ...budget,
+          fetch: anthropic,
+        });
       }) as typeof fetch,
     });
-    return { gateway, calls };
+    return { gateway, calls, spent, keys };
   }
 
-  it("streams and generates for the stock gateway provider", async () => {
-    const { gateway, calls } = setup();
+  it("streams and generates for the stock gateway provider, with the user's key, and meters both", async () => {
+    const { gateway, calls, spent, keys } = setup();
     const streamed = streamText({ model: gateway("openai/gpt-5"), prompt: "Say hi" });
     expect(await streamed.text).toBe("fake reply to Say hi");
     const generated = await generateText({ model: gateway("anthropic/claude-sonnet-4.5"), prompt: "Again", maxOutputTokens: 100_000 });
@@ -99,12 +110,29 @@ describe("appOS's AI gateway", () => {
       { model: "claude-haiku-5-5", max_tokens: MAX_OUTPUT_TOKENS, stream: true, text: "Say hi" },
       { model: "claude-sonnet-4-5", max_tokens: MAX_OUTPUT_TOKENS, stream: false, text: "Again" },
     ]);
+    expect(keys).toEqual(["sk-ant-user-key", "sk-ant-user-key"]);
+    // The fake's usage: 5 input and 4 output tokens.
+    expect(spent).toEqual([
+      { model: "claude-haiku-5-5", micros: Math.ceil(5 * 0.1 + 4 * 0.5) },
+      { model: "claude-sonnet-4-5", micros: 5 * 3 + 4 * 15 },
+    ]);
   });
 
-  it("answers a spent budget as the gateway's rate limit", async () => {
-    const { gateway, calls } = setup(async () => "This app used its AI calls for today.");
-    await expect(generateText({ model: gateway("openai/gpt-5"), prompt: "x", maxRetries: 0 })).rejects.toThrow("used its AI calls");
+  it("answers a refusal as the gateway's error, with appOS's code, and calls nothing", async () => {
+    const { gateway, calls, spent } = setup({
+      authorize: async () => ({ status: 429, type: "rate_limit_exceeded", code: "over-limit", message: "This app reached its AI spend limit for today ($5/day)." }),
+    });
+    await expect(generateText({ model: gateway("openai/gpt-5"), prompt: "x", maxRetries: 0 })).rejects.toThrow("spend limit");
+    const noKey = setup({ authorize: async () => ({ status: 403, type: "invalid_request_error", code: "no-key", message: "Add your AI key in appOS Settings." }) });
+    await expect(generateText({ model: noKey.gateway("openai/gpt-5"), prompt: "x", maxRetries: 0 })).rejects.toThrow("Add your AI key");
     expect(calls).toEqual([]);
+    expect(spent).toEqual([]);
+  });
+
+  it("puts the code next to the gateway's error type", async () => {
+    const res = refusalResponse({ status: 403, type: "invalid_request_error", code: "no-key", message: "Add your AI key in appOS Settings." });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: { message: "Add your AI key in appOS Settings.", type: "invalid_request_error", code: "no-key" } });
   });
 
   it("maps model ids", () => {

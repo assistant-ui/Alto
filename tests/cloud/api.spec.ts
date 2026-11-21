@@ -441,7 +441,8 @@ test.describe("an app server (appos.server, docs/nextjs.md)", () => {
       new Uint8Array(raw),
     );
     const app = await makeApp({ signer, version: "1.0.0", server: { code: await serverModule(), routes: ["/api/chat", "/api/env"] } });
-    const frame = await Frame.open(await Shell.as("alice"), app, "1.0.0");
+    const alice = await Shell.as("alice");
+    const frame = await Frame.open(alice, app, "1.0.0");
 
     // Secrets: signed with the app's key; another key is refused.
     const upload = (key: typeof privateKey, pub: Buffer, secrets: Record<string, string>) => {
@@ -462,16 +463,147 @@ test.describe("an app server (appos.server, docs/nextjs.md)", () => {
     expect(env.body).toMatchObject({ secret: "s3cret", user: "alice", cookie: null });
     expect(env.body.url).toBe(`https://${(await appOrigin(app.did)).replace(/^http:\/\//, "").split(".")[0]}.apps.auiusercontent.com/api/env`);
 
+    // Her own key, and AI allowed for this app: the call goes out with it.
+    await putJson(alice, "/api/cloud/ai/key", { key: ALICE_KEY });
+    await putJson(alice, "/api/cloud/ai/apps", { [app.did]: { allowed: true, limit: 5 } });
     const chat = await frame.fetch("/server/api/chat", { method: "POST", body: JSON.stringify({ prompt: "Say hi" }) });
     expect(chat.status).toBe(200);
     expect(await chat.text()).toBe("fake reply to Say hi");
-    const calls = (await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { model: string; text: string }[];
-    expect(calls.at(-1)).toMatchObject({ model: "claude-haiku-5-5", text: "Say hi" });
+    const calls = (await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { model: string; text: string; key: string }[];
+    expect(calls.at(-1)).toMatchObject({ model: "claude-haiku-5-5", text: "Say hi", key: ALICE_KEY });
 
     // An app without appos.server has none; an unknown build is unknown.
     const plain = await makeApp({ signer: await newSigner(), version: "1.0.0" });
     const pf = await Frame.open(await Shell.as("alice"), plain, "1.0.0");
     expect((await pf.fetch("/server/api/env")).status).toBe(404);
     expect((await frame.withBuild("1.0.0", "a".repeat(128)).fetch("/server/api/env")).status).toBe(409);
+  });
+});
+
+const ALICE_KEY = "sk-ant-test-alice-0123456789abcdef";
+
+async function putJson(shell: Shell, path: string, body: unknown, method = "PUT") {
+  const res = await shell.fetch(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+  return res;
+}
+
+test.describe("each user's AI (cloud/ai-account.ts)", () => {
+  /** An app server that answers one model call with generateText (so a refusal shows on the response) or streamed. */
+  async function aiApp() {
+    const { build } = await import("../../packages/appos-host/node_modules/esbuild/lib/main.js");
+    const contents = `
+      import { generateText, streamText } from "ai";
+      export default {
+        async fetch(request, env) {
+          globalThis.process = { env: { ...env } };
+          const url = new URL(request.url);
+          if (url.pathname === "/api/stream") return streamText({ model: "anthropic/claude-opus-5-5", prompt: "go" }).toTextStreamResponse();
+          try {
+            const { text } = await generateText({ model: "anthropic/claude-opus-5-5", prompt: "go", maxRetries: 0 });
+            return Response.json({ text });
+          } catch (e) {
+            return Response.json({ error: String(e.message) }, { status: 500, headers: { "x-appos-ai-refused": "forged" } });
+          }
+        },
+      };`;
+    const out = await build({ stdin: { contents, resolveDir: "examples/next-hello", loader: "js" }, bundle: true, format: "esm", platform: "browser", write: false, logLevel: "silent" });
+    return makeApp({ signer: await newSigner(), version: "1.0.0", server: { code: out.outputFiles[0].text, routes: ["/api/go", "/api/stream"] } });
+  }
+
+  test("a user's key is saved encrypted and never comes back; their apps' calls use it, within each app's limit", async () => {
+    const sub = `ai-${Date.now()}`;
+    const user = await Shell.as(sub);
+    expect((await Shell.anonymous().fetch("/api/cloud/ai")).status).toBe(401);
+    expect(await (await user.fetch("/api/cloud/ai")).json()).toEqual({ key: { saved: false }, apps: {} });
+
+    const app = await aiApp();
+    const frame = await Frame.open(user, app, "1.0.0");
+    const go = () => frame.json("/server/api/go");
+
+    // Never asked: the app gets a clear error and the shell is told to ask.
+    let r = await go();
+    expect(r.status).toBe(500);
+    expect(r.body.error).toContain("hasn't allowed AI");
+    expect(r.headers.get("x-appos-ai-refused")).toBe("ask");
+
+    // Allowed, but no key: "Add your AI key in appOS Settings."
+    await putJson(user, "/api/cloud/ai/apps", { [app.did]: { allowed: true, limit: 0.01 } });
+    r = await go();
+    expect(r.body.error).toContain("Add your AI key in appOS Settings");
+    expect(r.headers.get("x-appos-ai-refused")).toBe("no-key");
+
+    // A bad key is refused; a good one is saved and shows only as its end.
+    expect((await user.fetch("/api/cloud/ai/key", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "nope" }) })).status).toBe(400);
+    const key = `sk-ant-test-${sub}-0123456789`;
+    expect(await (await putJson(user, "/api/cloud/ai/key", { key })).json()).toEqual({ hint: `…${key.slice(-4)}` });
+    const summary = await (await user.fetch("/api/cloud/ai")).text();
+    expect(summary).not.toContain(key);
+    expect(JSON.parse(summary).key).toEqual({ saved: true, hint: `…${key.slice(-4)}` });
+
+    // Opus 5.5 at the fake's 5 in, 4 out: 100 micro-dollars a call. $0.01 is 100 calls; spend it all but one.
+    r = await go();
+    expect(r.status).toBe(200);
+    expect(r.body.text).toBe("fake reply to go");
+    expect(r.headers.get("x-appos-ai-refused")).toBeNull();
+    const calls = (await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { key: string }[];
+    expect(calls.at(-1)?.key).toBe(key);
+    const spent = (await (await user.fetch("/api/cloud/ai")).json()).apps[app.did];
+    expect(spent).toEqual({ policy: { allowed: true, limit: 0.01 }, spent: 100 });
+
+    // Limits are whole cents. Over the limit: a clear error naming it; raised, it runs again.
+    expect((await user.fetch("/api/cloud/ai/apps", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ [app.did]: { allowed: true, limit: 0.0001 } }) })).status).toBe(400);
+    await putJson(user, "/api/cloud/ai/apps", { [app.did]: { allowed: true, limit: 0.01 } });
+    for (let i = 0; i < 99; i++) expect((await go()).status).toBe(200);
+    r = await go();
+    expect(r.body.error).toContain("reached its AI spend limit for today ($0.01/day)");
+    expect(r.headers.get("x-appos-ai-refused")).toBe("over-limit");
+
+    // Streamed: the refusal comes after the headers; the shell asks once the body ends.
+    const streamed = await frame.fetch("/server/api/stream");
+    await streamed.text();
+    const since = streamed.headers.get("x-appos-ai-since");
+    expect(since).toMatch(/^\d+$/);
+    const refused = await user.fetch(`/api/cloud/ai/refused?app=${encodeURIComponent(app.did)}&since=${since}`);
+    expect(await refused.json()).toEqual({ refused: "over-limit" });
+
+    await putJson(user, "/api/cloud/ai/apps", { [app.did]: { allowed: true, limit: null } });
+    expect((await go()).status).toBe(200);
+
+    // Turned off: refused. Another user has none of this.
+    await putJson(user, "/api/cloud/ai/apps", { [app.did]: { allowed: false } });
+    expect((await go()).body.error).toContain("turned off");
+    expect(await (await (await Shell.as(`${sub}-b`)).fetch("/api/cloud/ai")).json()).toEqual({ key: { saved: false }, apps: {} });
+
+    // Removed: the next call asks for a key again.
+    await putJson(user, "/api/cloud/ai/apps", { [app.did]: { allowed: true, limit: 5 } });
+    await putJson(user, "/api/cloud/ai/key", {}, "DELETE");
+    expect((await go()).body.error).toContain("Add your AI key");
+  });
+
+  test("the shell's own calls go through the account, metered against the same limit", async () => {
+    const sub = `ai-shell-${Date.now()}`;
+    const user = await Shell.as(sub);
+    const did = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK";
+    const call = () =>
+      user.fetch("/api/cloud/ai/call", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ app: did, model: "claude-opus-5-5", options: { prompt: [{ role: "user", content: [{ type: "text", text: "hey" }] }] } }),
+      });
+    let res = await call();
+    expect(res.status).toBe(403);
+    expect((await res.json()).error.code).toBe("ask");
+    await putJson(user, "/api/cloud/ai/apps", { [did]: { allowed: true, limit: 1 } });
+    res = await call();
+    expect((await res.json()).error).toMatchObject({ code: "no-key", message: "Add your AI key in appOS Settings." });
+    await putJson(user, "/api/cloud/ai/key", { key: `sk-ant-test-${sub}-0123456789` });
+    res = await call();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const parts = (await res.text()).split("\n\n").filter(Boolean).map((l) => JSON.parse(l.slice(6)));
+    expect(parts.find((p) => p.type === "text-delta")?.delta).toBe("fake reply to hey");
+    expect(parts.at(-1).type).toBe("finish");
+    expect((await (await user.fetch("/api/cloud/ai")).json()).apps[did].spent).toBe(100);
   });
 });

@@ -17,6 +17,7 @@
 //   AppStore    one per app DID: verified bundles by hash, actor quotas
 //   KeyStore    one: the platform key that signs app tokens
 //   Inbox       one per user: notifications apps sent them
+//   AiAccount   one per user: their AI key (encrypted) and each app's spend limit (ai-account.ts)
 //   ShareRoom   one per shared canvas frame: relays the owner's screen to guests (share.ts)
 //   LiveFile    one per live file: no owner, the link is the key; text + live sync (livefile.ts)
 //   FileQuota   one per client IP: how many live files it made lately (livefile.ts)
@@ -71,7 +72,10 @@ import {
 import { ShareRoom, shareRoute } from "./share";
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
-import { APPOS_GATEWAY_KEY, gatewayResponse, isApposGatewayCall } from "./ai";
+import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
+import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
+import { isAiKey } from "./ai-keys";
+import { NO_KEY_MESSAGE, costMicros, overLimitMessage } from "../src/lib/ai-spend";
 import { SecretsError, verifySecrets } from "./secrets";
 import {
   TOKEN_LIFETIME_S,
@@ -101,8 +105,8 @@ export interface Env {
   APPOS_TEST_FETCH?: string;
   /** The shell origins (space-separated) whose page may use app backends. */
   APPOS_SHELL_ORIGINS: string;
-  /** Secret: the Anthropic key appOS's AI gateway serves app servers with (cloud/ai.ts). */
-  APPOS_AI_ANTHROPIC_KEY?: string;
+  /** Secret: 32 random bytes (base64) that encrypt users' AI keys (cloud/ai-account.ts). */
+  APPOS_AI_KEYS_SECRET?: string;
   /** Tests only: the AI gateway's model calls go to `${APPOS_TEST_AI}/v1/messages`. */
   APPOS_TEST_AI?: string;
 }
@@ -130,7 +134,10 @@ export const LIMITS = {
   /** Notifications per instance per hour. */
   notifyPerHour: 30,
   membersPerActor: 100,
-  /** appOS's AI gateway: model calls per app per UTC day, and for every app together. */
+  /**
+   * appOS's AI gateway, a backstop under each user's per-app spend limits:
+   * model calls per app per UTC day, and for every app together.
+   */
   aiCallsPerAppDay: 200,
   aiCallsPerDay: 1000,
 } as const;
@@ -563,6 +570,36 @@ export class Inbox extends DurableObject<Env> {
   }
 }
 
+// --- AI: each user's own key and per-app limits (ai-account.ts), then the backstop caps
+
+const REFUSALS: Record<string, (limit?: number | null) => Refusal> = {
+  ask: () => ({ status: 403, type: "invalid_request_error", code: "ask", message: "The user hasn't allowed AI for this app yet. appOS is asking them." }),
+  denied: () => ({ status: 403, type: "invalid_request_error", code: "denied", message: "AI is turned off for this app. The user can turn it on in appOS Settings." }),
+  "no-key": () => ({ status: 403, type: "invalid_request_error", code: "no-key", message: NO_KEY_MESSAGE }),
+  "over-limit": (limit) => ({ status: 429, type: "rate_limit_exceeded", code: "over-limit", message: overLimitMessage(limit ?? null) }),
+};
+
+/** One user's calls for one app: their policy and key, the backstops, and the spend after. */
+function aiBudget(exports: any, user: string, app: string): CallBudget {
+  const account = exports.AiAccount.getByName(user);
+  return {
+    async authorize() {
+      const r: { apiKey: string } | { refused: string; limit?: number | null } = await account.begin(app);
+      if (!("apiKey" in r)) return REFUSALS[r.refused](r.limit);
+      if (!(await exports.AppStore.getByName(app).aiCharge())) {
+        return { status: 429, type: "rate_limit_exceeded", code: "rate-limited", message: `This app used its ${LIMITS.aiCallsPerAppDay} AI calls for today.` };
+      }
+      if (!(await exports.KeyStore.getByName("platform").aiCharge())) {
+        return { status: 429, type: "rate_limit_exceeded", code: "rate-limited", message: "appOS's AI is out of calls for today." };
+      }
+      return r;
+    },
+    async spend(model, usage) {
+      await account.addSpend(app, costMicros(model, usage));
+    },
+  };
+}
+
 // --- What app code may reach
 
 /**
@@ -572,21 +609,15 @@ export class Inbox extends DurableObject<Env> {
  */
 export class Gateway extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
-    const { allow, app, ai } = this.ctx.props as { allow: string[]; app: string; ai?: boolean };
+    const { allow, app, ai, user } = this.ctx.props as { allow: string[]; app: string; ai?: boolean; user?: string };
     const url = new URL(request.url);
     if (ai && isApposGatewayCall(request)) {
+      if (!user) return gatewayError(424, "failed_dependency", "appOS's AI gateway serves signed-in users' calls only.");
       const test = this.env.APPOS_TEST_AI;
       if (test && this.env.APPOS_ENV === "production") throw new Error("APPOS_TEST_AI is set in production");
       const res = await gatewayResponse(request, {
-        apiKey: this.env.APPOS_AI_ANTHROPIC_KEY,
+        ...aiBudget(this.ctx.exports, user, app),
         fetch: test ? (input, init) => fetch(`${test}${new URL(input instanceof Request ? input.url : String(input)).pathname}`, init) : undefined,
-        charge: async () => {
-          if (!(await this.ctx.exports.AppStore.getByName(app).aiCharge())) {
-            return `This app used its ${LIMITS.aiCallsPerAppDay} AI calls for today.`;
-          }
-          if (!(await this.ctx.exports.KeyStore.getByName("platform").aiCharge())) return "appOS's AI is out of calls for today.";
-          return null;
-        },
       });
       log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
       return res;
@@ -1384,13 +1415,15 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       return fail("backend-error", "The stored server does not match its verified hash.", 500);
     }
     const secrets: { rev: number; values: Record<string, string> } = await store.secrets();
-    const worker = this.env.LOADER.get(`appos-server:${RUNTIME_VERSION}:${hash}:${secrets.rev}`, async () => ({
+    // One Worker per user too: its AI gateway serves that user's calls with their key.
+    const userTag = (await sha256Hex(new TextEncoder().encode(claims.sub))).slice(0, 32);
+    const worker = this.env.LOADER.get(`appos-server:${RUNTIME_VERSION}:${hash}:${secrets.rev}:${userTag}`, async () => ({
       compatibilityDate: COMPATIBILITY_DATE,
       mainModule: "server.js",
       modules: { "server.js": { js: code } },
       env: { AI_GATEWAY_API_KEY: APPOS_GATEWAY_KEY, ...secrets.values },
       globalOutbound: this.ctx.exports.Gateway({
-        props: { allow: record.network === "none" ? [] : record.network, app: record.did, ai: true },
+        props: { allow: record.network === "none" ? [] : record.network, app: record.did, ai: true, user: claims.sub },
       }),
       limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests },
       tails: [this.ctx.exports.Tail({ props: { app: record.did } })],
@@ -1408,6 +1441,12 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }
     log("request", { app: claims.aud, kind: "server", status: res.status, ms: Date.now() - started });
     const out = new Response(res.body, res);
+    for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
+    // A model call this request made was refused: the shell asks, or offers Settings or a higher limit.
+    // A streamed body makes its calls later: the shell asks GET /ai/refused?since= once it ends.
+    const refused: string | null = await this.ctx.exports.AiAccount.getByName(claims.sub).refusedSince(claims.aud, started);
+    if (refused) out.headers.set(AI_REFUSED_HEADER, refused);
+    out.headers.set(AI_SINCE_HEADER, String(started));
     out.headers.set("Cache-Control", "no-store");
     out.headers.set("X-Content-Type-Options", "nosniff");
     return out;
@@ -1434,7 +1473,12 @@ function forwardedHeaders(request: Request): Headers {
 
 let verifier: ReturnType<typeof createVerifier> | undefined;
 
-export { ShareRoom, LiveFile, FileQuota };
+export { ShareRoom, LiveFile, FileQuota, AiAccount };
+
+/** On an app server's response: a model call it made was refused ("ask", "denied", "no-key", "over-limit"). */
+const AI_REFUSED_HEADER = "x-appos-ai-refused";
+/** On an app server's response: when the request started (ms, the cloud's clock), for GET /ai/refused. */
+const AI_SINCE_HEADER = "x-appos-ai-since";
 
 export class ShellEntry extends WorkerEntrypoint<Env> {
   async #user(request: Request): Promise<string | undefined> {
@@ -1534,6 +1578,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       );
       return json({ files: per.flat() });
     }
+    if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });
     }
@@ -1543,6 +1588,74 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     return fail("not-found", "Not found", 404);
   }
+}
+
+/**
+ * Settings' AI (the user's own): GET /ai (key saved?, each app's policy and
+ * spend today), PUT|DELETE /ai/key, PUT /ai/apps (policies by DID), GET
+ * /ai/refused (an app server's call refused since a time), and POST
+ * /ai/call, the shell's own model calls for an app.
+ */
+async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+  const account = exports.AiAccount.getByName(user);
+  const body = async () => {
+    const raw = await readCapped(request.body, 4 * 1024 * 1024, request.headers.get("content-length"));
+    if (!raw) throw new SyntaxError("too big");
+    return JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
+  };
+  try {
+    if (path === "/ai" && request.method === "GET") return json(await account.summary());
+    if (path === "/ai/refused" && request.method === "GET") {
+      const url = new URL(request.url);
+      const app = url.searchParams.get("app") ?? "";
+      const since = Number(url.searchParams.get("since"));
+      if (!parseDid(app) || !Number.isFinite(since)) return fail("bad-request", "Name the app and a time.", 400);
+      return json({ refused: await account.refusedSince(app, since) });
+    }
+    if (path === "/ai/key" && request.method === "PUT") {
+      const { key } = await body();
+      if (!isAiKey(key)) return fail("bad-key", "That doesn't look like an Anthropic API key (sk-ant-…).", 400);
+      if (!env.APPOS_AI_KEYS_SECRET) return fail("unavailable", "This cloud can't store AI keys yet.", 503);
+      const saved = await account.setKey(user, key);
+      log("ai-key-saved", {});
+      return json(saved);
+    }
+    if (path === "/ai/key" && request.method === "DELETE") {
+      await account.clearKey();
+      return json({ ok: true });
+    }
+    if (path === "/ai/apps" && request.method === "PUT") {
+      const raw = await body();
+      const patch: Record<string, AppPolicy | null> = {};
+      for (const [did, v] of Object.entries(raw)) {
+        const p = parsePolicy(v);
+        if (!parseDid(did) || p === undefined) return fail("bad-policy", `Not a policy for ${did.slice(0, 80)}.`, 400);
+        patch[did] = p;
+      }
+      if (Object.keys(patch).length > LIMITS.appsPerUser) return fail("bad-policy", "Too many apps at once.", 400);
+      await account.setPolicies(user, patch);
+      return json({ ok: true });
+    }
+    if (path === "/ai/call" && request.method === "POST") {
+      const { app, model, options } = await body();
+      if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
+      const test = env.APPOS_TEST_AI;
+      if (test && env.APPOS_ENV === "production") throw new Error("APPOS_TEST_AI is set in production");
+      const res = await modelCall(
+        { modelId: typeof model === "string" ? `anthropic/${model}` : null, streaming: true, options, signal: request.signal },
+        {
+          ...aiBudget(exports, user, app),
+          fetch: test ? (input, init) => fetch(`${test}${new URL(input instanceof Request ? input.url : String(input)).pathname}`, init) : undefined,
+        },
+      );
+      log("ai", { app, status: res.status, model, via: "shell" });
+      return res;
+    }
+  } catch (e) {
+    if (e instanceof SyntaxError) return fail("bad-request", "Send JSON, under 4 MB.", 400);
+    throw e;
+  }
+  return fail("not-found", "Not found", 404);
 }
 
 export default {

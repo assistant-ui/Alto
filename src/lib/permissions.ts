@@ -9,6 +9,8 @@
 // App info. Camera, location and notifications slot in as more entries of
 // CAPABILITIES.
 import { META, req, store } from "./db";
+import { setLimit } from "./ai-budget";
+import type { SpendLimit } from "./ai-spend";
 
 export type Capability = "ai" | "microphone";
 export type Grant = "granted" | "denied";
@@ -18,7 +20,7 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
   ai: {
     label: "AI",
     ask: "wants to use AI",
-    detail: "It can send text to the AI model set up in Settings. Calls use your key and count toward its bill.",
+    detail: "It can send text to the AI model set up in Settings. Calls use your key and count toward its bill, up to the limit you set.",
   },
   microphone: {
     label: "Microphone",
@@ -35,8 +37,8 @@ async function readAll(): Promise<Record<string, Grants>> {
   return ((await req((await store("readonly", META)).get(KEY))) as Record<string, Grants> | undefined) ?? {};
 }
 
-const listeners = new Set<() => void>();
-export function onPermissionsChanged(fn: () => void): () => void {
+const listeners = new Set<(did: string, cap: Capability) => void>();
+export function onPermissionsChanged(fn: (did: string, cap: Capability) => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
@@ -59,7 +61,7 @@ export async function setGrant(did: string, cap: Capability, grant: Grant | unde
   if (Object.keys(mine).length) all[did] = mine;
   else delete all[did];
   await req(s.put(all, KEY));
-  for (const fn of listeners) fn();
+  for (const fn of listeners) fn(did, cap);
 }
 
 // --- Prompts: one at a time, shown by PermissionPrompts.
@@ -71,7 +73,7 @@ export interface Prompt {
   icon?: string;
   appKey: string;
   cap: Capability;
-  answer: (grant: Grant | undefined) => void;
+  answer: (grant: Grant | undefined, limit?: SpendLimit) => void;
 }
 
 let queue: Prompt[] = [];
@@ -106,10 +108,12 @@ export function requestPermission(
   const p = (async () => {
     const grant = (await grantsOf(did))[cap];
     if (grant) return grant === "granted";
-    const answer = await new Promise<Grant | undefined>((resolve) => {
-      queue.push({ id: ++seq, did, appName: app.name, icon: app.icon, appKey: app.key, cap, answer: resolve });
+    const [answer, limit] = await new Promise<[Grant | undefined, SpendLimit | undefined]>((resolve) => {
+      queue.push({ id: ++seq, did, appName: app.name, icon: app.icon, appKey: app.key, cap, answer: (g, l) => resolve([g, l]) });
       changed();
     });
+    // AI's prompt also sets the app's daily spend limit (src/lib/ai-budget.ts), first, so the grant syncs with it.
+    if (answer === "granted" && limit !== undefined) await setLimit(did, limit);
     if (answer) await setGrant(did, cap, answer);
     return answer === "granted";
   })().finally(() => pending.delete(k));
@@ -118,11 +122,11 @@ export function requestPermission(
 }
 
 /** The prompt's answer; called by PermissionPrompts. */
-export function answerPrompt(id: number, grant: Grant | undefined) {
+export function answerPrompt(id: number, grant: Grant | undefined, limit?: SpendLimit) {
   const p = queue.find((q) => q.id === id);
   if (!p) return;
   queue = queue.filter((q) => q.id !== id);
-  p.answer(grant);
+  p.answer(grant, limit);
   changed();
 }
 
@@ -150,5 +154,32 @@ export function askToSetUpAi(app: { name: string; icon?: string; key: string }) 
 
 export function dismissSetupNotice() {
   setup = undefined;
+  changed();
+}
+
+// --- "Draw reached its AI limit": a small notice with "Raise limit". One at a
+// time, like the setup notice.
+
+export interface LimitNotice {
+  did: string;
+  appName: string;
+  icon?: string;
+  appKey: string;
+}
+
+let limitNotice: LimitNotice | undefined;
+
+export function currentLimitNotice(): LimitNotice | undefined {
+  return limitNotice;
+}
+
+export function askToRaiseLimit(app: { bundleId: string; name: string; icon?: string; key: string }) {
+  if (limitNotice) return;
+  limitNotice = { did: app.bundleId, appName: app.name, icon: app.icon, appKey: app.key };
+  changed();
+}
+
+export function dismissLimitNotice() {
+  limitNotice = undefined;
   changed();
 }

@@ -116,7 +116,7 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
       </dl>
       {files && <AppFiles app={app} {...files} />}
       {takesUpdates(app) && <AppUpdates app={app} />}
-      <AppPermissions did={app.bundleId} declared={app.permissions} />
+      <AppPermissions did={app.bundleId} name={app.name} declared={app.permissions} />
       <form method="dialog" className="app-info-actions">
         {app.remote ? (
           <span />
@@ -160,13 +160,13 @@ function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesP
 }
 
 /** What the app may use beyond its sandbox (src/lib/permissions.ts), when it ever asked. */
-function AppPermissions({ did, declared }: { did: string; declared?: FramePermission[] }) {
+function AppPermissions({ did, name, declared }: { did: string; name: string; declared?: FramePermission[] }) {
   const grants = useGrants()[did];
   if (!grants && !declared?.length) return null;
   return (
     <section className="app-updates" aria-label="Permissions">
       <h3>Permissions</h3>
-      {grants && <GrantList did={did} grants={grants} />}
+      {grants && <GrantList did={did} appName={name} grants={grants} />}
       {declared?.length ? (
         <ul className="grant-list" aria-label="Declared by the app">
           {declared.map((p) => (

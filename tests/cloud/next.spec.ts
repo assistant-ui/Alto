@@ -30,21 +30,45 @@ test.beforeAll(() => {
   });
 });
 
-test("a signed-in person's route handler runs in the cloud, its model call served by appOS's AI gateway", async ({ page }) => {
+test("a signed-in person's route handler runs in the cloud, its model call served by appOS's AI gateway with their key", async ({ page }) => {
   await page.goto("/");
   await (await openMenu(page)).getByRole("menuitem", { name: "Sign in with assistant-ui" }).click();
-  await page.getByLabel("Sign in as").fill("alice");
+  await page.getByLabel("Sign in as").fill("alice-next");
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.locator(".home")).toBeVisible();
+
+  // Her AI key, in Settings: kept in her account, shown only by its end.
+  const key = `sk-ant-test-next-${Date.now()}`;
+  await page.goto("/settings");
+  await page.getByLabel("Anthropic API key").fill(key);
+  await page.getByRole("button", { name: "Save" }).first().click();
+  await expect(page.getByText(`sk-ant-…${key.slice(-4)}`)).toBeVisible();
+  await expect(page.getByText("In your appOS account, encrypted.")).toBeVisible();
+  await page.goto("/");
 
   await dropFile(page, "next-hello.swbn", readFileSync(swbn));
   await clickApp(page, "Next Hello");
   const frame = page.frameLocator(".app-pane.active iframe.app-frame");
   await expect(frame.getByRole("heading", { name: "Next Hello" })).toBeVisible();
+
+  // The first call: appOS asks, with a spend limit ($5/day unless picked).
+  await frame.getByRole("button", { name: "Ask" }).click();
+  const prompt = page.getByTestId("permission-prompt");
+  await expect(prompt.getByRole("heading", { name: "Next Hello wants to use AI" })).toBeVisible();
+  await expect(prompt.getByRole("radio", { name: "$5/day" })).toHaveAttribute("aria-checked", "true");
+  await prompt.getByRole("radio", { name: "$1/day" }).click();
+  await prompt.getByRole("button", { name: "Allow" }).click();
+  await expect(prompt).toBeHidden();
+
   const cloud = page.waitForResponse((r) => r.url().includes("/api/cloud/app/v1/server/api/hello"));
   await frame.getByRole("button", { name: "Ask" }).click();
   expect((await cloud).status()).toBe(200);
   await expect(frame.getByTestId("answer")).toHaveText("fake reply to Say hello in five words.");
-  const calls = (await (await fetch(`${MOCK}/__control/ai-calls`)).json()) as { model: string; text: string }[];
-  expect(calls.at(-1)).toMatchObject({ model: "claude-haiku-5-5", text: "Say hello in five words." });
+  const calls = (await (await fetch(`${MOCK}/__control/ai-calls`)).json()) as { model: string; text: string; key: string }[];
+  expect(calls.at(-1)).toMatchObject({ model: "claude-haiku-5-5", text: "Say hello in five words.", key });
+
+  // Settings shows today's spend against the limit.
+  await page.goto("/settings");
+  const spend = page.locator(".settings-app", { hasText: "Next Hello" }).getByTestId("ai-spend");
+  await expect(spend).toContainText("of $1/day");
 });

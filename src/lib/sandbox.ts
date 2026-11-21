@@ -21,7 +21,8 @@ import { compareReleases, type Release } from "./swbn/release";
 import { logFromMessage, markRunning, pushLog } from "./logs";
 import { installVerifiedUpdate } from "./updates";
 import { forwardPinch, pinchInPage, readInnerPinch } from "../canvas/pinch";
-import { askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permissions";
+import { askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permissions";
+import { pushPolicies } from "./ai-account";
 import { serveAi } from "./capabilities/ai";
 import { serveVoice } from "./capabilities/voice";
 import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-scheme";
@@ -431,10 +432,20 @@ export function launch(
         const id = (event.data as { id?: unknown }).id;
         if (!port || app.remote) break;
         backendPorts.push(
-          serveBackend(port, async () => {
-            const a = await currentApp();
-            return { did: a.bundleId, version: a.version, build: a.build, bundle: a.bundle };
-          }),
+          serveBackend(
+            port,
+            async () => {
+              const a = await currentApp();
+              return { did: a.bundleId, version: a.version, build: a.build, bundle: a.bundle };
+            },
+            // The app's server made a model call the cloud refused: ask, or offer Settings or a higher limit.
+            async (refused) => {
+              const a = await currentApp();
+              if (refused === "ask") void requestPermission(a, "ai").then(() => pushPolicies([a.bundleId]));
+              if (refused === "no-key") askToSetUpAi(a);
+              if (refused === "over-limit") askToRaiseLimit(a);
+            },
+          ),
         );
         post({ type: "appos:backend:reply", id: typeof id === "string" ? id : "" });
         break;
@@ -465,7 +476,11 @@ export function launch(
         const a = await currentApp();
         backendPorts.push(
           data.type === "appos:ai"
-            ? serveAi(port, () => requestPermission(a, "ai"), () => askToSetUpAi(a))
+            ? serveAi(port, a.bundleId, {
+                allowed: () => requestPermission(a, "ai"),
+                onNotConfigured: () => askToSetUpAi(a),
+                onOverLimit: () => askToRaiseLimit(a),
+              })
             : serveVoice(port, a.bundleId, () => requestPermission(a, "microphone")),
         );
         break;

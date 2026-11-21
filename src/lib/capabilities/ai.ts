@@ -6,13 +6,24 @@
 // credentials and makes the call; the app never sees a key. Providers are a
 // registry: today the user's own Anthropic key; a hosted gateway, a local
 // model or (later) an app that serves "ai" register the same way.
+//
+// Signed in, the account serves every call (src/lib/ai-account.ts): the
+// cloud holds the key, enforces each app's daily spend limit and meters it.
+// Signed out, the shell calls with the key on this device and meters here
+// (src/lib/ai-budget.ts), against the same limits and prices.
 import { CapabilityError } from "./errors";
 import { loadAiSettings } from "./settings";
+import { loadAccount } from "../cloud";
+import { cloudModel } from "../ai-account";
+import { addLocalSpend, limitOf, localSpent } from "../ai-budget";
+import { costMicros, limitMicros, overLimitMessage } from "../ai-spend";
 // The same option rules as every appos-host shell.
 import { AiError, sanitizeAiOptions } from "../../../packages/appos-host/src/ai-call";
 
 /** A model the shell can call: the AI SDK's LanguageModelV4, loosely typed. */
 export interface ShellModel {
+  /** The provider's model id, for pricing. */
+  modelId?: string;
   doStream(options: Record<string, unknown>): PromiseLike<{ stream: ReadableStream<Record<string, unknown>> }>;
 }
 
@@ -68,12 +79,36 @@ function plainPart(part: Record<string, unknown>): Record<string, unknown> | und
   return part;
 }
 
+export interface AiHooks {
+  /** The permission check (and prompt). */
+  allowed: () => Promise<boolean>;
+  /** No key: the shell offers Settings. */
+  onNotConfigured?: () => void;
+  /** Over the app's limit: the shell offers to raise it. */
+  onOverLimit?: () => void;
+}
+
+/** A model for this app's call, and how to meter it: the account's when signed in, else this device's key. */
+async function modelFor(did: string, hint: string | undefined): Promise<{ model: ShellModel; meter?: (part: Record<string, unknown>) => void }> {
+  if ((await loadAccount()).status === "signed-in") return { model: cloudModel(did, hint) };
+  const limit = await limitOf(did);
+  if ((await localSpent(did)) >= limitMicros(limit)) throw new CapabilityError("over-limit", overLimitMessage(limit));
+  const model = await (await pickProvider()).model(hint);
+  const id = model.modelId ?? DEFAULT_MODEL;
+  return {
+    model,
+    meter: (part) => {
+      if (part.type === "finish") void addLocalSpend(did, costMicros(id, part.usage as never));
+    },
+  };
+}
+
 /**
  * Serves one call on `port`: { options, model? } in; { part } messages, then
  * { done } or { error }, out. { abort } from the app stops it. `allowed`
  * runs the permission check (and prompt) first.
  */
-export function serveAi(port: MessagePort, allowed: () => Promise<boolean>, onNotConfigured?: () => void): () => void {
+export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigured, onOverLimit }: AiHooks): () => void {
   const abort = new AbortController();
   const send = (m: unknown) => {
     try {
@@ -89,13 +124,13 @@ export function serveAi(port: MessagePort, allowed: () => Promise<boolean>, onNo
     try {
       if (!(await allowed())) throw new CapabilityError("denied", "AI is turned off for this app. Turn it on in appOS Settings.");
       const options = sanitizeAiOptions(msg.options);
-      const provider = await pickProvider();
-      const model = await provider.model(typeof msg.model === "string" ? msg.model : undefined);
+      const { model, meter } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined);
       const { stream } = await model.doStream({ ...options, abortSignal: abort.signal });
       const reader = stream.getReader();
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        meter?.(value);
         const p = plainPart(value);
         if (p) send({ part: p });
       }
@@ -104,6 +139,7 @@ export function serveAi(port: MessagePort, allowed: () => Promise<boolean>, onNo
       const error = plainError(err);
       // The shell offers Settings itself; the app only sees the code.
       if (error.code === "not-configured") onNotConfigured?.();
+      if (error.code === "over-limit") onOverLimit?.();
       send({ error });
     } finally {
       port.close();

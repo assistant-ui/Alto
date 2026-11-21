@@ -14,6 +14,7 @@ await appos.permissions.request("microphone"); // asks if never asked
 ```
 
 - Capabilities: `ai`, `microphone`. Camera, location and notifications come later the same way.
+- AI's prompt also sets the app's **spend limit**: $1, $5 or $20 a day, no limit, or a custom amount. It starts at $5/day. App info and Settings show what the app spent today and change the limit or turn AI off.
 - A granted `microphone` also lets the app's frame call `getUserMedia` itself, from its next launch. `appos.voice` needs no such delegation.
 - `appos.permissions` in the manifest lists browser features the app's frame needs. `"local-network"` delegates Chrome's Local Network Access (`allow="local-network-access"`), so the app can fetch and frame private addresses: a server on the LAN or a tailnet. appOS delegates it only to apps that declare it, and only when it makes the frame, since a frame's `allow` is fixed when it loads. The browser still asks the user on the first local request. App info lists it. Embeds (appos-host) follow the same rule.
 
@@ -36,7 +37,14 @@ for await (const text of result.textStream) show(text);
 - The id is a hint. The provider maps it, or uses its default.
 - Without the AI SDK: `for await (const t of appos.ai.stream({ prompt, system }))` yields text.
 - Calls go out from appOS, not the app's frame. The app never sees a key.
-- Errors carry a `code`. `not-configured`: no AI is set up; appOS itself then offers "Set up AI", which opens Settings, so the app needs no button for it. `denied`: the user turned AI off for this app. `rate-limited`: the host's AI gateway refused the call for now (embedded apps).
+- Errors carry a `code`. `not-configured`: no AI key is set up; appOS itself then offers "Set up AI", which opens Settings, so the app needs no button for it. `denied`: the user turned AI off for this app. `over-limit`: the app spent its daily limit; appOS shows a notice with "Raise limit". `rate-limited`: a gateway refused the call for now.
+
+## Spend limits
+
+- Each app has a daily limit, per UTC day, on every path: the app's page, and its server in the cloud (a Next.js route handler).
+- Spend is measured, not estimated: each call's token usage (input, cache reads and writes, output) times the model's list price. appOS keeps one price table. A model it doesn't know costs as much as the dearest one.
+- A call starts only while the app is under its limit, so the last call can go over by what one call costs.
+- Signed in, the account meters both paths together. Signed out, appOS meters the app's calls on that device.
 - `appos-client/ai-sdk` is its own subpath so the core SDK needs no AI SDK. `@ai-sdk/provider` is an optional peer, for types.
 
 ## Voice
@@ -58,10 +66,10 @@ session.stop();
 
 Settings → AI & voice:
 
-- **AI**: the user's Anthropic key.
+- **AI**: the user's Anthropic key. Signed in, it is kept in their appOS account, encrypted, and serves every AI call: in appOS on any device, and the app's server in the cloud. There is no shared key; without one, calls fail with "Add your AI key in appOS Settings." Signed out, it stays on that device.
 - **Voice**: "On this device" (the browser's speech recognition; on-device once the browser has the language pack, its online service until then; not in appOS Desktop yet), or ElevenLabs with the user's key.
 
-Keys stay in appOS on that device. A hosted gateway, a local model or an app that serves a capability plug in as more providers.
+Apps never see a key. Voice keys stay in appOS on that device. A local model or an app that serves a capability plug in as more providers.
 
 ## Files
 

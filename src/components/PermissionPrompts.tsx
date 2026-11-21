@@ -11,6 +11,8 @@ import {
   type SetupNotice,
 } from "../lib/permissions";
 import { OPEN_SETTINGS } from "../lib/sandbox";
+import { DEFAULT_LIMIT, type SpendLimit } from "../lib/ai-spend";
+import { LimitNoticeBar, LimitPicker } from "./SpendLimit";
 
 /**
  * The shell's own permission prompt: "Riff wants to use your microphone". One
@@ -27,8 +29,12 @@ export function PermissionPrompts() {
       }),
     [],
   );
-  if (prompt) return <PromptDialog key={prompt.id} prompt={prompt} />;
-  return setup ? <SetupDialog notice={setup} /> : null;
+  return (
+    <>
+      {prompt ? <PromptDialog key={prompt.id} prompt={prompt} /> : setup ? <SetupDialog notice={setup} /> : null}
+      <LimitNoticeBar />
+    </>
+  );
 }
 
 /** "Draw wants to use AI. Set up AI in Settings." The app needs no code for it. */
@@ -53,7 +59,7 @@ function SetupDialog({ notice }: { notice: SetupNotice }) {
         <AppIcon name={notice.appName} icon={notice.icon} appKey={notice.appKey} />
         <h2 id="ai-setup-title">{notice.appName} wants to use AI</h2>
       </div>
-      <p className="notice">No AI is set up yet. Add a provider in Settings → AI & voice, then try again.</p>
+      <p className="notice">No AI key yet. Add your AI key in Settings → AI & voice, then try again.</p>
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" onClick={dismissSetupNotice}>
           Not now
@@ -73,10 +79,13 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
     ref.current?.showModal();
   }, []);
   const cap = CAPABILITIES[prompt.cap];
+  // AI: the app's daily spend limit, $5/day unless the user picks another.
+  const [limit, setLimit] = useState<SpendLimit | undefined>(DEFAULT_LIMIT);
+  const ai = prompt.cap === "ai";
   const answer = (grant: "granted" | "denied" | undefined) => {
     if (answered.current) return;
     answered.current = true;
-    answerPrompt(prompt.id, grant);
+    answerPrompt(prompt.id, grant, ai && grant === "granted" ? limit : undefined);
   };
   return (
     <dialog
@@ -94,12 +103,13 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
         </h2>
       </div>
       <p className="notice">{cap.detail}</p>
+      {ai && <LimitPicker value={DEFAULT_LIMIT} onChange={setLimit} />}
       <p className="notice">You can change this in Settings.</p>
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" onClick={() => answer("denied")}>
           Don't allow
         </button>
-        <button type="button" autoFocus onClick={() => answer("granted")}>
+        <button type="button" autoFocus disabled={ai && limit === undefined} onClick={() => answer("granted")}>
           Allow
         </button>
       </div>

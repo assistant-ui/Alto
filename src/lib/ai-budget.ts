@@ -1,0 +1,61 @@
+// Each app's AI spend limit, as the user set it (the permission prompt,
+// App info, Settings), and what the app spent today on this device when the
+// shell calls the provider itself (signed out). Signed in, the cloud meters
+// and enforces (cloud/ai-account.ts); src/lib/ai-account.ts keeps it in sync.
+// Prices and formats: src/lib/ai-spend.ts.
+import { META, req, store } from "./db";
+import { DEFAULT_LIMIT, utcDay, type SpendLimit } from "./ai-spend";
+
+const LIMITS = "ai-limits";
+const SPEND = "ai-spend";
+
+type Listener = (did: string, what: "limit" | "spend") => void;
+const listeners = new Set<Listener>();
+export function onBudgetChanged(fn: Listener): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+const changed = (did: string, what: "limit" | "spend") => listeners.forEach((fn) => fn(did, what));
+
+export async function allLimits(): Promise<Record<string, SpendLimit>> {
+  return ((await req((await store("readonly", META)).get(LIMITS))) as Record<string, SpendLimit> | undefined) ?? {};
+}
+
+/** The app's daily limit; DEFAULT_LIMIT until the user picks one. */
+export async function limitOf(did: string): Promise<SpendLimit> {
+  const l = (await allLimits())[did];
+  return l === undefined ? DEFAULT_LIMIT : l;
+}
+
+export async function setLimit(did: string, limit: SpendLimit): Promise<void> {
+  const s = await store("readwrite", META);
+  const all = ((await req(s.get(LIMITS))) as Record<string, SpendLimit> | undefined) ?? {};
+  all[did] = limit;
+  await req(s.put(all, LIMITS));
+  changed(did, "limit");
+}
+
+interface Spend {
+  day: string;
+  apps: Record<string, number>;
+}
+
+async function readSpend(): Promise<Spend> {
+  const s = (await req((await store("readonly", META)).get(SPEND))) as Spend | undefined;
+  return s?.day === utcDay() ? s : { day: utcDay(), apps: {} };
+}
+
+/** Micro-dollars the app spent today through this device's own key. */
+export async function localSpent(did: string): Promise<number> {
+  return (await readSpend()).apps[did] ?? 0;
+}
+
+export async function addLocalSpend(did: string, micros: number): Promise<void> {
+  if (!(micros > 0)) return;
+  const s = await store("readwrite", META);
+  const prev = (await req(s.get(SPEND))) as Spend | undefined;
+  const cur: Spend = prev?.day === utcDay() ? prev : { day: utcDay(), apps: {} };
+  cur.apps[did] = (cur.apps[did] ?? 0) + micros;
+  await req(s.put(cur, SPEND));
+  changed(did, "spend");
+}

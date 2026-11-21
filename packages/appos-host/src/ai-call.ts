@@ -32,6 +32,7 @@ export type AiErrorCode =
   | "bad-request"
   | "too-large"
   | "rate-limited"
+  | "over-limit"
   | "provider";
 
 /** An AI call error with a stable code, as plain data on the wire. */

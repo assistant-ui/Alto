@@ -13,12 +13,18 @@ import { startUpdateChecks } from "./lib/updates";
 import { startPwa } from "./lib/pwa";
 import { pinViewport } from "./lib/viewport";
 import { startHosts } from "./lib/actors/saved-hosts";
+import { loadAccount } from "./lib/cloud";
+import { syncAi } from "./lib/ai-account";
 import "./styles.css";
 
 startUpdateChecks();
 startPwa();
 pinViewport();
 void startHosts();
+// Signed in: this device's AI key and each app's AI grant and limit reach the account.
+void loadAccount().then((a) => {
+  if (a.status === "signed-in") void syncAi();
+});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

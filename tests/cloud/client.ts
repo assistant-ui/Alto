@@ -76,7 +76,7 @@ export class Frame {
 
   async json(path: string, init: RequestInit = {}) {
     const res = await this.fetch(path, init);
-    return { status: res.status, body: (await res.json().catch(() => null)) as any };
+    return { status: res.status, headers: res.headers, body: (await res.json().catch(() => null)) as any };
   }
 
   /** A new actor of `name` owned by this frame's user, in the cloud: its handle path, /actor/<id>. */

@@ -3,7 +3,7 @@ export declare const AI_OPTION_KEYS: readonly ["prompt", "maxOutputTokens", "tem
 /** Bigger calls are refused. */
 export declare const MAX_AI_REQUEST: number;
 /** Stable codes an app sees on a failed AI call. */
-export type AiErrorCode = "not-configured" | "denied" | "unavailable" | "bad-request" | "too-large" | "rate-limited" | "provider";
+export type AiErrorCode = "not-configured" | "denied" | "unavailable" | "bad-request" | "too-large" | "rate-limited" | "over-limit" | "provider";
 /** An AI call error with a stable code, as plain data on the wire. */
 export interface AiErrorData {
     code: AiErrorCode | (string & {});
