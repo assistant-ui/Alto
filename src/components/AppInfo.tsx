@@ -6,6 +6,7 @@ import { sandboxOrigin } from "../lib/sandbox";
 import { releaseLabel } from "../lib/swbn/release";
 import { GrantList, useGrants } from "../pages/Settings";
 import type { UpdateMode } from "../lib/swbn/updates";
+import type { FramePermission } from "../lib/swbn/manifest";
 import {
   channelOptions,
   checkForUpdate,
@@ -115,7 +116,7 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
       </dl>
       {files && <AppFiles app={app} {...files} />}
       {takesUpdates(app) && <AppUpdates app={app} />}
-      <AppPermissions did={app.bundleId} />
+      <AppPermissions did={app.bundleId} declared={app.permissions} />
       <form method="dialog" className="app-info-actions">
         {app.remote ? (
           <span />
@@ -159,16 +160,31 @@ function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesP
 }
 
 /** What the app may use beyond its sandbox (src/lib/permissions.ts), when it ever asked. */
-function AppPermissions({ did }: { did: string }) {
+function AppPermissions({ did, declared }: { did: string; declared?: FramePermission[] }) {
   const grants = useGrants()[did];
-  if (!grants) return null;
+  if (!grants && !declared?.length) return null;
   return (
     <section className="app-updates" aria-label="Permissions">
       <h3>Permissions</h3>
-      <GrantList did={did} grants={grants} />
+      {grants && <GrantList did={did} grants={grants} />}
+      {declared?.length ? (
+        <ul className="grant-list" aria-label="Declared by the app">
+          {declared.map((p) => (
+            <li key={p}>
+              <span>{DECLARED[p].label}</span>
+              <span className="settings-hint">{DECLARED[p].detail}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </section>
   );
 }
+
+/** appos.permissions as App info shows them: the app declares them, and the browser asks before the first use. */
+const DECLARED: Record<FramePermission, { label: string; detail: string }> = {
+  "local-network": { label: "Local network", detail: "Declared by the app. Your browser asks before it first reaches a device on your network." },
+};
 
 const MODE_LABELS: Record<UpdateMode, string> = {
   auto: "Automatic",

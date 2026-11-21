@@ -16,6 +16,7 @@ import { getGrain, grainTitle, listGrains, onGrainsChanged, updateGrain, type Gr
 import { isBrowserId, isBuiltinId, isStoreId, isTerminalId } from "../terminal/bridge";
 import { StorePane } from "../store/StorePane";
 import { grantsOf, onPermissionsChanged } from "../lib/permissions";
+import { frameAllow } from "../lib/swbn/manifest";
 import { TerminalPane } from "../terminal/TerminalPane";
 import { BrowserPane } from "../browser/BrowserPane";
 
@@ -246,8 +247,9 @@ function AppPane({ id, active, windowed }: { id: string; active: boolean; window
           ref={frame}
           className={`app-frame${loaded && !error ? " loaded" : ""}`}
           title={app.name}
-          // Share links and the like: apps may copy to the clipboard.
-          allow={mic ? "clipboard-write; microphone" : "clipboard-write"}
+          // Share links and the like: apps may copy to the clipboard. The rest is
+          // what the app declared (appos.permissions) or was granted (the mic).
+          allow={["clipboard-write", ...(mic ? ["microphone"] : []), ...frameAllow(app.permissions)].join("; ")}
         />
       )}
     </div>

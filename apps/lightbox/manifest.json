@@ -7,6 +7,7 @@
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "appos": {
     "did": "did:web:appos.assistant-ui.workers.dev:apps:lightbox",
-    "update": "https://appos.assistant-ui.workers.dev/apps/lightbox/updates.json"
+    "update": "https://appos.assistant-ui.workers.dev/apps/lightbox/updates.json",
+    "permissions": ["local-network"]
   }
 }

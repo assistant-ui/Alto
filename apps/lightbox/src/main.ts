@@ -111,7 +111,14 @@ async function load(src: Source) {
     if (!res.ok) throw new Error(`${src.name} answered ${res.status} for lightbox.json.`);
     registry = parseRegistry(await res.json());
   } catch (e) {
-    say(`Couldn't load the scenes: ${e instanceof Error ? e.message : String(e)}`);
+    // A fetch that never got an answer: on Chrome, most often Local Network Access (the source is on a private
+    // address and the browser's "local network" prompt was declined or never shown).
+    const blocked = e instanceof TypeError;
+    say(
+      blocked
+        ? `Couldn't reach ${src.name}. If it is on your local network or tailnet, allow appOS to access your local network (the browser's prompt, or the site settings), then reload.`
+        : `Couldn't load the scenes: ${e instanceof Error ? e.message : String(e)}`,
+    );
     openForm.hidden = false;
     return;
   }
@@ -215,6 +222,8 @@ function loadVisible() {
     if (!box || !f || box.dataset.loaded !== undefined) continue;
     const iframe = el("iframe", { src: frameSrc(source.url, f.scene, f.device, f.scheme), title: `${f.scene.title}, ${f.device}, ${f.scheme}`, referrerPolicy: "no-referrer" });
     iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+    // A source on a private address (nomOS on a tailnet): the frame's navigation is a local network request too.
+    iframe.allow = "local-network-access";
     iframe.width = String(f.width);
     iframe.height = String(f.height);
     loading++;

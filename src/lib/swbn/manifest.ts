@@ -15,6 +15,10 @@
 // updated freely but give no rollback protection.
 // "appos.channels" names more update feeds, like { "beta": "https://…" };
 // the default feed (appos.update) is the "stable" channel.
+// "appos.permissions" lists what the app's frame needs from the browser,
+// delegated when the frame is made (an iframe's allow is fixed then):
+// "local-network" lets it reach private addresses (Chrome's Local Network
+// Access); the browser still asks the user on the first such request.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { Bundle } from "wbn";
 import { parseBuild } from "./release";
@@ -53,6 +57,8 @@ export interface ManifestInfo {
   home?: true;
   /** appos.multiple: true when the app opens several files at once (a workspace). */
   multiple?: true;
+  /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
+  permissions?: FramePermission[];
   /** appos.actors as the code to run (module and classes), when well formed. */
   backend?: BackendInfo;
   /** appos.actors. */
@@ -64,6 +70,22 @@ export interface ManifestInfo {
    * Missing means "none": an actor reaches nothing it did not declare.
    */
   network?: "none" | string[];
+}
+
+/** What appos.permissions may list, and the iframe allow feature each delegates. */
+export const FRAME_PERMISSIONS = { "local-network": "local-network-access" } as const;
+export type FramePermission = keyof typeof FRAME_PERMISSIONS;
+
+/** appos.permissions: the known names, once each; anything else is ignored (a newer appOS may know it). */
+export function parsePermissions(v: unknown): FramePermission[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = [...new Set(v.filter((p): p is FramePermission => typeof p === "string" && Object.hasOwn(FRAME_PERMISSIONS, p)))];
+  return out.length ? out : undefined;
+}
+
+/** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS). */
+export function frameAllow(permissions: readonly FramePermission[] | undefined): string[] {
+  return (permissions ?? []).map((p) => FRAME_PERMISSIONS[p]);
 }
 
 const MODULE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.m?js$/;
@@ -188,6 +210,10 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
     }
     if (m.appos && typeof m.appos === "object" && m.appos.home === true) out.home = true;
     if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
+    if (m.appos && typeof m.appos === "object") {
+      const permissions = parsePermissions(m.appos.permissions);
+      if (permissions) out.permissions = permissions;
+    }
     if (m.version !== undefined) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
     if (m.appos && typeof m.appos === "object" && "build" in m.appos) {
       const build = parseBuild(m.appos.build);

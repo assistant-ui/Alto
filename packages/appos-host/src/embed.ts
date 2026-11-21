@@ -17,6 +17,7 @@
 import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../src/lib/swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity";
 import { readBundleMeta } from "../../../src/lib/bundle-meta";
+import { frameAllow, readManifest, type FramePermission } from "../../../src/lib/swbn/manifest";
 import { colorSchemeMessage, watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme";
 import { serveAiPort, type AiService } from "./ai";
 
@@ -124,6 +125,8 @@ export interface LoadedBundle {
   key: string;
   name: string;
   icon?: string;
+  /** The manifest's appos.permissions: what the frame is delegated. */
+  permissions?: FramePermission[];
 }
 
 async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
@@ -173,10 +176,10 @@ export async function loadBundle(src: EmbedOptions["src"], signal?: AbortSignal)
   return { bytes, hash, id: signed.webBundleId, signed: true, key: await labelForId(signed.webBundleId), ...nameOf(signed.bundle) };
 }
 
-function nameOf(wbn: Uint8Array): { name: string; icon?: string } {
+function nameOf(wbn: Uint8Array): { name: string; icon?: string; permissions?: FramePermission[] } {
   try {
     const meta = readBundleMeta(wbn);
-    return { name: meta.name ?? "This app", icon: meta.icon };
+    return { name: meta.name ?? "This app", icon: meta.icon, permissions: readManifest(wbn).permissions };
   } catch {
     // The sandbox refuses a bundle it can't read; the name is cosmetic.
     return { name: "This app" };
@@ -356,6 +359,9 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       iframe.removeEventListener("load", onLoad);
     });
     iframe.setAttribute("sandbox", SANDBOX_FLAGS);
+    // What the app declared (appos.permissions), before the frame loads: allow is read at navigation.
+    const extra = frameAllow(bundle.permissions);
+    if (extra.length) iframe.allow = [...new Set([...iframe.allow.split(";").map((f) => f.trim()).filter(Boolean), ...extra])].join("; ");
     iframe.src = `${origin}/__appos/boot.html`;
   })().catch((e) => {
     if (!abort.signal.aborted) fail(e);

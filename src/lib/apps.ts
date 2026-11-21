@@ -3,7 +3,7 @@ import { META, req, store } from "./db";
 import { hasKey, signWithKey, signWithNewKey } from "./signing";
 import { labelForId, parseDid } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "./swbn/integrity";
-import { manifestDid, readManifest } from "./swbn/manifest";
+import { manifestDid, readManifest, type FramePermission } from "./swbn/manifest";
 import type { UpdateMode } from "./swbn/updates";
 import { createGrain, grainsOf } from "./grains";
 import { hostedBy } from "./remote";
@@ -45,6 +45,8 @@ export interface InstalledApp {
   updateUrl?: string;
   /** The signed manifest's appos.home: the app opens on its home file (src/lib/files.ts). */
   home?: true;
+  /** The signed manifest's appos.permissions: what its frame is delegated (swbn/manifest.ts). */
+  permissions?: FramePermission[];
   /** The signed manifest's appos.multiple: the picker picks several files, saved as a workspace (src/lib/picker.ts). */
   multiple?: true;
   /** The signed manifest's appos.channels: more feeds by name, like beta. */
@@ -302,6 +304,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
     channels: ready.manifest.channels,
     home: ready.manifest.home,
     multiple: ready.manifest.multiple,
+    permissions: ready.manifest.permissions,
   };
   await req((await store("readwrite")).put(app));
   notifyAppsChanged();
@@ -365,6 +368,7 @@ export async function replaceBundle(
     channels: ready.manifest.channels,
     home: ready.manifest.home,
     multiple: ready.manifest.multiple,
+    permissions: ready.manifest.permissions,
     // A re-push or a newer install supersedes what updates had found.
     updates: (existing.updates || followChannel(existing, ready.manifest)) && {
       ...existing.updates,

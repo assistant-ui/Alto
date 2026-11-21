@@ -15,6 +15,7 @@ await appos.permissions.request("microphone"); // asks if never asked
 
 - Capabilities: `ai`, `microphone`. Camera, location and notifications come later the same way.
 - A granted `microphone` also lets the app's frame call `getUserMedia` itself, from its next launch. `appos.voice` needs no such delegation.
+- `appos.permissions` in the manifest lists browser features the app's frame needs. `"local-network"` delegates Chrome's Local Network Access (`allow="local-network-access"`), so the app can fetch and frame private addresses: a server on the LAN or a tailnet. appOS delegates it only to apps that declare it, and only when it makes the frame, since a frame's `allow` is fixed when it loads. The browser still asks the user on the first local request. App info lists it. Embeds (appos-host) follow the same rule.
 
 ## AI
 
