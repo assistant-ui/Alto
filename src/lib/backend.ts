@@ -78,6 +78,8 @@ async function sendToCloud(app: BackendApp, url: URL, method: string, headers: H
     return fetch(url, { method, headers: h, body, credentials: "omit", cache: "no-store", redirect: "manual", signal });
   };
   try {
+    // Signed out: say so before uploading the bundle for nothing.
+    await token(app.did);
     // Listing and the shell's own calls run no code: no upload for them (Home lists every app's actors).
     if (!(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length))) {
       await ensureUploaded(app.did, app.bundle);
