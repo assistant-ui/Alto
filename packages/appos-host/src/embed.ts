@@ -22,6 +22,7 @@ import { readBundleMeta } from "../../../src/lib/bundle-meta";
 import { frameAllow, readManifest, type FramePermission } from "../../../src/lib/swbn/manifest";
 import { colorSchemeMessage, watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme";
 import { forwardFramePinch } from "../../../src/lib/frame-pinch";
+import { openExternal } from "../../../src/lib/external-link";
 import { serveAiPort, type AiService } from "./ai";
 
 /** The hosted sandbox: one origin per app identity. */
@@ -281,7 +282,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
 
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== origin || event.source !== iframe.contentWindow) return;
-      const data = event.data as { type?: unknown; id?: unknown; cap?: unknown; request?: unknown } | null;
+      const data = event.data as { type?: unknown; id?: unknown; cap?: unknown; request?: unknown; url?: unknown } | null;
       const type = typeof data?.type === "string" ? data.type : "";
       const id = typeof data?.id === "string" ? data.id : "";
       switch (type) {
@@ -329,6 +330,11 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         }
         case "appos:open-settings":
           send({ type: "appos:open-settings:reply", id });
+          return;
+        case "appos:open-external":
+          // Synchronous, so the tap that sent it still counts as a gesture (src/lib/external-link.ts).
+          if (openExternal(data?.url)) send({ type: "appos:open-external:reply", id });
+          else send({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links can be opened." });
           return;
         case "appos:voice": {
           // Voice speaks in events (appos-client's transcribe).

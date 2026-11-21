@@ -26,6 +26,7 @@ import { serveAi } from "./capabilities/ai";
 import { serveVoice } from "./capabilities/voice";
 import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-scheme";
 import { forwardFramePinch } from "./frame-pinch";
+import { openExternal } from "./external-link";
 
 /** Where each grain was opened from, when it was a share link: sign-in comes back there. */
 export const launchLinks = new Map<string, string>();
@@ -483,6 +484,14 @@ export function launch(
           ? (await requestPermission(a, msg.cap)) ? "granted" : "denied"
           : ((await grantsOf(a.bundleId))[msg.cap] ?? "prompt");
         reply({ state });
+        break;
+      }
+      case "appos:open-external": {
+        // Synchronous, so the tap that sent it still counts as a gesture (src/lib/external-link.ts).
+        const msg = event.data as { id?: unknown; url?: unknown };
+        const id = typeof msg.id === "string" ? msg.id : "";
+        if (openExternal(msg.url)) post({ type: "appos:open-external:reply", id });
+        else post({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links can be opened." });
         break;
       }
       case "appos:open-settings": {

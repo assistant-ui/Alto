@@ -1,0 +1,31 @@
+// appos.openExternal(url): the shell opens a web page for an app, as a new top-level page with no opener.
+//
+// An app's frame is sandboxed. A popup it opens inherits that sandbox, and browsers refuse to show a page
+// that sends Cross-Origin-Opener-Policy in a sandboxed popup ("Navigation was blocked by
+// Cross-Origin-Opener-Policy" in Safari). Sign-in pages do (claude.ai sends same-origin). The shell isn't
+// sandboxed, so it opens the page instead, synchronously in its message handler, where the tap that sent
+// the request still counts as a user gesture.
+
+export const OPEN_EXTERNAL = "appos:open-external";
+
+/** The URL to open: https, or http on a loopback host. Anything else (javascript:, data:, blob:, file:) is refused. */
+export function externalUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 8192) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol === "https:") return url.href;
+  if (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return url.href;
+  return undefined;
+}
+
+/** Opens `url` as a fresh top-level page: no opener, no referrer. Returns false when the URL was refused. */
+export function openExternal(value: unknown, open: typeof window.open = window.open.bind(window)): boolean {
+  const url = externalUrl(value);
+  if (!url) return false;
+  open(url, "_blank", "noopener,noreferrer");
+  return true;
+}

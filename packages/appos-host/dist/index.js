@@ -830,6 +830,30 @@ function forwardFramePinch(iframe, origin, skip) {
 	iframe.addEventListener("wheel", onWheel, { passive: false });
 	return () => iframe.removeEventListener("wheel", onWheel);
 }
+// src/lib/external-link.ts
+/** The URL to open: https, or http on a loopback host. Anything else (javascript:, data:, blob:, file:) is refused. */
+function externalUrl(value) {
+	if (typeof value !== "string" || value.length > 8192) return void 0;
+	let url;
+	try {
+		url = new URL(value);
+	} catch {
+		return;
+	}
+	if (url.protocol === "https:") return url.href;
+	if (url.protocol === "http:" && [
+		"localhost",
+		"127.0.0.1",
+		"[::1]"
+	].includes(url.hostname)) return url.href;
+}
+/** Opens `url` as a fresh top-level page: no opener, no referrer. Returns false when the URL was refused. */
+function openExternal(value, open = window.open.bind(window)) {
+	const url = externalUrl(value);
+	if (!url) return false;
+	open(url, "_blank", "noopener,noreferrer");
+	return true;
+}
 // packages/appos-host/src/ai.ts
 /**
 * An AiService that streams through the host's own backend: POST { model?,
@@ -1189,6 +1213,18 @@ function embedApp(iframe, options) {
 					send({
 						type: "appos:open-settings:reply",
 						id
+					});
+					return;
+				case "appos:open-external":
+					if (openExternal(data?.url)) send({
+						type: "appos:open-external:reply",
+						id
+					});
+					else send({
+						type: "appos:open-external:reply",
+						id,
+						error: "bad-request",
+						message: "Only https links can be opened."
 					});
 					return;
 				case "appos:voice": {

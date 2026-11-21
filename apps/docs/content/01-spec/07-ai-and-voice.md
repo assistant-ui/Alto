@@ -67,3 +67,9 @@ Keys stay in appOS on that device. A hosted gateway, a local model or an app tha
 
 - `appos.setTitle(title)` names the file the frame runs, as Home and the tab show it.
 - `appos.openSettings()` opens appOS Settings.
+
+## Links
+
+- `appos.openExternal(url)` opens a web page as a new top-level page, with no opener and no referrer: a sign-in page, docs, anything outside the app. Call it from the tap or click itself.
+- Why: a popup the app's sandboxed frame opens inherits the sandbox, and browsers won't show a page that sends Cross-Origin-Opener-Policy there. Sign-in pages do. Safari says "Navigation was blocked by Cross-Origin-Opener-Policy". The shell isn't sandboxed, so it opens the page.
+- Only `https:` links, and `http:` on localhost. Embeds (appos-host) answer it the same way.
