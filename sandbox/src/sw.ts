@@ -4,6 +4,8 @@ import { agentScript, injectIntoHtml } from "./inject";
 import { lookup, openStore, readMeta, readRemote, readSignedBundle, readUrlBundle, sha512Hex, toResponse, type RemoteMeta, type StoredResponse } from "./store";
 import { verifyStored } from "../../src/lib/swbn/verify";
 import { labelForUrl } from "../../src/lib/swbn/identity";
+import { parseServer } from "../../src/lib/swbn/manifest";
+import { compile } from "../../packages/appos-host/src/next/routes";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -131,6 +133,94 @@ function text(status: number, body: string) {
   });
 }
 
+// --- appos.server: requests for the app's server go to its page
+
+/** The host @ai-sdk/gateway calls; an app server's model calls go to appOS instead (docs/nextjs.md, "AI"). */
+const AI_GATEWAY_HOST = "ai-gateway.vercel.sh";
+
+let serverRoutes: { hash: string; match: ((path: string) => unknown)[] } | undefined;
+/** The verified bundle's appos.server routes, as matchers ([] without a server). */
+async function routesOf(database: IDBDatabase): Promise<((path: string) => unknown)[]> {
+  const meta = (await readMeta(database)) ?? (await readUrlBundle(database));
+  if (!meta || !((await storeIsVerified(database)) || (await urlBundleIsValid(database)))) return [];
+  if (serverRoutes?.hash === meta.bundleHash) return serverRoutes.match;
+  let match: ((path: string) => unknown)[] = [];
+  for (const path of ["/manifest.webmanifest", "/manifest.json"]) {
+    const record = await lookup(database, path, { navigate: false });
+    if (!record) continue;
+    try {
+      const server = parseServer(JSON.parse(new TextDecoder().decode(record.body))?.appos?.server);
+      if (!("error" in server)) match = server.routes.map(compile);
+    } catch {
+      // Not JSON: no server.
+    }
+    break;
+  }
+  serverRoutes = { hash: meta.bundleHash, match };
+  return match;
+}
+
+/** Whether a request is for the app's server: a route it declares, or (another host) its model calls. */
+async function forServer(url: URL): Promise<boolean> {
+  try {
+    const match = await routesOf(await getDb());
+    return match.length > 0 && (url.origin !== self.location.origin || match.some((m) => m(url.pathname)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Hands a request to the page that made it (packages/appos-host/src/next/page.ts):
+ * it sends route handler requests to the app's Web Actor through the backend
+ * handle, or runs the server module itself, and model calls to the shell's AI.
+ * The response streams back over a MessagePort.
+ */
+async function relayToPage(event: FetchEvent): Promise<Response> {
+  const request = event.request;
+  const client = event.clientId ? await self.clients.get(event.clientId) : undefined;
+  if (!client || client.type !== "window") return text(503, "appOS: only the app's page can reach its server.");
+  const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
+  const { port1, port2 } = new MessageChannel();
+  return new Promise<Response>((resolve) => {
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let settled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (c) => void (controller = c),
+      cancel: () => {
+        port1.postMessage({ op: "abort" });
+        port1.close();
+      },
+    });
+    const timer = setTimeout(() => finish(text(504, "appOS: the app's page did not answer.")), 60_000);
+    const finish = (res: Response) => {
+      clearTimeout(timer);
+      if (!settled) resolve(res);
+      settled = true;
+    };
+    request.signal?.addEventListener("abort", () => port1.postMessage({ op: "abort" }), { once: true });
+    port1.onmessage = (e) => {
+      const m = e.data as { op: string; status?: number; statusText?: string; headers?: [string, string][]; data?: ArrayBuffer; message?: string };
+      if (m.op === "head") {
+        const status = m.status && m.status >= 200 && m.status <= 599 ? m.status : 502;
+        finish(new Response(NULL_BODY.has(status) ? null : stream, { status, statusText: m.statusText, headers: m.headers }));
+      } else if (m.op === "chunk" && m.data) controller?.enqueue(new Uint8Array(m.data));
+      else if (m.op === "end") {
+        controller?.close();
+        port1.close();
+      } else if (m.op === "error") {
+        if (settled) controller?.error(new Error(m.message));
+        else finish(text(502, `appOS: ${m.message}`));
+        port1.close();
+      }
+    };
+    client.postMessage(
+      { type: "appos:server-fetch", url: request.url, method: request.method, headers: [...request.headers], body },
+      body ? [port2, body] : [port2],
+    );
+  });
+}
+
 // The boot page and its assets are served cache-first, then refreshed in
 // the background, so opening an app never waits on the network for them.
 const BOOT_CACHE = "appos-boot";
@@ -191,11 +281,17 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
-  if (event.request.method !== "GET" && event.request.method !== "HEAD") {
+  const request = event.request;
+  const url = new URL(request.url);
+  const same = url.origin === self.location.origin;
+  const isGet = request.method === "GET" || request.method === "HEAD";
+  // An app with appos.server: its route handlers (any method) and its model calls go to its page.
+  const maybeServer = request.mode !== "navigate" && (same ? !url.pathname.startsWith(RESERVED_PREFIX) : url.hostname === AI_GATEWAY_HOST);
+  if (maybeServer && (!isGet || !same)) {
+    event.respondWith(forServer(url).then((yes) => (yes ? relayToPage(event) : fetch(request))));
     return;
   }
+  if (!same || !isGet) return;
   if (url.pathname.startsWith(RESERVED_PREFIX)) {
     // The service worker script and the verification endpoints always go
     // to the network, never through the boot cache.
@@ -207,23 +303,26 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(
-    (async () => {
-      try {
-        const database = await getDb();
-        const app = await remoteApp(database);
-        if (app) return await serveRemote(app, event.request, url);
-        const record = (await storeIsVerified(database)) || (await urlBundleIsValid(database))
-          ? await lookup(database, url.pathname, { navigate: event.request.mode === "navigate" })
-          : undefined;
-        if (record) return serve(record);
-        // Nothing stored for this origin: let the server's "no app here"
-        // page answer, which tells appOS to boot the app the long way.
-        if (event.request.mode === "navigate") return fetch(event.request);
-        return text(404, "Not found in bundle");
-      } catch (error) {
-        return text(500, `appOS sandbox error: ${error}`);
-      }
-    })(),
-  );
+  event.respondWith(maybeServer ? forServer(url).then((yes) => (yes ? relayToPage(event) : serveApp(event, url))) : serveApp(event, url));
 });
+
+/** An app file: the bundle's, or its remote server's. */
+function serveApp(event: FetchEvent, url: URL): Promise<Response> {
+  return (async () => {
+    try {
+      const database = await getDb();
+      const app = await remoteApp(database);
+      if (app) return await serveRemote(app, event.request, url);
+      const record = (await storeIsVerified(database)) || (await urlBundleIsValid(database))
+        ? await lookup(database, url.pathname, { navigate: event.request.mode === "navigate" })
+        : undefined;
+      if (record) return serve(record);
+      // Nothing stored for this origin: let the server's "no app here"
+      // page answer, which tells appOS to boot the app the long way.
+      if (event.request.mode === "navigate") return fetch(event.request);
+      return text(404, "Not found in bundle");
+    } catch (error) {
+      return text(500, `appOS sandbox error: ${error}`);
+    }
+  })();
+}

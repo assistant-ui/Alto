@@ -71,6 +71,8 @@ import {
 import { ShareRoom, shareRoute } from "./share";
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
+import { APPOS_GATEWAY_KEY, gatewayResponse, isApposGatewayCall } from "./ai";
+import { SecretsError, verifySecrets } from "./secrets";
 import {
   TOKEN_LIFETIME_S,
   TokenError,
@@ -99,6 +101,10 @@ export interface Env {
   APPOS_TEST_FETCH?: string;
   /** The shell origins (space-separated) whose page may use app backends. */
   APPOS_SHELL_ORIGINS: string;
+  /** Secret: the Anthropic key appOS's AI gateway serves app servers with (cloud/ai.ts). */
+  APPOS_AI_ANTHROPIC_KEY?: string;
+  /** Tests only: the AI gateway's model calls go to `${APPOS_TEST_AI}/v1/messages`. */
+  APPOS_TEST_AI?: string;
 }
 
 const shellOrigins = (env: Env) => (env.APPOS_SHELL_ORIGINS ?? "").split(/\s+/).filter(Boolean);
@@ -124,7 +130,21 @@ export const LIMITS = {
   /** Notifications per instance per hour. */
   notifyPerHour: 30,
   membersPerActor: 100,
+  /** appOS's AI gateway: model calls per app per UTC day, and for every app together. */
+  aiCallsPerAppDay: 200,
+  aiCallsPerDay: 1000,
 } as const;
+
+const utcDay = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
+
+/** Counts one call in a per-day counter in a Durable Object's KV; false once `max` is reached. */
+function chargeDay(kv: DurableObjectState["storage"]["kv"], prefix: string, max: number): boolean {
+  const key = `${prefix}:${utcDay()}`;
+  const n = kv.get<number>(key) ?? 0;
+  if (n >= max) return false;
+  kv.put(key, n + 1);
+  return true;
+}
 
 const NO_STORE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -208,6 +228,10 @@ export class KeyStore extends DurableObject<Env> {
       log("platform-key", { kid: k.kid });
     }
     return k;
+  }
+  /** appOS's AI gateway across every app, per UTC day. */
+  aiCharge(): boolean {
+    return chargeDay(this.ctx.storage.kv, "ai", LIMITS.aiCallsPerDay);
   }
 }
 
@@ -407,6 +431,34 @@ export class AppStore extends DurableObject<Env> {
     return record && code ? { record, code: new TextDecoder().decode(code) } : null;
   }
 
+  /** A stored bundle's appos.server module and record. */
+  serverCode(hash: string): { record: Deployed; code: string } | null {
+    const record = this.get(hash);
+    const code = record?.server && this.#read(hash, "server");
+    return record && code ? { record, code: new TextDecoder().decode(code) } : null;
+  }
+
+  /** The app server's secrets (cloud/secrets.ts) and their revision, which names the loaded code. */
+  secrets(): { rev: number; values: Record<string, string> } {
+    const s = this.ctx.storage.kv.get<{ rev: number; iat: number; values: Record<string, string> }>("secrets");
+    return s ? { rev: s.rev, values: s.values } : { rev: 0, values: {} };
+  }
+
+  /** Replaces every secret with a verified upload; null for one not newer than the last. */
+  setSecrets(values: Record<string, string>, iat: number): number | null {
+    const kv = this.ctx.storage.kv;
+    const prev = kv.get<{ rev: number; iat: number }>("secrets");
+    if (prev && iat <= prev.iat) return null;
+    const rev = (prev?.rev ?? 0) + 1;
+    kv.put("secrets", { rev, iat, values });
+    return rev;
+  }
+
+  /** appOS's AI gateway for this app, per UTC day. */
+  aiCharge(): boolean {
+    return chargeDay(this.ctx.storage.kv, "ai", LIMITS.aiCallsPerAppDay);
+  }
+
   /**
    * Verifies a signed bundle (sandbox rules, with the DID's keys as they are
    * now) and stores it by the SHA-512 of its inner .wbn. Storing changes no
@@ -423,6 +475,7 @@ export class AppStore extends DurableObject<Env> {
     }
     const { record } = result;
     this.#write(record.bundleHash, "code", new TextEncoder().encode(result.code));
+    if (result.serverCode !== undefined) this.#write(record.bundleHash, "server", new TextEncoder().encode(result.serverCode));
     this.#write(record.bundleHash, "swbn", result.swbn);
     this.ctx.storage.sql.exec(
       `INSERT INTO bundles (hash, version, record, created) VALUES (?, ?, ?, ?)`,
@@ -512,11 +565,32 @@ export class Inbox extends DurableObject<Env> {
 
 // --- What app code may reach
 
-/** globalOutbound for apps that declare hosts: https to those hosts only. */
+/**
+ * globalOutbound for apps that declare hosts: https to those hosts only.
+ * An app server's (props.ai) also reaches appOS's AI gateway: requests to
+ * the Vercel AI Gateway host with appOS's key (cloud/ai.ts).
+ */
 export class Gateway extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
-    const { allow, app } = this.ctx.props as { allow: string[]; app: string };
+    const { allow, app, ai } = this.ctx.props as { allow: string[]; app: string; ai?: boolean };
     const url = new URL(request.url);
+    if (ai && isApposGatewayCall(request)) {
+      const test = this.env.APPOS_TEST_AI;
+      if (test && this.env.APPOS_ENV === "production") throw new Error("APPOS_TEST_AI is set in production");
+      const res = await gatewayResponse(request, {
+        apiKey: this.env.APPOS_AI_ANTHROPIC_KEY,
+        fetch: test ? (input, init) => fetch(`${test}${new URL(input instanceof Request ? input.url : String(input)).pathname}`, init) : undefined,
+        charge: async () => {
+          if (!(await this.ctx.exports.AppStore.getByName(app).aiCharge())) {
+            return `This app used its ${LIMITS.aiCallsPerAppDay} AI calls for today.`;
+          }
+          if (!(await this.ctx.exports.KeyStore.getByName("platform").aiCharge())) return "appOS's AI is out of calls for today.";
+          return null;
+        },
+      });
+      log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
+      return res;
+    }
     if (url.protocol !== "https:" || url.port !== "" || !allow.includes(url.hostname)) {
       log("egress-blocked", { app, host: url.hostname });
       return new Response(`appOS: ${url.host} is not in this app's appos.network.`, { status: 403 });
@@ -702,7 +776,7 @@ export class AppRunner extends DurableObject<Env> {
 
     const gate = await this.#gate(call, meta, isOwner);
     if (!gate.ok) return gate.response;
-    if (!this.#running()!.backend.classes.includes(meta.className)) {
+    if (!this.#running()!.backend?.classes.includes(meta.className)) {
       return fail("no-class", `This app's backend has no class ${meta.className}.`, 404);
     }
 
@@ -984,7 +1058,7 @@ export class AppRunner extends DurableObject<Env> {
           compatibilityDate: COMPATIBILITY_DATE,
           compatibilityFlags: ["nodejs_als"],
           mainModule: "appos.js",
-          modules: backendModules(stored.code, running.backend.classes),
+          modules: backendModules(stored.code, running.backend?.classes ?? []),
           env: {},
           globalOutbound:
             running.network === "none"
@@ -1237,13 +1311,14 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const version = clientVersion(request.headers.get("x-appos-client-version") ?? url.searchParams.get("appos_v") ?? "");
     const build = clientBuild(request.headers.get("x-appos-client-build") ?? url.searchParams.get("appos_b") ?? "");
     const hash = request.headers.get("x-appos-client-hash") ?? url.searchParams.get("appos_h") ?? "";
+    if (target.kind === "server") return this.#server(request, url, claims, hash, target.path);
     let instance: InstanceTarget;
     if (target.kind === "create") {
       // A new actor in the cloud with a fresh key, owned by the caller.
       if (request.method !== "POST") return fail("method", "POST.", 405);
       const record: Deployed | null = HASH.test(hash) ? await this.ctx.exports.AppStore.getByName(claims.aud).get(hash) : null;
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
-      if (!record.backend.classes.includes(target.className)) {
+      if (!record.backend?.classes.includes(target.className)) {
         return fail("no-class", `This app declares no actor ${target.className}.`, 404);
       }
       // ?home: the user's home file of this app, the one there is or a new one (marked once it exists).
@@ -1265,17 +1340,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       },
     };
     // Nothing the frame sent about identity reaches the app.
-    const headers = new Headers();
-    for (const [k, v] of request.headers) {
-      const name = k.toLowerCase();
-      if (name === "authorization" || name === "cookie" || name.startsWith("x-appos-")) continue;
-      if (name === "sec-websocket-protocol") {
-        const kept = v.split(",").map((s) => s.trim()).filter((p) => !p.startsWith(BEARER_PROTOCOL));
-        if (kept.length) headers.set(k, kept.join(", "));
-        continue;
-      }
-      headers.set(k, v);
-    }
+    const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));
     const stub = this.ctx.exports.AppRunner.getByName(instanceName(claims.aud, instance));
     const res: Response = await stub.fetch(
@@ -1299,6 +1364,70 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     out.headers.set("X-Content-Type-Options", "nosniff");
     return out;
   }
+
+  /**
+   * The app's Web Actor: its appos.server module, the build the client runs,
+   * one stateless Worker per build and secrets revision. It gets the app's
+   * secrets as env, the verified user as x-appos-user, and the network its
+   * manifest lists plus appOS's AI gateway (Gateway, props.ai).
+   */
+  async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string): Promise<Response> {
+    const started = Date.now();
+    const store = this.ctx.exports.AppStore.getByName(claims.aud);
+    const stored: { record: Deployed; code: string } | null = HASH.test(hash) ? await store.serverCode(hash) : null;
+    if (!stored) {
+      const known = HASH.test(hash) && (await store.get(hash));
+      return known ? fail("no-server", "This app declares no appos.server.", 404) : fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
+    }
+    const { record, code } = stored;
+    if ((await sha256Hex(new TextEncoder().encode(code))) !== record.server!.codeHash) {
+      return fail("backend-error", "The stored server does not match its verified hash.", 500);
+    }
+    const secrets: { rev: number; values: Record<string, string> } = await store.secrets();
+    const worker = this.env.LOADER.get(`appos-server:${RUNTIME_VERSION}:${hash}:${secrets.rev}`, async () => ({
+      compatibilityDate: COMPATIBILITY_DATE,
+      mainModule: "server.js",
+      modules: { "server.js": { js: code } },
+      env: { AI_GATEWAY_API_KEY: APPOS_GATEWAY_KEY, ...secrets.values },
+      globalOutbound: this.ctx.exports.Gateway({
+        props: { allow: record.network === "none" ? [] : record.network, app: record.did, ai: true },
+      }),
+      limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests },
+      tails: [this.ctx.exports.Tail({ props: { app: record.did } })],
+    }));
+    const headers = forwardedHeaders(request);
+    headers.set("x-appos-user", claims.sub);
+    const target = new URL(path + url.search, `https://${claims.lbl}.apps.auiusercontent.com`);
+    const write = !["GET", "HEAD"].includes(request.method);
+    let res: Response;
+    try {
+      res = await worker.getEntrypoint().fetch(new Request(target, { method: request.method, headers, body: write ? request.body : undefined, redirect: "manual" }));
+    } catch (e) {
+      log("server-error", { app: claims.aud, message: e instanceof Error ? e.stack : String(e) });
+      res = fail("backend-error", e instanceof Error ? e.message : String(e), 500);
+    }
+    log("request", { app: claims.aud, kind: "server", status: res.status, ms: Date.now() - started });
+    const out = new Response(res.body, res);
+    out.headers.set("Cache-Control", "no-store");
+    out.headers.set("X-Content-Type-Options", "nosniff");
+    return out;
+  }
+}
+
+/** Headers from the frame that reach app code: no credentials, nothing the platform sets. */
+function forwardedHeaders(request: Request): Headers {
+  const headers = new Headers();
+  for (const [k, v] of request.headers) {
+    const name = k.toLowerCase();
+    if (name === "authorization" || name === "cookie" || name.startsWith("x-appos-")) continue;
+    if (name === "sec-websocket-protocol") {
+      const kept = v.split(",").map((s) => s.trim()).filter((p) => !p.startsWith(BEARER_PROTOCOL));
+      if (kept.length) headers.set(k, kept.join(", "));
+      continue;
+    }
+    headers.set(k, v);
+  }
+  return headers;
 }
 
 // --- ShellEntry: the dashboard (through the dashboard worker)
@@ -1356,6 +1485,25 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         );
       }
       return fail("method", "Not allowed.", 405);
+    }
+    // An app server's secrets: the publisher's signature is the credential (cloud/secrets.ts).
+    const sec = /^\/secrets\/([^/]+)$/.exec(path);
+    if (sec && request.method === "POST") {
+      const did = decodeURIComponent(sec[1]);
+      if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
+      const raw = await readCapped(request.body, 256 * 1024, request.headers.get("content-length"));
+      if (!raw) return fail("too-big", "Secrets are capped at 64 KB.", 413);
+      try {
+        const { secrets, iat } = await verifySecrets(JSON.parse(new TextDecoder().decode(raw)), did, { fetcher: didFetcher(this.env) });
+        const rev: number | null = await this.ctx.exports.AppStore.getByName(did).setSecrets(secrets, iat);
+        if (rev === null) throw new SecretsError("A newer upload of these secrets exists.", 409);
+        log("secrets-set", { app: did, rev, count: Object.keys(secrets).length });
+        return json({ rev, names: Object.keys(secrets) });
+      } catch (e) {
+        if (e instanceof SyntaxError) return fail("bad-secrets", "Send JSON.", 400);
+        const err = e as { message?: string; status?: number };
+        return fail("bad-secrets", err.message ?? String(e), typeof err.status === "number" ? err.status : 400);
+      }
     }
     // Live files have no owner: the link's key is the credential, so no sign-in.
     const file = await liveFileRoute(request, path, this.ctx.exports);

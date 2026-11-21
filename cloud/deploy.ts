@@ -4,7 +4,7 @@
 // did not pass here.
 import { labelForId, type VerifiedIdentity } from "../src/lib/swbn/identity";
 import { parseSignedBundle } from "../src/lib/swbn/integrity";
-import { readBundleFile, type BackendInfo } from "../src/lib/swbn/manifest";
+import { readBundleFile, type BackendInfo, type ServerInfo } from "../src/lib/swbn/manifest";
 import { asRelease, compareReleases, parseVersion, type Release } from "../src/lib/swbn/release";
 import { verifyBundle, VerifyError } from "../src/lib/swbn/verify";
 
@@ -29,18 +29,24 @@ export interface Deployed {
    */
   highest: Release | string;
   identity: VerifiedIdentity;
-  backend: BackendInfo;
+  /** appos.actors, if the app has actors. */
+  backend?: BackendInfo;
+  /** appos.server, if the app has one: its module runs as the app's Web Actor. */
+  server?: ServerInfo & { codeHash: string };
   /** appos.update of this version: the feed the host reads for upgrades. */
   update?: string;
   network: "none" | string[];
-  /** SHA-256 of the backend module text, hex; checked again before it runs. */
+  /** SHA-256 of the actors' module text, hex; checked again before it runs ("" without actors). */
   codeHash: string;
   deployedAt: number;
 }
 
 export interface DeployResult {
   record: Deployed;
+  /** The actors' module ("" without actors). */
   code: string;
+  /** appos.server's module, if any. */
+  serverCode?: string;
   /** The .swbn as uploaded, for serving by hash. */
   swbn: Uint8Array;
 }
@@ -65,8 +71,8 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
  * version, if any): integrity block and every signature, appos.did ===
  * webBundleId, label(DID), the DID's current keys with the deployed keys
  * pinned (no takeover in the cloud), and a version not lower than the
- * highest deployed. The bundle must declare well-formed appos.actors
- * whose main module exists.
+ * highest deployed. The bundle must declare well-formed appos.actors or
+ * appos.server whose main module exists.
  */
 export async function verifyDeploy(
   bytes: Uint8Array,
@@ -100,16 +106,20 @@ export async function verifyDeploy(
   }
   const { manifest } = verified;
   if (manifest.backendError) throw new DeployError(manifest.backendError, "backend");
-  if (!manifest.backend) throw new DeployError("This app declares no appos.actors.", "no-backend");
-  const file = readBundleFile(verified.inner, `/${manifest.backend.main}`);
-  if (!file) throw new DeployError(`The bundle has no ${manifest.backend.main}.`, "backend");
-  if (file.length > MAX_BACKEND_BYTES) throw new DeployError("The backend module is over 4 MB.", "too-big", 413);
-  let code: string;
-  try {
-    code = new TextDecoder("utf-8", { fatal: true }).decode(file);
-  } catch {
-    throw new DeployError(`${manifest.backend.main} is not UTF-8 text.`, "backend");
-  }
+  if (!manifest.backend && !manifest.server) throw new DeployError("This app declares no appos.actors or appos.server.", "no-backend");
+  const moduleText = (main: string) => {
+    const file = readBundleFile(verified.inner, `/${main}`);
+    if (!file) throw new DeployError(`The bundle has no ${main}.`, "backend");
+    if (file.length > MAX_BACKEND_BYTES) throw new DeployError(`${main} is over 4 MB.`, "too-big", 413);
+    try {
+      return { file, text: new TextDecoder("utf-8", { fatal: true }).decode(file) };
+    } catch {
+      throw new DeployError(`${main} is not UTF-8 text.`, "backend");
+    }
+  };
+  const actors = manifest.backend && moduleText(manifest.backend.main);
+  const server = manifest.server && moduleText(manifest.server.main);
+  const code = actors?.text ?? "";
   return {
     record: {
       did,
@@ -119,13 +129,15 @@ export async function verifyDeploy(
       ...(verified.build !== undefined ? { build: verified.build } : {}),
       highest: verified.highest,
       identity: verified.identity,
-      backend: manifest.backend,
+      ...(manifest.backend ? { backend: manifest.backend } : {}),
+      ...(manifest.server && server ? { server: { ...manifest.server, codeHash: await sha256Hex(server.file) } } : {}),
       ...(manifest.update ? { update: manifest.update } : {}),
       network: manifest.network ?? "none",
-      codeHash: await sha256Hex(file),
+      codeHash: actors ? await sha256Hex(actors.file) : "",
       deployedAt: now,
     },
     code,
+    ...(server ? { serverCode: server.text } : {}),
     swbn: bytes,
   };
 }

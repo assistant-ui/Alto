@@ -1,15 +1,11 @@
 type RouteModule = Record<string, unknown>;
-/** The AI SDK's default provider, served by appOS. */
-export declare function apposProvider(): {
-    specificationVersion: "v4";
-    languageModel: (id: string) => import("@ai-sdk/provider").LanguageModelV4;
-    embeddingModel: (id: string) => never;
-    imageModel: (id: string) => never;
-};
+/** The AI_GATEWAY_API_KEY that sends the gateway provider to appOS (cloud/ai.ts). */
+export declare const APPOS_GATEWAY_KEY = "appos";
 export declare function serve(table: {
     pathname: string;
     mod: RouteModule;
 }[], env?: Record<string, string>): {
-    fetch(request: Request): Promise<Response>;
+    /** `secrets`: the cloud's env for this app (its server secrets); none in the page. */
+    fetch(request: Request, secrets?: Record<string, unknown>): Promise<Response>;
 };
 export {};

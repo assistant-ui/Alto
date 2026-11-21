@@ -684,13 +684,34 @@ function parseActors(v) {
 		main
 	};
 }
-/** Validates appos.actors and appos.network; never throws. */
+var ROUTE = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%\[\]\/-]{0,255}$/;
+/** appos.server: { main, routes }. Returns it normalized, or an error. */
+function parseServer(v) {
+	const s = v && typeof v === "object" && !Array.isArray(v) ? v : void 0;
+	const main = cleanMain(s?.main);
+	if (!main) return { error: "appos.server must be { \"main\": \"server.js\", \"routes\": [\"/api/chat\"] }." };
+	const routes = s.routes;
+	if (!Array.isArray(routes) || routes.length === 0 || routes.length > 256 || !routes.every((r) => typeof r === "string" && ROUTE.test(r) && !r.split("/").includes(".."))) return { error: `appos.server.routes must list 1 to 256 paths, like "/api/chat".` };
+	return {
+		main,
+		routes: [...new Set(routes)]
+	};
+}
+/** Validates appos.actors, appos.server and appos.network; never throws. */
 function parseBackend(appos) {
 	const out = {};
 	const net = appos.network;
 	if (net === void 0 || net === "none") out.network = "none";
 	else if (Array.isArray(net) && net.length <= 32 && net.every((h) => typeof h === "string" && HOST.test(h))) out.network = [...new Set(net)];
 	else out.backendError = `appos.network must be "none" or a list of up to 32 lowercase host names.`;
+	if ("server" in appos) {
+		const server = parseServer(appos.server);
+		if ("error" in server) {
+			out.backendError = server.error;
+			return out;
+		}
+		if (!out.backendError) out.server = server;
+	}
 	if (!("actors" in appos)) return out;
 	const r = parseActors(appos.actors);
 	if ("error" in r) {
@@ -772,7 +793,7 @@ function readManifest(wbn) {
 			const channels = parseChannels(m.appos.channels);
 			if (channels) out.channels = channels;
 		}
-		if (m.appos && typeof m.appos === "object" && ("actors" in m.appos || "network" in m.appos)) Object.assign(out, parseBackend(m.appos));
+		if (m.appos && typeof m.appos === "object" && ("actors" in m.appos || "server" in m.appos || "network" in m.appos)) Object.assign(out, parseBackend(m.appos));
 		return out;
 	}
 	return {};

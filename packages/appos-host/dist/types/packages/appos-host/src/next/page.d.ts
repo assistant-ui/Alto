@@ -1,1 +1,1 @@
-export declare function install(routes: string[]): void;
+export declare function install(): void;

@@ -12,6 +12,7 @@
 //   /v1/actors/<Class>                 POST: a new actor in the cloud
 //   /v1/trash                          GET: the caller's deleted actors, kept 30 days
 //   /v1/actor/cloud-<Class>-<key>/<rest>  one actor
+//   /v1/server/<rest>                  the app's appos.server module (its Web Actor), as /<rest>
 // <rest> is one of the platform's own calls (_members, _invite, _join, _rpc,
 // _info, _upgrade; the shell's _delete, _restore, _purge) or anything else, which goes to the app's fetch() as /<rest>.
 import { labelForId } from "../src/lib/swbn/identity";
@@ -37,6 +38,7 @@ export type Target =
   | { kind: "actors" }
   | { kind: "trash" }
   | { kind: "create"; className: string }
+  | { kind: "server"; path: string }
   | InstanceTarget;
 
 /** Parses an app path; undefined if it names nothing. */
@@ -47,6 +49,7 @@ export function parseTarget(pathname: string): Target | undefined {
   if (parts[0] === "actors" && parts.length === 1) return { kind: "actors" };
   if (parts[0] === "trash" && parts.length === 1) return { kind: "trash" };
   if (parts[0] === "actors" && parts.length === 2 && CLASS_RE.test(parts[1])) return { kind: "create", className: parts[1] };
+  if (parts[0] === "server" && parts.length >= 2) return { kind: "server", path: `/${parts.slice(1).join("/")}` };
   const restOf = (from: number) => {
     const rest = parts.slice(from);
     // A first segment starting with "_" belongs to the platform.

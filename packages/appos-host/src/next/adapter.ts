@@ -11,8 +11,13 @@
 // - Prerendered pages, their RSC payloads, static files and static metadata
 //   routes become bundle files.
 // - Route handlers are bundled from source into /_appos/server.js, one
-//   `export default { fetch }` module (runtime.ts) that a page shim
-//   (page.ts) calls in place of the network. Model strings go to appOS's AI.
+//   `export default { fetch }` module (runtime.ts), declared as the
+//   manifest's appos.server. The appOS cloud runs it as the app's Web Actor;
+//   the sandbox's service worker sends the page's requests for those routes
+//   there, or to the page (page.ts), which runs it when there is no cloud.
+//   Model strings use the AI SDK's gateway provider, answered by appOS.
+// - Server env (not NEXT_PUBLIC_*) never enters the bundle: the build lists
+//   what .env files hold, for `appos secrets`.
 // - Dynamic pages, server actions, middleware and image optimization have no
 //   server here: the build warns, and `next/image` is built unoptimized.
 import { build, type Plugin } from "esbuild";
@@ -86,6 +91,30 @@ const nextShims: Plugin = {
   },
 };
 
+const ENV_FILES = [".env.production.local", ".env.local", ".env.production", ".env"];
+
+/** Names in the project's .env files that aren't NEXT_PUBLIC_: server secrets. */
+export function serverEnvNames(projectDir: string): string[] {
+  const names = new Set<string>();
+  for (const f of ENV_FILES) {
+    const file = join(projectDir, f);
+    if (!existsSync(file)) continue;
+    for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+      const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
+      if (m && !m[1].startsWith("NEXT_PUBLIC_")) names.add(m[1]);
+    }
+  }
+  return [...names];
+}
+
+/** Adds appos.server to the app's manifest, keeping what it declares. */
+function declareServer(out: string, routes: string[]): void {
+  const file = ["manifest.webmanifest", "manifest.json"].map((f) => join(out, f)).find(existsSync)!;
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.appos = { ...manifest.appos, server: { main: "_appos/server.js", routes } };
+  writeFileSync(file, JSON.stringify(manifest));
+}
+
 export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes: string[]; warnings: string[] }> {
   const { outputs, projectDir } = ctx;
   const out = join(ctx.distDir, "appos");
@@ -133,7 +162,12 @@ export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes
   if (outputs.middleware) warnings.push("middleware (proxy) doesn't run in appOS yet; it is skipped.");
 
   if (routes.length) {
-    // Only NEXT_PUBLIC_ variables: this module ships inside the bundle.
+    // Only NEXT_PUBLIC_ variables are inlined: this module ships inside the
+    // bundle. The rest are the cloud's (`appos secrets`), read at request time.
+    const secrets = serverEnvNames(projectDir);
+    if (secrets.length) {
+      warnings.push(`server env ${secrets.join(", ")} is not in the bundle. Set it for the app's cloud server with \`appos secrets <dir> --key <keyfile>\`; without the cloud, route handlers run in the page without it.`);
+    }
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("NEXT_PUBLIC_"))) as Record<string, string>;
     const entry = [
       `import { serve } from ${JSON.stringify(sibling("runtime"))};`,
@@ -162,7 +196,7 @@ export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes
   // The page shim goes first in every page, before Next's own scripts.
   await build({
     stdin: {
-      contents: `import { install } from ${JSON.stringify(sibling("page"))};\ninstall(${JSON.stringify(routes.map((r) => r.pathname))});`,
+      contents: `import { install } from ${JSON.stringify(sibling("page"))};\ninstall();`,
       resolveDir: projectDir,
       sourcefile: "appos-page.js",
       loader: "js",
@@ -188,6 +222,7 @@ export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes
     const name = title || (existsSync(pkg) ? JSON.parse(readFileSync(pkg, "utf8")).name : undefined) || "Next.js app";
     writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify({ name, start_url: "/" }, null, 2) + "\n");
   }
+  if (routes.length) declareServer(out, routes.map((r) => r.pathname));
 
   return { out, routes: routes.map((r) => r.pathname), warnings };
 }

@@ -43,6 +43,38 @@ var nextShims = {
 		}));
 	}
 };
+var ENV_FILES = [
+	".env.production.local",
+	".env.local",
+	".env.production",
+	".env"
+];
+/** Names in the project's .env files that aren't NEXT_PUBLIC_: server secrets. */
+function serverEnvNames(projectDir) {
+	const names = /* @__PURE__ */ new Set();
+	for (const f of ENV_FILES) {
+		const file = join(projectDir, f);
+		if (!existsSync(file)) continue;
+		for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+			const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
+			if (m && !m[1].startsWith("NEXT_PUBLIC_")) names.add(m[1]);
+		}
+	}
+	return [...names];
+}
+/** Adds appos.server to the app's manifest, keeping what it declares. */
+function declareServer(out, routes) {
+	const file = ["manifest.webmanifest", "manifest.json"].map((f) => join(out, f)).find(existsSync);
+	const manifest = JSON.parse(readFileSync(file, "utf8"));
+	manifest.appos = {
+		...manifest.appos,
+		server: {
+			main: "_appos/server.js",
+			routes
+		}
+	};
+	writeFileSync(file, JSON.stringify(manifest));
+}
 async function writeApp(ctx) {
 	const { outputs, projectDir } = ctx;
 	const out = join(ctx.distDir, "appos");
@@ -94,6 +126,8 @@ async function writeApp(ctx) {
 	for (const p of [...outputs.pages, ...outputs.pagesApi]) if (!isServed(p) && !p.pathname.startsWith("/_")) warnings.push(`${p.pathname}: pages/ routes that run on a server aren't supported.`);
 	if (outputs.middleware) warnings.push("middleware (proxy) doesn't run in appOS yet; it is skipped.");
 	if (routes.length) {
+		const secrets = serverEnvNames(projectDir);
+		if (secrets.length) warnings.push(`server env ${secrets.join(", ")} is not in the bundle. Set it for the app's cloud server with \`appos secrets <dir> --key <keyfile>\`; without the cloud, route handlers run in the page without it.`);
 		const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("NEXT_PUBLIC_")));
 		const entry = [
 			`import { serve } from ${JSON.stringify(sibling("runtime"))};`,
@@ -125,7 +159,7 @@ async function writeApp(ctx) {
 	}
 	await build({
 		stdin: {
-			contents: `import { install } from ${JSON.stringify(sibling("page"))};\ninstall(${JSON.stringify(routes.map((r) => r.pathname))});`,
+			contents: `import { install } from ${JSON.stringify(sibling("page"))};\ninstall();`,
 			resolveDir: projectDir,
 			sourcefile: "appos-page.js",
 			loader: "js"
@@ -152,6 +186,7 @@ async function writeApp(ctx) {
 			start_url: "/"
 		}, null, 2) + "\n");
 	}
+	if (routes.length) declareServer(out, routes.map((r) => r.pathname));
 	return {
 		out,
 		routes: routes.map((r) => r.pathname),
@@ -177,4 +212,4 @@ var adapter = {
 		console.log(`appOS: wrote ${where}${routes.length ? ` with route handlers ${routes.join(", ")}` : ""}`);
 	}
 };
-export { adapter as default, writeApp };
+export { adapter as default, serverEnvNames, writeApp };

@@ -410,3 +410,68 @@ test.describe("the App Store", () => {
     expect((await Shell.anonymous().fetch("/apps/docs/updates.json")).status).toBe(200);
   });
 });
+
+test.describe("an app server (appos.server, docs/nextjs.md)", () => {
+  /** A route handler module as the Next.js adapter builds one: the AI SDK's stock gateway provider, env from the cloud. */
+  async function serverModule() {
+    const { build } = await import("../../packages/appos-host/node_modules/esbuild/lib/main.js");
+    const contents = `
+      import { streamText } from "ai";
+      export default {
+        async fetch(request, env) {
+          globalThis.process = { env: { ...env } };
+          const url = new URL(request.url);
+          if (url.pathname === "/api/env") {
+            return Response.json({ secret: env.MY_SECRET ?? null, user: request.headers.get("x-appos-user"), cookie: request.headers.get("cookie"), url: request.url });
+          }
+          const { prompt } = await request.json();
+          return streamText({ model: "openai/gpt-5", prompt }).toTextStreamResponse();
+        },
+      };`;
+    const out = await build({ stdin: { contents, resolveDir: "examples/next-hello", loader: "js" }, bundle: true, format: "esm", platform: "browser", write: false, logLevel: "silent" });
+    return out.outputFiles[0].text;
+  }
+
+  test("runs the build the client runs, with its secrets, and its model calls go to appOS's AI gateway", async () => {
+    const crypto = await import("node:crypto");
+    const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
+    const raw = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url");
+    const signer = await (await import("../../src/lib/swbn/integrity")).webCryptoSigner(
+      await globalThis.crypto.subtle.importKey("jwk", privateKey.export({ format: "jwk" }), { name: "Ed25519" }, false, ["sign"]),
+      new Uint8Array(raw),
+    );
+    const app = await makeApp({ signer, version: "1.0.0", server: { code: await serverModule(), routes: ["/api/chat", "/api/env"] } });
+    const frame = await Frame.open(await Shell.as("alice"), app, "1.0.0");
+
+    // Secrets: signed with the app's key; another key is refused.
+    const upload = (key: typeof privateKey, pub: Buffer, secrets: Record<string, string>) => {
+      const payload = Buffer.from(JSON.stringify({ type: "appos-secrets", did: app.did, iat: Date.now(), secrets }));
+      return fetch(`http://localhost:10071/api/cloud/secrets/${encodeURIComponent(app.did)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ payload: payload.toString("base64url"), sig: crypto.sign(null, payload, key).toString("base64url"), key: pub.toString("base64url") }),
+      });
+    };
+    const other = crypto.generateKeyPairSync("ed25519");
+    expect((await upload(other.privateKey, Buffer.from(other.publicKey.export({ format: "jwk" }).x!, "base64url"), { MY_SECRET: "x" })).status).toBe(403);
+    const set = await upload(privateKey, raw, { MY_SECRET: "s3cret" });
+    expect(set.status, await set.clone().text()).toBe(200);
+
+    const env = await frame.json("/server/api/env", { headers: { cookie: "a=b", "x-appos-user": "mallory" } });
+    expect(env.status).toBe(200);
+    expect(env.body).toMatchObject({ secret: "s3cret", user: "alice", cookie: null });
+    expect(env.body.url).toBe(`https://${(await appOrigin(app.did)).replace(/^http:\/\//, "").split(".")[0]}.apps.auiusercontent.com/api/env`);
+
+    const chat = await frame.fetch("/server/api/chat", { method: "POST", body: JSON.stringify({ prompt: "Say hi" }) });
+    expect(chat.status).toBe(200);
+    expect(await chat.text()).toBe("fake reply to Say hi");
+    const calls = (await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { model: string; text: string }[];
+    expect(calls.at(-1)).toMatchObject({ model: "claude-haiku-5-5", text: "Say hi" });
+
+    // An app without appos.server has none; an unknown build is unknown.
+    const plain = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+    const pf = await Frame.open(await Shell.as("alice"), plain, "1.0.0");
+    expect((await pf.fetch("/server/api/env")).status).toBe(404);
+    expect((await frame.withBuild("1.0.0", "a".repeat(128)).fetch("/server/api/env")).status).toBe(409);
+  });
+});

@@ -37,7 +37,10 @@
         "AUI_ISSUER": "http://localhost:10125",
         "AUI_AUDIENCE": "urn:aui:appos-test",
         "APPOS_TEST_FETCH": "http://localhost:10125",
-        "APPOS_SHELL_ORIGINS": "http://localhost:10071"
+        "APPOS_SHELL_ORIGINS": "http://localhost:10071",
+        // appOS's AI gateway: a test key, and model calls to the mock's fake Anthropic.
+        "APPOS_AI_ANTHROPIC_KEY": "test-key",
+        "APPOS_TEST_AI": "http://localhost:10125/__mock/anthropic"
       }
     }
   }

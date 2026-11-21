@@ -24,6 +24,8 @@ interface BuildContext {
         pageExtensions?: string[];
     };
 }
+/** Names in the project's .env files that aren't NEXT_PUBLIC_: server secrets. */
+export declare function serverEnvNames(projectDir: string): string[];
 export declare function writeApp(ctx: BuildContext): Promise<{
     out: string;
     routes: string[];

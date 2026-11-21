@@ -10,6 +10,17 @@ export interface BackendInfo {
     /** The classes it exports, one per actor name. */
     classes: string[];
 }
+/**
+ * appos.server: one fetch handler (`export default { fetch }`) for the paths
+ * it serves, such as a Next.js app's route handlers (docs/nextjs.md). The
+ * cloud runs it as the app's Web Actor; without a cloud the page runs it.
+ */
+export interface ServerInfo {
+    /** The module, a path inside the bundle ("_appos/server.js"). */
+    main: string;
+    /** The paths it answers, as Next.js route patterns ("/api/items/[id]"). */
+    routes: string[];
+}
 export interface ManifestInfo {
     /** appos.did; non-strings are stringified so they never match a DID. */
     did?: string;
@@ -33,7 +44,9 @@ export interface ManifestInfo {
     backend?: BackendInfo;
     /** appos.actors. */
     actors?: ActorsInfo;
-    /** Why appos.actors or appos.network was refused. */
+    /** appos.server, when well formed. */
+    server?: ServerInfo;
+    /** Why appos.actors, appos.server or appos.network was refused. */
     backendError?: string;
     /**
      * appos.network: the hosts the actors may fetch (https only), or "none".
@@ -62,8 +75,13 @@ export declare function parseActors(v: unknown): {
 } | {
     error: string;
 };
-/** Validates appos.actors and appos.network; never throws. */
-export declare function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors">;
+export declare const MAX_SERVER_ROUTES = 256;
+/** appos.server: { main, routes }. Returns it normalized, or an error. */
+export declare function parseServer(v: unknown): ServerInfo | {
+    error: string;
+};
+/** Validates appos.actors, appos.server and appos.network; never throws. */
+export declare function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server">;
 /** A channel name: lowercase, like "beta" or "dev". */
 export declare const CHANNEL_NAME: RegExp;
 /** The channel appos.update is. */

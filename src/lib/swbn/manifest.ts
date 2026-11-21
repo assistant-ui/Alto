@@ -40,6 +40,18 @@ export interface BackendInfo {
   classes: string[];
 }
 
+/**
+ * appos.server: one fetch handler (`export default { fetch }`) for the paths
+ * it serves, such as a Next.js app's route handlers (docs/nextjs.md). The
+ * cloud runs it as the app's Web Actor; without a cloud the page runs it.
+ */
+export interface ServerInfo {
+  /** The module, a path inside the bundle ("_appos/server.js"). */
+  main: string;
+  /** The paths it answers, as Next.js route patterns ("/api/items/[id]"). */
+  routes: string[];
+}
+
 export interface ManifestInfo {
   /** appos.did; non-strings are stringified so they never match a DID. */
   did?: string;
@@ -63,7 +75,9 @@ export interface ManifestInfo {
   backend?: BackendInfo;
   /** appos.actors. */
   actors?: ActorsInfo;
-  /** Why appos.actors or appos.network was refused. */
+  /** appos.server, when well formed. */
+  server?: ServerInfo;
+  /** Why appos.actors, appos.server or appos.network was refused. */
   backendError?: string;
   /**
    * appos.network: the hosts the actors may fetch (https only), or "none".
@@ -122,9 +136,24 @@ export function parseActors(v: unknown): { actors: ActorsInfo; main: string } | 
   return { actors, main: main! };
 }
 
-/** Validates appos.actors and appos.network; never throws. */
-export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors"> {
-  const out: Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors"> = {};
+export const MAX_SERVER_ROUTES = 256;
+const ROUTE = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%\[\]\/-]{0,255}$/;
+
+/** appos.server: { main, routes }. Returns it normalized, or an error. */
+export function parseServer(v: unknown): ServerInfo | { error: string } {
+  const s = v && typeof v === "object" && !Array.isArray(v) ? (v as { main?: unknown; routes?: unknown }) : undefined;
+  const main = cleanMain(s?.main);
+  if (!main) return { error: 'appos.server must be { "main": "server.js", "routes": ["/api/chat"] }.' };
+  const routes = s!.routes;
+  if (!Array.isArray(routes) || routes.length === 0 || routes.length > MAX_SERVER_ROUTES || !routes.every((r) => typeof r === "string" && ROUTE.test(r) && !r.split("/").includes(".."))) {
+    return { error: `appos.server.routes must list 1 to ${MAX_SERVER_ROUTES} paths, like "/api/chat".` };
+  }
+  return { main, routes: [...new Set(routes as string[])] };
+}
+
+/** Validates appos.actors, appos.server and appos.network; never throws. */
+export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server"> {
+  const out: Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server"> = {};
   const net = appos.network;
   if (net === undefined || net === "none") out.network = "none";
   else if (
@@ -135,6 +164,14 @@ export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo,
     out.network = [...new Set(net as string[])];
   } else {
     out.backendError = `appos.network must be "none" or a list of up to ${MAX_NETWORK_HOSTS} lowercase host names.`;
+  }
+  if ("server" in appos) {
+    const server = parseServer(appos.server);
+    if ("error" in server) {
+      out.backendError = server.error;
+      return out;
+    }
+    if (!out.backendError) out.server = server;
   }
   if (!("actors" in appos)) return out;
   const r = parseActors(appos.actors);
@@ -224,7 +261,7 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
       const channels = parseChannels(m.appos.channels);
       if (channels) out.channels = channels;
     }
-    if (m.appos && typeof m.appos === "object" && ("actors" in m.appos || "network" in m.appos)) {
+    if (m.appos && typeof m.appos === "object" && ("actors" in m.appos || "server" in m.appos || "network" in m.appos)) {
       Object.assign(out, parseBackend(m.appos));
     }
     return out;

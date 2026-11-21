@@ -77,6 +77,8 @@ export interface AppSpec {
   update?: string;
   /** Extra appos manifest members, or a broken backend declaration. */
   appos?: Record<string, unknown>;
+  /** An appos.server module (server.js) and its routes; with it and no classes, the app has no actors. */
+  server?: { code: string; routes: string[] };
 }
 
 /** A signed app bundle (.swbn) with a backend. */
@@ -89,7 +91,8 @@ export async function makeApp(spec: AppSpec): Promise<{ swbn: Uint8Array; did: s
     appos: {
       did,
       ...(spec.build !== undefined ? { build: spec.build } : {}),
-      actors: Object.fromEntries((spec.classes ?? ["Probe"]).map((c) => [c, { main: "backend.js" }])),
+      ...(spec.server && !spec.classes ? {} : { actors: Object.fromEntries((spec.classes ?? ["Probe"]).map((c) => [c, { main: "backend.js" }])) }),
+      ...(spec.server ? { server: { main: "server.js", routes: spec.server.routes } } : {}),
       network: spec.network ?? "none",
       ...(spec.update ? { update: spec.update } : {}),
       ...spec.appos,
@@ -103,6 +106,7 @@ export async function makeApp(spec: AppSpec): Promise<{ swbn: Uint8Array; did: s
     },
     { path: "/manifest.webmanifest", body: enc.encode(JSON.stringify(manifest)) },
     { path: "/backend.js", body: enc.encode(spec.backend ?? PROBE_BACKEND(spec.version)) },
+    ...(spec.server ? [{ path: "/server.js", body: enc.encode(spec.server.code) }] : []),
   ]);
   const swbn = await signBundle(wbn, did, [spec.signer]);
   return { swbn, did, hash: await sha512Hex(innerBundle(swbn)) };

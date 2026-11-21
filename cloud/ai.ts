@@ -1,0 +1,110 @@
+// appOS's AI Gateway: the Vercel AI Gateway's wire protocol, served with
+// appOS's own provider key and budgets. An app's server code keeps the AI
+// SDK's stock gateway provider (`streamText({ model: "openai/gpt-5" })`, as
+// on Vercel); its runtime sets AI_GATEWAY_API_KEY to APPOS_GATEWAY_KEY, and
+// the app's outbound gateway (worker.ts, Gateway) answers requests to the
+// Vercel gateway host that carry it here. docs/nextjs.md, "AI".
+//
+// What @ai-sdk/gateway (4.x) sends, and what this answers:
+//   POST <base>/language-model   ai-language-model-id: <provider/model>
+//                                ai-language-model-streaming: true | false
+//                                body: LanguageModelV4 call options (JSON)
+//   streaming: text/event-stream, one `data: <stream part>` per part
+//   not streaming: the generate result as JSON
+//   errors: { error: { message, type } }, type as the gateway names them
+// Embedding, image and the other model kinds answer not_found.
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { sanitizeAiOptions } from "../packages/appos-host/src/ai-call";
+
+/** The host @ai-sdk/gateway calls by default (https://ai-gateway.vercel.sh/v4/ai). */
+export const VERCEL_GATEWAY_HOST = "ai-gateway.vercel.sh";
+/**
+ * The AI_GATEWAY_API_KEY appOS gives an app's server. It names no account:
+ * the gateway binding already knows the app, so it is not a secret.
+ */
+export const APPOS_GATEWAY_KEY = "appos";
+export const DEFAULT_MODEL = "claude-haiku-5-5";
+export const MAX_OUTPUT_TOKENS = 4096;
+const MAX_BODY = 4 * 1024 * 1024;
+
+/** "anthropic/claude-…" picks that Claude model (dots as dashes); any other id is a hint for the default. */
+export function modelFor(id: string | null): string {
+  const m = /^anthropic\/(claude-[a-z0-9.-]{1,60})$/.exec(id ?? "");
+  return m ? m[1].replace(/\./g, "-") : DEFAULT_MODEL;
+}
+
+/** A request for appOS's gateway: the Vercel gateway host with appOS's key. */
+export function isApposGatewayCall(request: Request): boolean {
+  const url = new URL(request.url);
+  return url.hostname === VERCEL_GATEWAY_HOST && request.headers.get("authorization") === `Bearer ${APPOS_GATEWAY_KEY}`;
+}
+
+type ErrorType = "invalid_request_error" | "rate_limit_exceeded" | "not_found" | "internal_server_error" | "failed_dependency";
+
+export function gatewayError(status: number, type: ErrorType, message: string): Response {
+  return Response.json({ error: { message, type } }, { status, headers: { "cache-control": "no-store" } });
+}
+
+function plain(e: unknown): { message: string; status?: number } {
+  const err = e as { message?: unknown; statusCode?: unknown } | undefined;
+  return {
+    message: String(err?.message ?? e).slice(0, 2000),
+    status: typeof err?.statusCode === "number" ? err.statusCode : undefined,
+  };
+}
+
+export interface GatewayOptions {
+  /** appOS's Anthropic key; without one the gateway answers 424. */
+  apiKey: string | undefined;
+  /** Counts one call against the budgets; a message when one is spent. */
+  charge: () => Promise<string | null>;
+  /** Tests: the model's fetch. */
+  fetch?: typeof fetch;
+}
+
+/** Answers one request to the gateway protocol. */
+export async function gatewayResponse(request: Request, { apiKey, charge, fetch: f }: GatewayOptions): Promise<Response> {
+  const url = new URL(request.url);
+  if (!/^\/v\d+\/ai\/language-model$/.test(url.pathname)) {
+    return gatewayError(404, "not_found", `appOS's AI gateway serves language models only, not ${url.pathname}.`);
+  }
+  if (request.method !== "POST") return gatewayError(404, "not_found", "POST a language model call.");
+  if (!apiKey) return gatewayError(424, "failed_dependency", "appOS's AI gateway has no provider key yet.");
+  if (Number(request.headers.get("content-length")) > MAX_BODY) return gatewayError(413, "invalid_request_error", "The AI request is over 4 MB.");
+  let options: Record<string, unknown>;
+  try {
+    options = sanitizeAiOptions(JSON.parse(await request.text()));
+  } catch (e) {
+    return gatewayError(400, "invalid_request_error", plain(e).message);
+  }
+  const spent = await charge();
+  if (spent) return gatewayError(429, "rate_limit_exceeded", spent);
+  const asked = Number(options.maxOutputTokens);
+  options.maxOutputTokens = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS;
+
+  const model = createAnthropic({ apiKey, ...(f ? { fetch: f } : {}) })(modelFor(request.headers.get("ai-language-model-id")));
+  const call = { ...options, abortSignal: request.signal } as Parameters<typeof model.doStream>[0];
+  try {
+    if (request.headers.get("ai-language-model-streaming") !== "true") {
+      const { content, finishReason, usage, providerMetadata, warnings } = await model.doGenerate(call);
+      return Response.json({ content, finishReason, usage, providerMetadata, warnings }, { headers: { "cache-control": "no-store" } });
+    }
+    const { stream } = await model.doStream(call);
+    const enc = new TextEncoder();
+    const body = stream.pipeThrough(
+      new TransformStream<{ type: string; error?: unknown }, Uint8Array>({
+        transform(part, controller) {
+          if (part.type === "raw") return;
+          const out = part.type === "error" ? { type: "error", error: plain(part.error).message } : part;
+          controller.enqueue(enc.encode(`data: ${JSON.stringify(out)}\n\n`));
+        },
+      }),
+    );
+    return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  } catch (e) {
+    const { message, status } = plain(e);
+    if (status === 429) return gatewayError(429, "rate_limit_exceeded", message);
+    if (status === 400) return gatewayError(400, "invalid_request_error", message);
+    return gatewayError(502, "internal_server_error", message);
+  }
+}

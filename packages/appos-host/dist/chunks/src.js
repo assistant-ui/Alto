@@ -1,0 +1,1037 @@
+// packages/appos-client/src/update-text.ts
+/** "0.0.1 (3)", "build 3", "1.0.0", or undefined when nothing usable came. */
+function releaseText(details) {
+	const version = typeof details.version === "string" && details.version.trim() ? details.version.trim() : void 0;
+	const build = typeof details.build === "number" && Number.isInteger(details.build) && details.build > 0 ? details.build : void 0;
+	if (build === void 0) return version;
+	return version ? `${version} (${build})` : `build ${build}`;
+}
+/** The sheet's text for update-required. Never prints a missing version. */
+function updateRequiredText(appName, details) {
+	const runs = releaseText(details);
+	return runs ? `This actor runs ${appName} ${runs}. Update to join.` : `This actor needs a newer ${appName}. Update to join.`;
+}
+// packages/appos-client/src/theme.ts
+var EVENT = "appos:color-scheme";
+var DARK_QUERY = "(prefers-color-scheme: dark)";
+var hasDom = typeof document !== "undefined" && !!document.documentElement && typeof window !== "undefined" && typeof window.addEventListener === "function";
+function isScheme(v) {
+	return v === "light" || v === "dark";
+}
+/** The shell's scheme, if the sandbox has set one on this page. */
+function fromShell() {
+	const v = hasDom ? document.documentElement.dataset.apposColorScheme : void 0;
+	return isScheme(v) ? v : void 0;
+}
+function fromSystem() {
+	return hasDom && typeof matchMedia === "function" && matchMedia(DARK_QUERY).matches ? "dark" : "light";
+}
+function get() {
+	return fromShell() ?? fromSystem();
+}
+var manual = () => document.documentElement.dataset.apposTheme === "manual";
+function apply(scheme) {
+	if (!hasDom || manual()) return;
+	const root = document.documentElement;
+	root.classList.toggle("dark", scheme === "dark");
+	root.style.colorScheme = scheme;
+}
+/** Calls `fn` with the new scheme on every change. Returns an unsubscribe. */
+function onChange(fn) {
+	if (!hasDom) return () => {};
+	let last = get();
+	const check = () => {
+		const now = get();
+		if (now === last) return;
+		last = now;
+		fn(now);
+	};
+	window.addEventListener(EVENT, check);
+	const query = typeof matchMedia === "function" ? matchMedia(DARK_QUERY) : void 0;
+	query?.addEventListener("change", check);
+	return () => {
+		window.removeEventListener(EVENT, check);
+		query?.removeEventListener("change", check);
+	};
+}
+/**
+* Whether the SDK keeps <html>'s "dark" class and color-scheme in step
+* (default true). false leaves them as they are: style from get() and
+* onChange() yourself. Same as <html data-appos-theme="manual">.
+*/
+function autoApply(on) {
+	if (!hasDom) return;
+	if (on) {
+		delete document.documentElement.dataset.apposTheme;
+		apply(get());
+	} else document.documentElement.dataset.apposTheme = "manual";
+}
+if (hasDom && !fromShell()) {
+	apply(get());
+	onChange(apply);
+}
+var theme = {
+	get,
+	onChange,
+	autoApply
+};
+// packages/appos-client/src/index.ts
+var VERSION_KEY = "appos:version";
+/** Request bodies through the handle, like the cloud's own cap. */
+var MAX_BODY = 1048576;
+var CloudError = class extends Error {
+	code;
+	status;
+	details;
+	constructor(code, message, status = 0, details = {}) {
+		super(message);
+		this.code = code;
+		this.status = status;
+		this.details = details;
+		this.name = "CloudError";
+	}
+};
+function parentOrigin() {
+	if (window.parent === window) return void 0;
+	try {
+		const a = location.ancestorOrigins?.[0];
+		if (a) return a;
+	} catch {}
+	try {
+		return document.referrer ? new URL(document.referrer).origin : void 0;
+	} catch {
+		return;
+	}
+}
+var seq = 0;
+/** Asks the appOS shell; it answers only frames it opened, on their own origin. */
+function ask(type, data = {}, timeoutMs = 2e4, transfer = []) {
+	if (window.parent === window) return Promise.reject(new CloudError("no-shell", "Open this app from appOS."));
+	const id = `${Date.now()}-${++seq}`;
+	const origin = parentOrigin();
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			removeEventListener("message", onMessage);
+			reject(new CloudError("timeout", `appOS did not answer ${type}.`));
+		}, timeoutMs);
+		const onMessage = (e) => {
+			if (e.source !== window.parent || origin && e.origin !== origin) return;
+			const d = e.data;
+			if (d?.type !== `${type}:reply` || d.id !== id) return;
+			clearTimeout(timer);
+			removeEventListener("message", onMessage);
+			if (d.error) reject(new CloudError(d.error, d.message ?? d.error, 0, d));
+			else resolve(d);
+		};
+		addEventListener("message", onMessage);
+		window.parent.postMessage({
+			type,
+			id,
+			...data
+		}, origin ?? "*", transfer);
+	});
+}
+var hello;
+var getHello = () => hello ??= ask("appos:hello").then((h) => {
+	if (h.removed?.length) for (const fn of removedListeners) fn(h.removed);
+	removedSeen = h.removed ?? [];
+	return h;
+}, (e) => (hello = void 0, Promise.reject(e)));
+var removedListeners = [];
+var removedSeen;
+/** "0.0.1 (12)" for apps with builds, else the version. */
+var labelOf = (h) => h.build === void 0 ? h.version : `${h.version} (${h.build})`;
+var current;
+var upgradeListeners = [];
+async function ready() {
+	if (current) return current;
+	const h = await getHello();
+	const label = labelOf(h);
+	let stored = null;
+	try {
+		stored = localStorage.getItem(VERSION_KEY);
+		localStorage.setItem(VERSION_KEY, label);
+	} catch {}
+	current = {
+		version: h.version,
+		...h.build !== void 0 ? { build: h.build } : {},
+		...stored && stored !== label ? {
+			previousVersion: stored,
+			upgrade: {
+				from: stored,
+				to: label
+			}
+		} : {}
+	};
+	if (current.upgrade) for (const fn of upgradeListeners) fn(current.upgrade.from, current.upgrade.to);
+	return current;
+}
+var sheetHost;
+function closeSheet() {
+	sheetHost?.remove();
+	sheetHost = void 0;
+}
+/** A small modal sheet inside the app's frame. */
+function showSheet(opts) {
+	closeSheet();
+	const host = document.createElement("div");
+	host.setAttribute("data-appos-sheet", "");
+	const root = host.attachShadow({ mode: "open" });
+	root.innerHTML = `<style>
+    :host { all: initial; }
+    .scrim { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: end center;
+      background: rgb(0 0 0 / .35); font: 14px/1.4 ui-sans-serif, system-ui, sans-serif; }
+    .sheet { box-sizing: border-box; width: min(420px, calc(100vw - 24px)); margin: 12px; padding: 18px;
+      border-radius: 14px; background: #fff; color: #111; box-shadow: 0 10px 40px rgb(0 0 0 / .25); }
+    h2 { margin: 0 0 6px; font-size: 16px; } p { margin: 0 0 14px; color: #555; }
+    .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+    button { font: inherit; padding: 8px 14px; border-radius: 9px; border: 1px solid #ccc; background: transparent; color: inherit; cursor: pointer; }
+    button.primary { background: #111; color: #fff; border-color: #111; }
+    @media (prefers-color-scheme: dark) { .sheet { background: #1b1b1b; color: #eee; } p { color: #aaa; }
+      button { border-color: #444; } button.primary { background: #eee; color: #111; border-color: #eee; } }
+  </style><div class="scrim" role="dialog" aria-modal="true"><div class="sheet"><h2></h2><p></p><div class="row"></div></div></div>`;
+	root.querySelector("h2").textContent = opts.title;
+	root.querySelector("p").textContent = opts.text;
+	const row = root.querySelector(".row");
+	const actions = [...opts.actions ?? []];
+	if (opts.dismissable !== false) actions.unshift({
+		label: "Not now",
+		run: () => {}
+	});
+	for (const a of actions) {
+		const b = document.createElement("button");
+		b.textContent = a.label;
+		if (a.primary) b.className = "primary";
+		b.onclick = async () => {
+			b.disabled = true;
+			try {
+				await a.run();
+			} finally {
+				closeSheet();
+			}
+		};
+		row.append(b);
+	}
+	document.body.append(host);
+	sheetHost = host;
+}
+var appName = document.title || "this app";
+/** Shows the built-in sheet for a cloud problem the user can act on. */
+function explain(error) {
+	switch (error.code) {
+		case "signed-out":
+			showSheet({
+				title: "Sign in to continue",
+				text: `Sign in with assistant-ui to use ${appName}'s shared data.`,
+				actions: [{
+					label: "Sign in with assistant-ui",
+					primary: true,
+					run: () => void ask("appos:sign-in").catch(() => {})
+				}]
+			});
+			break;
+		case "update-required":
+			showSheet({
+				title: "Update to join",
+				text: updateRequiredText(appName, error.details),
+				actions: [{
+					label: "Update",
+					primary: true,
+					run: () => void ask("appos:update-from-cloud", typeof error.details.hash === "string" ? { hash: error.details.hash } : {}, 12e4).catch((e) => showSheet({
+						title: "Couldn't update",
+						text: e instanceof Error && e.message ? e.message : `${appName} did not update.`
+					}))
+				}]
+			});
+			break;
+		case "upgrade-pending":
+		case "upgrade-denied": showSheet({
+			title: error.code === "upgrade-pending" ? "Waiting for the owner" : "Update declined",
+			text: error.message
+		});
+	}
+}
+var port;
+var nextId = 0;
+var pending = /* @__PURE__ */ new Map();
+function onWire(e) {
+	const m = e.data;
+	const p = pending.get(m?.id);
+	if (!p) return;
+	switch (m.op) {
+		case "head": {
+			const stream = new ReadableStream({
+				start: (c) => void (p.stream = c),
+				cancel: () => {
+					pending.delete(m.id);
+					port?.then((pt) => pt.postMessage({
+						op: "abort",
+						id: m.id
+					}));
+				}
+			});
+			const nullBody = m.status === 204 || m.status === 205 || m.status === 304;
+			p.head?.(new Response(nullBody ? null : stream, {
+				status: m.status,
+				statusText: m.statusText,
+				headers: m.headers
+			}));
+			p.head = p.fail = void 0;
+			break;
+		}
+		case "chunk":
+			p.stream?.enqueue(m.data);
+			break;
+		case "end":
+			pending.delete(m.id);
+			try {
+				p.stream?.close();
+			} catch {}
+			break;
+		case "error": {
+			pending.delete(m.id);
+			const err = new CloudError(m.code, m.message);
+			if (p.fail) p.fail(err);
+			else p.stream?.error(err);
+			p.socket?._closed(1006, m.message, false);
+			break;
+		}
+		case "ws-open":
+			p.socket?._opened(m.protocol);
+			break;
+		case "ws-message":
+			p.socket?._message(m.data);
+			break;
+		case "ws-close":
+			pending.delete(m.id);
+			p.socket?._closed(m.code, m.reason, m.clean);
+	}
+}
+/** The port to the shell, set up on first use. */
+function bridge() {
+	port ??= (async () => {
+		const channel = new MessageChannel();
+		channel.port1.onmessage = onWire;
+		await ask("appos:backend", {}, 2e4, [channel.port2]);
+		return channel.port1;
+	})().catch((e) => {
+		port = void 0;
+		throw e;
+	});
+	return port;
+}
+/** A backend path: "/actors", "/actor/cloud-Board-x/sw". Never a URL. */
+function backendPath(input) {
+	let path;
+	if (typeof input === "string") path = input;
+	else {
+		const u = new URL(input.url);
+		if (u.origin !== location.origin) throw new TypeError("backend.fetch takes a backend path, not another site's URL.");
+		path = u.pathname + u.search;
+	}
+	if (!path.startsWith("/") || path.startsWith("//")) throw new TypeError(`backend.fetch takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
+	return path;
+}
+async function bodyBytes(body) {
+	if (body === null || body === void 0) return void 0;
+	const buf = await new Response(body).arrayBuffer();
+	if (buf.byteLength > MAX_BODY) throw new CloudError("too-big", "Request bodies are capped at 1 MB.", 413);
+	return buf;
+}
+/**
+* The app's backend. It has no URL: `fetch()` can't reach it, so a URL that
+* came from anywhere (a link, a message, another site) never becomes a call
+* to it. Paths name an actor and what to send it:
+*
+*   /whoami
+*   /actors                    GET: the user's actors; POST /actors/<Class>: a new one
+*   /actor/<id>/<path>         one actor
+*/
+var backend = {
+	/** Sends a request to the backend; resolves to its streamed response. */
+	async fetch(input, init = {}) {
+		const path = backendPath(input);
+		const req = typeof input === "string" ? void 0 : input;
+		const method = (init.method ?? req?.method ?? "GET").toUpperCase();
+		const headers = new Headers(init.headers ?? req?.headers);
+		const body = await bodyBytes(init.body !== void 0 ? init.body : req && !["GET", "HEAD"].includes(method) ? await req.arrayBuffer() : void 0);
+		const signal = init.signal ?? req?.signal;
+		signal?.throwIfAborted();
+		const pt = await bridge();
+		const id = ++nextId;
+		return new Promise((resolve, reject) => {
+			pending.set(id, {
+				head: resolve,
+				fail: reject
+			});
+			signal?.addEventListener("abort", () => {
+				const p = pending.get(id);
+				pending.delete(id);
+				pt.postMessage({
+					op: "abort",
+					id
+				});
+				const reason = signal.reason ?? new DOMException("Aborted", "AbortError");
+				if (p?.fail) p.fail(reason);
+				else try {
+					p?.stream?.error(reason);
+				} catch {}
+			}, { once: true });
+			pt.postMessage({
+				op: "fetch",
+				id,
+				method,
+				path,
+				headers: [...headers],
+				body
+			}, body ? [body] : []);
+		});
+	},
+	/** A WebSocket to the backend, relayed by the shell. */
+	async connect(path, protocols = []) {
+		const p = backendPath(path);
+		const pt = await bridge();
+		const id = ++nextId;
+		const socket = new BackendSocket(pt, id);
+		pending.set(id, { socket });
+		pt.postMessage({
+			op: "ws",
+			id,
+			path: p,
+			protocols: typeof protocols === "string" ? [protocols] : protocols
+		});
+		return socket;
+	}
+};
+/** A WebSocket-like socket over the handle: send, close, open/message/close/error events. */
+var BackendSocket = class extends EventTarget {
+	port;
+	id;
+	static CONNECTING = 0;
+	static OPEN = 1;
+	static CLOSING = 2;
+	static CLOSED = 3;
+	readyState = 0;
+	protocol = "";
+	binaryType = "arraybuffer";
+	onopen = null;
+	onmessage = null;
+	onclose = null;
+	onerror = null;
+	constructor(port, id) {
+		super();
+		this.port = port;
+		this.id = id;
+	}
+	send(data) {
+		if (this.readyState !== 1) throw new DOMException("The socket is not open.", "InvalidStateError");
+		const out = typeof data === "string" || data instanceof ArrayBuffer ? data : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+		this.port.postMessage({
+			op: "ws-send",
+			id: this.id,
+			data: out
+		});
+	}
+	close(code, reason) {
+		if (this.readyState >= 2) return;
+		this.readyState = 2;
+		this.port.postMessage({
+			op: "ws-close",
+			id: this.id,
+			code,
+			reason
+		});
+	}
+	#emit(e) {
+		this.dispatchEvent(e);
+		this[`on${e.type}`]?.call(this, e);
+	}
+	/** @internal */
+	_opened(protocol) {
+		this.readyState = 1;
+		this.protocol = protocol;
+		this.#emit(new Event("open"));
+	}
+	/** @internal */
+	_message(data) {
+		this.#emit(new MessageEvent("message", { data }));
+	}
+	/** @internal */
+	_closed(code, reason, clean) {
+		if (this.readyState === 3) return;
+		const wasOpen = this.readyState === 1 || this.readyState === 2;
+		this.readyState = 3;
+		pending.delete(this.id);
+		if (!clean && !wasOpen) this.#emit(new Event("error"));
+		this.#emit(new CloseEvent("close", {
+			code,
+			reason,
+			wasClean: clean
+		}));
+	}
+};
+async function errorOf(res) {
+	try {
+		const b = await res.json();
+		if (typeof b.error === "string") return new CloudError(b.error, b.message ?? b.error, res.status, b);
+	} catch {}
+}
+/** A file link's data (/a/<did>/<name>#d=<data>), as the shell passes it: base64url text. */
+function launchDataOnce() {
+	const m = /^#appos-data=([A-Za-z0-9_-]+)$/.exec(location.hash);
+	if (!m) return void 0;
+	history.replaceState(history.state, "", location.pathname + location.search);
+	return m[1];
+}
+/** The actor a share link opened this app on, and the link's key, as the shell passes them. */
+function launchLinkOnce() {
+	const m = /^#appos-actor=([^&]+)&k=([A-Za-z0-9_-]+)$/.exec(location.hash);
+	if (!m) return void 0;
+	history.replaceState(history.state, "", location.pathname + location.search);
+	return {
+		actor: decodeURIComponent(m[1]),
+		key: m[2]
+	};
+}
+async function actorJson(path, init = {}) {
+	const headers = new Headers(init.headers);
+	let body = init.body;
+	if (init.json !== void 0) {
+		body = JSON.stringify(init.json);
+		headers.set("content-type", "application/json");
+	}
+	const { json: _, ...rest } = init;
+	const res = await backend.fetch(path, {
+		...rest,
+		headers,
+		body
+	});
+	if (!res.ok) {
+		const err = await errorOf(res) ?? new CloudError("error", `${path} failed (${res.status})`, res.status);
+		explain(err);
+		throw err;
+	}
+	return await res.json();
+}
+/** A connection to one actor: RPC, fetch and a live socket, each with the user's claims. */
+var Actor = class {
+	id;
+	path;
+	/** The signed-in user's roles, as of open(). */
+	roles = [];
+	constructor(id) {
+		this.id = id;
+		this.path = `/actor/${encodeURIComponent(id)}`;
+	}
+	/** backend.fetch() to the actor's own fetch handler, at `sub` under it. Problems the user can act on get the SDK's sheets. */
+	async fetch(sub = "/", init = {}) {
+		const res = await backend.fetch(this.path + (sub.startsWith("/") ? sub : `/${sub}`).replace(/^\/$/, ""), init);
+		if (!res.ok) {
+			const err = await errorOf(res.clone());
+			if (err) explain(err);
+		}
+		return res;
+	}
+	/** Calls a method of the actor's class. Throws CloudError on failure. */
+	async call(method, ...args) {
+		return (await actorJson(`${this.path}/_rpc`, {
+			method: "POST",
+			json: {
+				method,
+				args
+			}
+		})).result;
+	}
+	/** A WebSocket to the actor's fetch handler. */
+	websocket(sub = "/", protocols = []) {
+		return backend.connect(this.path + (sub.startsWith("/") ? sub : `/${sub}`), protocols);
+	}
+	/** Owner, roles, the build it runs. Shows the owner a newer build a member asked for (Approve / Deny). */
+	async info() {
+		const info = await actorJson(`${this.path}/_info`);
+		this.roles = info.roles;
+		const p = info.pending;
+		if (info.isOwner && p && !p.denied) {
+			const decide = (approve) => void actorJson(`${this.path}/_upgrade`, {
+				method: "POST",
+				json: { approve }
+			}).catch(() => {});
+			showSheet({
+				title: "Update this board?",
+				text: `Someone wants to update ${appName} to ${p.version} (not in the published feed). It runs ${info.running?.version ?? "?"} now.`,
+				dismissable: false,
+				actions: [{
+					label: "Deny",
+					run: () => decide(false)
+				}, {
+					label: "Approve",
+					primary: true,
+					run: () => decide(true)
+				}]
+			});
+		}
+		return info;
+	}
+};
+var actors = {
+	/**
+	* A new actor of class `name`, owned by the user, on their default host.
+	* `host` says where it went: "cloud" or the host's name.
+	*/
+	create(name) {
+		return actorJson(`/actors/${encodeURIComponent(name)}`, { method: "POST" });
+	},
+	/** A connection to an actor the user holds a role in. Rejects with "not-member" otherwise. */
+	async open(id) {
+		const a = new Actor(id);
+		await a.info();
+		return a;
+	},
+	/** The actors the user owns or holds a role in, on every host. */
+	async list() {
+		return (await actorJson("/actors")).actors;
+	},
+	/** Owner only: gives `user` a role in actor `id`. */
+	/** Owner only: gives `user` (their appOS ID) a role in actor `id`. */
+	async grant(id, user, role) {
+		await actorJson(`${new Actor(id).path}/_members`, {
+			method: "POST",
+			json: {
+				user,
+				role
+			}
+		});
+	},
+	/** Owner only: takes `user`'s role in actor `id` away. */
+	async revoke(id, user) {
+		await actorJson(`${new Actor(id).path}/_members`, {
+			method: "DELETE",
+			json: { user }
+		});
+	},
+	/**
+	* The actor a share link opened this app on, joined with the link's key
+	* (once per launch). Undefined when the app was not opened from one.
+	*/
+	async launched() {
+		const l = launchLink;
+		launchLink = void 0;
+		if (!l) return void 0;
+		const a = new Actor(l.actor);
+		await actorJson(`${a.path}/_join`, {
+			method: "POST",
+			json: { key: l.key }
+		});
+		await a.info();
+		return a;
+	}
+};
+/**
+* A link that opens this app on actor `id` and gives whoever opens it `role`
+* (editor by default; viewers can share only as viewers). The app shows it
+* in its own share sheet.
+*/
+async function share(id, role = "editor") {
+	const { key } = await actorJson(`${new Actor(id).path}/_invite?role=${role}`);
+	return (await ask("appos:share-link", {
+		actor: id,
+		key
+	})).url;
+}
+/** The live file this frame runs (appos.liveFile()). */
+var LiveFile = class {
+	/** The link that opens this file, to copy and send. */
+	url;
+	#port;
+	#data;
+	#rev = 0;
+	/** The newest local write the cloud hasn't confirmed. */
+	#pending;
+	#sent = 0;
+	#acked = 0;
+	#first;
+	#resolveFirst;
+	#changeFns = /* @__PURE__ */ new Set();
+	#statusFns = /* @__PURE__ */ new Set();
+	#status = { state: "connecting" };
+	/** @internal */
+	constructor(port, url) {
+		this.url = url;
+		this.#port = port;
+		this.#first = new Promise((r) => this.#resolveFirst = r);
+		port.onmessage = (e) => this.#onMessage(e.data);
+		port.start();
+	}
+	/** The file's text as this frame last saw it; undefined until loaded(). */
+	get data() {
+		return this.#data;
+	}
+	get rev() {
+		return this.#rev;
+	}
+	get status() {
+		return this.#status;
+	}
+	/** Resolves with the file's text once the cloud has sent it. */
+	loaded() {
+		return this.#first;
+	}
+	/** Runs `fn` with the text whenever someone else changed the file. */
+	onChange(fn) {
+		this.#changeFns.add(fn);
+		return () => void this.#changeFns.delete(fn);
+	}
+	/** Runs `fn` when the connection changes (connecting, live with N people, offline). */
+	onStatus(fn) {
+		this.#statusFns.add(fn);
+		return () => void this.#statusFns.delete(fn);
+	}
+	/** Replaces the file's text for everyone. Resent after a reconnect until the cloud confirms it. */
+	save(data) {
+		this.#data = data;
+		this.#pending = data;
+		this.#put(data);
+	}
+	/** True while a local write is not yet in the cloud. */
+	get saving() {
+		return this.#pending !== void 0;
+	}
+	close() {
+		this.#port.postMessage({ t: "close" });
+		this.#port.close();
+	}
+	#put(data) {
+		this.#sent++;
+		this.#port.postMessage({
+			t: "put",
+			data
+		});
+	}
+	#setStatus(s) {
+		this.#status = s;
+		for (const fn of this.#statusFns) fn(s);
+	}
+	#changed(data) {
+		if (data === this.#data) return;
+		this.#data = data;
+		for (const fn of this.#changeFns) fn(data);
+	}
+	#onMessage(m) {
+		switch (m.t) {
+			case "welcome": {
+				this.#sent = this.#acked = 0;
+				this.#rev = m.rev;
+				const data = m.data;
+				const first = this.#data === void 0;
+				if (this.#pending !== void 0 && this.#pending !== data) this.#put(this.#pending);
+				else {
+					this.#pending = void 0;
+					if (first) this.#data = data;
+					else this.#changed(data);
+				}
+				this.#setStatus({
+					state: "live",
+					peers: m.peers
+				});
+				if (first) this.#resolveFirst(this.#data ?? data);
+				break;
+			}
+			case "ack":
+				this.#rev = m.rev;
+				if (++this.#acked >= this.#sent) this.#pending = void 0;
+				break;
+			case "data":
+				this.#rev = m.rev;
+				if (this.#pending === void 0) this.#changed(m.data);
+				break;
+			case "peers":
+				if (this.#status.state === "live") this.#setStatus({
+					state: "live",
+					peers: m.peers
+				});
+				break;
+			case "error": if (m.code === "offline") this.#setStatus({
+				state: "offline",
+				message: String(m.message)
+			});
+			else this.#setStatus({
+				state: "error",
+				code: String(m.code),
+				message: String(m.message)
+			});
+		}
+	}
+};
+async function liveFile() {
+	const channel = new MessageChannel();
+	try {
+		const r = await ask("appos:live-file", {}, 2e4, [channel.port2]);
+		return new LiveFile(channel.port1, r.url);
+	} catch (e) {
+		channel.port1.close();
+		if (e instanceof CloudError && e.code === "not-live") return void 0;
+		throw e;
+	}
+}
+/**
+* Moves the file this frame runs to the appOS cloud as a live file holding
+* `data` (text, at most 512 KB), and returns its link. Anyone with the link
+* opens the file and edits it live; no sign-in. Already live: its link.
+* Afterwards appos.liveFile() connects to it.
+*/
+async function shareFile(data) {
+	return ask("appos:share-file", { data }, 3e4);
+}
+/** A port to the shell for one AI call or voice session. */
+function shellPort(type) {
+	if (window.parent === window) throw new CloudError("no-shell", "Open this app from appOS.");
+	const ch = new MessageChannel();
+	window.parent.postMessage({ type }, parentOrigin() ?? "*", [ch.port2]);
+	ch.port1.start();
+	return ch.port1;
+}
+function postPlain(port, msg) {
+	try {
+		port.postMessage(msg);
+	} catch {
+		port.postMessage(JSON.parse(JSON.stringify(msg)));
+	}
+}
+var capError = (e) => new CloudError(e.code ?? "error", e.message ?? "The call failed.");
+/**
+* One AI call to the shell (the "appos:ai" port): AI SDK LanguageModelV4
+* call options in (prompt, tools, maxOutputTokens…; no headers or signal),
+* its stream parts out. `model` is a hint: the provider the user set up
+* decides. Errors with code "not-configured" mean no AI is set up; offer
+* appos.openSettings(). The AI SDK model on top is appos-client/ai-sdk.
+*/
+function aiCall(options, model, signal) {
+	const port = shellPort("appos:ai");
+	const abort = () => {
+		postPlain(port, { op: "abort" });
+		port.close();
+	};
+	signal?.addEventListener("abort", abort, { once: true });
+	return new ReadableStream({
+		start(controller) {
+			port.onmessage = (e) => {
+				const d = e.data;
+				if (d.part) {
+					const p = d.part;
+					controller.enqueue(p.type === "error" ? {
+						type: "error",
+						error: capError(p.error)
+					} : p);
+				} else if (d.done) {
+					controller.close();
+					port.close();
+				} else if (d.error) {
+					controller.error(capError(d.error));
+					port.close();
+				}
+			};
+			postPlain(port, {
+				op: "stream",
+				model,
+				options
+			});
+		},
+		cancel: abort
+	});
+}
+/** Text deltas for one prompt: `for await (const t of appos.ai.stream({ prompt: "Hi" }))`. */
+async function* aiStream(opts) {
+	const reader = aiCall({
+		prompt: [...opts.system ? [{
+			role: "system",
+			content: opts.system
+		}] : [], {
+			role: "user",
+			content: [{
+				type: "text",
+				text: opts.prompt
+			}]
+		}],
+		maxOutputTokens: opts.maxOutputTokens ?? 4096
+	}, opts.model).getReader();
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) return;
+		if (value.type === "text-delta") yield value.delta;
+		else if (value.type === "error") throw value.error;
+	}
+}
+/**
+* Live transcription. The shell holds the mic and the provider; the app gets
+* text. Times are seconds since listening started. Ends with an "end" event
+* (after an "error" one when it failed).
+*/
+function transcribe(options, onEvent) {
+	let port;
+	try {
+		port = shellPort("appos:voice");
+	} catch (e) {
+		const err = e;
+		queueMicrotask(() => {
+			onEvent({
+				event: "error",
+				code: err.code,
+				message: err.message
+			});
+			onEvent({ event: "end" });
+		});
+		return {
+			stop() {},
+			ended: Promise.resolve()
+		};
+	}
+	const ended = new Promise((resolve) => {
+		port.onmessage = (e) => {
+			const ev = e.data;
+			onEvent(ev);
+			if (ev.event === "end") {
+				port.close();
+				resolve();
+			}
+		};
+	});
+	postPlain(port, {
+		op: "start",
+		options
+	});
+	return {
+		stop: () => postPlain(port, { op: "stop" }),
+		ended
+	};
+}
+var permissions = {
+	/** The grant now: "prompt" until the user has answered. */
+	async query(cap) {
+		return (await ask("appos:permission", { cap })).state;
+	},
+	/** Asks the user (the shell's prompt) if they never have; the answer is remembered per app. */
+	async request(cap) {
+		return (await ask("appos:permission", {
+			cap,
+			request: true
+		}, 6e5)).state;
+	}
+};
+var launchLink = launchLinkOnce();
+var launchedData = launchDataOnce();
+var appos = {
+	/** The app's backend: backend.fetch(path), backend.connect(path). No URL reaches it. */
+	backend,
+	/** The app's actors: create, open, list, grant, revoke, launched (appos.actors in the manifest). */
+	actors,
+	/** A share link to an actor for a role: share(id, "viewer"). */
+	share,
+	/** { version, previousVersion }: previousVersion only on the first launch after an update. */
+	ready,
+	/** This build's manifest version (after ready()). */
+	get version() {
+		return current?.version;
+	},
+	/** This build's appos.build, if the app has builds (after ready()). */
+	get build() {
+		return current?.build;
+	},
+	/**
+	* What this origin ran before, on the first launch after an update (after
+	* ready()): the version, or "0.0.1 (12)" for apps with builds.
+	*/
+	get previousVersion() {
+		return current?.previousVersion;
+	},
+	/** Runs once, on the first launch after an update: migrate local data here. */
+	onUpgrade(fn) {
+		upgradeListeners.push(fn);
+		if (current?.upgrade) fn(current.upgrade.from, current.upgrade.to);
+		else ready().catch(() => {});
+	},
+	/**
+	* The data a file link opened this app with (/a/<did>/<name>#d=<data>),
+	* the first time it is asked: base64url text in the app's own format. The
+	* file is local and the link reopens it, so fill the file only when it is
+	* new. It came from a link: treat it as untrusted input.
+	*/
+	launchData() {
+		const d = launchedData;
+		launchedData = void 0;
+		return d;
+	},
+	/**
+	* The live file this frame runs, connected: load with loaded(), write with
+	* save(), hear others with onChange(). Undefined when the file is not live
+	* (see shareFile()).
+	*/
+	liveFile,
+	/** Moves this frame's file to the cloud as a live file; resolves to its link. */
+	shareFile,
+	/** The file (grain) this frame runs; undefined in appOS from before grains. */
+	async grain() {
+		return (await getHello()).grain;
+	},
+	/**
+	* The shell's file picker: this app's files on every host the user is
+	* signed in to, and New (on the host the user picks). Resolves to what the
+	* user picked or made, or null when they cancelled. Apps with
+	* appos.multiple may ask for several; the shell saves them as a workspace.
+	*/
+	files: {
+		async open({ multiple = false } = {}) {
+			try {
+				return await ask("appos:files-open", { multiple }, 864e5);
+			} catch (e) {
+				if (e instanceof CloudError && e.code === "cancelled") return null;
+				throw e;
+			}
+		},
+		/**
+		* The Files app only (did:web:appos.assistant-ui.workers.dev:apps:files):
+		* every file of every app, on this device and every host, read-only:
+		* where each is, never its data. Other apps get CloudError "forbidden".
+		*/
+		all() {
+			return ask("appos:files-all", {}, 6e4);
+		},
+		/** The Files app only: opens a file all() listed in its own app, in a tab. */
+		openInApp(key) {
+			return ask("appos:files-open-in", { key }, 6e4);
+		}
+	},
+	/** Makes a new file of this app (an actor when it has them) and opens it in its own tab. */
+	newGrain() {
+		return ask("appos:new-grain");
+	},
+	/**
+	* Local grains the user deleted since the app last ran: delete their data
+	* (it shares this origin). Called once per launch with the ids.
+	*/
+	onGrainRemoved(fn) {
+		removedListeners.push(fn);
+		if (removedSeen?.length) fn(removedSeen);
+		else getHello().catch(() => {});
+	},
+	/** Names the app in the SDK's sheets. */
+	setName(name) {
+		appName = name;
+	},
+	/** Names the file this frame runs, as Home and the tab show it. */
+	async setTitle(title) {
+		await ask("appos:set-title", { title });
+	},
+	/** Opens appOS Settings (AI & voice, permissions), e.g. after a "not-configured" error. */
+	async openSettings() {
+		await ask("appos:open-settings");
+	},
+	permissions,
+	/** Language models through the shell (the "ai" capability). */
+	/** Text deltas for one prompt. For the AI SDK, use apposModel() from appos-client/ai-sdk. */
+	ai: { stream: aiStream },
+	/** Live transcription through the shell (the "microphone" capability). */
+	voice: { transcribe },
+	/** Light or dark, from the shell: get(), onChange(fn), autoApply(false). Applied to <html> by default. */
+	theme
+};
+export { Actor, BackendSocket, CloudError, LiveFile, aiCall, appos, appos as default, backend, explain, showSheet, theme };

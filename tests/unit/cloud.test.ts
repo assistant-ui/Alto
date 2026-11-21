@@ -157,7 +157,7 @@ describe("deploy verification", () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.2.0", network: ["api.example.com"] });
     const { record, code } = await verifyDeploy(app.swbn, undefined);
     expect(record).toMatchObject({ did: app.did, version: "1.2.0", bundleHash: app.hash, network: ["api.example.com"] });
-    expect(record.backend.classes).toEqual(["Probe"]);
+    expect(record.backend?.classes).toEqual(["Probe"]);
     expect(code).toContain("export class Probe");
   });
 

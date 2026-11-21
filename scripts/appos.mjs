@@ -14,6 +14,9 @@
 //   appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]
 //   appos keygen [<keyfile>] [--did did:web:<host>[:path]]
 //   appos origin <did> [--sandbox <origin template>]
+//   appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard url>]
+//                 the server env (not NEXT_PUBLIC_*) of a Next.js app's .env files, for
+//                 its Web Actor in the appOS cloud; signed with the app's key, never bundled
 //
 // A folder is built first if it has a package.json "build" script (or a
 // vite.config.* when run from the appOS repo), then dist/ (or build/, out/,
@@ -49,6 +52,8 @@ function usage(code = 1) {
       "  appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]\n" +
       "  appos keygen [<keyfile>] [--did did:web:<host>[:path]]\n" +
       "  appos origin <did>\n" +
+      "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
+      "             the app server's env (not NEXT_PUBLIC_*), for its Web Actor in the appOS cloud\n" +
       "  appos --version\n" +
       "  token: --token, $APPOS_TOKEN, or .appos-token in the appOS repo\n" +
       "  url:   --url, $APPOS_URL, default http://localhost:10031\n" +
@@ -947,6 +952,50 @@ async function dev(target, opts) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// --- Server secrets (docs/nextjs.md, "Server secrets"; cloud/secrets.ts)
+
+/** KEY=value lines of a .env file; quotes are stripped, # comments skipped. */
+function parseEnvFile(text) {
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) continue;
+    let v = m[2].trim();
+    const q = /^(['"])([\s\S]*)\1$/.exec(v);
+    if (q) v = q[1] === '"' ? q[2].replace(/\\n/g, "\n") : q[2];
+    else v = v.replace(/\s+#.*$/, "");
+    out[m[1]] = v;
+  }
+  return out;
+}
+
+const ENV_FILES = [".env", ".env.production", ".env.local", ".env.production.local"];
+
+/** Uploads the app server's env, signed with the app's key; the cloud replaces what it had. */
+async function secrets(target, opts) {
+  if (!opts.key) die("appos secrets needs --key <keyfile>: the key that signs the app.");
+  const dir = resolve(process.env.INIT_CWD ?? process.cwd(), target);
+  const files = opts.env ? [resolve(dir, opts.env)] : ENV_FILES.map((f) => join(dir, f));
+  const env = {};
+  for (const f of files) if (existsSync(f)) Object.assign(env, parseEnvFile(readFileSync(f, "utf8")));
+  const values = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith("NEXT_PUBLIC_")));
+  const key = readKey(resolve(opts.key));
+  const built = [".next/appos", "dist", "build", "out"].map((d) => join(dir, d)).find((d) => existsSync(join(d, "index.html")));
+  const did = resolveDid(opts.did ?? opts.id, key, built ? manifestDid(built) : undefined);
+  const payload = Buffer.from(JSON.stringify({ type: "appos-secrets", did, iat: Date.now(), secrets: values }));
+  const b64 = (b) => Buffer.from(b).toString("base64url");
+  const cloud = (opts.cloud ?? process.env.APPOS_CLOUD_URL ?? "https://appos.assistant-ui.workers.dev").replace(/\/+$/, "");
+  const res = await fetch(`${cloud}/api/cloud/secrets/${encodeURIComponent(did)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ payload: b64(payload), sig: b64(crypto.sign(null, payload, key)), key: b64(rawPublicKey(key)) }),
+  }).catch((e) => die(`Could not reach ${cloud}: ${e.cause?.message ?? e.message}`));
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) die(`The cloud refused the secrets: ${res.status} ${body.message ?? body.error ?? ""}`);
+  const names = Object.keys(values);
+  console.log(`${did}: ${names.length ? names.join(", ") : "no secrets"} set (revision ${body.rev}).`);
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 if (cmd === "--version" || cmd === "version") {
   console.log(CLI_VERSION);
@@ -961,4 +1010,5 @@ else if (cmd === "publish" && opts._.length === 1) await publish(opts._[0], opts
 else if (cmd === "promote" && opts._.length === 1) promote(opts._[0], opts);
 else if (cmd === "keygen" && opts._.length <= 1) keygen(opts._[0], opts);
 else if (cmd === "origin" && opts._.length === 1) origin(opts._[0], opts);
+else if (cmd === "secrets" && opts._.length === 1) await secrets(opts._[0], opts);
 else usage();

@@ -9,8 +9,13 @@
 // Public fetches: the cloud's test env sends every DID document, feed and
 // bundle fetch to /fetch?url=…; tests register answers with
 // POST /__control/route { url, status?, contentType?, body (base64) }.
+//
+// Anthropic: appOS's AI gateway (cloud/ai.ts) sends its model calls to
+// /__mock/anthropic/v1/messages in tests (APPOS_TEST_AI); GET
+// /__control/ai-calls lists them.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createLocalIssuer } from "aui-auth/testing";
+import { fakeAnthropicResponse, type FakeCall } from "./fake-anthropic.ts";
 
 const PORT = Number(process.env.MOCK_ACCOUNTS_PORT ?? 10125);
 const ORIGIN = `http://localhost:${PORT}`;
@@ -29,6 +34,7 @@ const orgsOf = (sub: string) => ORGS[sub] ?? [];
 type Route = { status: number; contentType: string; body: Buffer };
 const routes = new Map<string, Route>();
 const hits = new Map<string, number>();
+const aiCalls: FakeCall[] = [];
 
 async function body(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -77,6 +83,13 @@ createServer(async (req, res) => {
       const clientId = url.searchParams.get("client") ?? "appos-test";
       res.writeHead(200, { "content-type": "text/plain" });
       return void res.end(await issuer.mintAccessToken({ sub, clientId, name: sub, email: `${sub}@test`, orgs: orgsOf(sub) }));
+    }
+    if (url.pathname === "/__mock/anthropic/v1/messages" && req.method === "POST") {
+      return void (await send(res, fakeAnthropicResponse(JSON.parse((await body(req)).toString()), aiCalls)));
+    }
+    if (url.pathname === "/__control/ai-calls") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return void res.end(JSON.stringify(aiCalls));
     }
     if (url.pathname === "/__control/hits") {
       res.writeHead(200, { "content-type": "application/json" });

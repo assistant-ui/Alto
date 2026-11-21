@@ -33,6 +33,8 @@ interface Env {
 }
 
 const isFilesPath = (p: string) => p === "/api/cloud/files" || p.startsWith("/api/cloud/files/");
+/** An app server's secrets (cloud/secrets.ts): the publisher's signature is the credential, from the CLI. */
+const isSecretsPath = (p: string) => p.startsWith("/api/cloud/secrets/");
 
 /** Production signs in only once the origin client's key is in place. */
 function signInReady(env: Env) {
@@ -209,6 +211,21 @@ async function files(request: Request, env: Env): Promise<Response> {
 }
 
 /**
+ * /api/cloud/secrets/<did> (`appos secrets`): no session and no cookies go
+ * along; the body is signed with the app's key, which the cloud checks.
+ */
+async function secrets(request: Request, env: Env): Promise<Response> {
+  if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
+  if (request.method !== "POST") return Response.json({ error: "method" }, { status: 405 });
+  const headers = new Headers();
+  for (const name of ["content-type", "content-length"]) {
+    const v = request.headers.get(name);
+    if (v) headers.set(name, v);
+  }
+  return env.CLOUD.fetch(new Request(request.url, { method: "POST", headers, body: request.body }));
+}
+
+/**
  * This shell as an OAuth client of actor hosts (src/lib/actors/host-client.ts): its client metadata document,
  * whose URL is its client_id. Hosts fetch it to learn its name and where they may send the user back.
  */
@@ -235,7 +252,7 @@ export default {
       pathname.startsWith("/api/auth/") ||
       // Bundles by hash are public (share links open apps for anyone).
       // So are live files: the link is the capability (cloud/livefile.ts).
-      (pathname.startsWith("/api/cloud/") && !pathname.startsWith("/api/cloud/bundles/") && !isFilesPath(pathname));
+      (pathname.startsWith("/api/cloud/") && !pathname.startsWith("/api/cloud/bundles/") && !isFilesPath(pathname) && !isSecretsPath(pathname));
     if (needsSignIn && !signInReady(env)) {
       // The dashboard shows no sign-in (and apps no cloud) until then.
       res = Response.json({ error: "sign-in-not-configured" }, { status: 503 });
@@ -248,6 +265,8 @@ export default {
     } else if (pathname === "/api/cloud/share" || pathname.startsWith("/api/cloud/share/")) {
       res = await share(request, env);
       if (res.status === 101) return res;
+    } else if (isSecretsPath(pathname)) {
+      res = await secrets(request, env);
     } else if (isFilesPath(pathname)) {
       res = await files(request, env);
       if (res.status === 101) return res;
