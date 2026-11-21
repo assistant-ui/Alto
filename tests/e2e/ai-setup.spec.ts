@@ -45,7 +45,8 @@ test("a spend limit from the prompt: the app gets over-limit once it is spent, a
   await page.goto("/settings");
   await page.getByLabel("Anthropic API key").fill("sk-ant-test-e2e-0123456789abcdef");
   await page.getByRole("button", { name: "Save" }).first().click();
-  await expect(page.getByText("On this device.")).toBeVisible();
+  await expect(page.getByText("sk-ant-…cdef")).toBeVisible();
+  await expect(page.getByText(/^On this device\./)).toBeVisible();
 
   await page.goto("/");
   await dropFile(page, "probe.wbn", aiProbeWbn());

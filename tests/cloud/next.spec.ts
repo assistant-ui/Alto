@@ -33,7 +33,7 @@ test.beforeAll(() => {
 test("a signed-in person's route handler runs in the cloud, its model call served by appOS's AI gateway with their key", async ({ page }) => {
   await page.goto("/");
   await (await openMenu(page)).getByRole("menuitem", { name: "Sign in with assistant-ui" }).click();
-  await page.getByLabel("Sign in as").fill("alice-next");
+  await page.getByLabel("Sign in as").fill(`next-${Date.now()}`);
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.locator(".home")).toBeVisible();
 
@@ -57,7 +57,7 @@ test("a signed-in person's route handler runs in the cloud, its model call serve
   await expect(prompt.getByRole("heading", { name: "Next Hello wants to use AI" })).toBeVisible();
   await expect(prompt.getByRole("radio", { name: "$5/day" })).toHaveAttribute("aria-checked", "true");
   await prompt.getByRole("radio", { name: "$1/day" }).click();
-  await prompt.getByRole("button", { name: "Allow" }).click();
+  await prompt.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(prompt).toBeHidden();
 
   const cloud = page.waitForResponse((r) => r.url().includes("/api/cloud/app/v1/server/api/hello"));
