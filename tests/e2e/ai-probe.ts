@@ -1,7 +1,8 @@
 // A tiny app that makes one appos:ai call per click, the way appos-client
 // does, and shows the streamed text or the error code, the light or dark
-// its shell set, and the last trackpad pinch (ctrl+wheel) it got. For the shell's AI tests (ai-setup.spec.ts) and the
-// embed tests (embed.spec.ts, embed-color-scheme.spec.ts).
+// its shell set, and the last trackpad pinch (ctrl+wheel) it got. For the
+// shell's AI tests (ai-setup.spec.ts) and the embed tests (embed.spec.ts,
+// embed-color-scheme.spec.ts).
 import { BundleBuilder } from "wbn";
 import { didKeyFor } from "../../src/lib/swbn/identity";
 import { signBundle, webCryptoSigner } from "../../src/lib/swbn/integrity";
