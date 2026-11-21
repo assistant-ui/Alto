@@ -1,13 +1,13 @@
 // Who sees the App Store (dashboard/store.ts): which paths are gated, and
-// who counts as a member of the assistant-ui organization.
+// who counts as an assistant-ui account.
 import type { Session } from "aui-auth";
 import { describe, expect, it } from "vitest";
 import { isStoreMember, isStorePath } from "../../dashboard/store.ts";
 
-function session(over: { orgs?: { id: string; slug: string; role: string }[]; staff?: boolean; orgsMore?: boolean } = {}) {
+function session(over: { email?: string | null; orgs?: { id: string; slug: string; role: string }[]; staff?: boolean; orgsMore?: boolean } = {}) {
   const orgs = over.orgs ?? [];
   return {
-    user: { id: "u1", email: "a@example.com", name: "A", image: null },
+    user: { id: "u1", email: over.email === undefined ? "a@example.com" : over.email, name: "A", image: null },
     orgs,
     org: orgs[0] ?? null,
     staff: over.staff ?? false,
@@ -41,30 +41,28 @@ describe("isStorePath", () => {
 });
 
 describe("isStoreMember", () => {
-  it("lets in members of assistant-ui", async () => {
-    expect(await isStoreMember(session({ orgs: [{ id: "o", slug: "assistant-ui", role: "member" }] }))).toBe(true);
+  it("lets in @assistant-ui.com accounts", () => {
+    expect(isStoreMember(session({ email: "simon@assistant-ui.com" }))).toBe(true);
+    expect(isStoreMember(session({ email: " Harry@Assistant-UI.com " }))).toBe(true);
   });
-  it("lets in staff", async () => {
-    expect(await isStoreMember(session({ staff: true }))).toBe(true);
+  it("lets in staff", () => {
+    expect(isStoreMember(session({ staff: true }))).toBe(true);
   });
-  it("turns away everyone else", async () => {
-    expect(await isStoreMember(session())).toBe(false);
-    expect(await isStoreMember(session({ orgs: [{ id: "o", slug: "acme", role: "owner" }] }))).toBe(false);
-    expect(await isStoreMember(session({ orgs: [{ id: "o", slug: "assistant-ui-fan", role: "owner" }] }))).toBe(false);
+  it("turns away other emails, look-alikes and no email", () => {
+    for (const email of [
+      "a@example.com",
+      "a@sub.assistant-ui.com",
+      "a@assistant-ui.com.evil.com",
+      "a@assistant-ui.co",
+      "assistant-ui.com@evil.com",
+      "@assistant-ui.com",
+      "",
+      null,
+    ]) {
+      expect(isStoreMember(session({ email })), String(email)).toBe(false);
+    }
   });
-  it("reads the rest of the organizations past twenty", async () => {
-    const fetch = (async () =>
-      Response.json([{ id: "o2", slug: "assistant-ui", role: "member" }])) as unknown as typeof globalThis.fetch;
-    expect(await isStoreMember(session({ orgsMore: true }), { issuer: "https://accounts.test", fetch })).toBe(true);
-  });
-  it("fails closed when accounts doesn't answer", async () => {
-    const fetch = (async () => {
-      throw new Error("down");
-    }) as unknown as typeof globalThis.fetch;
-    expect(await isStoreMember(session({ orgsMore: true }), { issuer: "https://accounts.test", fetch })).toBe(false);
-  });
-  it("takes other organizations from the override", async () => {
-    const s = session({ orgs: [{ id: "o", slug: "acme", role: "member" }] });
-    expect(await isStoreMember(s, { orgs: ["acme"] })).toBe(true);
+  it("doesn't count organization membership", () => {
+    expect(isStoreMember(session({ orgs: [{ id: "o", slug: "assistant-ui", role: "member" }] }))).toBe(false);
   });
 });

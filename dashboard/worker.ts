@@ -29,7 +29,6 @@ interface Env {
   /** Tests: the local sandbox's app origins for the CSP (http://*.localhost:10072). */
   APPOS_APPS_SRC?: string;
   /** Organization slugs whose members see the App Store, comma separated (default: assistant-ui). */
-  APPOS_STORE_ORGS?: string;
 }
 
 const isFilesPath = (p: string) => p === "/api/cloud/files" || p.startsWith("/api/cloud/files/");
@@ -75,26 +74,24 @@ function authFor(env: Env) {
   return auth;
 }
 
-// --- The App Store: members of the assistant-ui organization only.
+// --- The App Store: assistant-ui accounts only.
 //
 // The catalog (/apps/catalog.json) and the apps listed only in the store
 // (/apps/<dir>/ for STORE_ONLY_DIRS) answer 401 signed out and 403 to anyone
-// outside the organization. Docs and Draw stay public: their install links
-// and update feeds predate the store, and anyone's installed copy updates
-// from them. Membership is the `orgs` claim accounts puts in the access
-// token (aui.json asks for "orgApi": "read"), by organization slug, with
-// accounts' `staff` flag also let in (dashboard/store.ts).
+// whose account email isn't @assistant-ui.com (accounts' staff flag also lets
+// in; dashboard/store.ts). Docs and Draw stay public: their install links and
+// update feeds predate the store, and anyone's installed copy updates from
+// them. Install links (/?install=<url>) don't go through the store.
 
 /** A store path's answer: the file for a member, else 401 or 403. */
 async function storeFile(request: Request, env: Env): Promise<Response> {
   const { session, setCookies } = await authFor(env).resolve(request);
-  const orgs = env.APPOS_STORE_ORGS?.split(",").map((s) => s.trim()).filter(Boolean);
   let res: Response;
   if (!session) {
     res = Response.json({ error: "sign-in-required", message: "Sign in to see the App Store." }, { status: 401 });
-  } else if (!(await isStoreMember(session, { issuer, orgs: orgs?.length ? orgs : undefined }))) {
+  } else if (!isStoreMember(session)) {
     res = Response.json(
-      { error: "not-a-member", message: "The App Store is for the assistant-ui organization." },
+      { error: "not-a-member", message: "The App Store is for assistant-ui accounts." },
       { status: 403 },
     );
   } else {

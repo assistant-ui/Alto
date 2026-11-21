@@ -31,12 +31,14 @@ label. A host can serve the app an actor whose `/source` answers a signed
 source URL (nomOS does: its release's design scenes, pins as threads to nom).
 Typed URLs and file links (`/a/<did>/<name>#d=<base64url URL>`) work too.
 
-The App Store (`src/store`) is built in, in Apps for members of the
-assistant-ui organization (the `orgs` claim by slug, or accounts staff;
-`dashboard/store.ts`). The hosted worker answers the catalog and store-only
-app folders (`public/apps/riff/`) with 401 signed out and 403 to anyone
-else, and Home shows the store only when the catalog loads. Docs and Draw
-stay public, so their install links and feeds keep working for everyone. It
+The App Store (`src/store`) is built in, in Apps for people signed in with
+an assistant-ui account: an @assistant-ui.com email, or accounts staff
+(`dashboard/store.ts`). Organization membership isn't enough. The hosted
+worker answers the catalog and store-only app folders (`public/apps/riff/`,
+`public/apps/indexical/`) with 401 signed out and 403 to anyone else, and
+Home shows the store only when the catalog loads. Docs and Draw stay public,
+and install links (`/?install=<url>`) don't go through the store, so they
+keep working for everyone. It
 lists `public/apps/catalog.json` (DID, name, one line, icon, publisher, feed,
 bundle; URLs relative to the catalog). "Get" runs the normal install
 (`installFromUrl`), so the app is verified against its DID and follows its
