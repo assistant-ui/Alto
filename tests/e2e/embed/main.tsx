@@ -19,7 +19,7 @@ const calls: { model?: string; text: string }[] = [];
 
 const ai: AiService = async function* ({ options, model }) {
   const prompt = options.prompt as { role: string; content: { text: string }[] }[];
-  const text = prompt.findLast((m) => m.role === "user")?.content[0]?.text ?? "";
+  const text = [...prompt].reverse().find((m) => m.role === "user")?.content[0]?.text ?? "";
   calls.push({ model, text });
   if (mode === "limited") throw new AiError("rate-limited", "Too many requests. Try again in 30 s.");
   yield { type: "stream-start", warnings: [] };
