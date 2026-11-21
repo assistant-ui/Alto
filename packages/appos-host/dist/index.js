@@ -556,7 +556,7 @@ var ICON_TYPES = {
 	jpeg: "image/jpeg",
 	gif: "image/gif"
 };
-function pathOf(url, base = "/") {
+function pathOf$1(url, base = "/") {
 	return new URL(url, new URL(base, "https://bundle.invalid/")).pathname;
 }
 /** Biggest declared size of an icon; `any` (SVG) wins. */
@@ -572,7 +572,7 @@ function iconSize(icon) {
 */
 function readBundleMeta(bytes) {
 	const bundle = new Bundle(bytes);
-	const byPath = new Map(bundle.urls.map((u) => [pathOf(u), u]));
+	const byPath = new Map(bundle.urls.map((u) => [pathOf$1(u), u]));
 	const get = (path) => {
 		const url = byPath.get(path);
 		if (!url) return void 0;
@@ -583,14 +583,14 @@ function readBundleMeta(bytes) {
 		const res = get(path);
 		return res ? new TextDecoder().decode(res.body) : void 0;
 	};
-	const primaryPath = pathOf(bundle.primaryURL ?? "/");
+	const primaryPath = pathOf$1(bundle.primaryURL ?? "/");
 	const html = text(primaryPath) ?? text("/index.html");
 	const doc = html ? new DOMParser().parseFromString(html, "text/html") : void 0;
 	const linkHref = (rel) => doc?.querySelector(`link[rel~="${rel}"][href]`)?.getAttribute("href") ?? void 0;
 	let manifest;
 	let manifestPath;
 	for (const candidate of [
-		linkHref("manifest") && pathOf(linkHref("manifest"), primaryPath),
+		linkHref("manifest") && pathOf$1(linkHref("manifest"), primaryPath),
 		"/manifest.webmanifest",
 		"/manifest.json"
 	]) {
@@ -605,10 +605,10 @@ function readBundleMeta(bytes) {
 	}
 	const iconPaths = [];
 	const manifestIcons = (manifest?.icons ?? []).filter((i) => i.src && (!i.purpose || i.purpose.split(/\s+/).includes("any"))).sort((a, b) => iconSize(b) - iconSize(a));
-	for (const icon of manifestIcons) iconPaths.push(pathOf(icon.src, manifestPath));
+	for (const icon of manifestIcons) iconPaths.push(pathOf$1(icon.src, manifestPath));
 	for (const rel of ["apple-touch-icon", "icon"]) {
 		const href = linkHref(rel);
-		if (href && !href.startsWith("data:")) iconPaths.push(pathOf(href, primaryPath));
+		if (href && !href.startsWith("data:")) iconPaths.push(pathOf$1(href, primaryPath));
 	}
 	iconPaths.push("/favicon.svg", "/favicon.png", "/favicon.ico");
 	let icon;
@@ -630,6 +630,152 @@ function toBase64(bytes) {
 	let binary = "";
 	for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
 	return btoa(binary);
+}
+// src/lib/swbn/release.ts
+/** Largest build number accepted (fits every store and header). */
+var MAX_BUILD = 2 ** 31 - 1;
+/** appos.build: a positive integer, or undefined. */
+function parseBuild(v) {
+	return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_BUILD ? v : void 0;
+}
+// src/lib/swbn/manifest.ts
+function pathOf(url, base = "/") {
+	return new URL(url, new URL(base, "https://bundle.invalid/")).pathname;
+}
+/** What appos.permissions may list, and the iframe allow feature each delegates. */
+var FRAME_PERMISSIONS = { "local-network": "local-network-access" };
+/** appos.permissions: the known names, once each; anything else is ignored (a newer appOS may know it). */
+function parsePermissions(v) {
+	if (!Array.isArray(v)) return void 0;
+	const out = [...new Set(v.filter((p) => typeof p === "string" && Object.hasOwn(FRAME_PERMISSIONS, p)))];
+	return out.length ? out : void 0;
+}
+/** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS). */
+function frameAllow(permissions) {
+	return (permissions ?? []).map((p) => FRAME_PERMISSIONS[p]);
+}
+var MODULE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.m?js$/;
+var CLASS_NAME = /^[A-Z][A-Za-z0-9_]{0,63}$/;
+var HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+var cleanMain = (m) => {
+	const main = typeof m === "string" ? m.replace(/^\/+/, "") : void 0;
+	return main && MODULE_PATH.test(main) && !main.split("/").includes("..") ? main : void 0;
+};
+/**
+* appos.actors: { Name: { main } }. v1 runs one bundled module per app, so
+* every actor names the same main. Returns the normalized actors or an error.
+*/
+function parseActors(v) {
+	if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "appos.actors must be { \"Name\": { \"main\": \"actor.js\" } }." };
+	const entries = Object.entries(v);
+	if (entries.length === 0 || entries.length > 16) return { error: `appos.actors must list 1 to 16 actors.` };
+	const actors = {};
+	let main;
+	for (const [name, a] of entries) {
+		if (!CLASS_NAME.test(name)) return { error: `appos.actors: "${name}" is not a class name, like Board.` };
+		const m = cleanMain(a && typeof a === "object" ? a.main : void 0);
+		if (!m) return { error: `appos.actors.${name}.main must be a .js path inside the bundle, like actor.js.` };
+		if (main !== void 0 && m !== main) return { error: "appos.actors: every actor must name the same main module for now." };
+		main = m;
+		actors[name] = { main: m };
+	}
+	return {
+		actors,
+		main
+	};
+}
+/** Validates appos.actors and appos.network; never throws. */
+function parseBackend(appos) {
+	const out = {};
+	const net = appos.network;
+	if (net === void 0 || net === "none") out.network = "none";
+	else if (Array.isArray(net) && net.length <= 32 && net.every((h) => typeof h === "string" && HOST.test(h))) out.network = [...new Set(net)];
+	else out.backendError = `appos.network must be "none" or a list of up to 32 lowercase host names.`;
+	if (!("actors" in appos)) return out;
+	const r = parseActors(appos.actors);
+	if ("error" in r) {
+		out.backendError = r.error;
+		return out;
+	}
+	if (!out.backendError) {
+		out.backend = {
+			main: r.main,
+			classes: Object.keys(r.actors)
+		};
+		out.actors = r.actors;
+	}
+	return out;
+}
+/** A channel name: lowercase, like "beta" or "dev". */
+var CHANNEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+/**
+* appos.channels: { name: feed URL }. Malformed entries, and "stable" (that
+* is appos.update), are dropped; the URLs are checked when used.
+*/
+function parseChannels(v) {
+	if (!v || typeof v !== "object" || Array.isArray(v)) return void 0;
+	const out = {};
+	for (const [name, url] of Object.entries(v)) {
+		if (Object.keys(out).length >= 8) break;
+		if (name === "stable" || !CHANNEL_NAME.test(name)) continue;
+		if (typeof url !== "string" || url.length === 0 || url.length > 2048) continue;
+		out[name] = url;
+	}
+	return Object.keys(out).length ? out : void 0;
+}
+/** Reads the app's manifest from a .wbn: the <link rel=manifest>, else
+* /manifest.webmanifest or /manifest.json. */
+function readManifest(wbn) {
+	const bundle = new Bundle(wbn);
+	const byPath = new Map(bundle.urls.map((u) => [pathOf(u), u]));
+	const text = (path) => {
+		const url = byPath.get(path);
+		if (!url) return void 0;
+		const res = bundle.getResponse(url);
+		return res.status === 200 ? new TextDecoder().decode(res.body) : void 0;
+	};
+	const primary = pathOf(bundle.primaryURL ?? "/");
+	const html = text(primary) ?? text("/index.html") ?? "";
+	const candidates = [];
+	for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+		const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
+		const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
+		if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) candidates.push(pathOf(href, primary));
+	}
+	candidates.push("/manifest.webmanifest", "/manifest.json");
+	for (const path of candidates) {
+		const json = text(path);
+		if (json === void 0) continue;
+		let m;
+		try {
+			m = JSON.parse(json);
+		} catch {
+			continue;
+		}
+		if (!m || typeof m !== "object") continue;
+		const out = {};
+		if (m.appos && typeof m.appos === "object" && "did" in m.appos) out.did = typeof m.appos.did === "string" ? m.appos.did : JSON.stringify(m.appos.did);
+		if (m.appos && typeof m.appos === "object" && typeof m.appos.update === "string") out.update = m.appos.update;
+		if (m.appos && typeof m.appos === "object" && m.appos.home === true) out.home = true;
+		if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
+		if (m.appos && typeof m.appos === "object") {
+			const permissions = parsePermissions(m.appos.permissions);
+			if (permissions) out.permissions = permissions;
+		}
+		if (m.version !== void 0) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
+		if (m.appos && typeof m.appos === "object" && "build" in m.appos) {
+			const build = parseBuild(m.appos.build);
+			if (build === void 0) out.buildError = "appos.build must be a whole number from 1 to 2147483647.";
+			else out.build = build;
+		}
+		if (m.appos && typeof m.appos === "object" && "channels" in m.appos) {
+			const channels = parseChannels(m.appos.channels);
+			if (channels) out.channels = channels;
+		}
+		if (m.appos && typeof m.appos === "object" && ("actors" in m.appos || "network" in m.appos)) Object.assign(out, parseBackend(m.appos));
+		return out;
+	}
+	return {};
 }
 // src/lib/color-scheme.ts
 var COLOR_SCHEME_MESSAGE = "appos:color-scheme";
@@ -858,7 +1004,8 @@ function nameOf(wbn) {
 		const meta = readBundleMeta(wbn);
 		return {
 			name: meta.name ?? "This app",
-			icon: meta.icon
+			icon: meta.icon,
+			permissions: readManifest(wbn).permissions
 		};
 	} catch {
 		return { name: "This app" };
@@ -1062,6 +1209,8 @@ function embedApp(iframe, options) {
 			iframe.removeEventListener("load", onLoad);
 		});
 		iframe.setAttribute("sandbox", SANDBOX_FLAGS);
+		const extra = frameAllow(bundle.permissions);
+		if (extra.length) iframe.allow = [.../* @__PURE__ */ new Set([...iframe.allow.split(";").map((f) => f.trim()).filter(Boolean), ...extra])].join("; ");
 		iframe.src = `${origin}/__appos/boot.html`;
 	})().catch((e) => {
 		if (!abort.signal.aborted) fail(e);

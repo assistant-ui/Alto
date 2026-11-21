@@ -1,3 +1,4 @@
+import { type FramePermission } from "../../../src/lib/swbn/manifest";
 import { type ColorSchemePreference } from "../../../src/lib/color-scheme";
 import { type AiService } from "./ai";
 /** The hosted sandbox: one origin per app identity. */
@@ -89,6 +90,8 @@ export interface LoadedBundle {
     key: string;
     name: string;
     icon?: string;
+    /** The manifest's appos.permissions: what the frame is delegated. */
+    permissions?: FramePermission[];
 }
 /**
  * Fetches a bundle and checks it as far as the host can. Signed: a valid

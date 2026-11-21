@@ -1,0 +1,83 @@
+export { compareVersions, parseVersion } from "./release";
+/** appos.actors: { Name: { main } }, the app's actors (01-spec/08-web-actors.md). */
+export type ActorsInfo = Record<string, {
+    main: string;
+}>;
+/** The code a host runs for this app's actors: their one module and its classes. */
+export interface BackendInfo {
+    /** The actors' module, a path inside the bundle ("board.js"). */
+    main: string;
+    /** The classes it exports, one per actor name. */
+    classes: string[];
+}
+export interface ManifestInfo {
+    /** appos.did; non-strings are stringified so they never match a DID. */
+    did?: string;
+    /** "version", if present (validated by verifyBundle, see release.ts). */
+    version?: string;
+    /** appos.build, if present and a positive integer. */
+    build?: number;
+    /** Why appos.build was refused, when it is present but malformed. */
+    buildError?: string;
+    /** appos.channels: more update feeds by name (the default is appos.update). */
+    channels?: Record<string, string>;
+    /** appos.update: the update manifest URL, if it is a string. */
+    update?: string;
+    /** appos.home: true when the app has a home file (01-spec/01-app-files.md, "Home files"). */
+    home?: true;
+    /** appos.multiple: true when the app opens several files at once (a workspace). */
+    multiple?: true;
+    /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
+    permissions?: FramePermission[];
+    /** appos.actors as the code to run (module and classes), when well formed. */
+    backend?: BackendInfo;
+    /** appos.actors. */
+    actors?: ActorsInfo;
+    /** Why appos.actors or appos.network was refused. */
+    backendError?: string;
+    /**
+     * appos.network: the hosts the actors may fetch (https only), or "none".
+     * Missing means "none": an actor reaches nothing it did not declare.
+     */
+    network?: "none" | string[];
+}
+/** What appos.permissions may list, and the iframe allow feature each delegates. */
+export declare const FRAME_PERMISSIONS: {
+    readonly "local-network": "local-network-access";
+};
+export type FramePermission = keyof typeof FRAME_PERMISSIONS;
+/** appos.permissions: the known names, once each; anything else is ignored (a newer appOS may know it). */
+export declare function parsePermissions(v: unknown): FramePermission[] | undefined;
+/** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS). */
+export declare function frameAllow(permissions: readonly FramePermission[] | undefined): string[];
+export declare const MAX_BACKEND_CLASSES = 16;
+export declare const MAX_NETWORK_HOSTS = 32;
+/**
+ * appos.actors: { Name: { main } }. v1 runs one bundled module per app, so
+ * every actor names the same main. Returns the normalized actors or an error.
+ */
+export declare function parseActors(v: unknown): {
+    actors: ActorsInfo;
+    main: string;
+} | {
+    error: string;
+};
+/** Validates appos.actors and appos.network; never throws. */
+export declare function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors">;
+/** A channel name: lowercase, like "beta" or "dev". */
+export declare const CHANNEL_NAME: RegExp;
+/** The channel appos.update is. */
+export declare const DEFAULT_CHANNEL = "stable";
+export declare const MAX_CHANNELS = 8;
+/**
+ * appos.channels: { name: feed URL }. Malformed entries, and "stable" (that
+ * is appos.update), are dropped; the URLs are checked when used.
+ */
+export declare function parseChannels(v: unknown): Record<string, string> | undefined;
+/** Reads the app's manifest from a .wbn: the <link rel=manifest>, else
+ * /manifest.webmanifest or /manifest.json. */
+export declare function readManifest(wbn: Uint8Array): ManifestInfo;
+/** One file of a .wbn by path ("/backend.js"), or undefined if it has none. */
+export declare function readBundleFile(wbn: Uint8Array, path: string): Uint8Array | undefined;
+/** The manifest's appos.did, read from a .wbn. */
+export declare function manifestDid(wbn: Uint8Array): string | undefined;
