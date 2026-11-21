@@ -13,11 +13,15 @@ import {
   normalizeUrl,
   panBy,
   parsePins,
+  pinchBy,
   parseRegistry,
   pinsByScene,
   toCanvas,
   visible,
+  wheelPixels,
+  wheelZoom,
   zoomAt,
+  ZOOM,
   type Scene,
 } from "../../apps/lightbox/src/model";
 
@@ -89,6 +93,44 @@ describe("camera", () => {
     const tl = toCanvas(f, 24, 0);
     const br = toCanvas(f, 1024, 1048);
     expect(tl.x <= r.x && br.x >= r.x + r.width && tl.y <= r.y && br.y >= r.y + r.height).toBe(true);
+  });
+
+  it("a trackpad pinch's wheel deltas zoom by the fingers' scale; lines count as 16 pixels", () => {
+    // Chrome sends a pinch to 2× as ctrl+wheel deltas summing to -100·ln 2.
+    const steps = [-20, -15, -10, -24.3147];
+    expect(steps.reduce((z, d) => z * wheelZoom(d), 1)).toBeCloseTo(2, 4);
+    expect(wheelZoom(100 * Math.log(2))).toBeCloseTo(0.5, 6);
+    expect(wheelZoom(0)).toBe(1);
+    expect(wheelZoom(3, 1)).toBeCloseTo(wheelZoom(48), 10);
+    expect(wheelPixels(3, 1)).toBe(48);
+    expect(wheelPixels(-7, 0)).toBe(-7);
+  });
+
+  it("a two-finger pinch zooms by the change in spread and keeps the point between the fingers between them", () => {
+    const c = { x: 100, y: 50, zoom: 0.5 };
+    const from: [{ x: number; y: number }, { x: number; y: number }] = [{ x: 200, y: 200 }, { x: 400, y: 200 }];
+    const under = toCanvas(c, 300, 200);
+    // Spread to twice as far apart, around the same midpoint.
+    const wider = pinchBy(c, from, [{ x: 100, y: 200 }, { x: 500, y: 200 }]);
+    expect(wider.zoom).toBeCloseTo(1, 10);
+    const w = toCanvas(wider, 300, 200);
+    expect(w.x).toBeCloseTo(under.x, 10);
+    expect(w.y).toBeCloseTo(under.y, 10);
+    // Both fingers slide 40px right and 30px down without spreading: a pan.
+    const slid = pinchBy(c, from, [{ x: 240, y: 230 }, { x: 440, y: 230 }]);
+    expect(slid.zoom).toBe(0.5);
+    const s = toCanvas(slid, 340, 230);
+    expect(s.x).toBeCloseTo(under.x, 10);
+    expect(s.y).toBeCloseTo(under.y, 10);
+    // Pinch in and move: the midpoint's canvas point follows the new midpoint.
+    const both = pinchBy(c, from, [{ x: 280, y: 100 }, { x: 380, y: 100 }]);
+    expect(both.zoom).toBeCloseTo(0.25, 10);
+    const b = toCanvas(both, 330, 100);
+    expect(b.x).toBeCloseTo(under.x, 10);
+    expect(b.y).toBeCloseTo(under.y, 10);
+    // Fingers on one spot don't divide by zero; zoom stays within its range.
+    expect(pinchBy(c, [{ x: 5, y: 5 }, { x: 5, y: 5 }], [{ x: 5, y: 5 }, { x: 9, y: 5 }]).zoom).toBe(0.5);
+    expect(pinchBy(c, from, [{ x: 299, y: 200 }, { x: 301, y: 200 }]).zoom).toBe(ZOOM.min);
   });
 
   it("only frames on screen load; the cap keeps the newest others", () => {

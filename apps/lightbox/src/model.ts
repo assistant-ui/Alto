@@ -172,6 +172,32 @@ export function zoomAt(c: Camera, sx: number, sy: number, factor: number): Camer
 
 export const panBy = (c: Camera, dx: number, dy: number): Camera => ({ ...c, x: c.x - dx / c.zoom, y: c.y - dy / c.zoom });
 
+/** A wheel delta in screen pixels: Firefox counts a mouse wheel's in lines (deltaMode 1). */
+export const wheelPixels = (delta: number, deltaMode: number) => delta * (deltaMode === 1 ? 16 : deltaMode === 2 ? 800 : 1);
+
+/** How much a ctrl+wheel zooms by: a trackpad pinch (Chrome, Firefox) or ⌘/Ctrl-scroll. Chrome's pinch deltas are 100·ln(scale), so this follows the fingers. */
+export const wheelZoom = (deltaY: number, deltaMode = 0) => Math.exp(-wheelPixels(deltaY, deltaMode) * 0.01);
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * Two fingers moved from `from` to `to` (screen points): zooms by how far
+ * apart they moved and pans with their midpoint, so the canvas point between
+ * them stays between them.
+ */
+export function pinchBy(c: Camera, from: [Point, Point], to: [Point, Point]): Camera {
+  const mid = ([a, b]: [Point, Point]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const apart = ([a, b]: [Point, Point]) => Math.hypot(a.x - b.x, a.y - b.y);
+  const m0 = mid(from);
+  const m1 = mid(to);
+  const d0 = apart(from);
+  const zoomed = zoomAt(c, m0.x, m0.y, d0 > 0 ? apart(to) / d0 : 1);
+  return panBy(zoomed, m1.x - m0.x, m1.y - m0.y);
+}
+
 /** The camera that shows `r` whole in a `vw`×`vh` screen, centred, `pad` screen pixels around it. */
 export function fit(r: Rect, vw: number, vh: number, pad = 48): Camera {
   const zoom = clampZoom(Math.min((vw - 2 * pad) / Math.max(1, r.width), (vh - 2 * pad) / Math.max(1, r.height)));

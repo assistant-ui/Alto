@@ -137,3 +137,100 @@ test("opens a source's scenes as live frames, and a pin goes to the source with 
     await page.screenshot({ path: join(process.env.LIGHTBOX_SHOTS, "appos-lightbox-pins.png") });
   }
 });
+
+
+test("a trackpad pinch zooms at the pointer, two-finger scroll pans, and two fingers pinch on a touch screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto("/");
+  await dropFile(page, "lightbox.swbn", bundle);
+  await openApps(page);
+  await homeIcon(page, "Lightbox").click();
+  const app = appFrame(page);
+  await app.getByLabel("Source URL").fill(`${source}lightbox.json`);
+  await app.getByRole("button", { name: "Open" }).click();
+  await expect(app.locator(".frame")).toHaveCount(5);
+
+  const world = app.locator(".world");
+  /** The camera, from the world's transform: screen = canvas·zoom + (tx, ty), in the viewport's pixels. */
+  const camera = async () => {
+    const t = await world.evaluate((el) => (el as HTMLElement).style.transform);
+    const m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)/.exec(t)!;
+    return { tx: Number(m[1]), ty: Number(m[2]), zoom: Number(m[3]) };
+  };
+  const vp = (await app.locator(".viewport").boundingBox())!;
+  const at = { x: vp.x + vp.width * 0.6, y: vp.y + vp.height * 0.4 };
+  /** The canvas point under page point `p`. */
+  const under = async (p: { x: number; y: number }) => {
+    const c = await camera();
+    return { x: (p.x - vp.x - c.tx) / c.zoom, y: (p.y - vp.y - c.ty) / c.zoom };
+  };
+  const expectSamePoint = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+    expect(Math.abs(a.x - b.x)).toBeLessThan(1);
+    expect(Math.abs(a.y - b.y)).toBeLessThan(1);
+  };
+
+  // A trackpad pinch as Chrome and Firefox send it: ctrl+wheel. Out, then back in.
+  for (const deltaY of [-40, 40]) {
+    const before = await camera();
+    const point = await under(at);
+    await page.mouse.move(at.x, at.y);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, deltaY);
+    await page.keyboard.up("Control");
+    await expect.poll(async () => (await camera()).zoom).not.toBe(before.zoom);
+    const after = await camera();
+    expect(after.zoom / before.zoom).toBeCloseTo(Math.exp(-deltaY * 0.01), 3);
+    expectSamePoint(await under(at), point);
+  }
+  // The page itself never zoomed.
+  expect(await page.evaluate(() => visualViewport!.scale)).toBe(1);
+
+  // Chrome's own touchpad pinch, through its gesture pipeline: in to 1.5×. (Chrome 158
+  // gives it to the dashboard, which hands it to the app: src/lib/sandbox.ts.)
+  {
+    const before = await camera();
+    const point = await under(at);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.synthesizePinchGesture", { x: at.x, y: at.y, scaleFactor: 1.5, gestureSourceType: "mouse" });
+    await expect.poll(async () => (await camera()).zoom / before.zoom).toBeGreaterThan(1.4);
+    expect((await camera()).zoom / before.zoom).toBeLessThan(1.6);
+    expectSamePoint(await under(at), point);
+    expect(await page.evaluate(() => visualViewport!.scale)).toBe(1);
+    await cdp.detach();
+  }
+
+  // Plain two-finger scroll pans and leaves the zoom alone.
+  {
+    const before = await camera();
+    await page.mouse.wheel(30, 120);
+    await expect.poll(async () => (await camera()).ty).toBeCloseTo(before.ty - 120, 3);
+    const after = await camera();
+    expect(after.tx).toBeCloseTo(before.tx - 30, 3);
+    expect(after.zoom).toBe(before.zoom);
+  }
+
+  // Two fingers on a touch screen: spread from 100px to 200px apart around `at`.
+  {
+    const before = await camera();
+    const point = await under(at);
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", d: number) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints:
+          type === "touchEnd"
+            ? []
+            : [
+                { x: at.x - d / 2, y: at.y, id: 1 },
+                { x: at.x + d / 2, y: at.y, id: 2 },
+              ],
+      });
+    await touch("touchStart", 100);
+    for (let d = 110; d <= 200; d += 10) await touch("touchMove", d);
+    await touch("touchEnd", 0);
+    await expect.poll(async () => (await camera()).zoom / before.zoom).toBeCloseTo(2, 2);
+    expectSamePoint(await under(at), point);
+    expect(await page.evaluate(() => visualViewport!.scale)).toBe(1);
+    await cdp.detach();
+  }
+});

@@ -148,14 +148,34 @@ function apposAgent(parents: string[], suffixes: string[], policy: typeof frameP
   let pinch = false;
   window.addEventListener("message", (e) => {
     if (e.source !== window.parent || e.origin !== target) return;
-    const d = e.data as { type?: unknown; forward?: unknown } | null;
+    const d = e.data as { type?: unknown; forward?: unknown; x?: unknown; y?: unknown; deltaY?: unknown; deltaMode?: unknown } | null;
     if (d && d.type === "appos:pinch-mode") pinch = d.forward === true;
+    // A pinch over this frame that the browser gave the shell instead (src/lib/sandbox.ts):
+    // the app gets it as the ctrl+wheel it would have had, at the same point.
+    if (d && d.type === "appos:pinch-in" && !pinch) {
+      const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+      const x = n(d.x);
+      const y = n(d.y);
+      const at = document.elementFromPoint(x, y) ?? document.documentElement;
+      at.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          ctrlKey: true,
+          clientX: x,
+          clientY: y,
+          deltaY: Math.max(-10_000, Math.min(10_000, n(d.deltaY))),
+          deltaMode: d.deltaMode === 1 ? 1 : 0,
+        }),
+      );
+    }
   });
   const opts = { capture: true, passive: false };
   window.addEventListener(
     "wheel",
     (e) => {
-      if (!pinch || !e.ctrlKey) return;
+      if (!pinch || !e.ctrlKey || !e.isTrusted) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       post({ type: "appos:pinch", x: e.clientX, y: e.clientY, deltaY: e.deltaY, deltaMode: e.deltaMode });

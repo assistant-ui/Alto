@@ -10,14 +10,16 @@ import { mockBridge, useCanvasLayout } from "./desktop-mock";
 function probeBundle(): Uint8Array {
   const html = `<!doctype html><title>Probe</title>
 <style>html,body{margin:0;height:100%}#pad{position:fixed;inset:0}#field{position:relative;z-index:1}</style>
-<body><div id="pad"></div><output id="at">none</output><input id="field" aria-label="Field"><output id="pinches">0</output><div style="height:4000px"></div><script src="/probe.js"></script></body>`;
+<body><div id="pad"></div><output id="at">none</output><input id="field" aria-label="Field"><output id="pinches">0</output><output id="pinch-at"></output><div style="height:4000px"></div><script src="/probe.js"></script></body>`;
   const js = `const at = document.getElementById("at");
 document.getElementById("pad").addEventListener("pointerdown", (e) => {
   at.textContent = Math.round(e.clientX) + "," + Math.round(e.clientY);
 });
 const pinches = document.getElementById("pinches");
 addEventListener("wheel", (e) => {
-  if (e.ctrlKey) pinches.textContent = String(Number(pinches.textContent) + 1);
+  if (!e.ctrlKey) return;
+  pinches.textContent = String(Number(pinches.textContent) + 1);
+  document.getElementById("pinch-at").textContent = Math.round(e.clientX) + "," + Math.round(e.clientY) + "," + e.deltaY;
 }, { passive: false });`;
   const b = new BundleBuilder("b2");
   b.addExchange("/", 200, { "content-type": "text/html; charset=utf-8" }, html);
@@ -200,4 +202,33 @@ test("tabs: pinch inside an app goes to the app", async ({ page }) => {
       return Number(await probe.locator("#pinches").textContent());
     })
     .toBeGreaterThan(0);
+});
+
+test("tabs: a pinch the browser hands the shell, on the frame element, goes to the app at the same point", async ({ page }) => {
+  // Chrome 158 sends a touchpad pinch over a cross-site frame below the page's
+  // top left to the page, aimed at the iframe element (src/lib/sandbox.ts).
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await dropFile(page, "probe.wbn", probeBundle());
+  await clickApp(page, "Probe");
+  const frame = ".app-pane.active iframe.app-frame.loaded";
+  await expect(page.locator(frame)).toBeVisible({ timeout: 15_000 });
+  const probe = page.frameLocator(frame);
+  await expect(probe.locator("#pinches")).toHaveText("0");
+  const box = (await page.locator(frame).boundingBox())!;
+  const x = box.x + 300;
+  const y = box.y + 200;
+  const prevented = await page.locator(frame).evaluate((el, [x, y]) => {
+    const e = new WheelEvent("wheel", { ctrlKey: true, deltaY: -10, clientX: x, clientY: y, bubbles: true, cancelable: true });
+    el.dispatchEvent(e);
+    return e.defaultPrevented;
+  }, [x, y]);
+  // Taken here, so the browser doesn't zoom the page.
+  expect(prevented).toBe(true);
+  await expect(probe.locator("#pinches")).toHaveText("1");
+  await expect(probe.locator("#pinch-at")).toHaveText("300,200,-10");
+  // A plain wheel on the frame element is not a pinch.
+  await page.locator(frame).evaluate((el) => el.dispatchEvent(new WheelEvent("wheel", { deltaY: 10, bubbles: true, cancelable: true })));
+  await page.waitForTimeout(200);
+  await expect(probe.locator("#pinches")).toHaveText("1");
 });

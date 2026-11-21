@@ -1,10 +1,11 @@
 // Lightbox: every screen of an app as live frames on one canvas, with pins.
 // A scene source (src/source.ts) serves the registry and the pages; each
 // frame is one of its pages in an iframe, at a device's size, in a scheme.
-// Pan by scrolling or dragging, zoom with ⌘/Ctrl-scroll or a pinch. Press C
-// (or Comment) and click a frame to pin a comment there: the page's reporter
-// says what is under the point and sends a crop, and the pin goes to the
-// source's feedback endpoint. Pins lists every pin by scene with its state.
+// Pan by scrolling or dragging, zoom with ⌘/Ctrl-scroll or a pinch (trackpad
+// or touch). Press C (or Comment) and click a frame to pin a comment there:
+// the page's reporter says what is under the point and sends a crop, and the
+// pin goes to the source's feedback endpoint. Pins lists every pin by scene
+// with its state.
 import { appos } from "appos-client";
 import {
   bounds,
@@ -20,13 +21,17 @@ import {
   normalizeUrl,
   panBy,
   parsePins,
+  pinchBy,
   parseRegistry,
   pinsByScene,
   visible,
+  wheelPixels,
+  wheelZoom,
   zoomAt,
   type Camera,
   type PinState,
   type Placed,
+  type Point,
   type Registry,
   type Scheme,
   type Section,
@@ -418,10 +423,11 @@ async function send(comment: string) {
 
 // --- Input
 
-let drag: { x: number; y: number; id: number } | undefined;
+// One pointer drags the canvas; two (fingers on a touch screen) pinch it.
+const pointers = new Map<number, Point>();
 viewport.addEventListener("pointerdown", (e) => {
   const hit = (e.target as HTMLElement).closest<HTMLElement>(".hit");
-  if (commenting && hit) {
+  if (commenting && hit && !pointers.size) {
     const f = frames.find((x) => x.id === hit.dataset.hit);
     if (!f) return;
     const p = framePoint(hit.getBoundingClientRect(), f, e.clientX, e.clientY);
@@ -429,33 +435,72 @@ viewport.addEventListener("pointerdown", (e) => {
     return;
   }
   if ((e.target as HTMLElement).closest(".pin, .draft, .open-source, iframe")) return;
-  drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  pointers.set(e.pointerId, local(e));
   viewport.setPointerCapture(e.pointerId);
   viewport.classList.add("dragging");
 });
 viewport.addEventListener("pointermove", (e) => {
-  if (!drag || e.pointerId !== drag.id) return;
-  camera = panBy(camera, e.clientX - drag.x, e.clientY - drag.y);
-  drag = { ...drag, x: e.clientX, y: e.clientY };
+  const prev = pointers.get(e.pointerId);
+  if (!prev) return;
+  const next = local(e);
+  const [a, b] = [...pointers.keys()];
+  if (pointers.size === 1) camera = panBy(camera, next.x - prev.x, next.y - prev.y);
+  else if (e.pointerId === a || e.pointerId === b) {
+    const from: [Point, Point] = [pointers.get(a!)!, pointers.get(b!)!];
+    const to: [Point, Point] = e.pointerId === a ? [next, from[1]] : [from[0], next];
+    camera = pinchBy(camera, from, to);
+  }
+  pointers.set(e.pointerId, next);
   apply();
 });
-const endDrag = () => {
-  drag = undefined;
-  viewport.classList.remove("dragging");
+const endDrag = (e: PointerEvent) => {
+  pointers.delete(e.pointerId);
+  if (!pointers.size) viewport.classList.remove("dragging");
 };
 viewport.addEventListener("pointerup", endDrag);
 viewport.addEventListener("pointercancel", endDrag);
+
+/** A point in the viewport's own pixels. */
+function local(e: { clientX: number; clientY: number }): Point {
+  const r = viewport.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+// Scroll pans; a trackpad pinch (ctrl+wheel in Chrome and Firefox) and
+// ⌘/Ctrl-scroll zoom at the pointer. Not passive, so the page never zooms.
 viewport.addEventListener(
   "wheel",
   (e) => {
     if ((e.target as HTMLElement).closest(".draft")) return;
     e.preventDefault();
-    const r = viewport.getBoundingClientRect();
-    camera = e.ctrlKey || e.metaKey ? zoomAt(camera, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.01)) : panBy(camera, -e.deltaX, -e.deltaY);
+    const p = local(e);
+    camera =
+      e.ctrlKey || e.metaKey
+        ? zoomAt(camera, p.x, p.y, wheelZoom(e.deltaY, e.deltaMode))
+        : panBy(camera, -wheelPixels(e.deltaX, e.deltaMode), -wheelPixels(e.deltaY, e.deltaMode));
     apply();
   },
   { passive: false },
 );
+// Safari's trackpad pinch: gesture events, with the scale since the gesture began.
+// On a touch screen Safari sends them too, alongside the pointers that already pinch.
+let gestureScale = 1;
+type GestureEvent = UIEvent & { scale: number; clientX: number; clientY: number };
+viewport.addEventListener("gesturestart", (e) => {
+  e.preventDefault();
+  gestureScale = 1;
+});
+viewport.addEventListener("gesturechange", (e) => {
+  e.preventDefault();
+  const g = e as GestureEvent;
+  if (!(g.scale > 0) || pointers.size > 1) return;
+  const p = local(g);
+  camera = zoomAt(camera, p.x, p.y, g.scale / gestureScale);
+  gestureScale = g.scale;
+  apply();
+});
+viewport.addEventListener("gestureend", (e) => e.preventDefault());
 // Double-click a frame to use it; Esc to leave it.
 viewport.addEventListener("dblclick", (e) => {
   const hit = (e.target as HTMLElement).closest<HTMLElement>(".hit");
