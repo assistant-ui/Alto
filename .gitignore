@@ -10,3 +10,5 @@ playwright-report
 dist-cloud-e2e
 dist-host
 apps/docs/content/*notes/
+# appos-host installs from git, so its build is committed (pnpm host:build).
+!packages/appos-host/dist/

@@ -61,6 +61,18 @@ or from a shell: `appos pack examples/assistant --out public/apps/assistant.wbn`
 skips it). A content-hashed name gives the app a new identity, and new
 storage, on every change; use a stable name if the app keeps data.
 
+## Install
+
+The package isn't on npm. Install it from this repo by commit:
+
+```sh
+pnpm add "github:assistant-ui/appOS#<commit>&path:packages/appos-host"
+```
+
+It ships built (`dist/`, committed): the bundle verification and packing code
+it shares with appOS (`src/lib`) is bundled in. After changing either, run
+`pnpm host:build`; a unit test fails while `dist/` is out of date.
+
 ## Why this name and shape
 
 - `appos-host` sits next to `appos-client`: the client is what an app

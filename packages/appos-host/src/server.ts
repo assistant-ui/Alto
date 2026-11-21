@@ -9,7 +9,7 @@
 //   return aiResponse(await request.json(), { model: () => anthropic("claude-haiku-5-5"), signal: request.signal });
 //
 // Imports carry .ts so Node can run this file with type stripping.
-import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call.ts";
+import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call";
 
 export { AiError, type AiErrorData };
 
