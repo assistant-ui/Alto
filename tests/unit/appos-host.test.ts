@@ -2,7 +2,7 @@
 // host's gateway, and the bundle checks the host runs before booting.
 import { describe, expect, it } from "vitest";
 import { AiError, sanitizeAiOptions } from "../../packages/appos-host/src/ai-call";
-import { aiGateway, serveAiPort, type AiService } from "../../packages/appos-host/src/ai";
+import { aiBudget, aiGateway, serveAiPort, type AiBudget, type AiService, type SpendStore } from "../../packages/appos-host/src/ai";
 import { aiErrorResponse, aiResponse } from "../../packages/appos-host/src/server";
 import { EmbedError, loadBundle, sandboxOrigin } from "../../packages/appos-host/src/embed";
 import { didKeyFor, labelForId } from "../../src/lib/swbn/identity";
@@ -140,9 +140,9 @@ describe("aiGateway + aiResponse", () => {
 });
 
 /** Runs serveAiPort on one end of a channel and a call from the other. */
-async function call(service: AiService | undefined, allowed: () => Promise<boolean>) {
+async function call(service: AiService | undefined, allowed: () => Promise<boolean>, budget?: AiBudget) {
   const ch = new MessageChannel();
-  serveAiPort(ch.port1, service, allowed);
+  serveAiPort(ch.port1, service, allowed, budget);
   const got: Record<string, unknown>[] = [];
   return new Promise<Record<string, unknown>[]>((resolve) => {
     ch.port2.onmessage = (e) => {
@@ -183,6 +183,55 @@ describe("serveAiPort", () => {
       throw new AiError("rate-limited", "Slow down.");
     }, async () => true);
     expect(got).toEqual([{ error: { code: "rate-limited", message: "Slow down." } }]);
+  });
+});
+
+describe("an embed's AI spend limit", () => {
+  const memory = (): SpendStore & { value: string | null } => ({
+    value: null,
+    get() {
+      return this.value;
+    },
+    set(v) {
+      this.value = v;
+    },
+  });
+  // Haiku 5.5 at $0.10 in, $0.50 out per 1M tokens: 1,000 in and 1,000 out is 600 micro-dollars.
+  const priced: AiService = async function* () {
+    yield { type: "response-metadata", modelId: "claude-haiku-5-5-20261101" };
+    yield { type: "text-delta", id: "1", delta: "hi" };
+    yield { type: "finish", finishReason: "stop", usage: { inputTokens: { total: 1000 }, outputTokens: { total: 1000 } } };
+  };
+
+  it("meters each call at the served model's price and refuses once the app spent its limit today", async () => {
+    const store = memory();
+    let limit: number | null = 0.01;
+    const budget = aiBudget("did:key:a", () => limit, store);
+    for (let i = 0; i < 17; i++) expect((await call(priced, async () => true, budget)).at(-1)).toEqual({ done: true });
+    // 17 calls are $0.0102: the 18th doesn't start.
+    let called = false;
+    const got = await call(async function* () {
+      called = true;
+    }, async () => true, budget);
+    expect(got).toEqual([{ error: { code: "over-limit", message: "This app reached its AI spend limit for today on this site ($0.01/day)." } }]);
+    expect(called).toBe(false);
+    expect(JSON.parse(store.value!).apps).toEqual({ "did:key:a": 17 * 600 });
+    // Another app on the same site has its own; no limit runs again.
+    expect((await call(priced, async () => true, aiBudget("did:key:b", () => 0.01, store))).at(-1)).toEqual({ done: true });
+    limit = null;
+    expect((await call(priced, async () => true, budget)).at(-1)).toEqual({ done: true });
+  });
+
+  it("starts each UTC day over, and prices an unknown model as the dearest", async () => {
+    const store = memory();
+    store.set(JSON.stringify({ day: "2000-01-01", apps: { "did:key:a": 1e12 } }));
+    const budget = aiBudget("did:key:a", () => 5, store);
+    const unknown: AiService = async function* () {
+      yield { type: "finish", finishReason: "stop", usage: { inputTokens: { total: 1000 }, outputTokens: { total: 1000 } } };
+    };
+    expect((await call(unknown, async () => true, budget)).at(-1)).toEqual({ done: true });
+    // The call's hint ("m") isn't in the price table: $10 in, $50 out.
+    expect(JSON.parse(store.value!).apps).toEqual({ "did:key:a": 60_000 });
   });
 });
 

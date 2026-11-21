@@ -1,6 +1,7 @@
 import { type FramePermission } from "../../../src/lib/swbn/manifest";
 import { type ColorSchemePreference } from "../../../src/lib/color-scheme";
-import { type AiService } from "./ai";
+import { type AiService, type SpendStore } from "./ai";
+import { type SpendLimit } from "../../../src/lib/ai-spend";
 /** The hosted sandbox: one origin per app identity. */
 export declare const DEFAULT_SANDBOX = "https://{key}.apps.auiusercontent.com";
 /** The capabilities a host can serve. */
@@ -41,6 +42,16 @@ export interface EmbedOptions {
     services?: Services;
     permissions?: Permissions;
     /**
+     * The app's daily AI spend limit in US dollars, per UTC day, as in appOS:
+     * $5 (DEFAULT_LIMIT) when missing, null for none, at most $10,000. Metered in this page per
+     * visitor (localStorage, per app), from each call's token usage and the
+     * model's list price. It stops a runaway app; it doesn't protect your
+     * gateway from callers that skip the page.
+     */
+    spendLimit?: SpendLimit;
+    /** Where spend is kept. Default: localStorage. */
+    spendStore?: SpendStore;
+    /**
      * Light or dark for the app. "system" (the default) follows this page's
      * prefers-color-scheme. Pass your site's own theme to have the app follow
      * your toggle. Sets the iframe's CSS color-scheme and tells the app, whose
@@ -68,7 +79,7 @@ export interface EmbedOptions {
     }) => void;
 }
 /** What embedApp's handle can change without reloading the app. */
-export type LiveOptions = Omit<EmbedOptions, "src" | "sandbox">;
+export type LiveOptions = Omit<EmbedOptions, "src" | "sandbox" | "spendStore">;
 export interface Embed {
     /** Swaps services, permissions or callbacks; the app keeps running. */
     update(options: LiveOptions): void;

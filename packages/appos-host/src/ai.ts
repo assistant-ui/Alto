@@ -2,6 +2,7 @@
 // apposModel() from appos-client/ai-sdk) exactly as inside appOS; each call
 // reaches the host as one AiService invocation.
 import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call";
+import { costMicros, formatLimit, limitMicros, utcDay, type SpendLimit } from "../../../src/lib/ai-spend";
 
 export type { AiStreamPart };
 
@@ -96,17 +97,91 @@ async function* parts(source: AsyncIterable<AiStreamPart> | ReadableStream<AiStr
   }
 }
 
+/** Where an embed keeps what each app spent today: one visitor's browser, per site. */
+export interface SpendStore {
+  get(): string | null;
+  set(value: string): void;
+}
+
+const SPEND_KEY = "appos-host:ai-spend";
+
+/** localStorage, or memory for this page load when the browser refuses it. */
+export function browserSpendStore(): SpendStore {
+  let memory: string | null = null;
+  return {
+    get() {
+      try {
+        return localStorage.getItem(SPEND_KEY);
+      } catch {
+        return memory;
+      }
+    },
+    set(value) {
+      memory = value;
+      try {
+        localStorage.setItem(SPEND_KEY, value);
+      } catch {
+        // Private mode or blocked storage: the limit holds for this page load.
+      }
+    },
+  };
+}
+
+/**
+ * One app's daily AI spend limit in an embed, metered like appOS's signed-out
+ * shell (src/lib/ai-budget.ts): each call's token usage times the model's list
+ * price (src/lib/ai-spend.ts), per UTC day. A call starts only while the app
+ * is under its limit.
+ */
+export interface AiBudget {
+  /** Throws AiError("over-limit") once the app spent its limit today. */
+  check(): void;
+  /** Meters one stream part (a finish part's usage); `model` prices it. */
+  meter(part: AiStreamPart, model: string | undefined): void;
+}
+
+/** What an embedded app sees over its limit. */
+export const embedOverLimitMessage = (limit: SpendLimit) => `This app reached its AI spend limit for today on this site (${formatLimit(limit)}).`;
+
+export function aiBudget(app: string, limit: () => SpendLimit, store: SpendStore): AiBudget {
+  const read = (): { day: string; apps: Record<string, number> } => {
+    try {
+      const s = JSON.parse(store.get() ?? "null") as { day?: unknown; apps?: unknown } | null;
+      if (s && s.day === utcDay() && s.apps && typeof s.apps === "object") return s as { day: string; apps: Record<string, number> };
+    } catch {
+      // A broken entry starts the day over.
+    }
+    return { day: utcDay(), apps: {} };
+  };
+  return {
+    check() {
+      const l = limit();
+      if ((read().apps[app] ?? 0) >= limitMicros(l)) throw new AiError("over-limit", embedOverLimitMessage(l));
+    },
+    meter(part, model) {
+      if (part.type !== "finish") return;
+      // No model id: priced as the dearest model, so the limit never under-counts.
+      const micros = costMicros(model ?? "", part.usage as never);
+      if (!(micros > 0)) return;
+      const s = read();
+      s.apps[app] = (s.apps[app] ?? 0) + micros;
+      store.set(JSON.stringify(s));
+    },
+  };
+}
+
 /**
  * Serves one call on the app's port, as appOS's shell does
  * (src/lib/capabilities/ai.ts): { op: "stream", options, model? } in;
  * { part } messages, then { done } or { error }, out. { op: "abort" } stops
- * it. `allowed` runs the permission check (and prompt) first. Returns a
- * cleanup that aborts the call.
+ * it. `allowed` runs the permission check (and prompt) first, then `budget`
+ * the app's spend limit. Returns a cleanup that aborts the call.
  */
 export function serveAiPort(
   port: MessagePort,
   service: AiService | undefined,
   allowed: () => Promise<boolean>,
+  budget?: AiBudget,
 ): () => void {
   const abort = new AbortController();
   const send = (m: unknown) => {
@@ -123,9 +198,14 @@ export function serveAiPort(
     try {
       if (!service) throw new AiError("unavailable", "This site doesn't offer AI to its apps.");
       if (!(await allowed())) throw new AiError("denied", "AI is turned off for this app on this site.");
+      budget?.check();
       const options = sanitizeAiOptions(msg.options);
       const model = typeof msg.model === "string" ? msg.model : undefined;
+      // The model that answered (response-metadata), else the app's hint, prices the call.
+      let served = model;
       for await (const part of parts(service({ options, model, signal: abort.signal }))) {
+        if (part.type === "response-metadata" && typeof part.modelId === "string") served = part.modelId;
+        budget?.meter(part, served);
         if (abort.signal.aborted) break;
         const p = plainPart(part);
         if (p) send({ part: p });

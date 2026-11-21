@@ -73,7 +73,7 @@ const result = streamText({ model: "openai/gpt-5", messages });
   - No key: refused with "Add your AI key in appOS Settings."; the shell offers Settings.
   - Over the app's daily spend limit ($5/day unless the user picked $1, $20, no limit or another amount): a rate-limit error naming the limit; the shell offers "Raise limit".
   - Spend is the call's token usage times the model's price (`src/lib/ai-spend.ts`, the one price table), per UTC day.
-- **Backstop caps** under the limits: 200 calls per app per UTC day, 1,000 across apps, at most 4,096 output tokens a call.
+- **No call caps.** Every call runs on the user's own key, so appOS counts no calls per app or across apps: the spend limit is the only daily limit. One cap stays: at most 4,096 output tokens a call.
 - **Telling the shell.** A refused call marks the server's response `x-appos-ai-refused: <why>` when the refusal came before the headers. A streamed response carries `x-appos-ai-since`, and the shell asks `GET /api/cloud/ai/refused` once the body ends. The shell strips both headers before the frame sees them, and the cloud drops any `x-appos-*` header the app set.
 - **Models.** `anthropic/claude-*` picks that Claude model (`claude-sonnet-4.5` as `claude-sonnet-4-5`). Anything else is a hint: `claude-haiku-5-5` serves it. In the page, the shell decides, as before.
 - Language models only. Embedding, image and the other model kinds answer `not_found`.

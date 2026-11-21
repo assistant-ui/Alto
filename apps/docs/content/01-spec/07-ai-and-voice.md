@@ -45,6 +45,8 @@ for await (const text of result.textStream) show(text);
 - Spend is measured, not estimated: each call's token usage (input, cache reads and writes, output) times the model's list price. appOS keeps one price table. A model it doesn't know costs as much as the dearest one.
 - A call starts only while the app is under its limit, so the last call can go over by what one call costs.
 - Signed in, the account meters both paths together. Signed out, appOS meters the app's calls on that device.
+- There are no call caps: every call runs on the user's own key, so the spend limit is the only daily limit. In the cloud, a call returns at most 4,096 output tokens.
+- An app embedded on another site (appos-host) gets the same limit, set by the host page (`spendLimit`, $5/day unless it says otherwise, `null` for none). The embed meters it per visitor in that browser. The visitor's appOS account isn't used: an embed has no appOS sign-in.
 - `appos-client/ai-sdk` is its own subpath so the core SDK needs no AI SDK. `@ai-sdk/provider` is an optional peer, for types.
 
 ## Voice

@@ -13,6 +13,7 @@ import { AppOSApp, aiGateway } from "appos-host";
   src="/apps/article-assistant.wbn"
   services={{ ai: aiGateway({ url: "/api/ai" }) }}
   permissions={{ ai: "granted" }}
+  spendLimit={5}
   style={{ height: 600 }}
 />;
 ```
@@ -100,6 +101,7 @@ or `sandbox` reloads the app):
 | `src` | a `.swbn` (URL or bytes), or a `.wbn` URL on this site |
 | `services` | `{ ai?: AiService }` |
 | `permissions` | `{ ai?: "granted" \| "denied" \| "prompt" }` |
+| `spendLimit` | the app's AI spend limit, US dollars per UTC day; default `5`, `null` for none; see [Spend limit](#spend-limit) |
 | `colorScheme` | `"light" \| "dark" \| "system"` (default); see [Light and dark](#light-and-dark) |
 | `sandbox` | origin template with `{key}`; default `https://{key}.apps.auiusercontent.com` |
 | `onPermissionRequest` | `({ capability, app }) => boolean \| Promise<boolean>`; replaces the built-in dialog |
@@ -166,6 +168,29 @@ model serves its apps, so the service is either there or not. A host with no
 AI leaves out `services.ai` (the app sees `unavailable`). `aiGateway` and
 `aiResponse` never answer `not-configured`; a gateway without a key should
 fail at startup, or answer `unavailable`.
+
+### Spend limit
+
+An embedded app gets the same daily AI spend limit as in appOS, and your
+page sets it: `spendLimit` (dollars per UTC day, `5` when you leave it out,
+`null` for none, whole cents up to `10000`). It can change live.
+
+- **Metered in the page, per visitor.** Each finished call's token usage
+  times the model's list price (appOS's one price table,
+  `src/lib/ai-spend.ts`), priced by the model the stream's
+  `response-metadata` names, else the app's hint. A model the table doesn't
+  know costs as much as the dearest one.
+- **Kept in `localStorage`** on your site, per app id, so it holds across
+  reloads in that browser. Where storage is blocked it lasts the page load.
+  `spendStore` (`{ get(), set(value) }`, set once) keeps it elsewhere.
+- **A call starts only while the app is under its limit**, so the last one
+  can go over by what one call costs. Over it, the app gets `over-limit`:
+  "This app reached its AI spend limit for today on this site ($5/day)."
+- **Why the host's limit, not the visitor's appOS account:** an embed has
+  no appOS sign-in, and your backend pays for the calls, so the limit is
+  yours to set.
+- **It stops a runaway app, not an attacker.** Anyone can call your
+  gateway without the page; rate-limit and budget it on the server too.
 
 ## Security model
 

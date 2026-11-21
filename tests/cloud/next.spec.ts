@@ -65,7 +65,7 @@ test("a signed-in person's route handler runs in the cloud, its model call serve
   expect((await cloud).status()).toBe(200);
   await expect(frame.getByTestId("answer")).toHaveText("fake reply to Say hello in five words.");
   const calls = (await (await fetch(`${MOCK}/__control/ai-calls`)).json()) as { model: string; text: string; key: string }[];
-  expect(calls.at(-1)).toMatchObject({ model: "claude-haiku-5-5", text: "Say hello in five words.", key });
+  expect(calls.filter((c) => c.key === key).at(-1)).toMatchObject({ model: "claude-haiku-5-5", text: "Say hello in five words." });
 
   // Settings shows today's spend against the limit.
   await page.goto("/settings");

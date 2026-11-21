@@ -134,24 +134,10 @@ export const LIMITS = {
   /** Notifications per instance per hour. */
   notifyPerHour: 30,
   membersPerActor: 100,
-  /**
-   * appOS's AI gateway, a backstop under each user's per-app spend limits:
-   * model calls per app per UTC day, and for every app together.
-   */
-  aiCallsPerAppDay: 200,
-  aiCallsPerDay: 1000,
+  // AI has no call caps here: every call runs on the user's own key, under
+  // each app's daily spend limit (cloud/ai-account.ts), at most
+  // MAX_OUTPUT_TOKENS a call (cloud/ai.ts).
 } as const;
-
-const utcDay = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
-
-/** Counts one call in a per-day counter in a Durable Object's KV; false once `max` is reached. */
-function chargeDay(kv: DurableObjectState["storage"]["kv"], prefix: string, max: number): boolean {
-  const key = `${prefix}:${utcDay()}`;
-  const n = kv.get<number>(key) ?? 0;
-  if (n >= max) return false;
-  kv.put(key, n + 1);
-  return true;
-}
 
 const NO_STORE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -235,10 +221,6 @@ export class KeyStore extends DurableObject<Env> {
       log("platform-key", { kid: k.kid });
     }
     return k;
-  }
-  /** appOS's AI gateway across every app, per UTC day. */
-  aiCharge(): boolean {
-    return chargeDay(this.ctx.storage.kv, "ai", LIMITS.aiCallsPerDay);
   }
 }
 
@@ -461,11 +443,6 @@ export class AppStore extends DurableObject<Env> {
     return rev;
   }
 
-  /** appOS's AI gateway for this app, per UTC day. */
-  aiCharge(): boolean {
-    return chargeDay(this.ctx.storage.kv, "ai", LIMITS.aiCallsPerAppDay);
-  }
-
   /**
    * Verifies a signed bundle (sandbox rules, with the DID's keys as they are
    * now) and stores it by the SHA-512 of its inner .wbn. Storing changes no
@@ -570,7 +547,7 @@ export class Inbox extends DurableObject<Env> {
   }
 }
 
-// --- AI: each user's own key and per-app limits (ai-account.ts), then the backstop caps
+// --- AI: each user's own key and per-app spend limits (ai-account.ts)
 
 const REFUSALS: Record<string, (limit?: number | null) => Refusal> = {
   ask: () => ({ status: 403, type: "invalid_request_error", code: "ask", message: "The user hasn't allowed AI for this app yet. appOS is asking them." }),
@@ -579,19 +556,13 @@ const REFUSALS: Record<string, (limit?: number | null) => Refusal> = {
   "over-limit": (limit) => ({ status: 429, type: "rate_limit_exceeded", code: "over-limit", message: overLimitMessage(limit ?? null) }),
 };
 
-/** One user's calls for one app: their policy and key, the backstops, and the spend after. */
+/** One user's calls for one app: their policy and key, and the spend after. */
 function aiBudget(exports: any, user: string, app: string): CallBudget {
   const account = exports.AiAccount.getByName(user);
   return {
     async authorize() {
       const r: { apiKey: string } | { refused: string; limit?: number | null } = await account.begin(app);
       if (!("apiKey" in r)) return REFUSALS[r.refused](r.limit);
-      if (!(await exports.AppStore.getByName(app).aiCharge())) {
-        return { status: 429, type: "rate_limit_exceeded", code: "rate-limited", message: `This app used its ${LIMITS.aiCallsPerAppDay} AI calls for today.` };
-      }
-      if (!(await exports.KeyStore.getByName("platform").aiCharge())) {
-        return { status: 429, type: "rate_limit_exceeded", code: "rate-limited", message: "appOS's AI is out of calls for today." };
-      }
       return r;
     },
     async spend(model, usage) {

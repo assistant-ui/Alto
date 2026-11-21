@@ -23,7 +23,8 @@ import { frameAllow, readManifest, type FramePermission } from "../../../src/lib
 import { colorSchemeMessage, watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme";
 import { forwardFramePinch } from "../../../src/lib/frame-pinch";
 import { openExternal } from "../../../src/lib/external-link";
-import { serveAiPort, type AiService } from "./ai";
+import { aiBudget, browserSpendStore, serveAiPort, type AiService, type SpendStore } from "./ai";
+import { DEFAULT_LIMIT, parseLimit, type SpendLimit } from "../../../src/lib/ai-spend";
 
 /** The hosted sandbox: one origin per app identity. */
 export const DEFAULT_SANDBOX = "https://{key}.apps.auiusercontent.com";
@@ -75,6 +76,16 @@ export interface EmbedOptions {
   services?: Services;
   permissions?: Permissions;
   /**
+   * The app's daily AI spend limit in US dollars, per UTC day, as in appOS:
+   * $5 (DEFAULT_LIMIT) when missing, null for none, at most $10,000. Metered in this page per
+   * visitor (localStorage, per app), from each call's token usage and the
+   * model's list price. It stops a runaway app; it doesn't protect your
+   * gateway from callers that skip the page.
+   */
+  spendLimit?: SpendLimit;
+  /** Where spend is kept. Default: localStorage. */
+  spendStore?: SpendStore;
+  /**
    * Light or dark for the app. "system" (the default) follows this page's
    * prefers-color-scheme. Pass your site's own theme to have the app follow
    * your toggle. Sets the iframe's CSS color-scheme and tells the app, whose
@@ -99,7 +110,7 @@ export interface EmbedOptions {
 }
 
 /** What embedApp's handle can change without reloading the app. */
-export type LiveOptions = Omit<EmbedOptions, "src" | "sandbox">;
+export type LiveOptions = Omit<EmbedOptions, "src" | "sandbox" | "spendStore">;
 
 export interface Embed {
   /** Swaps services, permissions or callbacks; the app keeps running. */
@@ -264,6 +275,9 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     if (destroyed) return;
     const origin = sandboxOrigin(options.sandbox ?? DEFAULT_SANDBOX, bundle.key);
     const app: EmbeddedApp = { id: bundle.id, signed: bundle.signed, name: bundle.name, icon: bundle.icon, origin };
+    // Not a limit (missing, NaN, over MAX_LIMIT): the default, never none.
+    const limit = () => parseLimit(live.spendLimit) ?? DEFAULT_LIMIT;
+    const budget = aiBudget(app.id, limit, options.spendStore ?? browserSpendStore());
     live.onVerified?.(app);
     let expectAppLoad = false;
     // A sandbox that refuses to be framed (frame-ancestors) or is down never says so.
@@ -314,7 +328,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         }
         case "appos:ai": {
           const port = event.ports[0];
-          if (port) cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(app, "ai")));
+          if (port) cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(app, "ai"), budget));
           return;
         }
         case "appos:permission": {

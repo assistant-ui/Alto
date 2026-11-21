@@ -2,7 +2,7 @@
 // it provides services (AI today) and sets default permissions; the app runs
 // unchanged, in appOS's sandbox, on its own origin.
 //
-//   <AppOSApp src="/apps/assistant.swbn" services={{ ai: aiGateway({ url: "/api/ai" }) }} permissions={{ ai: "granted" }} colorScheme={theme} />
+//   <AppOSApp src="/apps/assistant.swbn" services={{ ai: aiGateway({ url: "/api/ai" }) }} permissions={{ ai: "granted" }} spendLimit={5} colorScheme={theme} />
 //
 // The backend end of aiGateway is appos-host/server. README.md has the
 // design and the security model.
@@ -22,6 +22,7 @@ export {
   type Permissions,
   type Services,
 } from "./embed";
-export { aiGateway, type AiGatewayOptions, type AiRequest, type AiService, type AiStreamPart } from "./ai";
+export { aiGateway, type AiGatewayOptions, type AiRequest, type AiService, type AiStreamPart, type SpendStore } from "./ai";
+export type { SpendLimit } from "../../../src/lib/ai-spend";
 export { AiError, type AiErrorCode, type AiErrorData } from "./ai-call";
 export type { ColorScheme, ColorSchemePreference } from "../../../src/lib/color-scheme";

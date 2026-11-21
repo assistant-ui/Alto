@@ -875,6 +875,80 @@ function openExternal(value, open = window.open.bind(window)) {
 	open(url, "_blank", "noopener,noreferrer");
 	return true;
 }
+// src/lib/ai-spend.ts
+var price = (input, output) => ({
+	input,
+	output,
+	cacheRead: input / 10,
+	cacheWrite: input * 1.25
+});
+/**
+* Anthropic's list prices (platform.claude.com pricing, November 2026). A
+* model id matches the longest key it starts with, so dated or suffixed ids
+* price as their family. Haiku 5.5 prompts over 100K tokens cost 5x; calls
+* here are capped well below that in practice, so it is not modeled.
+*/
+var AI_PRICES = {
+	"claude-fable-5-2": price(8, 40),
+	"claude-fable-5-1": price(10, 50),
+	"claude-fable-5": price(10, 50),
+	"claude-mythos-5-2": price(8, 40),
+	"claude-mythos-5-1": price(10, 50),
+	"claude-opus-5-5": price(4, 20),
+	"claude-opus-5": price(5, 25),
+	"claude-opus-4": price(5, 25),
+	"claude-sonnet-5-5": price(2, 10),
+	"claude-sonnet-5": price(2, 10),
+	"claude-sonnet-4-6": price(3, 15),
+	"claude-sonnet-4": price(3, 15),
+	"claude-haiku-5-5": price(.1, .5),
+	"claude-haiku-4": price(1, 5)
+};
+/** A model the table doesn't know costs as much as the dearest one, so a limit never under-counts. */
+var UNKNOWN_MODEL_PRICE = price(10, 50);
+function priceOf(model) {
+	let best;
+	for (const k of Object.keys(AI_PRICES)) if (model.startsWith(k) && (!best || k.length > best.length)) best = k;
+	return best ? AI_PRICES[best] : UNKNOWN_MODEL_PRICE;
+}
+var n = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+/** A call's cost in micro-dollars (millionths of a dollar), rounded up. */
+function costMicros(model, usage) {
+	if (!usage) return 0;
+	const p = priceOf(model);
+	const input = usage.inputTokens;
+	const output = usage.outputTokens;
+	let fresh, read, write;
+	if (typeof input === "object" && input) {
+		read = n(input.cacheRead);
+		write = n(input.cacheWrite);
+		fresh = input.noCache !== void 0 ? n(input.noCache) : Math.max(0, n(input.total) - read - write);
+	} else {
+		fresh = n(input);
+		read = write = 0;
+	}
+	const out = typeof output === "object" && output ? n(output.total) : n(output);
+	return Math.ceil(fresh * p.input + read * p.cacheRead + write * p.cacheWrite + out * p.output);
+}
+/** A limit as sent or stored, or undefined if it isn't one. */
+function parseLimit(v) {
+	if (v === null) return null;
+	if (typeof v !== "number" || !Number.isFinite(v)) return void 0;
+	const cents = Math.round(v * 100) / 100;
+	return cents > 0 && cents <= 1e4 ? cents : void 0;
+}
+var limitMicros = (limit) => limit === null ? Infinity : Math.round(limit * 1e6);
+/** "$5", "$2.50", "$0.004". */
+function formatUsd(dollars) {
+	if (dollars === 0) return "$0";
+	if (dollars < .01) return `$${dollars.toFixed(3)}`;
+	return Number.isInteger(dollars) ? `$${dollars}` : `$${dollars.toFixed(2)}`;
+}
+function formatLimit(limit) {
+	return limit === null ? "No limit" : `${formatUsd(limit)}/day`;
+}
+/** Limits are per UTC day, on every path. */
+var utcDay = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
 // packages/appos-host/src/ai.ts
 /**
 * An AiService that streams through the host's own backend: POST { model?,
@@ -946,14 +1020,62 @@ async function* parts(source) {
 		reader.releaseLock();
 	}
 }
+var SPEND_KEY = "appos-host:ai-spend";
+/** localStorage, or memory for this page load when the browser refuses it. */
+function browserSpendStore() {
+	let memory = null;
+	return {
+		get() {
+			try {
+				return localStorage.getItem(SPEND_KEY);
+			} catch {
+				return memory;
+			}
+		},
+		set(value) {
+			memory = value;
+			try {
+				localStorage.setItem(SPEND_KEY, value);
+			} catch {}
+		}
+	};
+}
+/** What an embedded app sees over its limit. */
+var embedOverLimitMessage = (limit) => `This app reached its AI spend limit for today on this site (${formatLimit(limit)}).`;
+function aiBudget(app, limit, store) {
+	const read = () => {
+		try {
+			const s = JSON.parse(store.get() ?? "null");
+			if (s && s.day === utcDay() && s.apps && typeof s.apps === "object") return s;
+		} catch {}
+		return {
+			day: utcDay(),
+			apps: {}
+		};
+	};
+	return {
+		check() {
+			const l = limit();
+			if ((read().apps[app] ?? 0) >= limitMicros(l)) throw new AiError("over-limit", embedOverLimitMessage(l));
+		},
+		meter(part, model) {
+			if (part.type !== "finish") return;
+			const micros = costMicros(model ?? "", part.usage);
+			if (!(micros > 0)) return;
+			const s = read();
+			s.apps[app] = (s.apps[app] ?? 0) + micros;
+			store.set(JSON.stringify(s));
+		}
+	};
+}
 /**
 * Serves one call on the app's port, as appOS's shell does
 * (src/lib/capabilities/ai.ts): { op: "stream", options, model? } in;
 * { part } messages, then { done } or { error }, out. { op: "abort" } stops
-* it. `allowed` runs the permission check (and prompt) first. Returns a
-* cleanup that aborts the call.
+* it. `allowed` runs the permission check (and prompt) first, then `budget`
+* the app's spend limit. Returns a cleanup that aborts the call.
 */
-function serveAiPort(port, service, allowed) {
+function serveAiPort(port, service, allowed, budget) {
 	const abort = new AbortController();
 	const send = (m) => {
 		try {
@@ -969,13 +1091,17 @@ function serveAiPort(port, service, allowed) {
 		try {
 			if (!service) throw new AiError("unavailable", "This site doesn't offer AI to its apps.");
 			if (!await allowed()) throw new AiError("denied", "AI is turned off for this app on this site.");
+			budget?.check();
 			const options = sanitizeAiOptions(msg.options);
 			const model = typeof msg.model === "string" ? msg.model : void 0;
+			let served = model;
 			for await (const part of parts(service({
 				options,
 				model,
 				signal: abort.signal
 			}))) {
+				if (part.type === "response-metadata" && typeof part.modelId === "string") served = part.modelId;
+				budget?.meter(part, served);
 				if (abort.signal.aborted) break;
 				const p = plainPart(part);
 				if (p) send({ part: p });
@@ -1154,6 +1280,8 @@ function embedApp(iframe, options) {
 			icon: bundle.icon,
 			origin
 		};
+		const limit = () => parseLimit(live.spendLimit) ?? 5;
+		const budget = aiBudget(app.id, limit, options.spendStore ?? browserSpendStore());
 		live.onVerified?.(app);
 		let expectAppLoad = false;
 		const silent = setTimeout(() => fail(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer. Check that it is reachable and lets ${location.origin} frame it.`)), READY_TIMEOUT_MS);
@@ -1212,7 +1340,7 @@ function embedApp(iframe, options) {
 				}
 				case "appos:ai": {
 					const port = event.ports[0];
-					if (port) cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(app, "ai")));
+					if (port) cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(app, "ai"), budget));
 					return;
 				}
 				case "appos:permission": {

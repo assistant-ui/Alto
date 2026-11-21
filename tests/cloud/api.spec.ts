@@ -470,7 +470,8 @@ test.describe("an app server (appos.server, docs/nextjs.md)", () => {
     expect(chat.status).toBe(200);
     expect(await chat.text()).toBe("fake reply to Say hi");
     const calls = (await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { model: string; text: string; key: string }[];
-    expect(calls.at(-1)).toMatchObject({ model: "claude-haiku-5-5", text: "Say hi", key: ALICE_KEY });
+    // Other tests call the fake in parallel: find this one's call.
+    expect(calls.filter((c) => c.text === "Say hi").at(-1)).toMatchObject({ model: "claude-haiku-5-5", key: ALICE_KEY });
 
     // An app without appos.server has none; an unknown build is unknown.
     const plain = await makeApp({ signer: await newSigner(), version: "1.0.0" });
@@ -546,8 +547,8 @@ test.describe("each user's AI (cloud/ai-account.ts)", () => {
     expect(r.status).toBe(200);
     expect(r.body.text).toBe("fake reply to go");
     expect(r.headers.get("x-appos-ai-refused")).toBeNull();
-    const calls = (await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { key: string }[];
-    expect(calls.at(-1)?.key).toBe(key);
+    const calls = (await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { key: string; text: string }[];
+    expect(calls.some((c) => c.key === key && c.text === "go")).toBe(true);
     const spent = (await (await user.fetch("/api/cloud/ai")).json()).apps[app.did];
     expect(spent).toEqual({ policy: { allowed: true, limit: 0.01 }, spent: 100 });
 
@@ -605,5 +606,30 @@ test.describe("each user's AI (cloud/ai-account.ts)", () => {
     expect(parts.find((p) => p.type === "text-delta")?.delta).toBe("fake reply to hey");
     expect(parts.at(-1).type).toBe("finish");
     expect((await (await user.fetch("/api/cloud/ai")).json()).apps[did].spent).toBe(100);
+  });
+
+  test("calls on the user's own key have no shared call caps, only the spend limit and 4,096 output tokens a call", async () => {
+    test.setTimeout(120_000);
+    const sub = `ai-nocap-${Date.now()}`;
+    const user = await Shell.as(sub);
+    const did = "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH";
+    await putJson(user, "/api/cloud/ai/apps", { [did]: { allowed: true, limit: null } });
+    await putJson(user, "/api/cloud/ai/key", { key: `sk-ant-test-${sub}-0123456789` });
+    const call = async (maxOutputTokens?: number) => {
+      const res = await user.fetch("/api/cloud/ai/call", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ app: did, model: "claude-haiku-5-5", options: { prompt: [{ role: "user", content: [{ type: "text", text: sub }] }], maxOutputTokens } }),
+      });
+      await res.text();
+      return res.status;
+    };
+    // The old backstop refused an app's 201st call of the day.
+    for (let i = 0; i < 205; i += 5) expect(await Promise.all([1, 2, 3, 4, 5].map(() => call()))).toEqual([200, 200, 200, 200, 200]);
+    expect(await call(100_000)).toBe(200);
+    const calls = ((await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { text: string; max_tokens: number }[]).filter((c) => c.text === sub);
+    expect(calls.length).toBe(206);
+    expect(calls.at(-1)?.max_tokens).toBe(4096);
+    expect((await (await user.fetch("/api/cloud/ai")).json()).apps[did].spent).toBe(206 * Math.ceil(5 * 0.1 + 4 * 0.5));
   });
 });

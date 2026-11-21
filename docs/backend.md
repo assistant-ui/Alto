@@ -509,7 +509,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 | Schedules | 100 pending per instance |
 | Notifications | 30 per instance per hour; 100 kept per user |
 | Live files | 512 KB each; 30 new per IP an hour, 200 a day; deleted after 90 days unopened ("Live files") |
-| AI gateway (app servers) | The user's own key and each app's daily spend limit; under those, 200 model calls per app per UTC day, 1,000 across apps, and 4,096 output tokens a call (docs/nextjs.md, "AI") |
+| AI gateway (app servers) | The user's own key and each app's daily spend limit; no call caps; 4,096 output tokens a call (docs/nextjs.md, "AI") |
 | Server secrets | 64 per app, 8 KB each (docs/nextjs.md, "Server secrets") |
 
 ## Logs
