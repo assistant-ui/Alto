@@ -56,6 +56,7 @@ export {
   type VerifyingKey,
 } from "../cloud/token";
 export { OriginError, bearerOf, checkShell, cliUrlApp } from "../cloud/routing";
+export { RELAY_LIMITS, relayClient, type RelayDelivery } from "../cloud/relay-client";
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 4;
+export const KIT_VERSION = 5;

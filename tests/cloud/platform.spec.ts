@@ -3,6 +3,7 @@
 // the real workers under wrangler dev, the mock accounts issuer, no browser.
 import { expect, test } from "@playwright/test";
 import { makeApp, newSigner } from "./apps";
+import { relayClient, type RelayDelivery } from "../../cloud/relay-client";
 import { Cli, Frame, Shell, auiToken } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
@@ -209,5 +210,45 @@ test.describe("webhooks", () => {
     // A deleted actor's URL is dead.
     expect((await alice.fetch(`${a}/_delete`, { method: "POST", body: "{}" })).status).toBe(200);
     expect((await post(url)).status).toBe(404);
+  });
+});
+
+test.describe("the webhook relay", () => {
+  test("a host only its owner reaches gets deliveries through the cloud: 202 to the sender, pulled and acknowledged by the host", async () => {
+    const owner = `relay-${uniq()}`;
+    const client = relayClient({ cloud: "http://localhost:10071", token: () => auiToken(owner) });
+    const relay = await client.register();
+    expect(relay.url).toMatch(/^http:\/\/localhost:10071\/api\/cloud\/hook\/relay\/[A-Za-z0-9_-]{16,32}\/[A-Za-z0-9_-]{32}$/);
+    // Nothing waiting: a pull that doesn't wait answers at once.
+    expect(await client.once(relay, async () => {}, 0)).toBe(0);
+    const send = (url: string, headers: Record<string, string> = {}, body = '{"action":"opened"}') =>
+      fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-hub-signature-256": "sha256=abc", ...headers }, body });
+    // A pull that is waiting gets the delivery as it arrives.
+    const got: RelayDelivery[] = [];
+    const waiting = client.once(relay, async (d) => void got.push(d), 10);
+    await new Promise((r) => setTimeout(r, 300));
+    const sent = await send(relay.url, { cookie: "a=b", authorization: "Bearer x" });
+    expect(sent.status).toBe(202);
+    expect(await waiting).toBe(1);
+    const headers = Object.fromEntries(got[0]!.headers);
+    expect([new TextDecoder().decode(got[0]!.body), headers["x-github-event"], headers["x-hub-signature-256"], headers.cookie, headers.authorization]).toEqual(['{"action":"opened"}', "pull_request", "sha256=abc", undefined, undefined]);
+    // Acknowledged: it doesn't come again. One the host failed on does.
+    expect(await client.once(relay, async () => {}, 0)).toBe(0);
+    expect((await send(relay.url, {}, "second")).status).toBe(202);
+    await expect(client.once(relay, async () => Promise.reject(new Error("actor down")), 0)).rejects.toThrow("actor down");
+    const again: string[] = [];
+    expect(await client.once(relay, async (d) => void again.push(new TextDecoder().decode(d.body)), 0)).toBe(1);
+    expect(again).toEqual(["second"]);
+    // A wrong key and an unknown relay: the same 404. Never from a page; only its owner pulls.
+    expect((await send(relay.url.replace(/[^/]+$/, "A".repeat(32)))).status).toBe(404);
+    expect((await send(relay.url.replace(/relay\/[^/]+\//, `relay/${"B".repeat(22)}/`))).status).toBe(404);
+    expect((await send(relay.url, { origin: "https://evil.example" })).status).toBe(403);
+    const stranger = relayClient({ cloud: "http://localhost:10071", token: () => auiToken(`other-${uniq()}`) });
+    await expect(stranger.once(relay, async () => {}, 0)).rejects.toThrow("404");
+    expect((await fetch(relay.pull)).status).toBe(401);
+    expect((await fetch(relay.pull, { headers: { authorization: `Bearer ${await auiToken(owner)}`, origin: "http://localhost:10071" } })).status).toBe(403);
+    // Removed: its URL is dead.
+    await client.remove(relay);
+    expect((await send(relay.url)).status).toBe(404);
   });
 });

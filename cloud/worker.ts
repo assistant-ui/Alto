@@ -72,6 +72,7 @@ import {
 } from "../src/lib/actors/model";
 import { ShareRoom, shareRoute } from "./share";
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
+import { HookRelay, relayRoute } from "./relay";
 import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
@@ -1577,7 +1578,7 @@ function forwardedHeaders(request: Request): Headers {
 
 let authAdapter: AuthAdapter | undefined;
 
-export { ShareRoom, LiveFile, FileQuota, AiAccount };
+export { ShareRoom, LiveFile, FileQuota, AiAccount, HookRelay };
 
 /** On an app server's response: a model call it made was refused ("ask", "denied", "no-key", "over-limit"). */
 const AI_REFUSED_HEADER = "x-appos-ai-refused";
@@ -1657,6 +1658,13 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         const err = e as { message?: string; status?: number };
         return fail("bad-secrets", err.message ?? String(e), typeof err.status === "number" ? err.status : 400);
       }
+    }
+    // The webhook relay for hosts only their owner reaches (cloud/relay.ts): a sender's delivery needs no
+    // sign-in (the URL's key); the host's own calls carry its owner's accounts token, like a CLI's.
+    if (path.startsWith("/hook/relay/") || path === "/cli/relay" || path.startsWith("/cli/relay/")) {
+      const owner = path.startsWith("/cli/") ? await this.#user(request) : undefined;
+      const relayed = await relayRoute(request, path, owner, shellOrigins(this.env)[0] ?? "", this.ctx.exports);
+      if (relayed) return relayed;
     }
     // A webhook delivery to an actor (env.appos.webhookUrl()): no sign-in; the path's key names the actor.
     const hook = /^\/hook\/([^/]+)\/([^/]+)\/([A-Za-z0-9_-]{16,64})$/.exec(path);

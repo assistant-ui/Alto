@@ -116,18 +116,18 @@ body and no caller; the handler checks the sender. The URL must be reachable by 
 
 - A host on the public internet (the cloud) serves it itself: `<host>/api/cloud/hook/<DID>/<actor id>/<key>`.
 - A host only its owner's devices reach (nomOS is on a tailnet: the shell reaches it from the owner's
-  browser, GitHub cannot) answers a **relay** URL on the cloud host. **Specified here, not built yet:**
-  - the personal host, signed in to the cloud as its owner, asks once per actor:
-    `POST <cloud>/api/cloud/relay` → `{ id, url, pull }`. `url` is public
+  browser, GitHub cannot) answers a **relay** URL on the cloud host (`cloud/relay.ts`; the host's end is
+  `relayClient` in the host kit):
+  - the personal host, signed in to the cloud as its owner (a device login, like a CLI), asks once per actor:
+    `POST <cloud>/api/cloud/cli/relay` → `{ id, url, pull }`. `url` is public
     (`<cloud>/api/cloud/hook/relay/<id>/<key>`) and is what `webhookUrl()` answers;
-  - the cloud keeps each delivery (headers and body, up to 1 MB, 100 waiting, 3 days) and answers the sender
-    202;
-  - the personal host holds an outbound stream to `pull` and gets each delivery, hands it to the actor's
-    `onWebhook`, and acknowledges it; an unacknowledged one is sent again (at least once, like schedules);
-  - the kit will carry both ends (`relayClient` for a host, the relay itself in the cloud worker).
-  An app sees no difference: a URL from `webhookUrl()`, deliveries to `onWebhook`. Until the relay exists, a
-  tailnet-only host answers `webhookUrl()` with an error and the app's webhook feature is off there; this is
-  a host gap on the list below, not an app difference to design around.
+  - the cloud keeps each delivery (the sender's headers and body, up to 1 MB, 100 waiting, 3 days) and
+    answers the sender 202;
+  - the personal host holds a request open to `pull` (`GET …/pull?wait=25`), gets what is waiting, hands
+    each delivery to the actor's `onWebhook`, and acknowledges (`POST …/ack { upTo }`); one it did not
+    acknowledge comes again (at least once, like schedules).
+  An app sees no difference: a URL from `webhookUrl()`, deliveries to `onWebhook`. The one thing a sender can
+  tell apart is the status: 202 from a relay, the handler's own from a host that takes the POST itself.
 
 ## 5. Notices
 
@@ -163,7 +163,7 @@ runs actors from verified bundles with their own SQLite and the same platform mo
 Still to do there, each against this page and none of it in an app:
 
 - the kit: it vendors version 3; version 4 only adds exports (`Schedules`, the auth adapters, app tokens,
-  the request checks) and changes no wire, so taking it changes nothing until they are mounted;
+  the request checks) and changes no wire, so taking it changes nothing until they are mounted (version 5 adds `relayClient`);
 - ids: actors there get the fixed user `simon`; map to the configured member id at the actor boundary
   ("Ids" above) before any actor stores one;
 - streaming response bodies: its actor process (the runtime's actor loader) answers over IPC with a buffered
@@ -172,7 +172,8 @@ Still to do there, each against this page and none of it in an app:
   the events lane and the live stream of any app wait on it;
 - the wall-clock stop is 30 s per call there and CPU is not measured; that fits "Limits" as written, and a
   streamed response must not be cut by it;
-- the webhook relay (section 4): until it exists `webhookUrl()` fails there;
+- webhooks: mount `relayClient` (register per actor, keep `{ id, url, pull }`, run the pull loop, hand
+  deliveries to `onWebhook`) and answer `webhookUrl()` with the relay's `url`;
 - `schedule()` (mount `Schedules` over Pinboard's `ctx.alarm`), `notify()`, `profiles()`, `webhookUrl()`
   and the hook route;
 - the auth adapter (`singleUserAuth`, with a page that approves device codes behind the host's own sign-in)

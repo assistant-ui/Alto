@@ -273,4 +273,20 @@ export declare function checkShell(request: Request, claims: { aud: string; lbl:
 /** The app DID in an actor's CLI URL, <host>/api/cloud/cli/app/<DID>/actor/<id>[/…]. */
 export declare function cliUrlApp(raw: string): string | undefined;
 
+// --- The webhook relay, a personal host's end (cloud/relay-client.ts)
+export interface RelayDelivery {
+  seq: number;
+  at: number;
+  headers: [string, string][];
+  body: Uint8Array;
+}
+export declare const RELAY_LIMITS: { readonly bodyBytes: number; readonly waiting: number; readonly keepMs: number; readonly perMinute: number; readonly waitS: number };
+export declare function relayClient(options: { cloud: string; token: () => Promise<string | null>; fetch?: typeof fetch }): {
+  /** A new relay: `url` is what env.appos.webhookUrl() answers. */
+  register(): Promise<{ id: string; url: string; pull: string }>;
+  once(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, waitS?: number): Promise<number>;
+  run(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, signal?: AbortSignal): Promise<void>;
+  remove(relay: { id: string }): Promise<void>;
+};
+
 export declare const KIT_VERSION: number;

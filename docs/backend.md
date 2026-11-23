@@ -301,7 +301,9 @@ reaches only `onWebhook`.
   page), anything but `POST`, bodies over 1 MB (413), more than 120
   deliveries a minute per actor (429). A wrong key, an actor that never
   asked for a URL, a deleted or unknown actor: the same 404.
-- `onWebhook` can't be called over `_rpc`. Cloud only.
+- `onWebhook` can't be called over `_rpc`.
+- A host that the internet can't reach (a Mac on a tailnet) gets its deliveries through this cloud's relay
+  (`cloud/relay.ts`; docs/host-contract.md, "Webhooks"): the sender gets 202, the host pulls and acknowledges.
 
 ## No fetch path to a backend
 
