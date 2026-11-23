@@ -6,6 +6,12 @@
 // Authorize signs in whoever the `mock_user` cookie names, or shows a
 // one-field form: tests sign in as "alice" or "bob".
 //
+// Sign-out: like accounts (assistant-internal apps/accounts/lib/oidc/
+// logout-hint.ts), tokens carry a `logout_hint` proof of the browser's
+// session (`mock_sid`) and the client, and end-session ends the session only
+// for a matching proof and the client's own post-logout URI; anything else
+// gets a confirmation page and keeps the session.
+//
 // Public fetches: the cloud's test env sends every DID document, feed and
 // bundle fetch to /fetch?url=…; tests register answers with
 // POST /__control/route { url, status?, contentType?, body (base64) }.
@@ -13,6 +19,7 @@
 // Anthropic: appOS's AI gateway (cloud/ai.ts) sends its model calls to
 // /__mock/anthropic/v1/messages in tests (APPOS_TEST_AI); GET
 // /__control/ai-calls lists them.
+import { createHmac, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createLocalIssuer } from "aui-auth/testing";
 import { fakeAnthropicResponse, type FakeCall } from "./fake-anthropic.ts";
@@ -32,6 +39,14 @@ const ORGS: Record<string, { id: string; slug: string; role: string }[]> = {
   carol: [{ id: "org_aui", slug: "assistant-ui", role: "member" }],
 };
 const orgsOf = (sub: string) => ORGS[sub] ?? [];
+
+/** The accounts session's proof for a client, as accounts signs it into a first-party app's tokens. */
+const SECRET = randomBytes(32);
+const logoutHint = (sid: string, clientId: string) => createHmac("sha256", SECRET).update(`${sid}\0${clientId}`).digest("base64url");
+/** Each client's post-logout URI, from the redirect URI it signed in with (accounts registers `<origin>/api/auth/logout-complete`). */
+const postLogout = new Map<string, string>();
+/** Sessions end-session ended, for tests. */
+const ended: string[] = [];
 
 type Route = { status: number; contentType: string; body: Buffer };
 const routes = new Map<string, Route>();
@@ -103,6 +118,15 @@ createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       return void res.end(JSON.stringify(aiCalls));
     }
+    // Whether accounts still honours a refresh token (aui-auth revokes the app's own on sign-out).
+    if (url.pathname === "/__control/revoked") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return void res.end(JSON.stringify({ revoked: issuer.isRevoked(url.searchParams.get("token") ?? "") }));
+    }
+    if (url.pathname === "/__control/ended") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return void res.end(JSON.stringify(ended));
+    }
     if (url.pathname === "/__control/hits") {
       res.writeHead(200, { "content-type": "application/json" });
       return void res.end(JSON.stringify(Object.fromEntries(hits)));
@@ -122,24 +146,46 @@ createServer(async (req, res) => {
     if (url.pathname === "/__mock/login") {
       const sub = url.searchParams.get("sub") ?? "";
       const next = url.searchParams.get("next") ?? "/";
-      res.writeHead(302, { "set-cookie": `mock_user=${encodeURIComponent(sub)}; Path=/`, location: next });
+      res.writeHead(302, {
+        "set-cookie": [`mock_user=${encodeURIComponent(sub)}; Path=/; HttpOnly`, `mock_sid=${randomBytes(16).toString("base64url")}; Path=/; HttpOnly`],
+        location: next,
+      });
       return void res.end();
     }
     if (url.pathname === "/api/auth/oauth2/authorize") {
       const sub = cookie(req, "mock_user");
-      if (!sub) {
+      const sid = cookie(req, "mock_sid");
+      if (!sub || !sid) {
         res.writeHead(200, { "content-type": "text/html" });
         return void res.end(LOGIN_PAGE(url.href));
       }
       // An avatar on another host, like accounts' Google and GitHub pictures
       // (tests answer or fail it with a browser route).
-      const claims = { name: sub, email: emailOf(sub), picture: `https://avatars.mock.test/${encodeURIComponent(sub)}.png`, orgs: orgsOf(sub) };
+      const clientId = url.searchParams.get("client_id") ?? "";
+      const redirect = url.searchParams.get("redirect_uri");
+      if (redirect) postLogout.set(clientId, new URL("/api/auth/logout-complete", redirect).href);
+      const claims = {
+        name: sub,
+        email: emailOf(sub),
+        picture: `https://avatars.mock.test/${encodeURIComponent(sub)}.png`,
+        orgs: orgsOf(sub),
+        logout_hint: logoutHint(sid, clientId),
+      };
       res.writeHead(302, { location: issuer.authorize(url.href, { sub, claims }) });
       return void res.end();
     }
     if (url.pathname === "/api/auth/oauth2/end-session") {
-      const back = url.searchParams.get("post_logout_redirect_uri") ?? "/";
-      res.writeHead(302, { location: back, "set-cookie": "mock_user=; Path=/; Max-Age=0" });
+      const q = url.searchParams;
+      const sid = cookie(req, "mock_sid");
+      const clientId = q.get("client_id") ?? "";
+      const back = q.get("post_logout_redirect_uri") ?? "";
+      const proven = sid !== undefined && postLogout.get(clientId) === back && q.get("logout_hint") === logoutHint(sid, clientId);
+      if (!proven) {
+        res.writeHead(200, { "content-type": "text/html" });
+        return void res.end(`<!doctype html><meta charset="utf-8"><title>Mock accounts</title><h1>Sign out of assistant-ui?</h1>`);
+      }
+      ended.push(sid);
+      res.writeHead(302, { location: back, "set-cookie": ["mock_user=; Path=/; Max-Age=0", "mock_sid=; Path=/; Max-Age=0"] });
       return void res.end();
     }
     if (url.pathname.startsWith("/api/auth/")) {

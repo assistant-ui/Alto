@@ -228,6 +228,16 @@ Cloud backends need an assistant-ui account.
   `/api/auth/*` and `/api/cloud/*` (except public bundle downloads).
 - **Cookies:** the access and refresh tokens are host-only cookies
   (`__Host-aui.at`, `__Host-aui.rt`), which page scripts never see.
+- **Sign out** signs out of assistant-ui too. It is a top-level POST form to
+  `/api/auth/logout` (`signOut` in `src/lib/cloud.ts`), never a fetch:
+  aui-auth revokes the refresh token at accounts (RFC 7009), clears the
+  cookies, and redirects the browser to accounts' end-session with the
+  access token's `logout_hint` proof. Accounts ends its session, and every
+  app's refresh token under it, then returns to `/api/auth/logout-complete`
+  and Home. The CSP's `form-action` lists this origin and the issuer's,
+  because browsers check a form's redirects too. An access token already
+  issued still verifies until it expires (10 minutes), and an app token
+  until its hour is up.
 - **The cloud** verifies the access token itself on every ShellEntry call:
   JWKS, `typ` `at+jwt`, issuer, audience (the dashboard origin), user (not
   service, no actor). The user id is the token's `sub`, the accounts user

@@ -15,6 +15,7 @@
 // AppEntry: app backend requests the shell relays from an app's handle.
 import { createAuth, resolveEnvironment, type AuiJson } from "aui-auth";
 import aui from "../aui.json";
+import { csp } from "./csp";
 import { isStoreMember, isStorePath } from "./store";
 
 interface Env {
@@ -45,24 +46,6 @@ function signInReady(env: Env) {
 /** App origins (production; the test env names its local sandbox in APPOS_APPS_SRC). */
 const APPS_SRC = "https://*.apps.auiusercontent.com";
 
-const csp = (apps: string) =>
-  [
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    // https: for account avatars (Google, GitHub, …); connect-src allows as much.
-    "img-src 'self' data: blob: https:",
-    // Install from URL fetches bundles from anywhere over https. The voice
-    // capability streams to ElevenLabs' realtime socket (src/lib/capabilities).
-    `connect-src 'self' https: wss://api.elevenlabs.io ${apps}`,
-    `frame-src ${apps}`,
-    "worker-src 'self' blob:",
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-    "frame-ancestors 'none'",
-  ].join("; ");
-
 let auth: ReturnType<typeof createAuth> | undefined;
 let issuer: string | undefined;
 function authFor(env: Env) {
@@ -76,6 +59,17 @@ function authFor(env: Env) {
     auth = createAuth({ ...where, errorPath: "/", afterLogoutPath: "/" });
   }
   return auth;
+}
+
+/** The accounts issuer, once sign-in is set up (the CSP lets Sign out's form go there). */
+function issuerOf(env: Env): string | undefined {
+  if (!signInReady(env)) return undefined;
+  try {
+    authFor(env);
+  } catch {
+    return undefined;
+  }
+  return issuer;
 }
 
 /** The part of the Workers execution context this file uses. */
@@ -391,7 +385,7 @@ export default {
     h.set("Referrer-Policy", "strict-origin-when-cross-origin");
     h.set("X-Frame-Options", "DENY");
     if ((h.get("Content-Type") ?? "").startsWith("text/html")) {
-      h.set("Content-Security-Policy", csp(env.APPOS_APPS_SRC ?? APPS_SRC));
+      h.set("Content-Security-Policy", csp(env.APPOS_APPS_SRC ?? APPS_SRC, issuerOf(env)));
       h.set("Cache-Control", "no-cache");
     } else if (pathname === "/sw.js" || pathname === "/manifest.webmanifest") {
       // The PWA's service worker and manifest: always checked for updates.

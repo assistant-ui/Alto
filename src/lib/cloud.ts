@@ -91,10 +91,30 @@ export function restoreReturnHash() {
   }
 }
 
-export async function signOut() {
-  await fetch("/api/auth/logout", { method: "POST", redirect: "manual", credentials: "same-origin" }).catch(() => {});
+/**
+ * Signs out of appOS and of assistant-ui. A top-level POST to aui-auth's
+ * /api/auth/logout, never a fetch: the worker revokes this sign-in's refresh
+ * token (RFC 7009) and clears its cookies, then sends the browser to accounts'
+ * end-session with the token's logout proof, which ends the accounts session
+ * (and every app's refresh token under it) and comes back to
+ * /api/auth/logout-complete, then Home. A fetch can't follow that redirect:
+ * accounts' session cookie only goes along on a top-level navigation, so the
+ * accounts session stayed and the next sign-in went straight through.
+ * POST, because link prefetching runs a GET; same-origin, which aui-auth checks.
+ */
+export function signOut(doc: Pick<Document, "createElement" | "body"> = document) {
   tokens.clear();
-  await loadAccount(true);
+  try {
+    sessionStorage.removeItem(RETURN_HASH);
+  } catch {
+    /* storage blocked */
+  }
+  const form = doc.createElement("form");
+  form.method = "post";
+  form.action = "/api/auth/logout";
+  form.hidden = true;
+  doc.body.append(form);
+  form.submit();
 }
 
 // --- Bundles

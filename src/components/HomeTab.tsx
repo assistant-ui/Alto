@@ -132,7 +132,7 @@ export function HomeMenu({ anchor, onDone }: { anchor: HTMLElement | null; onDon
       {user && (
         <>
           <hr />
-          {item("Sign out", () => void signOut())}
+          {item("Sign out", () => signOut())}
         </>
       )}
       <p className="home-menu-version" data-testid="appos-version">
