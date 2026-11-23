@@ -171,6 +171,41 @@ test.describe("schedules", () => {
   });
 });
 
+test.describe("subrequest budget", () => {
+  // A facet's subrequests are charged to a stream it holds open, whichever request made them (cloud/facet-budget.ts).
+  // The supervisor restarts the facet before its calls reach the cap; the test stack restarts after 25.
+  test("an actor that holds a stream and keeps calling env.appos restarts before its cap: the stream ends, calls go on, storage stays", async () => {
+    const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+    const alice = await Frame.open(await Shell.as(`b-${uniq()}`), app, "1.0.0");
+    const a = await alice.actor();
+    expect((await alice.fetch(`${a}/`, { method: "POST", body: "kept" })).status).toBe(200);
+    const first = (await alice.rpc<string>(a, "boot")).result;
+
+    const stream = await alice.fetch(`${a}/events`);
+    expect(stream.status).toBe(200);
+    const reader = stream.body!.getReader();
+    const ended = (async () => {
+      for (;;) {
+        const r = await reader.read().catch(() => ({ done: true }));
+        if (r.done) return true;
+      }
+    })();
+
+    // Under the restart line: the same facet, the stream still open.
+    expect((await alice.rpc(a, "platformCalls", 20)).result).toBe(20);
+    expect((await alice.rpc<string>(a, "boot")).result).toBe(first);
+    // Over it: the next call runs on a new facet, and the stream the old one held ends.
+    expect((await alice.rpc(a, "platformCalls", 10)).result).toBe(10);
+    const second = (await alice.rpc<string>(a, "boot")).result;
+    expect(second).not.toBe(first);
+    expect(await Promise.race([ended, new Promise((r) => setTimeout(() => r(false), 10_000))])).toBe(true);
+    expect((await alice.json(`${a}/x`)).body.note).toBe("kept");
+    // Requests and schedules keep working on the new facet.
+    expect((await alice.rpc(a, "platformCalls", 5)).result).toBe(5);
+    expect((await alice.rpc<string>(a, "boot")).result).toBe(second);
+  });
+});
+
 test.describe("webhooks", () => {
   test("an actor's webhook URL delivers a POST to onWebhook with no caller; nothing else reaches it", async () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });

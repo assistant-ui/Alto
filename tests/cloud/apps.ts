@@ -105,6 +105,9 @@ export class Probe extends DurableObject {
   }
   scheduled() { return this.ctx.storage.kv.get("scheduled") ?? null; }
   async notifyMe(title) { return this.env.appos.notify({ title }); }
+  // This facet instance (new after a restart), and n env.appos calls.
+  boot() { return (this.bootId ??= crypto.randomUUID()); }
+  async platformCalls(n) { for (let i = 0; i < n; i++) await this.env.appos.members(); return n; }
 }
 `;
 

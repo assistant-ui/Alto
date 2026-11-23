@@ -75,6 +75,7 @@ import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { HookRelay, relayRoute } from "./relay";
 import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
+import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { BlobError, Blobs, type BlobObjects } from "./blobs";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
@@ -117,6 +118,8 @@ export interface Env {
   APPOS_AI_KEYS_SECRET?: string;
   /** Tests only: the AI gateway's model calls go to `${APPOS_TEST_AI}/v1/messages`. */
   APPOS_TEST_AI?: string;
+  /** Tests only: an actor's facet restarts after this many env.appos calls (FACET_BUDGET.restartAt). */
+  APPOS_TEST_FACET_RESTART_AT?: string;
 }
 
 /** The little of R2 the blob store uses. */
@@ -156,6 +159,7 @@ export const LIMITS = {
   storageBytes: 64 * 1024 * 1024,
   /** Per invocation of app code. */
   cpuMs: 5000,
+  /** Per request of an app's server. An actor's facet has FACET_BUDGET (cloud/facet-budget.ts). */
   subRequests: 50,
   /** Pending schedules per instance (cloud/schedules.ts has the rest of their rules). */
   schedules: SCHEDULE_LIMITS.pending,
@@ -763,9 +767,16 @@ export class AppRunner extends DurableObject<Env> {
   #writes = 0;
   #feedChecked = new Map<string, number>();
   #schedules: Schedules;
+  /** What the running facet called through env.appos, and when to restart it (cloud/facet-budget.ts). */
+  #budget: FacetBudget;
+  /** Calls into the facet now running (#withFacet). */
+  #busy = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    const restartAt = env.APPOS_TEST_FACET_RESTART_AT;
+    if (restartAt && env.APPOS_ENV === "production") throw new Error("APPOS_TEST_FACET_RESTART_AT is set in production");
+    this.#budget = new FacetBudget(restartAt ? Number(restartAt) : undefined);
     this.#schedules = new Schedules({
       exec: (query, ...params) => ctx.storage.sql.exec(query, ...params).toArray() as Record<string, unknown>[],
       setAlarm: (at) => (at === null ? ctx.storage.deleteAlarm() : ctx.storage.setAlarm(at)),
@@ -861,7 +872,7 @@ export class AppRunner extends DurableObject<Env> {
         return this.#membersCall(request, meta, isOwner);
       case "_profiles":
         if (request.method !== "GET") return fail("method", "GET.", 405);
-        return json({ profiles: await this.platformProfiles() });
+        return json({ profiles: await this.#profiles() });
       case "_invite":
         return this.#invite(request, roles);
       case "_info":
@@ -879,12 +890,13 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method !== "GET" && request.method !== "HEAD" && (await this.#overQuota())) {
       return fail("storage-full", `This instance is over its ${LIMITS.storageBytes >> 20} MB storage quota.`, 507);
     }
-    const facet = await this.#facet();
     if (target.call === "_rpc") {
       const body = (await request.json().catch(() => null)) as { method?: unknown; args?: unknown } | null;
       if (!body || typeof body.method !== "string") return fail("bad-rpc", "Send { method, args }.", 400);
       try {
-        const result = await facet.__apposRpc(body.method, Array.isArray(body.args) ? body.args : [], { user, roles });
+        const result = await this.#withFacet((facet) =>
+          facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles }),
+        );
         return json({ result: result === undefined ? null : result });
       } catch (e) {
         return fail("rpc-error", e instanceof Error ? e.message : String(e), 400);
@@ -898,7 +910,7 @@ export class AppRunner extends DurableObject<Env> {
     headers.set("x-appos-roles", roles.join(","));
     const body = await bodyBytes(request);
     if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
-    return facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" }));
+    return this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
   }
 
   /** The shell's Delete, Restore and Delete now. Only the owner; shared people remove it from their Home instead. */
@@ -1122,8 +1134,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#kv.put("running", next);
     this.#kv.delete("pending");
     log("upgraded", { app: record.did, from: running.version, to: record.version, reason });
-    const facet = await this.#facet();
-    await facet.__apposUpgrade(running.version, record.version);
+    await this.#withFacet((facet) => facet.__apposUpgrade(running.version, record.version));
     return true;
   }
 
@@ -1152,10 +1163,16 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#facetHash && this.#facetHash !== running.bundleHash) {
       this.ctx.facets.abort("app", new Error("upgraded"));
       this.#attached = false;
+    } else if (this.#attached && this.#budget.restartDue(this.#busy)) {
+      // Near or over its subrequest cap: a new facet, which ends the streams the old one was charging.
+      log("facet-restarted", { app: meta.app, calls: this.#budget.calls });
+      this.ctx.facets.abort("app", new Error("The actor restarted; try again."));
+      this.#attached = false;
     }
     this.#facetHash = running.bundleHash;
     const facet = this.ctx.facets.get("app", async () => {
-      const worker = this.env.LOADER.get(`appos:${RUNTIME_VERSION}:${running.bundleHash}`, async () => {
+      // The cap is in the id: a warm isolate loaded with another cap is not reused.
+      const worker = this.env.LOADER.get(`appos:${RUNTIME_VERSION}:${FACET_BUDGET.subRequests}:${running.bundleHash}`, async () => {
         const stored: { record: Deployed; code: string } | null = await this.#store(running.did).code(running.bundleHash);
         if (!stored || (await sha256Hex(new TextEncoder().encode(stored.code))) !== running.codeHash) {
           throw new Error("The stored backend does not match its verified hash.");
@@ -1170,7 +1187,7 @@ export class AppRunner extends DurableObject<Env> {
             running.network === "none"
               ? null
               : this.ctx.exports.Gateway({ props: { allow: running.network, app: running.did } }),
-          limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests },
+          limits: { cpuMs: LIMITS.cpuMs, subRequests: FACET_BUDGET.subRequests },
           tails: [this.ctx.exports.Tail({ props: { app: running.did } })],
         };
       });
@@ -1184,15 +1201,33 @@ export class AppRunner extends DurableObject<Env> {
         instance: { className: meta.className, name: meta.name, owner: meta.owner },
       });
       this.#attached = true;
+      this.#budget.reset();
     }
     return facet;
+  }
+
+  /**
+   * One call into the facet. The facet restarts only between such calls (unless it is over its cap), and a call
+   * that failed on the cap restarts it before the next one.
+   */
+  async #withFacet<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
+    const facet = await this.#facet();
+    this.#busy++;
+    try {
+      return await fn(facet);
+    } catch (e) {
+      this.#budget.failed(e);
+      throw e;
+    } finally {
+      this.#busy--;
+    }
   }
 
   async #overQuota(): Promise<boolean> {
     const usage = this.#kv.get<{ size: number; at: number }>("usage");
     const stale = !usage || (usage.size > LIMITS.storageBytes ? Date.now() - usage.at > 10_000 : ++this.#writes % 25 === 0);
     if (stale && this.#running()) {
-      const size = Number(await (await this.#facet()).__apposSize());
+      const size = Number(await this.#withFacet((facet) => facet.__apposSize()));
       this.#kv.put("usage", { size, at: Date.now() });
       // For the Files app: what each file holds (best effort).
       const meta = this.#meta();
@@ -1283,6 +1318,7 @@ export class AppRunner extends DurableObject<Env> {
     return this.#blobStore;
   }
   async #blobCall<T>(fn: (b: Blobs) => T | Promise<T>): Promise<T> {
+    this.#budget.charge();
     try {
       return await fn(await this.#blobs());
     } catch (e) {
@@ -1309,14 +1345,17 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   platformSchedule(at: unknown, data: unknown): Promise<string> {
+    this.#budget.charge();
     return this.#schedules.schedule(at, data);
   }
 
   platformCancel(id: unknown): Promise<boolean> {
+    this.#budget.charge();
     return this.#schedules.cancel(id);
   }
 
   async platformNotify(message: unknown): Promise<boolean> {
+    this.#budget.charge();
     const meta = this.#meta()!;
     const m = (typeof message === "string" ? { title: message } : message) as { title?: unknown; body?: unknown; user?: unknown } | null;
     if (!m || typeof m.title !== "string" || !m.title.trim()) throw new Error("notify({ title, body?, user? })");
@@ -1339,6 +1378,7 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   platformMembers() {
+    this.#budget.charge();
     const meta = this.#meta()!;
     const g = this.#grants();
     return { owner: meta.owner, members: Object.keys(g.grants), roles: g.grants };
@@ -1350,6 +1390,7 @@ export class AppRunner extends DurableObject<Env> {
    * so it reaches request logs. It only says "deliver to this actor": onWebhook checks who sent it.
    */
   platformWebhookUrl(): string {
+    this.#budget.charge();
     const meta = this.#meta()!;
     let key = this.#kv.get<string>("hook");
     if (!key) {
@@ -1389,8 +1430,9 @@ export class AppRunner extends DurableObject<Env> {
     const started = Date.now();
     let res: Response;
     try {
-      const facet = await this.#facet();
-      res = await facet.fetch(new Request("https://actor.invalid/_webhook", { method: "POST", headers, body: body as BodyInit }));
+      res = await this.#withFacet((facet) =>
+        facet.fetch(new Request("https://actor.invalid/_webhook", { method: "POST", headers, body: body as BodyInit })),
+      );
     } catch (e) {
       log("webhook-error", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
       res = fail("backend-error", "The actor's webhook handler failed.", 500);
@@ -1418,7 +1460,12 @@ export class AppRunner extends DurableObject<Env> {
    * opened this actor, from what appOS last saw of them (their Inbox). Someone
    * who never signed in to appOS has an id and a role only. No email, ever.
    */
-  async platformProfiles(): Promise<{ id: string; role: Role; name?: string; image?: string }[]> {
+  platformProfiles(): Promise<{ id: string; role: Role; name?: string; image?: string }[]> {
+    this.#budget.charge();
+    return this.#profiles();
+  }
+
+  async #profiles(): Promise<{ id: string; role: Role; name?: string; image?: string }[]> {
     const meta = this.#meta()!;
     const g = this.#grants();
     const ids = [meta.owner, ...Object.keys(g.grants).filter((u) => u !== meta.owner)];
@@ -1453,12 +1500,10 @@ export class AppRunner extends DurableObject<Env> {
    * cloud/schedules.ts, the same on every host.
    */
   async alarm() {
-    let facet: FacetStub | undefined;
     await this.#schedules.run(
       this.#running()
         ? async (id, data, info) => {
-            facet ??= await this.#facet();
-            await facet.__apposScheduled(id, data, info);
+            await this.#withFacet((facet) => facet.__apposScheduled(id, data, info));
           }
         : undefined,
     );
