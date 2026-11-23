@@ -64,13 +64,13 @@
       "bundle": "indexical/indexical.swbn"
     },
     {
-      "id": "did:key:z6MktEmoxXEPsrSB5N5F9UiskX3i1iA623mS3u6818AcyUag",
+      "id": "did:web:assistant-ui.com:apps:board",
       "name": "Board",
       "description": "Tasks your coding agents file and work, alone or with your team. Create a board, connect an agent.",
-      "icon": "board/icon.svg",
+      "icon": "board/did-web/icon.svg",
       "publisher": "assistant-ui",
-      "feed": "board/updates.json",
-      "bundle": "board/board.swbn"
+      "feed": "board/did-web/updates.json",
+      "bundle": "board/did-web/board.swbn"
     }
   ]
 }
