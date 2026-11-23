@@ -78,6 +78,20 @@ function authFor(env: Env) {
   return auth;
 }
 
+/** The part of the Workers execution context this file uses. */
+type Ctx = { waitUntil(promise: Promise<unknown>): void };
+
+/**
+ * The request's session. The auth library shares one in-flight load of the issuer's keys between requests, and
+ * a request that ends (its client went away) while it loads leaves the others waiting on a promise that never
+ * settles. waitUntil keeps this request alive until its part is done, so a load it started always finishes.
+ */
+function sessionOf(request: Request, env: Env, ctx: Ctx) {
+  const resolving = authFor(env).resolve(request);
+  ctx.waitUntil(resolving.catch(() => {}));
+  return resolving;
+}
+
 // --- The App Store: assistant-ui accounts only.
 //
 // The catalog (/apps/catalog.json) and the apps listed only in the store
@@ -88,8 +102,8 @@ function authFor(env: Env) {
 // them. Install links (/?install=<url>) don't go through the store.
 
 /** A store path's answer: the file for a member, else 401 or 403. */
-async function storeFile(request: Request, env: Env): Promise<Response> {
-  const { session, setCookies } = await authFor(env).resolve(request);
+async function storeFile(request: Request, env: Env, ctx: Ctx): Promise<Response> {
+  const { session, setCookies } = await sessionOf(request, env, ctx);
   let res: Response;
   if (!session) {
     res = Response.json({ error: "sign-in-required", message: "Sign in to see the App Store." }, { status: 401 });
@@ -138,7 +152,7 @@ async function appBackend(request: Request, env: Env): Promise<Response> {
 }
 
 /** /api/cloud/* to the cloud, as the signed-in person (or anonymously). */
-async function cloud(request: Request, env: Env): Promise<Response> {
+async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   const url = new URL(request.url);
   const write = !["GET", "HEAD"].includes(request.method);
@@ -146,16 +160,21 @@ async function cloud(request: Request, env: Env): Promise<Response> {
   if (write && request.headers.get("origin") !== url.origin) {
     return Response.json({ error: "cross-origin" }, { status: 403 });
   }
-  const { session, setCookies } = await authFor(env).resolve(request);
+  const { session, setCookies } = await sessionOf(request, env, ctx);
   const headers = new Headers();
   for (const name of ["content-type", "content-length"]) {
     const v = request.headers.get(name);
     if (v) headers.set(name, v);
   }
   if (session) headers.set("Authorization", `Bearer ${session.accessToken}`);
-  const res = await env.CLOUD.fetch(
-    new Request(url, { method: request.method, headers, body: write ? request.body : undefined }),
-  );
+  let res: Response;
+  try {
+    res = await env.CLOUD.fetch(new Request(url, { method: request.method, headers, body: write ? request.body : undefined }));
+  } catch (e) {
+    // The cloud worker threw: say so as JSON the shell can read and retry, never a bare 500.
+    console.error("cloud", url.pathname, e instanceof Error ? e.message : String(e));
+    res = Response.json({ error: "cloud-error", message: "The appOS cloud didn't answer. Try again." }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "2" } });
+  }
   return withCookies(new Response(res.body, res), setCookies);
 }
 
@@ -236,11 +255,11 @@ async function cli(request: Request, env: Env): Promise<Response> {
  * plus WebSocket upgrades. Only this origin's page may connect, so another
  * site can't open the owner's socket with their cookies.
  */
-async function share(request: Request, env: Env): Promise<Response> {
+async function share(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   const url = new URL(request.url);
   if (request.headers.get("origin") !== url.origin) return Response.json({ error: "cross-origin" }, { status: 403 });
-  const { session, setCookies } = await authFor(env).resolve(request);
+  const { session, setCookies } = await sessionOf(request, env, ctx);
   const headers = new Headers();
   for (const name of ["content-type", "content-length", "upgrade", "connection", "sec-websocket-key", "sec-websocket-version", "sec-websocket-protocol", "sec-websocket-extensions"]) {
     const v = request.headers.get(name);
@@ -316,7 +335,7 @@ function clientMetadata(origin: string) {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     const { pathname } = new URL(request.url);
     let res: Response;
     const needsSignIn =
@@ -332,9 +351,11 @@ export default {
       // WebSocket upgrades pass through untouched.
       if (res.status === 101) return res;
     } else if (pathname.startsWith("/api/auth/")) {
-      res = (await authFor(env).handle(request)) ?? new Response("Not found\n", { status: 404 });
+      const handling = authFor(env).handle(request);
+      ctx.waitUntil(handling.catch(() => {}));
+      res = (await handling) ?? new Response("Not found\n", { status: 404 });
     } else if (pathname === "/api/cloud/share" || pathname.startsWith("/api/cloud/share/")) {
-      res = await share(request, env);
+      res = await share(request, env, ctx);
       if (res.status === 101) return res;
     } else if (pathname === "/api/cloud/cli" || pathname.startsWith("/api/cloud/cli/")) {
       res = await cli(request, env);
@@ -347,14 +368,14 @@ export default {
       res = await files(request, env);
       if (res.status === 101) return res;
     } else if (pathname.startsWith("/api/cloud/")) {
-      res = await cloud(request, env);
+      res = await cloud(request, env, ctx);
     } else if (pathname.startsWith("/api/")) {
       res = new Response("Not found\n", { status: 404 });
     } else if (pathname === "/oauth-client.json") {
       res = Response.json(clientMetadata(new URL(request.url).origin), { headers: { "Cache-Control": "public, max-age=300" } });
     } else if (isStorePath(pathname)) {
       res = signInReady(env)
-        ? await storeFile(request, env)
+        ? await storeFile(request, env, ctx)
         : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
     } else if (pathname.startsWith("/__appos/")) {
       res = new Response("Not found: this is a hosted build without the dev server.\n", {

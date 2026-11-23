@@ -39,6 +39,40 @@ export function accountsAuth(config: { issuer: string; audience: string }): Auth
   };
 }
 
+/** A token couldn't be checked (the issuer's keys didn't load): the host answers 503, never a sign-out. */
+export class SignInUnavailable extends Error {}
+
+/**
+ * One adapter shared between requests, safely. A verifier shares one in-flight load of the issuer's keys between
+ * requests; on Workers, a request that ends while it loads leaves the others on a promise that never settles, and
+ * the verifier never loads again. So `keep` (ctx.waitUntil) holds the calling request until its verify is done,
+ * and a verify that throws is tried once more on a new adapter, which replaces the shared one once it answered.
+ * Throws SignInUnavailable when that fails too.
+ */
+export function sharedVerify(make: () => AuthAdapter, onRetry?: (error: string) => void) {
+  let shared: AuthAdapter | undefined;
+  return async (token: string, keep: (promise: Promise<unknown>) => void): Promise<Person | null> => {
+    const verify = (adapter: AuthAdapter) => {
+      const verifying = adapter.verify(token);
+      keep(verifying.catch(() => {}));
+      return verifying;
+    };
+    try {
+      return await verify((shared ??= make()));
+    } catch (e) {
+      onRetry?.(e instanceof Error ? e.message.slice(0, 200) : String(e));
+      const fresh = make();
+      try {
+        const person = await verify(fresh);
+        shared = fresh;
+        return person;
+      } catch (again) {
+        throw new SignInUnavailable(again instanceof Error ? again.message : String(again));
+      }
+    }
+  };
+}
+
 // --- A host with one account
 
 /** Where the provider keeps its key, device codes and refresh tokens: small JSON values by name. */

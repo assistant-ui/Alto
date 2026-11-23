@@ -22,7 +22,7 @@
 //   LiveFile    one per live file: no owner, the link is the key; text + live sync (livefile.ts)
 //   FileQuota   one per client IP: how many live files it made lately (livefile.ts)
 import { DurableObject, WorkerEntrypoint, type DurableObjectState, type FacetStub } from "cloudflare:workers";
-import { accountsAuth, type AuthAdapter } from "./auth";
+import { SignInUnavailable, accountsAuth, sharedVerify } from "./auth";
 import { fetchDidDocument } from "../sandbox/api";
 import {
   checkIdentity,
@@ -1659,7 +1659,7 @@ function forwardedHeaders(request: Request): Headers {
 
 // --- ShellEntry: the dashboard (through the dashboard worker)
 
-let authAdapter: AuthAdapter | undefined;
+let verifyShared: ReturnType<typeof sharedVerify> | undefined;
 
 export { ShareRoom, LiveFile, FileQuota, AiAccount, HookRelay };
 
@@ -1674,8 +1674,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const auth = request.headers.get("authorization");
     if (!auth?.startsWith("Bearer ")) return undefined;
     // This host's auth adapter (cloud/auth.ts): assistant-ui accounts.
-    authAdapter ??= accountsAuth({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE });
-    const p = await authAdapter.verify(auth.slice(7));
+    // Shared between requests, safely (cloud/auth.ts, sharedVerify): this request is kept alive until its verify is done.
+    verifyShared ??= sharedVerify(() => accountsAuth({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE }), (error) => log("verify-retry", { error }));
+    const p = await verifyShared(auth.slice(7), (promise) => this.ctx.waitUntil(promise));
     return p ? { sub: p.id, name: p.name, image: p.image } : undefined;
   }
 
@@ -1684,6 +1685,20 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.#route(request);
+    } catch (e) {
+      // Never a bare 500 to the shell: JSON it can read, and retry.
+      if (e instanceof SignInUnavailable) {
+        log("sign-in-unavailable", { error: e.message.slice(0, 200) });
+        return fail("sign-in-unavailable", "appOS couldn't check your sign-in just now. Try again.", 503);
+      }
+      log("shell-error", { path: new URL(request.url).pathname, error: e instanceof Error ? e.message.slice(0, 300) : String(e) });
+      return fail("cloud-error", "The appOS cloud hit an error. Try again.", 500);
+    }
+  }
+
+  async #route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/^\/api\/cloud/, "");
     const latest =/^\/bundles\/([^/]+)\/latest$/.exec(path);
