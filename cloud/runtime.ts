@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "2";
+export const RUNTIME_VERSION = "3";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -78,6 +78,14 @@ function makeAppos(state) {
     members() {
       return platform().members();
     },
+    /**
+     * The owner and members as [{ id, role, name?, image? }]: who they are to
+     * show (a display name and an avatar URL from their assistant-ui account).
+     * A member who never signed in to appOS has only id and role. No email.
+     */
+    profiles() {
+      return platform().profiles();
+    },
   });
 }
 
@@ -118,9 +126,10 @@ function wrap(Base, name) {
       if (!fn) throw new Error("No method " + method + ".");
       return als.run({ user, roles: Array.isArray(roles) ? roles : [] }, () => fn.apply(this, Array.isArray(args) ? args : []));
     }
-    async __apposScheduled(id, data) {
+    async __apposScheduled(id, data, info) {
       if (typeof this.onSchedule !== "function") return false;
-      await als.run({ user: this.__apposState.info?.owner, roles: ["owner"], scheduled: id }, () => this.onSchedule(data, { id }));
+      const attempt = info?.attempt ?? 1;
+      await als.run({ user: this.__apposState.info?.owner, roles: ["owner"], scheduled: id }, () => this.onSchedule(data, { id, attempt }));
       return true;
     }
     async __apposUpgrade(from, to) {

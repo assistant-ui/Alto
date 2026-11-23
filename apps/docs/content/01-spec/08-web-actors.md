@@ -123,6 +123,31 @@ export class Board extends DurableObject {
 - Roles: `owner` (whoever created it), `editor`, `viewer`.
 - The platform lets in anyone with a role. What each role may do is the app's call.
 - A `fetch()` handler gets the same claims, and `x-appos-user` and `x-appos-roles` headers. Statewire commands read `this.caller.auth.roles`.
+- Outside a request there is no caller. In `onSchedule`, and in a hibernated WebSocket's message handler, the code acts as the owner. Keep who a socket belongs to in its attachment; Statewire's `this.caller.auth` already does.
+
+## Profiles
+
+```js
+const people = await this.env.appos.profiles(); // in the actor
+const same = await board.profiles();            // in the app
+// [{ id, role: "owner", name: "Ada", image: "https://…" }, { id, role: "editor" }]
+```
+
+- The owner and every member, with a display name and an avatar from their assistant-ui account.
+- No email reaches an actor or an app.
+- Someone who never signed in to appOS has only `id` and `role`.
+- In the cloud only, for now.
+
+## Schedules
+
+- `env.appos.schedule(delayMs | Date, data)` runs `onSchedule(data, { id, attempt })` later.
+- Delivered at least once: a handler that throws runs again (5 s, doubling up to 5 min, for about a day).
+- Handlers must be idempotent. `id` is the same on every try.
+
+## From a CLI
+
+- A CLI signs its user in with the device grant on the appOS origin, trades the access token for an app token (`POST /api/cloud/cli/token`), and calls an actor at `…/api/cloud/cli/app/<DID>/actor/<id>/…`.
+- It is that user: same roles. It can't create or start an actor, and a browser can't use its token ([Cloud backends](04-cloud.md)).
 
 ## Share
 

@@ -80,6 +80,8 @@ import { SecretsError, verifySecrets } from "./secrets";
 import {
   TOKEN_LIFETIME_S,
   TokenError,
+  cleanImage,
+  cleanName,
   generatePlatformKey,
   importSigningKey,
   importVerifyingKey,
@@ -134,6 +136,13 @@ export const LIMITS = {
   /** Notifications per instance per hour. */
   notifyPerHour: 30,
   membersPerActor: 100,
+  /** A schedule whose handler keeps throwing is tried this many times (about a day at the 5 min cap), then dropped. */
+  scheduleAttempts: 300,
+  /** The wait before a failed schedule's second try; it doubles up to scheduleRetryMaxMs. */
+  scheduleRetryMs: 5_000,
+  scheduleRetryMaxMs: 5 * 60_000,
+  /** Members whose profile an actor has never seen are looked up at most this often. */
+  profileLookupMs: 10 * 60_000,
   // AI has no call caps here: every call runs on the user's own key, under
   // each app's daily spend limit (cloud/ai-account.ts), at most
   // MAX_OUTPUT_TOKENS a call (cloud/ai.ts).
@@ -545,6 +554,20 @@ export class Inbox extends DurableObject<Env> {
   apps(): string[] {
     return this.ctx.storage.kv.get<string[]>("apps") ?? [];
   }
+  /** The person's name and avatar as accounts last gave them (ShellEntry, on each app token). No email is kept. */
+  setProfile(p: Profile) {
+    const prev = this.ctx.storage.kv.get<Profile>("profile");
+    if (prev?.name !== p.name || prev?.image !== p.image) this.ctx.storage.kv.put("profile", p);
+  }
+  profile(): Profile | null {
+    return this.ctx.storage.kv.get<Profile>("profile") ?? null;
+  }
+}
+
+/** What appOS knows of a person besides their id: a display name and an avatar URL. Never an email. */
+export interface Profile {
+  name?: string;
+  image?: string;
 }
 
 // --- AI: each user's own key and per-app spend limits (ai-account.ts)
@@ -636,6 +659,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   members() {
     return this.#runner().platformMembers();
   }
+  profiles() {
+    return this.#runner().platformProfiles();
+  }
 }
 
 // --- AppRunner: the supervisor of one instance
@@ -648,6 +674,10 @@ export interface Call {
   /** Its call may also be "_create": AppEntry's, never a client path. */
   target: InstanceTarget;
   client: { version?: string; build?: number; hash?: string };
+  /** The caller's name and avatar, from their app token. */
+  profile?: Profile;
+  /** "cli": the token was minted for a CLI (no bundle of its own; the running build serves it). */
+  via?: "cli";
 }
 
 interface Meta {
@@ -683,6 +713,12 @@ export class AppRunner extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, at INTEGER, data TEXT)`);
+    try {
+      // How many times its handler threw (schedules are delivered at least once).
+      ctx.storage.sql.exec(`ALTER TABLE schedules ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`);
+    } catch {
+      // Added already.
+    }
   }
 
   get #kv() {
@@ -764,10 +800,14 @@ export class AppRunner extends DurableObject<Env> {
     if (trashCall) return this.#trashCall(request, meta, target.call!, isOwner);
     if (target.call === "_join") return this.#join(request, user, isMember);
     if (!isMember) return fail("not-member", "You are not a member of this actor. Ask for a share link.", 403);
+    this.#seen(user, call.profile);
 
     switch (target.call) {
       case "_members":
         return this.#membersCall(request, meta, isOwner);
+      case "_profiles":
+        if (request.method !== "GET") return fail("method", "GET.", 405);
+        return json({ profiles: await this.platformProfiles() });
       case "_invite":
         return this.#invite(request, roles);
       case "_info":
@@ -888,6 +928,11 @@ export class AppRunner extends DurableObject<Env> {
   async #gate(call: Call, meta: Meta, isOwner: boolean): Promise<Gate> {
     const { version, build, hash } = call.client;
     const client: Release = { version, build };
+    // A CLI carries no bundle: the build the actor runs serves it, and it never starts or upgrades one.
+    if (call.via === "cli" && !hash) {
+      if (this.#running()) return { ok: true };
+      return { ok: false, response: fail("not-started", "Open this file in appOS once; a CLI can't start an actor.", 409) };
+    }
     if (!version || !hash) {
       return { ok: false, response: fail("client-version", "Send x-appos-client-version and x-appos-client-hash.", 400) };
     }
@@ -1213,24 +1258,90 @@ export class AppRunner extends DurableObject<Env> {
     return { owner: meta.owner, members: Object.keys(g.grants), roles: g.grants };
   }
 
+  /** Notes a member's name and avatar from their token, when they changed. */
+  #seen(user: string, profile: Profile | undefined) {
+    if (!profile) return;
+    const all = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
+    const prev = all[user];
+    const next: Profile = { ...(cleanName(profile.name) ? { name: cleanName(profile.name) } : {}), ...(cleanImage(profile.image) ? { image: cleanImage(profile.image) } : {}) };
+    if (prev && prev.name === next.name && prev.image === next.image) return;
+    this.#kv.put("profiles", { ...all, [user]: next });
+  }
+
+  /**
+   * The owner and every member as { id, role, name?, image? }: env.appos.profiles()
+   * and a frame's _profiles. Names and avatars come from each person's own
+   * requests here (their app token carries them); for a member who has never
+   * opened this actor, from what appOS last saw of them (their Inbox). Someone
+   * who never signed in to appOS has an id and a role only. No email, ever.
+   */
+  async platformProfiles(): Promise<{ id: string; role: Role; name?: string; image?: string }[]> {
+    const meta = this.#meta()!;
+    const g = this.#grants();
+    const ids = [meta.owner, ...Object.keys(g.grants).filter((u) => u !== meta.owner)];
+    let known = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
+    const looked = this.#kv.get<Record<string, number>>("profile-lookups") ?? {};
+    const now = Date.now();
+    const missing = ids.filter((u) => !known[u] && (looked[u] ?? 0) < now - LIMITS.profileLookupMs).slice(0, 20);
+    if (missing.length) {
+      const found = await Promise.all(
+        missing.map((u) => (this.ctx.exports.Inbox.getByName(u).profile() as Promise<Profile | null>).catch(() => null)),
+      );
+      known = { ...(this.#kv.get<Record<string, Profile>>("profiles") ?? {}) };
+      const nextLooked: Record<string, number> = {};
+      for (const u of ids) if (looked[u]) nextLooked[u] = looked[u];
+      missing.forEach((u, i) => {
+        if (found[i] && (found[i]!.name || found[i]!.image)) known[u] = found[i]!;
+        else nextLooked[u] = now;
+      });
+      this.#kv.put("profiles", known);
+      this.#kv.put("profile-lookups", nextLooked);
+    }
+    return ids.map((id) => ({
+      id,
+      role: id === meta.owner ? ("owner" as const) : g.grants[id],
+      ...(known[id]?.name ? { name: known[id].name } : {}),
+      ...(known[id]?.image ? { image: known[id].image } : {}),
+    }));
+  }
+
   async #arm() {
     const next = this.ctx.storage.sql.exec(`SELECT min(at) AS at FROM schedules`).one().at as number | null;
     if (next === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(next);
   }
 
-  /** Facets can't set alarms, so schedules run from the supervisor's. */
+  /**
+   * Facets can't set alarms, so schedules run from the supervisor's.
+   *
+   * At least once: a schedule's row goes only after onSchedule resolved. A
+   * handler that throws (or an isolate that dies under it) is tried again
+   * after 5 s, doubling up to 5 min, LIMITS.scheduleAttempts times in all;
+   * then it is dropped and logged. So a handler may run twice for one
+   * schedule and must be idempotent ({ id } is the same on every try).
+   */
   async alarm() {
-    const due = this.ctx.storage.sql
-      .exec(`SELECT id, data FROM schedules WHERE at <= ? ORDER BY at LIMIT 20`, Date.now())
-      .toArray();
+    const sql = this.ctx.storage.sql;
+    const due = sql.exec(`SELECT id, data, attempts FROM schedules WHERE at <= ? ORDER BY at LIMIT 20`, Date.now()).toArray();
     if (due.length && this.#running()) {
-      const facet = await this.#facet();
+      let facet: FacetStub | undefined;
       for (const row of due) {
-        this.ctx.storage.sql.exec(`DELETE FROM schedules WHERE id = ?`, row.id);
-        await facet.__apposScheduled(row.id, JSON.parse(row.data as string)).catch((e: unknown) =>
-          log("schedule-error", { app: this.#meta()?.app, message: e instanceof Error ? e.message : String(e) }),
-        );
+        const attempt = (row.attempts as number) + 1;
+        try {
+          facet ??= await this.#facet();
+          await facet.__apposScheduled(row.id, JSON.parse(row.data as string), { attempt });
+          sql.exec(`DELETE FROM schedules WHERE id = ?`, row.id);
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          if (attempt >= LIMITS.scheduleAttempts) {
+            sql.exec(`DELETE FROM schedules WHERE id = ?`, row.id);
+            log("schedule-dropped", { app: this.#meta()?.app, attempts: attempt, message });
+          } else {
+            const wait = Math.min(LIMITS.scheduleRetryMs * 2 ** (attempt - 1), LIMITS.scheduleRetryMaxMs);
+            sql.exec(`UPDATE schedules SET attempts = ?, at = ? WHERE id = ?`, attempt, Date.now() + wait, row.id);
+            log("schedule-error", { app: this.#meta()?.app, attempt, retryInMs: wait, message });
+          }
+        }
       }
     }
     await this.#arm();
@@ -1340,6 +1451,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         ...(build !== undefined ? { build } : {}),
         ...(HASH.test(hash) ? { hash } : {}),
       },
+      ...(claims.name || claims.img ? { profile: { name: claims.name, image: claims.img } } : {}),
+      ...(claims.via === "cli" ? { via: "cli" as const } : {}),
     };
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);
@@ -1442,6 +1555,16 @@ function forwardedHeaders(request: Request): Headers {
 
 // --- ShellEntry: the dashboard (through the dashboard worker)
 
+/** The app DID in an actor's CLI URL, <dashboard>/api/cloud/cli/app/<DID>/actor/<id>[/…]; undefined for any other URL. */
+export function cliUrlApp(raw: string): string | undefined {
+  try {
+    const m = /^\/api\/cloud\/cli\/app\/([^/]+)\/actor\/[^/]+(?:\/|$)/.exec(new URL(raw).pathname);
+    return m ? decodeURIComponent(m[1]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 let verifier: ReturnType<typeof createVerifier> | undefined;
 
 export { ShareRoom, LiveFile, FileQuota, AiAccount };
@@ -1452,13 +1575,18 @@ const AI_REFUSED_HEADER = "x-appos-ai-refused";
 const AI_SINCE_HEADER = "x-appos-ai-since";
 
 export class ShellEntry extends WorkerEntrypoint<Env> {
-  async #user(request: Request): Promise<string | undefined> {
+  /** The person a verified accounts token names, with the name and avatar it carries. */
+  async #person(request: Request): Promise<({ sub: string } & Profile) | undefined> {
     const auth = request.headers.get("authorization");
     if (!auth?.startsWith("Bearer ")) return undefined;
     verifier ??= createVerifier({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE });
     const p = await verifier.verify(auth.slice(7));
     if (!p || p.kind !== "user" || p.actor) return undefined;
-    return p.sub;
+    return { sub: p.sub, name: cleanName(p.name), image: cleanImage(p.picture) };
+  }
+
+  async #user(request: Request): Promise<string | undefined> {
+    return (await this.#person(request))?.sub;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -1523,18 +1651,36 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // Live files have no owner: the link's key is the credential, so no sign-in.
     const file = await liveFileRoute(request, path, this.ctx.exports);
     if (file) return file;
-    const user = await this.#user(request);
+    const person = await this.#person(request);
+    const user = person?.sub;
     const shared = await shareRoute(request, path, user, this.ctx.exports);
     if (shared) return shared;
     if (path === "/me" && request.method === "GET") return json({ user: user ?? null });
     if (!user) return fail("signed-out", "Sign in with assistant-ui.", 401);
-    if (path === "/token" && request.method === "POST") {
-      const body = (await request.json().catch(() => null)) as { app?: unknown } | null;
-      const app = typeof body?.app === "string" ? body.app : "";
-      if (!parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
+    // /token: the shell's, per app. /cli/token: the same for a CLI signed in by
+    // device login (the dashboard worker sends it here only without an Origin);
+    // its token says via: "cli", which AppEntry refuses from any browser.
+    if ((path === "/token" || path === "/cli/token") && request.method === "POST") {
+      const body = (await request.json().catch(() => null)) as { app?: unknown; url?: unknown } | null;
+      const cli = path === "/cli/token";
+      // A CLI may name the app by an actor's CLI URL (…/api/cloud/cli/app/<DID>/actor/<id>), which carries the DID.
+      const app = typeof body?.app === "string" ? body.app : cli && typeof body?.url === "string" ? (cliUrlApp(body.url) ?? "") : "";
+      if (!parseDid(app)) return fail("bad-did", cli ? "Name the app by its DID ({ app }) or an actor's CLI URL ({ url })." : "Name the app by its DID.", 400);
       const { signing } = await platformKeys(this.ctx.exports);
-      const { token, claims } = await mintAppToken(signing, { sub: user, aud: app, lbl: await labelForId(app) });
-      return json({ token, user, exp: claims.exp, lifetime: TOKEN_LIFETIME_S });
+      const { token, claims } = await mintAppToken(signing, {
+        sub: user,
+        aud: app,
+        lbl: await labelForId(app),
+        name: person!.name,
+        img: person!.image,
+        ...(cli ? { via: "cli" as const } : {}),
+      });
+      // What appOS last saw of this person, for actors they are a member of but never opened.
+      if (person!.name || person!.image) {
+        await this.ctx.exports.Inbox.getByName(user).setProfile({ name: person!.name, image: person!.image }).catch(() => {});
+      }
+      if (cli) log("cli-token", { app });
+      return json({ token, user, app, exp: claims.exp, expiresAt: claims.exp * 1000, lifetime: TOKEN_LIFETIME_S });
     }
     if (path === "/actors" && request.method === "GET") {
       // The user's actors of every app, each with its app: its newest build here, for a device without it.

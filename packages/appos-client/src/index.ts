@@ -569,6 +569,14 @@ export interface ActorInfo {
   pending?: { version: string; build?: number; hash: string; by: string; denied: boolean };
 }
 
+/** A person in an actor, to show: never an email. */
+export interface ActorProfile {
+  id: string;
+  role: ActorRole;
+  name?: string;
+  image?: string;
+}
+
 async function actorJson<T>(path: string, init: Init = {}): Promise<T> {
   const headers = new Headers(init.headers);
   let body = init.body;
@@ -613,6 +621,16 @@ export class Actor {
   /** A WebSocket to the actor's fetch handler. */
   websocket(sub = "/", protocols: string | string[] = []): Promise<BackendSocket> {
     return backend.connect(this.path + (sub.startsWith("/") ? sub : `/${sub}`), protocols);
+  }
+
+  /**
+   * The owner and members to show: [{ id, role, name?, image? }]. `name` and
+   * `image` (an https avatar URL) come from each person's assistant-ui
+   * account; someone who never signed in to appOS has only id and role.
+   * The backend reads the same list with env.appos.profiles(). Cloud actors only.
+   */
+  async profiles(): Promise<ActorProfile[]> {
+    return (await actorJson<{ profiles: ActorProfile[] }>(`${this.path}/_profiles`)).profiles;
   }
 
   /** Owner, roles, the build it runs. Shows the owner a newer build a member asked for (Approve / Deny). */

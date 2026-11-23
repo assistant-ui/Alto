@@ -158,6 +158,49 @@ async function cloud(request: Request, env: Env): Promise<Response> {
 }
 
 /**
+ * /api/cloud/cli/*: for a CLI signed in by device login (aui.json
+ * "deviceLogin": /api/auth/device/*). Never for a browser: any Origin, fetch
+ * metadata or cookie on the request refuses it, so a page can't turn the
+ * person's session into a CLI token or use one.
+ *
+ *   POST /api/cloud/cli/token { app | url }   the CLI's accounts access token
+ *     (a bearer) for an app token marked via: "cli"; the cloud verifies it.
+ *   /api/cloud/cli/app/<DID>/<rest>            the app's backend, as
+ *     /api/cloud/app/v1/<rest> with that app token as the bearer. So one URL
+ *     names an actor for a CLI: …/cli/app/<DID>/actor/<id>, and its routes
+ *     sit under it. The DID in the path only says which token to ask for;
+ *     the token decides which app is reached.
+ */
+async function cli(request: Request, env: Env): Promise<Response> {
+  const noStore = { "Cache-Control": "no-store" };
+  const url = new URL(request.url);
+  const h = request.headers;
+  if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null) {
+    return Response.json({ error: "browser", message: "This route is for CLIs signed in by device login." }, { status: 403, headers: noStore });
+  }
+  const auth = h.get("authorization");
+  const write = !["GET", "HEAD"].includes(request.method);
+  const app = /^\/api\/cloud\/cli\/app\/([^/]+)\/(.+)$/.exec(url.pathname);
+  if (app) {
+    if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
+    const target = new URL(`/v1/${app[2]}${url.search}`, "https://appos-cloud.internal");
+    return env.CLOUD_APP.fetch(new Request(target, { method: request.method, headers: new Headers(h), body: write ? request.body : undefined, redirect: "manual" }));
+  }
+  if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
+  if (url.pathname !== "/api/cloud/cli/token") return Response.json({ error: "not-found" }, { status: 404, headers: noStore });
+  if (request.method !== "POST") return Response.json({ error: "method" }, { status: 405, headers: noStore });
+  if (!auth?.startsWith("Bearer ")) {
+    return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
+  }
+  const headers = new Headers({ Authorization: auth });
+  for (const name of ["content-type", "content-length"]) {
+    const v = h.get(name);
+    if (v) headers.set(name, v);
+  }
+  return env.CLOUD.fetch(new Request(url, { method: "POST", headers, body: request.body }));
+}
+
+/**
  * /api/cloud/share/* (shared canvas frames, cloud/share.ts): like cloud(),
  * plus WebSocket upgrades. Only this origin's page may connect, so another
  * site can't open the owner's socket with their cookies.
@@ -261,6 +304,9 @@ export default {
       res = (await authFor(env).handle(request)) ?? new Response("Not found\n", { status: 404 });
     } else if (pathname === "/api/cloud/share" || pathname.startsWith("/api/cloud/share/")) {
       res = await share(request, env);
+      if (res.status === 101) return res;
+    } else if (pathname === "/api/cloud/cli" || pathname.startsWith("/api/cloud/cli/")) {
+      res = await cli(request, env);
       if (res.status === 101) return res;
     } else if (isSecretsPath(pathname)) {
       res = await secrets(request, env);

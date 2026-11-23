@@ -546,6 +546,15 @@ var Actor = class {
 	websocket(sub = "/", protocols = []) {
 		return backend.connect(this.path + (sub.startsWith("/") ? sub : `/${sub}`), protocols);
 	}
+	/**
+	* The owner and members to show: [{ id, role, name?, image? }]. `name` and
+	* `image` (an https avatar URL) come from each person's assistant-ui
+	* account; someone who never signed in to appOS has only id and role.
+	* The backend reads the same list with env.appos.profiles(). Cloud actors only.
+	*/
+	async profiles() {
+		return (await actorJson(`${this.path}/_profiles`)).profiles;
+	}
 	/** Owner, roles, the build it runs. Shows the owner a newer build a member asked for (Approve / Deny). */
 	async info() {
 		const info = await actorJson(`${this.path}/_info`);

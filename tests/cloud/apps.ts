@@ -46,6 +46,7 @@ export class Probe extends DurableObject {
       return new Response("saved");
     }
     if (url.pathname === "/claims") return Response.json(this.env.appos.identity);
+    if (url.pathname === "/events") return this.events();
     return Response.json({ path: url.pathname, note: this.ctx.storage.kv.get("note") ?? null, user: request.headers.get("x-appos-user") });
   }
   identity() { return this.env.appos.identity; }
@@ -57,7 +58,25 @@ export class Probe extends DurableObject {
     try { const r = await fetch(url); return "status " + r.status; } catch (e) { return "error: " + e.message; }
   }
   async later(ms) { return this.env.appos.schedule(ms, { hello: "world" }); }
-  onSchedule(data) { this.ctx.storage.kv.put("scheduled", data); }
+  onSchedule(data, info) {
+    // { failTimes: n }: throws on the first n tries, to test at-least-once delivery.
+    const tries = [...(this.ctx.storage.kv.get("tries") ?? []), info];
+    this.ctx.storage.kv.put("tries", tries);
+    if (data && typeof data.failTimes === "number" && tries.length <= data.failTimes) throw new Error("not this time");
+    this.ctx.storage.kv.put("scheduled", data);
+  }
+  async laterWith(ms, data) { return this.env.appos.schedule(ms, data); }
+  tries() { return this.ctx.storage.kv.get("tries") ?? []; }
+  async profiles() { return this.env.appos.profiles(); }
+  events() {
+    // A stream a CLI can hold: one SSE event now, then one every 200 ms.
+    const enc = new TextEncoder();
+    let n = 0, timer;
+    return new Response(new ReadableStream({
+      start(c) { c.enqueue(enc.encode("data: 0\\n\\n")); timer = setInterval(() => c.enqueue(enc.encode("data: " + (++n) + "\\n\\n")), 200); },
+      cancel() { clearInterval(timer); },
+    }), { headers: { "content-type": "text/event-stream" } });
+  }
   scheduled() { return this.ctx.storage.kv.get("scheduled") ?? null; }
   async notifyMe(title) { return this.env.appos.notify({ title }); }
 }

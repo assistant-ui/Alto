@@ -13,7 +13,7 @@
 //   /v1/trash                          GET: the caller's deleted actors, kept 30 days
 //   /v1/actor/cloud-<Class>-<key>/<rest>  one actor
 //   /v1/server/<rest>                  the app's appos.server module (its Web Actor), as /<rest>
-// <rest> is one of the platform's own calls (_members, _invite, _join, _rpc,
+// <rest> is one of the platform's own calls (_members, _profiles, _invite, _join, _rpc,
 // _info, _upgrade; the shell's _delete, _restore, _purge) or anything else, which goes to the app's fetch() as /<rest>.
 import { labelForId } from "../src/lib/swbn/identity";
 import { parseActorId } from "../src/lib/actors/model";
@@ -25,7 +25,7 @@ export const SHELL_APP_PREFIX = "/api/cloud/app/";
 export const API_PREFIX = "/v1/";
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const PLATFORM_CALLS = new Set(["_members", "_invite", "_join", "_rpc", "_info", "_upgrade", "_delete", "_restore", "_purge"]);
+const PLATFORM_CALLS = new Set(["_members", "_profiles", "_invite", "_join", "_rpc", "_info", "_upgrade", "_delete", "_restore", "_purge"]);
 /** The WebSocket subprotocol prefix that carries the token (browsers can't set headers on WebSockets). */
 export const BEARER_PROTOCOL = "appos.bearer.";
 export const APP_PROTOCOL = "appos";
@@ -98,15 +98,22 @@ export class OriginError extends Error {
  * is label(app DID), and a browser's Origin (sent on every POST, CORS and
  * WebSocket request) is one of the shell origins, never an app's.
  * Sec-Fetch-Site, when sent, must be same-origin (the shell's own page).
+ * A request with no Origin is not a browser's: that is how a CLI signed in
+ * by device login sends its app token (docs/backend.md, "CLI sign-in").
  */
 export async function checkShell(
   request: Request,
-  claims: { aud: string; lbl: string },
+  claims: { aud: string; lbl: string; via?: string },
   shellOrigins: readonly string[],
 ): Promise<string> {
   const expected = await labelForId(claims.aud).catch(() => "");
   if (!expected || expected !== claims.lbl) throw new OriginError("This token's app does not run on its origin.");
   const origin = request.headers.get("origin");
+  // A CLI's token (via: "cli") is never a browser's: any Origin or fetch metadata refuses it.
+  if (claims.via === "cli") {
+    if (origin !== null || request.headers.get("sec-fetch-site") !== null) throw new OriginError("A CLI token can't be used from a browser.");
+    return claims.lbl;
+  }
   if (origin !== null && !shellOrigins.includes(origin)) throw new OriginError(`Requests from ${origin} are refused.`);
   const site = request.headers.get("sec-fetch-site");
   if (site !== null && site !== "same-origin") throw new OriginError("Only the appOS shell reaches app backends.");

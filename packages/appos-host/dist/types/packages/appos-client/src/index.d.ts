@@ -148,6 +148,13 @@ export interface ActorInfo {
         denied: boolean;
     };
 }
+/** A person in an actor, to show: never an email. */
+export interface ActorProfile {
+    id: string;
+    role: ActorRole;
+    name?: string;
+    image?: string;
+}
 /** A connection to one actor: RPC, fetch and a live socket, each with the user's claims. */
 export declare class Actor {
     readonly id: string;
@@ -161,6 +168,13 @@ export declare class Actor {
     call<T = unknown>(method: string, ...args: unknown[]): Promise<T>;
     /** A WebSocket to the actor's fetch handler. */
     websocket(sub?: string, protocols?: string | string[]): Promise<BackendSocket>;
+    /**
+     * The owner and members to show: [{ id, role, name?, image? }]. `name` and
+     * `image` (an https avatar URL) come from each person's assistant-ui
+     * account; someone who never signed in to appOS has only id and role.
+     * The backend reads the same list with env.appos.profiles(). Cloud actors only.
+     */
+    profiles(): Promise<ActorProfile[]>;
     /** Owner, roles, the build it runs. Shows the owner a newer build a member asked for (Approve / Deny). */
     info(): Promise<ActorInfo>;
 }

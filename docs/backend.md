@@ -142,14 +142,15 @@ export class Notes extends DurableObject {
 
 | | |
 |---|---|
-| `identity` | `{ app, user, roles }`: the app's DID, the verified user this code acts for, and their roles here (`["owner"]`, `["editor"]` or `["viewer"]`). That is the caller in a request; the owner in a schedule. Roles and actors: apps/docs/content/01-spec/08-web-actors.md. |
+| `identity` | `{ app, user, roles }`: the app's DID, the verified user this code acts for, and their roles here (`["owner"]`, `["editor"]` or `["viewer"]`). That is the caller in a request; the owner in a schedule and anywhere else outside a request ("Identity outside a request" below). Roles and actors: apps/docs/content/01-spec/08-web-actors.md. |
 | `instance` | `{ className, name, owner }`: the actor (its key is `name`) |
 | `caller()` | The verified caller of this request, or undefined. |
 | `version` | The backend version now running. |
-| `schedule(delayMs \| Date, data)` | Runs `onSchedule(data)` later, through the supervisor's alarm. Returns an id. At most 100 pending, 16 KB of data each, a year ahead. |
+| `schedule(delayMs \| Date, data)` | Runs `onSchedule(data, { id, attempt })` later, through the supervisor's alarm. Returns an id. At most 100 pending, 16 KB of data each, a year ahead. Delivered at least once ("Schedules" below). |
 | `cancelSchedule(id)` | |
 | `notify({ title, body?, user? })` | Stores a notification for the owner, or for a member. The dashboard shows it under the account menu. 30 an hour. Web Push is a follow-up. |
-| `members()` | The actor's `{ owner, members }`. |
+| `members()` | The actor's `{ owner, members, roles }`: ids and roles. |
+| `profiles()` | The owner and members to show: `[{ id, role, name?, image? }]` ("Profiles" below). |
 
 - Requests reach `fetch()` with the platform's `x-appos-user` header. The
   supervisor sets it and strips anything the frame sent.
@@ -158,6 +159,49 @@ export class Notes extends DurableObject {
   `onSchedule` and `onUpgrade` can't be called.
 - The class has no bindings. `fetch()` goes through the gateway when the
   manifest lists hosts, and fails when it says `none`.
+
+### Schedules
+
+A schedule is delivered **at least once**. Its row goes only after
+`onSchedule` resolved. If the handler throws, or the isolate dies under it,
+the supervisor tries again after 5 s, doubling up to 5 minutes, up to 300
+tries (about a day); then it drops the schedule and logs `schedule-dropped`.
+So a handler can run more than once for one schedule and must be
+idempotent: `{ id }` is the same on every try, and `attempt` counts from 1.
+A handler that re-arms itself (`schedule()` inside `onSchedule`) should arm
+the next one first and do the work after, so a failure never ends the chain.
+(Until 2026-11-22 a schedule was deleted before its handler ran, and a
+throw lost it.)
+
+### Identity outside a request
+
+`env.appos.identity` and `caller()` come from the request being handled.
+Outside one there is no caller:
+
+- in `onSchedule`, the code acts as the owner (`roles: ["owner"]`);
+- in a hibernated WebSocket's `webSocketMessage` / `webSocketClose`, there
+  is no request either, so `identity` falls back to the owner. Don't read
+  the caller there. Keep who a socket belongs to in its attachment at
+  accept time (`ws.serializeAttachment({ user })`); Statewire does this
+  for you: `authorize`'s result rides the attachment, and commands read
+  `this.caller.auth`.
+
+### Profiles
+
+`env.appos.profiles()` (and `actor.profiles()` in a frame) lists the owner
+and members as `{ id, role, name?, image? }`: a display name and an https
+avatar URL from the person's assistant-ui account. No email reaches an
+actor or a frame.
+
+- The cloud reads `name` and `picture` from the accounts access token when
+  it mints an app token, and puts them in the token (`name`, `img`).
+- An actor keeps what each member's own requests carried, and updates it
+  when their token changes (a new name shows after their next request).
+- A member who never opened this actor (granted by id) shows what appOS
+  last saw of them, looked up at most every 10 minutes.
+- A member who never signed in to appOS has `id` and `role` only.
+- Names are cleaned (control characters out, 100 characters); avatars must
+  be https and at most 512 characters, else they are left out.
 
 ## Sign-in and tokens
 
@@ -199,6 +243,40 @@ Cloud backends need an assistant-ui account.
   - the token's `lbl` equals `label(aud)`;
   - `Origin` is a shell origin (`APPOS_SHELL_ORIGINS`), when present;
   - `Sec-Fetch-Site` is `same-origin`, when present.
+
+### CLI sign-in
+
+A CLI acts as its user without a browser (the `board` CLI is the first).
+
+1. **Device login.** `aui.json` sets `"deviceLogin": true`, so aui-auth
+   serves `POST /api/auth/device/{code,token,revoke}` on the dashboard and
+   adds the origin's proof to each (assistant-internal
+   `docs/first-party-auth.md`, "Device login"). The CLI uses
+   `aui-auth/cli`: `cli({ issuer, clientId: origin, audience: origin, app:
+   origin })`. The person approves on accounts' own `/device` page. The
+   access token names the dashboard origin as audience, like the cookie's.
+2. **App token.** `POST /api/cloud/cli/token` with `Authorization: Bearer
+   <device access token>` and `{ "app": "<DID>" }` or `{ "url": "<an
+   actor's CLI URL>" }` answers `{ token, user, app, exp, expiresAt,
+   lifetime }`: an app token with `via: "cli"`, good for an hour.
+3. **Calls.** An actor's CLI URL is
+   `<dashboard>/api/cloud/cli/app/<DID, percent-encoded>/actor/<actor id>`;
+   its routes sit under it (`…/actor/<id>/api/…` reaches the class's
+   `fetch()` as `/api/…`), with `Authorization: Bearer <app token>`. SSE
+   streams and WebSockets work. `/api/cloud/app/v1/…` takes the same token.
+
+Rules:
+
+- Every `/api/cloud/cli/*` request with an `Origin`, a `Sec-Fetch-Site` or
+  a `Cookie` header is refused (403 `browser`): a page can't turn the
+  person's session into a CLI token. AppEntry refuses a `via: "cli"` token
+  on any request with an `Origin` or `Sec-Fetch-Site`.
+- A CLI has no bundle, so it sends no build headers. The build the actor
+  runs serves it. It can't make an actor (`bundle-unknown`) or start one
+  that never ran (409 `not-started`: open the file in appOS once), and it
+  never upgrades one.
+- The CLI is its user: same roles, same limits. Nothing marks a request as
+  "an agent" for the platform; an app may read its own headers for that.
 
 ## No fetch path to a backend
 
@@ -541,6 +619,10 @@ These run in CI under `wrangler dev`, against a mock accounts issuer.
 - network `none` can't fetch, and an allowlist blocks other hosts and plain
   http;
 - RPC can't call platform or lifecycle methods;
+- (`tests/cloud/platform.spec.ts`) profiles carry names and avatars and
+  never an email; a CLI gets an app token only for a valid accounts token
+  of this audience, a browser gets none and can't use one; a schedule
+  whose handler throws runs again with the same id;
 - upgrades: an unlisted member upgrade is held for the owner; deny keeps the
   old version; approve upgrades; a listed version upgrades itself; a feed
   the client brings is ignored; a new key the instance doesn't trust is
@@ -564,6 +646,7 @@ These run in CI under `wrangler dev`, against a mock accounts issuer.
 - **Local mode** (the backend running in the browser for offline or
   anonymous use).
 - **Web Push:** `notify()` stores notifications for the dashboard.
+- **Profiles, CLI sign-in, schedules and `notify()` on other hosts:** cloud only.
 - **Takeover in the cloud:** a backend whose keys changed without
   endorsement can't upgrade existing instances.
 - **Platform key rotation:** it lives in `KeyStore`, and rotating it signs

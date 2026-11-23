@@ -8,7 +8,9 @@
 //   header  { alg: "EdDSA", typ: "appos-app+jwt", kid }
 //   payload { iss: "appos-cloud", sub: <user id>, aud: <app DID>,
 //             lbl: <origin label of the app DID>, scope: "instances",
-//             iat, exp (iat + 1 h), jti }
+//             iat, exp (iat + 1 h), jti,
+//             name?, img? (the person's profile, for env.appos.profiles()),
+//             via? ("cli": minted for a CLI's device login, cloud/worker.ts) }
 //
 // A token is good only for its app's own origin: the cloud checks lbl
 // against the label of the host the request arrived on (routing.ts).
@@ -30,6 +32,29 @@ export interface AppTokenClaims {
   iat: number;
   exp: number;
   jti: string;
+  /** The person's display name and avatar URL, as accounts had them when the token was minted. */
+  name?: string;
+  img?: string;
+  /** "cli": minted for a CLI signed in by device login. Never sent by a browser. */
+  via?: "cli";
+}
+
+/** A display name as the cloud keeps it: control characters out, spaces collapsed, at most 100 characters; undefined when empty. */
+export function cleanName(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const t = v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+  return t || undefined;
+}
+
+/** An avatar URL as the cloud keeps it: https, at most 512 characters. */
+export function cleanImage(v: unknown): string | undefined {
+  if (typeof v !== "string" || v.length > 512) return undefined;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && !u.username && !u.password ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface SigningKey {
@@ -55,7 +80,7 @@ function parseJson(segment: string): unknown {
 
 export async function mintAppToken(
   key: SigningKey,
-  claims: { sub: string; aud: string; lbl: string },
+  claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli" },
   now = Date.now(),
 ): Promise<{ token: string; claims: AppTokenClaims }> {
   const iat = Math.floor(now / 1000);
@@ -68,6 +93,9 @@ export async function mintAppToken(
     iat,
     exp: iat + TOKEN_LIFETIME_S,
     jti: toBase64Url(crypto.getRandomValues(new Uint8Array(12))),
+    ...(cleanName(claims.name) ? { name: cleanName(claims.name) } : {}),
+    ...(cleanImage(claims.img) ? { img: cleanImage(claims.img) } : {}),
+    ...(claims.via === "cli" ? { via: "cli" as const } : {}),
   };
   const input = `${json({ alg: "EdDSA", typ: TOKEN_TYPE, kid: key.kid })}.${json(full)}`;
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key.privateKey, enc.encode(input)));
@@ -117,7 +145,8 @@ export async function verifyAppToken(
   if (c.exp + SKEW_S < t) throw new TokenError("token expired");
   if (c.iat - SKEW_S > t) throw new TokenError("token from the future");
   if (c.exp - c.iat > TOKEN_LIFETIME_S) throw new TokenError("token lives too long");
-  return c as AppTokenClaims;
+  if (c.via !== undefined && c.via !== "cli") throw new TokenError("unknown token kind");
+  return { ...(c as AppTokenClaims), name: cleanName(c.name), img: cleanImage(c.img) };
 }
 
 /** A fresh Ed25519 platform key, as JWKs for storage. */

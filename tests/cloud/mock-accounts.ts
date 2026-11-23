@@ -83,8 +83,18 @@ createServer(async (req, res) => {
     if (url.pathname === "/__control/token") {
       const sub = url.searchParams.get("sub") ?? "alice";
       const clientId = url.searchParams.get("client") ?? "appos-test";
+      // ?name= and ?picture= set the profile claims; ?expiresIn= (seconds, may be negative) and ?audience= make a bad token.
+      const name = url.searchParams.get("name") ?? sub;
+      const picture = url.searchParams.get("picture");
+      const expiresIn = url.searchParams.get("expiresIn");
+      const audience = url.searchParams.get("audience");
       res.writeHead(200, { "content-type": "text/plain" });
-      return void res.end(await issuer.mintAccessToken({ sub, clientId, name: sub, email: emailOf(sub), orgs: orgsOf(sub) }));
+      return void res.end(
+        await issuer.mintAccessToken(
+          { sub, clientId, name, ...(picture ? { picture } : {}), email: emailOf(sub), orgs: orgsOf(sub) },
+          { ...(expiresIn ? { expiresIn: Number(expiresIn) } : {}), ...(audience ? { audience } : {}) },
+        ),
+      );
     }
     if (url.pathname === "/__mock/anthropic/v1/messages" && req.method === "POST") {
       return void (await send(res, fakeAnthropicResponse(JSON.parse((await body(req)).toString()), aiCalls, String(req.headers["x-api-key"] ?? ""))));

@@ -1,15 +1,49 @@
 // Talking to the local cloud stack the way the dashboard and app frames do.
 import { appOrigin, DASHBOARD, MOCK } from "./apps";
 
-export async function auiToken(sub: string): Promise<string> {
-  return (await fetch(`${MOCK}/__control/token?sub=${encodeURIComponent(sub)}`)).text();
+export async function auiToken(sub: string, extra: Record<string, string> = {}): Promise<string> {
+  return (await fetch(`${MOCK}/__control/token?${new URLSearchParams({ sub, ...extra })}`)).text();
+}
+
+/**
+ * A CLI signed in by device login: it holds an accounts access token, trades
+ * it for an app token at /api/cloud/cli/token, and calls the actor's routes
+ * with it. Never an Origin header, never a cookie, no bundle.
+ */
+export class Cli {
+  constructor(readonly token: string) {}
+  static async tokenResponse(accessToken: string, did: string, headers: Record<string, string> = {}) {
+    return fetch(`${DASHBOARD}/api/cloud/cli/token`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json", ...headers },
+      body: JSON.stringify({ app: did }),
+    });
+  }
+  static async as(sub: string, did: string, extra: Record<string, string> = {}) {
+    const res = await Cli.tokenResponse(await auiToken(sub, extra), did);
+    if (!res.ok) throw new Error(`cli token: ${res.status} ${await res.text()}`);
+    return new Cli(((await res.json()) as { token: string }).token);
+  }
+  fetch(path: string, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    headers.set("authorization", `Bearer ${this.token}`);
+    return fetch(`${DASHBOARD}/api/cloud/app/v1${path}`, { ...init, headers });
+  }
+  async json(path: string, init: RequestInit = {}) {
+    const res = await this.fetch(path, init);
+    return { status: res.status, body: (await res.json().catch(() => null)) as any };
+  }
+  /** An actor's CLI URL: one URL that names the app and the actor; its routes sit under it. */
+  static actorUrl(did: string, actor: string) {
+    return `${DASHBOARD}/api/cloud/cli/app/${encodeURIComponent(did)}${actor}`;
+  }
 }
 
 /** The dashboard, signed in as `sub` (aui-auth's localhost cookie). */
 export class Shell {
   constructor(private readonly cookie: string | null) {}
-  static async as(sub: string) {
-    return new Shell(`aui-appos-test.at=${await auiToken(sub)}`);
+  static async as(sub: string, extra: Record<string, string> = {}) {
+    return new Shell(`aui-appos-test.at=${await auiToken(sub, extra)}`);
   }
   static anonymous() {
     return new Shell(null);
