@@ -57,6 +57,7 @@ A class the app's signed bundle exports, one instance per actor, with:
   | `profiles()` | `[{ id, role, name?, image? }]`: who the members are to show; never an email |
   | `webhookUrl()` | a public URL whose POSTs run `onWebhook(request)` with no caller |
   | `blobs` | the actor's files: `put`, `get`, `head`, `delete`, `list` ("Blobs" below); undefined on a host whose platform has no blob calls, so an app checks for it |
+| `host` | `call(name, payload)` → the host's JSON answer: the host's own services for this app, by name. Undefined where the host offers none (the cloud offers none), so an app checks for it. A host that offers calls attaches the actor with `info.hostCalls: true` and answers `platform.hostCall(name, payload)`; names and payloads are between that host and the app, JSON only |
 
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
   `onWebhook(request)`.

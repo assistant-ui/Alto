@@ -153,6 +153,7 @@ export class Notes extends DurableObject {
 | `profiles()` | The owner and members to show: `[{ id, role, name?, image? }]` ("Profiles" below). |
 | `webhookUrl()` | A public URL that delivers a POST to `onWebhook(request)` ("Webhooks" below). |
 | `blobs` | The actor's files: `put(key, bytes, { type?, append? })`, `get(key)` (a stream), `head`, `delete`, `list`. 1 MB a put, 25 MB a blob, 1 GB an actor. In the cloud they live in R2 (`appos-blobs`), each actor under a prefix of its own. docs/host-contract.md, "Blobs". |
+| `host` | `call(name, payload)`: a service of the host this actor runs on, by name, JSON in and out. Undefined where the host offers none (the cloud offers none): check for it, and keep working without it. |
 
 - Requests reach `fetch()` with the platform's `x-appos-user` header. The
   supervisor sets it and strips anything the frame sent.

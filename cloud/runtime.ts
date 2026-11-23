@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "6";
+export const RUNTIME_VERSION = "7";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -113,6 +113,23 @@ function makeAppos(state) {
         },
         delete: (key) => p.blobDelete(key),
         list: () => p.blobList(),
+      });
+    },
+    /**
+     * The host's own services for this app, by name: host.call(name, payload) answers the host's JSON. For what
+     * only one host has (the personal host's own records). Undefined where the host offers none (the cloud
+     * offers none), so an app checks for it. A host that offers calls attaches with info.hostCalls: true and
+     * answers platform.hostCall(name, payload).
+     */
+    get host() {
+      if (!state.info?.hostCalls) return undefined;
+      const p = platform();
+      if (typeof p.hostCall !== "function") return undefined;
+      return Object.freeze({
+        call: (name, payload) => {
+          if (typeof name !== "string" || !name) throw new Error("host.call(name, payload): name is a string.");
+          return p.hostCall(name, payload === undefined ? null : payload);
+        },
       });
     },
     /**
