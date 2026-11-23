@@ -75,6 +75,7 @@ import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { HookRelay, relayRoute } from "./relay";
 import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
+import { BlobError, Blobs, type BlobObjects } from "./blobs";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
 import { isAiKey } from "./ai-keys";
@@ -96,6 +97,8 @@ import {
 
 export interface Env {
   LOADER: WorkerLoader;
+  /** Blob storage for actors (env.appos.blobs): an R2 bucket. Without it, blobs answer "no blob storage". */
+  BLOBS?: R2BucketLike;
   /** "production" | "dev" | "test". */
   APPOS_ENV: string;
   /** The accounts origin whose access tokens the shell presents. */
@@ -114,6 +117,27 @@ export interface Env {
   APPOS_AI_KEYS_SECRET?: string;
   /** Tests only: the AI gateway's model calls go to `${APPOS_TEST_AI}/v1/messages`. */
   APPOS_TEST_AI?: string;
+}
+
+/** The little of R2 the blob store uses. */
+interface R2BucketLike {
+  put(key: string, value: ArrayBuffer | Uint8Array): Promise<unknown>;
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  delete(keys: string | string[]): Promise<void>;
+}
+
+/** One actor's objects in the bucket: under a prefix only its supervisor knows how to name. */
+function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
+  return {
+    put: async (name, bytes) => void (await bucket.put(`${prefix}/${name}`, bytes)),
+    get: async (name) => {
+      const o = await bucket.get(`${prefix}/${name}`);
+      return o ? new Uint8Array(await o.arrayBuffer()) : null;
+    },
+    delete: async (names) => {
+      for (let i = 0; i < names.length; i += 500) await bucket.delete(names.slice(i, i + 500).map((n) => `${prefix}/${n}`));
+    },
+  };
 }
 
 const shellOrigins = (env: Env) => (env.APPOS_SHELL_ORIGINS ?? "").split(/\s+/).filter(Boolean);
@@ -665,6 +689,21 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   webhookUrl() {
     return this.#runner().platformWebhookUrl();
   }
+  blobPut(key: unknown, bytes: ArrayBuffer, options: unknown) {
+    return this.#runner().platformBlobPut(key, bytes, options);
+  }
+  blobHead(key: unknown) {
+    return this.#runner().platformBlobHead(key);
+  }
+  blobPart(key: unknown, n: unknown) {
+    return this.#runner().platformBlobPart(key, n);
+  }
+  blobDelete(key: unknown) {
+    return this.#runner().platformBlobDelete(key);
+  }
+  blobList() {
+    return this.#runner().platformBlobList();
+  }
 }
 
 // --- AppRunner: the supervisor of one instance
@@ -878,6 +917,9 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Deletes this actor and its data for good: Trash after 30 days, or Delete now. */
   async platformPurge() {
+    // Its files go with it (best effort: a bucket that doesn't answer must not keep the actor alive).
+    if (this.env.BLOBS && this.#meta()) await this.#blobs().then((b) => b.clear()).catch((e) => log("blobs-clear-error", { message: e instanceof Error ? e.message : String(e) }));
+    this.#blobStore = undefined;
     this.#stopFacet();
     try {
       this.ctx.facets.delete("app");
@@ -1211,6 +1253,47 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   // --- env.appos, through InstanceApi
+
+  // --- env.appos.blobs (cloud/blobs.ts): this actor's files, in R2 under a prefix of its own.
+
+  #blobStore?: Blobs;
+  async #blobs(): Promise<Blobs> {
+    if (this.#blobStore) return this.#blobStore;
+    const bucket = this.env.BLOBS;
+    if (!bucket) throw new Error("This host has no blob storage.");
+    // The prefix is a hash of the instance's name: nothing about the app or the actor is readable in the bucket.
+    const prefix = await sha256Hex(new TextEncoder().encode(this.#name()));
+    this.#blobStore = new Blobs({
+      exec: (query, ...params) => this.ctx.storage.sql.exec(query, ...params).toArray() as Record<string, unknown>[],
+      objects: r2Objects(bucket, prefix),
+    });
+    return this.#blobStore;
+  }
+  async #blobCall<T>(fn: (b: Blobs) => T | Promise<T>): Promise<T> {
+    try {
+      return await fn(await this.#blobs());
+    } catch (e) {
+      // A plain Error with the code in front: what crosses to the app's isolate is its message.
+      if (e instanceof BlobError) throw new Error(`${e.code}: ${e.message}`);
+      throw e;
+    }
+  }
+  platformBlobPut(key: unknown, bytes: ArrayBuffer, options: unknown) {
+    return this.#blobCall((b) => b.put(key, new Uint8Array(bytes), (options ?? {}) as { type?: unknown; append?: unknown }));
+  }
+  platformBlobHead(key: unknown) {
+    return this.#blobCall((b) => b.head(key));
+  }
+  async platformBlobPart(key: unknown, n: unknown): Promise<ArrayBuffer | null> {
+    const part = await this.#blobCall((b) => b.part(key, n));
+    return part ? (part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength) as ArrayBuffer) : null;
+  }
+  platformBlobDelete(key: unknown) {
+    return this.#blobCall((b) => b.delete(key));
+  }
+  platformBlobList() {
+    return this.#blobCall((b) => b.list());
+  }
 
   platformSchedule(at: unknown, data: unknown): Promise<string> {
     return this.#schedules.schedule(at, data);

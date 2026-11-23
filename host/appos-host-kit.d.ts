@@ -289,4 +289,38 @@ export declare function relayClient(options: { cloud: string; token: () => Promi
   remove(relay: { id: string }): Promise<void>;
 };
 
+// --- Blobs (cloud/blobs.ts): env.appos.blobs, the same on every host
+export type BlobExec = (sql: string, ...params: (string | number | null)[]) => Record<string, unknown>[];
+/** Where the bytes go: named objects, written whole, scoped by the host to one actor. */
+export interface BlobObjects {
+  put(name: string, bytes: Uint8Array): Promise<void>;
+  get(name: string): Promise<Uint8Array | null>;
+  delete(names: string[]): Promise<void>;
+}
+export interface BlobInfo {
+  key: string;
+  size: number;
+  type: string;
+  parts: number;
+  at: number;
+}
+export declare const BLOB_LIMITS: { readonly partBytes: number; readonly blobBytes: number; readonly totalBytes: number; readonly count: number };
+export declare const BLOB_KEY: RegExp;
+export declare class BlobError extends Error {
+  readonly code: "bad-key" | "too-big" | "full" | "no-blob" | "bad-part";
+}
+export declare class Blobs {
+  /** `exec`: the host's own SQLite for the actor (its index); `objects`: where the bytes go. */
+  constructor(runtime: { exec: BlobExec; objects: BlobObjects; now?: () => number });
+  put(key: unknown, bytes: Uint8Array, options?: { type?: unknown; append?: unknown }): Promise<BlobInfo>;
+  head(key: unknown): BlobInfo | null;
+  part(key: unknown, n: unknown): Promise<Uint8Array | null>;
+  delete(key: unknown): Promise<boolean>;
+  list(): BlobInfo[];
+  clear(): Promise<void>;
+}
+export declare function memoryBlobObjects(): BlobObjects & { names(): string[] };
+/** Blob objects as plain files under `dir` (one folder per actor). Node only. */
+export declare function fileBlobObjects(dir: string): BlobObjects;
+
 export declare const KIT_VERSION: number;

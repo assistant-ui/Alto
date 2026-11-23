@@ -47,6 +47,20 @@ export class Probe extends DurableObject {
     }
     if (url.pathname === "/claims") return Response.json(this.env.appos.identity);
     if (url.pathname === "/events") return this.events();
+    if (url.pathname.startsWith("/blob/")) {
+      // env.appos.blobs: PUT a part (?append=1 for the next one), GET the whole blob as a stream, DELETE, HEAD as JSON at /blobinfo/.
+      const key = decodeURIComponent(url.pathname.slice(6));
+      const blobs = this.env.appos.blobs;
+      try {
+        if (request.method === "PUT") return Response.json(await blobs.put(key, await request.arrayBuffer(), { type: request.headers.get("content-type"), append: url.searchParams.has("append") }));
+        if (request.method === "DELETE") return Response.json({ deleted: await blobs.delete(key) });
+        const got = await blobs.get(key);
+        return got ? new Response(got.body, { headers: { "content-type": got.type, "x-size": String(got.size), "x-parts": String(got.parts) } }) : new Response("no blob", { status: 404 });
+      } catch (e) {
+        return Response.json({ error: String(e.message).split(":")[0], message: e.message }, { status: 400 });
+      }
+    }
+    if (url.pathname === "/blobs") return Response.json(await this.env.appos.blobs.list());
     return Response.json({ path: url.pathname, note: this.ctx.storage.kv.get("note") ?? null, user: request.headers.get("x-appos-user") });
   }
   identity() { return this.env.appos.identity; }

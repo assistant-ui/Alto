@@ -152,6 +152,7 @@ export class Notes extends DurableObject {
 | `members()` | The actor's `{ owner, members, roles }`: ids and roles. |
 | `profiles()` | The owner and members to show: `[{ id, role, name?, image? }]` ("Profiles" below). |
 | `webhookUrl()` | A public URL that delivers a POST to `onWebhook(request)` ("Webhooks" below). |
+| `blobs` | The actor's files: `put(key, bytes, { type?, append? })`, `get(key)` (a stream), `head`, `delete`, `list`. 1 MB a put, 25 MB a blob, 1 GB an actor. In the cloud they live in R2 (`appos-blobs`), each actor under a prefix of its own. docs/host-contract.md, "Blobs". |
 
 - Requests reach `fetch()` with the platform's `x-appos-user` header. The
   supervisor sets it and strips anything the frame sent.
@@ -612,6 +613,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 | Bundles kept per app | 50 |
 | Backend module | 4 MB; bundle 32 MB |
 | Schedules | 100 pending per instance |
+| Blobs | 1 MB a put, 25 MB a blob, 1 GB and 10,000 blobs an actor |
 | Notifications | 30 per instance per hour; 100 kept per user |
 | Live files | 512 KB each; 30 new per IP an hour, 200 a day; deleted after 90 days unopened ("Live files") |
 | AI gateway (app servers) | The user's own key and each app's daily spend limit; no call caps; 4,096 output tokens a call (docs/nextjs.md, "AI") |

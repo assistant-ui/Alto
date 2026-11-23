@@ -252,3 +252,44 @@ test.describe("the webhook relay", () => {
     expect((await send(relay.url)).status).toBe(404);
   });
 });
+
+test.describe("blobs", () => {
+  test("an actor keeps files beside its SQLite: parts in, a stream out, per actor, with the caps", async () => {
+    const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+    const alice = await Frame.open(await Shell.as(`b-${uniq()}`), app, "1.0.0");
+    const a = await alice.actor();
+    const b = await alice.actor();
+    const bytes = (n: number, fill: number) => new Uint8Array(n).fill(fill);
+    const put = (actor: string, key: string, body: Uint8Array, append = false, type = "image/png") =>
+      alice.fetch(`${actor}/blob/${key}${append ? "?append=1" : ""}`, { method: "PUT", headers: { "content-type": type }, body: body as BodyInit });
+    // Two parts make one blob.
+    const first = await put(a, "att_1", bytes(700_000, 1));
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ key: "att_1", size: 700_000, type: "image/png", parts: 1 });
+    expect(await (await put(a, "att_1", bytes(500_000, 2), true)).json()).toMatchObject({ size: 1_200_000, parts: 2 });
+    const got = await alice.fetch(`${a}/blob/att_1`);
+    expect([got.status, got.headers.get("content-type"), got.headers.get("x-size"), got.headers.get("x-parts")]).toEqual([200, "image/png", "1200000", "2"]);
+    const body = new Uint8Array(await got.arrayBuffer());
+    expect([body.length, body[0], body[699_999], body[700_000], body[1_199_999]]).toEqual([1_200_000, 1, 1, 2, 2]);
+    expect(((await (await alice.fetch(`${a}/blobs`)).json()) as { key: string }[]).map((x) => x.key)).toEqual(["att_1"]);
+    // Another actor of the same app can't name it.
+    expect((await alice.fetch(`${b}/blob/att_1`)).status).toBe(404);
+    expect(await (await alice.fetch(`${b}/blobs`)).json()).toEqual([]);
+    // A put without append replaces; a bad key and an append to nothing are refused.
+    expect(await (await put(a, "att_1", bytes(10, 9))).json()).toMatchObject({ size: 10, parts: 1 });
+    expect(new Uint8Array(await (await alice.fetch(`${a}/blob/att_1`)).arrayBuffer())).toEqual(bytes(10, 9));
+    expect(((await (await put(a, "bad key!", bytes(1, 1))).json()) as { error: string }).error).toBe("bad-key");
+    expect(((await (await put(a, "att_none", bytes(1, 1), true)).json()) as { error: string }).error).toBe("no-blob");
+    // The cap: 25 MB a blob (a part is at most 1 MB, the size of a request an app can receive).
+    expect((await put(a, "big", bytes(1_000_000, 3))).status).toBe(200);
+    let last = { status: 200, error: "" };
+    for (let i = 0; i < 27 && last.status === 200; i++) {
+      const res = await put(a, "big", bytes(1_000_000, 3), true);
+      last = { status: res.status, error: res.ok ? "" : ((await res.json()) as { error: string }).error };
+    }
+    expect(last).toEqual({ status: 400, error: "too-big" });
+    // Deleted: gone.
+    expect(await (await alice.fetch(`${a}/blob/att_1`, { method: "DELETE" })).json()).toEqual({ deleted: true });
+    expect((await alice.fetch(`${a}/blob/att_1`)).status).toBe(404);
+  });
+});

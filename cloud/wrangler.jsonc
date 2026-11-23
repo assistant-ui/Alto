@@ -17,6 +17,8 @@
     { "tag": "v5", "new_sqlite_classes": ["HookRelay"] }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
+  // Blob storage for actors (env.appos.blobs, cloud/blobs.ts): each actor's files under a prefix of its own.
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "appos-blobs" }],
   "vars": {
     "APPOS_ENV": "production",
     "AUI_ISSUER": "https://accounts.assistant-ui.com",
@@ -34,6 +36,7 @@
     "test": {
       "name": "appos-cloud-test",
       "worker_loaders": [{ "binding": "LOADER" }],
+      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "appos-blobs-test" }],
       "vars": {
         "APPOS_ENV": "test",
         "AUI_ISSUER": "http://localhost:10125",

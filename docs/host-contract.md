@@ -11,6 +11,7 @@ Two hosts exist:
 | Actor runtime | Durable Objects (a facet per actor) | Pinboard (a pinned instance per actor, its own process) |
 | Storage | the Durable Object's SQLite | Pinboard's SQLite file per instance |
 | Wake primitive | the Durable Object alarm | Pinboard's `ctx.alarm` |
+| Blob objects | an R2 bucket, a prefix per actor | plain files, a folder per actor |
 | Auth adapter | assistant-ui accounts (`accountsAuth`) | the host's one account (`singleUserAuth`) |
 | Public origin | `appos.assistant-ui.workers.dev` | the host's own URL |
 
@@ -20,6 +21,7 @@ and a host other than the cloud takes them from the host kit (`pnpm host:kit`, `
 - the platform module that wraps an app's class and gives it `env.appos` (`cloud/runtime.ts`);
 - bundle verification (`cloud/deploy.ts`);
 - schedules (`cloud/schedules.ts`);
+- blob storage (`cloud/blobs.ts`; `fileBlobObjects` for a host that keeps files on its own disk);
 - the auth adapter interface and the single-account provider (`cloud/auth.ts`);
 - app tokens (`cloud/token.ts`) and the request checks (`cloud/routing.ts`).
 
@@ -54,6 +56,7 @@ A class the app's signed bundle exports, one instance per actor, with:
   | `members()` | `{ owner, members, roles }` |
   | `profiles()` | `[{ id, role, name?, image? }]`: who the members are to show; never an email |
   | `webhookUrl()` | a public URL whose POSTs run `onWebhook(request)` with no caller |
+  | `blobs` | the actor's files: `put`, `get`, `head`, `delete`, `list` ("Blobs" below) |
 
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
   `onWebhook(request)`.
@@ -61,6 +64,32 @@ A class the app's signed bundle exports, one instance per actor, with:
   schedules of 16 KB each, 100 members, 1 MB bodies. CPU is the one limit an app plans for. A host may also
   stop a call by the clock, never sooner than 30 s (a streamed response is not one call: it lasts as long as
   its client holds it).
+
+### Blobs
+
+For what doesn't belong in SQLite: files people attach. One implementation of the rules (`Blobs`); a host gives
+it its own SQLite for the actor (the index) and an object store for the bytes (`BlobObjects`: `put`, `get`,
+`delete` of named objects). An app never learns which store it is.
+
+| | |
+|---|---|
+| `blobs.put(key, bytes, { type?, append? })` → `{ key, size, type, parts, at }` | Writes a blob's first part; with `append: true`, its next. Without `append` a blob of that key is replaced. |
+| `blobs.get(key)` → `{ key, size, type, parts, at, body }` or null | `body` is a `ReadableStream` of the whole blob. |
+| `blobs.head(key)` → the same without `body`, or null | |
+| `blobs.delete(key)` → boolean | |
+| `blobs.list()` → infos, oldest first | |
+
+- **Keys** are the actor's own names: 1 to 128 of letters, digits, `.`, `_`, `-`, a letter or digit first. A
+  blob belongs to one actor; no other actor, of this app or another, can name it.
+- **Sizes.** A put is at most 1 MB, the size of a request body an app can receive, so a larger file arrives
+  in parts and the app appends them in order. A blob is at most 25 MB; an actor's blobs at most 1 GB and 10,000.
+  Over a cap the put throws with a message that starts with its code (`too-big`, `full`, `bad-key`, `no-blob`).
+- **Types.** `type` is what the app says it is (a media type); anything else is kept as
+  `application/octet-stream`. The host does not sniff or serve blobs itself.
+- **Reading** goes through the actor: it answers a request with `body` as a streamed response, after deciding
+  who may read. There are no URLs to a blob: none is signed, none is public.
+- **Lifetime.** Blobs go when the actor is deleted for good. Nothing else removes them: the app deletes what it
+  no longer references.
 
 ### Schedules
 
@@ -163,7 +192,7 @@ runs actors from verified bundles with their own SQLite and the same platform mo
 Still to do there, each against this page and none of it in an app:
 
 - the kit: it vendors version 3; version 4 only adds exports (`Schedules`, the auth adapters, app tokens,
-  the request checks) and changes no wire, so taking it changes nothing until they are mounted (version 5 adds `relayClient`);
+  the request checks) and changes no wire, so taking it changes nothing until they are mounted (version 5 adds `relayClient`, version 6 `Blobs` and `fileBlobObjects`);
 - ids: actors there get the fixed user `simon`; map to the configured member id at the actor boundary
   ("Ids" above) before any actor stores one;
 - streaming response bodies: its actor process (the runtime's actor loader) answers over IPC with a buffered
@@ -172,6 +201,9 @@ Still to do there, each against this page and none of it in an app:
   the events lane and the live stream of any app wait on it;
 - the wall-clock stop is 30 s per call there and CPU is not measured; that fits "Limits" as written, and a
   streamed response must not be cut by it;
+- blobs: mount `Blobs` over the actor's index and `fileBlobObjects(<the host's data dir>/blobs/<actor>)`,
+  pass parts over the process boundary as bytes (a part is at most 1 MB, so no stream is needed), delete the
+  folder with the actor, and add it to the host's backup;
 - webhooks: mount `relayClient` (register per actor, keep `{ id, url, pull }`, run the pull loop, hand
   deliveries to `onWebhook`) and answer `webhookUrl()` with the relay's `url`;
 - `schedule()` (mount `Schedules` over Pinboard's `ctx.alarm`), `notify()`, `profiles()`, `webhookUrl()`

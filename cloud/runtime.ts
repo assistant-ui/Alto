@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "4";
+export const RUNTIME_VERSION = "5";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -78,6 +78,39 @@ function makeAppos(state) {
     /** The actor's owner and members. */
     members() {
       return platform().members();
+    },
+    /**
+     * Blob storage: this actor's files (what doesn't belong in its SQLite). Keys are the actor's own names
+     * (letters, digits, . _ -, up to 128). A put is at most 1 MB; larger files are appended part by part, up to
+     * 25 MB a blob. get() answers { key, size, type, body } with body a ReadableStream, or null.
+     */
+    get blobs() {
+      const p = platform();
+      const bytesOf = (v) => (v instanceof ArrayBuffer ? v : ArrayBuffer.isView(v) ? v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) : null);
+      return Object.freeze({
+        async put(key, bytes, options) {
+          const buf = bytesOf(bytes);
+          if (!buf) throw new Error("blobs.put(key, bytes): bytes is an ArrayBuffer or a Uint8Array.");
+          return p.blobPut(key, buf, options ?? {});
+        },
+        head: (key) => p.blobHead(key),
+        async get(key) {
+          const info = await p.blobHead(key);
+          if (!info) return null;
+          let n = 0;
+          const body = new ReadableStream({
+            async pull(controller) {
+              if (n >= info.parts) return controller.close();
+              const part = await p.blobPart(key, n++);
+              if (!part) return controller.close();
+              controller.enqueue(new Uint8Array(part));
+            },
+          });
+          return { ...info, body };
+        },
+        delete: (key) => p.blobDelete(key),
+        list: () => p.blobList(),
+      });
     },
     /**
      * A public URL that delivers a POST to this actor's onWebhook(request): for services that can only call a

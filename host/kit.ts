@@ -57,6 +57,8 @@ export {
 } from "../cloud/token";
 export { OriginError, bearerOf, checkShell, cliUrlApp } from "../cloud/routing";
 export { RELAY_LIMITS, relayClient, type RelayDelivery } from "../cloud/relay-client";
+export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobExec, type BlobInfo, type BlobObjects } from "../cloud/blobs";
+export { fileBlobObjects } from "./file-blobs";
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 5;
+export const KIT_VERSION = 6;
