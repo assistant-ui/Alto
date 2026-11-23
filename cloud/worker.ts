@@ -228,6 +228,17 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, max: number, 
   return out;
 }
 
+/**
+ * A request's body as bytes for app code, capped at LIMITS.requestBytes (undefined above it; null without a body).
+ * Never forward the stream itself: a Worker can't read its request once it has answered, so a body the app leaves
+ * unread (Statewire's 423 to a stale /frames lease) fails the runtime's pump after the response ("Can't read from
+ * request stream after response has been sent."). Read in full first, nothing is left to pump.
+ */
+async function bodyBytes(request: Request): Promise<BodyInit | null | undefined> {
+  if (request.body === null) return null;
+  return (await readCapped(request.body, LIMITS.requestBytes, request.headers.get("content-length"))) as BodyInit | undefined;
+}
+
 /** GETs a public https URL: no redirects, capped, timed out. */
 async function getPublic(env: Env, raw: string, max: number, timeoutMs: number): Promise<Uint8Array> {
   const url = checkUpdateUrl(raw);
@@ -885,7 +896,9 @@ export class AppRunner extends DurableObject<Env> {
     headers.delete("x-appos-call");
     headers.set("x-appos-user", user);
     headers.set("x-appos-roles", roles.join(","));
-    return facet.fetch(new Request(url, { method: request.method, headers, body: request.body, redirect: "manual" }));
+    const body = await bodyBytes(request);
+    if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    return facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" }));
   }
 
   /** The shell's Delete, Restore and Delete now. Only the owner; shared people remove it from their Home instead. */

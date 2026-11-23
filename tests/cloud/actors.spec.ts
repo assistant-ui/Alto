@@ -2,7 +2,7 @@
 // (01-spec/08-web-actors.md): an app declared with appos.actors creates an
 // actor, opens it, and its class reads platform-issued claims.
 import { expect, test } from "@playwright/test";
-import { makeApp, newSigner } from "./apps";
+import { SANDBOX_PORT, makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
@@ -169,4 +169,35 @@ test("the shell's /api/cloud/actors: the person's actors of every app, each with
   // Someone else has none; signed out is refused.
   expect(((await (await (await Shell.as(`frank-${uniq()}`)).fetch("/api/cloud/actors")).json()) as { files: unknown[] }).files).toEqual([]);
   expect((await Shell.anonymous().fetch("/api/cloud/actors")).status).toBe(401);
+});
+
+/** Rows from wrangler dev's local traces of the cloud worker (its observability explorer). */
+async function localLogs(sql: string): Promise<unknown[][]> {
+  const res = await fetch(`http://localhost:${SANDBOX_PORT}/cdn-cgi/local/explorer/api/local/observability/query`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+  return ((await res.json()) as { result: { rows: unknown[][] } }).result.rows;
+}
+
+test("an actor that answers before reading a posted body leaves no late read behind; a body it reads arrives whole", async () => {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+  const alice = await Frame.open(await Shell.as(`alice-${uniq()}`), app, "1.0.0");
+  const base = await alice.actor();
+  const tag = uniq();
+  // Statewire's /frames answers 423 to a stale lease without reading the frame: a small body and a large one.
+  for (const size of [16, 300_000]) {
+    const res = await alice.fetch(`${base}/early?t=${tag}`, { method: "POST", body: "x".repeat(size) });
+    expect(res.status).toBe(423);
+  }
+  expect((await alice.json(`${base}/length`, { method: "POST", body: "y".repeat(300_000) })).body).toEqual({ bytes: 300_000, length: "300000" });
+  expect((await alice.json(`${base}/length`)).body).toEqual({ bytes: 0, length: null });
+
+  // The runtime reports a read of a request after its response as "Can't read from request stream after
+  // response has been sent." on the invocation that forwarded the body.
+  const traces = `SELECT trace_id FROM logs WHERE message LIKE '%t=${tag}%'`;
+  await expect.poll(async () => (await localLogs(traces)).length).toBeGreaterThan(0);
+  await new Promise((r) => setTimeout(r, 500));
+  expect(await localLogs(`SELECT message FROM logs WHERE message LIKE '%request stream%' AND trace_id IN (${traces})`)).toEqual([]);
 });

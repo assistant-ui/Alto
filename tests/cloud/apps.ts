@@ -41,6 +41,9 @@ import { DurableObject } from "cloudflare:workers";
 export class Probe extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
+    // Answers without reading the body, as Statewire's /frames does for a stale lease.
+    if (url.pathname === "/early") return new Response("early", { status: 423 });
+    if (url.pathname === "/length") return Response.json({ bytes: (await request.arrayBuffer()).byteLength, length: request.headers.get("content-length") });
     if (request.method === "POST") {
       this.ctx.storage.kv.put("note", await request.text());
       return new Response("saved");
