@@ -22,12 +22,20 @@ describe("facet budget", () => {
 
   it("restarts at once after a call failed on the cap, even with calls running", () => {
     const b = new FacetBudget(1000);
-    expect(b.failed(new Error("not this time"))).toBe(false);
+    expect(b.failed(new Error("not this time"), b.facet)).toBe(false);
     expect(b.restartDue(2)).toBe(false);
-    expect(b.failed(new Error(CAP_ERROR))).toBe(true);
+    expect(b.failed(new Error(CAP_ERROR), b.facet)).toBe(true);
     expect(b.restartDue(2)).toBe(true);
     b.reset();
     expect(b.restartDue(2)).toBe(false);
+  });
+
+  it("a call that started on a facet since restarted doesn't restart the new one", () => {
+    const b = new FacetBudget(1000);
+    const old = b.facet;
+    b.reset();
+    expect(b.failed(new Error(CAP_ERROR), old)).toBe(false);
+    expect(b.restartDue(0)).toBe(false);
   });
 
   it("knows the runtime's error, as an Error or its stack text", () => {

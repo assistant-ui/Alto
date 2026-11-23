@@ -1212,11 +1212,12 @@ export class AppRunner extends DurableObject<Env> {
    */
   async #withFacet<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
     const facet = await this.#facet();
+    const which = this.#budget.facet;
     this.#busy++;
     try {
       return await fn(facet);
     } catch (e) {
-      this.#budget.failed(e);
+      this.#budget.failed(e, which);
       throw e;
     } finally {
       this.#busy--;

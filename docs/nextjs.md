@@ -50,7 +50,7 @@ fetch(request, env) ── outbound ──▶ Gateway (the app's appos.network, 
 
 - **The actor** is stateless: one Worker per app build and secrets revision (loader id `appos-server:<runtime>:<bundle hash>:<rev>`). It runs the build the client runs, so a client and its server never disagree. It is reached only through the backend handle, like actors (docs/backend.md, "No fetch path to a backend").
 - **Who:** signed-in assistant-ui users. The request carries `x-appos-user` (the verified user; the frame's own is dropped), no cookies and no `authorization`. Its URL is the app's origin with the route's path.
-- **Limits:** the actors' (5 s CPU, 50 subrequests, 1 MB request bodies, a 4 MB module).
+- **Limits:** 5 s CPU and 50 subrequests a request, 1 MB request bodies, a 4 MB module.
 - **The service worker** hands every request for a declared route (any method, not navigations) to the page that made it, over a MessagePort, and streams the answer back. The Next.js client's `fetch` needs no change, and nothing patches `fetch` for routes.
 - **Fallback: no cloud.** Signed out, outside appOS, or embedded by another site (appos-host), the page shim runs the same module in the page, in the app's origin. That is v1's mode. Server secrets aren't there.
 

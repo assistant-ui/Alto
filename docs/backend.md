@@ -607,7 +607,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 |---|---|
 | Request body from a frame | 1 MB |
 | CPU per invocation of app code | 5 s (`limits.cpuMs`) |
-| Subrequests per invocation | 50 |
+| Subrequests | 10,000 for an actor's facet. They are charged to a request the facet still has open, so a stream it holds (SSE) is charged every call made while it is open; the supervisor restarts the facet after 9,000 `env.appos` calls, or after one call failed on the cap, which ends its streams (clients reconnect) |
 | Instance storage (facet SQLite) | 64 MB; above it, writes get 507 (checked every 25 writes) |
 | Actors a user owns per app | 50 |
 | Members per actor | 100 |

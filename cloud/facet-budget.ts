@@ -29,10 +29,16 @@ export function isSubrequestLimit(e: unknown): boolean {
 export class FacetBudget {
   #calls = 0;
   #exhausted = false;
+  #facet = 0;
   readonly #restartAt: number;
 
   constructor(restartAt: number = FACET_BUDGET.restartAt) {
     this.#restartAt = restartAt;
+  }
+
+  /** Which facet is running: a call into the facet notes it when it starts, for failed(). */
+  get facet(): number {
+    return this.#facet;
   }
 
   /** The facet called env.appos once. */
@@ -40,9 +46,12 @@ export class FacetBudget {
     this.#calls++;
   }
 
-  /** A call into the facet failed with `e`. True when it failed on the cap. */
-  failed(e: unknown): boolean {
-    if (!isSubrequestLimit(e)) return false;
+  /**
+   * A call into facet `facet` failed with `e`. True when it failed on the cap, on the facet still running (a call
+   * that started on a facet since restarted says nothing about the new one).
+   */
+  failed(e: unknown, facet: number): boolean {
+    if (facet !== this.#facet || !isSubrequestLimit(e)) return false;
     this.#exhausted = true;
     return true;
   }
@@ -60,6 +69,7 @@ export class FacetBudget {
   reset(): void {
     this.#calls = 0;
     this.#exhausted = false;
+    this.#facet++;
   }
 
   get calls(): number {
