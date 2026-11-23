@@ -87,7 +87,7 @@ export interface Embed {
     destroy(): void;
 }
 /** The iframe's sandbox flags: the same as appOS's app frames. */
-export declare const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups";
+export declare const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
 /** The app's origin for a sandbox template. */
 export declare function sandboxOrigin(template: string, key: string): string;
 export interface LoadedBundle {

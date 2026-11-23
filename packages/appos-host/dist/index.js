@@ -1131,7 +1131,7 @@ var EmbedError = class extends Error {
 	}
 };
 /** The iframe's sandbox flags: the same as appOS's app frames. */
-var SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups";
+var SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
 /** The app's origin for a sandbox template. */
 function sandboxOrigin(template, key) {
 	if (!template.includes("{key}")) throw new EmbedError("bad-sandbox", `The sandbox "${template}" has no {key}.`);

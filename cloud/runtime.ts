@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "5";
+export const RUNTIME_VERSION = "6";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -82,10 +82,13 @@ function makeAppos(state) {
     /**
      * Blob storage: this actor's files (what doesn't belong in its SQLite). Keys are the actor's own names
      * (letters, digits, . _ -, up to 128). A put is at most 1 MB; larger files are appended part by part, up to
-     * 25 MB a blob. get() answers { key, size, type, body } with body a ReadableStream, or null.
+     * 25 MB a blob. get() answers { key, size, type, body } with body a ReadableStream, or null. Undefined on a
+     * host without blob storage.
      */
     get blobs() {
       const p = platform();
+      // A host with no blob storage offers no blob calls: blobs is then absent, and an app checks for it.
+      if (typeof p.blobPut !== "function") return undefined;
       const bytesOf = (v) => (v instanceof ArrayBuffer ? v : ArrayBuffer.isView(v) ? v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) : null);
       return Object.freeze({
         async put(key, bytes, options) {

@@ -153,8 +153,9 @@ async function cloudRequest(app: InstalledApp, grain: Grain | undefined, msg: Re
   throw new CloudError("unknown", "Unknown request.");
 }
 
+/** `allow-downloads`: an app hands the person a file (a link with `download`), e.g. a file kept in its blob storage. */
 export const SANDBOX_FLAGS =
-  "allow-scripts allow-same-origin allow-forms allow-popups";
+  "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
 
 /**
  * The origin an app runs on. Production uses `<key>.<sandbox-domain>`: set

@@ -197,7 +197,7 @@ page sets it: `spendLimit` (dollars per UTC day, `5` when you leave it out,
 - **Origin isolation.** The app runs on its own origin,
   `{key}.apps.auiusercontent.com`, where `key` is the hash of the app's DID,
   in an iframe with `allow-scripts allow-same-origin allow-forms
-  allow-popups`. The host's page and the app can't read each other's DOM,
+  allow-popups allow-downloads`. The host's page and the app can't read each other's DOM,
   storage or cookies. They talk only through `postMessage`, checked by
   origin and source on both sides.
 - **Signatures.** For a `.swbn`, the host checks the integrity block and
@@ -259,7 +259,8 @@ Why the parent's identity doesn't need a list:
 - **What the app can do to its parent**: post messages, which appos-host
   checks by origin and source and answers only for the services the host
   gave it. The frame has no `allow-top-navigation`, so it can't navigate the
-  page. It can open popups (`allow-popups`), as in appOS.
+  page. It can open popups (`allow-popups`) and hand the person a file
+  (`allow-downloads`), as in appOS.
 
 The one dangerous chain is appOS on top with something else in between:
 appOS → app A → app B, or appOS → app A → some site → app B. B would then

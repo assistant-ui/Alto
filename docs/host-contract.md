@@ -56,7 +56,7 @@ A class the app's signed bundle exports, one instance per actor, with:
   | `members()` | `{ owner, members, roles }` |
   | `profiles()` | `[{ id, role, name?, image? }]`: who the members are to show; never an email |
   | `webhookUrl()` | a public URL whose POSTs run `onWebhook(request)` with no caller |
-  | `blobs` | the actor's files: `put`, `get`, `head`, `delete`, `list` ("Blobs" below) |
+  | `blobs` | the actor's files: `put`, `get`, `head`, `delete`, `list` ("Blobs" below); undefined on a host whose platform has no blob calls, so an app checks for it |
 
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
   `onWebhook(request)`.
