@@ -187,10 +187,15 @@ export interface ScheduleRuntime {
   log?(event: string, fields: Record<string, unknown>): void;
 }
 export type Deliver = (id: string, data: unknown, info: { attempt: number }) => Promise<unknown>;
-export declare const SCHEDULE_LIMITS: { readonly pending: number; readonly dataBytes: number; readonly aheadMs: number; readonly attempts: number; readonly retryMs: number; readonly retryMaxMs: number; readonly batch: number };
+export declare const SCHEDULE_LIMITS: { readonly pending: number; readonly dataBytes: number; readonly aheadMs: number; readonly attempts: number; readonly retryMs: number; readonly retryMaxMs: number; readonly batch: number; readonly keyChars: number };
+export interface ScheduleOptions {
+  /** Replaces any pending schedule of this actor with the same key. */
+  key?: string;
+}
 export declare class Schedules {
   constructor(runtime: ScheduleRuntime);
-  schedule(at: unknown, data: unknown): Promise<string>;
+  /** The schedule being delivered isn't pending: it doesn't count toward the cap and no key replaces it. */
+  schedule(at: unknown, data: unknown, options?: unknown): Promise<string>;
   cancel(id: unknown): Promise<boolean>;
   arm(): Promise<void>;
   /** The runtime's wake. `deliver` undefined: the actor can't run now; its schedules wait. */

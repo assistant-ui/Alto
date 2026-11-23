@@ -79,6 +79,106 @@ describe("schedules (any runtime with SQLite and one wake)", () => {
     for (let i = 0; i < SCHEDULE_LIMITS.pending; i++) await s.schedule(now() + 1000, i);
     await expect(s.schedule(now(), 1)).rejects.toThrow(/at most 100/);
   });
+
+  function count(exec: ScheduleExec) {
+    return exec(`SELECT count(*) AS n FROM schedules`)[0]!.n as number;
+  }
+
+  it("the schedule being delivered doesn't count toward the cap: a handler at the cap re-arms itself", async () => {
+    const exec = sqlite();
+    let now = 1_000_000;
+    const s = new Schedules({ exec, setAlarm: () => {}, now: () => now });
+    await s.schedule(now, { tick: true });
+    for (let i = 1; i < SCHEDULE_LIMITS.pending; i++) await s.schedule(now + 60_000, i);
+    expect(count(exec)).toBe(SCHEDULE_LIMITS.pending);
+    await expect(s.schedule(now, "one more")).rejects.toThrow(/at most 100/);
+    const rearmed: string[] = [];
+    await s.run(async () => void rearmed.push(await s.schedule(now + 1000, { tick: true })));
+    expect(rearmed).toHaveLength(1);
+    // The delivered one went; its re-arm took its place.
+    expect(count(exec)).toBe(SCHEDULE_LIMITS.pending);
+    await expect(s.schedule(now, "one more")).rejects.toThrow(/at most 100/);
+    // A second schedule from the same handler is over the cap.
+    now += 1000;
+    let second: unknown;
+    await s.run(async () => {
+      await s.schedule(now + 1000, { tick: true });
+      second = await s.schedule(now + 2000, "extra").catch((e: Error) => e.message);
+    });
+    expect(second).toMatch(/at most 100/);
+  });
+
+  it("a key replaces the pending schedule with that key, in any number; the earlier one never runs", async () => {
+    const exec = sqlite();
+    let now = 1_000_000;
+    const alarms: (number | null)[] = [];
+    const s = new Schedules({ exec, setAlarm: (at) => void alarms.push(at), now: () => now });
+    let last = "";
+    for (let i = 0; i < 500; i++) last = await s.schedule(now + 1000 + i, { tick: true, i }, { key: "tick" });
+    expect(count(exec)).toBe(1);
+    expect(alarms.at(-1)).toBe(now + 1000 + 499);
+    // Other keys and unkeyed schedules stay.
+    await s.schedule(now + 5000, { tick: true }, { key: "other" });
+    await s.schedule(now + 5000, { tick: true });
+    expect(count(exec)).toBe(3);
+    // A later key replaces with its own time, earlier or later.
+    const sooner = await s.schedule(now + 10, { tick: true, i: "sooner" }, { key: "tick" });
+    expect(count(exec)).toBe(3);
+    expect(alarms.at(-1)).toBe(now + 10);
+    const seen: unknown[] = [];
+    now += 10_000;
+    await s.run(async (id, data) => void seen.push([id, data]));
+    expect(seen).toEqual([
+      [sooner, { tick: true, i: "sooner" }],
+      [expect.any(String), { tick: true }],
+      [expect.any(String), { tick: true }],
+    ]);
+    expect(seen.map((x) => (x as [string])[0])).not.toContain(last);
+    // At the cap a key that replaces still goes in.
+    for (let i = 0; i < SCHEDULE_LIMITS.pending - 1; i++) await s.schedule(now + 1000, i);
+    await s.schedule(now + 1000, "keyed", { key: "k" });
+    await expect(s.schedule(now, "unkeyed")).rejects.toThrow(/at most 100/);
+    await s.schedule(now + 2000, "keyed again", { key: "k" });
+    expect(count(exec)).toBe(SCHEDULE_LIMITS.pending);
+    await expect(s.schedule(now, 1, { key: "" })).rejects.toThrow(/key/);
+    await expect(s.schedule(now, 1, { key: "x".repeat(SCHEDULE_LIMITS.keyChars + 1) })).rejects.toThrow(/key/);
+    await expect(s.schedule(now, 1, "tick")).rejects.toThrow(/options/);
+  });
+
+  it("a key doesn't replace the schedule being delivered; a schedule replaced before its turn in a batch isn't delivered", async () => {
+    const exec = sqlite();
+    const now = 1_000_000;
+    const s = new Schedules({ exec, setAlarm: () => {}, now: () => now });
+    const first = await s.schedule(now, "first", { key: "tick" });
+    let rearmed = "";
+    const seen: string[] = [];
+    await s.run(async (id) => {
+      seen.push(id);
+      rearmed = await s.schedule(now + 1000, "next", { key: "tick" });
+    });
+    expect(seen).toEqual([first]);
+    expect(exec(`SELECT id FROM schedules`)).toEqual([{ id: rearmed }]);
+    // Two due in one batch: the first handler replaces the second, which then doesn't run.
+    const a = await s.schedule(now - 1, "a");
+    await s.schedule(now, "b", { key: "b" });
+    const got: unknown[] = [];
+    await s.run(async (id, data) => {
+      got.push(data);
+      if (id === a) await s.schedule(now + 5000, "b later", { key: "b" });
+    });
+    expect(got).toEqual(["a"]);
+  });
+
+  it("without a key nothing is replaced: identical payloads are separate schedules and count toward the cap", async () => {
+    const exec = sqlite();
+    const now = 1_000_000;
+    const s = new Schedules({ exec, setAlarm: () => {}, now: () => now });
+    const ids = new Set<string>();
+    for (let i = 0; i < SCHEDULE_LIMITS.pending; i++) ids.add(await s.schedule(now + 1000 * (i + 1), { tick: true }));
+    expect(ids.size).toBe(SCHEDULE_LIMITS.pending);
+    expect(count(exec)).toBe(SCHEDULE_LIMITS.pending);
+    await expect(s.schedule(now, { tick: true })).rejects.toThrow(/at most 100/);
+  });
 });
 
 describe("a host with one account (singleUserAuth)", () => {

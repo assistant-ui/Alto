@@ -39,7 +39,7 @@ export { packFiles } from "../src/lib/pack";
 // What every appOS host gives an actor, from one source (docs/host-contract.md): schedules delivered at
 // least once over the runtime's one wake primitive, the auth adapter (accounts, or a host's single account),
 // app tokens (a CLI's token trade), and the routing checks a CLI's requests pass.
-export { SCHEDULE_LIMITS, Schedules, type Deliver, type ScheduleExec, type ScheduleRuntime } from "../cloud/schedules";
+export { SCHEDULE_LIMITS, Schedules, type Deliver, type ScheduleExec, type ScheduleOptions, type ScheduleRuntime } from "../cloud/schedules";
 export { accountsAuth, singleUserAuth, type AuthAdapter, type AuthStore, type Person, type SingleUserAuth, type SingleUserOptions } from "../cloud/auth";
 export {
   TOKEN_LIFETIME_S,
@@ -61,4 +61,4 @@ export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobEx
 export { fileBlobObjects } from "./file-blobs";
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 8;
+export const KIT_VERSION = 9;

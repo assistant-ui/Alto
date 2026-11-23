@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "7";
+export const RUNTIME_VERSION = "8";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -63,10 +63,15 @@ function makeAppos(state) {
     caller() {
       return als.getStore();
     },
-    /** Runs onSchedule(data) after delayMs (or at a Date). Returns its id. */
-    schedule(when, data) {
+    /**
+     * Runs onSchedule(data) after delayMs (or at a Date). Returns its id.
+     * { key }: replaces any pending schedule of this actor with the same key.
+     */
+    schedule(when, data, options) {
       const at = when instanceof Date ? when.getTime() : Date.now() + Number(when);
-      return platform().schedule(at, data === undefined ? null : data);
+      return options === undefined
+        ? platform().schedule(at, data === undefined ? null : data)
+        : platform().schedule(at, data === undefined ? null : data, options);
     },
     cancelSchedule(id) {
       return platform().cancelSchedule(id);

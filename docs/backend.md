@@ -146,7 +146,7 @@ export class Notes extends DurableObject {
 | `instance` | `{ className, name, owner }`: the actor (its key is `name`) |
 | `caller()` | The verified caller of this request, or undefined. |
 | `version` | The backend version now running. |
-| `schedule(delayMs \| Date, data)` | Runs `onSchedule(data, { id, attempt })` later, through the supervisor's alarm. Returns an id. At most 100 pending, 16 KB of data each, a year ahead. Delivered at least once ("Schedules" below). |
+| `schedule(delayMs \| Date, data, { key }?)` | Runs `onSchedule(data, { id, attempt })` later, through the supervisor's alarm. Returns an id. At most 100 pending (the one being delivered doesn't count), 16 KB of data each, a year ahead. With a key, replaces the pending schedule with that key. Delivered at least once ("Schedules" below). |
 | `cancelSchedule(id)` | |
 | `notify({ title, body?, user? })` | Stores a notification for the owner, or for a member. The dashboard shows it under the account menu. 30 an hour. Web Push is a follow-up. |
 | `members()` | The actor's `{ owner, members, roles }`: ids and roles. |
@@ -173,6 +173,11 @@ So a handler can run more than once for one schedule and must be
 idempotent: `{ id }` is the same on every try, and `attempt` counts from 1.
 A handler that re-arms itself (`schedule()` inside `onSchedule`) should arm
 the next one first and do the work after, so a failure never ends the chain.
+The schedule being delivered doesn't count toward the 100, so that re-arm
+works at the cap. A timer the actor keeps one of should pass a key
+(`schedule(when, data, { key: "tick" })`): each call replaces the pending
+one with that key, so racing calls can't leave copies behind. Without a key
+nothing is replaced (docs/host-contract.md, "Schedules").
 (Until 2026-11-22 a schedule was deleted before its handler ran, and a
 throw lost it.)
 

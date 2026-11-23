@@ -143,6 +143,9 @@ const same = await board.profiles();            // in the app
 - `env.appos.schedule(delayMs | Date, data)` runs `onSchedule(data, { id, attempt })` later.
 - Delivered at least once: a handler that throws runs again (5 s, doubling up to 5 min, for about a day).
 - Handlers must be idempotent. `id` is the same on every try.
+- At most 100 pending. The one being delivered doesn't count, so a handler can always schedule its next run.
+- `schedule(when, data, { key: "tick" })` replaces the pending schedule with that key. Use it for a timer you
+  keep one of, instead of tracking ids. Without a key, nothing is replaced.
 
 ## Webhooks
 

@@ -686,8 +686,8 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   #runner() {
     return this.ctx.exports.AppRunner.getByName((this.ctx.props as { name: string }).name);
   }
-  schedule(at: number, data: unknown) {
-    return this.#runner().platformSchedule(at, data);
+  schedule(at: number, data: unknown, options?: unknown) {
+    return this.#runner().platformSchedule(at, data, options);
   }
   cancelSchedule(id: string) {
     return this.#runner().platformCancel(id);
@@ -1345,9 +1345,9 @@ export class AppRunner extends DurableObject<Env> {
     return this.#blobCall((b) => b.list());
   }
 
-  platformSchedule(at: unknown, data: unknown): Promise<string> {
+  platformSchedule(at: unknown, data: unknown, options?: unknown): Promise<string> {
     this.#budget.charge();
-    return this.#schedules.schedule(at, data);
+    return this.#schedules.schedule(at, data, options);
   }
 
   platformCancel(id: unknown): Promise<boolean> {

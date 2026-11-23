@@ -10,6 +10,10 @@
 // resolved. A handler that throws, or a process that dies under it, is tried again after 5 s, doubling up to
 // 5 min, LIMITS.attempts times in all; then the schedule is dropped. A handler can run twice for one schedule
 // and must be idempotent; `id` is the same on every try and `attempt` counts from 1.
+//
+// The schedule being delivered isn't pending: it doesn't count toward the cap, so a handler that re-arms itself
+// can always do so, and a key doesn't replace it. `schedule(when, data, { key })` replaces every pending
+// schedule of this actor with that key, in the same write; without a key nothing is replaced.
 
 /** Runs one statement and returns its rows (empty for a write). */
 export type ScheduleExec = (sql: string, ...params: (string | number | null)[]) => Record<string, unknown>[];
@@ -35,13 +39,23 @@ export const SCHEDULE_LIMITS = {
   retryMaxMs: 5 * 60_000,
   /** Due schedules delivered per wake; the rest go on the next one, at once. */
   batch: 20,
+  /** Characters in a schedule's key. */
+  keyChars: 256,
 } as const;
+
+/** env.appos.schedule(when, data, options). */
+export interface ScheduleOptions {
+  /** Replaces any pending schedule of this actor with the same key. */
+  key?: string;
+}
 
 /** What delivers one schedule to the app: resolves when onSchedule resolved, throws when it threw. */
 export type Deliver = (id: string, data: unknown, info: { attempt: number }) => Promise<unknown>;
 
 export class Schedules {
   readonly #rt: ScheduleRuntime;
+  /** Ids whose handler is running now: not pending (docs/host-contract.md, "Schedules"). */
+  readonly #delivering = new Set<string>();
 
   constructor(runtime: ScheduleRuntime) {
     this.#rt = runtime;
@@ -52,24 +66,43 @@ export class Schedules {
     } catch {
       // Added already.
     }
+    try {
+      runtime.exec(`ALTER TABLE schedules ADD COLUMN key TEXT`);
+    } catch {
+      // Added already.
+    }
+  }
+
+  /** A WHERE clause that leaves out the schedules being delivered, and its parameters. */
+  #pending(): [string, string[]] {
+    const ids = [...this.#delivering];
+    return ids.length ? [`id NOT IN (${ids.map(() => "?").join(", ")})`, ids] : ["1", []];
   }
 
   #now() {
     return this.#rt.now?.() ?? Date.now();
   }
 
-  /** env.appos.schedule(when, data): runs onSchedule(data) at `at` (ms). Returns the schedule's id. */
-  async schedule(at: unknown, data: unknown): Promise<string> {
+  /**
+   * env.appos.schedule(when, data, options): runs onSchedule(data) at `at` (ms). Returns the schedule's id. With
+   * `options.key`, it replaces any pending schedule with that key.
+   */
+  async schedule(at: unknown, data: unknown, options?: unknown): Promise<string> {
     if (typeof at !== "number" || !Number.isFinite(at)) throw new Error("schedule(when): a delay in ms or a Date.");
     const now = this.#now();
     const when = Math.max(at, now);
     if (when > now + SCHEDULE_LIMITS.aheadMs) throw new Error("schedule(): at most a year ahead.");
     const text = JSON.stringify(data ?? null);
     if (text.length > SCHEDULE_LIMITS.dataBytes) throw new Error("schedule(): data is over 16 KB.");
-    const n = this.#rt.exec(`SELECT count(*) AS n FROM schedules`)[0]!.n as number;
+    const key = scheduleKey(options);
+    const exec = this.#rt.exec;
+    const [pending, params] = this.#pending();
+    // One synchronous turn: the replaced rows go and the new one comes in the same write.
+    if (key !== null) exec(`DELETE FROM schedules WHERE key = ? AND ${pending}`, key, ...params);
+    const n = exec(`SELECT count(*) AS n FROM schedules WHERE ${pending}`, ...params)[0]!.n as number;
     if (n >= SCHEDULE_LIMITS.pending) throw new Error(`schedule(): at most ${SCHEDULE_LIMITS.pending} pending.`);
     const id = crypto.randomUUID();
-    this.#rt.exec(`INSERT INTO schedules (id, at, data) VALUES (?, ?, ?)`, id, when, text);
+    exec(`INSERT INTO schedules (id, at, data, key) VALUES (?, ?, ?, ?)`, id, when, text, key);
     await this.arm();
     return id;
   }
@@ -99,7 +132,10 @@ export class Schedules {
     const due = exec(`SELECT id, data, attempts FROM schedules WHERE at <= ? ORDER BY at LIMIT ${SCHEDULE_LIMITS.batch}`, this.#now());
     {
       for (const row of due) {
+        // Cancelled or replaced by a handler earlier in this batch.
+        if (!exec(`SELECT 1 AS x FROM schedules WHERE id = ?`, row.id as string).length) continue;
         const attempt = (row.attempts as number) + 1;
+        this.#delivering.add(row.id as string);
         try {
           await deliver(row.id as string, JSON.parse(row.data as string), { attempt });
           exec(`DELETE FROM schedules WHERE id = ?`, row.id as string);
@@ -113,6 +149,8 @@ export class Schedules {
             exec(`UPDATE schedules SET attempts = ?, at = ? WHERE id = ?`, attempt, this.#now() + wait, row.id as string);
             this.#rt.log?.("schedule-error", { attempt, retryInMs: wait, message });
           }
+        } finally {
+          this.#delivering.delete(row.id as string);
         }
       }
     }
@@ -123,4 +161,15 @@ export class Schedules {
   clear() {
     this.#rt.exec(`DELETE FROM schedules`);
   }
+}
+
+function scheduleKey(options: unknown): string | null {
+  if (options === undefined || options === null) return null;
+  if (typeof options !== "object") throw new Error("schedule(when, data, options): options is an object.");
+  const key = (options as ScheduleOptions).key;
+  if (key === undefined || key === null) return null;
+  if (typeof key !== "string" || key.length === 0 || key.length > SCHEDULE_LIMITS.keyChars) {
+    throw new Error(`schedule(): key is a string of 1 to ${SCHEDULE_LIMITS.keyChars} characters.`);
+  }
+  return key;
 }
