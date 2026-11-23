@@ -2,6 +2,4 @@
 
 ## PHILOSOPHY.md files
 
-A PHILOSOPHY.md holds Simon's goals and intent for the code in its folder, in his own words: quotes from his messages, each dated and tagged with the card it came from. Words in [brackets] fix a voice-transcription error.
-
-Read the nearest PHILOSOPHY.md before changing an area. Don't edit his words; propose additions to Simon.
+A PHILOSOPHY.md is Simon's approved intent for the code in its folder: what it's for, what it's not, and the tradeoffs. Read the nearest one before changing an area. Don't edit it; propose changes to Simon.
