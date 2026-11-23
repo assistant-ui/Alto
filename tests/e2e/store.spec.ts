@@ -8,6 +8,8 @@ import { activeTab, appFrame, goHome, homeIcon, openApps, clickApp, appsSheet } 
 // DID documents are stood in for, as in docs.spec.ts.
 
 const ROOT = resolve(import.meta.dirname, "../..");
+/** The apps the store lists, in its order: the catalog it reads (public/apps/catalog.json). */
+const CATALOG = (JSON.parse(readFileSync(join(ROOT, "public/apps/catalog.json"), "utf8")) as { apps: { name: string }[] }).apps.map((a) => a.name);
 const DOCS_DID = "did:web:simonfarshid.com:apps:docs";
 const SHOTS = process.env.APPOS_SHOTS_DIR;
 
@@ -35,8 +37,8 @@ test("the App Store is in Apps, gets Docs, and opens it", async ({ page }) => {
   const store = await openStore(page);
   await expect(activeTab(page)).toContainText("App Store");
   const list = store.getByRole("list", { name: "Apps" });
-  await expect(list.getByRole("listitem")).toHaveCount(7);
-  await expect(list.locator(".store-name")).toHaveText(["Docs", "Draw", "Riff", "Markdown", "Files", "Lightbox", "Indexical"]);
+  await expect(list.getByRole("listitem")).toHaveCount(CATALOG.length);
+  await expect(list.locator(".store-name")).toHaveText(CATALOG);
   await expect(store.getByRole("button", { name: "Get Draw" })).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/store-desktop.png` });
 
@@ -78,7 +80,7 @@ test("the App Store fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   const store = await openStore(page);
-  await expect(store.locator(".store-row")).toHaveCount(7);
+  await expect(store.locator(".store-row")).toHaveCount(CATALOG.length);
   // No sideways scroll, and every button on screen.
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   for (const b of await store.locator(".store-get").all()) await expect(b).toBeInViewport({ ratio: 1 });
