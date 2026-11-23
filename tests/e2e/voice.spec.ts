@@ -115,6 +115,8 @@ test("ElevenLabs with no key: dictation runs on this device, and a notice at the
   const notice = page.getByTestId("voice-notice");
   await expect(notice).toContainText("No ElevenLabs key is set in appOS Settings → AI & voice. Dictating on this device for now.");
   await page.screenshot({ path: "test-results/voice-notice.png" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.screenshot({ path: "test-results/voice-notice-dark.png" });
   await notice.getByRole("button", { name: "Open Settings" }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(notice).toHaveCount(0);

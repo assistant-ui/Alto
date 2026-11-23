@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { currentVoiceNotice, onVoiceNotice, showVoiceNotice } from "../lib/capabilities/voice";
+import { closeVoiceNotice, currentVoiceNotice, onVoiceNotice } from "../lib/capabilities/voice";
 import { OPEN_SETTINGS } from "../lib/sandbox";
 
 /**
@@ -11,7 +11,7 @@ export function VoiceNotice() {
   useEffect(() => onVoiceNotice(() => setNotice(currentVoiceNotice())), []);
   if (!notice) return null;
   const open = () => {
-    showVoiceNotice(undefined);
+    closeVoiceNotice(false);
     window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));
   };
   return (
@@ -20,7 +20,7 @@ export function VoiceNotice() {
       <button type="button" onClick={open}>
         Open Settings
       </button>
-      <button type="button" className="ghost" aria-label="Dismiss" onClick={() => showVoiceNotice(undefined)}>
+      <button type="button" className="ghost" aria-label="Dismiss" onClick={() => closeVoiceNotice(true)}>
         ×
       </button>
     </div>

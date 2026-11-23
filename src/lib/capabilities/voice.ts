@@ -378,17 +378,26 @@ export function onListeningChanged(fn: () => void): () => void {
 }
 
 // --- The shell's notice: "ElevenLabs refused the key … Dictating on this device for now." with Open Settings.
-// One at a time; the newest replaces it.
+// One at a time; the newest replaces it. One the user dismissed stays away until the page reloads.
 
 let notice: string | undefined;
+const closed = new Set<string>();
 const noticeListeners = new Set<() => void>();
 
 export function currentVoiceNotice(): string | undefined {
   return notice;
 }
 
-export function showVoiceNotice(message: string | undefined) {
+export function showVoiceNotice(message: string) {
+  if (closed.has(message)) return;
   notice = message;
+  noticeListeners.forEach((fn) => fn());
+}
+
+/** Closes the notice; with `remember`, the same one doesn't come back this page load. */
+export function closeVoiceNotice(remember: boolean) {
+  if (notice && remember) closed.add(notice);
+  notice = undefined;
   noticeListeners.forEach((fn) => fn());
 }
 
