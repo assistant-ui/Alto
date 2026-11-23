@@ -2,7 +2,9 @@
 // appos.voice.transcribe does (an "appos:voice" port, { op: "start" }), and
 // writes the words into a textbox as they come: the settled segments, then
 // the one being said. Errors land in #err. For voice.spec.ts.
+import { expect, type Page } from "@playwright/test";
 import { BundleBuilder } from "wbn";
+import { appFrame, dropFile, openApp, openApps } from "./helpers";
 
 const HTML = `<!doctype html><html><head><meta charset="utf-8"><title>Voice Probe</title></head>
 <body><button id="mic">Mic</button><button id="stop">Stop</button>
@@ -37,4 +39,16 @@ export function voiceProbeWbn(): Uint8Array {
   b.addExchange("/", 200, { "content-type": "text/html; charset=utf-8" }, HTML);
   b.setPrimaryURL("/");
   return b.createBundle();
+}
+
+/** Installs and opens the probe, presses Mic, and allows the microphone in the shell's prompt. */
+export async function openProbe(page: Page) {
+  await page.goto("/");
+  await dropFile(page, "voice.wbn", voiceProbeWbn());
+  await expect((await openApps(page)).getByRole("button", { name: "Voice Probe", exact: true })).toBeVisible();
+  await openApp(page, "Voice Probe");
+  await appFrame(page).getByRole("button", { name: "Mic" }).click();
+  const ask = page.getByTestId("permission-prompt");
+  await expect(ask).toContainText("Voice Probe wants to use your microphone");
+  await ask.getByRole("button", { name: "Allow", exact: true }).click();
 }
