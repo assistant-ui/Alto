@@ -510,6 +510,10 @@ export function launch(
         else post({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links can be opened." });
         break;
       }
+      case "appos:badge":
+        // appos.setBadge(count): a shell may show it on the app's tile or tab. appOS doesn't yet; it
+        // takes it and answers nothing (docs/host-contract.md, "The shell and an app's page").
+        break;
       case "appos:open-settings": {
         const msg = event.data as { id?: unknown };
         window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));

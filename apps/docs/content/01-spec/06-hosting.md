@@ -27,6 +27,14 @@ pnpm sandbox:deploy
 - `appos-client`'s `theme`: `get()`, `onChange(fn)`, `autoApply(false)`.
 - The dashboard's own theme is the system's. Embeds pass `colorScheme` (`light`, `dark`, or `system`, the default).
 
+## Routes, badges and the header
+
+Optional on both sides: an app or a shell that leaves them out works as before (`docs/host-contract.md`, section 8).
+
+- A shell can move an app to a route after boot: `{ type: "appos:navigate", path }`. The sandbox's script does it for every app: `history.pushState`, then `popstate`, so the app's router follows. Only paths on the app's own origin. Nothing happens when the app is already there.
+- `appos.setBadge(count)` asks the shell to show a count on the app's tile or tab; `0` clears it. A shell may ignore it. appOS doesn't show it yet.
+- `await appos.markSpace()`: the CSS px of the shell's own chrome over the start of the app's header, to pad it by. 0 in appOS.
+
 ## Development
 
 - **Dashboard**: `:10031` (`pnpm dev`), with the dev relay for `appos push` and MCP.

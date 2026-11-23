@@ -391,6 +391,17 @@ export declare const appos: {
     /** Names the file this frame runs, as Home and the tab show it. */
     setTitle(title: string): Promise<void>;
     /**
+     * A count for the shell to show on this app's tile or tab (unread items, say); 0 clears it. A whole number,
+     * 0 or more. Nothing comes back, and a shell may show it or ignore it (appOS itself doesn't show it yet).
+     * Outside a shell it does nothing.
+     */
+    setBadge(count: number): void;
+    /**
+     * How many CSS px of the shell's own chrome (a host page's mark, say) cover the start of the app's header, from
+     * the shell's hello: pad the header's start by it. 0 when the shell says nothing (appOS itself) or outside a shell.
+     */
+    markSpace(): Promise<number>;
+    /**
      * Opens a web page (https) as a new top-level page with no opener: sign-in pages, docs, anything outside the
      * app. Call it from the tap or click itself. A popup the app's sandboxed frame opens inherits the sandbox,
      * and browsers won't show pages that send Cross-Origin-Opener-Policy there; the shell opens it instead.

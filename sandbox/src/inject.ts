@@ -1,19 +1,21 @@
-import { APP_HOST_SUFFIXES } from "./config";
+import { APP_HOST_SUFFIXES, RESERVED_PREFIX } from "./config";
 import { frameParent } from "./frame-policy";
 
 // A small script the service worker puts at the top of every HTML document
 // it serves. It forwards the app's console output and errors to the appOS
 // parent (for the log panel and get_app_logs), reports the current path,
-// so a dev reload can come back to the same page, and applies the shell's
-// light or dark scheme before the app paints.
+// so a dev reload can come back to the same page, takes the shell to a
+// route it names (appos:navigate), and applies the shell's light or dark
+// scheme before the app paints.
 
 /**
  * Runs inside the app's page. Kept free of imports; it is stringified, with
- * frame-policy.ts's frameParent passed in as `policy`. Under another app
+ * frame-policy.ts's frameParent passed in as `policy` and config.ts's
+ * RESERVED_PREFIX as `reserved`. Under another app
  * (appOS → app A → app B) the page stops before the app's own scripts run:
  * B would be on appOS's storage with A as its shell.
  */
-function apposAgent(parents: string[], suffixes: string[], policy: typeof frameParent) {
+function apposAgent(parents: string[], suffixes: string[], policy: typeof frameParent, reserved: string) {
   if (window.parent === window) return;
   let chain: string[] | undefined;
   try {
@@ -129,6 +131,7 @@ function apposAgent(parents: string[], suffixes: string[], policy: typeof frameP
       path: location.pathname + location.search + location.hash,
     });
   where();
+  const pushState = history.pushState;
   for (const name of ["pushState", "replaceState"] as const) {
     const original = history[name];
     history[name] = function (this: History, ...args: Parameters<History["pushState"]>) {
@@ -139,6 +142,37 @@ function apposAgent(parents: string[], suffixes: string[], policy: typeof frameP
   }
   window.addEventListener("popstate", where);
   window.addEventListener("hashchange", where);
+
+  // The shell takes the app to a route after boot: { type: "appos:navigate",
+  // path }, from any parent that may open the app (embedders too). A step in
+  // history, then a popstate as back and forward give, so the app's router
+  // follows. The popstate is the one location report (the unwrapped
+  // pushState says nothing). Only a path on this origin, "/a?b#c": never
+  // "//host" or "/\host" (the URL parser reads a backslash as a slash), a
+  // URL, or the sandbox's own /__appos/. Nothing when the page is already
+  // there, so an app that handles the message itself with the same meaning
+  // moves once.
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent || e.origin !== target) return;
+    const d = e.data as { type?: unknown; path?: unknown } | null;
+    if (!d || d.type !== "appos:navigate") return;
+    const path = d.path;
+    if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) return;
+    let url: URL;
+    try {
+      url = new URL(path, location.href);
+    } catch {
+      return;
+    }
+    if (url.origin !== location.origin || url.pathname.startsWith(reserved)) return;
+    if (url.pathname + url.search === location.pathname + location.search && (!url.hash || url.hash === location.hash)) return;
+    try {
+      pushState.call(history, null, "", url.pathname + url.search + url.hash);
+    } catch {
+      return;
+    }
+    window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  });
 
   // Pinch belongs to the appOS canvas when the app is a canvas window: the
   // shell says so (appos:pinch-mode, after each appos:location). A trackpad
@@ -199,7 +233,7 @@ function apposAgent(parents: string[], suffixes: string[], policy: typeof frameP
 }
 
 export function agentScript(parents: string[], suffixes: string[] = APP_HOST_SUFFIXES): string {
-  return `<script>(${apposAgent.toString()})(${JSON.stringify(parents)}, ${JSON.stringify(suffixes)}, ${frameParent.toString()});</script>`;
+  return `<script>(${apposAgent.toString()})(${JSON.stringify(parents)}, ${JSON.stringify(suffixes)}, ${frameParent.toString()}, ${JSON.stringify(RESERVED_PREFIX)});</script>`;
 }
 
 /** Puts `script` first in the document's head, or as early as it can. */

@@ -238,8 +238,9 @@ Any website. The sandbox knows two kinds of parent
   replacing an app whose keys changed.
 - **Embedders**: any https origin, or http on `localhost`/`127.0.0.1` for
   dev. They may open and load a bundle (`appos:open`, `appos:load`,
-  `appos:load-url`), set light or dark (`appos:color-scheme`) and answer
-  the app's capability calls, nothing else.
+  `appos:load-url`), set light or dark (`appos:color-scheme`), move the
+  app to a route (`appos:navigate`) and answer the app's capability calls,
+  nothing else.
   The sandbox's `frame-ancestors` allows `https:` and local http for this.
 
 Why the parent's identity doesn't need a list:

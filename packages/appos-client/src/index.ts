@@ -84,6 +84,16 @@ function ask<T>(
   });
 }
 
+/** Tells the shell something it doesn't answer (appos:badge). Outside a shell, nothing. */
+function tell(type: string, data: Record<string, unknown>) {
+  if (window.parent === window) return;
+  try {
+    window.parent.postMessage({ type, ...data }, parentOrigin() ?? "*");
+  } catch {
+    // A parent that went away.
+  }
+}
+
 interface Hello {
   did: string;
   /** The manifest's display version. */
@@ -96,6 +106,8 @@ interface Hello {
   grain?: Grain;
   /** Local grains of this app deleted since it last ran. */
   removed?: string[];
+  /** CSS px of the shell's own chrome over the start of the app's header; absent is 0 (appos.markSpace()). */
+  markSpace?: number;
 }
 
 /**
@@ -1111,6 +1123,24 @@ export const appos = {
   /** Names the file this frame runs, as Home and the tab show it. */
   async setTitle(title: string): Promise<void> {
     await ask("appos:set-title", { title });
+  },
+  /**
+   * A count for the shell to show on this app's tile or tab (unread items, say); 0 clears it. A whole number,
+   * 0 or more. Nothing comes back, and a shell may show it or ignore it (appOS itself doesn't show it yet).
+   * Outside a shell it does nothing.
+   */
+  setBadge(count: number): void {
+    if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("appos.setBadge takes a whole number, 0 or more.");
+    tell("appos:badge", { count });
+  },
+  /**
+   * How many CSS px of the shell's own chrome (a host page's mark, say) cover the start of the app's header, from
+   * the shell's hello: pad the header's start by it. 0 when the shell says nothing (appOS itself) or outside a shell.
+   */
+  async markSpace(): Promise<number> {
+    if (window.parent === window) return 0;
+    const m = (await getHello()).markSpace;
+    return typeof m === "number" && Number.isFinite(m) && m > 0 ? m : 0;
   },
   /**
    * Opens a web page (https) as a new top-level page with no opener: sign-in pages, docs, anything outside the

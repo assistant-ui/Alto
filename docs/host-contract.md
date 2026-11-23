@@ -186,6 +186,24 @@ A host passes when these run unchanged against it, given only its origin and a w
 3. An app's own end-to-end run (the Board's `apps/board/scripts/e2e-cloud.mjs` in assistant-ui/board, and its
    CLI's `cloud-check.sh`).
 
+## 8. The shell and an app's page
+
+The page that frames an app is its shell: appOS, a site with `appos-host`, or a host's own page that plays the
+shell. The two talk over `postMessage`, each checking the other's origin and source. The boot protocol is in
+`sandbox/src/boot.ts` (`appos:open { hash, path? }` lands the app on `path`), the sandbox's script at the top of
+every app page in `sandbox/src/inject.ts` (`appos:location`, `appos:color-scheme`), and the app's side in
+`appos-client`, whose requests (`appos:hello`, `appos:set-title`, `appos:open-external`, …) get a
+`<type>:reply` with the same `id`.
+
+These three are optional on both sides. An app that never uses them, and a shell that never sends or handles them,
+behave as before.
+
+| | Direction | Shape | Meaning |
+|---|---|---|---|
+| `appos:navigate` | shell → app page | `{ type: "appos:navigate", path }` | Go to `path` after boot. The sandbox's script does it for every app: `history.pushState(null, "", path)`, then a `popstate` event, so the app's router follows as it does for back and forward. The page reports its location once (`appos:location`, from the `popstate`). `path` is a path on the app's origin: it starts with `/`, not `//` or `/\`, and not `/__appos/`. Anything else is ignored without an answer. When the page is already there (same path and query, and the same hash or none given) nothing happens, so an app that handles the message itself with the same meaning moves once. No reply. |
+| `appos:badge` | app page → shell | `{ type: "appos:badge", count }`, `count` a whole number ≥ 0 | A count for the shell to show on the app's tile or tab (unread items); `0` clears it. The SDK sends it with `appos.setBadge(count)` (a `RangeError` for anything but a whole number ≥ 0). No reply. A shell may show it or ignore it; appOS takes it and shows nothing yet. |
+| `markSpace` | shell → app, in the `appos:hello` reply | `markSpace?: number`, CSS px ≥ 0 | How much of the start of the app's header the shell's own chrome covers (a host page's mark over the frame), so the app pads its header by it. Absent means 0. The SDK reads it with `appos.markSpace()` (0 when absent, not a finite number ≥ 0, or outside a shell). A shell with no such chrome leaves it out; appOS does. |
+
 ## Where each host stands
 
 The cloud implements all of it. The personal host (nomOS, `apps/web/server/appos-host` in the nomos repo)
