@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.0.6",
+      "build": 6,
+      "src": "board-0.0.6-6.swbn",
+      "hash": "784012706efe67cb757f79104e95d909bd659661f2d48ae7315ea66838f0ee5c861ea8d91078ddc6f909aa4109030eca2202e8ef7896dc0cb46733ae3807a3cf"
+    },
+    {
       "version": "0.0.5",
       "build": 5,
       "src": "board-0.0.5-5.swbn",
