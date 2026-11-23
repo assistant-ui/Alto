@@ -57,8 +57,10 @@ A class the app's signed bundle exports, one instance per actor, with:
 
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
   `onWebhook(request)`.
-- **Limits** (the same numbers on every host): 5 s CPU per invocation, 64 MB storage, 100 pending
-  schedules of 16 KB each, 100 members, 1 MB bodies.
+- **Limits** (the same numbers on every host): 5 s of CPU per invocation, 64 MB storage, 100 pending
+  schedules of 16 KB each, 100 members, 1 MB bodies. CPU is the one limit an app plans for. A host may also
+  stop a call by the clock, never sooner than 30 s (a streamed response is not one call: it lasts as long as
+  its client holds it).
 
 ### Schedules
 
@@ -79,6 +81,13 @@ nothing.
   - access tokens are short-lived; refresh tokens rotate.
   A CLI signs in with `aui-auth/cli`, `cli({ issuer, clientId: origin, audience: origin, app: origin })`:
   against the cloud the issuer is accounts; against a personal host it is the host's own origin.
+- **Ids.** The id an actor sees for a person (`x-appos-user`, `identity.user`, `instance.owner`, `members()`,
+  `profiles()`) is the adapter's `Person.id`, the same string on every request and in every actor of that
+  host. How a host keys its own records is its business. A host that used a fixed name for its one person
+  (nomOS: "simon") keeps its records and maps at the actor boundary: what goes into an actor is the adapter's
+  id, and an id coming back from an actor (a grant, a notice's `user`) is mapped the other way. Re-keying its
+  records is optional and can come later; no actor notices either way. The id must never change for data an
+  actor already holds, so the mapping goes in before the first actor stores a member id.
 - **Roles.** `owner` (whoever made the actor), `editor`, `viewer`. The owner grants by id (`_members`);
   invite keys per role (`_invite`, `_join`); `_profiles` for a frame. A host with one account has one
   person: grants and invites exist and have nobody else to name.
@@ -101,12 +110,44 @@ nothing.
 
 ## 4. Webhooks
 
-`env.appos.webhookUrl()` answers `<host>/api/cloud/hook/<DID>/<actor id>/<key>`. A POST there runs
-`onWebhook(request)` with the sender's headers and body and no caller; the handler checks the sender. The
-URL must be reachable by the services that call it: a personal host serves the route on its public URL, or,
-if it has none, registers with the cloud host, which relays deliveries to it. Either way the URL works.
+`env.appos.webhookUrl()` answers a URL. A POST there runs `onWebhook(request)` with the sender's headers and
+body and no caller; the handler checks the sender. The URL must be reachable by the services that call it
+(GitHub's servers), which decides its shape per host:
 
-## 5. Proving it
+- A host on the public internet (the cloud) serves it itself: `<host>/api/cloud/hook/<DID>/<actor id>/<key>`.
+- A host only its owner's devices reach (nomOS is on a tailnet: the shell reaches it from the owner's
+  browser, GitHub cannot) answers a **relay** URL on the cloud host. **Specified here, not built yet:**
+  - the personal host, signed in to the cloud as its owner, asks once per actor:
+    `POST <cloud>/api/cloud/relay` → `{ id, url, pull }`. `url` is public
+    (`<cloud>/api/cloud/hook/relay/<id>/<key>`) and is what `webhookUrl()` answers;
+  - the cloud keeps each delivery (headers and body, up to 1 MB, 100 waiting, 3 days) and answers the sender
+    202;
+  - the personal host holds an outbound stream to `pull` and gets each delivery, hands it to the actor's
+    `onWebhook`, and acknowledges it; an unacknowledged one is sent again (at least once, like schedules);
+  - the kit will carry both ends (`relayClient` for a host, the relay itself in the cloud worker).
+  An app sees no difference: a URL from `webhookUrl()`, deliveries to `onWebhook`. Until the relay exists, a
+  tailnet-only host answers `webhookUrl()` with an error and the app's webhook feature is off there; this is
+  a host gap on the list below, not an app difference to design around.
+
+## 5. Notices
+
+`env.appos.notify({ title, body?, user? })` stores a notice for a member and shows it where that host shows a
+person what needs them. The cloud lists it under the account menu. A personal host puts it in its own
+notification surface for its person (nomOS: its stream and its app's notifications, by its own rule for what
+may interrupt). The API, the limit (30 an hour per actor) and "best effort, never an error the app must
+handle" are the same. A host with no surface yet still accepts and keeps them.
+
+## 6. An actor the host provides itself
+
+A host may answer for an actor id with code of its own instead of a bundle's (nomOS's `Board-main`, its own
+board, is one). That is outside this contract: such an entry need not offer any of it, and the app treats it
+as what it is, a file on that host. Moving one into a real actor of the app is a data move the app defines,
+not a host feature. For the Board app: read the old board out as an export in the board protocol, make an
+actor of the app on the host, play the export into it (`POST /api/board/import`), then let the host mark the
+new actor as the app's home file and stop answering for the old id. Until that is done the host-provided
+entry stays as it is.
+
+## 7. Proving it
 
 A host passes when these run unchanged against it, given only its origin and a way to sign a test person in:
 
@@ -121,7 +162,17 @@ The cloud implements all of it. The personal host (nomOS, `apps/web/server/appos
 runs actors from verified bundles with their own SQLite and the same platform module, as its one owner.
 Still to do there, each against this page and none of it in an app:
 
-- streaming response bodies (its actor process answers with a buffered body);
+- the kit: it vendors version 3; version 4 only adds exports (`Schedules`, the auth adapters, app tokens,
+  the request checks) and changes no wire, so taking it changes nothing until they are mounted;
+- ids: actors there get the fixed user `simon`; map to the configured member id at the actor boundary
+  ("Ids" above) before any actor stores one;
+- streaming response bodies: its actor process (the runtime's actor loader) answers over IPC with a buffered
+  body. The runtime has to pass chunks through as they are written and tell the actor when the client went
+  away. This is the runtime's change (nomOS's loader, or Pinboard if the process boundary moves there), and
+  the events lane and the live stream of any app wait on it;
+- the wall-clock stop is 30 s per call there and CPU is not measured; that fits "Limits" as written, and a
+  streamed response must not be cut by it;
+- the webhook relay (section 4): until it exists `webhookUrl()` fails there;
 - `schedule()` (mount `Schedules` over Pinboard's `ctx.alarm`), `notify()`, `profiles()`, `webhookUrl()`
   and the hook route;
 - the auth adapter (`singleUserAuth`, with a page that approves device codes behind the host's own sign-in)
