@@ -119,3 +119,13 @@ export async function checkShell(
   if (site !== null && site !== "same-origin") throw new OriginError("Only the appOS shell reaches app backends.");
   return claims.lbl;
 }
+
+/** The app DID in an actor's CLI URL, <dashboard>/api/cloud/cli/app/<DID>/actor/<id>[/…]; undefined for any other URL. */
+export function cliUrlApp(raw: string): string | undefined {
+  try {
+    const m = /^\/api\/cloud\/cli\/app\/([^/]+)\/actor\/[^/]+(?:\/|$)/.exec(new URL(raw).pathname);
+    return m ? decodeURIComponent(m[1]) : undefined;
+  } catch {
+    return undefined;
+  }
+}

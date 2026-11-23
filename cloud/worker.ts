@@ -22,7 +22,7 @@
 //   LiveFile    one per live file: no owner, the link is the key; text + live sync (livefile.ts)
 //   FileQuota   one per client IP: how many live files it made lately (livefile.ts)
 import { DurableObject, WorkerEntrypoint, type DurableObjectState, type FacetStub } from "cloudflare:workers";
-import { createVerifier } from "aui-auth/verify";
+import { accountsAuth, type AuthAdapter } from "./auth";
 import { fetchDidDocument } from "../sandbox/api";
 import {
   checkIdentity,
@@ -51,6 +51,7 @@ import {
   OriginError,
   bearerOf,
   checkShell,
+  cliUrlApp,
   isPlatformHost,
   instanceName,
   parseTarget,
@@ -72,6 +73,7 @@ import {
 import { ShareRoom, shareRoute } from "./share";
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
+import { SCHEDULE_LIMITS, Schedules } from "./schedules";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
 import { isAiKey } from "./ai-keys";
@@ -130,17 +132,12 @@ export const LIMITS = {
   /** Per invocation of app code. */
   cpuMs: 5000,
   subRequests: 50,
-  /** Pending schedules per instance. */
-  schedules: 100,
-  scheduleDataBytes: 16 * 1024,
+  /** Pending schedules per instance (cloud/schedules.ts has the rest of their rules). */
+  schedules: SCHEDULE_LIMITS.pending,
+  scheduleDataBytes: SCHEDULE_LIMITS.dataBytes,
   /** Notifications per instance per hour. */
   notifyPerHour: 30,
   membersPerActor: 100,
-  /** A schedule whose handler keeps throwing is tried this many times (about a day at the 5 min cap), then dropped. */
-  scheduleAttempts: 300,
-  /** The wait before a failed schedule's second try; it doubles up to scheduleRetryMaxMs. */
-  scheduleRetryMs: 5_000,
-  scheduleRetryMaxMs: 5 * 60_000,
   /** Webhook deliveries per actor per minute. */
   webhooksPerMinute: 120,
   /** Members whose profile an actor has never seen are looked up at most this often. */
@@ -714,16 +711,15 @@ export class AppRunner extends DurableObject<Env> {
   #attached = false;
   #writes = 0;
   #feedChecked = new Map<string, number>();
+  #schedules: Schedules;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, at INTEGER, data TEXT)`);
-    try {
-      // How many times its handler threw (schedules are delivered at least once).
-      ctx.storage.sql.exec(`ALTER TABLE schedules ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`);
-    } catch {
-      // Added already.
-    }
+    this.#schedules = new Schedules({
+      exec: (query, ...params) => ctx.storage.sql.exec(query, ...params).toArray() as Record<string, unknown>[],
+      setAlarm: (at) => (at === null ? ctx.storage.deleteAlarm() : ctx.storage.setAlarm(at)),
+      log: (event, fields) => log(event, { app: this.#meta()?.app, ...fields }),
+    });
   }
 
   get #kv() {
@@ -1215,26 +1211,12 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- env.appos, through InstanceApi
 
-  async platformSchedule(at: unknown, data: unknown): Promise<string> {
-    if (typeof at !== "number" || !Number.isFinite(at)) throw new Error("schedule(when): a delay in ms or a Date.");
-    const when = Math.max(at, Date.now());
-    if (when > Date.now() + 366 * 86400_000) throw new Error("schedule(): at most a year ahead.");
-    const text = JSON.stringify(data ?? null);
-    if (text.length > LIMITS.scheduleDataBytes) throw new Error("schedule(): data is over 16 KB.");
-    const sql = this.ctx.storage.sql;
-    const n = sql.exec(`SELECT count(*) AS n FROM schedules`).one().n as number;
-    if (n >= LIMITS.schedules) throw new Error(`schedule(): at most ${LIMITS.schedules} pending.`);
-    const id = crypto.randomUUID();
-    sql.exec(`INSERT INTO schedules (id, at, data) VALUES (?, ?, ?)`, id, when, text);
-    await this.#arm();
-    return id;
+  platformSchedule(at: unknown, data: unknown): Promise<string> {
+    return this.#schedules.schedule(at, data);
   }
 
-  async platformCancel(id: unknown): Promise<boolean> {
-    if (typeof id !== "string") return false;
-    this.ctx.storage.sql.exec(`DELETE FROM schedules WHERE id = ?`, id);
-    await this.#arm();
-    return true;
+  platformCancel(id: unknown): Promise<boolean> {
+    return this.#schedules.cancel(id);
   }
 
   async platformNotify(message: unknown): Promise<boolean> {
@@ -1369,46 +1351,20 @@ export class AppRunner extends DurableObject<Env> {
     }));
   }
 
-  async #arm() {
-    const next = this.ctx.storage.sql.exec(`SELECT min(at) AS at FROM schedules`).one().at as number | null;
-    if (next === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(next);
-  }
-
   /**
-   * Facets can't set alarms, so schedules run from the supervisor's.
-   *
-   * At least once: a schedule's row goes only after onSchedule resolved. A
-   * handler that throws (or an isolate that dies under it) is tried again
-   * after 5 s, doubling up to 5 min, LIMITS.scheduleAttempts times in all;
-   * then it is dropped and logged. So a handler may run twice for one
-   * schedule and must be idempotent ({ id } is the same on every try).
+   * Facets can't set alarms, so schedules run from the supervisor's. The rules (at least once, retries) are
+   * cloud/schedules.ts, the same on every host.
    */
   async alarm() {
-    const sql = this.ctx.storage.sql;
-    const due = sql.exec(`SELECT id, data, attempts FROM schedules WHERE at <= ? ORDER BY at LIMIT 20`, Date.now()).toArray();
-    if (due.length && this.#running()) {
-      let facet: FacetStub | undefined;
-      for (const row of due) {
-        const attempt = (row.attempts as number) + 1;
-        try {
-          facet ??= await this.#facet();
-          await facet.__apposScheduled(row.id, JSON.parse(row.data as string), { attempt });
-          sql.exec(`DELETE FROM schedules WHERE id = ?`, row.id);
-        } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
-          if (attempt >= LIMITS.scheduleAttempts) {
-            sql.exec(`DELETE FROM schedules WHERE id = ?`, row.id);
-            log("schedule-dropped", { app: this.#meta()?.app, attempts: attempt, message });
-          } else {
-            const wait = Math.min(LIMITS.scheduleRetryMs * 2 ** (attempt - 1), LIMITS.scheduleRetryMaxMs);
-            sql.exec(`UPDATE schedules SET attempts = ?, at = ? WHERE id = ?`, attempt, Date.now() + wait, row.id);
-            log("schedule-error", { app: this.#meta()?.app, attempt, retryInMs: wait, message });
+    let facet: FacetStub | undefined;
+    await this.#schedules.run(
+      this.#running()
+        ? async (id, data, info) => {
+            facet ??= await this.#facet();
+            await facet.__apposScheduled(id, data, info);
           }
-        }
-      }
-    }
-    await this.#arm();
+        : undefined,
+    );
   }
 }
 
@@ -1619,17 +1575,7 @@ function forwardedHeaders(request: Request): Headers {
 
 // --- ShellEntry: the dashboard (through the dashboard worker)
 
-/** The app DID in an actor's CLI URL, <dashboard>/api/cloud/cli/app/<DID>/actor/<id>[/…]; undefined for any other URL. */
-export function cliUrlApp(raw: string): string | undefined {
-  try {
-    const m = /^\/api\/cloud\/cli\/app\/([^/]+)\/actor\/[^/]+(?:\/|$)/.exec(new URL(raw).pathname);
-    return m ? decodeURIComponent(m[1]) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-let verifier: ReturnType<typeof createVerifier> | undefined;
+let authAdapter: AuthAdapter | undefined;
 
 export { ShareRoom, LiveFile, FileQuota, AiAccount };
 
@@ -1643,10 +1589,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   async #person(request: Request): Promise<({ sub: string } & Profile) | undefined> {
     const auth = request.headers.get("authorization");
     if (!auth?.startsWith("Bearer ")) return undefined;
-    verifier ??= createVerifier({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE });
-    const p = await verifier.verify(auth.slice(7));
-    if (!p || p.kind !== "user" || p.actor) return undefined;
-    return { sub: p.sub, name: cleanName(p.name), image: cleanImage(p.picture) };
+    // This host's auth adapter (cloud/auth.ts): assistant-ui accounts.
+    authAdapter ??= accountsAuth({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE });
+    const p = await authAdapter.verify(auth.slice(7));
+    return p ? { sub: p.id, name: p.name, image: p.image } : undefined;
   }
 
   async #user(request: Request): Promise<string | undefined> {

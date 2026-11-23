@@ -176,4 +176,101 @@ export declare function innerBundle(bytes: Uint8Array): Uint8Array;
 export declare function sha512Hex(bytes: Uint8Array): Promise<string>;
 export declare function packFiles(files: { path: string; body: Uint8Array | string }[]): Uint8Array;
 
+// --- Schedules (cloud/schedules.ts): env.appos.schedule() and onSchedule(), the same on every host
+export type ScheduleExec = (sql: string, ...params: (string | number | null)[]) => Record<string, unknown>[];
+export interface ScheduleRuntime {
+  /** The supervisor's own SQLite, never the app's. */
+  exec: ScheduleExec;
+  /** Wake `run()` at `at` (ms), at least once, replacing any earlier wake; null: none needed. */
+  setAlarm(at: number | null): Promise<void> | void;
+  now?(): number;
+  log?(event: string, fields: Record<string, unknown>): void;
+}
+export type Deliver = (id: string, data: unknown, info: { attempt: number }) => Promise<unknown>;
+export declare const SCHEDULE_LIMITS: { readonly pending: number; readonly dataBytes: number; readonly aheadMs: number; readonly attempts: number; readonly retryMs: number; readonly retryMaxMs: number; readonly batch: number };
+export declare class Schedules {
+  constructor(runtime: ScheduleRuntime);
+  schedule(at: unknown, data: unknown): Promise<string>;
+  cancel(id: unknown): Promise<boolean>;
+  arm(): Promise<void>;
+  /** The runtime's wake. `deliver` undefined: the actor can't run now; its schedules wait. */
+  run(deliver: Deliver | undefined): Promise<void>;
+  clear(): void;
+}
+
+// --- Auth (cloud/auth.ts): the adapter a host plugs in
+export interface Person {
+  id: string;
+  name?: string;
+  image?: string;
+}
+export interface AuthAdapter {
+  verify(accessToken: string): Promise<Person | null>;
+  handle?(request: Request): Promise<Response | null>;
+}
+export interface AuthStore {
+  get<T>(key: string): T | undefined | Promise<T | undefined>;
+  put(key: string, value: unknown): void | Promise<void>;
+}
+export interface SingleUserOptions {
+  origin: string;
+  user: Person;
+  store: AuthStore;
+  verificationUri?: string;
+  now?: () => number;
+}
+export interface SingleUserAuth extends AuthAdapter {
+  handle(request: Request): Promise<Response | null>;
+  pending(userCode: string): Promise<{ deviceName?: string; expiresAt: number } | null>;
+  approve(userCode: string): Promise<boolean>;
+  revokeAll(): Promise<void>;
+}
+export declare function accountsAuth(config: { issuer: string; audience: string }): AuthAdapter;
+export declare function singleUserAuth(options: SingleUserOptions): SingleUserAuth;
+
+// --- App tokens (cloud/token.ts) and the checks a request passes (cloud/routing.ts)
+export interface AppTokenClaims {
+  iss: string;
+  sub: string;
+  aud: string;
+  lbl: string;
+  scope: string;
+  iat: number;
+  exp: number;
+  jti: string;
+  name?: string;
+  img?: string;
+  via?: "cli";
+}
+export interface SigningKey {
+  kid: string;
+  privateKey: CryptoKey;
+}
+export interface VerifyingKey {
+  kid: string;
+  publicKey: CryptoKey;
+}
+export declare const TOKEN_LIFETIME_S: number;
+export declare class TokenError extends Error {
+  code: string;
+}
+export declare class OriginError extends Error {
+  code: string;
+}
+export declare function cleanName(v: unknown): string | undefined;
+export declare function cleanImage(v: unknown): string | undefined;
+export declare function generatePlatformKey(): Promise<{ kid: string; privateJwk: JsonWebKey; publicJwk: JsonWebKey }>;
+export declare function importSigningKey(kid: string, jwk: JsonWebKey): Promise<SigningKey>;
+export declare function importVerifyingKey(kid: string, jwk: JsonWebKey): Promise<VerifyingKey>;
+export declare function mintAppToken(
+  key: SigningKey,
+  claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli" },
+  now?: number,
+): Promise<{ token: string; claims: AppTokenClaims }>;
+export declare function verifyAppToken(token: string, keys: VerifyingKey[], now?: number): Promise<AppTokenClaims>;
+export declare function bearerOf(request: Request): string | undefined;
+export declare function checkShell(request: Request, claims: { aud: string; lbl: string; via?: string }, shellOrigins: readonly string[]): Promise<string>;
+/** The app DID in an actor's CLI URL, <host>/api/cloud/cli/app/<DID>/actor/<id>[/…]. */
+export declare function cliUrlApp(raw: string): string | undefined;
+
 export declare const KIT_VERSION: number;
