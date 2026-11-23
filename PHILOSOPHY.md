@@ -1,11 +1,11 @@
-- appOS makes installing an app as easy as downloading a file and as safe as opening a website, on every device, in an open ecosystem.
-- The goal: people own their data and their software again. AI made building apps cheap; appOS makes running them cheap too.
-- Self-hostable beats local-first. Online or offline doesn't matter; an app must keep working after its developer is gone.
-- An app is a file: a web bundle with its frontend and backend. Apps serve one user, so the backend stays simple: one database per instance, single-threaded.
-- Malleable: apps ship as editable web code, so users and their agents can fork and extend them.
-- Web standards only (web bundles, WinterTC). Nothing proprietary and no vendor names, so anyone can build an appOS.
-- The spec stays minimal: no accounts, auth and IAM live in the platform, and sync is each app's choice.
-- No backwards compatibility for now.
-- App-centric for now: each app shows its own files, and a Files app browses by host. This replaced an earlier files-first home screen.
-- Apps are interconnected: they link to objects that live inside each other's actors. No shared cross-app data schemas.
-- Learn from the OSes that came before.
+- Installing an app feels as easy as downloading a file and as safe as opening a website, on any device, in an open ecosystem.
+- People own their data and their software again. AI made building apps cheap; appOS makes running them cheap too.
+- Self-hostability matters more than local-first: an app keeps working even if its developer disappears.
+- An app is a file that carries its frontend and backend. Built for one user, its backend can stay simple.
+- Software is malleable: anyone, or their agent, can fork and extend the apps they use.
+- It's built on web standards, so it's easy to get behind and anyone can build an appOS. Nothing proprietary.
+- The spec stays small: no accounts in it, identity handled by the platform, sync left to each app.
+- For now, moving fast matters more than backwards compatibility.
+- Apps lead: each app knows best how to show its own data, and a Files app shows where that data lives.
+- Apps connect by linking to each other's objects, while each owns its own data shape.
+- It learns from the operating systems that came before.
