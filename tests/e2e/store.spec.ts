@@ -81,9 +81,12 @@ test("the App Store fits a phone", async ({ page }) => {
   await page.goto("/");
   const store = await openStore(page);
   await expect(store.locator(".store-row")).toHaveCount(CATALOG.length);
-  // No sideways scroll, and every button on screen.
+  // No sideways scroll, and every button whole on screen once scrolled to (the list is longer than a phone).
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  for (const b of await store.locator(".store-get").all()) await expect(b).toBeInViewport({ ratio: 1 });
+  for (const b of await store.locator(".store-get").all()) {
+    await b.scrollIntoViewIfNeeded();
+    await expect(b).toBeInViewport({ ratio: 1 });
+  }
   if (SHOTS) {
     await page.screenshot({ path: `${SHOTS}/store-phone.png` });
     await page.emulateMedia({ colorScheme: "dark" });
