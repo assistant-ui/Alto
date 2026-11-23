@@ -4,16 +4,16 @@ import { frameParent } from "./frame-policy";
 // A small script the service worker puts at the top of every HTML document
 // it serves. It forwards the app's console output and errors to the appOS
 // parent (for the log panel and get_app_logs), reports the current path,
-// so a dev reload can come back to the same page, takes the shell to a
-// route it names (appos:navigate), and applies the shell's light or dark
-// scheme before the app paints.
+// so a dev reload can come back to the same page, moves the page to a
+// route the shell names (appos:navigate), and applies the shell's light or
+// dark scheme before the app paints.
 
 /**
  * Runs inside the app's page. Kept free of imports; it is stringified, with
  * frame-policy.ts's frameParent passed in as `policy` and config.ts's
- * RESERVED_PREFIX as `reserved`. Under another app
- * (appOS → app A → app B) the page stops before the app's own scripts run:
- * B would be on appOS's storage with A as its shell.
+ * RESERVED_PREFIX as `reserved`. Under another app (appOS → app A → app B)
+ * the page stops before the app's own scripts run: B would be on appOS's
+ * storage with A as its shell.
  */
 function apposAgent(parents: string[], suffixes: string[], policy: typeof frameParent, reserved: string) {
   if (window.parent === window) return;
