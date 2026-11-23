@@ -62,6 +62,15 @@
       "publisher": "assistant-ui",
       "feed": "indexical/updates.json",
       "bundle": "indexical/indexical.swbn"
+    },
+    {
+      "id": "did:key:z6MktEmoxXEPsrSB5N5F9UiskX3i1iA623mS3u6818AcyUag",
+      "name": "Board",
+      "description": "Tasks your coding agents file and work, alone or with your team. Create a board, connect an agent.",
+      "icon": "board/icon.svg",
+      "publisher": "assistant-ui",
+      "feed": "board/updates.json",
+      "bundle": "board/board.swbn"
     }
   ]
 }
