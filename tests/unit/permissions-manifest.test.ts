@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameAllow, parsePermissions } from "../../src/lib/swbn/manifest";
+import { BASE_FRAME_ALLOW, frameAllow, parsePermissions } from "../../src/lib/swbn/manifest";
 
 describe("appos.permissions", () => {
   it("keeps known names once and ignores the rest", () => {
@@ -12,5 +12,11 @@ describe("appos.permissions", () => {
   it("delegates local-network as Chrome's local-network-access feature", () => {
     expect(frameAllow(["local-network"])).toEqual(["local-network-access"]);
     expect(frameAllow(undefined)).toEqual([]);
+  });
+
+  it("gives every frame copying and the screen wake lock, never the mic by default", () => {
+    expect(BASE_FRAME_ALLOW).toContain("clipboard-write");
+    expect(BASE_FRAME_ALLOW).toContain("screen-wake-lock");
+    expect(BASE_FRAME_ALLOW).not.toContain("microphone");
   });
 });

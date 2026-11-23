@@ -650,6 +650,11 @@ function parsePermissions(v) {
 	const out = [...new Set(v.filter((p) => typeof p === "string" && Object.hasOwn(FRAME_PERMISSIONS, p)))];
 	return out.length ? out : void 0;
 }
+/**
+* What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
+* dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
+*/
+var BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"];
 /** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS). */
 function frameAllow(permissions) {
 	return (permissions ?? []).map((p) => FRAME_PERMISSIONS[p]);
@@ -1523,7 +1528,7 @@ function AppOSApp({ src, sandbox, className, style, title, ...live }) {
 			/* @__PURE__ */ jsx("iframe", {
 				ref: frame,
 				title: title ?? app?.name ?? "appOS app",
-				allow: "clipboard-write",
+				allow: BASE_FRAME_ALLOW.join("; "),
 				style: {
 					border: 0,
 					width: "100%",

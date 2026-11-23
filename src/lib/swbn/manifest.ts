@@ -97,6 +97,12 @@ export function parsePermissions(v: unknown): FramePermission[] | undefined {
   return out.length ? out : undefined;
 }
 
+/**
+ * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
+ * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
+ */
+export const BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"] as const;
+
 /** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS). */
 export function frameAllow(permissions: readonly FramePermission[] | undefined): string[] {
   return (permissions ?? []).map((p) => FRAME_PERMISSIONS[p]);

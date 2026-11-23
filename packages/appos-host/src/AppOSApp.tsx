@@ -8,6 +8,7 @@ import {
   type EmbeddedApp,
   type PermissionRequest,
 } from "./embed";
+import { BASE_FRAME_ALLOW } from "../../../src/lib/swbn/manifest";
 
 export interface AppOSAppProps extends Omit<EmbedOptions, "src"> {
   /** The bundle: a signed .swbn (URL or bytes) or an unsigned .wbn URL on this site. A new value reloads the app. */
@@ -95,7 +96,7 @@ export function AppOSApp({ src, sandbox, className, style, title, ...live }: App
       <iframe
         ref={frame}
         title={title ?? app?.name ?? "appOS app"}
-        allow="clipboard-write"
+        allow={BASE_FRAME_ALLOW.join("; ")}
         style={{ border: 0, width: "100%", height: "100%", display: "block", visibility: loaded ? "visible" : "hidden" }}
       />
       {!loaded && !error && (

@@ -18,7 +18,7 @@ import { getGrain, grainTitle, listGrains, onGrainsChanged, updateGrain, type Gr
 import { isBrowserId, isBuiltinId, isStoreId, isTerminalId } from "../terminal/bridge";
 import { StorePane } from "../store/StorePane";
 import { grantsOf, onPermissionsChanged } from "../lib/permissions";
-import { frameAllow } from "../lib/swbn/manifest";
+import { BASE_FRAME_ALLOW, frameAllow } from "../lib/swbn/manifest";
 import { TerminalPane } from "../terminal/TerminalPane";
 import { BrowserPane } from "../browser/BrowserPane";
 
@@ -285,9 +285,9 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
           ref={frame}
           className={`app-frame${loaded && !error ? " loaded" : ""}`}
           title={app.name}
-          // Share links and the like: apps may copy to the clipboard. The rest is
-          // what the app declared (appos.permissions) or was granted (the mic).
-          allow={["clipboard-write", ...(mic ? ["microphone"] : []), ...frameAllow(app.permissions)].join("; ")}
+          // Copying and the wake lock (BASE_FRAME_ALLOW), then what the app
+          // declared (appos.permissions) or was granted (the mic).
+          allow={[...BASE_FRAME_ALLOW, ...(mic ? ["microphone"] : []), ...frameAllow(app.permissions)].join("; ")}
         />
       )}
     </div>
