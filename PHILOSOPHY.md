@@ -1,11 +1,4 @@
-- Installing an app feels as easy as downloading a file and as safe as opening a website, on any device, in an open ecosystem.
-- People own their data and their software again. AI made building apps cheap; appOS makes running them cheap too.
-- Self-hostability matters more than local-first: an app keeps working even if its developer disappears.
-- An app is a file that carries its frontend and backend. Built for one user, its backend can stay simple.
-- Software is malleable: anyone, or their agent, can fork and extend the apps they use.
-- It's built on web standards, so it's easy to get behind and anyone can build an appOS. Nothing proprietary.
-- The spec stays small: no accounts in it, identity handled by the platform, sync left to each app.
-- For now, moving fast matters more than backwards compatibility.
-- Apps lead: each app knows best how to show its own data, and a Files app shows where that data lives.
-- Apps connect by linking to each other's objects, while each owns its own data shape.
-- It learns from the operating systems that came before.
+- appOS makes installing an app as easy as downloading a file and as safe as opening a website.
+- People own their apps and data again: an app is a file anyone can run, self-host, fork and change, even after its developer is gone.
+- It's built on web standards and kept minimal, so anyone can build an appOS.
+- Apps are interconnected.
