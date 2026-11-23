@@ -10,6 +10,7 @@ import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows 
 import { HomeTab } from "./components/HomeTab";
 import { OPEN_GRAIN, OPEN_SETTINGS } from "./lib/sandbox";
 import { PermissionPrompts } from "./components/PermissionPrompts";
+import { VoiceNotice } from "./components/VoiceNotice";
 import { FilePicker } from "./components/FilePicker";
 import { AppHost, activeAppId } from "./pages/AppView";
 import { Canvas } from "./canvas/Canvas";
@@ -104,6 +105,7 @@ export function Layout() {
       <DropToInstall />
       <PwaPrompts />
       <PermissionPrompts />
+      <VoiceNotice />
       <FilePicker />
       <AgentBridge />
     </div>

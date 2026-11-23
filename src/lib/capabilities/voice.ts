@@ -32,6 +32,8 @@ export interface VoiceOptions {
 /** What a provider gets: the mic stream, the clock, and where to send events. */
 export interface VoiceContext {
   stream: MediaStream;
+  /** The shell's mic track. A recognizer that can take one listens to it rather than opening a second capture. */
+  track: MediaStreamTrack;
   audio: AudioContext;
   now: () => number;
   emit: (e: VoiceEvent) => void;
@@ -48,6 +50,9 @@ export interface VoiceProvider {
   start(ctx: VoiceContext, options: VoiceOptions): Promise<() => void>;
 }
 
+/** Where the user picks and sets up transcription; every message that needs them there names it. */
+export const VOICE_SETTINGS = "appOS Settings → AI & voice";
+
 // --- On this device: Web Speech
 
 type SpeechRecognitionCtor = {
@@ -60,7 +65,7 @@ interface SpeechRecognitionLike extends EventTarget {
   continuous: boolean;
   interimResults: boolean;
   processLocally?: boolean;
-  start(): void;
+  start(track?: MediaStreamTrack): void;
   stop(): void;
   abort(): void;
 }
@@ -71,15 +76,28 @@ const speechCtor = () =>
 
 const isElectron = () => /Electron\//.test(navigator.userAgent);
 
+/** How long the browser gets to say whether a language runs on the device. Past it, its online service serves. */
+export const AVAILABLE_TIMEOUT_MS = 1500;
+/** How long a recognizer gets to start listening before the session ends with an error. */
+export const START_TIMEOUT_MS = 5000;
+/** A recognizer that ends this soon after starting, having heard nothing, QUICK_ENDS times in a row, isn't working. */
+export const QUICK_END_MS = 1000;
+export const QUICK_ENDS = 3;
+
+function within<T>(p: Promise<T>, ms: number, otherwise: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p, new Promise<T>((resolve) => (timer = setTimeout(() => resolve(otherwise), ms)))]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Whether recognition can run on this device for `lang` now. When the browser can download the language pack, it
  * starts that in the background and says no for now: the browser's online service serves this session, and the next
- * one runs on the device.
+ * one runs on the device. A browser that doesn't answer in AVAILABLE_TIMEOUT_MS gets the online service too.
  */
 async function onDevice(SR: SpeechRecognitionCtor, lang: string): Promise<{ local: boolean; downloading: boolean }> {
   if (!SR.available) return { local: false, downloading: false };
   try {
-    const state = await SR.available({ langs: [lang], processLocally: true });
+    const state = await within(SR.available({ langs: [lang], processLocally: true }), AVAILABLE_TIMEOUT_MS, "no answer");
     if (state === "available") return { local: true, downloading: false };
     if ((state === "downloadable" || state === "downloading") && SR.install) {
       void SR.install({ langs: [lang], processLocally: true }).catch(() => {});
@@ -96,25 +114,49 @@ const device: VoiceProvider = {
   label: "On this device",
   async unavailable() {
     const SR = speechCtor();
-    if (!SR) return "This browser has no speech recognition. Pick ElevenLabs in appOS Settings → AI & voice.";
+    if (!SR) return `This browser has no speech recognition. Pick ElevenLabs in ${VOICE_SETTINGS}.`;
     // Electron has the API but no speech service behind it, and probing for on-device models can take the
     // renderer down in builds without them (it does in Chromium's headless shell).
-    if (isElectron()) return "appOS Desktop can't recognize speech on its own yet. Pick ElevenLabs in Settings → AI & voice.";
+    if (isElectron()) return `appOS Desktop can't recognize speech on its own yet. Pick ElevenLabs in ${VOICE_SETTINGS}.`;
     return null;
   },
   async start(ctx, { language }) {
     const SR = speechCtor()!;
-    const { local, downloading } = await onDevice(SR, language);
+    const probe = await onDevice(SR, language);
+    let local = probe.local;
+    const downloading = probe.downloading;
     let stopped = false;
     let partialStart: number | null = null;
-    let rec: SpeechRecognitionLike;
+    let current: SpeechRecognitionLike | undefined;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let quickEnds = 0;
+    const fail = (code: string, message: string) => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(watchdog);
+      current?.abort();
+      ctx.fail(code, message);
+    };
+    // Recognition ends by itself (after a silence, or when the browser's service drops it), so a session is a run of
+    // recognizers, each on the shell's mic track. Without the track, Chrome opens a second capture of its own, which
+    // can fail beside the shell's.
     const begin = () => {
-      rec = new SR();
+      const rec = new SR();
+      current = rec;
       rec.lang = language;
       rec.continuous = true;
       rec.interimResults = true;
       if (local) rec.processLocally = true;
+      const began = ctx.now();
+      let heard = false;
+      let retryOnline = false;
+      const mine = () => !stopped && current === rec;
+      const listening = () => clearTimeout(watchdog);
+      rec.addEventListener("start", listening);
+      rec.addEventListener("audiostart", listening);
       rec.addEventListener("result", (ev) => {
+        if (!mine()) return;
+        heard = true;
         const e = ev as unknown as { resultIndex: number; results: ArrayLike<{ isFinal: boolean } & ArrayLike<{ transcript: string }>> };
         let interim = "";
         for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -130,26 +172,55 @@ const device: VoiceProvider = {
         ctx.emit({ event: "partial", text: interim, start: partialStart ?? ctx.now() });
       });
       rec.addEventListener("error", (ev) => {
+        if (!mine()) return;
         const code = (ev as unknown as { error: string }).error;
         if (code === "no-speech" || code === "aborted") return;
-        stopped = true;
-        if (code === "not-allowed" || code === "service-not-allowed") ctx.fail("denied", "The microphone is blocked for appOS. Allow it in the browser's site settings.");
-        else if (code === "network") ctx.fail("unavailable", "Speech recognition needs its online service in this browser, and it can't be reached. Pick ElevenLabs in Settings → AI & voice.");
-        else if (code === "audio-capture") ctx.fail("unavailable", "Speech recognition couldn't get the microphone. Check it's connected and not in use.");
-        else if (code === "language-not-supported") ctx.fail("unavailable", `Speech recognition doesn't support ${language} here.`);
-        else ctx.fail("provider", `Speech recognition stopped (${code}).`);
+        // The on-device model isn't allowed here after all (Chrome says so this way): the online service serves.
+        if (code === "service-not-allowed" && local) {
+          local = false;
+          retryOnline = true;
+          return;
+        }
+        if (code === "not-allowed") fail("denied", "The browser blocked the microphone for speech recognition. Allow it in the site settings.");
+        else if (code === "service-not-allowed")
+          fail("unavailable", `This browser's speech recognition service isn't available here. Pick ElevenLabs in ${VOICE_SETTINGS}.`);
+        else if (code === "network")
+          fail("unavailable", `Speech recognition needs its online service in this browser, and it can't be reached. Pick ElevenLabs in ${VOICE_SETTINGS}.`);
+        else if (code === "audio-capture") fail("unavailable", "Speech recognition couldn't get the microphone. Check it's connected and not in use.");
+        else if (code === "language-not-supported") fail("unavailable", `Speech recognition doesn't support ${language} here.`);
+        else fail("provider", `Speech recognition stopped (${code}).`);
       });
-      // Recognition ends by itself after a silence; keep going until stopped.
       rec.addEventListener("end", () => {
-        if (!stopped) begin();
+        if (!mine()) return;
+        clearTimeout(watchdog);
+        if (!retryOnline) {
+          quickEnds = !heard && (ctx.now() - began) * 1000 < QUICK_END_MS ? quickEnds + 1 : 0;
+          if (quickEnds >= QUICK_ENDS)
+            return fail("provider", `Speech recognition keeps stopping as soon as it starts in this browser. Try again, or pick ElevenLabs in ${VOICE_SETTINGS}.`);
+        }
+        begin();
       });
-      rec.start();
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        if (mine()) fail("unavailable", `Speech recognition didn't start in this browser. Try again, or pick ElevenLabs in ${VOICE_SETTINGS}.`);
+      }, START_TIMEOUT_MS);
+      try {
+        rec.start(ctx.track);
+      } catch {
+        // A browser that rejects the track gets its own capture.
+        try {
+          rec.start();
+        } catch (err) {
+          fail("provider", `Speech recognition couldn't start (${(err as Error)?.name ?? err}).`);
+        }
+      }
     };
     begin();
-    ctx.emit({ event: "listening", provider: device.id, onDevice: local, ...(downloading ? { downloading: true } : {}) });
+    if (!stopped) ctx.emit({ event: "listening", provider: device.id, onDevice: local, ...(downloading ? { downloading: true } : {}) });
     return () => {
       stopped = true;
-      rec.stop();
+      clearTimeout(watchdog);
+      current?.stop();
     };
   },
 };
@@ -173,11 +244,11 @@ const elevenlabs: VoiceProvider = {
   id: "elevenlabs",
   label: "ElevenLabs (your key)",
   async unavailable() {
-    return (await loadAiSettings()).elevenlabsKey ? null : "No ElevenLabs key is set. Add one in appOS Settings → AI & voice.";
+    return (await loadAiSettings()).elevenlabsKey ? null : `No ElevenLabs key is set in ${VOICE_SETTINGS}.`;
   },
   async start(ctx, { language, keyterms }) {
     const key = (await loadAiSettings()).elevenlabsKey;
-    if (!key) throw new CapabilityError("not-configured", "No ElevenLabs key is set. Add one in appOS Settings → AI & voice.");
+    if (!key) throw new CapabilityError("not-configured", `No ElevenLabs key is set in ${VOICE_SETTINGS}.`);
     await ctx.audio.audioWorklet.addModule("/voice/pcm-worklet.js");
     const source = ctx.audio.createMediaStreamSource(ctx.stream);
     const worklet = new AudioWorkletNode(ctx.audio, "pcm-worklet");
@@ -188,7 +259,8 @@ const elevenlabs: VoiceProvider = {
 
     const connect = async () => {
       const res = await fetch(TOKEN_URL, { method: "POST", headers: { "xi-api-key": key } });
-      if (res.status === 401) throw new CapabilityError("not-configured", "ElevenLabs refused the key. Check it in appOS Settings.");
+      if (res.status === 401 || res.status === 403)
+        throw new CapabilityError("not-configured", `ElevenLabs refused the key in ${VOICE_SETTINGS} (it needs Speech to Text access).`);
       if (!res.ok) throw new CapabilityError("provider", `ElevenLabs didn't give a transcription token (${res.status}).`);
       const { token } = (await res.json()) as { token: string };
       if (stopped) return;
@@ -258,7 +330,13 @@ const elevenlabs: VoiceProvider = {
         setTimeout(() => void connect().catch((e: Error) => ctx.fail("provider", e.message)), 500 * failures);
       };
     };
-    await connect();
+    try {
+      await connect();
+    } catch (err) {
+      stopped = true;
+      source.disconnect();
+      throw err;
+    }
     ctx.emit({ event: "listening", provider: elevenlabs.id, onDevice: false });
     return () => {
       stopped = true;
@@ -273,14 +351,6 @@ const elevenlabs: VoiceProvider = {
 };
 
 export const VOICE_PROVIDERS: VoiceProvider[] = [device, elevenlabs];
-
-async function pickProvider(): Promise<VoiceProvider> {
-  const choice = (await loadAiSettings()).voice ?? "device";
-  const p = VOICE_PROVIDERS.find((v) => v.id === choice) ?? device;
-  const why = await p.unavailable();
-  if (why) throw new CapabilityError(p.id === "device" ? "unavailable" : "not-configured", why);
-  return p;
-}
 
 function readOptions(o: unknown): VoiceOptions {
   const v = (o ?? {}) as { language?: unknown; keyterms?: unknown };
@@ -307,8 +377,114 @@ export function onListeningChanged(fn: () => void): () => void {
   return () => liveListeners.delete(fn);
 }
 
+// --- The shell's notice: "ElevenLabs refused the key … Dictating on this device for now." with Open Settings.
+// One at a time; the newest replaces it.
+
+let notice: string | undefined;
+const noticeListeners = new Set<() => void>();
+
+export function currentVoiceNotice(): string | undefined {
+  return notice;
+}
+
+export function showVoiceNotice(message: string | undefined) {
+  notice = message;
+  noticeListeners.forEach((fn) => fn());
+}
+
+export function onVoiceNotice(fn: () => void): () => void {
+  noticeListeners.add(fn);
+  return () => noticeListeners.delete(fn);
+}
+
+/** The shell's mic, opened for one session. */
+export interface Mic {
+  stream: MediaStream;
+  audio: AudioContext;
+  /** The input level now, 0 to 1. */
+  level(): number;
+  close(): void;
+}
+
+async function openMic(): Promise<Mic> {
+  // Made before the first await that can outlast the click, for Safari.
+  const audio = new AudioContext();
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch (err) {
+    void audio.close().catch(() => {});
+    const name = (err as Error)?.name;
+    throw new CapabilityError(
+      name === "NotAllowedError" ? "denied" : "unavailable",
+      name === "NotAllowedError"
+        ? "The browser blocked the microphone for appOS. Allow it in the site settings (or System Settings → Privacy → Microphone)."
+        : name === "NotFoundError"
+          ? "No microphone found."
+          : `The microphone couldn't start (${name}).`,
+    );
+  }
+  await audio.resume().catch(() => {});
+  const analyser = audio.createAnalyser();
+  analyser.fftSize = 512;
+  audio.createMediaStreamSource(stream).connect(analyser);
+  const samples = new Uint8Array(analyser.fftSize);
+  return {
+    stream,
+    audio,
+    level() {
+      analyser.getByteTimeDomainData(samples);
+      let peak = 0;
+      for (const s of samples) peak = Math.max(peak, Math.abs(s - 128));
+      return peak / 128;
+    },
+    close() {
+      stream.getTracks().forEach((t) => t.stop());
+      void audio.close().catch(() => {});
+    },
+  };
+}
+
+/** What serveVoice runs on; tests pass their own. */
+export interface VoiceDeps {
+  providers: VoiceProvider[];
+  /** The user's pick in Settings → AI & voice. */
+  choice(): Promise<VoiceChoice>;
+  openMic(): Promise<Mic>;
+  /** Tells the user something the app can't: a fallback, and where to fix it. */
+  notice(message: string): void;
+}
+
+const defaultDeps: VoiceDeps = {
+  providers: VOICE_PROVIDERS,
+  choice: async () => (await loadAiSettings()).voice ?? "device",
+  openMic,
+  notice: showVoiceNotice,
+};
+
+const FALLBACK = "Dictating on this device for now.";
+
+/**
+ * The provider the user picked, or on this device when the pick can't run (no ElevenLabs key): dictation keeps
+ * working, and the shell's notice says why and where to fix it.
+ */
+async function pickProvider(deps: VoiceDeps): Promise<{ provider: VoiceProvider; fallback?: VoiceProvider }> {
+  const byId = (id: VoiceChoice) => deps.providers.find((v) => v.id === id);
+  const choice = await deps.choice();
+  const p = byId(choice) ?? byId("device")!;
+  const d = p.id === "device" ? undefined : byId("device");
+  const fallback = d && !(await d.unavailable()) ? d : undefined;
+  const why = await p.unavailable();
+  if (!why) return { provider: p, fallback };
+  if (fallback) {
+    deps.notice(`${why} ${FALLBACK}`);
+    return { provider: fallback };
+  }
+  throw new CapabilityError(p.id === "device" ? "unavailable" : "not-configured", why);
+}
+
 /** Serves one transcription session on `port`. `allowed` runs the mic permission check (and prompt). */
-export function serveVoice(port: MessagePort, did: string, allowed: () => Promise<boolean>): () => void {
+export function serveVoice(port: MessagePort, did: string, allowed: () => Promise<boolean>, deps: VoiceDeps = defaultDeps): () => void {
   let cleanup: (() => void) | undefined;
   let over = false;
   const send = (e: VoiceEvent) => {
@@ -334,49 +510,36 @@ export function serveVoice(port: MessagePort, did: string, allowed: () => Promis
     cleanup = () => disposers.splice(0).reverse().forEach((d) => d());
     try {
       if (!(await allowed())) throw new CapabilityError("denied", "The microphone is turned off for this app. Turn it on in appOS Settings.");
-      const provider = await pickProvider();
-      // Made before the first await that can outlast the click, for Safari.
-      const audio = new AudioContext();
-      disposers.push(() => void audio.close().catch(() => {}));
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-      } catch (err) {
-        const name = (err as Error)?.name;
-        throw new CapabilityError(
-          name === "NotAllowedError" ? "denied" : "unavailable",
-          name === "NotAllowedError"
-            ? "The browser blocked the microphone for appOS. Allow it in the site settings (or System Settings → Privacy → Microphone)."
-            : name === "NotFoundError"
-              ? "No microphone found."
-              : `The microphone couldn't start (${name}).`,
-        );
-      }
-      disposers.push(() => stream.getTracks().forEach((t) => t.stop()));
-      if (over) return cleanup();
-      for (const t of stream.getAudioTracks()) t.addEventListener("ended", () => end({ code: "unavailable", message: "The microphone stopped." }), { once: true });
-      await audio.resume().catch(() => {});
-      const analyser = audio.createAnalyser();
-      analyser.fftSize = 512;
-      audio.createMediaStreamSource(stream).connect(analyser);
-      const samples = new Uint8Array(analyser.fftSize);
-      const meter = setInterval(() => {
-        analyser.getByteTimeDomainData(samples);
-        let peak = 0;
-        for (const s of samples) peak = Math.max(peak, Math.abs(s - 128));
-        send({ event: "level", level: peak / 128 });
-      }, 100);
+      const { provider, fallback } = await pickProvider(deps);
+      const mic = await deps.openMic();
+      if (over) return mic.close();
+      disposers.push(() => mic.close());
+      const track = mic.stream.getAudioTracks()[0];
+      if (!track) throw new CapabilityError("unavailable", "No microphone found.");
+      track.addEventListener("ended", () => end({ code: "unavailable", message: "The microphone stopped." }), { once: true });
+      const meter = setInterval(() => send({ event: "level", level: mic.level() }), 100);
       disposers.push(() => clearInterval(meter));
       const t0 = performance.now();
       const ctx: VoiceContext = {
-        stream,
-        audio,
+        stream: mic.stream,
+        track,
+        audio: mic.audio,
         now: () => (performance.now() - t0) / 1000,
         emit: send,
         fail: (code, message) => end({ code, message }),
       };
-      disposers.push(await provider.start(ctx, readOptions(msg.options)));
-      if (over) return;
+      const options = readOptions(msg.options);
+      let stopProvider: () => void;
+      try {
+        stopProvider = await provider.start(ctx, options);
+      } catch (err) {
+        // The key the user set was refused: dictate on this device, and say where to fix the key.
+        if (!(fallback && err instanceof CapabilityError && err.code === "not-configured") || over) throw err;
+        deps.notice(`${err.message} ${FALLBACK}`);
+        stopProvider = await fallback.start(ctx, options);
+      }
+      if (over) return stopProvider();
+      disposers.push(stopProvider);
       if (!live.has(did)) live.set(did, new Set());
       live.get(did)!.add(stop);
       liveListeners.forEach((fn) => fn());
