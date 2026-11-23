@@ -1,8 +1,4 @@
-# Philosophy
-
-Simon's goals for appOS, in his words. Agents: read this before working here; propose additions, don't edit his words.
-
-Words in [brackets] fix a voice-transcription error.
+# appOS
 
 ## What it's for
 
