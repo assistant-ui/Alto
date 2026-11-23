@@ -57,12 +57,16 @@ export function StatewireActor<Env = unknown>(
 ) {
   return StatewireDurableObject<Env>(factory, {
     ...options,
-    authorize: ({ headers }): AppOSAuth => {
-      const user = headers["x-appos-user"] ?? headers["X-Appos-User"];
+    // statewire 0.28.3 split authorize's headers: httpHeaders are the request's
+    // own (what the supervisor set), clientHeaders what the client put in its
+    // first frame. Identity is read from httpHeaders only, so a client can
+    // never name a user.
+    authorize: ({ httpHeaders }): AppOSAuth => {
+      const user = httpHeaders["x-appos-user"] ?? httpHeaders["X-Appos-User"];
       // The supervisor sets this on every request it forwards; nothing else
       // reaches an instance.
       if (!user) throw new Error("appos-statewire: no verified user on this request");
-      const roles = (headers["x-appos-roles"] ?? headers["X-Appos-Roles"] ?? "").split(",").filter(Boolean) as AppOSAuth["roles"];
+      const roles = (httpHeaders["x-appos-roles"] ?? httpHeaders["X-Appos-Roles"] ?? "").split(",").filter(Boolean) as AppOSAuth["roles"];
       return { user, roles };
     },
   });

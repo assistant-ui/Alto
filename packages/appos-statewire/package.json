@@ -13,6 +13,6 @@
   },
   "peerDependencies": {
     "@statewire/cloudflare": "0.7.0",
-    "statewire": "0.28.2"
+    "statewire": "0.28.4"
   }
 }

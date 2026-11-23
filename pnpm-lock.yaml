@@ -48,8 +48,8 @@ importers:
         specifier: 8.5.1
         version: 8.5.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       statewire:
-        specifier: 0.28.2
-        version: 0.28.2(@types/react@19.3.0)(react@19.3.1)
+        specifier: 0.28.4
+        version: 0.28.4(@types/react@19.3.0)(react@19.3.1)
       wbn:
         specifier: 0.0.10
         version: 0.0.10
@@ -201,8 +201,8 @@ importers:
         specifier: workspace:*
         version: link:../appos-client
       statewire:
-        specifier: 0.28.2
-        version: 0.28.2(@types/react@19.3.0)(react@19.3.1)
+        specifier: 0.28.4
+        version: 0.28.4(@types/react@19.3.0)(react@19.3.1)
 
 packages:
 
@@ -2364,8 +2364,8 @@ packages:
     resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
     engines: {node: '>=0.10.0'}
 
-  statewire@0.28.2:
-    resolution: {integrity: sha512-ZWi6qJzM6aiR8PokQL5dj/bQL5adLBGKJATYyto4KZVjw9JnBXKseNCX6636vFg1EZpxYYWETCQYlBEQbTT3Qg==}
+  statewire@0.28.4:
+    resolution: {integrity: sha512-+uacl4IBDmDthr/5cUeyHLsQYXTvHrfhxCPSRGmB0e//S4Co9jKHSDdcKm0iOCa40N8mXtGCeSRzzr4/c6Yxmg==}
     peerDependencies:
       react: ^18 || ^19
 
@@ -3763,7 +3763,7 @@ snapshots:
   '@statewire/cloudflare@0.7.0(@types/react@19.3.0)(react@19.3.1)':
     dependencies:
       '@assistant-ui/tap': 0.9.24(@types/react@19.3.0)(react@19.3.1)
-      statewire: 0.28.2(@types/react@19.3.0)(react@19.3.1)
+      statewire: 0.28.4(@types/react@19.3.0)(react@19.3.1)
     transitivePeerDependencies:
       - '@types/react'
       - react
@@ -4463,7 +4463,7 @@ snapshots:
 
   source-map-js@1.2.2: {}
 
-  statewire@0.28.2(@types/react@19.3.0)(react@19.3.1):
+  statewire@0.28.4(@types/react@19.3.0)(react@19.3.1):
     dependencies:
       '@assistant-ui/tap': 0.9.24(@types/react@19.3.0)(react@19.3.1)
       react: 19.3.1
