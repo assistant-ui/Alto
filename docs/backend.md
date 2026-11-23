@@ -53,7 +53,7 @@ dashboard (https://appos.assistant-ui.workers.dev)
 
 | Choice | Why |
 |---|---|
-| No URL reaches a backend: apps get a handle (`backend.fetch`, `backend.connect`), a MessagePort to the shell | Private services must not share a namespace with public URLs (decision 18, Kenton's lesson from Workers). Code that fetches a URL from a link, a message or another site can't hit the app's backend, because no URL does. Until 2026-11-16 backends sat at `/__appos/cloud/*` on the app's origin; that path now answers 404 `no-fetch-path`. |
+| No URL reaches a backend: apps get a handle (`backend.fetch`, `backend.connect`), a MessagePort to the shell | Private services must not share a namespace with public URLs (decision 18, Kenton's lesson from Workers). Code that fetches a URL from a link, a message or another site can't hit the app's backend, because no URL does. Until 2026-11-16 backends sat at `/__appos/cloud/*` on the app's origin; that path now answers 404 `no-fetch-path`. The one exception is an actor's own webhook URL, which it must ask for ("Webhooks"). |
 | The shell holds app tokens and sends handle requests from its own page | The frame never sees a token, so its own code can't build a backend request outside the handle either. The shell knows which frame asked (the port came from the frame it opened) and which build it runs, so the version headers are the shell's, not the frame's. |
 | Separate entrypoints for handle requests and the dashboard | Handle requests can't mint tokens or upload bundles. Dashboard requests can't reach instances. |
 | Bundles in Durable Object SQLite (1 MB chunks, 32 MB cap), not R2 | No extra product to enable and no wider CI token. The store is consistent per app, and the code sits next to the records that say it was verified. |
@@ -151,6 +151,7 @@ export class Notes extends DurableObject {
 | `notify({ title, body?, user? })` | Stores a notification for the owner, or for a member. The dashboard shows it under the account menu. 30 an hour. Web Push is a follow-up. |
 | `members()` | The actor's `{ owner, members, roles }`: ids and roles. |
 | `profiles()` | The owner and members to show: `[{ id, role, name?, image? }]` ("Profiles" below). |
+| `webhookUrl()` | A public URL that delivers a POST to `onWebhook(request)` ("Webhooks" below). |
 
 - Requests reach `fetch()` with the platform's `x-appos-user` header. The
   supervisor sets it and strips anything the frame sent.
@@ -277,6 +278,30 @@ Rules:
   never upgrades one.
 - The CLI is its user: same roles, same limits. Nothing marks a request as
   "an agent" for the platform; an app may read its own headers for that.
+
+### Webhooks
+
+The one way a plain URL reaches a backend, for services that can only call
+a URL (GitHub). It is opt-in per actor and narrows decision 18 instead of
+dropping it: no URL reaches an actor that didn't ask for one, and the URL
+reaches only `onWebhook`.
+
+- `await env.appos.webhookUrl()` answers
+  `<dashboard>/api/cloud/hook/<DID>/<actor id>/<key>`. The key (24 random
+  bytes) is made on first use and stays. It is in the path, so it reaches
+  request logs: it only says "deliver to this actor".
+- A `POST` there runs the class's `onWebhook(request)` with the sender's
+  headers and body. No user stands behind it: `caller()` is
+  `{ roles: [], webhook: true }`, and there is no `x-appos-user`. **The
+  handler must check the sender itself** (GitHub: `X-Hub-Signature-256`
+  with a secret the actor keeps).
+- The sender gets the handler's status and up to 2,000 characters of its
+  body; no header the app set goes out.
+- Refused: any request with an `Origin` or `Sec-Fetch-Site` (never from a
+  page), anything but `POST`, bodies over 1 MB (413), more than 120
+  deliveries a minute per actor (429). A wrong key, an actor that never
+  asked for a URL, a deleted or unknown actor: the same 404.
+- `onWebhook` can't be called over `_rpc`. Cloud only.
 
 ## No fetch path to a backend
 

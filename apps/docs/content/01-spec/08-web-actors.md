@@ -144,6 +144,12 @@ const same = await board.profiles();            // in the app
 - Delivered at least once: a handler that throws runs again (5 s, doubling up to 5 min, for about a day).
 - Handlers must be idempotent. `id` is the same on every try.
 
+## Webhooks
+
+- `await env.appos.webhookUrl()` gives a public URL for this actor. A `POST` to it runs `onWebhook(request)`.
+- No user stands behind a delivery. The handler checks the sender itself, for example GitHub's signature.
+- No other URL reaches an actor ([Cloud backends](04-cloud.md)).
+
 ## From a CLI
 
 - A CLI signs its user in with the device grant on the appOS origin, trades the access token for an app token (`POST /api/cloud/cli/token`), and calls an actor at `…/api/cloud/cli/app/<DID>/actor/<id>/…`.

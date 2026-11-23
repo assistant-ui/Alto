@@ -68,6 +68,15 @@ export class Probe extends DurableObject {
   async laterWith(ms, data) { return this.env.appos.schedule(ms, data); }
   tries() { return this.ctx.storage.kv.get("tries") ?? []; }
   async profiles() { return this.env.appos.profiles(); }
+  async hookUrl() { return this.env.appos.webhookUrl(); }
+  hooks() { return this.ctx.storage.kv.get("hooks") ?? []; }
+  async onWebhook(request) {
+    // Checks the sender itself: a shared secret in a header, as a real handler checks a signature.
+    if (request.headers.get("x-test-signature") !== "sesame") return new Response("bad signature", { status: 401 });
+    const hooks = [...(this.ctx.storage.kv.get("hooks") ?? []), { body: await request.text(), event: request.headers.get("x-github-event"), caller: this.env.appos.caller() ?? null, user: request.headers.get("x-appos-user"), cookie: request.headers.get("cookie") }];
+    this.ctx.storage.kv.put("hooks", hooks);
+    return Response.json({ ok: true, n: hooks.length }, { headers: { "x-leak": "no" } });
+  }
   events() {
     // A stream a CLI can hold: one SSE event now, then one every 200 ms.
     const enc = new TextEncoder();

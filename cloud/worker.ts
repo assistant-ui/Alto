@@ -141,6 +141,8 @@ export const LIMITS = {
   /** The wait before a failed schedule's second try; it doubles up to scheduleRetryMaxMs. */
   scheduleRetryMs: 5_000,
   scheduleRetryMaxMs: 5 * 60_000,
+  /** Webhook deliveries per actor per minute. */
+  webhooksPerMinute: 120,
   /** Members whose profile an actor has never seen are looked up at most this often. */
   profileLookupMs: 10 * 60_000,
   // AI has no call caps here: every call runs on the user's own key, under
@@ -662,6 +664,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   profiles() {
     return this.#runner().platformProfiles();
   }
+  webhookUrl() {
+    return this.#runner().platformWebhookUrl();
+  }
 }
 
 // --- AppRunner: the supervisor of one instance
@@ -751,6 +756,8 @@ export class AppRunner extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const started = Date.now();
+    const hook = request.headers.get("x-appos-hook");
+    if (hook !== null) return this.#webhook(request, hook);
     let call: Call;
     try {
       call = JSON.parse(request.headers.get("x-appos-call") ?? "");
@@ -1258,6 +1265,63 @@ export class AppRunner extends DurableObject<Env> {
     return { owner: meta.owner, members: Object.keys(g.grants), roles: g.grants };
   }
 
+  /**
+   * env.appos.webhookUrl(): <shell origin>/api/cloud/hook/<app DID>/<actor id>/<key>. The key is made on first
+   * use and never changes; it is in the path because a webhook sender can't carry a fragment or a header of ours,
+   * so it reaches request logs. It only says "deliver to this actor": onWebhook checks who sent it.
+   */
+  platformWebhookUrl(): string {
+    const meta = this.#meta()!;
+    let key = this.#kv.get<string>("hook");
+    if (!key) {
+      key = toB64(crypto.getRandomValues(new Uint8Array(24)));
+      this.#kv.put("hook", key);
+      log("webhook-url", { app: meta.app, class: meta.className });
+    }
+    const origin = shellOrigins(this.env)[0] ?? "";
+    return `${origin}/api/cloud/hook/${encodeURIComponent(meta.app)}/${actorId({ host: "cloud", name: meta.className, key: meta.name })}/${key}`;
+  }
+
+  /**
+   * A delivery to the actor's webhook URL (ShellEntry, POST /hook/…): the one path by which a plain URL reaches
+   * a backend (docs/backend.md, "Webhooks"). Only an actor that asked for its URL has one; a wrong key, an
+   * actor that never asked, a deleted one and an unknown one all answer the same 404. The app's onWebhook runs
+   * with no caller.
+   */
+  async #webhook(request: Request, key: string): Promise<Response> {
+    const none = () => fail("not-found", "No such webhook.", 404);
+    const meta = this.#meta();
+    const want = this.#kv.get<string>("hook");
+    if (!meta || meta.deleted !== undefined || !want || !timingSafeEqual(key, want) || !this.#running()) return none();
+    const minute = Math.floor(Date.now() / 60_000);
+    const rate = this.#kv.get<{ minute: number; n: number }>("hook-rate");
+    const n = rate?.minute === minute ? rate.n + 1 : 1;
+    this.#kv.put("hook-rate", { minute, n });
+    if (n > LIMITS.webhooksPerMinute) return fail("rate-limited", "Too many webhook deliveries; try again in a minute.", 429, {});
+    const body = await readCapped(request.body, LIMITS.requestBytes, request.headers.get("content-length"));
+    if (!body) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
+    const headers = new Headers();
+    for (const [k, v] of request.headers) {
+      const name = k.toLowerCase();
+      if (name === "authorization" || name === "cookie" || name.startsWith("x-appos-") || name === "content-length") continue;
+      headers.set(k, v);
+    }
+    headers.set("x-appos-webhook", "1");
+    const started = Date.now();
+    let res: Response;
+    try {
+      const facet = await this.#facet();
+      res = await facet.fetch(new Request("https://actor.invalid/_webhook", { method: "POST", headers, body: body as BodyInit }));
+    } catch (e) {
+      log("webhook-error", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
+      res = fail("backend-error", "The actor's webhook handler failed.", 500);
+    }
+    log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
+    // The sender learns the status and a short body; nothing the app set in headers goes out.
+    const text = (await res.text().catch(() => "")).slice(0, 2000);
+    return new Response(text, { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "text/plain", ...NO_STORE } });
+  }
+
   /** Notes a member's name and avatar from their token, when they changed. */
   #seen(user: string, profile: Profile | undefined) {
     if (!profile) return;
@@ -1647,6 +1711,23 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         const err = e as { message?: string; status?: number };
         return fail("bad-secrets", err.message ?? String(e), typeof err.status === "number" ? err.status : 400);
       }
+    }
+    // A webhook delivery to an actor (env.appos.webhookUrl()): no sign-in; the path's key names the actor.
+    const hook = /^\/hook\/([^/]+)\/([^/]+)\/([A-Za-z0-9_-]{16,64})$/.exec(path);
+    if (hook) {
+      if (request.method !== "POST") return fail("method", "POST.", 405);
+      let did: string;
+      try {
+        did = decodeURIComponent(hook[1]);
+      } catch {
+        return fail("not-found", "No such webhook.", 404);
+      }
+      const target = parseTarget(`${API_PREFIX}actor/${hook[2]}`);
+      if (!parseDid(did) || !target || target.kind !== "actor") return fail("not-found", "No such webhook.", 404);
+      const headers = new Headers(request.headers);
+      headers.delete("x-appos-call");
+      headers.set("x-appos-hook", hook[3]);
+      return this.ctx.exports.AppRunner.getByName(instanceName(did, target)).fetch(new Request("https://runner.invalid/_hook", { method: "POST", headers, body: request.body }));
     }
     // Live files have no owner: the link's key is the credential, so no sign-in.
     const file = await liveFileRoute(request, path, this.ctx.exports);

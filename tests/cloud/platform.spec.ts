@@ -169,3 +169,45 @@ test.describe("schedules", () => {
     expect(((await alice.rpc<unknown[]>(a, "tries")).result ?? []).length).toBe(2);
   });
 });
+
+test.describe("webhooks", () => {
+  test("an actor's webhook URL delivers a POST to onWebhook with no caller; nothing else reaches it", async () => {
+    const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+    const alice = await Frame.open(await Shell.as(`w-${uniq()}`), app, "1.0.0");
+    const a = await alice.actor();
+    const b = await alice.actor();
+    const url = (await alice.rpc<string>(a, "hookUrl")).result!;
+    expect(url).toMatch(new RegExp(`^http://localhost:10071/api/cloud/hook/${encodeURIComponent(app.did).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/cloud-Probe-[A-Za-z0-9_-]+/[A-Za-z0-9_-]{32}$`));
+    // The same URL every time.
+    expect((await alice.rpc<string>(a, "hookUrl")).result).toBe(url);
+    const post = (to: string, headers: Record<string, string> = {}, body = '{"action":"opened"}') =>
+      fetch(to, { method: "POST", headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-test-signature": "sesame", ...headers }, body });
+    const ok = await post(url, { cookie: "aui-appos-test.at=whatever", "x-appos-user": "mallory" });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ ok: true, n: 1 });
+    expect(ok.headers.get("x-leak")).toBeNull();
+    // No caller, no user header, no cookie; the sender's own headers arrive.
+    expect((await alice.rpc(a, "hooks")).result).toEqual([{ body: '{"action":"opened"}', event: "pull_request", caller: { roles: [], webhook: true }, user: null, cookie: null }]);
+    // The handler's own check decides.
+    expect((await post(url, { "x-test-signature": "wrong" })).status).toBe(401);
+    // A wrong key, another actor (it never asked for a URL), an unknown actor: the same 404.
+    const wrongKey = url.replace(/[^/]+$/, "A".repeat(32));
+    const otherActor = url.replace(/cloud-Probe-[^/]+/, b.replace("/actor/", ""));
+    const unknown = url.replace(/cloud-Probe-[^/]+/, "cloud-Probe-nope");
+    for (const bad of [wrongKey, otherActor, unknown]) {
+      const res = await post(bad);
+      expect(res.status, bad).toBe(404);
+      expect(((await res.json()) as { error: string }).error).toBe("not-found");
+    }
+    // Never from a page, never a GET, never over 1 MB.
+    expect((await post(url, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await fetch(url)).status).toBe(405);
+    expect((await post(url, {}, "x".repeat(1024 * 1024 + 10))).status).toBe(413);
+    // onWebhook can't be called over RPC.
+    expect((await alice.rpc(a, "onWebhook")).status).toBe(400);
+    expect(((await alice.rpc<unknown[]>(a, "hooks")).result ?? []).length).toBe(1);
+    // A deleted actor's URL is dead.
+    expect((await alice.fetch(`${a}/_delete`, { method: "POST", body: "{}" })).status).toBe(200);
+    expect((await post(url)).status).toBe(404);
+  });
+});

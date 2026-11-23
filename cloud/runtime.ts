@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "3";
+export const RUNTIME_VERSION = "4";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -20,6 +20,7 @@ export const RESERVED_METHODS = [
   "webSocketError",
   "onSchedule",
   "onUpgrade",
+  "onWebhook",
 ];
 
 /** Source of appos.js. Kept as plain JS: it runs as is in the app's isolate. */
@@ -79,6 +80,13 @@ function makeAppos(state) {
       return platform().members();
     },
     /**
+     * A public URL that delivers a POST to this actor's onWebhook(request): for services that can only call a
+     * URL (GitHub). Whoever has the URL reaches onWebhook, so the handler must check the sender (a signature).
+     */
+    webhookUrl() {
+      return platform().webhookUrl();
+    },
+    /**
      * The owner and members as [{ id, role, name?, image? }]: who they are to
      * show (a display name and an avatar URL from their assistant-ui account).
      * A member who never signed in to appOS has only id and role. No email.
@@ -105,6 +113,15 @@ function wrap(Base, name) {
       return true;
     }
     fetch(request) {
+      // A webhook delivery (the supervisor's own header; it strips x-appos-* from everything else): no user
+      // stands behind it, so onWebhook runs with no caller and no roles, and checks the sender itself.
+      if (request.headers.get("x-appos-webhook") === "1") {
+        if (typeof this.onWebhook !== "function") return new Response("This backend takes no webhooks.", { status: 404 });
+        const headers = new Headers(request.headers);
+        headers.delete("x-appos-webhook");
+        const clean = new Request(request, { headers });
+        return als.run({ user: undefined, roles: [], webhook: true }, () => this.onWebhook(clean));
+      }
       const user = request.headers.get("x-appos-user") ?? undefined;
       const roles = (request.headers.get("x-appos-roles") ?? "").split(",").filter(Boolean);
       const handler = super.fetch;

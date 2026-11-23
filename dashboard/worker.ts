@@ -34,6 +34,8 @@ interface Env {
 const isFilesPath = (p: string) => p === "/api/cloud/files" || p.startsWith("/api/cloud/files/");
 /** An app server's secrets (cloud/secrets.ts): the publisher's signature is the credential, from the CLI. */
 const isSecretsPath = (p: string) => p.startsWith("/api/cloud/secrets/");
+/** A webhook delivery to an actor: the path's key is the credential, from the sending service. */
+const isHookPath = (p: string) => p.startsWith("/api/cloud/hook/");
 
 /** Production signs in only once the origin client's key is in place. */
 function signInReady(env: Env) {
@@ -155,6 +157,26 @@ async function cloud(request: Request, env: Env): Promise<Response> {
     new Request(url, { method: request.method, headers, body: write ? request.body : undefined }),
   );
   return withCookies(new Response(res.body, res), setCookies);
+}
+
+/**
+ * POST /api/cloud/hook/<DID>/<actor id>/<key>: a webhook delivery to an actor that asked for its URL
+ * (env.appos.webhookUrl(); docs/backend.md, "Webhooks"). No session, no cookies, and never from a page: a
+ * request with an Origin or fetch metadata is refused, so a site can't post to it through someone's browser.
+ * The sender's own headers go along (its signature); the actor checks them.
+ */
+async function hook(request: Request, env: Env): Promise<Response> {
+  if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
+  if (request.method !== "POST") return Response.json({ error: "method" }, { status: 405 });
+  const h = request.headers;
+  if (h.get("origin") !== null || h.get("sec-fetch-site") !== null) return Response.json({ error: "browser" }, { status: 403 });
+  const headers = new Headers();
+  for (const [k, v] of h) {
+    const name = k.toLowerCase();
+    if (name === "cookie" || name === "authorization" || name.startsWith("x-appos-") || name.startsWith("cf-") || name === "host") continue;
+    headers.set(k, v);
+  }
+  return env.CLOUD.fetch(new Request(request.url, { method: "POST", headers, body: request.body }));
 }
 
 /**
@@ -308,6 +330,8 @@ export default {
     } else if (pathname === "/api/cloud/cli" || pathname.startsWith("/api/cloud/cli/")) {
       res = await cli(request, env);
       if (res.status === 101) return res;
+    } else if (isHookPath(pathname)) {
+      res = await hook(request, env);
     } else if (isSecretsPath(pathname)) {
       res = await secrets(request, env);
     } else if (isFilesPath(pathname)) {
