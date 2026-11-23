@@ -50,7 +50,7 @@ A class the app's signed bundle exports, one instance per actor, with:
   | `instance` | `{ className, name, owner }` |
   | `caller()` | the verified caller, or undefined |
   | `version` | the build now running |
-  | `schedule(delayMs \| Date, data)` → id | runs `onSchedule(data, { id, attempt })` later, **at least once** |
+  | `schedule(delayMs \| Date, data, { key }?)` → id | runs `onSchedule(data, { id, attempt })` later, **at least once**; with a key, replaces the actor's pending schedule with that key ("Schedules" below) |
   | `cancelSchedule(id)` | |
   | `notify({ title, body?, user? })` | a notice to a member (the owner by default); 30 an hour per actor |
   | `members()` | `{ owner, members, roles }` |
@@ -99,6 +99,19 @@ thing from the runtime: "wake me at T, at least once" (`setAlarm`), then `run(de
 A schedule's row goes only after `onSchedule` resolved; a throw is retried after 5 s, doubling up to 5 min,
 300 times, then dropped. Handlers are idempotent. A runtime's wake may itself fire twice; that changes
 nothing.
+
+- **Pending.** The cap (100) counts the actor's pending schedules. The one whose handler is running is not
+  pending: it doesn't count, so a handler that re-arms itself always can, even at the cap. Its row still goes
+  only once the handler resolved, and a throw makes it pending again for its retry.
+- **Keys.** `schedule(when, data, { key })` replaces every pending schedule of the actor with the same key, in
+  the same write: the new one keeps its own time and data, gets a new id, and the replaced ones never run. A
+  replace that frees a place goes in at the cap. A key is a string of 1 to 256 characters; it never replaces the
+  schedule being delivered. An actor that keeps one timer (a heartbeat, a next wake) passes one key and never
+  tracks ids.
+- **No key** replaces nothing: two schedules with the same data are two schedules, each delivered and each
+  counted. A host never merges them.
+- A host's platform passes the third argument through to `Schedules.schedule(at, data, options)`. Kit
+  version 9 adds it.
 
 ## 2. People
 

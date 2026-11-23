@@ -82,7 +82,7 @@ export class Probe extends DurableObject {
     if (data && typeof data.failTimes === "number" && tries.length <= data.failTimes) throw new Error("not this time");
     this.ctx.storage.kv.put("scheduled", data);
   }
-  async laterWith(ms, data) { return this.env.appos.schedule(ms, data); }
+  async laterWith(ms, data, options) { return this.env.appos.schedule(ms, data, options); }
   tries() { return this.ctx.storage.kv.get("tries") ?? []; }
   async profiles() { return this.env.appos.profiles(); }
   async hookUrl() { return this.env.appos.webhookUrl(); }

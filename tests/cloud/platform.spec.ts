@@ -169,6 +169,17 @@ test.describe("schedules", () => {
     await new Promise((r) => setTimeout(r, 1500));
     expect(((await alice.rpc<unknown[]>(a, "tries")).result ?? []).length).toBe(2);
   });
+
+  test("a schedule with a key replaces the pending one with that key", async () => {
+    const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+    const alice = await Frame.open(await Shell.as(`s-${uniq()}`), app, "1.0.0");
+    const a = await alice.actor();
+    await alice.rpc(a, "laterWith", 200, { n: 1 }, { key: "tick" });
+    const id = (await alice.rpc<string>(a, "laterWith", 400, { n: 2 }, { key: "tick" })).result;
+    await expect.poll(async () => (await alice.rpc(a, "scheduled")).result, { timeout: 30_000 }).toEqual({ n: 2 });
+    await new Promise((r) => setTimeout(r, 1000));
+    expect((await alice.rpc(a, "tries")).result).toEqual([{ id, attempt: 1 }]);
+  });
 });
 
 test.describe("webhooks", () => {
