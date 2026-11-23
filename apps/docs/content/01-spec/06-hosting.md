@@ -34,6 +34,7 @@ Optional on both sides: an app or a shell that leaves them out works as before (
 - A shell can move an app to a route after boot: `{ type: "appos:navigate", path }`. The sandbox's script does it for every app: `history.pushState`, then `popstate`, so the app's router follows. Only paths on the app's own origin. Nothing happens when the app is already there.
 - `appos.setBadge(count)` asks the shell to show a count on the app's tile or tab; `0` clears it. A shell may ignore it. appOS doesn't show it yet.
 - `await appos.markSpace()`: the CSS px of the shell's own chrome over the start of the app's header, to pad it by. 0 in appOS.
+- A shell can keep its own shortcuts while focus is in the app: the sandbox's script sends `{ type: "appos:key", key, code, meta, ctrl, alt, shift }` for a key with ⌘ or Ctrl held that the app didn't take (`preventDefault()` keeps one the app's). Never plain typing or key repeats. appOS ignores it.
 
 ## Development
 

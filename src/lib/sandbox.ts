@@ -514,6 +514,10 @@ export function launch(
         // appos.setBadge(count): a shell may show it on the app's tile or tab. appOS doesn't yet; it
         // takes it and answers nothing (docs/host-contract.md, "The shell and an app's page").
         break;
+      case "appos:key":
+        // A ⌘/Ctrl key the app didn't take (the sandbox's script): a shell may act on it as its own
+        // shortcut. appOS has none for it yet; it takes it and answers nothing.
+        break;
       case "appos:open-settings": {
         const msg = event.data as { id?: unknown };
         window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));

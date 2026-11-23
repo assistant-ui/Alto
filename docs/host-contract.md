@@ -195,13 +195,14 @@ every app page in `sandbox/src/inject.ts` (`appos:location`, `appos:color-scheme
 `appos-client`, whose requests (`appos:hello`, `appos:set-title`, `appos:open-external`, …) get a
 `<type>:reply` with the same `id`.
 
-These three are optional on both sides. An app that never uses them, and a shell that never sends or handles them,
+These are optional on both sides. An app that never uses them, and a shell that never sends or handles them,
 behave as before.
 
 | | Direction | Shape | Meaning |
 |---|---|---|---|
 | `appos:navigate` | shell → app page | `{ type: "appos:navigate", path }` | Go to `path` after boot. The sandbox's script does it for every app: `history.pushState(null, "", path)`, then a `popstate` event, so the app's router follows as it does for back and forward. The page reports its location once (`appos:location`, from the `popstate`). `path` is a path on the app's origin: it starts with `/`, not `//` or `/\`, and not `/__appos/`. Anything else is ignored without an answer. When the page is already there (same path and query, and the same hash or none given) nothing happens, so an app that handles the message itself with the same meaning moves once. No reply. |
 | `appos:badge` | app page → shell | `{ type: "appos:badge", count }`, `count` a whole number ≥ 0 | A count for the shell to show on the app's tile or tab (unread items); `0` clears it. The SDK sends it with `appos.setBadge(count)` (a `RangeError` for anything but a whole number ≥ 0). No reply. A shell may show it or ignore it; appOS takes it and shows nothing yet. |
+| `appos:key` | app page → shell | `{ type: "appos:key", key, code, meta, ctrl, alt, shift }`: `key` and `code` as the `KeyboardEvent` has them, the rest booleans | A key with ⌘ or Ctrl held that the app didn't take, so the shell can act on its own shortcuts (back, forward, its menus) while focus is in the app. The sandbox's script sends it for every app: a trusted `keydown` with `metaKey` or `ctrlKey`, still not `defaultPrevented` once the app's own handlers ran (it looks a task later). Never plain typing: not for a key without ⌘ or Ctrl (⌥ alone types characters on a Mac), AltGr, a modifier on its own, a key repeat, or a key during composition. An app that handles a shortcut calls `preventDefault()` and the shell hears nothing. No reply. A shell may act on it or ignore it; appOS ignores it. |
 | `markSpace` | shell → app, in the `appos:hello` reply | `markSpace?: number`, CSS px ≥ 0 | How much of the start of the app's header the shell's own chrome covers (a host page's mark over the frame), so the app pads its header by it. Absent means 0. The SDK reads it with `appos.markSpace()` (0 when absent, not a finite number ≥ 0, or outside a shell). A shell with no such chrome leaves it out; appOS does. |
 
 ## Where each host stands

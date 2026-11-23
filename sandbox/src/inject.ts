@@ -5,8 +5,9 @@ import { frameParent } from "./frame-policy";
 // it serves. It forwards the app's console output and errors to the appOS
 // parent (for the log panel and get_app_logs), reports the current path,
 // so a dev reload can come back to the same page, moves the page to a
-// route the shell names (appos:navigate), and applies the shell's light or
-// dark scheme before the app paints.
+// route the shell names (appos:navigate), tells the shell of ⌘/Ctrl keys the
+// app didn't take (appos:key), and applies the shell's light or dark scheme
+// before the app paints.
 
 /**
  * Runs inside the app's page. Kept free of imports; it is stringified, with
@@ -172,6 +173,23 @@ function apposAgent(parents: string[], suffixes: string[], policy: typeof frameP
       return;
     }
     window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  });
+
+  // The shell's own shortcuts while focus is in the app: { type: "appos:key",
+  // key, code, meta, ctrl, alt, shift } for a keydown with ⌘ or Ctrl held that
+  // the app didn't take (not defaultPrevented once its own handlers ran), so
+  // a shell can act on it (back, forward, its own menus) or ignore it. Never
+  // plain typing: no key without ⌘ or Ctrl (⌥ alone types characters on a
+  // Mac), never AltGr (Ctrl+Alt types them elsewhere), never a modifier on its
+  // own, a key repeat or a key during composition. Checked a task later, so a
+  // handler the app put on window after this one has had its turn.
+  window.addEventListener("keydown", (e) => {
+    if (!e.isTrusted || e.repeat || e.isComposing || !(e.metaKey || e.ctrlKey)) return;
+    if (e.getModifierState?.("AltGraph") || ["Meta", "Control", "Alt", "Shift", "AltGraph", "OS", "Process", "Dead", "Unidentified"].includes(e.key)) return;
+    setTimeout(() => {
+      if (e.defaultPrevented) return;
+      post({ type: "appos:key", key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
+    }, 0);
   });
 
   // Pinch belongs to the appOS canvas when the app is a canvas window: the
