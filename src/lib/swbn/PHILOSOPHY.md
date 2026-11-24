@@ -1,0 +1,2 @@
+- An app is one file that holds its frontend and backend, and it just works.
+- Installing is downloading a file; the uploader is just a website. That's the whole idea.

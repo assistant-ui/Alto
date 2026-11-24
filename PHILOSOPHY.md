@@ -1,4 +1,3 @@
-- appOS makes installing an app as easy as downloading a file and as safe as opening a website.
-- People own their apps and data again: an app is a file anyone can run, self-host, fork and change, even after its developer is gone.
-- It's built on web standards and kept minimal, so anyone can build an appOS.
-- Apps are interconnected.
+- appOS is an OS on top of web app bundles. It rethinks what software looks like when developers don't host it.
+- Without hosting, apps no longer have to be data islands or walled gardens. They can be simple screens over data people own.
+- Every app still runs on its own; working with other apps is optional.
