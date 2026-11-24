@@ -60,6 +60,22 @@ export function runningApps(): string[] {
   return [...running.keys()];
 }
 
+/**
+ * An app page's `appos:error-report { report }` as a log entry: an error line with the report as JSON. Only a plain
+ * object with a string `code`; at most 4000 characters, as any entry.
+ */
+export function errorReportLog(report: unknown): Omit<LogEntry, "seq"> | undefined {
+  if (!report || typeof report !== "object" || Array.isArray(report)) return undefined;
+  if (typeof (report as { code?: unknown }).code !== "string") return undefined;
+  let json: string;
+  try {
+    json = JSON.stringify(report);
+  } catch {
+    return undefined;
+  }
+  return { level: "error", text: `error report ${json}`.slice(0, 4000), time: Date.now() };
+}
+
 const LEVELS = new Set(["log", "info", "warn", "error", "debug"]);
 
 /** Validates an `appos:log` message from the sandbox. */

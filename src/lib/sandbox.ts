@@ -18,7 +18,7 @@ import { allFiles, grainToOpen, mayListFiles } from "./files-app";
 import { MAX_FILE_BYTES, byteLength, liveFileUrl } from "../livefile/protocol";
 import { serveLiveFile } from "../livefile/serve";
 import { compareReleases, type Release } from "./swbn/release";
-import { logFromMessage, markRunning, pushLog } from "./logs";
+import { errorReportLog, logFromMessage, markRunning, pushLog } from "./logs";
 import { installVerifiedUpdate, updateNow } from "./updates";
 import { forwardPinch, pinchInPage, readInnerPinch } from "../canvas/pinch";
 import { askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permissions";
@@ -524,6 +524,17 @@ export function launch(
         const id = typeof msg.id === "string" ? msg.id : "";
         if (openExternal(msg.url)) post({ type: "appos:open-external:reply", id });
         else post({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links can be opened." });
+        break;
+      }
+      case "appos:error-report": {
+        // An error the app's page reports (docs/host-contract.md, "The shell and an app's page"). appOS has no
+        // error store: the report goes to the console and to the app's log, as the page sent it.
+        const report = (data as { report?: unknown }).report;
+        const entry = errorReportLog(report);
+        if (entry) {
+          console.warn(`[appos] ${app.id} error report`, report);
+          pushLog(app.id, entry);
+        }
         break;
       }
       case "appos:badge":
