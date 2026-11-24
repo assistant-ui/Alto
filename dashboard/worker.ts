@@ -263,8 +263,18 @@ async function share(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   if (session) headers.set("Authorization", `Bearer ${session.accessToken}`);
   const write = !["GET", "HEAD"].includes(request.method);
   const res = await env.CLOUD.fetch(new Request(url, { method: request.method, headers, body: write ? request.body : undefined }));
-  if (res.status === 101) return res;
+  // A socket's handshake may have renewed the sign-in: its answer carries the new cookies too. Dropped, the browser
+  // would keep a refresh token accounts has already spent, and its next use (after accounts' 60-second grace) ends
+  // every appOS sign-in the person has, the CLI's and nomOS's included.
+  if (res.status === 101) return setCookies.length === 0 ? res : withSocketCookies(res, setCookies);
   return withCookies(new Response(res.body, res), setCookies);
+}
+
+/** A WebSocket handshake's answer (101) with cookies added: the socket goes along, which `new Response(body, res)` would lose. */
+function withSocketCookies(res: Response, cookies: string[]): Response {
+  const headers = new Headers(res.headers);
+  for (const c of cookies) headers.append("Set-Cookie", c);
+  return new Response(null, { status: 101, headers, webSocket: res.webSocket });
 }
 
 /**
