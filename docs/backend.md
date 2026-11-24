@@ -675,7 +675,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 | Instance storage (facet SQLite) | 64 MB; above it, writes get 507 (checked every 25 writes) |
 | LiveWorkers a user owns per app | 50 |
 | Members per LiveWorker | 100 |
-| Bundles kept per app | 50 |
+| Bundles kept per app | 50; a new build past it prunes the lowest builds no LiveWorker runs or waits to approve, down to 40 (the newest 10 always stay) |
 | Backend module | 4 MB; bundle 32 MB |
 | Schedules | 100 pending per instance |
 | Blobs | 1 MB a put, 1 GB a blob, 1 GB and 10,000 blobs a LiveWorker |

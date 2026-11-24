@@ -134,6 +134,31 @@ test.describe("cloud LiveWorkers follow their feed", () => {
     await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(4);
   });
 
+  test("a full store prunes builds nothing runs, and the LiveWorker still follows its feed", async () => {
+    test.setTimeout(180_000);
+    const s = await setup(1);
+    await mockRoute(s.feed, { versions: [] });
+    expect((await s.cliVersion()).result).toBe("0.0.1");
+    // Builds 2..50 uploaded: the store holds 50, its most (build 1 runs).
+    const shell = await Shell.as(`uploader-${uniq()}`);
+    const builds: { hash: string }[] = [];
+    for (let b = 2; b <= 50; b++) {
+      const app = await makeApp({ signer: s.signer, did: s.did, version: `0.0.${b}`, build: b });
+      expect((await shell.upload(s.did, app.swbn)).status).toBe(200);
+      builds[b] = app;
+    }
+    const b51 = await published(s.signer, s.did, 51);
+    await mockRoute(s.feed, { versions: [b51.entry] });
+    await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(51);
+    const kept = async (hash: string) => (await shell.fetch(`/api/cloud/bundles/${encodeURIComponent(s.did)}/${hash}/info`)).status;
+    // Down to 40: builds 2..11 went; build 1 stayed (it ran when the store pruned), and so did the newest ten.
+    expect(await kept(builds[2]!.hash)).toBe(404);
+    expect(await kept(builds[11]!.hash)).toBe(404);
+    expect(await kept(builds[12]!.hash)).toBe(200);
+    expect(await kept(builds[50]!.hash)).toBe(200);
+    expect(await kept(b51.hash)).toBe(200);
+  });
+
   test("a cloud Board on the previous published build takes the newest on a CLI request", async () => {
     // The real Board bundles and their store-only feed (public/apps/board/did-web), as in api.spec.ts.
     const BOARD = "did:web:assistant-ui.com:apps:board";

@@ -158,12 +158,16 @@ function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
 const shellOrigins = (env: Env) => (env.APPOS_SHELL_ORIGINS ?? "").split(/\s+/).filter(Boolean);
 
 // --- Limits (docs/backend.md, "Quotas")
+/** A full store (LIMITS.bundlesPerApp) prunes down to this many bundles, so it doesn't prune on every new build. */
+const BUNDLES_AFTER_PRUNE = 40;
+/** The newest builds a store never prunes: pages a few builds behind still find theirs. */
+const BUNDLES_KEPT_NEWEST = 10;
 export const LIMITS = {
   /** Request bodies from app frames. */
   requestBytes: 1024 * 1024,
   /** LiveWorkers one user may own per app. */
   liveWorkersPerUser: 50,
-  /** Bundles the cloud keeps per app. */
+  /** Bundles the cloud keeps per app; a new one past it prunes builds no LiveWorker runs (AppStore.#makeRoom). */
   bundlesPerApp: 50,
   /** Apps ShellEntry GET /actors lists one user's LiveWorkers of (the most recent). */
   appsPerUser: 200,
@@ -642,7 +646,7 @@ export class AppStore extends DurableObject<Env> {
     const existing = this.get(result.record.bundleHash);
     if (existing) return existing;
     const count = this.ctx.storage.sql.exec(`SELECT count(*) AS n FROM bundles`).one().n as number;
-    if (count >= LIMITS.bundlesPerApp) {
+    if (count >= LIMITS.bundlesPerApp && !(await this.#makeRoom(did))) {
       throw new DeployError(`The cloud keeps at most ${LIMITS.bundlesPerApp} versions of an app.`, "quota", 507);
     }
     const { record } = result;
@@ -658,6 +662,47 @@ export class AppStore extends DurableObject<Env> {
     );
     log("bundle-stored", { app: did, hash: record.bundleHash.slice(0, 16), version: record.version });
     return record;
+  }
+
+  /**
+   * The store is full: deletes the lowest builds no LiveWorker of the app
+   * runs or waits to approve (each one, in Trash too, is asked), down to
+   * BUNDLES_AFTER_PRUNE, so
+   * an app that ships often keeps taking new builds. The newest
+   * BUNDLES_KEPT_NEWEST always stay. False when nothing can go or a
+   * LiveWorker didn't answer (nothing is deleted then).
+   */
+  async #makeRoom(did: string): Promise<boolean> {
+    const sql = this.ctx.storage.sql;
+    const inUse = new Set<string>();
+    const rooms = sql.exec(`SELECT class, name FROM rooms`).toArray();
+    try {
+      for (let i = 0; i < rooms.length; i += 8) {
+        const hashes = await Promise.all(
+          rooms.slice(i, i + 8).map((r): Promise<string[]> => {
+            const target: InstanceTarget = { kind: "actor", className: r.class as string, name: r.name as string, path: "/" };
+            return this.ctx.exports.AppRunner.getByName(instanceName(did, target)).platformBundlesInUse();
+          }),
+        );
+        for (const h of hashes.flat()) inUse.add(h);
+      }
+    } catch (e) {
+      log("bundle-prune-error", { app: did, message: e instanceof Error ? e.message : String(e) });
+      return false;
+    }
+    const bundles = sql
+      .exec(`SELECT hash, record FROM bundles`)
+      .toArray()
+      .map((r) => ({ hash: r.hash as string, release: releaseOf(JSON.parse(r.record as string) as Deployed) }))
+      .sort((a, b) => compareReleases(a.release, b.release));
+    const old = bundles.slice(0, Math.max(0, bundles.length - BUNDLES_KEPT_NEWEST)).filter((b) => !inUse.has(b.hash));
+    const go = old.slice(0, Math.max(0, bundles.length - BUNDLES_AFTER_PRUNE));
+    for (const b of go) {
+      sql.exec(`DELETE FROM chunks WHERE hash = ?`, b.hash);
+      sql.exec(`DELETE FROM bundles WHERE hash = ?`, b.hash);
+    }
+    if (go.length) log("bundles-pruned", { app: did, n: go.length, builds: go.map((b) => releaseLabel(b.release)) });
+    return go.length > 0;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -1330,6 +1375,11 @@ export class AppRunner extends DurableObject<Env> {
    * to the newest one this LiveWorker's own trusted feeds list, if any. Throws
    * when a feed can't be read (the store asks again).
    */
+  /** The bundles this LiveWorker runs or waits on its owner to approve: the app's store never prunes them (AppStore.#makeRoom). */
+  platformBundlesInUse(): string[] {
+    return [this.#running()?.bundleHash, this.#kv.get<Pending>("pending")?.hash].filter((h): h is string => !!h);
+  }
+
   async platformFeedCheck(): Promise<"upgraded" | "current" | "idle"> {
     const meta = this.#meta();
     const running = this.#running();
