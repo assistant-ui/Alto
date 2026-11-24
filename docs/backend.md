@@ -144,19 +144,32 @@ export class Notes extends DurableObject {
 |---|---|
 | `identity` | `{ app, user, roles }`: the app's DID, the verified user this code acts for, and their roles here (`["owner"]`, `["editor"]` or `["viewer"]`). That is the caller in a request; the owner in a schedule and anywhere else outside a request ("Identity outside a request" below). Roles and actors: apps/docs/content/01-spec/08-web-actors.md. |
 | `instance` | `{ className, name, owner }`: the actor (its key is `name`) |
-| `caller()` | The verified caller of this request, or undefined. |
+| `caller()` | The verified caller of this request, or undefined: `{ user, roles, role, via? }`. `role` is the one role they hold; `via: "cli"` when their token was minted for a CLI. Only the platform sets these. |
 | `version` | The backend version now running. |
 | `schedule(delayMs \| Date, data, { key }?)` | Runs `onSchedule(data, { id, attempt })` later, through the supervisor's alarm. Returns an id. At most 100 pending (the one being delivered doesn't count), 16 KB of data each, a year ahead. With a key, replaces the pending schedule with that key. Delivered at least once ("Schedules" below). |
 | `cancelSchedule(id)` | |
 | `notify({ title, body?, user? })` | Stores a notification for the owner, or for a member. The dashboard shows it under the account menu. 30 an hour. Web Push is a follow-up. |
 | `members()` | The actor's `{ owner, members, roles }`: ids and roles. |
 | `profiles()` | The owner and members to show: `[{ id, role, name?, image? }]` ("Profiles" below). |
+| `people()` | `profiles()` plus everyone who held a role here once, with `role: null`: names for past authors. A host that keeps no such list answers `profiles()`. |
 | `webhookUrl()` | A public URL that delivers a POST to `onWebhook(request)` ("Webhooks" below). |
 | `blobs` | The actor's files: `put(key, bytes, { type?, append? })`, `get(key)` (a stream), `head`, `delete`, `list`. 1 MB a put, 25 MB a blob, 1 GB an actor. In the cloud they live in R2 (`appos-blobs`), each actor under a prefix of its own. docs/host-contract.md, "Blobs". |
 | `host` | `call(name, payload)`: a service of the host this actor runs on, by name, JSON in and out. Undefined where the host offers none (the cloud offers none): check for it, and keep working without it. |
 
-- Requests reach `fetch()` with the platform's `x-appos-user` header. The
-  supervisor sets it and strips anything the frame sent.
+- Requests reach `fetch()` with the platform's `x-appos-user`,
+  `x-appos-roles` and (for a CLI's token) `x-appos-via: cli` headers. The
+  supervisor sets them and strips anything the frame sent.
+- `onAccess(event)`: someone's access changed. `{ type, user, role?, was?,
+  rev, at }`, type `granted`, `role`, `revoked` or `left`. It runs with no
+  caller, before any later request reaches the actor; if it throws, the
+  event stays queued and is tried again before the next request. `rev` only
+  grows, so a repeat can be told apart. When someone loses access or goes
+  from editor to viewer, the platform first ends their open event streams
+  (SSE answers) and closes their hibernatable WebSockets (code 4403).
+- Agents: an agent's CLI runs on its person's token for now, so the
+  platform knows the person and `via: "cli"`, not which agent. An app that
+  tells agents apart takes the agent's own word for it (a header of the
+  app's); that is cooperative until agents get credentials of their own.
 - RPC: `POST …/_rpc { method, args }` calls a method of the class. Names
   starting with `_`, `constructor`, `fetch`, `alarm`, `webSocket*`,
   `onSchedule` and `onUpgrade` can't be called.
@@ -357,9 +370,27 @@ be turned into calls to it.
 - Grants: the owner gives and takes `editor` or `viewer` by user id
   (`_members`). Only people with a role reach the actor. Everyone else gets
   `403 not-member`.
-- Invite keys (`_invite?role=`): one per role, made on first use. Members
-  read them; viewers only the viewer one. `_join { key }` gives the key's
-  role. The comparison is constant time. No rotation yet.
+- Share links (`_links`, the owner only): `POST { role, expiresIn? }` makes
+  one (`{ id, key, role, expiresAt }`; 7 days unless `expiresIn` says
+  otherwise), `GET` lists them (role, expiry, state, who joined by each,
+  and a live one's key to copy again), `POST { rotate: id }` replaces one
+  with the same role and lifetime, `DELETE { id }` revokes one. At most 20
+  live links. The actor keeps only each key's hash; it derives the key from
+  a secret of its own and the link's id. `_join { key }` gives the link's
+  role at once and records the link; a revoked link answers `bad-key`, an
+  expired one `link-expired`. People who joined by a revoked link keep
+  their role.
+- `_members`: `GET` gives `{ owner, members, roles, rev }`, and the owner
+  also `via` (each person's link id, or `direct`). `DELETE { user }` by the
+  owner revokes a person; the link they joined by is revoked too, and when
+  it was still live a new one with its settings is made and returned as
+  `rotated: { id, key, role }`. `DELETE { user: <self> }` by anyone else
+  leaves. `_people` (any member) answers `people()`.
+- `_invite?role=`: the app's own share sheet. It answers the role's standing
+  link: the key a file had before links (one per role, now a link with no
+  expiry, working until revoked or rotated), or, when none is live, a new
+  7-day link the owner makes by asking. Only the owner makes one; members
+  read the one there is; viewers only the viewer one.
 - Share links:
 
   `https://<dashboard>/a/<app DID>/<actor id>?h=<bundle hash>#k=<invite key>`
