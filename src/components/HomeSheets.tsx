@@ -72,7 +72,7 @@ export function Menu({ label, items, x, y, onClose }: { label: string; items: Me
 }
 
 /** A modal sheet: opens on mount, closes on Escape or a click outside. */
-function useSheet(onClose: () => void) {
+export function useSheet(onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;

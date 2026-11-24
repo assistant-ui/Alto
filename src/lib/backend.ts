@@ -161,6 +161,22 @@ export async function actorCall(app: BackendApp, id: string, call: ShellCall, bo
   throw new CloudError(err?.error ?? "error", err?.message ?? `The host answered ${res.status}.`);
 }
 
+/** The shell's Share sheet: a file's people, links and info, as its host answers them. Throws the host's refusal. */
+export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | "_members" | "_links" | "_people", method = "GET", body?: unknown): Promise<T> {
+  const path = `/actor/${id}/${call}`;
+  const req = {
+    method,
+    path,
+    headers: new Headers(body === undefined ? {} : { "content-type": "application/json" }),
+    ...(body === undefined ? {} : { body: new TextEncoder().encode(JSON.stringify(body)).buffer as ArrayBuffer }),
+  };
+  const side = cloudSide(app);
+  const res = (await routeActor(app, req, side)) ?? (await side.fetch(path, req));
+  const out = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
+  if (!res.ok || !out) throw new CloudError(out?.error ?? "error", out?.message ?? `The host answered ${res.status}.`);
+  return out;
+}
+
 /** This app's actors in the user's cloud Trash ([] signed out, or when the app has none there). */
 export async function listTrash(app: BackendApp): Promise<TrashEntry[]> {
   if (!declaresActors(app.bundle) || (await loadAccount()).status !== "signed-in") return [];
@@ -200,7 +216,12 @@ async function aiRefusedSince(did: string, since: string): Promise<string | null
  * Serves one frame's handle port. `current` returns the app as it is now
  * (an update can replace the bundle while it runs). Returns a cleanup.
  */
-export function serveBackend(port: MessagePort, current: () => Promise<BackendApp>, onAiRefused?: (refused: string) => void): () => void {
+export function serveBackend(
+  port: MessagePort,
+  current: () => Promise<BackendApp>,
+  onAiRefused?: (refused: string) => void,
+  onAccessLost?: (actor: string) => void,
+): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
   const send = (m: unknown, transfer: Transferable[] = []) => port.postMessage(m, transfer);
@@ -232,6 +253,12 @@ export function serveBackend(port: MessagePort, current: () => Promise<BackendAp
       const refused = res.headers.get("x-appos-ai-refused");
       const since = res.headers.get("x-appos-ai-since");
       if (refused) onAiRefused?.(refused);
+      // The person lost their role in this actor (revoked, or they left elsewhere): the shell tells the page.
+      const lost = res.status === 403 && /^\/actor\/([^/?]+)/.exec(m.path);
+      if (lost && onAccessLost) {
+        const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
+        if (err?.error === "not-member") onAccessLost(decodeURIComponent(lost[1]));
+      }
       const headers = [...res.headers].filter(([k]) => !/^x-appos-ai-/i.test(k));
       send({ op: "head", id: m.id, status: res.status, statusText: res.statusText, headers });
       if (res.body) {

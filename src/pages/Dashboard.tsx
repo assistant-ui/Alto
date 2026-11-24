@@ -37,7 +37,8 @@ import {
   type TrashFile,
 } from "../lib/files";
 import { hiddenActors, listGrains, onGrainsChanged, removeAppWithFiles, separateWorkspace, type Grain } from "../lib/grains";
-import { eraseAppData, markOpenStart } from "../lib/sandbox";
+import { OPEN_SHARE, eraseAppData, markOpenStart } from "../lib/sandbox";
+import { CLOUD } from "../lib/actors/model";
 import { releaseLabel } from "../lib/swbn/release";
 import { useTabs } from "../lib/tabs";
 import { desktop, isBrowserId, isTerminalId, newBrowserId, newTerminalId, STORE_ID } from "../terminal/bridge";
@@ -288,6 +289,10 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
       items: [
         ...(f.install ? [] : [{ label: "App info", run: () => setSheet({ kind: "info", appId: f.app.id }) }]),
         ...(f.workspace && f.grain ? [{ label: "Separate", run: () => void runSeparate(f) }] : []),
+        // A file in the cloud: the shell's Share sheet, the same for every app.
+        ...(f.actor && f.host === CLOUD && !f.workspace && !f.install
+          ? [{ label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, actor: f.actor } })) }]
+          : []),
         { separator: !f.install, label: remove ? "Remove from Home" : "Delete…", danger: !remove, run: () => void confirmDelete(f) },
       ],
     });

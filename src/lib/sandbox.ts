@@ -36,6 +36,8 @@ export const launchLinks = new Map<string, string>();
 export const OPEN_GRAIN = "appos:open-grain";
 /** Asks the shell's router to open Settings (Layout listens). */
 export const OPEN_SETTINGS = "appos:open-settings";
+/** Asks the shell to show a file's Share sheet: detail { appId, actor } (Layout listens). */
+export const OPEN_SHARE = "appos:open-share";
 
 const isNewer = (latest: Release, current: InstalledApp) =>
   compareReleases(latest, { version: current.version ?? "0", build: current.build }) > 0;
@@ -116,6 +118,13 @@ async function cloudRequest(app: InstalledApp, grain: Grain | undefined, msg: Re
         throw new CloudError("bad-request", "share-link needs an actor id and its key.");
       }
       return { url: shareLink(did, actor, await bundleHash(current.bundle), key) };
+    }
+    case "appos:share-sheet": {
+      // appos.openShare(id): the shell's one Share sheet for the file, the same for every app.
+      const actor = typeof msg.actor === "string" ? msg.actor : "";
+      if (parseActorId(actor)?.host !== "cloud") throw new CloudError("bad-request", "Only files in the appOS cloud are shared here.");
+      window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: app.id, actor } }));
+      return {};
     }
     case "appos:share-file": {
       // Moves this file to the cloud as a live file: no owner, the link is
@@ -446,6 +455,8 @@ export function launch(
               if (refused === "no-key") askToSetUpAi(a);
               if (refused === "over-limit") askToRaiseLimit(a);
             },
+            // A request found the person no longer on the file: the page hears it (appos.onAccess).
+            (actor) => post({ type: "appos:access", actor, role: null }),
           ),
         );
         post({ type: "appos:backend:reply", id: typeof id === "string" ? id : "" });
@@ -531,6 +542,7 @@ export function launch(
       case "appos:files-open-in":
       case "appos:set-title":
       case "appos:share-link":
+      case "appos:share-sheet":
       case "appos:share-file":
       case "appos:sign-in":
       case "appos:update-from-cloud": {

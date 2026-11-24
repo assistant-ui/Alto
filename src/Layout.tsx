@@ -8,7 +8,8 @@ import { PwaPrompts } from "./components/PwaPrompts";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
-import { OPEN_GRAIN, OPEN_SETTINGS } from "./lib/sandbox";
+import { OPEN_GRAIN, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
+import { ShareSheet } from "./components/ShareSheet";
 import { PermissionPrompts } from "./components/PermissionPrompts";
 import { VoiceNotice } from "./components/VoiceNotice";
 import { FilePicker } from "./components/FilePicker";
@@ -76,11 +77,16 @@ export function Layout() {
     // The shell's "Set up AI" prompt, or an app's appos.openSettings().
     const settings = () => navigate("/settings");
     window.addEventListener(OPEN_SETTINGS, settings);
+    // Home's "Share…" or an app's appos.openShare(id).
+    const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; actor: string }>).detail);
+    window.addEventListener(OPEN_SHARE, share);
     return () => {
       window.removeEventListener(OPEN_GRAIN, open);
       window.removeEventListener(OPEN_SETTINGS, settings);
+      window.removeEventListener(OPEN_SHARE, share);
     };
   }, [navigate]);
+  const [share, setShare] = useState<{ appId: string; actor: string } | null>(null);
   return (
     <div className="shell">
       {/* The canvas is full-window: its launcher (Cmd+K) is Home there. */}
@@ -108,6 +114,7 @@ export function Layout() {
       <VoiceNotice />
       <FilePicker />
       <AgentBridge />
+      {share && <ShareSheet key={share.actor} appId={share.appId} actor={share.actor} onClose={() => setShare(null)} />}
     </div>
   );
 }

@@ -737,6 +737,37 @@ async function share(id: string, role: "editor" | "viewer" = "editor"): Promise<
   return (await ask<{ url: string }>("appos:share-link", { actor: id, key })).url;
 }
 
+/**
+ * Opens appOS's Share sheet for actor `id`: the people on it with their role
+ * and the link each joined by, and, for its owner, the share links (new,
+ * copy, revoke). The same sheet for every app; resolves once it is shown.
+ */
+async function openShare(id: string): Promise<void> {
+  await ask("appos:share-sheet", { actor: id });
+}
+
+/** What appOS tells the page when the person's role in an actor changed: role null once they lost access. */
+export interface AccessChange {
+  actor: string;
+  role: ActorRole | null;
+}
+
+/**
+ * Calls `fn` when appOS finds the signed-in person's access to an actor
+ * changed (revoked, or they left on another device). Returns an unsubscribe.
+ */
+function onAccess(fn: (change: AccessChange) => void): () => void {
+  const origin = parentOrigin();
+  const listener = (e: MessageEvent) => {
+    if (e.source !== window.parent || (origin && e.origin !== origin)) return;
+    const d = e.data as { type?: unknown; actor?: unknown; role?: unknown } | null;
+    if (d?.type !== "appos:access" || typeof d.actor !== "string") return;
+    fn({ actor: d.actor, role: d.role === "owner" || d.role === "editor" || d.role === "viewer" ? d.role : null });
+  };
+  addEventListener("message", listener);
+  return () => removeEventListener("message", listener);
+}
+
 // --- Live files: a file whose data lives in the appOS cloud
 //
 // No owner and no sign-in: the file's link (/f/<id>#k=<key>) is the
@@ -1047,6 +1078,10 @@ export const appos = {
   actors,
   /** A share link to an actor for a role: share(id, "viewer"). */
   share,
+  /** appOS's Share sheet for an actor: openShare(id). */
+  openShare,
+  /** Hears when the person's access to an actor changed: onAccess(({ actor, role }) => …). */
+  onAccess,
   /** { version, previousVersion }: previousVersion only on the first launch after an update. */
   ready,
   /** This build's manifest version (after ready()). */
