@@ -1,5 +1,5 @@
 // appOS as an installed app: the dashboard's service worker (pwa/sw.js,
-// production builds only), its update prompt, and the install affordances
+// production builds only), its updates (applied at once), and the install affordances
 // (beforeinstallprompt on Chromium, a Share-sheet hint on iOS Safari).
 import { useSyncExternalStore } from "react";
 
@@ -56,6 +56,9 @@ async function register() {
       if (sw.state === "installed" && navigator.serviceWorker.controller) {
         waiting = sw;
         set({ updateReady: true });
+        // Applied at once, as app updates are (updates.ts): a tab left open keeps no old appOS. Open apps come back
+        // (tabs are kept) and relaunch. "Update available · Reload" stays only if this doesn't take.
+        applyUpdate();
       }
     };
     check();
@@ -72,9 +75,11 @@ async function register() {
 }
 
 /** Activates the waiting version and reloads into it. */
+let applying = false;
 export function applyUpdate() {
   if (!waiting) return location.reload();
-  navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+  if (!applying) navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+  applying = true;
   waiting.postMessage({ type: "SKIP_WAITING" });
 }
 

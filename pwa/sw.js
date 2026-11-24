@@ -9,9 +9,10 @@
 // - /assets/* (hashed, immutable): cache first.
 // - /__appos/* and other origins: never touched.
 //
-// Updates: a new build installs in the background and waits. The page shows
-// "Update available" and posts SKIP_WAITING when the user reloads; otherwise
-// it takes over once every appOS window has closed.
+// Updates: a new build installs in the background, and the page posts
+// SKIP_WAITING at once and reloads into it (src/lib/pwa.ts), as app updates
+// apply at once. If that doesn't take, the page shows "Update available";
+// otherwise it takes over once every appOS window has closed.
 
 const VERSION = self.__APPOS_VERSION__;
 const PRECACHE = self.__APPOS_PRECACHE__;

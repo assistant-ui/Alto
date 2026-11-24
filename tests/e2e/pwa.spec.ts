@@ -135,7 +135,7 @@ test("appOS opens offline after the first visit, at any route", async ({ page })
   }
 });
 
-test("a new deploy shows Update available; Reload switches to it", async ({ page }) => {
+test("a new deploy applies at once: an open appOS reloads into it by itself", async ({ page }) => {
   await page.goto(PREVIEW);
   await controlled(page);
   const version = () =>
@@ -155,12 +155,10 @@ test("a new deploy shows Update available; Reload switches to it", async ({ page
   const original = readFileSync(swPath, "utf8");
   writeFileSync(swPath, original.replace(`const VERSION = "${before}"`, `const VERSION = "${before}-next"`));
   try {
-    // appOS checks when it comes back to the front (and hourly).
+    // appOS checks when it comes back to the front (and hourly), and applies what it finds: no click.
+    const loaded = page.waitForEvent("load");
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    const banner = page.getByRole("region", { name: "Update" });
-    await expect(banner).toContainText("Update available");
-    await banner.getByRole("button", { name: "Reload" }).click();
-    await page.waitForEvent("load");
+    await loaded;
     await controlled(page);
     expect(await version()).toBe(`${before}-next`);
     await expect(page.getByRole("region", { name: "Update" })).toBeHidden();
