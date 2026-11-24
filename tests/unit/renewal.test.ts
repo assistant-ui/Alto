@@ -2,7 +2,7 @@
 // A stand-in accounts rotates refresh tokens with a 60-second grace and, like accounts, ends every sign-in of the
 // person when a spent token comes back after it; a stand-in aui-auth renews from the request's cookies as aui-auth does.
 import { describe, expect, test } from "vitest";
-import { answerCookies, prepare, record, type RenewalStore } from "../../dashboard/renewal";
+import { prepare, renewOnce, type RenewalStore } from "../../dashboard/renewal";
 
 const AT = "__Host-aui.at";
 const RT = "__Host-aui.rt";
@@ -47,6 +47,7 @@ function world() {
     if (at && exp - clock > 60_000) return { session: { accessToken: at }, setCookies: [] as string[] };
     const rt = c.get(RT);
     if (!rt) return { session: null, setCookies: [] as string[] };
+    await new Promise((done) => setTimeout(done, 5)); // accounts takes a moment
     const r = refresh(rt);
     if (r === "refused") return { session: null, setCookies: [`${AT}=; Max-Age=0`, `${RT}=; Max-Age=0`] };
     return { session: { accessToken: r.access }, setCookies: [`${AT}=${r.access}; Path=/; Max-Age=600`, `${RT}=${r.refresh}; Path=/; Max-Age=1209600`] };
@@ -57,10 +58,8 @@ function world() {
   const worker = async (cookie: string, useRecord = true) => {
     const req = new Request(URL_, { headers: cookie ? { cookie } : {} });
     if (!useRecord) return resolve(req);
-    const p = await prepare(req, store, clock);
-    const r = await resolve(p.request);
-    await record(store, p.spends, r.setCookies);
-    return { session: r.session, setCookies: answerCookies(p, r.setCookies) };
+    const { result, setCookies } = await renewOnce(req, store, resolve, (r) => r.setCookies, () => clock);
+    return { session: result.session, setCookies };
   };
   // A browser's jar: what a request carries, and what an answer sets (later Set-Cookies win).
   const jar = (start: Record<string, string>) => {
@@ -143,6 +142,7 @@ describe("sign-in renewal in the dashboard Worker (LIFE-3042)", () => {
     expect(a.session).not.toBeNull();
     expect(b.session).not.toBeNull();
     expect(browser.get(RT)).toBe("rt-1");
+    expect(w.log).toEqual(["rt-0"]); // one renewal between them
     // A third tab with the old cookies a minute and a half later: answered from the record, not from accounts.
     w.tick(90_000);
     const c = await w.worker(`${RT}=rt-0`);

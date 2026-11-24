@@ -18,7 +18,7 @@ import aui from "../aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath } from "./store";
-import { answerCookies, prepare, record, type RenewalStore } from "./renewal";
+import { renewOnce, type RenewalStore } from "./renewal";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -88,13 +88,7 @@ type Ctx = { waitUntil(promise: Promise<unknown>): void };
  * settles. waitUntil keeps this request alive until its part is done, so a load it started always finishes.
  */
 function sessionOf(request: Request, env: Env, ctx: Ctx) {
-  const resolving = (async () => {
-    const store = renewals(env);
-    const prepared = await prepare(request, store);
-    const resolved = await authFor(env).resolve(prepared.request);
-    await record(store, prepared.spends, resolved.setCookies).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
-    return { ...resolved, setCookies: answerCookies(prepared, resolved.setCookies) };
-  })();
+  const resolving = renewOnce(request, renewals(env), (r) => authFor(env).resolve(r), (r) => r.setCookies).then(({ result, setCookies }) => ({ ...result, setCookies }));
   ctx.waitUntil(resolving.catch(() => {}));
   return resolving;
 }
@@ -112,19 +106,15 @@ function renewals(env: Env): RenewalStore {
 
 /** aui-auth's own routes (/api/auth/*), with renewals handled as for every other request. */
 async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response | null> {
-  const store = renewals(env);
-  const prepared = await prepare(request, store);
-  const handling = authFor(env).handle(prepared.request);
+  const handling = renewOnce(request, renewals(env), (r) => authFor(env).handle(r), (res) => res?.headers.getSetCookie() ?? []);
   ctx.waitUntil(handling.catch(() => {}));
-  const res = await handling;
+  const { result: res, setCookies } = await handling;
   if (!res) return null;
   const set = res.headers.getSetCookie();
-  await record(store, prepared.spends, set).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
-  const wanted = answerCookies(prepared, set);
-  if (wanted.length === set.length && wanted.every((c, i) => c === set[i])) return res;
+  if (setCookies.length === set.length && setCookies.every((c, i) => c === set[i])) return res;
   const out = new Response(res.body, res);
   out.headers.delete("Set-Cookie");
-  for (const c of wanted) out.headers.append("Set-Cookie", c);
+  for (const c of setCookies) out.headers.append("Set-Cookie", c);
   return out;
 }
 

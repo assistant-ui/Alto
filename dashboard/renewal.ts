@@ -171,3 +171,69 @@ export function answerCookies(prepared: Prepared, setCookies: string[]): string[
   if (prepared.stale) return setCookies.filter((c) => !isTokenCookie(c));
   return [...prepared.setCookies, ...setCookies];
 }
+
+/** The refresh token a request would renew with now (its access token is missing or due), else undefined. */
+export function renewalDue(request: Request, now = Date.now()): string | undefined {
+  const { at, rt } = tokenCookies(request.headers.get("cookie"));
+  if (!rt) return undefined;
+  const exp = at ? expiresAt(at.value) : undefined;
+  return exp !== undefined && exp - now > REFRESH_MARGIN_MS ? undefined : rt.value;
+}
+
+/** The token cookies a Set-Cookie list hands the browser, as `name=value` pairs. */
+function setTokenPairs(setCookies: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const c of setCookies) {
+    const pair = c.split(";")[0]!;
+    const i = pair.indexOf("=");
+    if (i > 0 && TOKEN_COOKIE.test(pair.slice(0, i).trim()) && pair.slice(i + 1).trim()) out.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
+  }
+  return out;
+}
+
+/** Renewals under way in this isolate, by the refresh token they spend: the token cookies each answer set. */
+const underway = new Map<string, Promise<string[]>>();
+
+/**
+ * Resolves a request's session (`run`, aui-auth) with renewals done once: a request that would renew with a token
+ * another request in this isolate is renewing waits for it and goes on with its new cookies; one that would renew
+ * with a token already exchanged is answered from the record (`prepare`); a renewal is written down (`record`).
+ * Answers what `run` answered and the Set-Cookies to send.
+ */
+export async function renewOnce<T>(
+  request: Request,
+  store: RenewalStore,
+  run: (request: Request) => Promise<T>,
+  setCookiesOf: (result: T) => string[],
+  now = () => Date.now(),
+): Promise<{ result: T; setCookies: string[] }> {
+  const due = renewalDue(request, now());
+  const running = due ? underway.get(due) : undefined;
+  if (running) {
+    const set = await running.catch(() => [] as string[]);
+    const fresh = setTokenPairs(set);
+    if (fresh.size > 0) {
+      const others = cookies(request.headers.get("cookie")).filter(([name]) => !TOKEN_COOKIE.test(name));
+      const header = [...others.map(([n, v]) => `${n}=${v}`), ...[...fresh].map(([n, v]) => `${n}=${v}`)].join("; ");
+      const result = await run(withCookieHeader(request, header));
+      return { result, setCookies: [...set.filter(isTokenCookie), ...setCookiesOf(result)] };
+    }
+  }
+  // The first request to renew with a token here leads; later ones (above) take its cookies.
+  let finish: ((set: string[]) => void) | undefined;
+  if (due && !underway.has(due)) underway.set(due, new Promise<string[]>((done) => (finish = done)));
+  try {
+    const prepared = await prepare(request, store, now());
+    const result = await run(prepared.request);
+    const set = setCookiesOf(result);
+    await record(store, prepared.spends, set).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
+    const answer = answerCookies(prepared, set);
+    finish?.(answer);
+    return { result, setCookies: answer };
+  } finally {
+    if (finish) {
+      finish([]);
+      underway.delete(due!);
+    }
+  }
+}
