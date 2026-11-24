@@ -214,6 +214,7 @@ const UNSERVED_REQUESTS = new Set([
   "appos:share-file",
   "appos:sign-in",
   "appos:update-from-cloud",
+  "appos:check-update",
   "appos:backend",
   "appos:live-file",
 ]);

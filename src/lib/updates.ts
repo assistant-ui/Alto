@@ -18,8 +18,8 @@
 // Apply: the bundle goes to the app's sandbox origin in a hidden boot page
 // (appos:stage), which runs the install checks (signature, the DID's keys,
 // key pins and rotation, label, a build above the installed one). Only
-// then does appOS store it. A closed app is swapped now; an open one keeps
-// running, and the update is applied the next time it opens. Any failure
+// then does appOS store it, and swaps it in now, open or not: an open app's
+// frame relaunches with it. Any failure
 // keeps the installed version and is shown in App info. Data is never
 // erased: an update signed by an unpinned key fails instead of offering a
 // takeover.
@@ -50,7 +50,6 @@ import {
   type UpdateEntry,
   type UpdateMode,
 } from "./swbn/updates";
-import { getTabs } from "./tabs";
 
 /** Local feeds a dev dashboard also follows (production: none). */
 const DEV_ORIGINS = import.meta.env.DEV
@@ -286,26 +285,14 @@ function checkNewer(got: Release, app: InstalledApp) {
   }
 }
 
-/** Downloads, verifies and applies (or queues) one update. */
+/**
+ * Downloads, verifies and applies one update, at once: an open app's frame
+ * relaunches with it (AppView reloads a bundle that changed while open), so
+ * no one keeps running an old build until they close the app.
+ */
 async function apply(app: InstalledApp, entry: UpdateEntry): Promise<CheckResult> {
   const bundle = await download(app, entry);
-  const open = getTabs().includes(app.id);
-  const staged = await stage(app, bundle, !open);
-  if (open) {
-    await updateApp(
-      app.id,
-      {
-        pendingBundle: bundle,
-        updates: {
-          pending: { version: staged.version, build: staged.build, hash: staged.hash },
-          available: undefined,
-          lastError: undefined,
-        },
-      },
-      { notify: true },
-    );
-    return { status: "ready", version: staged.version, build: staged.build };
-  }
+  const staged = await stage(app, bundle, true);
   await swapIn(app, bundle, staged);
   return { status: "updated", version: staged.version, build: staged.build };
 }
@@ -450,21 +437,50 @@ export async function appForLaunch(id: string): Promise<InstalledApp | undefined
   for (let attempt = 0; attempt < 3; attempt++) {
     const app = await getApp(id);
     if (!app?.pendingBundle || !app.updates?.pending) return app;
-    await once(id, async () => {
-      const fresh = await getApp(id);
-      if (!fresh?.pendingBundle) return { status: "none" };
-      const bundle = fresh.pendingBundle;
-      try {
-        const staged = await stage(fresh, bundle, true);
-        await swapIn(fresh, bundle, staged);
-        return { status: "updated", version: staged.version, build: staged.build };
-      } catch (error) {
-        await updateApp(id, { pendingBundle: undefined, updates: { pending: undefined } });
-        return recordFailure(id, error);
-      }
-    });
+    await applyPending(id);
   }
   return getApp(id);
+}
+
+/** Applies a verified update that waited for the app to close (queued by builds from before updates applied at once). */
+function applyPending(id: string): Promise<CheckResult> {
+  return once(id, async () => {
+    const fresh = await getApp(id);
+    if (!fresh?.pendingBundle) return { status: "none" };
+    const bundle = fresh.pendingBundle;
+    try {
+      const staged = await stage(fresh, bundle, true);
+      await swapIn(fresh, bundle, staged);
+      return { status: "updated", version: staged.version, build: staged.build };
+    } catch (error) {
+      await updateApp(id, { pendingBundle: undefined, updates: { pending: undefined } });
+      return recordFailure(id, error);
+    }
+  });
+}
+
+/** An app's own asks for its newest build answer from memory this soon after a check. */
+export const UPDATE_NOW_MIN_MS = 15_000;
+const askedAt = new Map<string, number>();
+
+/**
+ * The app asks for its newest build now (appos.checkForUpdate: its server
+ * said it is too old, or it came back into view). Its feed is checked and
+ * what the feed lists is applied at once, whatever the update setting: the
+ * frame relaunches with it. Only the app's own feed counts (the same checks
+ * as any update: signed as this app, a higher build). At most one feed fetch
+ * per UPDATE_NOW_MIN_MS per app.
+ */
+export async function updateNow(id: string): Promise<CheckResult> {
+  const pending = (await getApp(id))?.pendingBundle;
+  if (pending) return applyPending(id);
+  const last = askedAt.get(id) ?? -Infinity;
+  if (Date.now() - last < UPDATE_NOW_MIN_MS) return { status: "none" };
+  askedAt.set(id, Date.now());
+  const result = await checkForUpdate(id, { manual: true });
+  if (result.status === "available") return installUpdate(id);
+  if (result.status === "ready") return applyPending(id);
+  return result;
 }
 
 /** Checks every app that takes updates and is due, now and periodically. */

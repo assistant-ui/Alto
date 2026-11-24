@@ -114,13 +114,19 @@ class Publisher {
 <p id="v">Version ${version}</p>
 <input aria-label="Note" id="text"><button id="save">Save</button>
 <p id="note"></p>
+<button id="check">Check for update</button><p id="checked"></p>
 <script src="app.js"></script>`,
     );
     writeFileSync(
       join(this.app, "app.js"),
       `const show = () => (document.getElementById("note").textContent = "Note: " + (localStorage.getItem("note") ?? "none"));
 document.getElementById("save").onclick = () => { localStorage.setItem("note", document.getElementById("text").value); show(); };
-show();`,
+show();
+// appos.checkForUpdate(), as the SDK sends it.
+addEventListener("message", (e) => {
+  if (e.data && e.data.type === "appos:check-update:reply") document.getElementById("checked").textContent = "Checked: " + e.data.status;
+});
+document.getElementById("check").onclick = () => parent.postMessage({ type: "appos:check-update", id: "c1" }, "*");`,
     );
     writeFileSync(
       join(this.app, "manifest.webmanifest"),
@@ -230,7 +236,7 @@ async function expectRunning(page: Page, version: string) {
   await expect(frame.getByText("Note: kept across updates")).toBeVisible();
 }
 
-test("a closed app updates now; an open one at its next launch; data survives", async ({ page }) => {
+test("a closed app updates now, an open one too (it relaunches); data survives", async ({ page }) => {
   const { pub, key } = await installV1(page, "main");
   await pub.publish("1.1.0", key);
 
@@ -250,44 +256,46 @@ test("a closed app updates now; an open one at its next launch; data survives", 
   // The sandbox already holds 1.1.0, so the open goes straight to the app.
   await expect(page.locator(".app-tabs .app-tab.active")).toHaveAttribute("data-open-path", "direct");
 
-  // Open: the update is verified and waits; the running app is untouched.
+  // Open: applied at once too; the open app relaunches with it.
   await pub.publish("1.2.0", key);
   await goHome(page);
   info = await openInfo(page);
   await info.getByRole("button", { name: "Check for updates" }).click();
-  await expect(info.getByTestId("update-status")).toHaveText(
-    `Update ready: 1.2.0. It applies the next time ${NAME} opens.`,
-  );
-  await expect(info.getByTestId("app-version")).toHaveText("1.1.0");
+  await expect(info.getByTestId("update-last")).toHaveText(/^Updated to 1\.2\.0 from 1\.1\.0/);
+  await expect(info.getByTestId("app-version")).toHaveText("1.2.0");
   await info.getByRole("button", { name: "Done" }).click();
   await page.locator(".app-tab", { hasText: NAME }).getByRole("link").click();
-  await expectRunning(page, "1.1.0");
-
-  // Next launch: applied before the app starts.
-  await closeActiveTab(page);
-  await openApp(page, NAME);
   await expectRunning(page, "1.2.0");
-  await goHome(page);
-  info = await openInfo(page);
-  await expect(info.getByTestId("update-last")).toHaveText(/^Updated to 1\.2\.0 from 1\.1\.0/);
 });
 
-test("opening an app finds its update, which applies the next time it opens", async ({ page }) => {
+test("opening an app finds its update and applies it at once", async ({ page }) => {
   const { pub, key } = await installV1(page, "onopen");
   await pub.publish("1.1.0", key);
   await closeActiveTab(page);
   served.length = 0;
   await openApp(page, NAME);
-  await expectRunning(page, "1.0.0");
   await expect.poll(() => served.filter((p) => p.endsWith("/onopen/updater-1.1.0.swbn")).length).toBe(1);
+  // The open app relaunches with it: no waiting for the next launch.
+  await expectRunning(page, "1.1.0");
+});
+
+test("the app asks for its newest build (appos.checkForUpdate): what its feed lists applies at once, whatever the setting", async ({ page }) => {
+  const { pub, key } = await installV1(page, "asknow");
+  // "ask": the background never installs it by itself; the app's own ask does.
   await goHome(page);
-  const info = await openInfo(page);
-  await expect(info.getByTestId("update-status")).toHaveText(/^Update ready: 1\.1\.0/);
+  let info = await openInfo(page);
+  await info.getByLabel("Install updates").selectOption("ask");
   await info.getByRole("button", { name: "Done" }).click();
   await page.locator(".app-tab", { hasText: NAME }).getByRole("link").click();
-  await closeActiveTab(page);
-  await openApp(page, NAME);
+  await pub.publish("1.1.0", key);
+  await appFrame(page).getByRole("button", { name: "Check for update" }).click();
   await expectRunning(page, "1.1.0");
+  // Nothing newer: it answers, and the app runs on.
+  await appFrame(page).getByRole("button", { name: "Check for update" }).click();
+  await expect(appFrame(page).getByText(/^Checked: none$/)).toBeVisible();
+  await goHome(page);
+  info = await openInfo(page);
+  await expect(info.getByTestId("update-last")).toHaveText(/^Updated to 1\.1\.0 from 1\.0\.0/);
 });
 
 test("the background scan updates apps while appOS is open", async ({ page }) => {

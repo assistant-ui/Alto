@@ -331,6 +331,18 @@ export declare const appos: {
     /** This build's appos.build, if the app has builds (after ready()). */
     readonly build: number | undefined;
     /**
+     * Asks the shell for this app's newest build now (the app's server said it
+     * is too old, or the app came back into view): the shell checks the app's
+     * update feed and applies what it lists at once, relaunching this frame.
+     * Answers when there was nothing to apply ("none"), or the check failed.
+     */
+    checkForUpdate(): Promise<{
+        status: string;
+        version?: string;
+        build?: number;
+        error?: string;
+    }>;
+    /**
      * What this origin ran before, on the first launch after an update (after
      * ready()): the version, or "0.0.1 (12)" for apps with builds.
      */

@@ -270,6 +270,7 @@ function explain(error, actorPath) {
 			showSheet({
 				title: "Update to join",
 				text: updateRequiredText(appName, error.details),
+				dismissable: false,
 				actions: [{
 					label: "Update",
 					primary: true,
@@ -1001,6 +1002,15 @@ var appos = {
 	/** This build's appos.build, if the app has builds (after ready()). */
 	get build() {
 		return current?.build;
+	},
+	/**
+	* Asks the shell for this app's newest build now (the app's server said it
+	* is too old, or the app came back into view): the shell checks the app's
+	* update feed and applies what it lists at once, relaunching this frame.
+	* Answers when there was nothing to apply ("none"), or the check failed.
+	*/
+	checkForUpdate() {
+		return ask("appos:check-update", {}, 12e4);
 	},
 	/**
 	* What this origin ran before, on the first launch after an update (after

@@ -19,7 +19,7 @@ import { MAX_FILE_BYTES, byteLength, liveFileUrl } from "../livefile/protocol";
 import { serveLiveFile } from "../livefile/serve";
 import { compareReleases, type Release } from "./swbn/release";
 import { logFromMessage, markRunning, pushLog } from "./logs";
-import { installVerifiedUpdate } from "./updates";
+import { installVerifiedUpdate, updateNow } from "./updates";
 import { forwardPinch, pinchInPage, readInnerPinch } from "../canvas/pinch";
 import { askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permissions";
 import { pushPolicies } from "./ai-account";
@@ -136,6 +136,11 @@ async function cloudRequest(app: InstalledApp, grain: Grain | undefined, msg: Re
       // Only from the signed-out state: a frame can't bounce a signed-in user away.
       if ((await loadAccount()).status === "signed-out") signIn(launchLinks.get(here) ?? `/apps/${here}`);
       return {};
+    case "appos:check-update": {
+      // The app asks for its newest build now (appos.checkForUpdate): its feed, applied at once (updates.ts updateNow).
+      const result = await updateNow(app.id);
+      return { ...result };
+    }
     case "appos:update-from-cloud": {
       let hash = typeof msg.hash === "string" ? msg.hash : "";
       if (hash === "") {
@@ -533,6 +538,7 @@ export function launch(
       case "appos:share-link":
       case "appos:share-file":
       case "appos:sign-in":
+      case "appos:check-update":
       case "appos:update-from-cloud": {
         // The appos-client SDK in the frame (packages/appos-client). Answers go
         // to this app's own origin only.
