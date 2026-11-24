@@ -69,7 +69,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pack"
           npm pack --pack-destination "$RUNNER_TEMP/pack"
-          npm publish --dry-run --access public "$RUNNER_TEMP"/pack/*.tgz
+      # npm refuses even a dry run over a version it already has.
+      - name: Publish dry run
+        if: steps.version.outputs.publish == 'true'
+        run: npm publish --dry-run --access public "$RUNNER_TEMP"/pack/*.tgz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: appos-tarball
