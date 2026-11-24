@@ -75,6 +75,7 @@ import { ShareRoom, shareRoute } from "./share";
 import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, lowered, makeLink, newLinkId, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { HookRelay, relayRoute } from "./relay";
+import { SignInRenewals } from "./renewals";
 import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
@@ -2256,7 +2257,7 @@ function forwardedHeaders(request: Request): Headers {
 
 let verifyShared: ReturnType<typeof sharedVerify> | undefined;
 
-export { ShareRoom, LiveFile, FileQuota, AiAccount, HookRelay };
+export { ShareRoom, LiveFile, FileQuota, AiAccount, HookRelay, SignInRenewals };
 
 /** On an app server's response: a model call it made was refused ("ask", "denied", "no-key", "over-limit"). */
 const AI_REFUSED_HEADER = "x-appos-ai-refused";
@@ -2264,6 +2265,15 @@ const AI_REFUSED_HEADER = "x-appos-ai-refused";
 const AI_SINCE_HEADER = "x-appos-ai-since";
 
 export class ShellEntry extends WorkerEntrypoint<Env> {
+  /** The dashboard's record of sign-in renewals (dashboard/renewal.ts, cloud/renewals.ts). */
+  renewalGet(id: string): Promise<string | null> {
+    return this.ctx.exports.SignInRenewals.getByName("host").get(id);
+  }
+
+  renewalPut(id: string, value: string): Promise<void> {
+    return this.ctx.exports.SignInRenewals.getByName("host").put(id, value);
+  }
+
   /** The person a verified accounts token names, with the name and avatar it carries. */
   async #person(request: Request): Promise<({ sub: string } & Profile) | undefined> {
     const auth = request.headers.get("authorization");

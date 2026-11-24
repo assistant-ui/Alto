@@ -18,10 +18,16 @@ import aui from "../aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath } from "./store";
+import { answerCookies, prepare, record, type RenewalStore } from "./renewal";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
-  CLOUD?: { fetch(request: Request): Promise<Response> };
+  CLOUD?: {
+    fetch(request: Request): Promise<Response>;
+    /** The record of sign-in renewals (cloud/renewals.ts, through ShellEntry): see dashboard/renewal.ts. */
+    renewalGet?(id: string): Promise<string | null>;
+    renewalPut?(id: string, value: string): Promise<void>;
+  };
   /** The cloud's AppEntry: app backend requests from this page's handle bridge. */
   CLOUD_APP?: { fetch(request: Request): Promise<Response> };
   AUI_ENV?: string;
@@ -82,9 +88,44 @@ type Ctx = { waitUntil(promise: Promise<unknown>): void };
  * settles. waitUntil keeps this request alive until its part is done, so a load it started always finishes.
  */
 function sessionOf(request: Request, env: Env, ctx: Ctx) {
-  const resolving = authFor(env).resolve(request);
+  const resolving = (async () => {
+    const store = renewals(env);
+    const prepared = await prepare(request, store);
+    const resolved = await authFor(env).resolve(prepared.request);
+    await record(store, prepared.spends, resolved.setCookies).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
+    return { ...resolved, setCookies: answerCookies(prepared, resolved.setCookies) };
+  })();
   ctx.waitUntil(resolving.catch(() => {}));
   return resolving;
+}
+
+/** Where sign-in renewals are written down (dashboard/renewal.ts): the cloud's record, else nowhere. */
+function renewals(env: Env): RenewalStore {
+  const cloud = env.CLOUD;
+  return {
+    get: async (id) => (cloud?.renewalGet ? cloud.renewalGet(id) : null),
+    put: async (id, value) => {
+      if (cloud?.renewalPut) await cloud.renewalPut(id, value);
+    },
+  };
+}
+
+/** aui-auth's own routes (/api/auth/*), with renewals handled as for every other request. */
+async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response | null> {
+  const store = renewals(env);
+  const prepared = await prepare(request, store);
+  const handling = authFor(env).handle(prepared.request);
+  ctx.waitUntil(handling.catch(() => {}));
+  const res = await handling;
+  if (!res) return null;
+  const set = res.headers.getSetCookie();
+  await record(store, prepared.spends, set).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
+  const wanted = answerCookies(prepared, set);
+  if (wanted.length === set.length && wanted.every((c, i) => c === set[i])) return res;
+  const out = new Response(res.body, res);
+  out.headers.delete("Set-Cookie");
+  for (const c of wanted) out.headers.append("Set-Cookie", c);
+  return out;
 }
 
 // --- The App Store: assistant-ui accounts only.
@@ -374,9 +415,7 @@ export default {
       // WebSocket upgrades pass through untouched.
       if (res.status === 101) return res;
     } else if (pathname.startsWith("/api/auth/")) {
-      const handling = authFor(env).handle(request);
-      ctx.waitUntil(handling.catch(() => {}));
-      res = (await handling) ?? new Response("Not found\n", { status: 404 });
+      res = (await authRoute(request, env, ctx)) ?? new Response("Not found\n", { status: 404 });
     } else if (pathname === "/api/cloud/share" || pathname.startsWith("/api/cloud/share/")) {
       res = await share(request, env, ctx);
       if (res.status === 101) return res;

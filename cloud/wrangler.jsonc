@@ -14,7 +14,8 @@
     { "tag": "v2", "new_sqlite_classes": ["ShareRoom"] },
     { "tag": "v3", "new_sqlite_classes": ["LiveFile", "FileQuota"] },
     { "tag": "v4", "new_sqlite_classes": ["AiAccount"] },
-    { "tag": "v5", "new_sqlite_classes": ["HookRelay"] }
+    { "tag": "v5", "new_sqlite_classes": ["HookRelay"] },
+    { "tag": "v6", "new_sqlite_classes": ["SignInRenewals"] }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
   // Blob storage for actors (env.appos.blobs, cloud/blobs.ts): each actor's files under a prefix of its own.
