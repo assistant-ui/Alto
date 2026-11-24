@@ -308,6 +308,9 @@ async function readFeed(env: Env, feed: string): Promise<UpdateEntry[]> {
   return parseUpdateManifest(JSON.parse(new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000))), feed);
 }
 
+/** One feed entry: its build, version and bundle. */
+const listedKey = (e: UpdateEntry) => `${e.build ?? ""}:${e.version}:${e.hash ?? e.src}`;
+
 /** A feed's bundle that isn't what the feed says (unsigned, another build, another hash): not tried again. */
 class ListedBundleRefused extends Error {}
 
@@ -489,7 +492,7 @@ export class AppStore extends DurableObject<Env> {
     }
     if (!newest) return;
     type Ask = { className: string; name: string; tries: number };
-    const seen = `${newest.build ?? ""}:${newest.version}:${newest.hash ?? newest.src}`;
+    const seen = listedKey(newest);
     const asks: Ask[] = kv.get<string>("feed-seen") === seen ? (kv.get<Ask[]>("feed-retry") ?? []) : live.map((a) => ({ ...a, tries: 0 }));
     if (asks.length === 0) return;
     const again: Ask[] = [];
@@ -1229,7 +1232,16 @@ export class AppRunner extends DurableObject<Env> {
     for (const feed of await trustedFeeds(this.env, running)) {
       const entry = (await readFeed(this.env, feed)).find((e) => sameRelease(e, client));
       if (!entry) continue;
-      return this.#upgradeTo(await this.#storeListed(running, entry, clientHash), `feed ${feed}`);
+      const refused = listedKey(entry);
+      if (this.#feedRefused.has(refused)) return false;
+      let hash: string;
+      try {
+        hash = await this.#storeListed(running, entry, clientHash);
+      } catch (e) {
+        if (e instanceof ListedBundleRefused) this.#feedRefused.add(refused);
+        throw e;
+      }
+      return this.#upgradeTo(hash, `feed ${feed}`);
     }
     return false;
   }
@@ -1273,7 +1285,7 @@ export class AppRunner extends DurableObject<Env> {
     }
     listed.sort((a, b) => compareReleases(b, a));
     for (const entry of listed) {
-      const key = `${entry.build ?? ""}:${entry.version}:${entry.hash ?? entry.src}`;
+      const key = listedKey(entry);
       if (this.#feedRefused.has(key)) continue;
       let hash: string;
       try {

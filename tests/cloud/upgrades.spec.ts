@@ -111,25 +111,26 @@ test.describe("cloud actors follow their feed", () => {
 
   test("an upgrade that fails leaves the actor on its running build, and readable", async () => {
     const s = await setup(1);
-    const b2 = await published(s.signer, s.did, 2);
-    // Build 2's bundle with one byte changed after signing; build 3's bundle isn't there.
-    const tampered = b2.swbn.slice();
-    tampered[Buffer.from(tampered).indexOf("0.0.2")] ^= 1;
-    await mockRoute(b2.src, tampered, "application/octet-stream");
-    const missing = `https://appos-test.example.com/b/${uniq()}-gone.swbn`;
-    await mockRoute(s.feed, { versions: [{ version: "0.0.3", build: 3, src: missing }, b2.entry] });
+    // Build 3's bundle with one byte changed after signing (refused, and skipped for the next one down); build 2's bundle isn't there.
+    const b3 = await published(s.signer, s.did, 3);
+    const tampered = b3.swbn.slice();
+    tampered[Buffer.from(tampered).indexOf("0.0.3")] ^= 1;
+    await mockRoute(b3.src, tampered, "application/octet-stream");
+    const missing = { version: "0.0.2", build: 2, src: `https://appos-test.example.com/b/${uniq()}-gone.swbn` };
+    await mockRoute(s.feed, { versions: [b3.entry, missing] });
     expect((await s.cliVersion()).result).toBe("0.0.1");
     await sleep(5_000);
     expect((await s.running()).build).toBe(1);
     expect((await s.owner.rpc(s.a, "version")).result).toBe("0.0.1");
     expect((await s.cli.fetch(`${s.a}/`, { method: "POST", body: "still writable" })).status).toBe(200);
     expect((await s.cliVersion()).result).toBe("0.0.1");
+    expect((await s.owner.json(`${s.a}/_info`)).body.pending ?? null).toBeNull();
     const hits = await mockHits();
-    expect(hits[b2.src]).toBeGreaterThanOrEqual(1);
-    expect(hits[missing]).toBeGreaterThanOrEqual(1);
-    // The good build, once published, still gets through.
+    expect(hits[b3.src]).toBeGreaterThanOrEqual(1);
+    expect(hits[missing.src]).toBeGreaterThanOrEqual(1);
+    // A good build, once published, still gets through.
     const b4 = await published(s.signer, s.did, 4);
-    await mockRoute(s.feed, { versions: [b4.entry, { version: "0.0.3", build: 3, src: missing }, b2.entry] });
+    await mockRoute(s.feed, { versions: [b4.entry, b3.entry, missing] });
     await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(4);
   });
 
