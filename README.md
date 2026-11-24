@@ -7,7 +7,7 @@ provides: a boot page at `/__appos/boot.html` that verifies the signature
 and identity before storing a bundle, and a service worker at
 `/__appos/sw.js` that serves only verified bundles from IndexedDB. The rules
 are in `src/lib/swbn/identity.ts` and the Docs app's "Signing and identity"
-page (`apps/docs/content/02-signing.md`).
+page (`apps/docs/content/01-spec/02-signing.md`).
 
 There is no install step. Home shows apps (app-centric, Nov 20): opening
 one goes straight into its home file (`appos.home`), its last-used file, or
@@ -114,8 +114,9 @@ any build is newer than those). Channels are more feeds in
 6 hours while open, and from App info; it fetches through the app's sandbox
 origin, `/__appos/fetch-update`, and the sandbox runs the install checks on
 the bundle (`appos:stage` in `sandbox/src/boot.ts`) before appOS stores it.
-Closed apps update at once, open ones at their next launch. Per app: auto
-(default), ask, off.
+An update applies at once, open or not: an open app's frame relaunches with
+it. An app can also ask for its newest build now with
+`appos.checkForUpdate()`. Per app: auto (default), ask, off.
 
 The relay token is created in `.appos-token` (gitignored) and printed when
 `pnpm dev` starts. The Docs app's "Build with agents" page has setup for
@@ -300,9 +301,10 @@ the address bar, or Install appOS in the appOS menu (click the appOS tab on Home
   the shell, goes network first for pages (the cached shell offline) and
   cache first for `/assets/`, and leaves `/__appos/` alone. Dev never
   registers it.
-- Updates: a new deploy installs in the background; appOS shows "Update
-  available, Reload", or switches once every window has closed. It checks
-  when appOS comes to the front, and hourly.
+- Updates: a new deploy installs in the background and appOS reloads into
+  it at once (`src/lib/pwa.ts`); open apps come back and relaunch. "Update
+  available, Reload" shows only if that doesn't take. It checks when appOS
+  comes to the front, and hourly.
 - The document never scrolls: the shell is fixed to the visual viewport,
   pages scroll in `.main`, apps in their frames, and the header pads for
   the notch (`viewport-fit=cover`, `src/lib/viewport.ts`).

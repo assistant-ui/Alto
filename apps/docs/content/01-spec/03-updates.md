@@ -119,7 +119,9 @@ Fetches go through the app's sandbox origin (`/__appos/fetch-update`), because u
 - Every 6 hours while appOS is open.
 - When you click "Check for updates" in App info, or pick another channel.
 
-If the app is closed, the update is installed right away. If it's open, it keeps running, and the update applies the next time you open it. App info shows "Update ready" until then.
+The update is installed right away, whether the app is open or not. An open app relaunches with it.
+
+An app can also ask for its newest build itself with `appos.checkForUpdate()` (say, when its server says it is too old). appOS checks the app's feed and applies what it lists at once.
 
 ## Settings
 

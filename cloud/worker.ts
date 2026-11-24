@@ -2060,7 +2060,7 @@ function timingSafeEqual(a: string, b: string) {
   return d === 0;
 }
 
-// --- AppEntry: requests from app frames (through the sandbox worker)
+// --- AppEntry: requests an app made through its backend handle (through the dashboard worker)
 
 const HASH = /^[0-9a-f]{128}$/;
 

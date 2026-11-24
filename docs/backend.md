@@ -1,14 +1,15 @@
 # appOS cloud backends (v0)
 
 A signed app bundle can carry backend code. The appOS cloud runs it for
-signed-in assistant-ui users: one instance per actor (01-spec/08-web-actors.md).
+signed-in assistant-ui users: one instance per actor
+(`apps/docs/content/01-spec/08-web-actors.md`).
 Each instance is sandboxed and has its own SQLite. Anonymous and local use of
 appOS stays as it is, without backends.
 
 The code lives in `cloud/` (the worker), `packages/appos-client` (the SDK
 apps import), `packages/appos-statewire` (the recommended sync layer) and
 `examples/draw` (the demo). The Docs app's "Cloud backends" page
-(`apps/docs/content/04-cloud.md`) is the short version for app authors.
+(`apps/docs/content/01-spec/04-cloud.md`) is the short version for app authors.
 
 ## How a request flows
 
@@ -740,13 +741,13 @@ These run in CI under `wrangler dev`, against a mock accounts issuer.
   endorsement can't upgrade existing instances.
 - **Platform key rotation:** it lives in `KeyStore`, and rotating it signs
   everyone's apps out of their tokens (an hour at most).
-- **Deleting actors,** and per-app usage dashboards.
+- **Per-app usage dashboards.**
 
 ## Operating
 
 ```sh
 export CLOUDFLARE_ACCOUNT_ID=5c52327048f352f85fb041947c406ab4
-pnpm cloud:deploy        # before the sandbox and the dashboard (they bind to it)
+pnpm cloud:deploy        # before the dashboard (it binds to the cloud)
 pnpm test:cloud          # the cloud suites, local
 ```
 
