@@ -17,12 +17,12 @@ const TOKEN = "h".repeat(43);
 interface LiveWorker {
   id: string;
   name: string;
-  role: "owner";
+  role: "owner" | "editor";
   home?: true;
 }
 
 /** A host that connects at once and keeps the LiveWorkers it lists; POST /actors/<Class>?home makes its home file once. */
-async function mockHost(page: Page, host: string, liveWorkers: LiveWorker[], forApp?: string) {
+async function mockHost(page: Page, host: string, liveWorkers: LiveWorker[], forApp?: string, titles: Record<string, string> = {}) {
   const seen: string[] = [];
   const cors = (route: Route) => ({
     "access-control-allow-origin": route.request().headers()["origin"] ?? "*",
@@ -54,6 +54,13 @@ async function mockHost(page: Page, host: string, liveWorkers: LiveWorker[], for
       const made: LiveWorker = { id: `${create[1]}-new${liveWorkers.length}`, name: create[1], role: "owner", ...(url.searchParams.has("home") && { home: true as const }) };
       liveWorkers.push(made);
       return route.fulfill({ status: 201, headers: cors(route), json: made });
+    }
+    // A LiveWorker's title() (the picker's names): the ones given, else the class has none.
+    const rpc = /^\/actor\/([^/]+)\/_rpc$/.exec(path);
+    if (rpc && r.method() === "POST" && (r.postDataJSON() as { method?: string }).method === "title") {
+      const id = decodeURIComponent(rpc[1]);
+      const title = Object.entries(titles).find(([k]) => id.endsWith(k))?.[1];
+      return title ? route.fulfill({ headers: cors(route), json: { result: title } }) : route.fulfill({ status: 400, headers: cors(route), json: { error: "rpc-error", message: "No method title." } });
     }
     return route.fulfill({ status: 404, headers: cors(route), json: { error: "not-found" } });
   });
@@ -201,19 +208,56 @@ test("screenshots of Home with files from two hosts", async ({ page }) => {
 });
 
 /** Asks the shell for its picker from inside the app's frame, as appos.files.open() does. */
-function askPicker(page: Page, multiple: boolean) {
+function askPicker(page: Page, multiple: boolean, kind?: string) {
   const frame = page.frames().find((f) => f !== page.mainFrame() && /\.localhost:\d+/.test(f.url()))!;
   return frame.evaluate(
-    (multiple) =>
+    ({ multiple, kind }) =>
       new Promise<Record<string, unknown>>((resolve) => {
         addEventListener("message", (e) => {
           if ((e.data as { type?: string })?.type === "appos:files-open:reply") resolve(e.data as Record<string, unknown>);
         });
-        parent.postMessage({ type: "appos:files-open", id: "pick-1", multiple }, "*");
+        parent.postMessage({ type: "appos:files-open", id: "pick-1", multiple, ...(kind ? { kind } : {}) }, "*");
       }),
-    multiple,
+    { multiple, kind },
   );
 }
+
+test("the shell's picker: one kind of the app's files, each named by the file itself, with the person's role", async ({ page }) => {
+  const boards = { name: "Boards", ...(await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Boards", classes: ["Board", "Inbox"], appos: { multiple: true } })) };
+  const seen = await mockHost(
+    page,
+    "https://home.test",
+    [
+      { id: "Board-b1", name: "Board", role: "owner" },
+      { id: "Inbox-i1", name: "Inbox", role: "owner" },
+      { id: "Board-b2", name: "Board", role: "editor" },
+    ],
+    boards.did,
+    { "Board-b1": "Life Board" },
+  );
+  await addHost(page, "https://home.test", true);
+  await install(page, boards.name, {}, boards);
+  await (await openApps(page)).getByRole("button", { name: "Boards", exact: true }).click();
+  await expect(page.locator(".app-pane.active iframe.app-frame")).toBeVisible();
+  await expect.poll(() => page.frames().some((f) => /\.localhost:\d+/.test(f.url()))).toBe(true);
+
+  // kind Board: no Inbox; the file that names itself shows its name, the other the app's, with "Can edit".
+  let reply = askPicker(page, true, "Board");
+  const picker = page.getByRole("dialog", { name: "Open in Boards" });
+  await expect(picker.getByRole("listitem")).toHaveCount(2);
+  await expect(picker.getByRole("checkbox", { name: "Life Board on home.test" })).toBeVisible();
+  await expect(picker.getByRole("listitem").filter({ hasText: "Can edit" })).toContainText("Boards");
+  if (process.env.APPOS_SHOTS) await page.screenshot({ path: join(process.env.APPOS_SHOTS, "picker-kind-desktop-light.png") });
+  // New makes a file of that kind.
+  await picker.getByRole("button", { name: "New", exact: true }).click();
+  expect(((await reply) as { ids: string[] }).ids[0]).toMatch(/^home\.test-Board-new/);
+  expect(seen.filter((s) => s.startsWith("POST /actors/"))).toEqual(["POST /actors/Board"]);
+
+  // A kind the app doesn't have: refused, no sheet.
+  reply = askPicker(page, false, "Nope");
+  expect(await reply).toMatchObject({ error: "bad-request" });
+  await expect(picker).toBeHidden();
+});
 
 test("the shell's picker: this app's files on every host; the app gets only the pick; several make a workspace on Home", async ({ page }) => {
   const notes = await app("Notes", { multiple: true });
@@ -256,8 +300,9 @@ test("the shell's picker: this app's files on every host; the app gets only the 
 
   // Several (appos.multiple): a workspace, on Home instead of its files.
   reply = askPicker(page, true);
-  await picker.getByRole("checkbox", { name: "Notes on home.test" }).first().check();
-  await picker.getByRole("checkbox", { name: "Notes on work.test" }).check();
+  // Each file by its name on Home ("Notes 2" once opened here).
+  await picker.getByRole("checkbox", { name: "Notes on home.test", exact: true }).check();
+  await picker.getByRole("checkbox", { name: /^Notes \d+ on work\.test$/ }).check();
   await picker.getByRole("button", { name: /^Open/ }).click();
   const ws = (await reply) as { ids: string[]; workspace: string };
   expect(ws.ids).toEqual(["home.test-Probe-h1", "work.test-Probe-w1"]);

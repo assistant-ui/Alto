@@ -1083,11 +1083,17 @@ var appos = {
 	* signed in to, and New (on the host the user picks). Resolves to what the
 	* user picked or made, or null when they cancelled. Apps with
 	* appos.multiple may ask for several; the shell saves them as a workspace.
+	* `kind`: one of the app's LiveWorker classes; the sheet lists and makes
+	* only files of it. Each file shows the name its LiveWorker's title()
+	* method gives, when it has one.
 	*/
 	files: {
-		async open({ multiple = false } = {}) {
+		async open({ multiple = false, kind } = {}) {
 			try {
-				return await ask("appos:files-open", { multiple }, 864e5);
+				return await ask("appos:files-open", {
+					multiple,
+					...kind ? { kind } : {}
+				}, 864e5);
 			} catch (e) {
 				if (e instanceof CloudError && e.code === "cancelled") return null;
 				throw e;

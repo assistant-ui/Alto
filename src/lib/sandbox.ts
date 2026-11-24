@@ -91,7 +91,8 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
     }
     case "appos:files-open": {
       // The shell's picker: only what the user picks or makes there reaches the app.
-      const picked = await pickFiles(current, { multiple: msg.multiple === true });
+      const kind = typeof msg.kind === "string" ? msg.kind : undefined;
+      const picked = await pickFiles(current, { multiple: msg.multiple === true, ...(kind ? { kind } : {}) });
       if (!picked) throw new CloudError("cancelled", "Nothing was picked.");
       return picked;
     }

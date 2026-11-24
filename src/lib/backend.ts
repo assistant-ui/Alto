@@ -177,6 +177,32 @@ export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | 
   return out;
 }
 
+/**
+ * A file's name as the file itself gives it: its LiveWorker's title() method, through the host's RPC route
+ * (docs/host-contract.md). Undefined when the class has none, the host refuses, or it takes over 5 s. The shell
+ * shows it and keeps no copy.
+ */
+export async function fileTitle(app: BackendApp, id: string): Promise<string | undefined> {
+  const path = `/actor/${id}/_rpc`;
+  const req = {
+    method: "POST",
+    path,
+    headers: new Headers({ "content-type": "application/json" }),
+    body: new TextEncoder().encode(JSON.stringify({ method: "title", args: [] })).buffer as ArrayBuffer,
+    signal: AbortSignal.timeout(5000),
+  };
+  try {
+    const side = cloudSide(app);
+    const res = (await routeLiveWorker(app, req, side)) ?? (await side.fetch(path, req));
+    if (!res.ok) return undefined;
+    const out = (await res.json().catch(() => null)) as { result?: unknown } | null;
+    const title = typeof out?.result === "string" ? out.result.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    return title || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** This app's LiveWorkers in the user's cloud Trash ([] signed out, or when the app has none there). */
 export async function listTrash(app: BackendApp): Promise<TrashEntry[]> {
   if (!declaresLiveWorkers(app.bundle) || (await loadAccount()).status !== "signed-in") return [];

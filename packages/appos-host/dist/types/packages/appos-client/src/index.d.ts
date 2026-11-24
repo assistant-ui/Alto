@@ -392,10 +392,14 @@ export declare const appos: {
      * signed in to, and New (on the host the user picks). Resolves to what the
      * user picked or made, or null when they cancelled. Apps with
      * appos.multiple may ask for several; the shell saves them as a workspace.
+     * `kind`: one of the app's LiveWorker classes; the sheet lists and makes
+     * only files of it. Each file shows the name its LiveWorker's title()
+     * method gives, when it has one.
      */
     files: {
-        open({ multiple }?: {
+        open({ multiple, kind }?: {
             multiple?: boolean;
+            kind?: string;
         }): Promise<{
             ids: string[];
             workspace?: string;

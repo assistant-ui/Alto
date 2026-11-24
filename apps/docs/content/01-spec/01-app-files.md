@@ -40,9 +40,12 @@ There is no install step. An app is code; its data is in files. Home shows your 
 ```js
 const picked = await appos.files.open(); // { ids: [id] } or null
 const many = await appos.files.open({ multiple: true }); // { ids, workspace } with appos.multiple
+const board = await appos.files.open({ kind: "Board" }); // only files of the app's Board class
 ```
 
-- `appos.files.open()` shows the shell's one Open sheet: this app's files on every host, each with its host, and New on a host (the default one picked).
+- `appos.files.open()` shows the shell's one Open sheet: this app's files on every host, each with its name, its host and the person's role, and New on a host (the default one picked). It is how an app creates, opens and picks its files; an app draws no sheet of its own.
+- `kind` names one of the app's LiveWorker classes: the sheet lists only files of it, and New makes one.
+- A file's name is what its LiveWorker's `title()` method answers (through the host's RPC route), else its title on Home, else the app's name. The shell keeps no copy.
 - The app gets only what the user picked or made there. `appos.liveWorkers.list()` still lists the app's own files.
 - Home files skip the sheet: the shell opens them.
 

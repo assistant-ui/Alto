@@ -1145,12 +1145,15 @@ export const appos = {
    * signed in to, and New (on the host the user picks). Resolves to what the
    * user picked or made, or null when they cancelled. Apps with
    * appos.multiple may ask for several; the shell saves them as a workspace.
+   * `kind`: one of the app's LiveWorker classes; the sheet lists and makes
+   * only files of it. Each file shows the name its LiveWorker's title()
+   * method gives, when it has one.
    */
   files: {
-    async open({ multiple = false }: { multiple?: boolean } = {}): Promise<{ ids: string[]; workspace?: string } | null> {
+    async open({ multiple = false, kind }: { multiple?: boolean; kind?: string } = {}): Promise<{ ids: string[]; workspace?: string } | null> {
       try {
         // The user takes their time: no timeout to speak of.
-        return await ask<{ ids: string[]; workspace?: string }>("appos:files-open", { multiple }, 24 * 3600_000);
+        return await ask<{ ids: string[]; workspace?: string }>("appos:files-open", { multiple, ...(kind ? { kind } : {}) }, 24 * 3600_000);
       } catch (e) {
         if (e instanceof CloudError && e.code === "cancelled") return null;
         throw e;
