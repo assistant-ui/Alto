@@ -172,6 +172,22 @@ export async function deleteGrain(id: string, erase: Eraser): Promise<void> {
   notifyGrainsChanged();
 }
 
+/**
+ * Separates a workspace: each actor it names becomes a file of its own on this
+ * device (the one there is, or a new one), and the workspace goes. Nothing
+ * changes on the actors' hosts. Answers the actors.
+ */
+export async function separateWorkspace(id: string, erase: Eraser): Promise<string[]> {
+  const ws = await getGrain(id);
+  if (!ws?.actors) throw new Error("That file isn't a workspace.");
+  const app = (await listApps()).find((a) => a.id === ws.app);
+  for (const actor of ws.actors) {
+    if (!(await findActorGrain(ws.app, actor))) await createGrain({ id: ws.app, bundleId: ws.did, name: app?.name ?? "" }, { kind: "cloud", actor, from: "file" });
+  }
+  await deleteGrain(ws.id, erase);
+  return ws.actors;
+}
+
 /** Removes an app (Apps → Remove): its files on this device, their data and its code. Actors stay on their hosts. */
 export async function removeAppWithFiles(appId: string, erase: Eraser): Promise<void> {
   for (const g of await grainsOf(appId)) await deleteGrain(g.id, erase);

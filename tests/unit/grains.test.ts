@@ -86,6 +86,21 @@ describe("workspaces", () => {
     expect((await saveWorkspace(app("a1"), ["work.example.com-Board-w1", "cloud-Board-c1"])).id).toBe(ws.id);
     expect((await g.grainsOf("a1")).length).toBe(1);
   });
+
+  it("Separate: each actor becomes a file of its own (an existing one is kept) and the workspace goes", async () => {
+    await seed([app("a1")], ["a1"]);
+    const { saveWorkspace } = await import("../../src/lib/picker");
+    const had = await g.createGrain(app("a1"), { kind: "cloud", actor: "cloud-Board-c1", from: "file", title: "Plan" });
+    const ws = await saveWorkspace(app("a1"), ["cloud-Board-c1", "work.example.com-Board-w1"]);
+    const erase = vi.fn(async () => {});
+    expect(await g.separateWorkspace(ws.id, erase)).toEqual(["cloud-Board-c1", "work.example.com-Board-w1"]);
+    const left = await g.grainsOf("a1");
+    expect(left.some((x) => x.actors)).toBe(false);
+    expect(left.map((x) => x.actor).sort()).toEqual(["cloud-Board-c1", "work.example.com-Board-w1"]);
+    expect((await g.findActorGrain("a1", "cloud-Board-c1"))?.id).toBe(had.id);
+    expect(erase).not.toHaveBeenCalled();
+    await expect(g.separateWorkspace(had.id, erase)).rejects.toThrow("isn't a workspace");
+  });
 });
 
 describe("Remove from Home", () => {

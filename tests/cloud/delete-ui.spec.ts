@@ -67,7 +67,7 @@ test("delete from Home: Trash for cloud files, this device's files, a workspace,
   const mine = await Frame.open(await Shell.as(me), probe, "1.0.0");
   const theirs = await Frame.open(await Shell.as(other), probe, "1.0.0");
   const make = async (f: Frame) => (await f.json("/actors/Probe", { method: "POST" })).body.id as string;
-  const [plan, sketch, ws1, ws2] = [await make(mine), await make(mine), await make(mine), await make(mine)];
+  const [plan, sketch, ws1, ws2, ws3, ws4] = [await make(mine), await make(mine), await make(mine), await make(mine), await make(mine), await make(mine)];
   const shared = await make(theirs);
   const foreign = await make(theirs);
   await theirs.json(`/actor/${shared}/_members`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ user: me, role: "editor" }) });
@@ -78,10 +78,12 @@ test("delete from Home: Trash for cloud files, this device's files, a workspace,
   await putGrain(page, { id: "g-plan", kind: "cloud", actor: plan, title: "Plan", appName: "Board", openedAt: Date.now() });
   await putGrain(page, { id: "g-foreign", kind: "cloud", actor: foreign, title: "Their board", appName: "Board" });
   await putGrain(page, { id: "g-ws", kind: "cloud", actors: [ws1, ws2], title: "Board workspace", appName: "Board" });
+  await putGrain(page, { id: "g-sep", kind: "cloud", actors: [ws3, ws4], title: "Two boards", appName: "Board" });
   await putGrain(page, { id: "g-note", kind: "local", title: "Groceries", appName: "Notes" });
   await page.goto("/");
   await openRecentFiles(page);
-  for (const k of [plan, sketch, shared, "g-foreign", "g-ws", "g-note"]) await expect(row(page, k === "g-foreign" ? foreign : k)).toBeVisible();
+  for (const k of [plan, sketch, shared, "g-foreign", "g-ws", "g-sep", "g-note"]) await expect(row(page, k === "g-foreign" ? foreign : k)).toBeVisible();
+  for (const k of [ws3, ws4]) await expect(row(page, k)).toHaveCount(0);
 
   /** Opens a file's menu the way this form factor does. */
   const menuOf = async (key: string) => {
@@ -156,6 +158,13 @@ test("delete from Home: Trash for cloud files, this device's files, a workspace,
   await expect(row(page, "g-ws")).toHaveCount(0);
   await expect(row(page, ws1)).toBeVisible();
   await expect(row(page, ws2)).toBeVisible();
+
+  // Separate: no confirm; each of its files is on Home again, the workspace is gone, and the files are untouched.
+  await (await menuOf("g-sep")).getByRole("menuitem", { name: "Separate" }).click();
+  await expect(row(page, "g-sep")).toHaveCount(0);
+  await expect(row(page, ws3)).toBeVisible();
+  await expect(row(page, ws4)).toBeVisible();
+  expect((await mine.json("/actors")).body.actors.map((a: { id: string }) => a.id)).toEqual(expect.arrayContaining([ws3, ws4]));
 
   // Shared with me: Remove from Home, no Delete. It stays for its owner.
   menu = await menuOf(shared);

@@ -36,7 +36,7 @@ import {
   type HomeFile,
   type TrashFile,
 } from "../lib/files";
-import { hiddenActors, listGrains, onGrainsChanged, removeAppWithFiles, type Grain } from "../lib/grains";
+import { hiddenActors, listGrains, onGrainsChanged, removeAppWithFiles, separateWorkspace, type Grain } from "../lib/grains";
 import { eraseAppData, markOpenStart } from "../lib/sandbox";
 import { releaseLabel } from "../lib/swbn/release";
 import { useTabs } from "../lib/tabs";
@@ -243,6 +243,17 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
     setRelist((n) => n + 1);
   };
 
+  /** Separate: a workspace's files go back on Home one by one; the workspace goes. */
+  const runSeparate = async (f: HomeFile) => {
+    setRowError(null);
+    try {
+      await separateWorkspace(f.grain!.id, eraseAppData);
+    } catch (e) {
+      return setRowError({ key: f.key, message: e instanceof Error ? e.message : String(e) });
+    }
+    setRelist((n) => n + 1);
+  };
+
   /** Delete…: the one confirm, Cancel first. A shared file is only removed from this Home. */
   async function confirmDelete(f: HomeFile) {
     setRowError(null);
@@ -276,6 +287,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
       y,
       items: [
         ...(f.install ? [] : [{ label: "App info", run: () => setSheet({ kind: "info", appId: f.app.id }) }]),
+        ...(f.workspace && f.grain ? [{ label: "Separate", run: () => void runSeparate(f) }] : []),
         { separator: !f.install, label: remove ? "Remove from Home" : "Delete…", danger: !remove, run: () => void confirmDelete(f) },
       ],
     });
