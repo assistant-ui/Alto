@@ -1,12 +1,16 @@
 {
-  "name": "appos-host",
-  "private": true,
+  "name": "@assistant-ui/appos",
   "version": "0.0.1",
   "description": "Embed appOS apps in a website: <AppOSApp src>, host services, default permissions",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/assistant-ui/appOS.git",
+    "directory": "packages/appos-host"
+  },
   "type": "module",
   "files": [
-    "dist",
-    "README.md"
+    "dist"
   ],
   "exports": {
     ".": {

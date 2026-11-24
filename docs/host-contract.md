@@ -83,7 +83,7 @@ it its own SQLite for the LiveWorker (the index) and an object store for the byt
 - **Keys** are the LiveWorker's own names: 1 to 128 of letters, digits, `.`, `_`, `-`, a letter or digit first. A
   blob belongs to one LiveWorker; no other LiveWorker, of this app or another, can name it.
 - **Sizes.** A put is at most 1 MB, the size of a request body an app can receive, so a larger file arrives
-  in parts and the app appends them in order. A blob is at most 25 MB; a LiveWorker's blobs at most 1 GB and 10,000.
+  in parts and the app appends them in order. A blob is at most 1 GB; a LiveWorker's blobs at most 1 GB and 10,000.
   Over a cap the put throws with a message that starts with its code (`too-big`, `full`, `bad-key`, `no-blob`).
 - **Types.** `type` is what the app says it is (a media type); anything else is kept as
   `application/octet-stream`. The host does not sniff or serve blobs itself.

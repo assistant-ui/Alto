@@ -154,7 +154,7 @@ export class Notes extends DurableObject {
 | `profiles()` | The owner and members to show: `[{ id, role, name?, image? }]` ("Profiles" below). |
 | `people()` | `profiles()` plus everyone who held a role here once, with `role: null`: names for past authors. A host that keeps no such list answers `profiles()`. |
 | `webhookUrl()` | A public URL that delivers a POST to `onWebhook(request)` ("Webhooks" below). |
-| `blobs` | The LiveWorker's files: `put(key, bytes, { type?, append? })`, `get(key)` (a stream), `head`, `delete`, `list`. 1 MB a put, 25 MB a blob, 1 GB a LiveWorker. In the cloud they live in R2 (`appos-blobs`), each LiveWorker under a prefix of its own. docs/host-contract.md, "Blobs". |
+| `blobs` | The LiveWorker's files: `put(key, bytes, { type?, append? })`, `get(key)` (a stream), `head`, `delete`, `list`. 1 MB a put, 1 GB a blob, 1 GB a LiveWorker. In the cloud they live in R2 (`appos-blobs`), each LiveWorker under a prefix of its own. docs/host-contract.md, "Blobs". |
 | `host` | `call(name, payload)`: a service of the host this LiveWorker runs on, by name, JSON in and out. Undefined where the host offers none (the cloud offers none): check for it, and keep working without it. |
 
 - Requests reach `fetch()` with the platform's `x-appos-user`,
@@ -678,7 +678,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 | Bundles kept per app | 50 |
 | Backend module | 4 MB; bundle 32 MB |
 | Schedules | 100 pending per instance |
-| Blobs | 1 MB a put, 25 MB a blob, 1 GB and 10,000 blobs a LiveWorker |
+| Blobs | 1 MB a put, 1 GB a blob, 1 GB and 10,000 blobs a LiveWorker |
 | Notifications | 30 per instance per hour; 100 kept per user |
 | Shared by link | 512 KB each; 30 new per IP an hour, 200 a day; deleted after 90 days unopened ("Shared by link") |
 | AI gateway (app servers) | The user's own key and each app's daily spend limit; no call caps; 4,096 output tokens a call (docs/nextjs.md, "AI") |

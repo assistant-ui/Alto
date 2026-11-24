@@ -53,10 +53,14 @@ for (const [name, make] of [
       for (const key of ["", "../x", "a/b", "a b", ".hidden", "x".repeat(129)]) await expect(b.put(key, bytes(1, 1))).rejects.toMatchObject({ code: "bad-key" });
       await expect(b.put("k", bytes(BLOB_LIMITS.partBytes + 1, 1))).rejects.toMatchObject({ code: "too-big" });
       await expect(b.put("k", bytes(1, 1), { append: true })).rejects.toBeInstanceOf(BlobError);
-      await b.put("k", bytes(BLOB_LIMITS.partBytes, 1));
-      for (let i = 1; i < BLOB_LIMITS.blobBytes / BLOB_LIMITS.partBytes; i++) await b.put("k", bytes(BLOB_LIMITS.partBytes, 1), { append: true });
-      await expect(b.put("k", bytes(1, 1), { append: true })).rejects.toMatchObject({ code: "too-big" });
-      expect(b.head("k")?.size).toBe(BLOB_LIMITS.blobBytes);
+      // A blob is at most 1 GB, the most one file on a message may be: its 1,024 parts go to a store that keeps none.
+      expect(BLOB_LIMITS.blobBytes).toBe(1024 ** 3);
+      const big = new Blobs({ exec: sqlite(), objects: { put: async () => {}, get: async () => null, delete: async () => {} } });
+      const part = bytes(BLOB_LIMITS.partBytes, 1);
+      await big.put("k", part);
+      for (let i = 1; i < BLOB_LIMITS.blobBytes / BLOB_LIMITS.partBytes; i++) await big.put("k", part, { append: true });
+      await expect(big.put("k", bytes(1, 1), { append: true })).rejects.toMatchObject({ code: "too-big", message: "A blob is at most 1 GB." });
+      expect(big.head("k")?.size).toBe(BLOB_LIMITS.blobBytes);
       // An odd type is not kept.
       expect((await b.put("t", bytes(1, 1), { type: "<script>" })).type).toBe("application/octet-stream");
       await b.clear();
