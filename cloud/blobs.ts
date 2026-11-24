@@ -6,7 +6,7 @@
 //   - an object store for the bytes (`objects`): R2 in the cloud, plain files on a Mac.
 //
 // A blob is written in parts of at most 1 MB (the size of a request body an app can receive), appended in order,
-// up to 25 MB; it is read back part by part, so no host has to pass a stream between processes. A blob belongs to
+// up to 1 GB; it is read back part by part, so no host has to pass a stream between processes. A blob belongs to
 // one actor: its key is the actor's own name for it, and no other actor can name it.
 
 /** Runs one statement and returns its rows (empty for a write). */
@@ -22,8 +22,8 @@ export interface BlobObjects {
 export const BLOB_LIMITS = {
   /** One put: a part. */
   partBytes: 1024 * 1024,
-  /** One blob, all its parts. */
-  blobBytes: 25 * 1024 * 1024,
+  /** One blob, all its parts: 1 GB, the most one file on a message may be (the board protocol's MAX_ATTACHMENT_BYTES). */
+  blobBytes: 1024 * 1024 * 1024,
   /** Every blob of one actor. */
   totalBytes: 1024 * 1024 * 1024,
   /** Blobs per actor. */
@@ -69,7 +69,7 @@ export class Blobs {
 
   /**
    * Writes a blob's first part, or with `append` its next one. Without `append` an existing blob of that key is
-   * replaced. Each part is at most 1 MB; the parts of one blob at most 25 MB.
+   * replaced. Each part is at most 1 MB; the parts of one blob at most 1 GB.
    */
   async put(key: unknown, bytes: Uint8Array, options: { type?: unknown; append?: unknown } = {}): Promise<BlobInfo> {
     if (typeof key !== "string" || !BLOB_KEY.test(key)) throw new BlobError("bad-key", "A blob's key is 1 to 128 letters, digits, dots, dashes or underscores.");
@@ -80,7 +80,7 @@ export class Blobs {
     if (append && !existing) throw new BlobError("no-blob", "Nothing to append to: write the first part without append.");
     const base = append ? existing! : null;
     const size = (base?.size ?? 0) + bytes.byteLength;
-    if (size > BLOB_LIMITS.blobBytes) throw new BlobError("too-big", `A blob is at most ${BLOB_LIMITS.blobBytes >> 20} MB.`);
+    if (size > BLOB_LIMITS.blobBytes) throw new BlobError("too-big", `A blob is at most ${BLOB_LIMITS.blobBytes >> 30} GB.`);
     const used = this.#exec(`SELECT coalesce(sum(size), 0) AS n, count(*) AS c FROM blobs WHERE key != ?`, key)[0]!;
     if ((used.n as number) + size > BLOB_LIMITS.totalBytes) throw new BlobError("full", `This file's attachments are over ${BLOB_LIMITS.totalBytes >> 30} GB.`);
     if (!existing && (used.c as number) >= BLOB_LIMITS.count) throw new BlobError("full", `At most ${BLOB_LIMITS.count} blobs.`);
