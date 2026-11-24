@@ -176,7 +176,37 @@ async function withManifest(app: InstalledApp): Promise<InstalledApp> {
   return { ...app, version, build, updateUrl, channels };
 }
 
-async function proxyFetch(app: InstalledApp, type: "manifest" | "bundle", url: string): Promise<Response> {
+/** How long a signed-in feed request waits for its answer to start before it is sent again. */
+export const SIGNED_IN_ANSWER_MS = 10_000;
+
+/**
+ * A request that goes with the sign-in may renew it: the answer carries the new sign-in cookies, and the refresh
+ * token the browser still holds is spent at accounts. If that answer never arrives (a dropped connection, a Mac going
+ * to sleep), the browser keeps the spent token, and the next request sends it; accounts takes a spent token as stolen
+ * once its 60-second grace is over and ends every appOS sign-in the person has (LIFE-3042: a Board tab's update check
+ * on Nov 24, which asked again 95 s later). So the answer's start is waited for SIGNED_IN_ANSWER_MS, and a request
+ * that got none, or no connection, is sent once more at once, inside the grace, where the same token gets the same
+ * answer. Only the wait for the headers is timed: a large bundle may take as long as it takes to arrive.
+ */
+export async function signedInFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const once = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new DOMException("No answer in time.", "TimeoutError")), SIGNED_IN_ANSWER_MS);
+    try {
+      return await fetch(url, { ...init, credentials: "same-origin", signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    return await once();
+  } catch {
+    return once();
+  }
+}
+
+/** Exported for tests. */
+export async function proxyFetch(app: Pick<InstalledApp, "key">, type: "manifest" | "bundle", url: string): Promise<Response> {
   // A feed on this dashboard's own origin needs no CORS proxy, and goes with
   // the sign-in: App Store apps' feeds are for signed-in members only
   // (dashboard/store.ts). Everything else goes through the app's sandbox.
@@ -184,7 +214,7 @@ async function proxyFetch(app: InstalledApp, type: "manifest" | "bundle", url: s
   const endpoint = own ? url : `${sandboxOrigin(app.key)}/__appos/fetch-update?type=${type}&url=${encodeURIComponent(url)}`;
   let res: Response;
   try {
-    res = await fetch(endpoint, { credentials: own ? "same-origin" : "omit", cache: "no-store" });
+    res = own ? await signedInFetch(endpoint, { cache: "no-store" }) : await fetch(endpoint, { credentials: "omit", cache: "no-store" });
   } catch (error) {
     throw new UpdateError(`Could not reach the update server: ${message(error)}`);
   }
