@@ -1159,7 +1159,7 @@ export class AppRunner extends DurableObject<Env> {
   async #gate(call: Call, meta: Meta, isOwner: boolean): Promise<Gate> {
     const { version, build, hash } = call.client;
     const client: Release = { version, build };
-    // A CLI carries no bundle: the build the actor runs serves it, and it never starts or upgrades one.
+    // A CLI carries no bundle: the build the actor runs serves it, and it never starts one (#followFeeds may have moved it to its feed's newest).
     if (call.via === "cli" && !hash) {
       if (this.#running()) return { ok: true };
       return { ok: false, response: fail("not-started", "Open this file in appOS once; a CLI can't start an actor.", 409) };

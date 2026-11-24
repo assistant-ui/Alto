@@ -586,6 +586,18 @@ update. Keep local data versioned: an IndexedDB `version` with
     `upgrade-denied`. A request for a newer version replaces a denied one.
     Older or equal clients keep working throughout.
   - **The owner's newer client** approves it implicitly.
+- **Without any client.** An instance also follows its trusted feeds by
+  itself, so a new build reaches it when nobody has it open (an agent's CLI,
+  a board no page has open). The app's store polls the feeds its instances'
+  running builds trust, every minute; when their newest build is one it
+  hasn't seen, it asks each instance to check. Any request (a CLI's too)
+  checks as well, at most once a minute per instance. Either way the
+  instance moves to the newest build those feeds list above the highest it
+  ran, by the rules below; a listed build that is refused (another signer, a
+  bundle that isn't what the feed says) is skipped for the next one down. A
+  feed that can't be read changes nothing and is read again at the next
+  poll. Nothing here asks the owner: only what a feed lists moves an
+  instance this way.
 - Every upgrade:
   - must be signed by a key the instance trusts: the DID's current keys
     include the signer, and the signer is pinned or endorsed by a pinned key
