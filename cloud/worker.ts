@@ -1384,8 +1384,8 @@ export class AppRunner extends DurableObject<Env> {
         members: Object.keys(g.grants),
         roles: g.grants,
         rev: this.#rev(),
-        // How each got in: the owner's to see.
-        ...(isOwner ? { via: Object.fromEntries(Object.keys(g.grants).map((u) => [u, vias[u]?.via ?? "direct"])) } : {}),
+        // How each got in, for the owner: a link's id, "direct", or null (before links were recorded).
+        ...(isOwner ? { via: Object.fromEntries(Object.keys(g.grants).map((u) => [u, vias[u]?.via ?? null])) } : {}),
       };
     };
     if (request.method === "GET") return json(view());
