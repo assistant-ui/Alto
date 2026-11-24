@@ -649,6 +649,10 @@ export class AppStore extends DurableObject<Env> {
     if (count >= LIMITS.bundlesPerApp && !(await this.#makeRoom(did))) {
       throw new DeployError(`The cloud keeps at most ${LIMITS.bundlesPerApp} versions of an app.`, "quota", 507);
     }
+    // The same bundle sent twice at once (two LiveWorkers reading one feed): the other put may have stored it while
+    // this one awaited the verify or the prune. Nothing awaits from here on, so this check and the insert can't race.
+    const stored = this.get(result.record.bundleHash);
+    if (stored) return stored;
     const { record } = result;
     this.#write(record.bundleHash, "code", new TextEncoder().encode(result.code));
     if (result.serverCode !== undefined) this.#write(record.bundleHash, "server", new TextEncoder().encode(result.serverCode));

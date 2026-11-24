@@ -159,6 +159,21 @@ test.describe("cloud LiveWorkers follow their feed", () => {
     expect(await kept(b51.hash)).toBe(200);
   });
 
+  test("the same build stored by several requests at once, while the store prunes, is stored once and none is refused", async () => {
+    // Two LiveWorkers reading one feed store its new build at once; the prune's questions to each LiveWorker let the
+    // other request in between the "stored already?" check and the insert.
+    test.setTimeout(180_000);
+    const s = await setup(1);
+    const shell = await Shell.as(`uploader-${uniq()}`);
+    for (let b = 2; b <= 50; b++) {
+      const app = await makeApp({ signer: s.signer, did: s.did, version: `0.0.${b}`, build: b });
+      expect((await shell.upload(s.did, app.swbn)).status).toBe(200);
+    }
+    const b51 = await makeApp({ signer: s.signer, did: s.did, version: "0.0.51", build: 51 });
+    const all = await Promise.all([1, 2, 3, 4].map(() => shell.upload(s.did, b51.swbn)));
+    expect(all.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+  });
+
   test("a cloud Board on the previous published build takes the newest on a CLI request", async () => {
     // The real Board bundles and their store-only feed (public/apps/board/did-web), as in api.spec.ts.
     const BOARD = "did:web:assistant-ui.com:apps:board";
