@@ -515,11 +515,6 @@ export async function getAppOrder(): Promise<string[]> {
   return Array.isArray(ids) ? ids : [];
 }
 
-/** Saves the home screen order. */
-export async function setAppOrder(ids: string[]): Promise<void> {
-  await req((await store("readwrite", META)).put([...ids], ORDER_KEY));
-}
-
 export async function getApp(id: string): Promise<InstalledApp | undefined> {
   await migrated();
   return req((await store("readonly")).get(id));

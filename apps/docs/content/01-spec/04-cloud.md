@@ -41,7 +41,7 @@ export class Notes extends DurableObject {
 
 - `env.appos.identity` is `{ app, user, roles }`: the app's DID, the user the cloud verified, and their roles in this actor (`owner`, `editor` or `viewer`). Apps never handle keys or sign-in tokens.
 - `env.appos.schedule(ms, data)` runs `onSchedule(data)` later. `env.appos.notify({ title })` shows a notification in the account menu.
-- Methods are callable from the app. Names starting with `_`, and `fetch`, `onSchedule` and `onUpgrade`, are not.
+- Methods are callable from the app. Names starting with `_`, and `fetch`, `alarm`, the `webSocket*` handlers, `onSchedule`, `onUpgrade`, `onWebhook` and `onAccess`, are not.
 
 ## Use it from the app
 
@@ -103,6 +103,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) });
 
 - Each actor runs one build. The build that creates it starts it. Older or equal builds of the app connect to it as they are.
 - When a newer build connects, the actor upgrades by itself if the publisher's stable feed lists that build ([Updates](03-updates.md), or an `AppOSUpdates` service in the DID document), or if it is the owner's. Otherwise the owner approves it.
+- With no client connected, the actor still follows its feeds: a new build they list reaches it within about a minute.
 - An upgrade must be signed by a key the actor already trusts, and must be a higher build. Then `onUpgrade(from, to)` runs once.
 - In the app, `appos.onUpgrade(from, to)` runs once on the first launch after an update. Use it to migrate local data (versioned IndexedDB, or a schema key in localStorage).
 

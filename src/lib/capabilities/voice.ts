@@ -366,17 +366,6 @@ export function stopVoice(did: string) {
   for (const stop of live.get(did) ?? []) stop();
 }
 
-/** Whether any app is listening; the shell shows it. */
-export function listeningApps(): string[] {
-  return [...live].filter(([, s]) => s.size > 0).map(([did]) => did);
-}
-
-const liveListeners = new Set<() => void>();
-export function onListeningChanged(fn: () => void): () => void {
-  liveListeners.add(fn);
-  return () => liveListeners.delete(fn);
-}
-
 // --- The shell's notice: "ElevenLabs refused the key … Dictating on this device for now." with Open Settings.
 // One at a time; the newest replaces it. One the user dismissed stays away until the page reloads.
 
@@ -508,7 +497,6 @@ export function serveVoice(port: MessagePort, did: string, allowed: () => Promis
     cleanup = undefined;
     port.close();
     live.get(did)?.delete(stop);
-    liveListeners.forEach((fn) => fn());
   };
   const stop = () => end();
   port.onmessage = async (e: MessageEvent) => {
@@ -551,7 +539,6 @@ export function serveVoice(port: MessagePort, did: string, allowed: () => Promis
       disposers.push(stopProvider);
       if (!live.has(did)) live.set(did, new Set());
       live.get(did)!.add(stop);
-      liveListeners.forEach((fn) => fn());
     } catch (err) {
       end(
         err instanceof CapabilityError

@@ -4,8 +4,8 @@
 //   pnpm riff:publish --release  a release for the App Store: signed into
 //                                public/apps/riff/ (the dashboard Worker serves
 //                                it at https://appos.assistant-ui.workers.dev/apps/riff/,
-//                                to members of the assistant-ui organization
-//                                only, dashboard/store.ts). Commit it and push to
+//                                to assistant-ui accounts only,
+//                                dashboard/store.ts). Commit it and push to
 //                                main. Its manifest's update feed is that folder's
 //                                updates.json, and its dev channel the local feed.
 //   pnpm riff:publish            a dev build to the local feed. Nothing public:

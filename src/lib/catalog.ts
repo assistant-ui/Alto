@@ -3,7 +3,8 @@
 // on Home through the normal install path (installFromUrl), so it arrives
 // signed, verified against its DID, and follows its manifest's update feed.
 //
-// Only members of the assistant-ui organization see the store: the hosted
+// Only assistant-ui accounts (an @assistant-ui.com email, or accounts staff;
+// organization membership doesn't count) see the store: the hosted
 // dashboard's worker answers the catalog with 401 signed out and 403 to
 // anyone else (dashboard/store.ts), and Home shows the store only while the
 // catalog loads (useStoreAccess).
@@ -81,7 +82,7 @@ export async function loadCatalog(href = CATALOG_URL): Promise<CatalogApp[]> {
   const abs = new URL(href, location.href).href;
   const res = await fetch(abs, { cache: "no-cache", credentials: "same-origin" });
   if (res.status === 401) throw new Error("Sign in with your assistant-ui account to see the App Store.");
-  if (res.status === 403) throw new Error("The App Store is for members of the assistant-ui organization.");
+  if (res.status === 403) throw new Error("The App Store is for assistant-ui accounts (an @assistant-ui.com email).");
   if (!res.ok) throw new Error(`Could not load the App Store (${res.status}).`);
   return parseCatalog(await res.json(), abs);
 }

@@ -1,14 +1,15 @@
 # appOS cloud backends (v0)
 
 A signed app bundle can carry backend code. The appOS cloud runs it for
-signed-in assistant-ui users: one instance per actor (01-spec/08-web-actors.md).
+signed-in assistant-ui users: one instance per actor
+(`apps/docs/content/01-spec/08-web-actors.md`).
 Each instance is sandboxed and has its own SQLite. Anonymous and local use of
 appOS stays as it is, without backends.
 
 The code lives in `cloud/` (the worker), `packages/appos-client` (the SDK
 apps import), `packages/appos-statewire` (the recommended sync layer) and
 `examples/draw` (the demo). The Docs app's "Cloud backends" page
-(`apps/docs/content/04-cloud.md`) is the short version for app authors.
+(`apps/docs/content/01-spec/04-cloud.md`) is the short version for app authors.
 
 ## How a request flows
 
@@ -56,7 +57,7 @@ dashboard (https://appos.assistant-ui.workers.dev)
 | No URL reaches a backend: apps get a handle (`backend.fetch`, `backend.connect`), a MessagePort to the shell | Private services must not share a namespace with public URLs (decision 18, Kenton's lesson from Workers). Code that fetches a URL from a link, a message or another site can't hit the app's backend, because no URL does. Until 2026-11-16 backends sat at `/__appos/cloud/*` on the app's origin; that path now answers 404 `no-fetch-path`. The one exception is an actor's own webhook URL, which it must ask for ("Webhooks"). |
 | The shell holds app tokens and sends handle requests from its own page | The frame never sees a token, so its own code can't build a backend request outside the handle either. The shell knows which frame asked (the port came from the frame it opened) and which build it runs, so the version headers are the shell's, not the frame's. |
 | Separate entrypoints for handle requests and the dashboard | Handle requests can't mint tokens or upload bundles. Dashboard requests can't reach instances. |
-| Bundles in Durable Object SQLite (1 MB chunks, 32 MB cap), not R2 | No extra product to enable and no wider CI token. The store is consistent per app, and the code sits next to the records that say it was verified. |
+| Bundles in Durable Object SQLite (1 MB chunks, 32 MB cap), not R2 | The store is consistent per app, and the code sits next to the records that say it was verified. (R2 holds actors' blobs, not bundles.) |
 | Platform key generated inside a Durable Object | No secret to provision or rotate in CI. The key never leaves the cloud worker. |
 | Backend version per instance, not per app | A newer client must not change an actor other people use (see Versions). |
 | Statewire over SSE (`StatewireHttp`), through the handle | Plain HTTP streams relay simply over a port (head, chunks, end, abort). WebSockets work too: the shell opens them with the token in the subprotocol and relays messages. |
@@ -172,7 +173,8 @@ export class Notes extends DurableObject {
   app's); that is cooperative until agents get credentials of their own.
 - RPC: `POST …/_rpc { method, args }` calls a method of the class. Names
   starting with `_`, `constructor`, `fetch`, `alarm`, `webSocket*`,
-  `onSchedule` and `onUpgrade` can't be called.
+  `onSchedule`, `onUpgrade`, `onWebhook` and `onAccess` can't be called
+  (`RESERVED_METHODS`, cloud/runtime.ts).
 - The class has no bindings. `fetch()` goes through the gateway when the
   manifest lists hosts, and fails when it says `none`.
 
@@ -358,7 +360,9 @@ be turned into calls to it.
   appOS's own hosts (`*.auiusercontent.com`, `*.assistant-ui.workers.dev`)
   and private or special-use names even when `appos.network` lists them.
   The cloud's own fetches (DID documents, feeds, bundles) are GETs to public
-  https hosts on 443, without redirects or credentials.
+  https hosts on 443, without redirects or credentials, except the store-only
+  app folders, which it reads through the dashboard's `StoreFiles`
+  entrypoint (a service binding, GET of store paths only).
 
 ## Actors and sharing
 
@@ -740,13 +744,13 @@ These run in CI under `wrangler dev`, against a mock accounts issuer.
   endorsement can't upgrade existing instances.
 - **Platform key rotation:** it lives in `KeyStore`, and rotating it signs
   everyone's apps out of their tokens (an hour at most).
-- **Deleting actors,** and per-app usage dashboards.
+- **Per-app usage dashboards.**
 
 ## Operating
 
 ```sh
 export CLOUDFLARE_ACCOUNT_ID=5c52327048f352f85fb041947c406ab4
-pnpm cloud:deploy        # before the sandbox and the dashboard (they bind to it)
+pnpm cloud:deploy        # before the dashboard (it binds to the cloud)
 pnpm test:cloud          # the cloud suites, local
 ```
 
