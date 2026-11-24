@@ -100,7 +100,7 @@ A host other than the cloud is its own OAuth authorization server. Any shell con
 
 - Home deletes files, not apps: the calls below are the shell's. An app frame that sends them gets 403.
 - Only the owner deletes. Anyone else gets 403 `forbidden`.
-- `POST /actor/<id>/_delete` (`{ title? }`): in the cloud, the LiveWorker goes to Trash. Nobody reaches it, no list shows it, and it is no one's home file any more.
+- `POST /actor/<id>/_delete` (`{ title? }`): in the cloud, the LiveWorker goes to Trash. Nobody reaches it, no list shows it, it is no one's home file any more, and its schedules wait until it is restored.
 - `GET /trash`: the owner's Trash, `[{ id, name, title?, deleted }]`. 30 days after `deleted` it goes for good.
 - `POST /actor/<id>/_restore` and `POST /actor/<id>/_purge` (Delete now): the owner's, on a LiveWorker in Trash.
 

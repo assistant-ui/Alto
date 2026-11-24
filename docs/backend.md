@@ -193,6 +193,8 @@ works at the cap. A timer the LiveWorker keeps one of should pass a key
 (`schedule(when, data, { key: "tick" })`): each call replaces the pending
 one with that key, so racing calls can't leave copies behind. Without a key
 nothing is replaced (docs/host-contract.md, "Schedules").
+A LiveWorker in Trash runs no schedules: they wait, and the ones that came
+due run when it is restored.
 (Until 2026-11-22 a schedule was deleted before its handler ran, and a
 throw lost it.)
 

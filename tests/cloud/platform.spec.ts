@@ -183,6 +183,20 @@ test.describe("schedules", () => {
     await new Promise((r) => setTimeout(r, 1000));
     expect((await alice.rpc(a, "tries")).result).toEqual([{ id, attempt: 1 }]);
   });
+
+  test("a LiveWorker in Trash runs no schedules; restored, the ones that came due run", async () => {
+    const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+    const alice = await Frame.open(await Shell.as(`s-${uniq()}`), app, "1.0.0");
+    const a = await alice.liveWorker();
+    const id = (await alice.rpc<string>(a, "laterWith", 300, { n: 1 })).result;
+    expect((await alice.fetch(`${a}/_delete`, { method: "POST", body: "{}" })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 2000));
+    const restoredAt = Date.now();
+    expect((await alice.fetch(`${a}/_restore`, { method: "POST", body: "{}" })).status).toBe(200);
+    await expect.poll(async () => (await alice.rpc(a, "scheduled")).result, { timeout: 30_000 }).toEqual({ n: 1 });
+    expect((await alice.rpc<number>(a, "scheduledAt")).result).toBeGreaterThanOrEqual(restoredAt);
+    expect((await alice.rpc(a, "tries")).result).toEqual([{ id, attempt: 1 }]);
+  });
 });
 
 test.describe("subrequest budget", () => {

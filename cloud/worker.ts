@@ -1143,6 +1143,8 @@ export class AppRunner extends DurableObject<Env> {
       const { deleted: _, ...rest } = meta;
       this.#kv.put("meta", rest);
       await store.restore(meta.className, meta.name);
+      // Its schedules waited in Trash (alarm()): the ones due by now run next.
+      await this.#schedules.arm();
       return json({ restored: true });
     }
     await this.platformPurge();
@@ -2089,11 +2091,12 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * Facets can't set alarms, so schedules run from the supervisor's. The rules (at least once, retries) are
-   * cloud/schedules.ts, the same on every host.
+   * cloud/schedules.ts, the same on every host. A LiveWorker in Trash runs nothing: its schedules wait there
+   * without a wake until it is restored (#trashCall) or purged.
    */
   async alarm() {
     await this.#schedules.run(
-      this.#running()
+      this.#running() && this.#meta()?.deleted === undefined
         ? async (id, data, info) => {
             await this.#withFacet((facet) => facet.__apposScheduled(id, data, info));
           }

@@ -82,6 +82,7 @@ export class Probe extends DurableObject {
     this.ctx.storage.kv.put("tries", tries);
     if (data && typeof data.failTimes === "number" && tries.length <= data.failTimes) throw new Error("not this time");
     this.ctx.storage.kv.put("scheduled", data);
+    this.ctx.storage.kv.put("scheduledAt", Date.now());
   }
   async laterWith(ms, data, options) { return this.env.appos.schedule(ms, data, options); }
   tries() { return this.ctx.storage.kv.get("tries") ?? []; }
@@ -105,6 +106,7 @@ export class Probe extends DurableObject {
     }), { headers: { "content-type": "text/event-stream" } });
   }
   scheduled() { return this.ctx.storage.kv.get("scheduled") ?? null; }
+  scheduledAt() { return this.ctx.storage.kv.get("scheduledAt") ?? null; }
   async notifyMe(title) { return this.env.appos.notify({ title }); }
   // This facet instance (new after a restart), and n env.appos calls.
   boot() { return (this.bootId ??= crypto.randomUUID()); }
