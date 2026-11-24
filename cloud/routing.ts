@@ -8,15 +8,15 @@
 // (AppEntry) without cookies. A URL an app fetches never reaches a backend.
 //
 //   /v1/whoami                         who the token is for
-//   /v1/actors                         GET: the caller's actors (owned or granted)
-//   /v1/actors/<Class>                 POST: a new actor in the cloud
-//   /v1/trash                          GET: the caller's deleted actors, kept 30 days
-//   /v1/actor/cloud-<Class>-<key>/<rest>  one actor
-//   /v1/server/<rest>                  the app's appos.server module (its Web Actor), as /<rest>
+//   /v1/actors                         GET: the caller's LiveWorkers (owned or granted)
+//   /v1/actors/<Class>                 POST: a new LiveWorker in the cloud
+//   /v1/trash                          GET: the caller's deleted LiveWorkers, kept 30 days
+//   /v1/actor/cloud-<Class>-<key>/<rest>  one LiveWorker
+//   /v1/server/<rest>                  the app's appos.server module (its server Worker), as /<rest>
 // <rest> is one of the platform's own calls (_members, _profiles, _people, _links, _invite, _join, _rpc,
 // _info, _upgrade; the shell's _delete, _restore, _purge) or anything else, which goes to the app's fetch() as /<rest>.
 import { labelForId } from "../src/lib/swbn/identity";
-import { parseActorId } from "../src/lib/actors/model";
+import { parseLiveWorkerId } from "../src/lib/live-workers/model";
 /** appOS's own hosts: backends never fetch these by URL, even when listed. */
 export { isPlatformHost } from "../src/lib/swbn/identity";
 
@@ -30,7 +30,7 @@ const PLATFORM_CALLS = new Set(["_members", "_profiles", "_people", "_links", "_
 export const BEARER_PROTOCOL = "appos.bearer.";
 export const APP_PROTOCOL = "appos";
 
-/** One actor: a Durable Object per class and key. */
+/** One LiveWorker: a Durable Object per class and key. */
 export type InstanceTarget = { kind: "actor"; className: string; name: string; call?: string; path: string };
 
 export type Target =
@@ -58,9 +58,9 @@ export function parseTarget(pathname: string): Target | undefined {
     }
     return { call: undefined, path: `/${rest.join("/")}` };
   };
-  // Only actors in the cloud come here; actors on other hosts never do.
+  // Only LiveWorkers in the cloud come here; LiveWorkers on other hosts never do.
   if (parts[0] === "actor" && parts.length >= 2) {
-    const ref = parseActorId(parts[1]);
+    const ref = parseLiveWorkerId(parts[1]);
     if (!ref || ref.host !== "cloud" || !KEY_RE.test(ref.key)) return undefined;
     const rest = restOf(2);
     return rest && { kind: "actor", className: ref.name, name: ref.key, ...rest };
@@ -69,7 +69,7 @@ export function parseTarget(pathname: string): Target | undefined {
 }
 
 /**
- * The Durable Object name of an actor. Newlines can't occur in any part. The
+ * The Durable Object name of a LiveWorker. Newlines can't occur in any part. The
  * leading "room" is kept: it names stored data, so it never changes.
  */
 export function instanceName(app: string, target: InstanceTarget): string {
@@ -120,7 +120,7 @@ export async function checkShell(
   return claims.lbl;
 }
 
-/** The app DID in an actor's CLI URL, <dashboard>/api/cloud/cli/app/<DID>/actor/<id>[/…]; undefined for any other URL. */
+/** The app DID in a LiveWorker's CLI URL, <dashboard>/api/cloud/cli/app/<DID>/actor/<id>[/…]; undefined for any other URL. */
 export function cliUrlApp(raw: string): string | undefined {
   try {
     const m = /^\/api\/cloud\/cli\/app\/([^/]+)\/actor\/[^/]+(?:\/|$)/.exec(new URL(raw).pathname);

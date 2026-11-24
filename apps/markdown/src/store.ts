@@ -1,5 +1,5 @@
-// One document = one appOS file (grain). Its Markdown is one record in this
-// origin's IndexedDB, keyed by the grain's id; every file of the app shares
+// One document = one appOS live file. Its Markdown is one record in this
+// origin's IndexedDB, keyed by the live file's id; every file of the app shares
 // the origin, so the id keeps them apart.
 import { appos } from "appos-client";
 
@@ -44,14 +44,14 @@ export async function saveDoc(id: string, text: string) {
 export const channel = new BroadcastChannel("markdown");
 
 /** Deletes the documents the user deleted in appOS. */
-appos.onGrainRemoved(async (ids) => {
+appos.onLiveFileRemoved(async (ids) => {
   for (const id of ids) await tx("readwrite", (s) => s.delete(id)).catch(() => {});
 });
 
-/** This frame's file: its grain id in appOS, or "dev" outside appOS (vite dev). */
+/** This frame's file: its live file id in appOS, or "dev" outside appOS (vite dev). */
 export async function currentFileId(): Promise<string> {
   try {
-    return (await appos.grain())?.id ?? "primary";
+    return (await appos.liveFile())?.id ?? "primary";
   } catch {
     return "dev";
   }

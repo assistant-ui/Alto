@@ -24,8 +24,8 @@ export interface RelayDelivery {
 }
 
 /**
- * `register()` once per actor (keep what it answers: `url` is what env.appos.webhookUrl() gives the app), then
- * `run()` for as long as the host is up. `onDelivery` hands the request to the actor's onWebhook; when it resolves
+ * `register()` once per LiveWorker (keep what it answers: `url` is what env.appos.webhookUrl() gives the app), then
+ * `run()` for as long as the host is up. `onDelivery` hands the request to the LiveWorker's onWebhook; when it resolves
  * the delivery is acknowledged, when it throws it comes again (at least once).
  */
 export function relayClient(options: { cloud: string; token: () => Promise<string | null>; fetch?: typeof fetch }) {

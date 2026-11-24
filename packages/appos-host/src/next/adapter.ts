@@ -12,7 +12,7 @@
 //   routes become bundle files.
 // - Route handlers are bundled from source into /_appos/server.js, one
 //   `export default { fetch }` module (runtime.ts), declared as the
-//   manifest's appos.server. The appOS cloud runs it as the app's Web Actor;
+//   manifest's appos.server. The appOS cloud runs it as the app's server Worker;
 //   the sandbox's service worker sends the page's requests for those routes
 //   there, or to the page (page.ts), which runs it when there is no cloud.
 //   Model strings use the AI SDK's gateway provider, answered by appOS.

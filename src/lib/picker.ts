@@ -6,10 +6,10 @@
 // them as a workspace, a file on this device that names them.
 // One request at a time; FilePicker (src/components) answers it.
 import type { InstalledApp } from "./apps";
-import { CLOUD } from "./actors/model";
-import { actorHosts, defaultActorHost } from "./actors/hosts";
-import { backendApp, listActors, newActor } from "./backend";
-import { createGrain, findActorGrain, grainsOf, type Grain } from "./grains";
+import { CLOUD } from "./live-workers/model";
+import { liveWorkerHosts, defaultLiveWorkerHost } from "./live-workers/hosts";
+import { backendApp, listLiveWorkers, newLiveWorker } from "./backend";
+import { createLiveFile, findLiveWorkerLiveFile, liveFilesOf, type LiveFile } from "./live-files";
 import { innerBundle } from "./swbn/integrity";
 import { readManifest } from "./swbn/manifest";
 import { CloudError } from "./cloud";
@@ -33,7 +33,7 @@ export function onPicks(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** Shows the picker for `app`; the actor ids the user picked or made, or null when they cancelled. */
+/** Shows the picker for `app`; the LiveWorker ids the user picked or made, or null when they cancelled. */
 export function requestPick(app: InstalledApp, { multiple = false } = {}): Promise<string[] | null> {
   return new Promise((resolve) => {
     queue.push({ id: ++seq, app, multiple: multiple && app.multiple === true, resolve });
@@ -55,15 +55,15 @@ export function answerPick(id: number, ids: string[] | null) {
 
 /** The hosts New can make a file on: the cloud and every host the shell is signed in to; the default first. */
 export function newHosts(): string[] {
-  const all = [CLOUD, ...actorHosts().map((h) => h.id)];
-  const def = defaultActorHost();
+  const all = [CLOUD, ...liveWorkerHosts().map((h) => h.id)];
+  const def = defaultLiveWorkerHost();
   return [def, ...all.filter((h) => h !== def)];
 }
 
-/** This app's actors on every host, for the picker. */
-export const pickable = (app: InstalledApp) => listActors(backendApp(app));
+/** This app's LiveWorkers on every host, for the picker. */
+export const pickable = (app: InstalledApp) => listLiveWorkers(backendApp(app));
 
-/** A new file of the app on `host` (its first declared actor class). */
+/** A new file of the app on `host` (its first declared LiveWorker class). */
 export async function newOnHost(app: InstalledApp, host: string): Promise<string> {
   let cls: string | undefined;
   try {
@@ -72,7 +72,7 @@ export async function newOnHost(app: InstalledApp, host: string): Promise<string
     cls = undefined;
   }
   if (!cls) throw new CloudError("no-class", `${app.name} has no files on hosts.`);
-  return (await newActor(backendApp(app), cls, { host })).id;
+  return (await newLiveWorker(backendApp(app), cls, { host })).id;
 }
 
 /**
@@ -83,15 +83,15 @@ export async function pickFiles(app: InstalledApp, { multiple = false } = {}): P
   const ids = await requestPick(app, { multiple });
   if (!ids) return null;
   if (ids.length === 1) {
-    if (!(await findActorGrain(app.id, ids[0]))) await createGrain(app, { kind: "cloud", actor: ids[0], from: "new" });
+    if (!(await findLiveWorkerLiveFile(app.id, ids[0]))) await createLiveFile(app, { kind: "cloud", actor: ids[0], from: "new" });
     return { ids };
   }
   return { ids, workspace: (await saveWorkspace(app, ids)).id };
 }
 
-/** A workspace: a file on this device naming several actors of the app; the same set reuses the one there is. */
-export async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, actors: string[]): Promise<Grain> {
-  const key = [...actors].sort().join(" ");
-  const had = (await grainsOf(app.id)).find((g) => g.actors && [...g.actors].sort().join(" ") === key);
-  return had ?? createGrain(app, { kind: "cloud", actors, from: "new", title: `${app.name} workspace` });
+/** A workspace: a file on this device naming several LiveWorkers of the app; the same set reuses the one there is. */
+export async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorkers: string[]): Promise<LiveFile> {
+  const key = [...liveWorkers].sort().join(" ");
+  const had = (await liveFilesOf(app.id)).find((g) => g.actors && [...g.actors].sort().join(" ") === key);
+  return had ?? createLiveFile(app, { kind: "cloud", actors: liveWorkers, from: "new", title: `${app.name} workspace` });
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStatewire } from "statewire";
-import { appos, CloudError, type Actor } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "appos-client";
 import { cloudTransport } from "appos-statewire/client";
 import { COLORS, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
 
@@ -12,29 +12,29 @@ type Phase =
   | { kind: "connecting" }
   | { kind: "signed-out" }
   | { kind: "error"; message: string }
-  | { kind: "ready"; board: Actor };
+  | { kind: "ready"; board: LiveWorker };
 
 /** The board to show: a share link's, this file's, the last one, or a new one. */
-async function pickBoard(fresh: boolean): Promise<Actor> {
-  const linked = fresh ? undefined : await appos.actors.launched();
+async function pickBoard(fresh: boolean): Promise<LiveWorker> {
+  const linked = fresh ? undefined : await appos.liveWorkers.launched();
   if (linked) return linked;
   // A shared file is one board. A local file remembers the board it last
   // showed, under its own id.
-  const grain = await appos.grain().catch(() => undefined);
-  if (grain?.actor) return appos.actors.open(grain.actor);
-  const key = grain && !grain.primary ? `${BOARD_KEY}:${grain.id}` : BOARD_KEY;
+  const liveFile = await appos.liveFile().catch(() => undefined);
+  if (liveFile?.actor) return appos.liveWorkers.open(liveFile.actor);
+  const key = liveFile && !liveFile.primary ? `${BOARD_KEY}:${liveFile.id}` : BOARD_KEY;
   const last = fresh ? null : localStorage.getItem(key);
   if (last) {
     try {
-      return await appos.actors.open(last);
+      return await appos.liveWorkers.open(last);
     } catch (e) {
       // Gone, or no longer ours: start a new one.
       if (!(e instanceof CloudError) || !["no-actor", "not-member"].includes(e.code)) throw e;
     }
   }
-  const { id } = await appos.actors.create("Board");
+  const { id } = await appos.liveWorkers.create("Board");
   localStorage.setItem(key, id);
-  return appos.actors.open(id);
+  return appos.liveWorkers.open(id);
 }
 
 function useBoard(nonce: number): Phase {
@@ -68,7 +68,7 @@ export function App() {
         board={phase.board}
         // A new board is a new file in appOS (its own tab); older appOS
         // without files switches this one.
-        onNew={() => void appos.newGrain().catch(() => setNonce((n) => n + 1))}
+        onNew={() => void appos.newLiveFile().catch(() => setNonce((n) => n + 1))}
       />
     );
   }
@@ -90,7 +90,7 @@ export function App() {
   );
 }
 
-function Board({ board, onNew }: { board: Actor; onNew: () => void }) {
+function Board({ board, onNew }: { board: LiveWorker; onNew: () => void }) {
   const { state, commands, connection } = useStatewire<BoardState | undefined, BoardCommands>({
     transport: cloudTransport<BoardState, BoardCommands>(board),
   });

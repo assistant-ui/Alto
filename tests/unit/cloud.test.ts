@@ -44,7 +44,7 @@ describe("app tokens", () => {
 });
 
 describe("routing", () => {
-  it("parses actor paths only; underscore paths are the platform's", () => {
+  it("parses LiveWorker paths only; underscore paths are the platform's", () => {
     expect(parseTarget("/v1/whoami")).toEqual({ kind: "whoami" });
     expect(parseTarget("/v1/actor/cloud-Board-kitchen/_join")).toEqual({
       kind: "actor",
@@ -61,7 +61,7 @@ describe("routing", () => {
     expect(parseTarget("/elsewhere")).toBeUndefined();
   });
 
-  it("names an actor's Durable Object by app, class and key", () => {
+  it("names a LiveWorker's Durable Object by app, class and key", () => {
     const t = parseTarget("/v1/actor/cloud-Notes-u1") as InstanceTarget;
     expect(instanceName("did:key:a", t)).toBe("room\ndid:key:a\nNotes\nu1");
   });

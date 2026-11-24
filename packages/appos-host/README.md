@@ -293,7 +293,7 @@ Locally, `pnpm sandbox` in appOS serves `http://{key}.localhost:10032`.
 ## Not supported yet
 
 - Capabilities other than `ai`: voice and the microphone, files, the
-  backend handle and actors, share links, cloud updates. Their calls get
+  backend handle and LiveWorkers, share links, cloud updates. Their calls get
   `unavailable` at once.
 - Persisted permission answers: a "prompt" answer lasts for the page load.
 - Updates and key rotation: a bundle signed by new keys for the same DID

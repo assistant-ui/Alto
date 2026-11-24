@@ -1,11 +1,11 @@
 // appos-statewire/server: a Statewire host as an appOS backend class.
 //
-//   import { StatewireActor } from "appos-statewire/server";
-//   export class Board extends StatewireActor((restored) => BoardHost(restored)) {}
+//   import { StatewireLiveWorker } from "appos-statewire/server";
+//   export class Board extends StatewireLiveWorker((restored) => BoardHost(restored)) {}
 //
 // and declare it in the manifest: "appos": { "actors": { "Board": { "main":
-// "backend.js" } } }. Each actor is one Statewire host whose snapshot lives
-// in the actor's SQLite.
+// "backend.js" } } }. Each LiveWorker is one Statewire host whose snapshot lives
+// in the LiveWorker's SQLite.
 //
 // The adapter is thin: @statewire/cloudflare already serves a host from a
 // Durable Object, and an appOS instance is one (a facet). What appOS adds:
@@ -42,18 +42,18 @@ export function durable<S extends object, C>(state: S, commands: C) {
   };
 }
 
-export type StatewireActorOptions = Omit<StatewireDurableObject.Options, "authorize">;
+export type StatewireLiveWorkerOptions = Omit<StatewireDurableObject.Options, "authorize">;
 
 /** What command handlers see as `this.caller.auth`. */
 export interface AppOSAuth {
   user: string;
-  /** The caller's roles in this actor: ["owner"], ["editor"] or ["viewer"]. */
+  /** The caller's roles in this LiveWorker: ["owner"], ["editor"] or ["viewer"]. */
   roles: ("owner" | "editor" | "viewer")[];
 }
 
-export function StatewireActor<Env = unknown>(
+export function StatewireLiveWorker<Env = unknown>(
   factory: StatewireDurableObject.TransportFactory<Env>,
-  options: StatewireActorOptions = {},
+  options: StatewireLiveWorkerOptions = {},
 ) {
   return StatewireDurableObject<Env>(factory, {
     ...options,

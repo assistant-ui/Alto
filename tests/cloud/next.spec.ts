@@ -1,4 +1,4 @@
-// A Next.js app's route handlers as its Web Actor in the cloud
+// A Next.js app's route handlers as its server Worker in the cloud
 // (docs/nextjs.md): examples/next-hello, built with the adapter and signed
 // here, opened by a signed-in person. `fetch("/api/hello")` in the page goes
 // through the sandbox's service worker and the backend handle to the cloud,

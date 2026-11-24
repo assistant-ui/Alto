@@ -42,7 +42,7 @@ interface Env {
 const isFilesPath = (p: string) => p === "/api/cloud/files" || p.startsWith("/api/cloud/files/");
 /** An app server's secrets (cloud/secrets.ts): the publisher's signature is the credential, from the CLI. */
 const isSecretsPath = (p: string) => p.startsWith("/api/cloud/secrets/");
-/** A webhook delivery to an actor: the path's key is the credential, from the sending service. */
+/** A webhook delivery to a LiveWorker: the path's key is the credential, from the sending service. */
 const isHookPath = (p: string) => p.startsWith("/api/cloud/hook/");
 
 /** Production signs in only once the origin client's key is in place. */
@@ -205,10 +205,10 @@ async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
 }
 
 /**
- * POST /api/cloud/hook/<DID>/<actor id>/<key>: a webhook delivery to an actor that asked for its URL
+ * POST /api/cloud/hook/<DID>/<LiveWorker id>/<key>: a webhook delivery to a LiveWorker that asked for its URL
  * (env.appos.webhookUrl(); docs/backend.md, "Webhooks"). No session, no cookies, and never from a page: a
  * request with an Origin or fetch metadata is refused, so a site can't post to it through someone's browser.
- * The sender's own headers go along (its signature); the actor checks them.
+ * The sender's own headers go along (its signature); the LiveWorker checks them.
  */
 async function hook(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
@@ -235,7 +235,7 @@ async function hook(request: Request, env: Env): Promise<Response> {
  *   /api/cloud/cli/relay[/<id>/pull|ack]       a personal host's side of the webhook relay (cloud/relay.ts)
  *   /api/cloud/cli/app/<DID>/<rest>            the app's backend, as
  *     /api/cloud/app/v1/<rest> with that app token as the bearer. So one URL
- *     names an actor for a CLI: …/cli/app/<DID>/actor/<id>, and its routes
+ *     names a LiveWorker for a CLI: …/cli/app/<DID>/actor/<id>, and its routes
  *     sit under it. The DID in the path only says which token to ask for;
  *     the token decides which app is reached.
  */
@@ -352,7 +352,7 @@ async function secrets(request: Request, env: Env): Promise<Response> {
 }
 
 /**
- * This shell as an OAuth client of actor hosts (src/lib/actors/host-client.ts): its client metadata document,
+ * This shell as an OAuth client of hosts (src/lib/live-workers/host-client.ts): its client metadata document,
  * whose URL is its client_id. Hosts fetch it to learn its name and where they may send the user back.
  */
 function clientMetadata(origin: string) {

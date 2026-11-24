@@ -1,20 +1,20 @@
-// The shell's actor hosts (01-spec/08-web-actors.md). An app asks for an
-// actor; the shell picks the host it runs on and routes every request to it.
+// The shell's hosts (01-spec/08-live-workers.md). An app asks for an
+// LiveWorker; the shell picks the host it runs on and routes every request to it.
 //
 // Requests arrive on the backend handle (src/lib/backend.ts) as paths:
-//   GET  /actors              the user's actors on every host
-//   POST /actors/<Name>       a new actor, on the default host
-//   *    /actor/<id>/<rest>   one actor, on the host its id names
+//   GET  /actors              the user's LiveWorkers on every host
+//   POST /actors/<Name>       a new LiveWorker, on the default host
+//   *    /actor/<id>/<rest>   one LiveWorker, on the host its id names
 // The appOS cloud is one host (Durable Objects, cloud/worker.ts, reached
 // through CloudSide). The others are backends the shell is signed in to
-// (host-client.ts); they plug in with registerActorHost.
-import { CLOUD, parseActorId, type ActorRef, type Role } from "./model";
+// (host-client.ts); they plug in with registerLiveWorkerHost.
+import { CLOUD, parseLiveWorkerId, type LiveWorkerRef, type Role } from "./model";
 
-export interface ActorEntry {
+export interface LiveWorkerEntry {
   id: string;
   name: string;
   role: Role;
-  /** A link that opens the app on this actor, for people who hold a role. */
+  /** A link that opens the app on this LiveWorker, for people who hold a role. */
   url?: string;
   /** The app's home file on its host (01-spec/01-app-files.md, "Home files"). */
   home?: true;
@@ -34,15 +34,15 @@ export interface AppRef {
   src: string;
 }
 
-/** One of the user's actors on a host, of any app (GET /files). */
-export interface HostFile extends ActorEntry {
+/** One of the user's LiveWorkers on a host, of any app (GET /files). */
+export interface HostFile extends LiveWorkerEntry {
   app: AppRef;
 }
 
-/** A request to one actor, as the handle carries it. */
-export interface ActorHostRequest {
+/** A request to one LiveWorker, as the handle carries it. */
+export interface LiveWorkerHostRequest {
   method: string;
-  /** Below the actor: "/_rpc", "/_info", "/live". */
+  /** Below the LiveWorker: "/_rpc", "/_info", "/live". */
   path: string;
   headers: Headers;
   body?: ArrayBuffer;
@@ -52,50 +52,50 @@ export interface ActorHostRequest {
 /** The app on the other end of the handle. */
 export interface HostedApp {
   did: string;
-  /** Its signed bundle (.swbn), for hosts that run its actor code from it. */
+  /** Its signed bundle (.swbn), for hosts that run its LiveWorker code from it. */
   bundle?: ArrayBuffer;
 }
 
 /**
- * An actor host other than the appOS cloud: a backend the shell is signed
+ * A host other than the appOS cloud: a backend the shell is signed
  * in to. It gives each request the same claims the cloud does ({ app, user,
- * roles }), and runs the app's actor class unchanged. Ids in and out are
+ * roles }), and runs the app's LiveWorker class unchanged. Ids in and out are
  * whole ones, with this host's name.
  */
-export interface ActorHost {
-  /** Its name in actor ids: its URL's host, like "home.example.com". Never "cloud". */
+export interface LiveWorkerHost {
+  /** Its name in LiveWorker ids: its URL's host, like "home.example.com". Never "cloud". */
   readonly id: string;
   /** `home`: the user's home file of this app there, made the first time (POST /actors/<Class>?home). */
   create(app: HostedApp, name: string, opts?: { home?: boolean }): Promise<{ id: string }>;
-  list(app: HostedApp): Promise<ActorEntry[]>;
-  /** The user's actors there of every app, each with its app (GET /files). */
+  list(app: HostedApp): Promise<LiveWorkerEntry[]>;
+  /** The user's LiveWorkers there of every app, each with its app (GET /files). */
   files(): Promise<HostFile[]>;
-  fetch(app: HostedApp, ref: ActorRef, req: ActorHostRequest): Promise<Response>;
+  fetch(app: HostedApp, ref: LiveWorkerRef, req: LiveWorkerHostRequest): Promise<Response>;
 }
 
-const hosts = new Map<string, ActorHost>();
+const hosts = new Map<string, LiveWorkerHost>();
 let defaultHost = CLOUD;
 
 /** Adds a host; returns its removal. */
-export function registerActorHost(host: ActorHost): () => void {
-  if (!parseActorId(`${host.id}-A-a`) || host.id === CLOUD) throw new Error(`"${host.id}" can't name an actor host.`);
+export function registerLiveWorkerHost(host: LiveWorkerHost): () => void {
+  if (!parseLiveWorkerId(`${host.id}-A-a`) || host.id === CLOUD) throw new Error(`"${host.id}" can't name a host.`);
   hosts.set(host.id, host);
   return () => {
     if (hosts.get(host.id) === host) hosts.delete(host.id);
   };
 }
 
-export function actorHosts(): ActorHost[] {
+export function liveWorkerHosts(): LiveWorkerHost[] {
   return [...hosts.values()];
 }
 
-/** Where new actors go now: "cloud" or a registered host's id. */
-export function defaultActorHost(): string {
+/** Where new LiveWorkers go now: "cloud" or a registered host's id. */
+export function defaultLiveWorkerHost(): string {
   return hosts.has(defaultHost) ? defaultHost : CLOUD;
 }
 
-/** Where new actors go: "cloud" or a registered host's id. A host that isn't registered means the cloud. */
-export function setDefaultActorHost(id: string | undefined): void {
+/** Where new LiveWorkers go: "cloud" or a registered host's id. A host that isn't registered means the cloud. */
+export function setDefaultLiveWorkerHost(id: string | undefined): void {
   defaultHost = id ?? CLOUD;
 }
 
@@ -106,58 +106,58 @@ export interface CloudSide {
   signedIn(): Promise<boolean>;
   /** Whether the app's manifest declares appos.actors. The cloud runs only those; an app without them has none there. */
   declared(): Promise<boolean>;
-  /** The link that opens the app on an actor. */
+  /** The link that opens the app on a LiveWorker. */
   link(id: string): Promise<string>;
 }
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-async function withLinks(entries: ActorEntry[], cloud: CloudSide): Promise<ActorEntry[]> {
+async function withLinks(entries: LiveWorkerEntry[], cloud: CloudSide): Promise<LiveWorkerEntry[]> {
   return Promise.all(entries.map(async (e) => ({ ...e, url: e.url ?? (await cloud.link(e.id)) })));
 }
 
 /**
- * Routes an actor request: a Response, or undefined when it goes to the
- * cloud as it is (an actor in the cloud, or any non-actor path).
+ * Routes a LiveWorker request: a Response, or undefined when it goes to the
+ * cloud as it is (a LiveWorker in the cloud, or any non-actor path).
  */
-export async function routeActor(app: HostedApp, req: ActorHostRequest, cloud: CloudSide): Promise<Response | undefined> {
+export async function routeLiveWorker(app: HostedApp, req: LiveWorkerHostRequest, cloud: CloudSide): Promise<Response | undefined> {
   const pathname = req.path.split("?")[0];
   if (pathname === "/actors" && req.method === "GET") {
-    // An app that declares no actors has none in the cloud (whose actors run the bundle's code): its actors are
+    // An app that declares no LiveWorkers has none in the cloud (whose LiveWorkers run the bundle's code): its LiveWorkers are
     // on other hosts only, like an app whose actors a host serves itself.
     const declared = await cloud.declared();
     const signedIn = declared && (await cloud.signedIn());
-    const others = actorHosts();
+    const others = liveWorkerHosts();
     // Signed out with no other host: the cloud's own answer (signed-out).
     if (declared && !signedIn && others.length === 0) return undefined;
-    // A host that doesn't answer lists nothing; its actors are back when it does.
+    // A host that doesn't answer lists nothing; its LiveWorkers are back when it does.
     const theirs = await Promise.all(others.map((h) => h.list(app).catch(() => [])));
-    let remote: ActorEntry[] = [];
+    let remote: LiveWorkerEntry[] = [];
     if (signedIn) {
       const res = await cloud.fetch("/actors", { method: "GET", signal: req.signal });
       if (!res.ok) return res;
-      remote = ((await res.json()) as { actors: ActorEntry[] }).actors;
+      remote = ((await res.json()) as { actors: LiveWorkerEntry[] }).actors;
     }
     return json({ actors: await withLinks([...remote, ...theirs.flat()], cloud) });
   }
 
   const create = /^\/actors\/([A-Z][A-Za-z0-9_]{0,63})$/.exec(pathname);
-  if (create && req.method === "POST") return createActor(app, create[1], cloud, { headers: req.headers, signal: req.signal });
+  if (create && req.method === "POST") return createLiveWorker(app, create[1], cloud, { headers: req.headers, signal: req.signal });
 
   const one = /^\/actor\/([^/?]+)(\/.*)?$/.exec(pathname);
   if (one) {
     // An app may percent-encode the id as a path segment (a host's port: "localhost%3A8787-Board-x").
     let ref;
     try {
-      ref = parseActorId(decodeURIComponent(one[1]));
+      ref = parseLiveWorkerId(decodeURIComponent(one[1]));
     } catch {
       ref = undefined;
     }
-    if (!ref) return json({ error: "bad-actor", message: "Not an actor id." }, 404);
+    if (!ref) return json({ error: "bad-actor", message: "Not a LiveWorker id." }, 404);
     if (ref.host === CLOUD) return undefined;
     const host = hosts.get(ref.host);
-    if (!host) return json({ error: "no-host", message: `This actor is on ${ref.host}. Add that host in Settings → Actor hosts.` }, 503);
+    if (!host) return json({ error: "no-host", message: `This live file is on ${ref.host}. Add that host in Settings → Hosts.` }, 503);
     const rest = req.path.slice(`/actor/${one[1]}`.length) || "/";
     return host.fetch(app, ref, { ...req, path: rest });
   }
@@ -165,12 +165,12 @@ export async function routeActor(app: HostedApp, req: ActorHostRequest, cloud: C
 }
 
 /**
- * A new actor of class `name` on the user's default host (or the one the user
+ * A new LiveWorker of class `name` on the user's default host (or the one the user
  * picked in the shell's New); the app has no say.
  * `home` (the shell only, never an app's own create): the user's home file of
  * this app there, the one that exists or a new one.
  */
-export async function createActor(
+export async function createLiveWorker(
   app: HostedApp,
   name: string,
   cloud: CloudSide,

@@ -17,15 +17,15 @@ import { openRemoteApp } from "../lib/remote-apps";
 import { downloadApp, getApp, installFromUrl, listApps, onAppsChanged, type AppSummary } from "../lib/apps";
 import { useStoreAccess } from "../lib/catalog";
 import { useAccount } from "../lib/cloud";
-import { onHostsChanged } from "../lib/actors/saved-hosts";
-import type { ActorEntry, HostFile } from "../lib/actors/hosts";
+import { onHostsChanged } from "../lib/live-workers/saved-hosts";
+import type { LiveWorkerEntry, HostFile } from "../lib/live-workers/hosts";
 import type { TrashEntry } from "../lib/backend";
 import {
   deleteFile,
   deleteKind,
   homeFiles,
   hostLabel,
-  listAllActors,
+  listAllLiveWorkers,
   newFile,
   openApp,
   openHomeFile,
@@ -36,9 +36,9 @@ import {
   type HomeFile,
   type TrashFile,
 } from "../lib/files";
-import { hiddenActors, listGrains, onGrainsChanged, removeAppWithFiles, separateWorkspace, type Grain } from "../lib/grains";
+import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppWithFiles, separateWorkspace, type LiveFile } from "../lib/live-files";
 import { OPEN_SHARE, eraseAppData, markOpenStart } from "../lib/sandbox";
-import { CLOUD } from "../lib/actors/model";
+import { CLOUD } from "../lib/live-workers/model";
 import { releaseLabel } from "../lib/swbn/release";
 import { useTabs } from "../lib/tabs";
 import { desktop, isBrowserId, isTerminalId, newBrowserId, newTerminalId, STORE_ID } from "../terminal/bridge";
@@ -99,8 +99,8 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
     setViewState(v);
   };
   const [apps, setApps] = useState<Map<string, AppSummary> | null>(null);
-  const [grains, setGrains] = useState<Grain[]>([]);
-  const [actors, setActors] = useState<Map<string, ActorEntry[]>>(new Map());
+  const [liveFiles, setLiveFiles] = useState<LiveFile[]>([]);
+  const [liveWorkers, setLiveWorkers] = useState<Map<string, LiveWorkerEntry[]>>(new Map());
   const [trash, setTrash] = useState<Map<string, TrashEntry[]>>(new Map());
   const [others, setOthers] = useState<HostFile[]>([]);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -143,33 +143,33 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
   useEffect(() => {
     let stale = false;
     const refresh = () =>
-      void Promise.all([listApps(), listGrains(), hiddenActors()]).then(
+      void Promise.all([listApps(), listLiveFiles(), hiddenLiveWorkers()]).then(
         ([list, all, hide]) => {
           if (stale) return;
           setApps(new Map(list.map((a) => [a.id, a])));
-          setGrains(all);
+          setLiveFiles(all);
           setHidden(hide);
         },
         (e: Error) => setError(e.message),
       );
     refresh();
     const offApps = onAppsChanged(refresh);
-    const offGrains = onGrainsChanged(refresh);
+    const offLiveFiles = onLiveFilesChanged(refresh);
     return () => {
       stale = true;
       offApps();
-      offGrains();
+      offLiveFiles();
     };
   }, []);
 
-  // Every host's actors: again when apps, hosts or the sign-in change.
+  // Every host's LiveWorkers: again when apps, hosts or the sign-in change.
   useEffect(() => {
     let run = 0;
     const refresh = () => {
       const mine = ++run;
-      void listAllActors().then((m) => {
+      void listAllLiveWorkers().then((m) => {
         if (mine !== run) return;
-        setActors(m.actors);
+        setLiveWorkers(m.actors);
         setTrash(m.trash);
         setOthers(m.others);
       }, () => {});
@@ -186,14 +186,14 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
 
   const trashed = useMemo(() => trashFiles([...(apps?.values() ?? [])], trash), [apps, trash]);
   const files = useMemo(
-    () => homeFiles([...(apps?.values() ?? [])], grains, actors, new Set([...hidden, ...trashed.map((t) => t.key)]), others),
-    [apps, grains, actors, hidden, trashed, others],
+    () => homeFiles([...(apps?.values() ?? [])], liveFiles, liveWorkers, new Set([...hidden, ...trashed.map((t) => t.key)]), others),
+    [apps, liveFiles, liveWorkers, hidden, trashed, others],
   );
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  const go = (grainId: string) => {
+  const go = (liveFileId: string) => {
     markOpenStart();
-    navigate(`/apps/${grainId}`);
+    navigate(`/apps/${liveFileId}`);
   };
 
   /** An app opened without a file: the home rule, else its last-used file, or a new one. */
@@ -240,7 +240,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
       return;
     }
     // Gone from its host: off Home now, and listed again.
-    if (f.actor) setActors((m) => new Map([...m].map(([k, l]) => [k, l.filter((e) => e.id !== f.actor)])));
+    if (f.liveWorker) setLiveWorkers((m) => new Map([...m].map(([k, l]) => [k, l.filter((e) => e.id !== f.liveWorker)])));
     setRelist((n) => n + 1);
   };
 
@@ -248,7 +248,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
   const runSeparate = async (f: HomeFile) => {
     setRowError(null);
     try {
-      await separateWorkspace(f.grain!.id, eraseAppData);
+      await separateWorkspace(f.liveFile!.id, eraseAppData);
     } catch (e) {
       return setRowError({ key: f.key, message: e instanceof Error ? e.message : String(e) });
     }
@@ -266,9 +266,9 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
       ? `Only the workspace goes. Its ${f.workspace.length} files stay on their hosts.`
       : kind === "trash"
         ? `It's deleted for good after 30 days. This removes it from ${hostLabel(f.host)} for everyone who has access.`
-        : f.actor
+        : f.liveWorker
           ? `This removes it from ${hostLabel(f.host)} for everyone who has access.`
-          : f.grain?.live
+          : f.liveFile?.live
             ? "It leaves this device. Anyone with its link can still open it."
             : "Its data on this device is deleted. This can't be undone.";
     setSheet({
@@ -288,10 +288,10 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
       y,
       items: [
         ...(f.install ? [] : [{ label: "App info", run: () => setSheet({ kind: "info", appId: f.app.id }) }]),
-        ...(f.workspace && f.grain ? [{ label: "Separate", run: () => void runSeparate(f) }] : []),
+        ...(f.workspace && f.liveFile ? [{ label: "Separate", run: () => void runSeparate(f) }] : []),
         // A file in the cloud: the shell's Share sheet, the same for every app.
-        ...(f.actor && f.host === CLOUD && !f.workspace && !f.install
-          ? [{ label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, actor: f.actor } })) }]
+        ...(f.liveWorker && f.host === CLOUD && !f.workspace && !f.install
+          ? [{ label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, liveWorker: f.liveWorker } })) }]
           : []),
         { separator: !f.install, label: remove ? "Remove from Home" : "Delete…", danger: !remove, run: () => void confirmDelete(f) },
       ],

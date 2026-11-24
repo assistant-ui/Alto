@@ -29,21 +29,21 @@ function pathOf(url: string, base = "/"): string {
   return new URL(url, new URL(base, "https://bundle.invalid/")).pathname;
 }
 
-/** appos.actors: { Name: { main } }, the app's actors (01-spec/08-web-actors.md). */
-export type ActorsInfo = Record<string, { main: string }>;
+/** appos.actors: { Name: { main } }, the app's LiveWorkers (01-spec/08-live-workers.md). */
+export type LiveWorkersInfo = Record<string, { main: string }>;
 
-/** The code a host runs for this app's actors: their one module and its classes. */
+/** The code a host runs for this app's LiveWorkers: their one module and its classes. */
 export interface BackendInfo {
-  /** The actors' module, a path inside the bundle ("board.js"). */
+  /** The LiveWorkers' module, a path inside the bundle ("board.js"). */
   main: string;
-  /** The classes it exports, one per actor name. */
+  /** The classes it exports, one per LiveWorker name. */
   classes: string[];
 }
 
 /**
  * appos.server: one fetch handler (`export default { fetch }`) for the paths
  * it serves, such as a Next.js app's route handlers (docs/nextjs.md). The
- * cloud runs it as the app's Web Actor; without a cloud the page runs it.
+ * cloud runs it as the app's server Worker; without a cloud the page runs it.
  */
 export interface ServerInfo {
   /** The module, a path inside the bundle ("_appos/server.js"). */
@@ -74,14 +74,14 @@ export interface ManifestInfo {
   /** appos.actors as the code to run (module and classes), when well formed. */
   backend?: BackendInfo;
   /** appos.actors. */
-  actors?: ActorsInfo;
+  actors?: LiveWorkersInfo;
   /** appos.server, when well formed. */
   server?: ServerInfo;
   /** Why appos.actors, appos.server or appos.network was refused. */
   backendError?: string;
   /**
-   * appos.network: the hosts the actors may fetch (https only), or "none".
-   * Missing means "none": an actor reaches nothing it did not declare.
+   * appos.network: the hosts the LiveWorkers may fetch (https only), or "none".
+   * Missing means "none": a LiveWorker reaches nothing it did not declare.
    */
   network?: "none" | string[];
 }
@@ -121,25 +121,25 @@ const cleanMain = (m: unknown) => {
 
 /**
  * appos.actors: { Name: { main } }. v1 runs one bundled module per app, so
- * every actor names the same main. Returns the normalized actors or an error.
+ * every LiveWorker names the same main. Returns the normalized LiveWorkers or an error.
  */
-export function parseActors(v: unknown): { actors: ActorsInfo; main: string } | { error: string } {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: 'appos.actors must be { "Name": { "main": "actor.js" } }.' };
+export function parseLiveWorkers(v: unknown): { actors: LiveWorkersInfo; main: string } | { error: string } {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: 'appos.actors must be { "Name": { "main": "worker.js" } }.' };
   const entries = Object.entries(v as Record<string, unknown>);
   if (entries.length === 0 || entries.length > MAX_BACKEND_CLASSES) {
-    return { error: `appos.actors must list 1 to ${MAX_BACKEND_CLASSES} actors.` };
+    return { error: `appos.actors must list 1 to ${MAX_BACKEND_CLASSES} LiveWorker classes.` };
   }
-  const actors: ActorsInfo = {};
+  const liveWorkers: LiveWorkersInfo = {};
   let main: string | undefined;
   for (const [name, a] of entries) {
     if (!CLASS_NAME.test(name)) return { error: `appos.actors: "${name}" is not a class name, like Board.` };
     const m = cleanMain(a && typeof a === "object" ? (a as { main?: unknown }).main : undefined);
-    if (!m) return { error: `appos.actors.${name}.main must be a .js path inside the bundle, like actor.js.` };
-    if (main !== undefined && m !== main) return { error: "appos.actors: every actor must name the same main module for now." };
+    if (!m) return { error: `appos.actors.${name}.main must be a .js path inside the bundle, like worker.js.` };
+    if (main !== undefined && m !== main) return { error: "appos.actors: every LiveWorker class must name the same main module for now." };
     main = m;
-    actors[name] = { main: m };
+    liveWorkers[name] = { main: m };
   }
-  return { actors, main: main! };
+  return { actors: liveWorkers, main: main! };
 }
 
 export const MAX_SERVER_ROUTES = 256;
@@ -180,7 +180,7 @@ export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo,
     if (!out.backendError) out.server = server;
   }
   if (!("actors" in appos)) return out;
-  const r = parseActors(appos.actors);
+  const r = parseLiveWorkers(appos.actors);
   if ("error" in r) {
     out.backendError = r.error;
     return out;

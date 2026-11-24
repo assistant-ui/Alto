@@ -7,7 +7,7 @@ An appOS app is a signed Web Bundle (`.swbn`): a static web app packed into one 
 There is no install step. An app is code; its data is in files. Home shows your apps: you go through the app you want to use, and the app knows best how to show and group its files (a photos app shows all its photos at once instead of a picker per photo).
 
 - **Decision (Nov 20):** app-centric. Home shows apps, and opening one goes straight into it. This reverses the files-first Home of decision 19, which stays one tap away as **Recent files**. Where data lives is in each app's App info and in the Files app.
-- **A file is an actor** on one of your hosts ([Web actors](08-web-actors.md)), or a file on this device. **Recent files** (on Home) lists them from every host the shell is signed in to, in one list, newest first: the app's icon, the file's name, its host and when you last opened it.
+- **A file is a LiveWorker** on one of your hosts ([LiveWorkers](08-live-workers.md)), or a file on this device. **Recent files** (on Home) lists them from every host the shell is signed in to, in one list, newest first: the app's icon, the file's name, its host and when you last opened it.
 - **Open a file** and its app opens on it, in a tab.
 - **Files from other devices**: a host lists every file with its app (`GET /files` on a host, `/api/cloud/actors` in the cloud: `{ did, name?, src }`, `src` the app's `.swbn` or update feed). Home shows them even when the app isn't on this device yet; opening one gets the app from `src` (only if it is that DID), then opens the file. Until then, its menu has only **Remove from Home**.
 - **Open an app** (on Home) and it opens on its home file, if it has one. Otherwise it opens the file or workspace you used last (opening or switching to its tab counts), or a new one. No sheet in between: an app with several files shows its own view, or asks with `appos.files.open()`.
@@ -20,7 +20,7 @@ There is no install step. An app is code; its data is in files. Home shows your 
   - A file on this device goes with its data. A workspace goes alone: its files stay.
   - A home file can be deleted. The app makes a new one the next time it opens.
   - A host that refuses (not the owner, offline) leaves the file, with its error under it. A file on a host the shell isn't signed in to says "Sign in to <host> to delete".
-- Remove an app (in Apps) to delete its files on this device and its code. Actors stay on their hosts.
+- Remove an app (in Apps) to delete its files on this device and its code. LiveWorkers stay on their hosts.
 - Later: folders.
 
 ### Home files
@@ -30,7 +30,7 @@ There is no install step. An app is code; its data is in files. Home shows your 
 ```
 
 - `appos.home: true`: the app has one home file per user, named after the app.
-- Opened from Apps or an install link, the app opens on its home file: the default host's, else the one another host has. If no host has one yet, the shell makes it on the default host (`appos.actors.create` of the first actor class, marked as home).
+- Opened from Apps or an install link, the app opens on its home file: the default host's, else the one another host has. If no host has one yet, the shell makes it on the default host (`appos.liveWorkers.create` of the first LiveWorker class, marked as home).
 - A home file is an ordinary file. It is on Home like any other, and the app can still make more files.
 - Without the flag, an app opens its last-used file, or a new one, as above.
 - Later: an app that opts in shows its home file from every host in one view.
@@ -43,18 +43,18 @@ const many = await appos.files.open({ multiple: true }); // { ids, workspace } w
 ```
 
 - `appos.files.open()` shows the shell's one Open sheet: this app's files on every host, each with its host, and New on a host (the default one picked).
-- The app gets only what the user picked or made there. `appos.actors.list()` still lists the app's own files.
+- The app gets only what the user picked or made there. `appos.liveWorkers.list()` still lists the app's own files.
 - Home files skip the sheet: the shell opens them.
 
 ### Workspaces
 
 - `appos.multiple: true` in the manifest: the app opens several files at once. Its picker picks several.
-- Picking several saves a workspace: a small file on this device that names the actors, on any hosts. No app code.
-- Home shows the workspace instead of its files. Opening it opens the app with them all: `appos.grain().actors`. The app merges them.
+- Picking several saves a workspace: a small file on this device that names the LiveWorkers, on any hosts. No app code.
+- Home shows the workspace instead of its files. Opening it opens the app with them all: `appos.liveFile().actors`. The app merges them.
 - Single-file apps are unchanged.
 - Later: workspaces on a host, so they reach your other devices.
 
-Opening the same DID again updates the app and keeps its data. A share link `/a/<did>` with no actor finds the app in the appOS cloud or through its DID document's update feed (an `AppOSUpdates` service).
+Opening the same DID again updates the app and keeps its data. A share link `/a/<did>` with no LiveWorker finds the app in the appOS cloud or through its DID document's update feed (an `AppOSUpdates` service).
 
 ## The Files app
 
@@ -95,12 +95,12 @@ Every file of an app runs on the app's one origin, so local files share its stor
 ```js
 import { appos } from "appos-client";
 
-const file = await appos.grain();        // { id, kind: "local" | "cloud", primary, actor?, title? }
+const file = await appos.liveFile();        // { id, kind: "local" | "cloud", primary, actor?, title? }
 const key = file?.primary ? "notes" : `notes:${file.id}`;
-appos.onGrainRemoved((ids) => ids.forEach((id) => localStorage.removeItem(`notes:${id}`)));
-await appos.newGrain();                  // a new file of this app, in its own tab
+appos.onLiveFileRemoved((ids) => ids.forEach((id) => localStorage.removeItem(`notes:${id}`)));
+await appos.newLiveFile();                  // a new file of this app, in its own tab
 ```
 
 - The app's first file is `primary`. It owns what the origin stored before files existed, so apps keep their data.
-- A cloud file is an actor someone shared: open it with `appos.actors.open(file.actor)`. See [Web actors](08-web-actors.md).
-- Deleting an app's last local file erases its origin's storage. Deleting one of several tells the app at its next launch (`onGrainRemoved`), since only it knows where that file's data is.
+- A cloud file is a LiveWorker someone shared: open it with `appos.liveWorkers.open(file.actor)`. See [LiveWorkers](08-live-workers.md).
+- Deleting an app's last local file erases its origin's storage. Deleting one of several tells the app at its next launch (`onLiveFileRemoved`), since only it knows where that file's data is.

@@ -9,12 +9,12 @@ import {
   fetchCloudBundle,
   FILE_LINK_DATA,
   latestCloudBundle,
-  actorStartPath,
+  liveWorkerStartPath,
   LINK_ID,
   restoreReturnHash,
 } from "../lib/cloud";
-import { createGrain, findActorGrain, findLinkGrain, grainsOf } from "../lib/grains";
-import { parseActorId } from "../lib/actors/model";
+import { createLiveFile, findLiveWorkerLiveFile, findLinkLiveFile, liveFilesOf } from "../lib/live-files";
+import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { launchLinks, sandboxOrigin } from "../lib/sandbox";
 import { checkIdentity, labelForId, parseDid, updateFeedsFromDidDocument } from "../lib/swbn/identity";
 import { parseSignedBundle, verifySignatures } from "../lib/swbn/integrity";
@@ -24,7 +24,7 @@ import { parseUpdateManifest, pickUpdate } from "../lib/swbn/updates";
 import { closeTab, getTabs, setStartPath } from "../lib/tabs";
 import { installVerifiedUpdate } from "../lib/updates";
 
-// A share link: /a/<app DID>/<actor id>?h=<bundle hash>#k=<invite key>
+// A share link: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
 //
 // Opening it just runs it (decision 19): the actor becomes a grain (a file)
 // in Recent, or the one this device already has, and opens in a tab. No
@@ -124,7 +124,7 @@ export async function appForLink(did: string, hint: string | undefined, link: st
     bytes ??= await fromFeed(did, origin);
     if (!bytes) throw new Error("This app could not be found: the link's build is not in the appOS cloud and its publisher lists none.");
     await inspect(did, bytes, origin);
-    // Cached, not on Home: the grain below goes to Recent.
+    // Cached, not on Home: the live file below goes to Recent.
     app = await installBundle(bytes, { kind: "url", value: link });
   }
   return app;
@@ -157,19 +157,19 @@ export function ShareOpen() {
       if (id && !LINK_ID.test(id)) throw new Error("This link's id is malformed.");
       const app = await appForLink(did, hint, link);
       const fileLink = data && id ? id : undefined;
-      // Otherwise the link names an actor (a share link, or a link for someone who holds a role).
-      if (!fileLink && id && !parseActorId(id)) throw new Error("This link doesn't name a shared board.");
-      const grain = fileLink
-        ? ((await findLinkGrain(app.id, fileLink)) ?? (await createGrain(app, { link: fileLink, from: "link" })))
-        : ((id ? await findActorGrain(app.id, id) : (await grainsOf(app.id))[0]) ??
-          (await createGrain(app, id ? { kind: "cloud", actor: id, from: "link" } : { from: "link" })));
+      // Otherwise the link names a LiveWorker (a share link, or a link for someone who holds a role).
+      if (!fileLink && id && !parseLiveWorkerId(id)) throw new Error("This link doesn't name a shared board.");
+      const liveFile = fileLink
+        ? ((await findLinkLiveFile(app.id, fileLink)) ?? (await createLiveFile(app, { link: fileLink, from: "link" })))
+        : ((id ? await findLiveWorkerLiveFile(app.id, id) : (await liveFilesOf(app.id))[0]) ??
+          (await createLiveFile(app, id ? { kind: "cloud", actor: id, from: "link" } : { from: "link" })));
       if (dead) return;
-      if (fileLink && data) setStartPath(grain.id, dataStartPath(data));
-      else if (key && id) setStartPath(grain.id, actorStartPath(id, key));
-      launchLinks.set(grain.id, link);
-      // An open tab relaunches, so it lands on the actor.
-      if (getTabs().includes(grain.id)) closeTab(grain.id);
-      navigate(`/apps/${grain.id}`, { replace: true });
+      if (fileLink && data) setStartPath(liveFile.id, dataStartPath(data));
+      else if (key && id) setStartPath(liveFile.id, liveWorkerStartPath(id, key));
+      launchLinks.set(liveFile.id, link);
+      // An open tab relaunches, so it lands on the LiveWorker.
+      if (getTabs().includes(liveFile.id)) closeTab(liveFile.id);
+      navigate(`/apps/${liveFile.id}`, { replace: true });
     })().catch((e: unknown) => !dead && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       dead = true;

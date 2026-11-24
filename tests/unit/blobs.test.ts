@@ -67,7 +67,7 @@ for (const [name, make] of [
 }
 
 describe("file blob objects", () => {
-  it("keeps each part as a file in the actor's folder and never leaves it", async () => {
+  it("keeps each part as a file in the LiveWorker's folder and never leaves it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "appos-blobs-"));
     const o = fileBlobObjects(dir);
     await o.put("att_1/0", bytes(4, 5));

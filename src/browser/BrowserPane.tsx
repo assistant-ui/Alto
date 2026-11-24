@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getTabs, setTabInfo } from "../lib/tabs";
-import { OPEN_GRAIN } from "../lib/sandbox";
+import { OPEN_LIVE_FILE } from "../lib/sandbox";
 import { forwardPinch } from "../canvas/pinch";
 import { desktop, newBrowserId, type BrowserState } from "../terminal/bridge";
 import "./browser.css";
@@ -42,7 +42,7 @@ const pending = new Map<string, string>();
 desktop()?.browser?.onNewWindow((url) => {
   const id = newBrowserId();
   pending.set(id, url);
-  window.dispatchEvent(new CustomEvent(OPEN_GRAIN, { detail: id }));
+  window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id }));
 });
 
 function savedUrl(id: string): string | null {

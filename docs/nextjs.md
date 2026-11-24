@@ -29,14 +29,14 @@ NEXT_ADAPTER_PATH=packages/appos-host/dist/next.js next build   # writes .next/a
 | RSC payloads (`.rsc`, `.segments/`) | Bundle files. The page shim answers the router's `rsc: 1` fetches with them, so client navigation works. |
 | `public/`, static metadata routes (`app/manifest.ts`, icons) | Bundle files. `manifest.webmanifest` names the app in appOS. |
 | Route handlers (`app/**/route.ts`) | One server module, `/_appos/server.js`: `export default { fetch }` with a router, `next/server` shimmed. The manifest declares it: `appos.server: { main, routes }`. |
-| `fetch("/api/...")` from the page | The sandbox's service worker sends it to the page shim (`/_appos/next.js`, first in `<head>`), which sends it to the app's Web Actor through the backend handle, or runs the module itself. |
+| `fetch("/api/...")` from the page | The sandbox's service worker sends it to the page shim (`/_appos/next.js`, first in `<head>`), which sends it to the app's server Worker through the backend handle, or runs the module itself. |
 | Dynamic RSC pages, server actions | Not yet. The build warns. |
 | Middleware / `proxy.ts` | Not yet. Skipped with a warning. |
 | `next/image` | Built unoptimized: files are served as they are. |
 | `process.env` | `NEXT_PUBLIC_*` is inlined. Everything else is a server secret: in the cloud, never in the bundle (`appos secrets`). |
-| Storage | The app origin's own IndexedDB, Cache and OPFS, as in any appOS app. Shared state goes through actors (`appos-client`). |
+| Storage | The app origin's own IndexedDB, Cache and OPFS, as in any appOS app. Shared state goes through LiveWorkers (`appos-client`). |
 
-## Route handlers: one Web Actor per app
+## Route handlers: one server Worker per app
 
 ```
 page: fetch("/api/chat")
@@ -48,7 +48,7 @@ dashboard /api/cloud/app/v1/server/api/chat ──▶ appos-cloud AppEntry
 fetch(request, env) ── outbound ──▶ Gateway (the app's appos.network, plus appOS's AI gateway)
 ```
 
-- **The actor** is stateless: one Worker per app build and secrets revision (loader id `appos-server:<runtime>:<bundle hash>:<rev>`). It runs the build the client runs, so a client and its server never disagree. It is reached only through the backend handle, like actors (docs/backend.md, "No fetch path to a backend").
+- **The server Worker** is stateless: one per app build and secrets revision (loader id `appos-server:<runtime>:<bundle hash>:<rev>`). It runs the build the client runs, so a client and its server never disagree. It is reached only through the backend handle, like LiveWorkers (docs/backend.md, "No fetch path to a backend").
 - **Who:** signed-in assistant-ui users. The request carries `x-appos-user` (the verified user; the frame's own is dropped), no cookies and no `authorization`. Its URL is the app's origin with the route's path.
 - **Limits:** 5 s CPU and 50 subrequests a request, 1 MB request bodies, a 4 MB module.
 - **The service worker** hands every request for a declared route (any method, not navigations) to the page that made it, over a MessagePort, and streams the answer back. The Next.js client's `fetch` needs no change, and nothing patches `fetch` for routes.
@@ -64,7 +64,7 @@ const result = streamText({ model: "openai/gpt-5", messages });
 - The AI SDK resolves a string with its stock gateway provider, as on Vercel. appOS injects no provider.
 - appOS's AI gateway speaks the Vercel AI Gateway protocol (`@ai-sdk/gateway` 4.x): `POST <base>/language-model` with `ai-language-model-id` and `ai-language-model-streaming`, the LanguageModelV4 call options as JSON, then SSE stream parts or the generate result. Errors are `{ error: { message, type } }`, so a spent budget is the provider's rate-limit error.
 - **Routing.** `@ai-sdk/gateway` has no base-URL env var (only the `baseURL` option), so appOS answers its default host. The server module's `AI_GATEWAY_API_KEY` is `appos` (the runtime sets it unless the app sets its own). Requests to `ai-gateway.vercel.sh` with that key go to appOS:
-  - in the cloud, the actor's outbound gateway (`Gateway` with `props.ai`) answers them itself, like a service binding;
+  - in the cloud, the server Worker's outbound gateway (`Gateway` with `props.ai`) answers them itself, like a service binding;
   - in the page, the service worker hands them to the page shim, which serves them with `apposModel` (the shell's AI, or an embedding site's `aiGateway`).
 - **The cloud gateway** serves each call with the calling user's own AI key, which they save in Settings (kept encrypted in their account, `cloud/ai-account.ts`). There is no shared key. The binding is the capability: it knows the app and the user, and the app holds no key. One server Worker loads per build, secrets revision and user, so its gateway knows whose call it is.
 - **Per user, per app:**
@@ -85,7 +85,7 @@ const result = streamText({ model: "openai/gpt-5", messages });
 appos secrets examples/my-app --key app.pem   # .env, .env.production, .env.local, .env.production.local
 ```
 
-- Everything but `NEXT_PUBLIC_*` in those files (or `--env <file>`) goes to the cloud and becomes the actor's `env`, which the runtime copies into `process.env`. It never enters the bundle. The build lists the names it found.
+- Everything but `NEXT_PUBLIC_*` in those files (or `--env <file>`) goes to the cloud and becomes the server Worker's `env`, which the runtime copies into `process.env`. It never enters the bundle. The build lists the names it found.
 - The upload is signed with the key that signs the app (`POST /api/cloud/secrets/<did>`, `cloud/secrets.ts`). The cloud checks the DID allows that key now, as for bundles. Each upload replaces all secrets; an older one is refused. No sign-in, no cookies.
 - At most 64 names, 8 KB each. They are stored in the app's `AppStore`.
 
@@ -93,14 +93,14 @@ appos secrets examples/my-app --key app.pem   # .env, .env.production, .env.loca
 
 - Dynamic rendering: `cookies()`, `headers()`, uncached data at request time, and `dynamicParams` beyond the prerendered ones.
 - Server actions. Middleware. ISR and revalidation. Draft mode. `next/og` and the image optimizer.
-- Route handler imports from `next/headers` and `next/cache`. Node-only packages (`fs`, native modules): the actor has no `nodejs_compat`.
+- Route handler imports from `next/headers` and `next/cache`. Node-only packages (`fs`, native modules): the server Worker has no `nodejs_compat`.
 - Pages Router API routes and `getServerSideProps`.
 - Anonymous cloud use: signed-out people get the in-page mode, without secrets.
-- Shared state in the server module: each request may land in another isolate. Use an actor.
+- Shared state in the server module: each request may land in another isolate. Use a LiveWorker.
 - WebSockets to route handlers, and request bodies over 1 MB.
 
 ## Next steps
 
-- Render dynamic RSC pages in the server module by running Next's own page handlers in the actor.
-- Run middleware in the page shim for its `fetch`es, and in the actor for navigations.
+- Render dynamic RSC pages in the server module by running Next's own page handlers in the server Worker.
+- Run middleware in the page shim for its `fetch`es, and in the server Worker for navigations.
 - Publish `appos-host` on npm, so `NEXT_ADAPTER_PATH=appos-host/next` works anywhere. Then offer the same adapter to other hosts.

@@ -1,13 +1,13 @@
-// The shell's actor host client (src/lib/actors/host-client.ts) against
+// The shell's host client (src/lib/live-workers/host-client.ts) against
 // a fake host: adding a host (authorize URL, PKCE, DPoP-bound token), the
 // credentials every request carries, the bundle round, revoking, errors, and
-// the router placing actors on two of them. The host side's own tests (and the
+// the router placing LiveWorkers on two of them. The host side's own tests (and the
 // end-to-end run with a real host) are nomOS's (apps/web/server/appos-host).
 import { describe, expect, it, vi } from "vitest";
-import { registerActorHost, routeActor, setDefaultActorHost, type ActorHostRequest, type CloudSide } from "../../src/lib/actors/hosts";
+import { registerLiveWorkerHost, routeLiveWorker, setDefaultLiveWorkerHost, type LiveWorkerHostRequest, type CloudSide } from "../../src/lib/live-workers/hosts";
 import {
   APP_HEADER,
-  ActorHostClient,
+  LiveWorkerHostClient,
   authorizeUrl,
   hostOrigin,
   isHostToken,
@@ -15,7 +15,7 @@ import {
   newDpopKey,
   redeemCode,
   revokeHostToken,
-} from "../../src/lib/actors/host-client";
+} from "../../src/lib/live-workers/host-client";
 import { makeApp, newSigner } from "../cloud/apps";
 
 const TOKEN = "t".repeat(43);
@@ -81,7 +81,7 @@ function fakeHost() {
   return { seen, fetch: hostFetch };
 }
 
-const req = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}): ActorHostRequest => ({
+const req = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}): LiveWorkerHostRequest => ({
   method,
   path,
   headers: new Headers({ "content-type": "application/json", ...headers }),
@@ -102,14 +102,14 @@ describe("adding a host", () => {
     expect(hostOrigin("http://home.example.com")).toBeUndefined();
     expect(hostOrigin("https://user:pw@home.example.com")).toBeUndefined();
     expect(hostOrigin("javascript:alert(1)")).toBeUndefined();
-    // A host's name goes in actor ids: no IPv6 literals, never "cloud".
+    // A host's name goes in LiveWorker ids: no IPv6 literals, never "cloud".
     expect(hostOrigin("https://[2001:db8::1]")).toBeUndefined();
     expect(hostOrigin("https://cloud")).toBeUndefined();
     expect(isHostToken(TOKEN)).toBe(true);
     expect(isHostToken("short")).toBe(false);
     const key = await newDpopKey();
-    expect(() => new ActorHostClient({ url: "http://evil.example", token: TOKEN, key })).toThrow();
-    expect(() => new ActorHostClient({ url: URL_, token: "x y", key })).toThrow();
+    expect(() => new LiveWorkerHostClient({ url: "http://evil.example", token: TOKEN, key })).toThrow();
+    expect(() => new LiveWorkerHostClient({ url: URL_, token: "x y", key })).toThrow();
   });
 
   it("sends the user to the host's authorize page with the metadata URL as client_id, PKCE S256 and a state", async () => {
@@ -153,7 +153,7 @@ describe("adding a host", () => {
   });
 });
 
-describe("ActorHostClient", () => {
+describe("LiveWorkerHostClient", () => {
   it("a stream attach the host doesn't answer is given up after the dial limit with a 503 (Statewire redials); once it's back the next attach goes through", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
@@ -166,7 +166,7 @@ describe("ActorHostClient", () => {
         if (up) return Promise.resolve(new Response("ok"));
         return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
       }) as typeof fetch;
-      const local = new ActorHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch: fetchStub });
+      const local = new LiveWorkerHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch: fetchStub });
       const ref = { host: "home.example.com", name: "Board", key: "k1" };
       const first = local.fetch(app, ref, { method: "GET", path: "/sw/stream", headers: new Headers() });
       // Real time for the proof's crypto; the dial's own clock is the fake one.
@@ -193,7 +193,7 @@ describe("ActorHostClient", () => {
     const { swbn, did, hash } = await makeApp({ signer, version: "1.0.0", classes: ["Board"] });
     const app = { did, bundle: swbn.slice().buffer as ArrayBuffer };
     const host = fakeHost();
-    const local = new ActorHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch: host.fetch });
+    const local = new LiveWorkerHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch: host.fetch });
     expect(local.id).toBe("home.example.com");
     // The wire's ids have no host part; the app's do.
     expect(await local.create(app, "Board")).toEqual({ id: "home.example.com-Board-k1" });
@@ -221,7 +221,7 @@ describe("ActorHostClient", () => {
     expect(elsewhere.status).toBe(404);
   });
 
-  it("files: every app's actors, with no app named, each with its app's DID, name and src (resolved against the host)", async () => {
+  it("files: every app's LiveWorkers, with no app named, each with its app's DID, name and src (resolved against the host)", async () => {
     const seen: (string | null)[] = [];
     const fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
       seen.push(`${init.method} ${new URL(String(input)).pathname}`, new Headers(init.headers).get(APP_HEADER));
@@ -236,7 +236,7 @@ describe("ActorHostClient", () => {
         ],
       });
     }) as typeof globalThis.fetch;
-    const client = new ActorHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch });
+    const client = new LiveWorkerHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch });
     expect(await client.files()).toEqual([
       { id: "home.example.com-Board-main", name: "Board", role: "owner", home: true, app: { did: "did:key:zBoard", name: "Life Board", src: `${URL_}/board-app/board.swbn` } },
       { id: "home.example.com-Notes-n1", name: "Notes", role: "owner", app: { did: "did:key:zNotes", src: "https://feeds.example/notes/updates.json" } },
@@ -248,7 +248,7 @@ describe("ActorHostClient", () => {
     const down = (async () => {
       throw new TypeError("fetch failed");
     }) as typeof fetch;
-    const out = new ActorHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch: down });
+    const out = new LiveWorkerHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch: down });
     const res = await out.fetch({ did: "x" }, { host: "home.example.com", name: "Board", key: "k1" }, req("GET", "/_info"));
     expect(res.status).toBe(503);
     expect(((await res.json()) as { error: string }).error).toBe("no-host");
@@ -256,31 +256,31 @@ describe("ActorHostClient", () => {
 });
 
 describe("the router with two hosts", () => {
-  it("places actors on the default one, routes each id to its host, and passes on the host's refusals", async () => {
+  it("places LiveWorkers on the default one, routes each id to its host, and passes on the host's refusals", async () => {
     const signer = await newSigner();
     const { swbn, did } = await makeApp({ signer, version: "1.0.0", classes: ["Board"] });
     const app = { did, bundle: swbn.slice().buffer as ArrayBuffer };
     const home = fakeHost();
     const work = fakeHost();
     const offs = [
-      registerActorHost(new ActorHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch: home.fetch })),
-      registerActorHost(new ActorHostClient({ url: "https://work.example.com", token: TOKEN, key: await newDpopKey() }, { fetch: work.fetch })),
+      registerLiveWorkerHost(new LiveWorkerHostClient({ url: URL_, token: TOKEN, key: await newDpopKey() }, { fetch: home.fetch })),
+      registerLiveWorkerHost(new LiveWorkerHostClient({ url: "https://work.example.com", token: TOKEN, key: await newDpopKey() }, { fetch: work.fetch })),
     ];
     try {
-      setDefaultActorHost("work.example.com");
-      const made = (await routeActor(app, req("POST", "/actors/Board"), cloud()))!;
+      setDefaultLiveWorkerHost("work.example.com");
+      const made = (await routeLiveWorker(app, req("POST", "/actors/Board"), cloud()))!;
       expect(made.status).toBe(201);
       expect(await made.json()).toMatchObject({ id: "work.example.com-Board-k1", host: "work.example.com", url: "https://appos.test/a/app/work.example.com-Board-k1" });
-      const refused = (await routeActor(app, req("POST", "/actors/Nope"), cloud()))!;
+      const refused = (await routeLiveWorker(app, req("POST", "/actors/Nope"), cloud()))!;
       expect(refused.status).toBe(404);
       expect(await refused.json()).toEqual({ error: "no-class", message: "No actor Nope." });
-      const call = (await routeActor(app, req("POST", "/actor/home.example.com-Board-k1/_rpc", { method: "identity" }), cloud()))!;
+      const call = (await routeLiveWorker(app, req("POST", "/actor/home.example.com-Board-k1/_rpc", { method: "identity" }), cloud()))!;
       expect(await call.json()).toEqual({ result: { user: "simon", roles: ["owner"] } });
       expect(home.seen.at(-1)!.path).toBe("/appos-host/v1/actor/Board-k1/_rpc");
-      const list = (await (await routeActor(app, req("GET", "/actors"), cloud(false)))!.json()) as { actors: { id: string }[] };
+      const list = (await (await routeLiveWorker(app, req("GET", "/actors"), cloud(false)))!.json()) as { actors: { id: string }[] };
       expect(list.actors.map((a) => a.id)).toEqual(["home.example.com-Board-k1", "work.example.com-Board-k1"]);
     } finally {
-      setDefaultActorHost(undefined);
+      setDefaultLiveWorkerHost(undefined);
       for (const off of offs) off();
     }
   });

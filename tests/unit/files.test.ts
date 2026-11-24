@@ -3,16 +3,16 @@
 import { describe, expect, it } from "vitest";
 import { packFiles } from "../../src/lib/pack";
 import { readManifest } from "../../src/lib/swbn/manifest";
-import { createActor, registerActorHost, setDefaultActorHost, type ActorEntry, type ActorHost, type CloudSide } from "../../src/lib/actors/hosts";
+import { createLiveWorker, registerLiveWorkerHost, setDefaultLiveWorkerHost, type LiveWorkerEntry, type LiveWorkerHost, type CloudSide } from "../../src/lib/live-workers/hosts";
 import { deleteKind, fileIndex, fileLocation, homeFile, homeFiles, trashFiles } from "../../src/lib/files";
 import { FILES_APP_DID, mayListFiles } from "../../src/lib/files-app";
-import { daysLeft, purgeAt, trashExpired } from "../../src/lib/actors/model";
+import { daysLeft, purgeAt, trashExpired } from "../../src/lib/live-workers/model";
 import type { AppSummary } from "../../src/lib/apps";
-import type { Grain } from "../../src/lib/grains";
+import type { LiveFile } from "../../src/lib/live-files";
 
 const app = (id: string, name: string) => ({ id, key: `k${id}`, bundleId: `did:key:z${id}`, name, size: 1, addedAt: 1 }) as AppSummary;
-const grain = (g: Partial<Grain> & Pick<Grain, "id" | "app">): Grain => ({ did: "", kind: "local", from: "new", createdAt: 1, ...g });
-const entry = (id: string, extra: Partial<ActorEntry> = {}): ActorEntry => ({ id, name: "Board", role: "owner", ...extra });
+const liveFile = (g: Partial<LiveFile> & Pick<LiveFile, "id" | "app">): LiveFile => ({ did: "", kind: "local", from: "new", createdAt: 1, ...g });
+const entry = (id: string, extra: Partial<LiveWorkerEntry> = {}): LiveWorkerEntry => ({ id, name: "Board", role: "owner", ...extra });
 
 describe("appos.home in the manifest", () => {
   const manifest = (appos: unknown) =>
@@ -35,20 +35,20 @@ describe("Home's list", () => {
   const board = app("a1", "Life Board");
   const draw = app("a2", "Draw");
 
-  it("spans every host and this device, newest first; an actor opened here is one file", () => {
+  it("spans every host and this device, newest first; a LiveWorker opened here is one file", () => {
     const files = homeFiles(
       [board, draw],
       [
-        grain({ id: "g1", app: "a2", kind: "cloud", actor: "cloud-Board-c1", title: "Sketch", openedAt: 50 }),
-        grain({ id: "g2", app: "a2", createdAt: 10 }),
-        grain({ id: "g3", app: "gone", createdAt: 99 }),
+        liveFile({ id: "g1", app: "a2", kind: "cloud", actor: "cloud-Board-c1", title: "Sketch", openedAt: 50 }),
+        liveFile({ id: "g2", app: "a2", createdAt: 10 }),
+        liveFile({ id: "g3", app: "gone", createdAt: 99 }),
       ],
       new Map([
         ["a1", [entry("home.example.com-Board-main", { home: true })]],
         ["a2", [entry("cloud-Board-c1"), entry("work.example.com-Board-w1")]],
       ]),
     );
-    expect(files.map((f) => [f.key, f.title, f.host, f.home ?? false, f.grain?.id ?? null])).toEqual([
+    expect(files.map((f) => [f.key, f.title, f.host, f.home ?? false, f.liveFile?.id ?? null])).toEqual([
       ["cloud-Board-c1", "Sketch", "cloud", false, "g1"],
       ["g2", "Draw", "device", false, "g2"],
       // Never opened here: no time, after the rest.
@@ -64,15 +64,15 @@ describe("Home's list", () => {
     expect(files.map((f) => [f.key, f.title, f.host, f.app.name, f.home, f.install])).toEqual([["home.example.com-Board-main", "Life Board", "home.example.com", "Life Board", true, ref]]);
     // Its app isn't here to delete it with: it can only leave this Home.
     expect(deleteKind(files[0])).toBe("remove");
-    // Without a name, the actor's class.
+    // Without a name, the LiveWorker's class.
     expect(homeFiles([], [], new Map(), new Set(), [{ ...others[0], app: { did: ref.did, src: ref.src } }])[0].title).toBe("Board");
     expect(homeFiles([{ ...board, bundleId: "did:key:zBoard" }], [], new Map(), new Set(), others)).toEqual([]);
   });
 
-  it("shows a workspace instead of the actors it names", () => {
+  it("shows a workspace instead of the LiveWorkers it names", () => {
     const files = homeFiles(
       [draw],
-      [grain({ id: "ws", app: "a2", kind: "cloud", actors: ["cloud-Board-c1", "work.example.com-Board-w1"], title: "Draw workspace", openedAt: 9 })],
+      [liveFile({ id: "ws", app: "a2", kind: "cloud", actors: ["cloud-Board-c1", "work.example.com-Board-w1"], title: "Draw workspace", openedAt: 9 })],
       new Map([["a2", [entry("cloud-Board-c1"), entry("work.example.com-Board-w1"), entry("cloud-Board-c2")]]]),
     );
     expect(files.map((f) => [f.key, f.title, f.workspace?.length ?? 0])).toEqual([
@@ -81,8 +81,8 @@ describe("Home's list", () => {
     ]);
   });
 
-  it("keeps an actor's file from its grain when its host doesn't list it (offline, or removed)", () => {
-    const files = homeFiles([draw], [grain({ id: "g1", app: "a2", kind: "cloud", actor: "home.example.com-Board-h1" })], new Map());
+  it("keeps a LiveWorker's file from its live file when its host doesn't list it (offline, or removed)", () => {
+    const files = homeFiles([draw], [liveFile({ id: "g1", app: "a2", kind: "cloud", actor: "home.example.com-Board-h1" })], new Map());
     expect(files.map((f) => [f.key, f.host])).toEqual([["home.example.com-Board-h1", "home.example.com"]]);
   });
 });
@@ -95,14 +95,14 @@ describe("The Files app's index (appos.files.all)", () => {
     expect(fileLocation({ host: "device" })).toBe("This device");
     expect(fileLocation({ host: "cloud", role: "owner" })).toBe("appOS cloud");
     expect(fileLocation({ host: "work.example.com", role: "editor" })).toBe("work.example.com · shared with you");
-    expect(fileLocation({ host: "cloud", grain: grain({ id: "g", app: "a2", live: { id: "f1", key: "secret" } }) })).toBe("appOS cloud · shared by link");
+    expect(fileLocation({ host: "cloud", liveFile: liveFile({ id: "g", app: "a2", live: { id: "f1", key: "secret" } }) })).toBe("appOS cloud · shared by link");
     expect(fileLocation({ host: "device", workspace: ["a", "b"] })).toBe("Workspace on this device · 2 files");
   });
 
   it("lists every host, this device first, then the cloud and the saved hosts; sizes from the hosts", () => {
     const files = homeFiles(
       [draw, notes],
-      [grain({ id: "g1", app: "a3", title: "Groceries", openedAt: 20 }), grain({ id: "g2", app: "a3", live: { id: "f1", key: "the-link-key" }, title: "Shared", openedAt: 10 })],
+      [liveFile({ id: "g1", app: "a3", title: "Groceries", openedAt: 20 }), liveFile({ id: "g2", app: "a3", live: { id: "f1", key: "the-link-key" }, title: "Shared", openedAt: 10 })],
       new Map([["a2", [entry("cloud-Board-c1", { size: 2048 }), entry("other.example.com-Board-o1", { role: "viewer" })]]]),
     );
     const index = fileIndex(files, ["work.example.com"]);
@@ -120,10 +120,10 @@ describe("The Files app's index (appos.files.all)", () => {
       ["other.example.com-Board-o1", "Draw", "Draw", "other.example.com", "other.example.com · shared with you", null, true],
     ]);
     expect(index.files[0].app).toEqual({ did: "did:key:za3", name: "Notes" });
-    // Where files are, never what's in them or how to reach it: no link keys, no grains.
+    // Where files are, never what's in them or how to reach it: no link keys, no live files.
     const json = JSON.stringify(index);
     expect(json).not.toContain("the-link-key");
-    expect(json).not.toContain('"grain"');
+    expect(json).not.toContain('"liveFile"');
   });
 
   it("is the Files app's alone, by its DID", () => {
@@ -140,9 +140,9 @@ describe("Delete", () => {
     homeFiles(
       [draw],
       [
-        grain({ id: "local", app: "a2", createdAt: 3 }),
-        grain({ id: "ws", app: "a2", kind: "cloud", actors: ["cloud-Board-w"], createdAt: 2 }),
-        grain({ id: "old", app: "a2", kind: "cloud", actor: "cloud-Board-old", createdAt: 1 }),
+        liveFile({ id: "local", app: "a2", createdAt: 3 }),
+        liveFile({ id: "ws", app: "a2", kind: "cloud", actors: ["cloud-Board-w"], createdAt: 2 }),
+        liveFile({ id: "old", app: "a2", kind: "cloud", actor: "cloud-Board-old", createdAt: 1 }),
       ],
       new Map([["a2", [entry("cloud-Board-mine"), entry("cloud-Board-shared", { role: "editor" }), entry("home.example.com-Board-h"), entry("cloud-Board-w")]]]),
     );
@@ -161,7 +161,7 @@ describe("Delete", () => {
   });
 
   it("Home leaves out files removed from it here, and those in Trash", () => {
-    const keys = homeFiles([draw], [grain({ id: "g", app: "a2", kind: "cloud", actor: "cloud-Board-t" })], new Map([["a2", [entry("cloud-Board-mine")]]]), new Set(["cloud-Board-t", "cloud-Board-mine"]));
+    const keys = homeFiles([draw], [liveFile({ id: "g", app: "a2", kind: "cloud", actor: "cloud-Board-t" })], new Map([["a2", [entry("cloud-Board-mine")]]]), new Set(["cloud-Board-t", "cloud-Board-mine"]));
     expect(keys).toEqual([]);
   });
 
@@ -184,19 +184,19 @@ describe("Delete", () => {
 
 describe("the home rule", () => {
   /** A host that holds one home file once it is made. */
-  function hosts(start: ActorEntry[] = []) {
-    const actors = [...start];
+  function hosts(start: LiveWorkerEntry[] = []) {
+    const liveWorkers = [...start];
     let made = 0;
     return {
-      actors,
+      actors: liveWorkers,
       made: () => made,
       deps: (defaultHost: string) => ({
         defaultHost,
-        list: async () => actors,
+        list: async () => liveWorkers,
         create: async () => {
           made++;
           const e = entry(`${defaultHost}-Board-new${made}`, { home: true });
-          actors.push(e);
+          liveWorkers.push(e);
           return e;
         },
       }),
@@ -237,28 +237,28 @@ describe("the home rule", () => {
       },
     };
     const app = { did: "did:key:zApp", bundle: new ArrayBuffer(0) };
-    const res = await createActor(app, "Board", cloud, { home: true });
+    const res = await createLiveWorker(app, "Board", cloud, { home: true });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ id: "cloud-Board-h", host: "cloud", home: true });
     expect(calls).toEqual(["POST /actors/Board?home"]);
 
     const seen: unknown[] = [];
-    const host: ActorHost = {
+    const host: LiveWorkerHost = {
       id: "home.example.com",
       create: async (_app, name, opts) => (seen.push(opts), { id: `home.example.com-${name}-h1` }),
       list: async () => [],
       files: async () => [],
       fetch: async () => new Response(null, { status: 404 }),
     };
-    const off = registerActorHost(host);
+    const off = registerLiveWorkerHost(host);
     try {
-      setDefaultActorHost("home.example.com");
-      expect(await (await createActor(app, "Board", cloud, { home: true })).json()).toMatchObject({ host: "home.example.com", home: true });
-      expect(await (await createActor(app, "Board", cloud)).json()).not.toHaveProperty("home");
+      setDefaultLiveWorkerHost("home.example.com");
+      expect(await (await createLiveWorker(app, "Board", cloud, { home: true })).json()).toMatchObject({ host: "home.example.com", home: true });
+      expect(await (await createLiveWorker(app, "Board", cloud)).json()).not.toHaveProperty("home");
       expect(seen).toEqual([{ home: true }, { home: false }]);
     } finally {
       off();
-      setDefaultActorHost(undefined);
+      setDefaultLiveWorkerHost(undefined);
     }
   });
 });

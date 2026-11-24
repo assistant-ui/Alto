@@ -7,7 +7,7 @@
 // /api/cloud/* (forwarded to the cloud with the access token). The Vite dev
 // server has neither, so a dev dashboard shows the cloud as unavailable.
 import { innerBundle } from "./swbn/integrity";
-import type { HostFile } from "./actors/hosts";
+import type { HostFile } from "./live-workers/hosts";
 import { FILE_KEY_HEADER } from "../livefile/protocol";
 import { useEffect, useState } from "react";
 
@@ -225,7 +225,7 @@ export async function appToken(did: string, fresh = false): Promise<AppToken> {
   }
 }
 
-/** The signed-in person's cloud actors of every app, each with its app (src: its newest build here). */
+/** The signed-in person's cloud LiveWorkers of every app, each with its app (src: its newest build here). */
 export async function cloudFiles(): Promise<HostFile[]> {
   const { files } = await cloudJson<{ files: HostFile[] }>("/actors");
   return files.map((f) => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } }));
@@ -236,23 +236,23 @@ export async function notifications(): Promise<{ app: string; title: string; bod
     .notifications;
 }
 
-// --- Share links: /a/<app DID>/<actor id>?h=<bundle hash>#k=<invite key>
+// --- Share links: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
 
-export function shareLink(did: string, actor: string, hash: string, key: string): string {
-  return `${location.origin}/a/${encodeURIComponent(did)}/${encodeURIComponent(actor)}?h=${hash}#k=${key}`;
+export function shareLink(did: string, liveWorker: string, hash: string, key: string): string {
+  return `${location.origin}/a/${encodeURIComponent(did)}/${encodeURIComponent(liveWorker)}?h=${hash}#k=${key}`;
 }
 
-/** A link that opens the app on an actor, for people who already hold a role in it: a share link without a key. */
-export function actorLink(did: string, id: string, hash: string): string {
+/** A link that opens the app on a LiveWorker, for people who already hold a role in it: a share link without a key. */
+export function liveWorkerLink(did: string, id: string, hash: string): string {
   return `${location.origin}/a/${encodeURIComponent(did)}/${encodeURIComponent(id)}?h=${hash}`;
 }
 
-/** A link's last segment: an actor id (src/lib/actors/model.ts), or a file link's name. */
+/** A link's last segment: a LiveWorker id (src/lib/live-workers/model.ts), or a file link's name. */
 export const LINK_ID = /^[A-Za-z0-9_-]{1,147}$/;
 
-/** The app path a share link lands on: the SDK reads it (appos.actors.launched()). */
-export function actorStartPath(actor: string, key: string): string {
-  return `/#appos-actor=${encodeURIComponent(actor)}&k=${key}`;
+/** The app path a share link lands on: the SDK reads it (appos.liveWorkers.launched()). */
+export function liveWorkerStartPath(liveWorker: string, key: string): string {
+  return `/#appos-actor=${encodeURIComponent(liveWorker)}&k=${key}`;
 }
 
 // --- File links: /a/<app DID>/<name>#d=<data>
@@ -275,7 +275,7 @@ export function dataStartPath(data: string): string {
 // in the link's #fragment; requests carry it in a header, never in a URL.
 
 /** Makes an ownerless live file of app `did` holding `data`. */
-export async function createLiveFile(did: string, data: string, hash?: string): Promise<{ id: string; key: string }> {
+export async function createLiveText(did: string, data: string, hash?: string): Promise<{ id: string; key: string }> {
   return cloudJson<{ id: string; key: string }>("/files", {
     method: "POST",
     credentials: "omit",

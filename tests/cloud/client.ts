@@ -7,7 +7,7 @@ export async function auiToken(sub: string, extra: Record<string, string> = {}):
 
 /**
  * A CLI signed in by device login: it holds an accounts access token, trades
- * it for an app token at /api/cloud/cli/token, and calls the actor's routes
+ * it for an app token at /api/cloud/cli/token, and calls the LiveWorker's routes
  * with it. Never an Origin header, never a cookie, no bundle.
  */
 export class Cli {
@@ -33,9 +33,9 @@ export class Cli {
     const res = await this.fetch(path, init);
     return { status: res.status, body: (await res.json().catch(() => null)) as any };
   }
-  /** An actor's CLI URL: one URL that names the app and the actor; its routes sit under it. */
-  static actorUrl(did: string, actor: string) {
-    return `${DASHBOARD}/api/cloud/cli/app/${encodeURIComponent(did)}${actor}`;
+  /** A LiveWorker's CLI URL: one URL that names the app and the LiveWorker; its routes sit under it. */
+  static liveWorkerUrl(did: string, liveWorker: string) {
+    return `${DASHBOARD}/api/cloud/cli/app/${encodeURIComponent(did)}${liveWorker}`;
   }
 }
 
@@ -113,8 +113,8 @@ export class Frame {
     return { status: res.status, headers: res.headers, body: (await res.json().catch(() => null)) as any };
   }
 
-  /** A new actor of `name` owned by this frame's user, in the cloud: its handle path, /actor/<id>. */
-  async actor(name = "Probe"): Promise<string> {
+  /** A new LiveWorker of `name` owned by this frame's user, in the cloud: its handle path, /actor/<id>. */
+  async liveWorker(name = "Probe"): Promise<string> {
     const r = await this.json(`/actors/${name}`, { method: "POST" });
     if (r.status !== 201) throw new Error(`create: ${r.status} ${JSON.stringify(r.body)}`);
     return `/actor/${r.body.id as string}`;

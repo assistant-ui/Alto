@@ -172,7 +172,7 @@ async function forServer(url: URL): Promise<boolean> {
 
 /**
  * Hands a request to the page that made it (packages/appos-host/src/next/page.ts):
- * it sends route handler requests to the app's Web Actor through the backend
+ * it sends route handler requests to the app's server Worker through the backend
  * handle, or runs the server module itself, and model calls to the shell's AI.
  * The response streams back over a MessagePort.
  */

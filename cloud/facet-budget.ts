@@ -1,17 +1,17 @@
-// An actor facet's subrequest budget, kept by its supervisor (worker.ts, AppRunner).
+// A LiveWorker facet's subrequest budget, kept by its supervisor (worker.ts, AppRunner).
 //
 // A Durable Object serves all its concurrent requests from one I/O context, and the runtime charges a
 // subrequest to a request of the facet that is still open. A live client's stream (an SSE response that stays
 // open as long as its page does) is charged every call the facet makes while it is open, whichever request or
 // schedule made it. Once that reaches the facet's cap, every call the facet makes fails with "Too many
 // subrequests by single Worker invocation" until the stream ends. Seen on Board in the cloud: exactly 50 calls
-// (the old cap) after a page opened its stream, every schedule and most requests failed until the actor went idle.
+// (the old cap) after a page opened its stream, every schedule and most requests failed until the LiveWorker went idle.
 //
 // So the facet gets the platform's usual cap, and the supervisor counts what the facet calls through env.appos
 // (every call of that kind is one subrequest) and restarts the facet before the count reaches the cap. A restart
 // ends the facet's open streams, which is what clears their charge; clients reconnect, as after an upgrade.
 // Calls the supervisor can't count (fetch through the network gateway) are covered by the other trigger: the
-// first call that fails on the cap restarts the facet, so it fails once instead of until the actor is idle.
+// first call that fails on the cap restarts the facet, so it fails once instead of until the LiveWorker is idle.
 
 export const FACET_BUDGET = {
   /** The facet's cap (Worker Loader limits.subRequests): the Workers Paid default. */

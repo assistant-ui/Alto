@@ -1,4 +1,4 @@
-// cloud/facet-budget.ts: when the supervisor restarts an actor's facet so a stream it holds never runs it into the
+// cloud/facet-budget.ts: when the supervisor restarts a LiveWorker's facet so a stream it holds never runs it into the
 // subrequest cap (Board in the cloud failed every call, 50 calls after a page opened its stream).
 import { describe, expect, it } from "vitest";
 import { FACET_BUDGET, FacetBudget, isSubrequestLimit } from "../../cloud/facet-budget";

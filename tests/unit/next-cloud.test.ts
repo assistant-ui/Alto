@@ -26,7 +26,7 @@ describe("appos.server", () => {
     expect(parseBackend({ server: { main: "s.js", routes: ["api"] } }).backendError).toMatch("routes");
   });
 
-  it("deploys an app with a server and no actors", async () => {
+  it("deploys an app with a server and no LiveWorkers", async () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.0.0", server: { code: SERVER, routes: ["/api/chat"] } });
     const { record, serverCode } = await verifyDeploy(app.swbn, undefined);
     expect(record.backend).toBeUndefined();

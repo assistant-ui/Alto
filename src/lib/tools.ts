@@ -1,5 +1,5 @@
 import { installBundle, installFromUrl, listApps, replaceBundle, sourceLabel } from "./apps";
-import { createGrain, grainsOf } from "./grains";
+import { createLiveFile, liveFilesOf } from "./live-files";
 import {
   promotionBundle,
   createDevApp,
@@ -106,8 +106,8 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
         const app = (await listApps()).find((a) => a.id === id);
         if (!app) throw new ToolError(`No installed app with id ${id}`);
         // Its most recent file, or a new one if it has none.
-        const grain = (await grainsOf(id))[0] ?? (await createGrain(app, { from: "new" }));
-        host.navigate(`/apps/${grain.id}`);
+        const liveFile = (await liveFilesOf(id))[0] ?? (await createLiveFile(app, { from: "new" }));
+        host.navigate(`/apps/${liveFile.id}`);
       }
       return { ok: true, opened: id };
     },

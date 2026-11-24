@@ -3,18 +3,18 @@ import { serveBackend } from "./backend";
 import {
   CloudError,
   bundleHash,
-  createLiveFile,
+  createLiveText,
   fetchCloudBundle,
   latestCloudBundle,
   loadAccount,
   shareLink,
   signIn,
 } from "./cloud";
-import { parseActorId } from "./actors/model";
-import { getGrain, takeRemoved, updateGrain, type Grain } from "./grains";
+import { parseLiveWorkerId } from "./live-workers/model";
+import { getLiveFile, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
 import { newFile } from "./files";
 import { pickFiles } from "./picker";
-import { allFiles, grainToOpen, mayListFiles } from "./files-app";
+import { allFiles, liveFileToOpen, mayListFiles } from "./files-app";
 import { MAX_FILE_BYTES, byteLength, liveFileUrl } from "../livefile/protocol";
 import { serveLiveFile } from "../livefile/serve";
 import { compareReleases, type Release } from "./swbn/release";
@@ -29,14 +29,14 @@ import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-
 import { forwardFramePinch } from "./frame-pinch";
 import { openExternal } from "./external-link";
 
-/** Where each grain was opened from, when it was a share link: sign-in comes back there. */
+/** Where each live file was opened from, when it was a share link: sign-in comes back there. */
 export const launchLinks = new Map<string, string>();
 
-/** Asks the shell's router to open a grain (Layout listens). */
-export const OPEN_GRAIN = "appos:open-grain";
+/** Asks the shell's router to open a live file (Layout listens). */
+export const OPEN_LIVE_FILE = "appos:open-live-file";
 /** Asks the shell's router to open Settings (Layout listens). */
 export const OPEN_SETTINGS = "appos:open-settings";
-/** Asks the shell to show a file's Share sheet: detail { appId, actor } (Layout listens). */
+/** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */
 export const OPEN_SHARE = "appos:open-share";
 
 const isNewer = (latest: Release, current: InstalledApp) =>
@@ -52,11 +52,11 @@ async function updateFromCloud(appId: string, did: string, name: string, hash: s
 }
 
 /** What the appos-client SDK in an app's frame asks its shell. */
-async function cloudRequest(app: InstalledApp, grain: Grain | undefined, msg: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, msg: Record<string, unknown>): Promise<Record<string, unknown>> {
   // The newest copy: an update may have replaced the bundle since launch.
   const current = (await getApp(app.id)) ?? app;
   const did = current.bundleId;
-  const here = grain?.id ?? app.id;
+  const here = liveFile?.id ?? app.id;
   // Apps from a URL have no bundle, so no build and no cloud backend.
   if (current.remote && msg.type !== "appos:hello" && msg.type !== "appos:new-grain" && msg.type !== "appos:set-title") {
     throw new CloudError("unavailable", "Apps from a URL have no appOS cloud backend.");
@@ -68,25 +68,25 @@ async function cloudRequest(app: InstalledApp, grain: Grain | undefined, msg: Re
         version: current.version ?? "0",
         ...(current.build !== undefined ? { build: current.build } : {}),
         hash: current.remote ? "" : await bundleHash(current.bundle),
-        // The file this frame runs, and local grains deleted since the app last ran.
-        ...(grain
+        // The file this frame runs, and local live files deleted since the app last ran.
+        ...(liveFile
           ? {
               grain: {
-                id: grain.id,
-                kind: grain.kind,
-                primary: grain.primary === true,
-                ...(grain.actor ? { actor: grain.actor } : {}),
-                ...(grain.actors ? { actors: grain.actors } : {}),
-                ...(grain.title ? { title: grain.title } : {}),
+                id: liveFile.id,
+                kind: liveFile.kind,
+                primary: liveFile.primary === true,
+                ...(liveFile.actor ? { actor: liveFile.actor } : {}),
+                ...(liveFile.actors ? { actors: liveFile.actors } : {}),
+                ...(liveFile.title ? { title: liveFile.title } : {}),
               },
             }
           : {}),
         removed: await takeRemoved(app.id),
       };
     case "appos:new-grain": {
-      // A file of this app as Home's New makes it: an actor when the app has them.
-      const made = (await getGrain(await newFile(current)))!;
-      window.dispatchEvent(new CustomEvent(OPEN_GRAIN, { detail: made.id }));
+      // A file of this app as Home's New makes it: a LiveWorker when the app has them.
+      const made = (await getLiveFile(await newFile(current)))!;
+      window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: made.id }));
       return { id: made.id, kind: made.kind };
     }
     case "appos:files-open": {
@@ -100,45 +100,45 @@ async function cloudRequest(app: InstalledApp, grain: Grain | undefined, msg: Re
       // The Files app only: every file's place, never its data (src/lib/files-app.ts).
       if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app lists every file.");
       if (msg.type === "appos:files-all") return { ...(await allFiles(did)) };
-      const id = typeof msg.key === "string" ? await grainToOpen(msg.key) : undefined;
+      const id = typeof msg.key === "string" ? await liveFileToOpen(msg.key) : undefined;
       if (!id) throw new CloudError("no-file", "That file is gone.");
-      window.dispatchEvent(new CustomEvent(OPEN_GRAIN, { detail: id }));
+      window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id }));
       return {};
     }
     case "appos:set-title": {
       // The app names the file it runs, as a document names itself.
       const title = typeof msg.title === "string" ? msg.title.replace(/\s+/g, " ").trim().slice(0, 120) : "";
-      if (grain && title) await updateGrain(grain.id, { title });
+      if (liveFile && title) await updateLiveFile(liveFile.id, { title });
       return {};
     }
     case "appos:share-link": {
-      const actor = typeof msg.actor === "string" ? msg.actor : "";
+      const liveWorker = typeof msg.actor === "string" ? msg.actor : "";
       const key = typeof msg.key === "string" ? msg.key : "";
-      if (!parseActorId(actor) || !/^[A-Za-z0-9_-]{16,64}$/.test(key)) {
-        throw new CloudError("bad-request", "share-link needs an actor id and its key.");
+      if (!parseLiveWorkerId(liveWorker) || !/^[A-Za-z0-9_-]{16,64}$/.test(key)) {
+        throw new CloudError("bad-request", "share-link needs a LiveWorker id and its key.");
       }
-      return { url: shareLink(did, actor, await bundleHash(current.bundle), key) };
+      return { url: shareLink(did, liveWorker, await bundleHash(current.bundle), key) };
     }
     case "appos:share-sheet": {
       // appos.openShare(id): the shell's one Share sheet for the file, the same for every app.
-      const actor = typeof msg.actor === "string" ? msg.actor : "";
-      if (parseActorId(actor)?.host !== "cloud") throw new CloudError("bad-request", "Only files in the appOS cloud are shared here.");
-      window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: app.id, actor } }));
+      const liveWorker = typeof msg.actor === "string" ? msg.actor : "";
+      if (parseLiveWorkerId(liveWorker)?.host !== "cloud") throw new CloudError("bad-request", "Only files in the appOS cloud are shared here.");
+      window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: app.id, liveWorker } }));
       return {};
     }
     case "appos:share-file": {
       // Moves this file to the cloud as a live file: no owner, the link is
       // the key. Already live: its link.
-      if (!grain) throw new CloudError("no-file", "This app runs no file to share.");
-      const now = await getGrain(grain.id);
+      if (!liveFile) throw new CloudError("no-file", "This app runs no file to share.");
+      const now = await getLiveFile(liveFile.id);
       if (!now) throw new CloudError("no-file", "This file is gone.");
-      if (now.kind === "cloud") throw new CloudError("bad-request", "Shared actors share with appos.share().");
+      if (now.kind === "cloud") throw new CloudError("bad-request", "Shared live files share with appos.share().");
       if (now.live) return { url: liveFileUrl(location.origin, now.live.id, now.live.key), created: false };
       const data = typeof msg.data === "string" ? msg.data : undefined;
       if (data === undefined) throw new CloudError("bad-request", "share-file needs the file's data as text.");
       if (byteLength(data) > MAX_FILE_BYTES) throw new CloudError("too-big", `Shared files are capped at ${MAX_FILE_BYTES / 1024} KB.`);
-      const live = await createLiveFile(did, data, await bundleHash(current.bundle));
-      await updateGrain(now.id, { live });
+      const live = await createLiveText(did, data, await bundleHash(current.bundle));
+      await updateLiveFile(now.id, { live });
       return { url: liveFileUrl(location.origin, live.id, live.key), created: true };
     }
     case "appos:sign-in":
@@ -194,7 +194,7 @@ export function sandboxOrigin(key: string): string {
 /**
  * Erases what an app's origin stores (its local data and the sandbox's copy
  * of the bundle), in a hidden boot page. For deleting an app's last local
- * grain. Resolves once the sandbox says it is done.
+ * live file. Resolves once the sandbox says it is done.
  */
 export function eraseOrigin(app: Pick<InstalledApp, "key" | "sandbox">): Promise<void> {
   const origin = sandboxOrigin(app.key);
@@ -225,7 +225,7 @@ export function eraseOrigin(app: Pick<InstalledApp, "key" | "sandbox">): Promise
   });
 }
 
-/** Erases an app origin's data, and forgets what the sandbox held, for grains.ts. */
+/** Erases an app origin's data, and forgets what the sandbox held, for live-files.ts. */
 export async function eraseAppData(app: Pick<InstalledApp, "id" | "key" | "sandbox">): Promise<void> {
   await eraseOrigin(app);
   await updateApp(app.id, { sandbox: undefined });
@@ -267,8 +267,8 @@ export interface LaunchOptions {
   persist?: boolean;
   /** Accept new signing keys and erase the app's data on its origin. */
   takeover?: boolean;
-  /** The grain (file) this frame runs; the SDK reads it (appos.grain()). */
-  grain?: Grain;
+  /** The live file (file) this frame runs; the SDK reads it (appos.liveFile()). */
+  liveFile?: LiveFile;
   /** The frame is a canvas window: its pinches zoom the canvas (src/canvas/pinch.ts). */
   pinchToCanvas?: boolean;
 }
@@ -303,7 +303,7 @@ export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
   { onError, onAppLoaded, onHide, onLocation, onIdentity }: LaunchHandlers,
-  { startPath, persist = true, takeover = false, grain, pinchToCanvas = false }: LaunchOptions = {},
+  { startPath, persist = true, takeover = false, liveFile, pinchToCanvas = false }: LaunchOptions = {},
 ): () => void {
   const origin = sandboxOrigin(app.key);
   const start = takeOpenStart();
@@ -461,7 +461,7 @@ export function launch(
               if (refused === "over-limit") askToRaiseLimit(a);
             },
             // A request found the person no longer on the file: the page hears it (appos.onAccess).
-            (actor) => post({ type: "appos:access", actor, role: null }),
+            (liveWorker) => post({ type: "appos:access", actor: liveWorker, role: null }),
           ),
         );
         post({ type: "appos:backend:reply", id: typeof id === "string" ? id : "" });
@@ -474,7 +474,7 @@ export function launch(
         const id = (event.data as { id?: unknown }).id;
         const reply = (body: Record<string, unknown>) =>
           post({ type: "appos:live-file:reply", id: typeof id === "string" ? id : "", ...body });
-        const g = grain && !app.remote ? await getGrain(grain.id) : undefined;
+        const g = liveFile && !app.remote ? await getLiveFile(liveFile.id) : undefined;
         if (!port || !g?.live) {
           port?.close();
           reply({ error: "not-live", message: "This file is not a live file." });
@@ -568,7 +568,7 @@ export function launch(
         const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;
         const reply = (body: Record<string, unknown>) =>
           post({ type: `${msg.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
-        void cloudRequest(app, grain, msg).then(reply, (e: unknown) =>
+        void cloudRequest(app, liveFile, msg).then(reply, (e: unknown) =>
           reply({
             ...(e instanceof CloudError ? e.details : {}),
             error: (e as { code?: string })?.code ?? "error",

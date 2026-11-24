@@ -4,7 +4,7 @@
 // serves the URL's server through its proxy.
 import { listApps, notifyAppsChanged, type InstalledApp } from "./apps";
 import { req, store } from "./db";
-import { createGrain, grainsOf, type Grain } from "./grains";
+import { createLiveFile, liveFilesOf, type LiveFile } from "./live-files";
 import { normalizeAppUrl } from "./remote";
 import { sandboxOrigin } from "./sandbox";
 import { devUpdateOrigins } from "./swbn/updates";
@@ -17,9 +17,9 @@ export const DEV_REMOTE_ORIGINS: readonly string[] = import.meta.env?.DEV
 
 /**
  * Opens the app at `raw`: its record (made or refreshed from its manifest)
- * and its most recent file, or a new one in Recent. Returns the grain.
+ * and its most recent file, or a new one in Recent. Returns the live file.
  */
-export async function openRemoteApp(raw: string): Promise<Grain> {
+export async function openRemoteApp(raw: string): Promise<LiveFile> {
   const base = normalizeAppUrl(raw, DEV_REMOTE_ORIGINS);
   if (typeof base !== "string") throw new Error(base.error);
   const label = await labelForUrl(base);
@@ -51,5 +51,5 @@ export async function openRemoteApp(raw: string): Promise<Grain> {
   };
   await req((await store("readwrite")).put(app));
   notifyAppsChanged();
-  return (await grainsOf(app.id))[0] ?? (await createGrain(app, { from: "link" }));
+  return (await liveFilesOf(app.id))[0] ?? (await createLiveFile(app, { from: "link" }));
 }

@@ -165,13 +165,13 @@ test("Bob, signed out, opens a share link: it just runs; he signs in, joins and 
   await bob.route("https://avatars.mock.test/**", (route) => route.abort());
   const b = await bob.newPage();
   await b.goto(link);
-  // No install step and no sheet: the actor opens as a file, in a tab.
+  // No install step and no sheet: the LiveWorker opens as a file, in a tab.
   await expect(b).toHaveURL(/\/apps\/[\w-]+$/, { timeout: 20_000 });
   await expect(b.locator(".app-tab.active")).toHaveAttribute("data-publisher", "by simonfarshid.com ✓");
   // Signed out: the app's own sheet asks to sign in.
   await frame(b).getByRole("button", { name: "Sign in with assistant-ui" }).click();
   await completeSignIn(b, "bob");
-  // Back on the link (its #k restored), onto the actor.
+  // Back on the link (its #k restored), onto the LiveWorker.
   await expect.poll(() => strokes(b), { timeout: 30_000 }).toBe(2);
   // On Home: a file in the appOS cloud.
   await openRecentFiles(b);
@@ -201,7 +201,7 @@ test("Bob, signed out, opens a share link: it just runs; he signs in, joins and 
   await expect.poll(() => strokes(b), { timeout: 20_000 }).toBe(4);
 });
 
-test("Bob's new board is a new file, his alone, in a cloud actor", async () => {
+test("Bob's new board is a new file, his alone, in a cloud LiveWorker", async () => {
   const b = bob.pages()[0];
   const before = new URL(b.url()).pathname;
   await frame(b).locator("summary[aria-label=More]").click();

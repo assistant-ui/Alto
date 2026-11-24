@@ -73,7 +73,7 @@ export function DropToInstall() {
         }
       }
     };
-    // A file opened with installed appOS just runs: its grain goes to Recent.
+    // A file opened with installed appOS just runs: its live file goes to Recent.
     const open = async (files: File[]) => {
       for (const file of files) {
         try {

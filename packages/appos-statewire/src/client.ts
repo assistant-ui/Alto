@@ -1,9 +1,9 @@
-// appos-statewire/client: a Statewire transport to an appOS actor.
+// appos-statewire/client: a Statewire transport to an appOS LiveWorker.
 //
-//   const board = await appos.actors.open(id);
+//   const board = await appos.liveWorkers.open(id);
 //   const { state, commands } = useStatewire({ transport: cloudTransport(board) });
 //
-// The transport is StatewireHttp (SSE + POST frames) on the actor's /sw
+// The transport is StatewireHttp (SSE + POST frames) on the LiveWorker's /sw
 // path, sent through the backend handle (backend.fetch): the backend has no
 // URL, so nothing here goes through the page's fetch. The shell adds the app
 // token and this build's version to every request, /frames included, and
@@ -11,20 +11,20 @@
 // is Statewire's own (Statewire-Version and Statewire-Protocol headers), on
 // top of the cloud's upgrade rules.
 import { StatewireHttp, type Statewire } from "statewire";
-import { backend, explain, CloudError, type Actor } from "appos-client";
+import { backend, explain, CloudError, type LiveWorker } from "appos-client";
 
 type HttpOptions = Parameters<typeof StatewireHttp>[0];
 
 type Commands = Statewire.Commands;
 
 export function cloudTransport<TState = unknown, TCommands extends Commands = Commands>(
-  actor: Actor,
+  liveWorker: LiveWorker,
   options: Omit<HttpOptions, "url" | "fetch"> = {},
 ) {
   return StatewireHttp<TState, TCommands>({
     ...options,
     // A backend path, not a URL: only backend.fetch understands it.
-    url: `${actor.path}/sw`,
+    url: `${liveWorker.path}/sw`,
     fetch: async (input: RequestInfo | URL, init: RequestInit = {}) => {
       // Statewire passes `${url}/stream` and `${url}/frames`: backend paths.
       if (typeof input !== "string") throw new TypeError("cloudTransport sends backend paths only.");

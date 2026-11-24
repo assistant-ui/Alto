@@ -1,16 +1,16 @@
-// The user's files (01-spec/01-app-files.md): every actor the user has on
+// The user's files (01-spec/01-app-files.md): every LiveWorker the user has on
 // every host the shell is signed in to, and the files on this device
-// (grains). Home shows apps (app-centric, decision 26); the files are in each
+// (live files). Home shows apps (app-centric, decision 26); the files are in each
 // app's App info, in Recent files on Home, and in the Files app. A file opens
 // its app bound to it. An app opened without a file follows the home rule:
 // an app with appos.home opens its home file on the default host, made on
 // first open; others open their last-used file (or workspace), or a new one.
-import { CLOUD, parseActorId, type Role } from "./actors/model";
-import { actorHosts, defaultActorHost, type ActorEntry, type AppRef, type HostFile } from "./actors/hosts";
+import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
+import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
 import { fetchBundle, getApp, installBundle, listApps, type AppSummary, type InstalledApp } from "./apps";
-import { actorCall, backendApp, listActors, listTrash, newActor, type TrashEntry } from "./backend";
+import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, type TrashEntry } from "./backend";
 import { CloudError, cloudFiles, loadAccount } from "./cloud";
-import { createGrain, deleteActorGrains, deleteGrain, findActorGrain, grainsOf, hiddenActors, hideActor, listGrains, newGrain, type Eraser, type Grain } from "./grains";
+import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, newLiveFile, type Eraser, type LiveFile } from "./live-files";
 import { innerBundle, isSigned, parseSignedBundle } from "./swbn/integrity";
 import { readManifest } from "./swbn/manifest";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
@@ -20,19 +20,19 @@ export type FileHost = string;
 export const DEVICE = "device";
 
 export interface HomeFile {
-  /** Its actor's id, or its grain's id for a file on this device. */
+  /** Its LiveWorker's id, or its live file's id for a file on this device. */
   key: string;
   app: AppSummary;
   title: string;
   host: FileHost;
-  /** The actor it is, if it is one. */
-  actor?: string;
+  /** The LiveWorker it is, if it is one. */
+  liveWorker?: string;
   /** The user's role in it, as its host lists it (unknown for one only this device remembers). */
   role?: Role;
-  /** This device's grain for it, once opened here. */
-  grain?: Grain;
+  /** This device's live file for it, once opened here. */
+  liveFile?: LiveFile;
   home?: true;
-  /** A workspace: the actors it names (Home shows it instead of them). */
+  /** A workspace: the LiveWorkers it names (Home shows it instead of them). */
   workspace?: string[];
   /** When it was last opened here (or made). */
   at?: number;
@@ -45,78 +45,78 @@ export interface HomeFile {
 export const hostLabel = (host: FileHost) => (host === DEVICE ? "This device" : host === CLOUD ? "appOS cloud" : host);
 
 /** Where a file is stored, in words: its host, and how it is shared. */
-export function fileLocation(f: Pick<HomeFile, "host" | "role" | "grain" | "workspace">): string {
+export function fileLocation(f: Pick<HomeFile, "host" | "role" | "liveFile" | "workspace">): string {
   if (f.workspace) return `Workspace on ${hostLabel(DEVICE).toLowerCase()} · ${f.workspace.length} files`;
-  if (f.grain?.live) return `${hostLabel(CLOUD)} · shared by link`;
+  if (f.liveFile?.live) return `${hostLabel(CLOUD)} · shared by link`;
   if (f.role && f.role !== "owner") return `${hostLabel(f.host)} · shared with you`;
   return hostLabel(f.host);
 }
 
 /**
- * Home's list: each app's actors (by app id) and this device's grains, one
- * entry per file, most recently opened first. A grain of an actor is that
- * actor's file; actors no host lists any more still show from their grain.
+ * Home's list: each app's LiveWorkers (by app id) and this device's live files, one
+ * entry per file, most recently opened first. A live file of a LiveWorker is that
+ * LiveWorker's file; LiveWorkers no host lists any more still show from their live file.
  * `others`: hosts' files of apps not on this device, shown with the app their
  * host names.
  */
-export function homeFiles(apps: AppSummary[], grains: Grain[], actors: Map<string, ActorEntry[]>, hidden: ReadonlySet<string> = new Set(), others: HostFile[] = []): HomeFile[] {
+export function homeFiles(apps: AppSummary[], liveFiles: LiveFile[], liveWorkers: Map<string, LiveWorkerEntry[]>, hidden: ReadonlySet<string> = new Set(), others: HostFile[] = []): HomeFile[] {
   const byId = new Map(apps.map((a) => [a.id, a]));
   const out = new Map<string, HomeFile>();
   const installed = new Set(apps.map((a) => a.bundleId));
   for (const f of others) {
-    const ref = parseActorId(f.id);
+    const ref = parseLiveWorkerId(f.id);
     if (!ref || installed.has(f.app.did)) continue;
     const app = { id: "", key: f.app.did, bundleId: f.app.did, name: f.app.name ?? f.name, size: 0, addedAt: 0 } as AppSummary;
-    out.set(f.id, { key: f.id, app, title: app.name, host: ref.host, actor: f.id, role: f.role, ...(f.home ? { home: true as const } : {}), install: f.app });
+    out.set(f.id, { key: f.id, app, title: app.name, host: ref.host, liveWorker: f.id, role: f.role, ...(f.home ? { home: true as const } : {}), install: f.app });
   }
-  for (const g of grains) {
+  for (const g of liveFiles) {
     const app = byId.get(g.app);
     if (!app) continue;
-    const host = g.actor ? (parseActorId(g.actor)?.host ?? CLOUD) : g.live ? CLOUD : DEVICE;
+    const host = g.actor ? (parseLiveWorkerId(g.actor)?.host ?? CLOUD) : g.live ? CLOUD : DEVICE;
     const key = g.actor ?? g.id;
-    // Two grains of one actor: the most recent wins.
+    // Two live files of one LiveWorker: the most recent wins.
     const at = g.openedAt ?? g.createdAt;
     const had = out.get(key);
     if (had && (had.at ?? 0) >= at) continue;
-    out.set(key, { key, app, title: g.title || app.name, host, ...(g.actor ? { actor: g.actor } : {}), ...(g.actors ? { workspace: g.actors } : {}), grain: g, at });
+    out.set(key, { key, app, title: g.title || app.name, host, ...(g.actor ? { liveWorker: g.actor } : {}), ...(g.actors ? { workspace: g.actors } : {}), liveFile: g, at });
   }
-  for (const [appId, entries] of actors) {
+  for (const [appId, entries] of liveWorkers) {
     const app = byId.get(appId);
     if (!app) continue;
     for (const e of entries) {
-      const ref = parseActorId(e.id);
+      const ref = parseLiveWorkerId(e.id);
       if (!ref) continue;
       const had = out.get(e.id);
       out.set(e.id, {
         key: e.id,
         app,
-        title: had?.grain?.title || app.name,
+        title: had?.liveFile?.title || app.name,
         host: ref.host,
-        actor: e.id,
+        liveWorker: e.id,
         role: e.role,
-        ...(had?.grain ? { grain: had.grain, at: had.at } : {}),
+        ...(had?.liveFile ? { liveFile: had.liveFile, at: had.at } : {}),
         ...(e.home ? { home: true as const } : {}),
         ...(typeof e.size === "number" ? { size: e.size } : {}),
       });
     }
   }
-  // A workspace's actors show as the workspace.
-  const inWorkspace = new Set(grains.filter((g) => g.actors && byId.has(g.app)).flatMap((g) => g.actors!));
+  // A workspace's LiveWorkers show as the workspace.
+  const inWorkspace = new Set(liveFiles.filter((g) => g.actors && byId.has(g.app)).flatMap((g) => g.actors!));
   // Removed from Home here, or in the cloud's Trash.
-  return [...out.values()].filter((f) => !f.actor || (!inWorkspace.has(f.actor) && !hidden.has(f.actor))).sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
+  return [...out.values()].filter((f) => !f.liveWorker || (!inWorkspace.has(f.liveWorker) && !hidden.has(f.liveWorker))).sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
 }
 
 /**
- * Every installed app's actors and its cloud Trash, by app id (apps from a
+ * Every installed app's LiveWorkers and its cloud Trash, by app id (apps from a
  * URL have none), and `others`: every host's files of apps not on this device.
  */
-export async function listAllActors(): Promise<{ actors: Map<string, ActorEntry[]>; trash: Map<string, TrashEntry[]>; others: HostFile[] }> {
+export async function listAllLiveWorkers(): Promise<{ actors: Map<string, LiveWorkerEntry[]>; trash: Map<string, TrashEntry[]>; others: HostFile[] }> {
   const apps = await listApps();
   const installed = new Set(apps.map((a) => a.bundleId));
   // A host that doesn't answer (or predates GET /files) lists nothing.
   const others = Promise.all([
     loadAccount().then((a) => (a.status === "signed-in" ? cloudFiles() : [])).catch(() => []),
-    ...actorHosts().map((h) => h.files().catch(() => [])),
+    ...liveWorkerHosts().map((h) => h.files().catch(() => [])),
   ]).then((l) => l.flat().filter((f) => !installed.has(f.app.did)));
   const lists = await Promise.all(
     apps
@@ -124,7 +124,7 @@ export async function listAllActors(): Promise<{ actors: Map<string, ActorEntry[
       .map(async (a) => {
         const full = await getApp(a.id);
         const b = full && backendApp(full);
-        return [a.id, b ? await listActors(b) : [], b ? await listTrash(b) : []] as const;
+        return [a.id, b ? await listLiveWorkers(b) : [], b ? await listTrash(b) : []] as const;
       }),
   );
   return { actors: new Map(lists.map(([id, l]) => [id, l])), trash: new Map(lists.map(([id, , t]) => [id, t])), others: await others };
@@ -153,7 +153,7 @@ export async function installRef(ref: AppRef): Promise<AppSummary> {
 
 /** What Delete does to a file: "trash" (the cloud), "delete" (for good: another host, this device), or "remove" (only from Home here). */
 export function deleteKind(f: HomeFile): "trash" | "delete" | "remove" {
-  if (!f.actor || f.workspace) return "delete";
+  if (!f.liveWorker || f.workspace) return "delete";
   // Its app isn't here to delete it with.
   if (f.install || (f.role && f.role !== "owner")) return "remove";
   return f.host === CLOUD ? "trash" : "delete";
@@ -163,29 +163,29 @@ export function deleteKind(f: HomeFile): "trash" | "delete" | "remove" {
 export async function signedInTo(host: FileHost): Promise<boolean> {
   if (host === DEVICE) return true;
   if (host === CLOUD) return (await loadAccount()).status === "signed-in";
-  return actorHosts().some((h) => h.id === host);
+  return liveWorkerHosts().some((h) => h.id === host);
 }
 
 /**
  * Deletes a Home file. A file on this device (or a workspace, or a live
- * file) goes from this device. An actor its user owns is deleted on its host
+ * file) goes from this device. A LiveWorker its user owns is deleted on its host
  * (the cloud's goes to Trash); one shared with them leaves this Home only.
  * Throws the host's refusal; the file stays.
  */
 export async function deleteFile(f: HomeFile, erase: Eraser): Promise<void> {
   const kind = deleteKind(f);
-  if (!f.actor || f.workspace) return f.grain ? deleteGrain(f.grain.id, erase) : undefined;
-  if (kind === "remove") return hideActor(f.actor, erase);
+  if (!f.liveWorker || f.workspace) return f.liveFile ? deleteLiveFile(f.liveFile.id, erase) : undefined;
+  if (kind === "remove") return hideLiveWorker(f.liveWorker, erase);
   if (!(await signedInTo(f.host))) throw new Error(`Sign in to ${hostLabel(f.host)} to delete.`);
   const app = await getApp(f.app.id);
   if (!app) throw new Error("That app is gone.");
   try {
-    await actorCall(backendApp(app), f.actor, "_delete", { title: f.title });
+    await liveWorkerCall(backendApp(app), f.liveWorker, "_delete", { title: f.title });
   } catch (e) {
     // Gone from its host already: only this device remembered it.
     if (!(e instanceof CloudError && e.code === "no-actor")) throw e;
   }
-  await deleteActorGrains(f.actor, erase);
+  await deleteLiveWorkerLiveFiles(f.liveWorker, erase);
 }
 
 /** A file in the cloud's Trash. */
@@ -210,32 +210,32 @@ export function trashFiles(apps: AppSummary[], trash: Map<string, TrashEntry[]>)
 export async function restoreFile(t: TrashFile): Promise<void> {
   const app = await getApp(t.app.id);
   if (!app) throw new Error("That app is gone.");
-  await actorCall(backendApp(app), t.key, "_restore");
-  await createGrain(app, { kind: "cloud", actor: t.key, from: "home", ...(t.title !== app.name ? { title: t.title } : {}) });
+  await liveWorkerCall(backendApp(app), t.key, "_restore");
+  await createLiveFile(app, { kind: "cloud", actor: t.key, from: "home", ...(t.title !== app.name ? { title: t.title } : {}) });
 }
 
 /** Delete now: gone for good, before its 30 days. */
 export async function purgeFile(t: TrashFile): Promise<void> {
   const app = await getApp(t.app.id);
   if (!app) throw new Error("That app is gone.");
-  await actorCall(backendApp(app), t.key, "_purge");
+  await liveWorkerCall(backendApp(app), t.key, "_purge");
 }
 
-/** This device's grain for an actor file: the one it has, or a new one. Returns the grain's id to open. */
-export async function grainForActor(app: Pick<InstalledApp, "id" | "bundleId" | "name">, actor: string, from: Grain["from"] = "home"): Promise<string> {
-  return ((await findActorGrain(app.id, actor)) ?? (await createGrain(app, { kind: "cloud", actor, from }))).id;
+/** This device's live file for a LiveWorker file: the one it has, or a new one. Returns the live file's id to open. */
+export async function liveFileForLiveWorker(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorker: string, from: LiveFile["from"] = "home"): Promise<string> {
+  return ((await findLiveWorkerLiveFile(app.id, liveWorker)) ?? (await createLiveFile(app, { kind: "cloud", actor: liveWorker, from }))).id;
 }
 
-/** Opens a Home file: the grain id to navigate to. */
+/** Opens a Home file: the live file id to navigate to. */
 export async function openHomeFile(f: HomeFile): Promise<string> {
-  if (f.grain) return f.grain.id;
+  if (f.liveFile) return f.liveFile.id;
   const app = f.install ? await installRef(f.install) : f.app;
-  return grainForActor(app, f.actor!);
+  return liveFileForLiveWorker(app, f.liveWorker!);
 }
 
 export interface HomeDeps {
-  /** The app's actors on every host. */
-  list(): Promise<ActorEntry[]>;
+  /** The app's LiveWorkers on every host. */
+  list(): Promise<LiveWorkerEntry[]>;
   /** Its home file on the default host: the one there is, or a new one. */
   create(): Promise<{ id: string }>;
   /** "cloud" or a host's name. */
@@ -246,16 +246,16 @@ export interface HomeDeps {
  * The home rule: the app's one home file. The default host's when it has
  * one, else the one another host has; made on the default host only when no
  * host has one yet (or, when the default host can't make it, the error).
- * Returns the actor id.
+ * Returns the LiveWorker id.
  */
 export async function homeFile(deps: HomeDeps): Promise<string> {
   const homes = (await deps.list()).filter((e) => e.home);
-  const here = homes.find((e) => parseActorId(e.id)?.host === deps.defaultHost) ?? homes[0];
+  const here = homes.find((e) => parseLiveWorkerId(e.id)?.host === deps.defaultHost) ?? homes[0];
   if (here) return here.id;
   return (await deps.create()).id;
 }
 
-/** The class an app's new actors are: the first its manifest declares. */
+/** The class an app's new LiveWorkers are: the first its manifest declares. */
 function firstClass(app: InstalledApp): string | undefined {
   try {
     return Object.keys(readManifest(innerBundle(new Uint8Array(app.bundle))).actors ?? {})[0];
@@ -274,31 +274,31 @@ export async function openApp(appId: string): Promise<string> {
   const app = await getApp(appId);
   if (!app) throw new Error("That app is gone.");
   const b = backendApp(app);
-  const actors = app.remote ? [] : await listActors(b);
+  const liveWorkers = app.remote ? [] : await listLiveWorkers(b);
   if (app.home) {
     const cls = firstClass(app);
-    const actor = await homeFile({
-      list: async () => actors,
-      create: () => (cls ? newActor(b, cls, { home: true }) : Promise.reject(new Error(`${app.name} has no home file on any host yet.`))),
-      defaultHost: defaultActorHost(),
+    const liveWorker = await homeFile({
+      list: async () => liveWorkers,
+      create: () => (cls ? newLiveWorker(b, cls, { home: true }) : Promise.reject(new Error(`${app.name} has no home file on any host yet.`))),
+      defaultHost: defaultLiveWorkerHost(),
     });
-    return grainForActor(app, actor);
+    return liveFileForLiveWorker(app, liveWorker);
   }
-  const own = homeFiles([app], await grainsOf(app.id), new Map([[app.id, actors]]), await hiddenActors());
+  const own = homeFiles([app], await liveFilesOf(app.id), new Map([[app.id, liveWorkers]]), await hiddenLiveWorkers());
   // Newest first: the one opened last here.
   if (own.length) return openHomeFile(own[0]);
   return newFile(app);
 }
 
-/** New: an actor on the default host when the app has actors, else a file on this device. Returns the grain id. */
+/** New: a LiveWorker on the default host when the app has LiveWorkers, else a file on this device. Returns the live file id. */
 export async function newFile(app: InstalledApp): Promise<string> {
   const cls = app.remote ? undefined : firstClass(app);
-  if (!cls) return (await newGrain(app)).id;
+  if (!cls) return (await newLiveFile(app)).id;
   try {
-    return await grainForActor(app, (await newActor(backendApp(app), cls)).id, "new");
+    return await liveFileForLiveWorker(app, (await newLiveWorker(backendApp(app), cls)).id, "new");
   } catch (e) {
     // No host to make it on (signed out of the cloud, or no cloud here): a file on this device, and the app says why.
-    if (e instanceof CloudError && (e.code === "signed-out" || e.code === "unavailable")) return (await newGrain(app)).id;
+    if (e instanceof CloudError && (e.code === "signed-out" || e.code === "unavailable")) return (await newLiveFile(app)).id;
     throw e;
   }
 }
@@ -307,7 +307,7 @@ export async function newFile(app: InstalledApp): Promise<string> {
 
 /** One file as the Files app sees it: where it is and what it is, never its data. */
 export interface IndexedFile {
-  /** Its actor's id, or its grain's id: what appos.files.openInApp() takes. */
+  /** Its LiveWorker's id, or its live file's id: what appos.files.openInApp() takes. */
   key: string;
   title: string;
   app: { did: string; name: string; icon?: string };
@@ -346,16 +346,16 @@ export function fileIndex(files: HomeFile[], savedHosts: string[]): FileIndex {
       location: fileLocation(f),
       ...(f.size !== undefined ? { size: f.size } : {}),
       ...(f.at !== undefined ? { at: f.at } : {}),
-      ...(f.grain?.live || (f.role && f.role !== "owner") ? { shared: true as const } : {}),
+      ...(f.liveFile?.live || (f.role && f.role !== "owner") ? { shared: true as const } : {}),
       ...(f.workspace ? { workspace: f.workspace.length } : {}),
       ...(f.install ? { install: true as const } : {}),
     })),
   };
 }
 
-/** Every file, as Home lists them: this device's grains and every host's actors, without Trash and what was removed from Home. */
+/** Every file, as Home lists them: this device's live files and every host's LiveWorkers, without Trash and what was removed from Home. */
 export async function loadAllFiles(): Promise<HomeFile[]> {
-  const [apps, grains, hidden, all] = await Promise.all([listApps(), listGrains(), hiddenActors(), listAllActors()]);
+  const [apps, liveFiles, hidden, all] = await Promise.all([listApps(), listLiveFiles(), hiddenLiveWorkers(), listAllLiveWorkers()]);
   const trashed = trashFiles(apps, all.trash).map((t) => t.key);
-  return homeFiles(apps, grains, all.actors, new Set([...hidden, ...trashed]), all.others);
+  return homeFiles(apps, liveFiles, all.actors, new Set([...hidden, ...trashed]), all.others);
 }

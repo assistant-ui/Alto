@@ -158,7 +158,7 @@ export const STORE_ID = "store";
 
 export const isStoreId = (id: string) => id === STORE_ID;
 
-/** Built-in apps' tabs (terminals, browsers, the App Store): shell UI, not grains. */
+/** Built-in apps' tabs (terminals, browsers, the App Store): shell UI, not live files. */
 export const isBuiltinId = (id: string) => isTerminalId(id) || isBrowserId(id) || isStoreId(id);
 
 const randomHex = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, "0")).join("");

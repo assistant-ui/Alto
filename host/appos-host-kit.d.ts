@@ -71,7 +71,7 @@ export interface Claims {
   user: string;
   roles: Role[];
 }
-export interface ActorRef {
+export interface LiveWorkerRef {
   host: string;
   name: string;
   key: string;
@@ -79,20 +79,20 @@ export interface ActorRef {
 /** "cloud": the appOS cloud's name in actor ids. Other hosts are named by their URL's host. */
 export declare const CLOUD: "cloud";
 /** "<host>-<Class>-<key>", as apps see it. */
-export declare function actorId(ref: ActorRef): string;
-export declare function parseActorId(id: unknown): ActorRef | undefined;
+export declare function liveWorkerId(ref: LiveWorkerRef): string;
+export declare function parseLiveWorkerId(id: unknown): LiveWorkerRef | undefined;
 /** "<Class>-<key>": an id on a host's own wire, without the host. */
-export declare function hostActorId(ref: Omit<ActorRef, "host">): string;
-export declare function parseHostActorId(id: unknown): Omit<ActorRef, "host"> | undefined;
+export declare function hostLiveWorkerId(ref: Omit<LiveWorkerRef, "host">): string;
+export declare function parseHostLiveWorkerId(id: unknown): Omit<LiveWorkerRef, "host"> | undefined;
 export declare function isRole(r: unknown): r is Role;
-export interface ActorEntry {
+export interface LiveWorkerEntry {
   id: string;
   name: string;
   role: Role;
   url?: string;
   home?: true;
 }
-export interface ActorHostRequest {
+export interface LiveWorkerHostRequest {
   method: string;
   path: string;
   headers: Headers;
@@ -103,19 +103,19 @@ export interface HostedApp {
   did: string;
   bundle?: ArrayBuffer;
 }
-export interface ActorHost {
+export interface LiveWorkerHost {
   readonly id: string;
   create(app: HostedApp, name: string, opts?: { home?: boolean }): Promise<{ id: string }>;
-  list(app: HostedApp): Promise<ActorEntry[]>;
+  list(app: HostedApp): Promise<LiveWorkerEntry[]>;
   files(): Promise<HostFile[]>;
-  fetch(app: HostedApp, ref: ActorRef, req: ActorHostRequest): Promise<Response>;
+  fetch(app: HostedApp, ref: LiveWorkerRef, req: LiveWorkerHostRequest): Promise<Response>;
 }
 export interface AppRef {
   did: string;
   name?: string;
   src: string;
 }
-export interface HostFile extends ActorEntry {
+export interface HostFile extends LiveWorkerEntry {
   app: AppRef;
 }
 export interface CloudSide {
@@ -124,10 +124,10 @@ export interface CloudSide {
   declared(): Promise<boolean>;
   link(id: string): Promise<string>;
 }
-export declare function registerActorHost(host: ActorHost): () => void;
-export declare function setDefaultActorHost(id: string | undefined): void;
-export declare function routeActor(app: HostedApp, req: ActorHostRequest, cloud: CloudSide): Promise<Response | undefined>;
-export declare function createActor(
+export declare function registerLiveWorkerHost(host: LiveWorkerHost): () => void;
+export declare function setDefaultLiveWorkerHost(id: string | undefined): void;
+export declare function routeLiveWorker(app: HostedApp, req: LiveWorkerHostRequest, cloud: CloudSide): Promise<Response | undefined>;
+export declare function createLiveWorker(
   app: HostedApp,
   name: string,
   cloud: CloudSide,
@@ -154,15 +154,15 @@ export declare class HostError extends Error {
   readonly code: string;
   readonly status: number;
 }
-export declare class ActorHostClient implements ActorHost {
+export declare class LiveWorkerHostClient implements LiveWorkerHost {
   /** The host's name in actor ids: its URL's host. */
   readonly id: string;
   constructor(config: { url: string; token: string; key: CryptoKeyPair }, deps?: { fetch?: typeof fetch });
   readonly origin: string;
   create(app: HostedApp, name: string, opts?: { home?: boolean }): Promise<{ id: string }>;
-  list(app: HostedApp): Promise<ActorEntry[]>;
+  list(app: HostedApp): Promise<LiveWorkerEntry[]>;
   files(): Promise<HostFile[]>;
-  fetch(app: HostedApp, ref: ActorRef, req: ActorHostRequest): Promise<Response>;
+  fetch(app: HostedApp, ref: LiveWorkerRef, req: LiveWorkerHostRequest): Promise<Response>;
 }
 
 // --- Test helpers: signed bundles

@@ -11,7 +11,7 @@ page (`apps/docs/content/01-spec/02-signing.md`).
 
 There is no install step. Home shows apps (app-centric, Nov 20): opening
 one goes straight into its home file (`appos.home`), its last-used file, or
-a new one. Recent files on Home lists every actor on every host the shell is
+a new one. Recent files on Home lists every LiveWorker on every host the shell is
 signed in to and the files on this device (`src/lib/files.ts`,
 `docs/backend.md` "Files"); App info lists an app's files and where each is
 stored. The Files app (`apps/files`, in the App Store) lists every app's
@@ -27,7 +27,7 @@ relative to it) and the pages. A page answers `{ type: "lightbox:inspect",
 id, x, y }` from its parent with `{ type: "lightbox:inspected", id, element,
 crop }` (a PNG data URL), since the app can't read another origin's DOM. A
 pin is `POST feedback { pin, crop }`; `GET pins` lists them with a state and
-label. A host can serve the app an actor whose `/source` answers a signed
+label. A host can serve the app a LiveWorker whose `/source` answers a signed
 source URL (nomOS does: its release's design scenes, pins as threads to nom).
 Typed URLs and file links (`/a/<did>/<name>#d=<base64url URL>`) work too.
 
@@ -69,8 +69,8 @@ pnpm sandbox    # sandbox on :10032 (<key>.localhost:10032 per app)
   (streamable HTTP, `Authorization: Bearer <token>`). Calls run in the
   newest open dashboard tab.
 - **Documents**: Markdown documents agents read and write, for specs
-  written together. Each is a live file of the Markdown app in the appOS
-  cloud (`/f/<id>#k=<key>`), so an open copy shows every write at once.
+  written together. Each is a live file of the Markdown app shared by link
+  (`/f/<id>#k=<key>`), so an open copy shows every write at once.
   The dev server runs `list_documents`, `read_document`, `write_document`
   (`baseRev`: a stale write gets 409 with the current text),
   `create_document` and `add_document` (by link) itself, as MCP tools and
@@ -125,8 +125,8 @@ Codex and Claude Code.
 
 ## Cloud backends
 
-A bundle can carry actors (`appos.actors` in its manifest). The cloud
-worker `appos-cloud` (`cloud/`) runs each actor as a Durable Object facet
+A bundle can carry LiveWorkers (`appos.actors` in its manifest). The cloud
+worker `appos-cloud` (`cloud/`) runs each LiveWorker as a Durable Object facet
 with its own SQLite, loaded with
 the Worker Loader from the verified bundle. Apps use `appos-client`
 (`packages/appos-client`) and, for shared state, `appos-statewire`. A
@@ -151,7 +151,7 @@ An unchanged Next.js app builds into an appOS app: `pnpm appos pack|sign|push|de
 <dir>` on a Next.js folder runs `next build` with appOS's build adapter
 (`NEXT_ADAPTER_PATH`, `appos-host/next`), which writes `.next/appos/`.
 Prerendered pages and static files become the bundle; route handlers become
-one `export default { fetch }` module, the app's Web Actor in the appOS cloud
+one `export default { fetch }` module, the app's server Worker in the appOS cloud
 (in the page when there is no cloud). `streamText({ model: "openai/gpt-5" })`
 keeps the AI SDK's stock gateway provider; appOS's AI gateway answers it,
 with the user's own AI key and the app's daily spend limit.
@@ -211,18 +211,18 @@ nomOS's Calls page uses it (`apps/riff/src/lib/embed.ts`).
 `apps/markdown` (did:web:appos.assistant-ui.workers.dev:apps:markdown, DID
 document `public/apps/markdown/did.json`) is a Markdown viewer and editor:
 each file is one document, kept in the app origin's IndexedDB under the
-grain id, titled by its first H1. New makes a file; Import or a dropped .md
+live file id, titled by its first H1. New makes a file; Import or a dropped .md
 fills an empty one, else opens as a new file; Copy link moves the document
-to the cloud as a live file and copies its short link.
+to the cloud, shared by link, and copies its short link.
 Install: `https://appos.assistant-ui.workers.dev/?install=/apps/markdown/markdown.swbn`.
 Release: `pnpm markdown:publish` signs the next build into
 `public/apps/markdown/` with `~/.config/appos/keys/appos-markdown.pem`
 (nomOS secret `APPOS_MARKDOWN_KEY`); commit and push.
 
-Live files, `/f/<id>#k=<key>`, have no owner and need no account: the link
-is the capability, and anyone who has it opens the document and edits it
-live (`appos.shareFile()`, `appos.liveFile()`; docs/backend.md, "Live
-files"). The key stays in the fragment, so no server sees it. Old file links,
+Live files shared by link, `/f/<id>#k=<key>`, have no owner and need no
+account: the link is the capability, and anyone who has it opens the document
+and edits it live (`appos.shareFile()`, `appos.liveText()`; docs/backend.md,
+"Shared by link"). The key stays in the fragment, so no server sees it. Old file links,
 `/a/<app DID>/<name>#d=<data>`, still open (`appos.launchData()`), but
 Markdown no longer makes them.
 

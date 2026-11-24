@@ -17,7 +17,7 @@
 //   appos origin <did> [--sandbox <origin template>]
 //   appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard url>]
 //                 the server env (not NEXT_PUBLIC_*) of a Next.js app's .env files, for
-//                 its Web Actor in the appOS cloud; signed with the app's key, never bundled
+//                 its server Worker in the appOS cloud; signed with the app's key, never bundled
 //
 // A folder is built first if it has a package.json "build" script (or a
 // vite.config.* when run from the appOS repo), then dist/ (or build/, out/,
@@ -56,7 +56,7 @@ function usage(code = 1) {
       "  appos keygen [<keyfile>] [--did did:web:<host>[:path]]\n" +
       "  appos origin <did>\n" +
       "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
-      "             the app server's env (not NEXT_PUBLIC_*), for its Web Actor in the appOS cloud\n" +
+      "             the app server's env (not NEXT_PUBLIC_*), for its server Worker in the appOS cloud\n" +
       "  appos --version\n" +
       "  token: --token, $APPOS_TOKEN, or .appos-token in the appOS repo\n" +
       "  url:   --url, $APPOS_URL, default http://localhost:10031\n" +

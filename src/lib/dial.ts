@@ -1,4 +1,4 @@
-// A stream attach (an actor's /sw/stream) that gets no answer is given up after DIAL_MS, so Statewire redials at
+// A stream attach (a LiveWorker's /sw/stream) that gets no answer is given up after DIAL_MS, so Statewire redials at
 // once instead of waiting out its own 30 s: a host that restarted leaves the connection the browser reuses dead,
 // and a new dial opens a fresh one. Only the wait for the response head is limited; the stream after it isn't.
 

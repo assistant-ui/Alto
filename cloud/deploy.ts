@@ -29,21 +29,21 @@ export interface Deployed {
    */
   highest: Release | string;
   identity: VerifiedIdentity;
-  /** appos.actors, if the app has actors. */
+  /** appos.actors, if the app has LiveWorkers. */
   backend?: BackendInfo;
-  /** appos.server, if the app has one: its module runs as the app's Web Actor. */
+  /** appos.server, if the app has one: its module runs as the app's server Worker. */
   server?: ServerInfo & { codeHash: string };
   /** appos.update of this version: the feed the host reads for upgrades. */
   update?: string;
   network: "none" | string[];
-  /** SHA-256 of the actors' module text, hex; checked again before it runs ("" without actors). */
+  /** SHA-256 of the LiveWorkers' module text, hex; checked again before it runs ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
 }
 
 export interface DeployResult {
   record: Deployed;
-  /** The actors' module ("" without actors). */
+  /** The LiveWorkers' module ("" without LiveWorkers). */
   code: string;
   /** appos.server's module, if any. */
   serverCode?: string;
@@ -117,9 +117,9 @@ export async function verifyDeploy(
       throw new DeployError(`${main} is not UTF-8 text.`, "backend");
     }
   };
-  const actors = manifest.backend && moduleText(manifest.backend.main);
+  const liveWorkers = manifest.backend && moduleText(manifest.backend.main);
   const server = manifest.server && moduleText(manifest.server.main);
-  const code = actors?.text ?? "";
+  const code = liveWorkers?.text ?? "";
   return {
     record: {
       did,
@@ -133,7 +133,7 @@ export async function verifyDeploy(
       ...(manifest.server && server ? { server: { ...manifest.server, codeHash: await sha256Hex(server.file) } } : {}),
       ...(manifest.update ? { update: manifest.update } : {}),
       network: manifest.network ?? "none",
-      codeHash: actors ? await sha256Hex(actors.file) : "",
+      codeHash: liveWorkers ? await sha256Hex(liveWorkers.file) : "",
       deployedAt: now,
     },
     code,

@@ -14,7 +14,7 @@ import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
 import { can } from "../lib/wm";
 import { updateApp } from "../lib/apps";
 import { appForLaunch, checkOnOpen } from "../lib/updates";
-import { getGrain, grainTitle, listGrains, onGrainsChanged, updateGrain, type Grain } from "../lib/grains";
+import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, updateLiveFile, type LiveFile } from "../lib/live-files";
 import { isBrowserId, isBuiltinId, isStoreId, isTerminalId } from "../terminal/bridge";
 import { StorePane } from "../store/StorePane";
 import { grantsOf, onPermissionsChanged } from "../lib/permissions";
@@ -22,21 +22,21 @@ import { BASE_FRAME_ALLOW, frameAllow } from "../lib/swbn/manifest";
 import { TerminalPane } from "../terminal/TerminalPane";
 import { BrowserPane } from "../browser/BrowserPane";
 
-/** The /apps/:id route: selects (or opens) that grain's tab. `id` is a
- * grain id; an app's first grain has the app's id, so links from before
- * grains still open. The app itself runs in AppHost, outside the routes. */
+/** The /apps/:id route: selects (or opens) that live file's tab. `id` is a
+ * live file id; an app's first live file has the app's id, so links from before
+ * live files still open. The app itself runs in AppHost, outside the routes. */
 export function AppRoute() {
   const { id } = useParams();
   useEffect(() => {
     if (!id) return;
     const opening = !getTabs().includes(id);
     openTab(id);
-    // Built-in terminals and browsers (desktop shell) are not grains.
+    // Built-in terminals and browsers (desktop shell) are not live files.
     if (isBuiltinId(id)) return;
-    void getGrain(id).then((g) => {
+    void getLiveFile(id).then((g) => {
       const appId = g?.app ?? id;
       // Selecting its tab uses it too: opening the app comes back to it (decision 26).
-      if (g) void updateGrain(g.id, { openedAt: Date.now() });
+      if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
       // Opening a file (not selecting its open tab) checks its app for an update.
       if (!opening) return;
       checkOnOpen(appId);
@@ -61,19 +61,19 @@ export function AppHost({ side }: { side?: string }) {
   const tabs = useTabs();
   const active = activeAppId(useLocation().pathname);
 
-  // Tabs of deleted grains close.
+  // Tabs of deleted live files close.
   useEffect(() => {
     const prune = () =>
-      void listGrains().then((grains) => {
-        const ids = new Set(grains.map((g) => g.id));
+      void listLiveFiles().then((liveFiles) => {
+        const ids = new Set(liveFiles.map((g) => g.id));
         for (const t of tabs) if (!ids.has(t) && !isBuiltinId(t)) closeTab(t);
       });
     prune();
     const offApps = onAppsChanged(prune);
-    const offGrains = onGrainsChanged(prune);
+    const offLiveFiles = onLiveFilesChanged(prune);
     return () => {
       offApps();
-      offGrains();
+      offLiveFiles();
     };
   }, [tabs]);
 
@@ -137,7 +137,7 @@ export function TabPane({ id, active, windowed, side }: { id: string; active: bo
 
 function AppPane({ id, active, windowed, side }: { id: string; active: boolean; windowed?: boolean; side?: boolean }) {
   const [app, setApp] = useState<InstalledApp | null | undefined>(undefined);
-  const [grain, setGrain] = useState<Grain | undefined>(undefined);
+  const [liveFile, setLiveFile] = useState<LiveFile | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [generation, setGeneration] = useState(0);
@@ -163,11 +163,11 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
     const keep = (a: InstalledApp | undefined) =>
       setApp((current) => (current && a && current.hash === a.hash ? current : (a ?? null)));
     // A verified update that waited for the app to close applies first.
-    void getGrain(id)
+    void getLiveFile(id)
       .then(async (g) => {
         if (!g) return keep(undefined);
         appId = g.app;
-        setGrain(g);
+        setLiveFile(g);
         keep(await appForLaunch(g.app));
       })
       .catch((e: Error) => setError(e.message));
@@ -175,11 +175,11 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
     const offApps = onAppsChanged(() => {
       if (appId) void getApp(appId).then(keep);
     });
-    // A renamed grain shows its new title.
-    const offGrains = onGrainsChanged(() => void getGrain(id).then((g) => g && setGrain(g)));
+    // A renamed live file shows its new title.
+    const offLiveFiles = onLiveFilesChanged(() => void getLiveFile(id).then((g) => g && setLiveFile(g)));
     return () => {
       offApps();
-      offGrains();
+      offLiveFiles();
     };
   }, [id]);
 
@@ -208,7 +208,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
         onHide: () => setLoaded(false),
         onIdentity: setIdentity,
       },
-      { takeover: run, startPath, grain, pinchToCanvas: !!windowed },
+      { takeover: run, startPath, liveFile: liveFile, pinchToCanvas: !!windowed },
     );
     // `takeover` is read once per launch; a generation bump starts it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -220,7 +220,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
     if (!app) return;
     const origin = sandboxOrigin(app.key);
     setTabInfo(id, {
-      name: grain ? grainTitle(grain, app) : app.name,
+      name: liveFile ? liveFileTitle(liveFile, app) : app.name,
       icon: app.icon,
       appKey: app.key,
       origin,
@@ -229,7 +229,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
       openPath: timing?.path,
       error: error ?? undefined,
       title: [
-        grain ? grainTitle(grain, app) : app.name,
+        liveFile ? liveFileTitle(liveFile, app) : app.name,
         publisherLabel({ ...app, verifiedId: verified?.id }).text,
         `DID: ${app.bundleId}`,
         `From: ${sourceLabel(app)}`,
@@ -240,7 +240,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
         .filter(Boolean)
         .join("\n"),
     });
-  }, [id, app, grain, timing, verified, error]);
+  }, [id, app, liveFile, timing, verified, error]);
 
   return (
     <div

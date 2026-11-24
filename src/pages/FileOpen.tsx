@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { liveFileInfo } from "../lib/cloud";
-import { createGrain, findLiveGrain, updateGrain } from "../lib/grains";
+import { createLiveFile, findLiveTextFile, updateLiveFile } from "../lib/live-files";
 import { launchLinks } from "../lib/sandbox";
 import { parseDid } from "../lib/swbn/identity";
 import { closeTab, getTabs } from "../lib/tabs";
@@ -14,7 +14,7 @@ import { appForLink } from "./ShareOpen";
 // file names its app; this device gets the app like any link (ShareOpen's
 // appForLink: the cloud's build, else the publisher's feed, always
 // verified), keeps one file for the link (in Recent) and opens it in a tab.
-// The app loads and saves the file's data in the cloud (appos.liveFile()).
+// The app loads and saves the file's data in the cloud (appos.liveText()).
 export function FileOpen() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
@@ -37,13 +37,13 @@ export function FileOpen() {
       // The link without its key: what the app record remembers as its source.
       const where = `${window.location.origin}/f/${id}`;
       const app = await appForLink(info.app, info.hash ?? undefined, where);
-      const grain =
-        (await findLiveGrain(app.id, id)) ?? (await createGrain(app, { live: { id, key }, from: "link" }));
-      if (grain.live?.key !== key) await updateGrain(grain.id, { live: { id, key } });
+      const liveFile =
+        (await findLiveTextFile(app.id, id)) ?? (await createLiveFile(app, { live: { id, key }, from: "link" }));
+      if (liveFile.live?.key !== key) await updateLiveFile(liveFile.id, { live: { id, key } });
       if (dead) return;
-      launchLinks.set(grain.id, where);
-      if (getTabs().includes(grain.id)) closeTab(grain.id);
-      navigate(`/apps/${grain.id}`, { replace: true });
+      launchLinks.set(liveFile.id, where);
+      if (getTabs().includes(liveFile.id)) closeTab(liveFile.id);
+      navigate(`/apps/${liveFile.id}`, { replace: true });
     })().catch((e: unknown) => !dead && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       dead = true;

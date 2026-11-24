@@ -1,0 +1,238 @@
+// Live files: the user's files on this device (decision 19). A live file is one
+// instance of an app: a file on this device, or a LiveWorker on one of the
+// user's hosts that this device has opened. It references the app's code
+// (the signed bundle in `apps`). Home lists every file (src/lib/files.ts):
+// these, and the LiveWorkers every host lists.
+//
+// Every live file of an app runs on the app's one origin (label(DID)), so local
+// live files share its storage. Apps keep them apart with appos.liveFile().id; the
+// app's first live file (`primary`) owns what the origin held before live files.
+import { listApps, removeApp, type AppSummary, type InstalledApp } from "./apps";
+import { LIVE_FILES, META, REMOVED_PREFIX, req, store } from "./db";
+
+export interface LiveFile {
+  id: string;
+  /** The app record (`apps` store) holding its code. */
+  app: string;
+  /** The app's DID. */
+  did: string;
+  /** "local": on this device only. "cloud": a LiveWorker, on any host (its id names it). */
+  kind: "local" | "cloud";
+  /** Cloud live files: the LiveWorker's id. */
+  actor?: string;
+  /** A workspace (apps with appos.multiple): the LiveWorkers it names, on any hosts. Home shows it instead of them. */
+  actors?: string[];
+  /** Local live files made from a file link (/a/<did>/<name>#d=…): the link's name. */
+  link?: string;
+  /**
+   * A live file in the appOS cloud (/f/<id>#k=<key>): its data lives there and
+   * syncs with everyone who has the link. No owner; the key is the capability.
+   */
+  live?: { id: string; key: string };
+  /** Shown on Home and in the tab; the app's name when missing. */
+  title?: string;
+  /** How it got here. */
+  from: "home" | "link" | "file" | "new";
+  /** The app's first live file: it owns the origin's data from before live files. */
+  primary?: boolean;
+  createdAt: number;
+  openedAt?: number;
+  /** SHA-512 of the build it last ran (the inner .wbn, like share links). */
+  hash?: string;
+}
+
+const HIDDEN = "home-hidden";
+const CHANGED = "appos:live-files-changed";
+
+export function notifyLiveFilesChanged() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED));
+}
+
+/** Calls `fn` whenever live files or Home change. */
+export function onLiveFilesChanged(fn: () => void): () => void {
+  window.addEventListener(CHANGED, fn);
+  return () => window.removeEventListener(CHANGED, fn);
+}
+
+async function allLiveFiles(): Promise<LiveFile[]> {
+  return (await req((await store("readonly", LIVE_FILES)).getAll())) as LiveFile[];
+}
+
+async function putLiveFile(g: LiveFile) {
+  await req((await store("readwrite", LIVE_FILES)).put(g));
+}
+
+export function listLiveFiles(): Promise<LiveFile[]> {
+  return allLiveFiles();
+}
+
+export async function getLiveFile(id: string): Promise<LiveFile | undefined> {
+  return req((await store("readonly", LIVE_FILES)).get(id));
+}
+
+/** An app's live files, most recently opened first. */
+export async function liveFilesOf(appId: string): Promise<LiveFile[]> {
+  return sortRecent((await listLiveFiles()).filter((g) => g.app === appId));
+}
+
+export function sortRecent(liveFiles: LiveFile[]): LiveFile[] {
+  return [...liveFiles].sort((a, b) => (b.openedAt ?? b.createdAt) - (a.openedAt ?? a.createdAt));
+}
+
+/** The title to show: the live file's own, else the app's name. */
+export function liveFileTitle(g: Pick<LiveFile, "title">, app: Pick<AppSummary, "name"> | undefined): string {
+  return g.title || app?.name || "Untitled";
+}
+
+/** Makes a live file of `app`. The first live file of an app takes the app's id. */
+export async function createLiveFile(
+  app: Pick<InstalledApp, "id" | "bundleId" | "name">,
+  opts: {
+    kind?: "local" | "cloud";
+    actor?: string;
+    actors?: string[];
+    link?: string;
+    live?: { id: string; key: string };
+    from: LiveFile["from"];
+    title?: string;
+  },
+): Promise<LiveFile> {
+  const existing = (await listLiveFiles()).filter((g) => g.app === app.id);
+  const first = existing.length === 0 && !(await getLiveFile(app.id));
+  const kind = opts.kind ?? "local";
+  const liveFile: LiveFile = {
+    id: first ? app.id : crypto.randomUUID(),
+    app: app.id,
+    did: app.bundleId,
+    kind,
+    ...(kind === "cloud" ? (opts.actors ? { actors: [...opts.actors] } : { actor: opts.actor }) : opts.link ? { link: opts.link } : {}),
+    ...(kind === "local" && opts.live ? { live: { id: opts.live.id, key: opts.live.key } } : {}),
+    ...(opts.title ? { title: opts.title } : !first && opts.from === "new" ? { title: `${app.name} ${existing.length + 1}` } : {}),
+    from: opts.from,
+    ...(first ? { primary: true } : {}),
+    createdAt: Date.now(),
+  };
+  await putLiveFile(liveFile);
+  // Opened again (a share link, the picker): back on Home.
+  if (liveFile.actor) await unhide(liveFile.actor);
+  notifyLiveFilesChanged();
+  return liveFile;
+}
+
+/** The app's live file for a LiveWorker, if this device has one. */
+export async function findLiveWorkerLiveFile(appId: string, liveWorker: string): Promise<LiveFile | undefined> {
+  return (await listLiveFiles()).find((g) => g.app === appId && g.kind === "cloud" && g.actor === liveWorker);
+}
+
+/** The app's local live file made from the file link named `link`, if this device has one. */
+export async function findLinkLiveFile(appId: string, link: string): Promise<LiveFile | undefined> {
+  return (await listLiveFiles()).find((g) => g.app === appId && g.kind === "local" && g.link === link);
+}
+
+/** The app's live file for a live file, if this device has one. */
+export async function findLiveTextFile(appId: string, fileId: string): Promise<LiveFile | undefined> {
+  return (await listLiveFiles()).find((g) => g.app === appId && g.live?.id === fileId);
+}
+
+export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "openedAt" | "hash" | "live">>) {
+  const g = await getLiveFile(id);
+  if (!g) return;
+  await putLiveFile({ ...g, ...patch });
+  // Home sorts by when a file was opened.
+  notifyLiveFilesChanged();
+}
+
+/** A new file on this device. New (on Home, or appos.newLiveFile()) makes a LiveWorker instead when the app has them (src/lib/files.ts). */
+export function newLiveFile(app: Pick<InstalledApp, "id" | "bundleId" | "name">) {
+  return createLiveFile(app, { from: "new" });
+}
+
+// --- Removing
+
+/** Erases an app origin's own data (localStorage, IndexedDB, caches, OPFS). */
+export type Eraser = (app: AppSummary) => Promise<void>;
+
+/**
+ * Deletes a live file and its data. Local data: when it was the app's last local
+ * live file, the app origin's storage is erased; otherwise the app is told at its
+ * next launch (appos.onLiveFileRemoved), since live files share the origin. A cloud
+ * live file leaves this device; the LiveWorker stays on its host.
+ */
+export async function deleteLiveFile(id: string, erase: Eraser): Promise<void> {
+  const g = await getLiveFile(id);
+  if (!g) return;
+  await req((await store("readwrite", LIVE_FILES)).delete(id));
+  const rest = (await listLiveFiles()).filter((o) => o.app === g.app);
+  const app = (await listApps()).find((a) => a.id === g.app);
+  if (g.kind === "local" && app) {
+    if (rest.some((o) => o.kind === "local")) await noteRemoved(g.app, g.id);
+    else await erase(app).catch((e) => console.warn("[appos] could not erase", app.name, e));
+  }
+  notifyLiveFilesChanged();
+}
+
+/**
+ * Separates a workspace: each LiveWorker it names becomes a file of its own on this
+ * device (the one there is, or a new one), and the workspace goes. Nothing
+ * changes on the LiveWorkers' hosts. Answers the LiveWorkers.
+ */
+export async function separateWorkspace(id: string, erase: Eraser): Promise<string[]> {
+  const ws = await getLiveFile(id);
+  if (!ws?.actors) throw new Error("That file isn't a workspace.");
+  const app = (await listApps()).find((a) => a.id === ws.app);
+  for (const liveWorker of ws.actors) {
+    if (!(await findLiveWorkerLiveFile(ws.app, liveWorker))) await createLiveFile({ id: ws.app, bundleId: ws.did, name: app?.name ?? "" }, { kind: "cloud", actor: liveWorker, from: "file" });
+  }
+  await deleteLiveFile(ws.id, erase);
+  return ws.actors;
+}
+
+/** Removes an app (Apps → Remove): its files on this device, their data and its code. LiveWorkers stay on their hosts. */
+export async function removeAppWithFiles(appId: string, erase: Eraser): Promise<void> {
+  for (const g of await liveFilesOf(appId)) await deleteLiveFile(g.id, erase);
+  const app = (await listApps()).find((a) => a.id === appId);
+  if (app) {
+    await erase(app).catch(() => {});
+    await removeApp(appId);
+  }
+  notifyLiveFilesChanged();
+}
+
+/** LiveWorkers removed from Home on this device (Remove from Home: shared files the user doesn't own). */
+export async function hiddenLiveWorkers(): Promise<Set<string>> {
+  return new Set(((await req((await store("readonly", META)).get(HIDDEN))) as string[] | undefined) ?? []);
+}
+
+/** Remove from Home: the LiveWorker stays on its host for its owner and members; this device stops showing it. */
+export async function hideLiveWorker(liveWorker: string, erase: Eraser): Promise<void> {
+  const s = await store("readwrite", META);
+  const list = ((await req(s.get(HIDDEN))) as string[] | undefined) ?? [];
+  await req(s.put([...new Set([...list, liveWorker])].slice(-1000), HIDDEN));
+  await deleteLiveWorkerLiveFiles(liveWorker, erase);
+}
+
+async function unhide(liveWorker: string) {
+  const s = await store("readwrite", META);
+  const list = ((await req(s.get(HIDDEN))) as string[] | undefined) ?? [];
+  if (list.includes(liveWorker)) await req(s.put(list.filter((a) => a !== liveWorker), HIDDEN));
+}
+
+/** Deletes this device's live files of a LiveWorker (it was deleted on its host, or removed from Home). */
+export async function deleteLiveWorkerLiveFiles(liveWorker: string, erase: Eraser): Promise<void> {
+  for (const g of await listLiveFiles()) if (g.actor === liveWorker) await deleteLiveFile(g.id, erase);
+  notifyLiveFilesChanged();
+}
+
+async function noteRemoved(appId: string, liveFileId: string) {
+  const s = await store("readwrite", META);
+  const list = ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
+  await req(s.put([...new Set([...list, liveFileId])].slice(-200), REMOVED_PREFIX + appId));
+}
+
+/** Live files of this app deleted since it last ran; cleared once the app has them. */
+export async function takeRemoved(appId: string): Promise<string[]> {
+  const s = await store("readwrite", META);
+  const list = ((await req(s.get(REMOVED_PREFIX + appId))) as string[] | undefined) ?? [];
+  if (list.length) await req(s.delete(REMOVED_PREFIX + appId));
+  return list;
+}

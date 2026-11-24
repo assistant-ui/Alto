@@ -1,4 +1,4 @@
-# Web actors
+# LiveWorkers
 
 ```json
 {
@@ -11,12 +11,12 @@
 }
 ```
 
-- The app manifest lists the app's actors: a name and the module that implements it.
-- An actor is one instance of that class with its own state, addressed by an id. To the user it is a file: Home lists the actors on every host ([App files](01-app-files.md)).
-- The app asks to create an actor. The shell puts it on the user's default host: the appOS cloud, or another backend they signed in to.
-- The app code is the same wherever the actor runs, and only uses web standards.
-- One authoritative actor per file. Clients talk to it; it orders every change.
-- An app can be a viewer over several actors at once, e.g. a private board and a team board.
+- The app manifest lists the app's LiveWorkers: a name and the module that implements it.
+- A LiveWorker is one instance of that class with its own state, addressed by an id. To the user it is a file: Home lists the LiveWorkers on every host ([App files](01-app-files.md)).
+- The app asks to create a LiveWorker. The shell puts it on the user's default host: the appOS cloud, or another backend they signed in to.
+- The app code is the same wherever the LiveWorker runs, and only uses web standards.
+- One authoritative LiveWorker per file. Clients talk to it; it orders every change.
+- An app can be a viewer over several LiveWorkers at once, e.g. a private board and a team board.
 - Auth lives outside the app. The platform assigns roles and claims; the app decides what each claim may do.
 - Sharing is an API: the app gets a link and designs its own share sheet.
 
@@ -24,40 +24,40 @@
 
 - The name is the class the module exports, like `Board`.
 - `main` is one bundled ES module in the bundle. It may import only `cloudflare:workers` and `node:*` ([Cloud backends](04-cloud.md)).
-- For now every actor names the same `main`.
-- `appos.actors` is the only form. A manifest without it has no actors.
-- `appos.home: true` gives the app a home file: an actor of the first class, made by the shell on first open ([Home files](01-app-files.md#home-files)).
-- An app without it has no actors in the cloud. Another host may still serve it actors of its own, and `list()` finds them there.
+- For now every LiveWorker names the same `main`.
+- `appos.actors` is the only form. A manifest without it has no LiveWorkers.
+- `appos.home: true` gives the app a home file: a LiveWorker of the first class, made by the shell on first open ([Home files](01-app-files.md#home-files)).
+- An app without it has no LiveWorkers in the cloud. Another host may still serve it LiveWorkers of its own, and `list()` finds them there.
 
 ## Use them
 
 ```js
 import { appos } from "appos-client";
 
-const { id, url } = await appos.actors.create("Board"); // the user owns it
-const board = await appos.actors.open(id);
+const { id, url } = await appos.liveWorkers.create("Board"); // the user owns it
+const board = await appos.liveWorkers.open(id);
 await board.call("add", stroke);
 
-const mine = await appos.actors.list(); // [{ id, name, role, url, home? }]
+const mine = await appos.liveWorkers.list(); // [{ id, name, role, url, home? }]
 ```
 
-- `create(name)` puts the actor on the user's default host. The app has no say. The answer's `host` says where it went.
+- `create(name)` puts the LiveWorker on the user's default host. The app has no say. The answer's `host` says where it went.
 - The id names the host and the class: `cloud-Board-<key>`, `home.example.com-Board-<key>`. Store it. `open(id)` goes to that host.
-- `list()` lists the user's actors on every host the shell is signed in to. `home: true` marks the app's home file there.
+- `list()` lists the user's LiveWorkers on every host the shell is signed in to. `home: true` marks the app's home file there.
 - An id on a host the shell isn't signed in to fails with `no-host`.
-- Only `create` makes an actor. An id that names none is `no-actor`.
-- `url` opens the app on the actor, for anyone who holds a role in it.
+- Only `create` makes a LiveWorker. An id that names none is `no-actor`.
+- `url` opens the app on the LiveWorker, for anyone who holds a role in it.
 - A connection has `call(method, ...args)`, `fetch(path)`, `websocket(path)` and `info()`.
-- Open several ids to view several actors at once.
+- Open several ids to view several LiveWorkers at once.
 
 ## Hosts
 
-An actor host is a backend the shell is signed in to. Settings → Actor hosts lists them. The user picks the default one, where new actors go.
+A host is a backend the shell is signed in to. Settings → Hosts lists them. The user picks the default one, where new LiveWorkers go.
 
-- **cloud**: the appOS cloud, signed in to with the appOS account. Each actor is a Durable Object with its own SQLite ([Cloud backends](04-cloud.md)). The default until the user picks another.
-- **Any other host**, like nomOS on a Mac at `home.example.com`. Its name in ids is its URL's host. Its actors are the user's alone there and never touch the cloud.
+- **cloud**: the appOS cloud, signed in to with the appOS account. Each LiveWorker is a Durable Object with its own SQLite ([Cloud backends](04-cloud.md)). The default until the user picks another.
+- **Any other host**, like nomOS on a Mac at `home.example.com`. Its name in ids is its URL's host. Its LiveWorkers are the user's alone there and never touch the cloud.
 - The shell can be signed in to many hosts at once, each with its own token.
-- Not yet: live sockets to actors on other hosts, sharing them.
+- Not yet: live sockets to LiveWorkers on other hosts, sharing them.
 - Later: Trash on other hosts. Their deletes are for good for now.
 - No separate places per host: Home and `list()` span them all.
 - Hosts on this device are optional, and not built yet. They'd come with a warning: no sharing, and the data goes with the device.
@@ -79,7 +79,7 @@ A host other than the cloud is its own OAuth authorization server. Any shell con
   }
   ```
 
-- **Adding a host.** Settings → Actor hosts → Add a host, with the host's URL. Adding one again replaces its token. An authorization code flow with PKCE (S256, required):
+- **Adding a host.** Settings → Hosts → Add a host, with the host's URL. Adding one again replaces its token. An authorization code flow with PKCE (S256, required):
   - `GET <host>/appos-host/authorize?response_type=code&client_id&redirect_uri&code_challenge&code_challenge_method=S256&state`.
   - The host fetches the document (https, no redirects, small and quick, cached briefly). `redirect_uri` must be in `redirect_uris` and on the `client_id`'s origin.
   - The host signs its user in and asks: "appOS (appos.example) wants to run apps on this machine." It sends the browser back with a short-lived, single-use `code` and the `state`, or `error=access_denied`.
@@ -90,19 +90,19 @@ A host other than the cloud is its own OAuth authorization server. Any shell con
 - **Origins.** The host answers CORS for any origin, without credentials. It serves a request only when its `Origin` is the origin of the `client_id` the token was issued to.
 - **Secrets stay in the shell.** The token and key stay in the shell. App frames never see them, and an app's own headers never override them.
 - **Revoking.** Remove the host in Settings (it revokes the token: `DELETE /appos-host/v1/token`), or revoke the device on the host.
-- **Claims.** The host never trusts roles or users the shell or the app sends. Its actors' claims are `{ app, user, roles: ["owner"] }`: the DID the shell named, the host's own user.
-- **Code.** The host runs only code the app's signed bundle carries. It checks the bundle like the cloud does, under the DID the shell names, and keeps each app's actors apart.
-- **Sandbox.** Each actor has its own SQLite file and runs sandboxed: no network, no files but its own.
-- **Delete.** `POST /actor/<id>/_delete`, the shell's only (never an app's): the host deletes the actor and its data, or refuses (403 when the user doesn't own it). Then `GET /actors` no longer lists it, and a home file is made again on the next `?home`.
+- **Claims.** The host never trusts roles or users the shell or the app sends. Its LiveWorkers' claims are `{ app, user, roles: ["owner"] }`: the DID the shell named, the host's own user.
+- **Code.** The host runs only code the app's signed bundle carries. It checks the bundle like the cloud does, under the DID the shell names, and keeps each app's LiveWorkers apart.
+- **Sandbox.** Each LiveWorker has its own SQLite file and runs sandboxed: no network, no files but its own.
+- **Delete.** `POST /actor/<id>/_delete`, the shell's only (never an app's): the host deletes the LiveWorker and its data, or refuses (403 when the user doesn't own it). Then `GET /actors` no longer lists it, and a home file is made again on the next `?home`.
 - **Not yet on other hosts:** `schedule()`, `notify()`, alarms, streaming bodies.
 
 ## Delete
 
 - Home deletes files, not apps: the calls below are the shell's. An app frame that sends them gets 403.
 - Only the owner deletes. Anyone else gets 403 `forbidden`.
-- `POST /actor/<id>/_delete` (`{ title? }`): in the cloud, the actor goes to Trash. Nobody reaches it, no list shows it, and it is no one's home file any more.
+- `POST /actor/<id>/_delete` (`{ title? }`): in the cloud, the LiveWorker goes to Trash. Nobody reaches it, no list shows it, and it is no one's home file any more.
 - `GET /trash`: the owner's Trash, `[{ id, name, title?, deleted }]`. 30 days after `deleted` it goes for good.
-- `POST /actor/<id>/_restore` and `POST /actor/<id>/_purge` (Delete now): the owner's, on an actor in Trash.
+- `POST /actor/<id>/_restore` and `POST /actor/<id>/_purge` (Delete now): the owner's, on a LiveWorker in Trash.
 
 ## Claims
 
@@ -134,7 +134,7 @@ const same = await board.profiles();            // in the app
 ```
 
 - The owner and every member, with a display name and an avatar from their assistant-ui account.
-- No email reaches an actor or an app.
+- No email reaches a LiveWorker or an app.
 - Someone who never signed in to appOS has only `id` and `role`.
 - In the cloud only, for now.
 
@@ -149,23 +149,23 @@ const same = await board.profiles();            // in the app
 
 ## Webhooks
 
-- `await env.appos.webhookUrl()` gives a public URL for this actor. A `POST` to it runs `onWebhook(request)`.
+- `await env.appos.webhookUrl()` gives a public URL for this LiveWorker. A `POST` to it runs `onWebhook(request)`.
 - No user stands behind a delivery. The handler checks the sender itself, for example GitHub's signature.
-- No other URL reaches an actor ([Cloud backends](04-cloud.md)).
+- No other URL reaches a LiveWorker ([Cloud backends](04-cloud.md)).
 
 ## From a CLI
 
-- A CLI signs its user in with the device grant on the appOS origin, trades the access token for an app token (`POST /api/cloud/cli/token`), and calls an actor at `…/api/cloud/cli/app/<DID>/actor/<id>/…`.
-- It is that user: same roles. It can't create or start an actor, and a browser can't use its token ([Cloud backends](04-cloud.md)).
+- A CLI signs its user in with the device grant on the appOS origin, trades the access token for an app token (`POST /api/cloud/cli/token`), and calls a LiveWorker at `…/api/cloud/cli/app/<DID>/actor/<id>/…`.
+- It is that user: same roles. It can't create or start a LiveWorker, and a browser can't use its token ([Cloud backends](04-cloud.md)).
 
 ## Share
 
 ```js
 const url = await appos.share(id, "viewer"); // the app's own share sheet shows it
-await appos.actors.grant(id, appOSId, "editor");
-await appos.actors.revoke(id, appOSId);
+await appos.liveWorkers.grant(id, appOSId, "editor");
+await appos.liveWorkers.revoke(id, appOSId);
 
-const board = await appos.actors.launched(); // opened from a link: joined, with its role
+const board = await appos.liveWorkers.launched(); // opened from a link: joined, with its role
 ```
 
 - `share(id, role)` makes a link that gives `role` (`editor` by default). Each role has its own key.
@@ -175,4 +175,4 @@ const board = await appos.actors.launched(); // opened from a link: joined, with
 
 ## Limits
 
-The cloud's limits apply ([Cloud backends](04-cloud.md#limits)). 100 people hold roles in one actor.
+The cloud's limits apply ([Cloud backends](04-cloud.md#limits)). 100 people hold roles in one LiveWorker.

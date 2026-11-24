@@ -19,7 +19,7 @@ async function four() {
 
 test("links: only the owner makes, lists and revokes them; a join records its link; a revoked or expired link opens nothing", async () => {
   const { ids: [, b, c, d], frames: [alice, bob, carol, dave] } = await four();
-  const a = await alice.actor();
+  const a = await alice.liveWorker();
 
   // Make: a key once, a 7-day life, the owner only.
   const made = await alice.json(`${a}/_links`, post({ role: "editor" }));
@@ -67,7 +67,7 @@ test("links: only the owner makes, lists and revokes them; a join records its li
 
 test("revoking a person replaces their live link, ends their stream, and tells the app before the next request; people() keeps their name", async () => {
   const { ids: [o, b, c], frames: [alice, bob, carol] } = await four();
-  const a = await alice.actor();
+  const a = await alice.liveWorker();
   const link = (await alice.json(`${a}/_links`, post({ role: "editor" }))).body;
   await bob.json(`${a}/_join`, post({ key: link.key }));
   await carol.json(`${a}/_join`, post({ key: link.key }));
@@ -128,7 +128,7 @@ test("revoking a person replaces their live link, ends their stream, and tells t
 
 test("an app that throws in onAccess hears the event again before the next request", async () => {
   const { ids: [, b], frames: [alice, bob] } = await four();
-  const a = await alice.actor();
+  const a = await alice.liveWorker();
   await alice.rpc(a, "failAccess", 1);
   await alice.json(`${a}/_members`, post({ user: b, role: "viewer" }));
   // The grant stands even though the app threw.
@@ -139,7 +139,7 @@ test("an app that throws in onAccess hears the event again before the next reque
 
 test("keys from before links keep working until rotated; the app's share sheet (_invite) hands out the role's standing link", async () => {
   const { ids: [, b, c, d], frames: [alice, bob, carol, dave] } = await four();
-  const a = await alice.actor();
+  const a = await alice.liveWorker();
   const old = (await alice.json(`${a}/_links`, post({ seedLegacy: "editor" }))).body.key as string;
 
   // The old key joins, and becomes a link of its own (no expiry) that people are shown as joined by.

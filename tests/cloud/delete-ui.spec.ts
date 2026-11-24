@@ -30,8 +30,8 @@ async function install(page: Page, name: string, swbn: Uint8Array) {
   await expect(page.getByText(`Added ${name}`)).toBeVisible();
 }
 
-/** Puts a grain in this device's IndexedDB, as opening a file or the picker would. */
-const putGrain = (page: Page, grain: Record<string, unknown>) =>
+/** Puts a live file in this device's IndexedDB, as opening a file or the picker would. */
+const putLiveFile = (page: Page, liveFile: Record<string, unknown>) =>
   page.evaluate(
     (g) =>
       new Promise<void>((resolve, reject) => {
@@ -43,13 +43,13 @@ const putGrain = (page: Page, grain: Record<string, unknown>) =>
           apps.onsuccess = () => {
             const app = (apps.result as { id: string; name: string; bundleId: string }[]).find((a) => a.name === g.appName)!;
             const { appName: _, ...rest } = g;
-            const put = db.transaction("grains", "readwrite").objectStore("grains").put({ app: app.id, did: app.bundleId, from: "home", createdAt: Date.now(), ...rest });
+            const put = db.transaction("liveFiles", "readwrite").objectStore("liveFiles").put({ app: app.id, did: app.bundleId, from: "home", createdAt: Date.now(), ...rest });
             put.onsuccess = () => resolve();
             put.onerror = () => reject(put.error);
           };
         };
       }),
-    grain,
+    liveFile,
   );
 
 const shots = process.env.APPOS_SHOTS;
@@ -75,11 +75,11 @@ test("delete from Home: Trash for cloud files, this device's files, a workspace,
   await signIn(page, me);
   await install(page, "Board", probe.swbn);
   await install(page, "Notes", local.swbn);
-  await putGrain(page, { id: "g-plan", kind: "cloud", actor: plan, title: "Plan", appName: "Board", openedAt: Date.now() });
-  await putGrain(page, { id: "g-foreign", kind: "cloud", actor: foreign, title: "Their board", appName: "Board" });
-  await putGrain(page, { id: "g-ws", kind: "cloud", actors: [ws1, ws2], title: "Board workspace", appName: "Board" });
-  await putGrain(page, { id: "g-sep", kind: "cloud", actors: [ws3, ws4], title: "Two boards", appName: "Board" });
-  await putGrain(page, { id: "g-note", kind: "local", title: "Groceries", appName: "Notes" });
+  await putLiveFile(page, { id: "g-plan", kind: "cloud", actor: plan, title: "Plan", appName: "Board", openedAt: Date.now() });
+  await putLiveFile(page, { id: "g-foreign", kind: "cloud", actor: foreign, title: "Their board", appName: "Board" });
+  await putLiveFile(page, { id: "g-ws", kind: "cloud", actors: [ws1, ws2], title: "Board workspace", appName: "Board" });
+  await putLiveFile(page, { id: "g-sep", kind: "cloud", actors: [ws3, ws4], title: "Two boards", appName: "Board" });
+  await putLiveFile(page, { id: "g-note", kind: "local", title: "Groceries", appName: "Notes" });
   await page.goto("/");
   await openRecentFiles(page);
   for (const k of [plan, sketch, shared, "g-foreign", "g-ws", "g-sep", "g-note"]) await expect(row(page, k === "g-foreign" ? foreign : k)).toBeVisible();

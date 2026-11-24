@@ -1,11 +1,11 @@
 // The webhook relay (docs/host-contract.md, "Webhooks"): how a service on the internet delivers a webhook to an
-// actor on a host only its owner's devices reach (a Mac on a tailnet).
+// LiveWorker on a host only its owner's devices reach (a Mac on a tailnet).
 //
-// The personal host, signed in to this cloud as its owner, registers a relay per actor and answers
+// The personal host, signed in to this cloud as its owner, registers a relay per LiveWorker and answers
 // `env.appos.webhookUrl()` with the relay's public URL. A sender POSTs there; the cloud keeps the delivery and
-// answers 202. The host holds an outbound request open (`pull`), gets each delivery, hands it to the actor's
+// answers 202. The host holds an outbound request open (`pull`), gets each delivery, hands it to the LiveWorker's
 // onWebhook, and acknowledges it. A delivery that isn't acknowledged is given again: at least once, like
-// schedules. The actor checks the sender itself (a signature), exactly as on a host that takes the POST directly.
+// schedules. The LiveWorker checks the sender itself (a signature), exactly as on a host that takes the POST directly.
 //
 //   POST /cli/relay                       (the owner's accounts token)  → { id, url, pull }
 //   POST /hook/relay/<id>/<key>           (anyone with the URL)         → 202
@@ -17,7 +17,7 @@ import { RELAY_LIMITS } from "./relay-client";
 
 export { RELAY_LIMITS };
 
-/** Headers of the sender that reach the actor: its own, never credentials or anything the platform sets. */
+/** Headers of the sender that reach the LiveWorker: its own, never credentials or anything the platform sets. */
 const DROPPED = /^(authorization|cookie|host|content-length|connection|cf-.*|x-appos-.*|x-forwarded-.*|x-real-ip)$/i;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -105,7 +105,7 @@ export class HookRelay extends DurableObject {
     return { status: 200, deliveries: found };
   }
 
-  /** The host handed these to the actor: they are gone. */
+  /** The host handed these to the LiveWorker: they are gone. */
   ack(user: string, upTo: number): { status: number } {
     if (!this.#owned(user)) return { status: 404 };
     this.ctx.storage.sql.exec(`DELETE FROM deliveries WHERE seq <= ?`, upTo);

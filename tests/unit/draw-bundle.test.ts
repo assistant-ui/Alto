@@ -1,5 +1,5 @@
 // examples/draw.swbn, the signed Draw example (pnpm draw:sign): signed as
-// its did:web by the key its did.json lists, version 0.0.1 (build 6), with its Board actor.
+// its did:web by the key its did.json lists, version 0.0.1 (build 6), with its Board LiveWorker.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,7 +27,7 @@ describe("examples/draw.swbn", () => {
       assertionMethod: [`${DID}#appos`],
     };
     const { record, code } = await verifyDeploy(bytes, undefined, { fetcher: async () => Response.json(doc) });
-    // Build 6: appos.actors and the actors SDK (share-link sends `actor`), with its feed on the demo.
+    // Build 6: appos.actors and the LiveWorkers SDK (share-link sends `actor`), with its feed on the demo.
     expect(record).toMatchObject({
       did: DID,
       version: "0.0.1",

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { AppIcon } from "../components/AppIcon";
 import { getApp } from "../lib/apps";
-import { getGrain, grainTitle } from "../lib/grains";
+import { getLiveFile, liveFileTitle } from "../lib/live-files";
 import { isBrowserId, isStoreId, isTerminalId } from "../terminal/bridge";
 import type { Camera, Rect } from "./geometry";
 
@@ -38,10 +38,10 @@ function useLabel(id: string): Label {
     if (builtin) return setLabel(builtin);
     let live = true;
     void (async () => {
-      const g = await getGrain(id);
+      const g = await getLiveFile(id);
       const app = await getApp(g?.app ?? id);
       if (!live || !app) return;
-      setLabel({ name: g ? grainTitle(g, app) : app.name, icon: app.icon, appKey: app.key });
+      setLabel({ name: g ? liveFileTitle(g, app) : app.name, icon: app.icon, appKey: app.key });
     })().catch(() => {});
     return () => {
       live = false;

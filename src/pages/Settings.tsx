@@ -14,8 +14,8 @@ import {
 import { VOICE_PROVIDERS } from "../lib/capabilities/voice";
 import { CAPABILITIES, allGrants, onPermissionsChanged, setGrant, type Capability, type Grants } from "../lib/permissions";
 import { stopVoice } from "../lib/capabilities/voice";
-import { addHost, finishAddHost, loadHosts, onHostsChanged, removeHost, setDefaultHost, type SavedHost, type SavedHosts } from "../lib/actors/saved-hosts";
-import { CLOUD } from "../lib/actors/model";
+import { addHost, finishAddHost, loadHosts, onHostsChanged, removeHost, setDefaultHost, type SavedHost, type SavedHosts } from "../lib/live-workers/saved-hosts";
+import { CLOUD } from "../lib/live-workers/model";
 
 /** Settings: AI & voice (the user's own keys), and what each app may use. */
 export function Settings() {
@@ -62,7 +62,7 @@ export function Settings() {
           </>
         )}
       </section>
-      <ActorHosts />
+      <LiveWorkerHosts />
       <AppPermissions />
     </div>
   );
@@ -71,8 +71,8 @@ export function Settings() {
 /** The host's answer to "Add a host", read once at load (it's in the URL). */
 let answer: Promise<SavedHost | undefined> | undefined;
 
-/** Settings → Actor hosts: the backends this shell is signed in to, the cloud among them, and the default. */
-function ActorHosts() {
+/** Settings → Hosts: the backends this shell is signed in to, the cloud among them, and the default. */
+function LiveWorkerHosts() {
   const [saved, setSaved] = useState<SavedHosts | null>(null);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -95,9 +95,9 @@ function ActorHosts() {
   if (saved === null) return null;
   const rows = [{ id: CLOUD, label: "appOS cloud" }, ...saved.hosts.map((h) => ({ id: h.id, label: h.id }))];
   return (
-    <section aria-labelledby="actor-hosts">
-      <h2 id="actor-hosts">Actor hosts</h2>
-      <p className="settings-hint">Apps keep their data in actors on these hosts. New actors go to the default host.</p>
+    <section aria-labelledby="hosts">
+      <h2 id="hosts">Hosts</h2>
+      <p className="settings-hint">Apps keep their live files on these hosts. New live files go to the default host.</p>
       <ul className="grant-list" aria-label="Hosts">
         {rows.map((h) => (
           <li key={h.id} aria-label={h.label}>

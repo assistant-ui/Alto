@@ -5,7 +5,7 @@ import { labelForId, parseDid } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "./swbn/integrity";
 import { manifestDid, readManifest, type FramePermission } from "./swbn/manifest";
 import type { UpdateMode } from "./swbn/updates";
-import { createGrain, grainsOf } from "./grains";
+import { createLiveFile, liveFilesOf } from "./live-files";
 import { hostedBy } from "./remote";
 
 /** An installed app, kept in the dashboard's IndexedDB. */
@@ -422,14 +422,14 @@ export async function installFromFile(file: File): Promise<AppSummary> {
 
 /**
  * Opens an app file (a .swbn or .wbn opened with appOS): no install step.
- * Its code is cached, and the app's most recent grain opens, or a new one
- * in Recent. Returns the grain's id.
+ * Its code is cached, and the app's most recent live file opens, or a new one
+ * in Recent. Returns the live file's id.
  */
 export async function openFile(file: File): Promise<string> {
   if (!/\.s?wbn$/i.test(file.name)) throw new Error("Only app bundles (.swbn or .wbn) can be opened.");
   const app = await installBundle(await file.arrayBuffer(), { kind: "file", value: file.name });
-  const grain = (await grainsOf(app.id))[0] ?? (await createGrain(app, { from: "file" }));
-  return grain.id;
+  const liveFile = (await liveFilesOf(app.id))[0] ?? (await createLiveFile(app, { from: "file" }));
+  return liveFile.id;
 }
 
 let migration: Promise<void> | undefined;

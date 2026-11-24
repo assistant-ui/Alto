@@ -5,7 +5,7 @@ import * as wm from "./wm";
 // with nomOS). A screen is a shell route: Home ("/") or an open file
 // ("/apps/<id>"). The main window is the route, so its stack is the
 // browser's history. The side window opens beside it on a wide screen when
-// an app opens another file (appos.newGrain(), appos.files.openInApp(), a
+// an app opens another file (appos.newLiveFile(), appos.files.openInApp(), a
 // page's new window), and keeps its own stack with back and forward. On a
 // narrow screen there is one stack: the open is a route change, and back
 // returns to the app that asked. The side window's stack is kept in

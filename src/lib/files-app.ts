@@ -5,7 +5,7 @@
 // the shell's to give, by DID: no prompt, no grant in Settings. The DID is a
 // did:web on appOS's own domain, so only appOS's key signs a bundle that
 // passes as it.
-import { actorHosts } from "./actors/hosts";
+import { liveWorkerHosts } from "./live-workers/hosts";
 import { fileIndex, loadAllFiles, openHomeFile, type FileIndex } from "./files";
 
 export const FILES_APP_DID = "did:web:appos.assistant-ui.workers.dev:apps:files";
@@ -26,11 +26,11 @@ export function mayListFiles(did: string): boolean {
 
 /** appos.files.all(): every file on every host, read-only; not the Files app's own (`self`, its DID). */
 export async function allFiles(self: string): Promise<FileIndex> {
-  return fileIndex((await loadAllFiles()).filter((f) => f.app.bundleId !== self), actorHosts().map((h) => h.id));
+  return fileIndex((await loadAllFiles()).filter((f) => f.app.bundleId !== self), liveWorkerHosts().map((h) => h.id));
 }
 
-/** appos.files.openInApp(key): the grain to open, for a file appos.files.all() listed. */
-export async function grainToOpen(key: string): Promise<string | undefined> {
+/** appos.files.openInApp(key): the live file to open, for a file appos.files.all() listed. */
+export async function liveFileToOpen(key: string): Promise<string | undefined> {
   const f = (await loadAllFiles()).find((x) => x.key === key);
   return f && openHomeFile(f);
 }

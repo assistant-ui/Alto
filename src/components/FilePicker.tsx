@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./AppIcon";
-import type { ActorEntry } from "../lib/actors/hosts";
-import { parseActorId } from "../lib/actors/model";
+import type { LiveWorkerEntry } from "../lib/live-workers/hosts";
+import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { hostLabel } from "../lib/files";
 import { answerPick, currentPick, newHosts, newOnHost, onPicks, pickable, type PickRequest } from "../lib/picker";
 
@@ -15,7 +15,7 @@ export function FilePicker() {
 function PickerDialog({ pick }: { pick: PickRequest }) {
   const ref = useRef<HTMLDialogElement>(null);
   const answered = useRef(false);
-  const [files, setFiles] = useState<ActorEntry[] | null>(null);
+  const [files, setFiles] = useState<LiveWorkerEntry[] | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const hosts = newHosts();
   const [host, setHost] = useState(hosts[0]);
@@ -63,7 +63,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       ) : (
         <ul className="file-list" aria-label={`${app.name} files`}>
           {files.map((f) => {
-            const where = hostLabel(parseActorId(f.id)?.host ?? "");
+            const where = hostLabel(parseLiveWorkerId(f.id)?.host ?? "");
             return (
               <li key={f.id}>
                 {multiple ? (

@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { AppIcon } from "./AppIcon";
 import { useTabInfo } from "../lib/tabs";
 import { type TrashFile } from "../lib/files";
-import { daysLeft } from "../lib/actors/model";
+import { daysLeft } from "../lib/live-workers/model";
 
 /** Asks Home to show "Open by URL" (appOS's menu sends it). */
 export const OPEN_URL = "appos:open-url";

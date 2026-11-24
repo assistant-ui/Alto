@@ -6,12 +6,12 @@
 // backend: the sandbox has no cloud path (docs/backend.md, "No fetch path
 // to a backend").
 //
-// Actor paths (/actors, /actor/<id>/…) go through the actor router first
-// (src/lib/actors/hosts.ts): it picks a new actor's host and sends requests
-// for actors on other hosts there.
-import { CloudError, actorLink, appToken, bundleHash, ensureUploaded, loadAccount } from "./cloud";
-import { parseActorId } from "./actors/model";
-import { createActor, routeActor, type ActorEntry, type CloudSide } from "./actors/hosts";
+// LiveWorker paths (/actors, /actor/<id>/…) go through the LiveWorker router first
+// (src/lib/live-workers/hosts.ts): it picks a new LiveWorker's host and sends requests
+// for LiveWorkers on other hosts there.
+import { CloudError, liveWorkerLink, appToken, bundleHash, ensureUploaded, loadAccount } from "./cloud";
+import { parseLiveWorkerId } from "./live-workers/model";
+import { createLiveWorker, routeLiveWorker, type LiveWorkerEntry, type CloudSide } from "./live-workers/hosts";
 import { dialLimit } from "./dial";
 import { innerBundle } from "./swbn/integrity";
 import { readManifest } from "./swbn/manifest";
@@ -86,7 +86,7 @@ async function sendToCloud(app: BackendApp, url: URL, method: string, headers: H
   try {
     // Signed out: say so before uploading the bundle for nothing.
     await token(app.did);
-    // Listing and the shell's own calls run no code: no upload for them (Home lists every app's actors).
+    // Listing and the shell's own calls run no code: no upload for them (Home lists every app's LiveWorkers).
     if (!(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length))) {
       await ensureUploaded(app.did, app.bundle);
     }
@@ -101,7 +101,7 @@ async function sendToCloud(app: BackendApp, url: URL, method: string, headers: H
 
 const declaredCache = new WeakMap<ArrayBuffer, boolean>();
 /** Whether a bundle's manifest declares appos.actors (read once per bundle). */
-function declaresActors(bundle: ArrayBuffer): boolean {
+function declaresLiveWorkers(bundle: ArrayBuffer): boolean {
   let v = declaredCache.get(bundle);
   if (v === undefined) {
     try {
@@ -115,14 +115,14 @@ function declaresActors(bundle: ArrayBuffer): boolean {
   return v;
 }
 
-/** The cloud as the actor router sees it, for one app. */
+/** The cloud as the LiveWorker router sees it, for one app. */
 function cloudSide(app: BackendApp): CloudSide {
   return {
     fetch: (path, init) =>
       sendToCloud(app, backendUrl(path)!, init.method, init.headers ?? new Headers(), init.body, init.signal ?? new AbortController().signal),
     signedIn: async () => (await loadAccount()).status === "signed-in",
-    declared: async () => declaresActors(app.bundle),
-    link: async (id) => actorLink(app.did, id, await bundleHash(app.bundle)),
+    declared: async () => declaresLiveWorkers(app.bundle),
+    link: async (id) => liveWorkerLink(app.did, id, await bundleHash(app.bundle)),
   };
 }
 
@@ -134,19 +134,19 @@ export const backendApp = (app: { bundleId: string; version?: string; build?: nu
   bundle: app.bundle,
 });
 
-/** The user's actors of this app on every host, as the app's appos.actors.list() sees them; [] when none answers. */
-export async function listActors(app: BackendApp): Promise<ActorEntry[]> {
-  const res = await routeActor(app, { method: "GET", path: "/actors", headers: new Headers() }, cloudSide(app)).catch(() => undefined);
+/** The user's LiveWorkers of this app on every host, as the app's appos.liveWorkers.list() sees them; [] when none answers. */
+export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[]> {
+  const res = await routeLiveWorker(app, { method: "GET", path: "/actors", headers: new Headers() }, cloudSide(app)).catch(() => undefined);
   if (!res?.ok) return [];
-  return ((await res.json()) as { actors: ActorEntry[] }).actors;
+  return ((await res.json()) as { actors: LiveWorkerEntry[] }).actors;
 }
 
-/** Home's own calls on an actor (Delete, Restore, Delete now) and its Trash: never an app frame's. */
+/** Home's own calls on a LiveWorker (Delete, Restore, Delete now) and its Trash: never an app frame's. */
 export type ShellCall = "_delete" | "_restore" | "_purge";
 const shellOnly = (path: string) => /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge)(?:[/?]|$)/.test(path);
 
-/** A shell call on one actor, on the host its id names. Throws the host's refusal, as a CloudError. */
-export async function actorCall(app: BackendApp, id: string, call: ShellCall, body?: unknown): Promise<void> {
+/** A shell call on one LiveWorker, on the host its id names. Throws the host's refusal, as a CloudError. */
+export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCall, body?: unknown): Promise<void> {
   const path = `/actor/${id}/${call}`;
   const req = {
     method: "POST",
@@ -155,7 +155,7 @@ export async function actorCall(app: BackendApp, id: string, call: ShellCall, bo
     body: new TextEncoder().encode(JSON.stringify(body ?? {})).buffer as ArrayBuffer,
   };
   const side = cloudSide(app);
-  const res = (await routeActor(app, req, side)) ?? (await side.fetch(path, req));
+  const res = (await routeLiveWorker(app, req, side)) ?? (await side.fetch(path, req));
   if (res.ok) return;
   const err = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
   throw new CloudError(err?.error ?? "error", err?.message ?? `The host answered ${res.status}.`);
@@ -171,15 +171,15 @@ export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | 
     ...(body === undefined ? {} : { body: new TextEncoder().encode(JSON.stringify(body)).buffer as ArrayBuffer }),
   };
   const side = cloudSide(app);
-  const res = (await routeActor(app, req, side)) ?? (await side.fetch(path, req));
+  const res = (await routeLiveWorker(app, req, side)) ?? (await side.fetch(path, req));
   const out = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
   if (!res.ok || !out) throw new CloudError(out?.error ?? "error", out?.message ?? `The host answered ${res.status}.`);
   return out;
 }
 
-/** This app's actors in the user's cloud Trash ([] signed out, or when the app has none there). */
+/** This app's LiveWorkers in the user's cloud Trash ([] signed out, or when the app has none there). */
 export async function listTrash(app: BackendApp): Promise<TrashEntry[]> {
-  if (!declaresActors(app.bundle) || (await loadAccount()).status !== "signed-in") return [];
+  if (!declaresLiveWorkers(app.bundle) || (await loadAccount()).status !== "signed-in") return [];
   const res = await cloudSide(app).fetch("/trash", { method: "GET" }).catch(() => undefined);
   if (!res?.ok) return [];
   return ((await res.json()) as { actors: TrashEntry[] }).actors;
@@ -194,10 +194,10 @@ export interface TrashEntry {
   deleted: number;
 }
 
-/** A new actor of this app on the default host, made by the shell (`home`: its home file there). Throws the host's refusal. */
-export async function newActor(app: BackendApp, name: string, { home = false, host }: { home?: boolean; host?: string } = {}): Promise<ActorEntry & { host: string }> {
-  const res = await createActor(app, name, cloudSide(app), { home, host });
-  const body = (await res.json().catch(() => null)) as (ActorEntry & { host: string; error?: string; message?: string }) | null;
+/** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there). Throws the host's refusal. */
+export async function newLiveWorker(app: BackendApp, name: string, { home = false, host }: { home?: boolean; host?: string } = {}): Promise<LiveWorkerEntry & { host: string }> {
+  const res = await createLiveWorker(app, name, cloudSide(app), { home, host });
+  const body = (await res.json().catch(() => null)) as (LiveWorkerEntry & { host: string; error?: string; message?: string }) | null;
   if (!res.ok || !body) throw new CloudError(body?.error ?? "error", body?.message ?? `The host answered ${res.status}.`);
   return body;
 }
@@ -220,7 +220,7 @@ export function serveBackend(
   port: MessagePort,
   current: () => Promise<BackendApp>,
   onAiRefused?: (refused: string) => void,
-  onAccessLost?: (actor: string) => void,
+  onAccessLost?: (liveWorker: string) => void,
 ): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
@@ -246,14 +246,14 @@ export function serveBackend(
         }
         const body = method === "GET" || method === "HEAD" ? undefined : m.body;
         res =
-          (await routeActor(app, { method, path: m.path, headers, body, signal: abort.signal }, cloudSide(app))) ??
+          (await routeLiveWorker(app, { method, path: m.path, headers, body, signal: abort.signal }, cloudSide(app))) ??
           (await sendToCloud(app, url, method, headers, body, abort.signal));
       }
       // cloud/worker.ts AI_REFUSED_HEADER and AI_SINCE_HEADER: for the shell, not the app.
       const refused = res.headers.get("x-appos-ai-refused");
       const since = res.headers.get("x-appos-ai-since");
       if (refused) onAiRefused?.(refused);
-      // The person lost their role in this actor (revoked, or they left elsewhere): the shell tells the page.
+      // The person lost their role in this LiveWorker (revoked, or they left elsewhere): the shell tells the page.
       const lost = res.status === 403 && /^\/actor\/([^/?]+)/.exec(m.path);
       if (lost && onAccessLost) {
         const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
@@ -286,9 +286,9 @@ export function serveBackend(
     try {
       const url = backendUrl(m.path);
       if (!url) throw new CloudError("bad-path", "Not a backend path.");
-      const actor = /^\/actor\/([^/?]+)/.exec(m.path);
-      if (actor && parseActorId(actor[1])?.host !== "cloud") {
-        throw new CloudError("unsupported", "Live connections reach only actors in the cloud for now.");
+      const liveWorker = /^\/actor\/([^/?]+)/.exec(m.path);
+      if (liveWorker && parseLiveWorkerId(liveWorker[1])?.host !== "cloud") {
+        throw new CloudError("unsupported", "Live connections reach only live files in the cloud for now.");
       }
       const app = await current();
       await ensureUploaded(app.did, app.bundle);

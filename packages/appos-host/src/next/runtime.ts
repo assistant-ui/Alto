@@ -1,6 +1,6 @@
 // The server side of a Next.js app built for appOS: its route handlers
 // behind one WinterTC module, `export default { fetch }`. The appOS cloud
-// runs it as the app's Web Actor; without a cloud the page runs it
+// runs it as the app's server Worker; without a cloud the page runs it
 // (page.ts). The same file runs in both.
 //
 // Model strings ("openai/gpt-5") go through the AI SDK's stock gateway

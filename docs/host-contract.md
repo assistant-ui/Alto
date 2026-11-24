@@ -1,6 +1,6 @@
 # The appOS host contract
 
-What every appOS host gives an app's actor and its clients. An app is written against this page and nothing
+What every appOS host gives an app's LiveWorker and its clients. An app is written against this page and nothing
 else: it has no code for a particular host, and it behaves the same on each. A difference an app or a CLI
 can see between two hosts is a bug in a host.
 
@@ -8,10 +8,10 @@ Two hosts exist:
 
 | | appOS cloud | A personal host (nomOS on a Mac) |
 |---|---|---|
-| Actor runtime | Durable Objects (a facet per actor) | Pinboard (a pinned instance per actor, its own process) |
+| LiveWorker runtime | Durable Objects (a facet per LiveWorker) | Pinboard (a pinned instance per LiveWorker, its own process) |
 | Storage | the Durable Object's SQLite | Pinboard's SQLite file per instance |
 | Wake primitive | the Durable Object alarm | Pinboard's `ctx.alarm` |
-| Blob objects | an R2 bucket, a prefix per actor | plain files, a folder per actor |
+| Blob objects | an R2 bucket, a prefix per LiveWorker | plain files, a folder per LiveWorker |
 | Auth adapter | assistant-ui accounts (`accountsAuth`) | the host's one account (`singleUserAuth`) |
 | Public origin | `appos.assistant-ui.workers.dev` | the host's own URL |
 
@@ -28,18 +28,18 @@ and a host other than the cloud takes them from the host kit (`pnpm host:kit`, `
 Where a runtime lacks something below, it is added to the runtime (Pinboard: harness-sdk). An app is never
 changed for a host.
 
-## 1. The actor
+## 1. The LiveWorker
 
-A class the app's signed bundle exports, one instance per actor, with:
+A class the app's signed bundle exports, one instance per LiveWorker, with:
 
 - **Storage.** `this.ctx.storage.sql.exec(query, ...bindings)` (rows through `.toArray()`) and
-  `this.ctx.storage.kv` (`get`, `put`, `delete`): real SQLite, the actor's alone. Writes made in one
+  `this.ctx.storage.kv` (`get`, `put`, `delete`): real SQLite, the LiveWorker's alone. Writes made in one
   synchronous turn commit together. The host never reads it; the app never sees the host's.
 - **Requests.** `fetch(request)` with the platform's headers: `x-appos-user` (the verified person's id) and
   `x-appos-roles` (`owner`, `editor` or `viewer`). The host strips anything a client sent under `x-appos-*`,
   `authorization` and `cookie`. Request bodies up to 1 MB. **Response bodies may stream** (a `ReadableStream`,
   e.g. `text/event-stream`) for as long as the client holds the request; the host passes chunks through as
-  they are written and tells the actor when the client went away (`request.signal`, or the stream's cancel).
+  they are written and tells the LiveWorker when the client went away (`request.signal`, or the stream's cancel).
 - **RPC.** `POST …/_rpc { method, args }` calls a method of the class; reserved names can't be called
   (`RESERVED_METHODS`).
 - **`env.appos`**, from the first request on:
@@ -50,14 +50,14 @@ A class the app's signed bundle exports, one instance per actor, with:
   | `instance` | `{ className, name, owner }` |
   | `caller()` | the verified caller, or undefined |
   | `version` | the build now running |
-  | `schedule(delayMs \| Date, data, { key }?)` → id | runs `onSchedule(data, { id, attempt })` later, **at least once**; with a key, replaces the actor's pending schedule with that key ("Schedules" below) |
+  | `schedule(delayMs \| Date, data, { key }?)` → id | runs `onSchedule(data, { id, attempt })` later, **at least once**; with a key, replaces the LiveWorker's pending schedule with that key ("Schedules" below) |
   | `cancelSchedule(id)` | |
-  | `notify({ title, body?, user? })` | a notice to a member (the owner by default); 30 an hour per actor |
+  | `notify({ title, body?, user? })` | a notice to a member (the owner by default); 30 an hour per LiveWorker |
   | `members()` | `{ owner, members, roles }` |
   | `profiles()` | `[{ id, role, name?, image? }]`: who the members are to show; never an email |
   | `webhookUrl()` | a public URL whose POSTs run `onWebhook(request)` with no caller |
-  | `blobs` | the actor's files: `put`, `get`, `head`, `delete`, `list` ("Blobs" below); undefined on a host whose platform has no blob calls, so an app checks for it |
-| `host` | `call(name, payload)` → the host's JSON answer: the host's own services for this app, by name. Undefined where the host offers none (the cloud offers none), so an app checks for it. A host that offers calls attaches the actor with `info.hostCalls: true` and answers `platform.hostCall(name, payload)`; names and payloads are between that host and the app, JSON only. For a name it does not offer, a host answers `{ refused: "unknown_call", message: "This host has no <name>." }` and never throws, so an app can tell a missing service from a failed one (the Board app answers its own caller `capability_off`) |
+  | `blobs` | the LiveWorker's files: `put`, `get`, `head`, `delete`, `list` ("Blobs" below); undefined on a host whose platform has no blob calls, so an app checks for it |
+| `host` | `call(name, payload)` → the host's JSON answer: the host's own services for this app, by name. Undefined where the host offers none (the cloud offers none), so an app checks for it. A host that offers calls attaches the LiveWorker with `info.hostCalls: true` and answers `platform.hostCall(name, payload)`; names and payloads are between that host and the app, JSON only. For a name it does not offer, a host answers `{ refused: "unknown_call", message: "This host has no <name>." }` and never throws, so an app can tell a missing service from a failed one (the Board app answers its own caller `capability_off`) |
 
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
   `onWebhook(request)`.
@@ -69,7 +69,7 @@ A class the app's signed bundle exports, one instance per actor, with:
 ### Blobs
 
 For what doesn't belong in SQLite: files people attach. One implementation of the rules (`Blobs`); a host gives
-it its own SQLite for the actor (the index) and an object store for the bytes (`BlobObjects`: `put`, `get`,
+it its own SQLite for the LiveWorker (the index) and an object store for the bytes (`BlobObjects`: `put`, `get`,
 `delete` of named objects). An app never learns which store it is.
 
 | | |
@@ -80,33 +80,33 @@ it its own SQLite for the actor (the index) and an object store for the bytes (`
 | `blobs.delete(key)` → boolean | |
 | `blobs.list()` → infos, oldest first | |
 
-- **Keys** are the actor's own names: 1 to 128 of letters, digits, `.`, `_`, `-`, a letter or digit first. A
-  blob belongs to one actor; no other actor, of this app or another, can name it.
+- **Keys** are the LiveWorker's own names: 1 to 128 of letters, digits, `.`, `_`, `-`, a letter or digit first. A
+  blob belongs to one LiveWorker; no other LiveWorker, of this app or another, can name it.
 - **Sizes.** A put is at most 1 MB, the size of a request body an app can receive, so a larger file arrives
-  in parts and the app appends them in order. A blob is at most 25 MB; an actor's blobs at most 1 GB and 10,000.
+  in parts and the app appends them in order. A blob is at most 25 MB; a LiveWorker's blobs at most 1 GB and 10,000.
   Over a cap the put throws with a message that starts with its code (`too-big`, `full`, `bad-key`, `no-blob`).
 - **Types.** `type` is what the app says it is (a media type); anything else is kept as
   `application/octet-stream`. The host does not sniff or serve blobs itself.
-- **Reading** goes through the actor: it answers a request with `body` as a streamed response, after deciding
+- **Reading** goes through the LiveWorker: it answers a request with `body` as a streamed response, after deciding
   who may read. There are no URLs to a blob: none is signed, none is public.
-- **Lifetime.** Blobs go when the actor is deleted for good. Nothing else removes them: the app deletes what it
+- **Lifetime.** Blobs go when the LiveWorker is deleted for good. Nothing else removes them: the app deletes what it
   no longer references.
 
 ### Schedules
 
-One implementation (`Schedules`). It keeps its table in the host's own SQLite for the actor and needs one
+One implementation (`Schedules`). It keeps its table in the host's own SQLite for the LiveWorker and needs one
 thing from the runtime: "wake me at T, at least once" (`setAlarm`), then `run(deliver)` when it fires.
 A schedule's row goes only after `onSchedule` resolved; a throw is retried after 5 s, doubling up to 5 min,
 300 times, then dropped. Handlers are idempotent. A runtime's wake may itself fire twice; that changes
 nothing.
 
-- **Pending.** The cap (100) counts the actor's pending schedules. The one whose handler is running is not
+- **Pending.** The cap (100) counts the LiveWorker's pending schedules. The one whose handler is running is not
   pending: it doesn't count, so a handler that re-arms itself always can, even at the cap. Its row still goes
   only once the handler resolved, and a throw makes it pending again for its retry.
-- **Keys.** `schedule(when, data, { key })` replaces every pending schedule of the actor with the same key, in
+- **Keys.** `schedule(when, data, { key })` replaces every pending schedule of the LiveWorker with the same key, in
   the same write: the new one keeps its own time and data, gets a new id, and the replaced ones never run. A
   replace that frees a place goes in at the cap. A key is a string of 1 to 256 characters; it never replaces the
-  schedule being delivered. An actor that keeps one timer (a heartbeat, a next wake) passes one key and never
+  schedule being delivered. A LiveWorker that keeps one timer (a heartbeat, a next wake) passes one key and never
   tracks ids.
 - **No key** replaces nothing: two schedules with the same data are two schedules, each delivered and each
   counted. A host never merges them.
@@ -126,14 +126,14 @@ nothing.
   against the cloud the issuer is accounts; against a personal host it is the host's own origin. A CLI given
   only a URL on a host finds the issuer there: `GET <origin>/.well-known/oauth-protected-resource` (RFC 9728)
   lists it in `authorization_servers`; a host that serves no such document is its own issuer.
-- **Ids.** The id an actor sees for a person (`x-appos-user`, `identity.user`, `instance.owner`, `members()`,
-  `profiles()`) is the adapter's `Person.id`, the same string on every request and in every actor of that
+- **Ids.** The id a LiveWorker sees for a person (`x-appos-user`, `identity.user`, `instance.owner`, `members()`,
+  `profiles()`) is the adapter's `Person.id`, the same string on every request and in every LiveWorker of that
   host. How a host keys its own records is its business. A host that used a fixed name for its one person
-  (nomOS: "simon") keeps its records and maps at the actor boundary: what goes into an actor is the adapter's
-  id, and an id coming back from an actor (a grant, a notice's `user`) is mapped the other way. Re-keying its
-  records is optional and can come later; no actor notices either way. The id must never change for data an
-  actor already holds, so the mapping goes in before the first actor stores a member id.
-- **Roles.** `owner` (whoever made the actor), `editor`, `viewer`. The owner grants by id (`_members`);
+  (nomOS: "simon") keeps its records and maps at the LiveWorker boundary: what goes into a LiveWorker is the adapter's
+  id, and an id coming back from a LiveWorker (a grant, a notice's `user`) is mapped the other way. Re-keying its
+  records is optional and can come later; no LiveWorker notices either way. The id must never change for data an
+  LiveWorker already holds, so the mapping goes in before the first LiveWorker stores a member id.
+- **Roles.** `owner` (whoever made the LiveWorker), `editor`, `viewer`. The owner grants by id (`_members`);
   invite keys per role (`_invite`, `_join`); `_profiles` for a frame. A host with one account has one
   person: grants and invites exist and have nobody else to name.
 - **Profiles** come from the adapter's person at the time of their requests.
@@ -141,14 +141,14 @@ nothing.
 ## 3. Clients
 
 - **The shell** (a signed-in appOS page) sends an app's requests with a credential the app never sees.
-- **A CLI** trades its device access token for an app token and calls the actor by one URL:
+- **A CLI** trades its device access token for an app token and calls the LiveWorker by one URL:
   - `POST <host>/api/cloud/cli/token` with `Authorization: Bearer <device access token>` and
     `{ "app": "<DID>" }` or `{ "url": "<an actor's CLI URL>" }` → `{ token, user, app, exp, expiresAt, lifetime }`;
-  - the actor's CLI URL is `<host>/api/cloud/cli/app/<DID>/actor/<actor id>`; its routes sit under it, with
+  - the LiveWorker's CLI URL is `<host>/api/cloud/cli/app/<DID>/actor/<actor id>`; its routes sit under it, with
     `Authorization: Bearer <app token>`;
   - never from a browser: a request with `Origin`, `Sec-Fetch-Site` or (on the token route) `Cookie` is
     refused with 403 `browser`.
-  - A CLI can't make an actor or start one that never ran (409 `not-started`).
+  - A CLI can't make a LiveWorker or start one that never ran (409 `not-started`).
 - **Errors** are `{ error, message }` with these codes on every host: `signed-out`, `bad-token`,
   `wrong-origin`, `browser`, `not-member`, `no-actor`, `not-started`, `bundle-unknown`, `storage-full`,
   `too-big`, `rate-limited`.
@@ -163,13 +163,13 @@ body and no caller; the handler checks the sender. The URL must be reachable by 
 - A host only its owner's devices reach (nomOS is on a tailnet: the shell reaches it from the owner's
   browser, GitHub cannot) answers a **relay** URL on the cloud host (`cloud/relay.ts`; the host's end is
   `relayClient` in the host kit):
-  - the personal host, signed in to the cloud as its owner (a device login, like a CLI), asks once per actor:
+  - the personal host, signed in to the cloud as its owner (a device login, like a CLI), asks once per LiveWorker:
     `POST <cloud>/api/cloud/cli/relay` → `{ id, url, pull }`. `url` is public
     (`<cloud>/api/cloud/hook/relay/<id>/<key>`) and is what `webhookUrl()` answers;
   - the cloud keeps each delivery (the sender's headers and body, up to 1 MB, 100 waiting, 3 days) and
     answers the sender 202;
   - the personal host holds a request open to `pull` (`GET …/pull?wait=25`), gets what is waiting, hands
-    each delivery to the actor's `onWebhook`, and acknowledges (`POST …/ack { upTo }`); one it did not
+    each delivery to the LiveWorker's `onWebhook`, and acknowledges (`POST …/ack { upTo }`); one it did not
     acknowledge comes again (at least once, like schedules).
   An app sees no difference: a URL from `webhookUrl()`, deliveries to `onWebhook`. The one thing a sender can
   tell apart is the status: 202 from a relay, the handler's own from a host that takes the POST itself.
@@ -179,17 +179,17 @@ body and no caller; the handler checks the sender. The URL must be reachable by 
 `env.appos.notify({ title, body?, user? })` stores a notice for a member and shows it where that host shows a
 person what needs them. The cloud lists it under the account menu. A personal host puts it in its own
 notification surface for its person (nomOS: its stream and its app's notifications, by its own rule for what
-may interrupt). The API, the limit (30 an hour per actor) and "best effort, never an error the app must
+may interrupt). The API, the limit (30 an hour per LiveWorker) and "best effort, never an error the app must
 handle" are the same. A host with no surface yet still accepts and keeps them.
 
-## 6. An actor the host provides itself
+## 6. A LiveWorker the host provides itself
 
-A host may answer for an actor id with code of its own instead of a bundle's (nomOS's `Board-main`, its own
+A host may answer for a LiveWorker id with code of its own instead of a bundle's (nomOS's `Board-main`, its own
 board, is one). That is outside this contract: such an entry need not offer any of it, and the app treats it
-as what it is, a file on that host. Moving one into a real actor of the app is a data move the app defines,
+as what it is, a file on that host. Moving one into a real LiveWorker of the app is a data move the app defines,
 not a host feature. For the Board app: read the old board out as an export in the board protocol, make an
-actor of the app on the host, play the export into it (`POST /api/board/import`), then let the host mark the
-new actor as the app's home file and stop answering for the old id. Until that is done the host-provided
+LiveWorker of the app on the host, play the export into it (`POST /api/board/import`), then let the host mark the
+new LiveWorker as the app's home file and stop answering for the old id. Until that is done the host-provided
 entry stays as it is.
 
 ## 7. Proving it
@@ -224,23 +224,23 @@ behave as before.
 ## Where each host stands
 
 The cloud implements all of it. The personal host (nomOS, `apps/web/server/appos-host` in the nomos repo)
-runs actors from verified bundles with their own SQLite and the same platform module, as its one owner.
+runs LiveWorkers from verified bundles with their own SQLite and the same platform module, as its one owner.
 Still to do there, each against this page and none of it in an app:
 
 - the kit: it vendors version 3; version 4 only adds exports (`Schedules`, the auth adapters, app tokens,
   the request checks) and changes no wire, so taking it changes nothing until they are mounted (version 5 adds `relayClient`, version 6 `Blobs` and `fileBlobObjects`);
-- ids: actors there get the fixed user `simon`; map to the configured member id at the actor boundary
-  ("Ids" above) before any actor stores one;
-- streaming response bodies: its actor process (the runtime's actor loader) answers over IPC with a buffered
-  body. The runtime has to pass chunks through as they are written and tell the actor when the client went
+- ids: LiveWorkers there get the fixed user `simon`; map to the configured member id at the LiveWorker boundary
+  ("Ids" above) before any LiveWorker stores one;
+- streaming response bodies: its LiveWorker process (the runtime's LiveWorker loader) answers over IPC with a buffered
+  body. The runtime has to pass chunks through as they are written and tell the LiveWorker when the client went
   away. This is the runtime's change (nomOS's loader, or Pinboard if the process boundary moves there), and
   the events lane and the live stream of any app wait on it;
 - the wall-clock stop is 30 s per call there and CPU is not measured; that fits "Limits" as written, and a
   streamed response must not be cut by it;
-- blobs: mount `Blobs` over the actor's index and `fileBlobObjects(<the host's data dir>/blobs/<actor>)`,
+- blobs: mount `Blobs` over the LiveWorker's index and `fileBlobObjects(<the host's data dir>/blobs/<actor>)`,
   pass parts over the process boundary as bytes (a part is at most 1 MB, so no stream is needed), delete the
-  folder with the actor, and add it to the host's backup;
-- webhooks: mount `relayClient` (register per actor, keep `{ id, url, pull }`, run the pull loop, hand
+  folder with the LiveWorker, and add it to the host's backup;
+- webhooks: mount `relayClient` (register per LiveWorker, keep `{ id, url, pull }`, run the pull loop, hand
   deliveries to `onWebhook`) and answer `webhookUrl()` with the relay's `url`;
 - `schedule()` (mount `Schedules` over Pinboard's `ctx.alarm`), `notify()`, `profiles()`, `webhookUrl()`
   and the hook route;

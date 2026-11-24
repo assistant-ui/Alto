@@ -8,7 +8,7 @@ import { PwaPrompts } from "./components/PwaPrompts";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
-import { OPEN_GRAIN, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
+import { OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
 import { ShareSheet } from "./components/ShareSheet";
 import { PermissionPrompts } from "./components/PermissionPrompts";
 import { VoiceNotice } from "./components/VoiceNotice";
@@ -61,7 +61,7 @@ export function Layout() {
     const search = params.toString();
     navigate({ pathname: location.pathname, search: search ? `?${search}` : "", hash: location.hash }, { replace: true });
   }, [side, location.pathname, location.search, location.hash, navigate]);
-  // An app opened another file (appos.newGrain(), appos.files.openInApp(), a
+  // An app opened another file (appos.newLiveFile(), appos.files.openInApp(), a
   // page's new window): beside it on a wide screen, else in its place, where
   // back returns to the app that asked.
   const canvasNow = useRef(canvas);
@@ -73,20 +73,20 @@ export function Layout() {
       if (!canvasNow.current && openFromApp(id, { wide: isWide(), from })) return void openTab(id);
       navigate(`/apps/${id}`);
     };
-    window.addEventListener(OPEN_GRAIN, open);
+    window.addEventListener(OPEN_LIVE_FILE, open);
     // The shell's "Set up AI" prompt, or an app's appos.openSettings().
     const settings = () => navigate("/settings");
     window.addEventListener(OPEN_SETTINGS, settings);
     // Home's "Share…" or an app's appos.openShare(id).
-    const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; actor: string }>).detail);
+    const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string }>).detail);
     window.addEventListener(OPEN_SHARE, share);
     return () => {
-      window.removeEventListener(OPEN_GRAIN, open);
+      window.removeEventListener(OPEN_LIVE_FILE, open);
       window.removeEventListener(OPEN_SETTINGS, settings);
       window.removeEventListener(OPEN_SHARE, share);
     };
   }, [navigate]);
-  const [share, setShare] = useState<{ appId: string; actor: string } | null>(null);
+  const [share, setShare] = useState<{ appId: string; liveWorker: string } | null>(null);
   return (
     <div className="shell">
       {/* The canvas is full-window: its launcher (Cmd+K) is Home there. */}
@@ -114,7 +114,7 @@ export function Layout() {
       <VoiceNotice />
       <FilePicker />
       <AgentBridge />
-      {share && <ShareSheet key={share.actor} appId={share.appId} actor={share.actor} onClose={() => setShare(null)} />}
+      {share && <ShareSheet key={share.liveWorker} appId={share.appId} liveWorker={share.liveWorker} onClose={() => setShare(null)} />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-// Schedules for actors: env.appos.schedule() and onSchedule(), the same on every host.
+// Schedules for LiveWorkers: env.appos.schedule() and onSchedule(), the same on every host.
 //
 // One implementation, used by the cloud's supervisor (worker.ts, AppRunner) and, through the host kit
 // (host/kit.ts), by any other appOS host. It needs two things from the runtime it runs on:
@@ -13,7 +13,7 @@
 //
 // The schedule being delivered isn't pending: it doesn't count toward the cap, so a handler that re-arms itself
 // can always do so, and a key doesn't replace it. `schedule(when, data, { key })` replaces every pending
-// schedule of this actor with that key, in the same write; without a key nothing is replaced.
+// schedule of this LiveWorker with that key, in the same write; without a key nothing is replaced.
 
 /** Runs one statement and returns its rows (empty for a write). */
 export type ScheduleExec = (sql: string, ...params: (string | number | null)[]) => Record<string, unknown>[];
@@ -27,7 +27,7 @@ export interface ScheduleRuntime {
 }
 
 export const SCHEDULE_LIMITS = {
-  /** Pending schedules per actor. */
+  /** Pending schedules per LiveWorker. */
   pending: 100,
   dataBytes: 16 * 1024,
   /** A schedule is at most this far ahead. */
@@ -45,7 +45,7 @@ export const SCHEDULE_LIMITS = {
 
 /** env.appos.schedule(when, data, options). */
 export interface ScheduleOptions {
-  /** Replaces any pending schedule of this actor with the same key. */
+  /** Replaces any pending schedule of this LiveWorker with the same key. */
   key?: string;
 }
 
@@ -122,7 +122,7 @@ export class Schedules {
   }
 
   /**
-   * The runtime's wake: delivers what is due, then arms the next wake. `deliver` undefined: the actor can't
+   * The runtime's wake: delivers what is due, then arms the next wake. `deliver` undefined: the LiveWorker can't
    * run right now (no build started); its schedules wait.
    */
   async run(deliver: Deliver | undefined): Promise<void> {
@@ -157,7 +157,7 @@ export class Schedules {
     await this.arm();
   }
 
-  /** Forgets every schedule (the actor was deleted). */
+  /** Forgets every schedule (the LiveWorker was deleted). */
   clear() {
     this.#rt.exec(`DELETE FROM schedules`);
   }

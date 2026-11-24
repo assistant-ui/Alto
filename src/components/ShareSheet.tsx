@@ -39,7 +39,7 @@ const linkName = (l: LinkRow) => `${l.role === "editor" ? "Editor" : "Viewer"} l
 const expiry = (l: LinkRow, now: number) =>
   l.expiresAt === null ? "No expiry" : `Expires in ${Math.max(1, Math.ceil((l.expiresAt - now) / DAY))} day${l.expiresAt - now > DAY ? "s" : ""}`;
 
-export function ShareSheet({ appId, actor, onClose }: { appId: string; actor: string; onClose: () => void }) {
+export function ShareSheet({ appId, liveWorker, onClose }: { appId: string; liveWorker: string; onClose: () => void }) {
   const sheet = useSheet(onClose);
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState("");
@@ -52,11 +52,11 @@ export function ShareSheet({ appId, actor, onClose }: { appId: string; actor: st
     const b = backendApp(app);
     const hash = await bundleHash(app.bundle);
     const [info, members, people] = await Promise.all([
-      shareCall<{ isOwner: boolean }>(b, actor, "_info"),
-      shareCall<{ owner: string; roles: Record<string, "editor" | "viewer">; via?: Record<string, string | null> }>(b, actor, "_members"),
-      shareCall<{ people: Person[] }>(b, actor, "_people"),
+      shareCall<{ isOwner: boolean }>(b, liveWorker, "_info"),
+      shareCall<{ owner: string; roles: Record<string, "editor" | "viewer">; via?: Record<string, string | null> }>(b, liveWorker, "_members"),
+      shareCall<{ people: Person[] }>(b, liveWorker, "_people"),
     ]);
-    const links = info.isOwner ? (await shareCall<{ links: LinkRow[] }>(b, actor, "_links")).links : [];
+    const links = info.isOwner ? (await shareCall<{ links: LinkRow[] }>(b, liveWorker, "_links")).links : [];
     setState({
       isOwner: info.isOwner,
       owner: members.owner,
@@ -64,9 +64,9 @@ export function ShareSheet({ appId, actor, onClose }: { appId: string; actor: st
       via: members.via ?? {},
       people: people.people,
       links,
-      url: (key) => shareLink(app.bundleId, actor, hash, key),
+      url: (key) => shareLink(app.bundleId, liveWorker, hash, key),
     });
-  }, [appId, actor]);
+  }, [appId, liveWorker]);
 
   useEffect(() => {
     load().catch((e: Error) => setError(e.message));
@@ -131,7 +131,7 @@ export function ShareSheet({ appId, actor, onClose }: { appId: string; actor: st
                       className="ghost"
                       disabled={busy}
                       onClick={act(async (b) => {
-                        const r = await shareCall<{ rotated?: { id: string } }>(b, actor, "_members", "DELETE", { user: id });
+                        const r = await shareCall<{ rotated?: { id: string } }>(b, liveWorker, "_members", "DELETE", { user: id });
                         return r.rotated ? `${nameOf(id)} was removed. The link they joined by was replaced with a new one.` : `${nameOf(id)} was removed.`;
                       })}
                     >
@@ -161,7 +161,7 @@ export function ShareSheet({ appId, actor, onClose }: { appId: string; actor: st
                         Copy
                       </button>
                     )}
-                    <button type="button" className="ghost" disabled={busy} onClick={act(async (b) => void (await shareCall(b, actor, "_links", "DELETE", { id: l.id })))}>
+                    <button type="button" className="ghost" disabled={busy} onClick={act(async (b) => void (await shareCall(b, liveWorker, "_links", "DELETE", { id: l.id })))}>
                       Revoke
                     </button>
                   </li>
@@ -175,7 +175,7 @@ export function ShareSheet({ appId, actor, onClose }: { appId: string; actor: st
                     type="button"
                     disabled={busy}
                     onClick={act(async (b) => {
-                      const made = await shareCall<{ key: string }>(b, actor, "_links", "POST", { role });
+                      const made = await shareCall<{ key: string }>(b, liveWorker, "_links", "POST", { role });
                       const url = state.url(made.key);
                       return (await copy(url)) ? `New ${role} link copied. It expires in 7 days.` : url;
                     })}

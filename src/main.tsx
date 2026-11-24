@@ -12,7 +12,7 @@ import { ShareViewer } from "./share/Viewer";
 import { startUpdateChecks } from "./lib/updates";
 import { startPwa } from "./lib/pwa";
 import { pinViewport } from "./lib/viewport";
-import { startHosts } from "./lib/actors/saved-hosts";
+import { startHosts } from "./lib/live-workers/saved-hosts";
 import { loadAccount } from "./lib/cloud";
 import { syncAi } from "./lib/ai-account";
 import "./styles.css";

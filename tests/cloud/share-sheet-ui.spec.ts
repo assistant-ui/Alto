@@ -23,10 +23,10 @@ async function signIn(page: Page, who: string) {
   await expect(page.locator(".home")).toBeVisible();
 }
 
-async function openShare(page: Page, actor: string) {
+async function openShare(page: Page, liveWorker: string) {
   await page.goto("/");
   await openRecentFiles(page);
-  await page.locator(`.home .file-row[data-file="${actor}"] .file-row-open`).click({ button: "right" });
+  await page.locator(`.home .file-row[data-file="${liveWorker}"] .file-row-open`).click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Share…" }).click();
   const sheet = page.getByRole("dialog", { name: "Share" });
   await expect(sheet).toBeVisible();
@@ -42,8 +42,8 @@ test("Share sheet: people and how they joined, a new link, Remove replaces their
   const mine = await Frame.open(await Shell.as(me), app, "1.0.0");
   const bobF = await Frame.open(await Shell.as(bob, { name: "Bob Builder" }), app, "1.0.0");
   const carolF = await Frame.open(await Shell.as(carol, { name: "Carol Example" }), app, "1.0.0");
-  const actor = (await mine.json("/actors/Probe", { method: "POST" })).body.id as string;
-  const base = `/actor/${actor}`;
+  const liveWorker = (await mine.json("/actors/Probe", { method: "POST" })).body.id as string;
+  const base = `/actor/${liveWorker}`;
   // Bob joins by an editor link; Carol is added directly.
   const link = (await mine.json(`${base}/_links`, post({ role: "editor" }))).body;
   await bobF.json(`${base}/_join`, post({ key: link.key }));
@@ -63,16 +63,16 @@ test("Share sheet: people and how they joined, a new link, Remove replaces their
           const apps = db.transaction("apps").objectStore("apps").getAll();
           apps.onsuccess = () => {
             const a = (apps.result as { id: string; name: string; bundleId: string }[]).find((x) => x.name === "Board")!;
-            const put = db.transaction("grains", "readwrite").objectStore("grains").put({ id: "g-team", app: a.id, did: a.bundleId, from: "home", createdAt: Date.now(), kind: "cloud", actor, title: "Team" });
+            const put = db.transaction("liveFiles", "readwrite").objectStore("liveFiles").put({ id: "g-team", app: a.id, did: a.bundleId, from: "home", createdAt: Date.now(), kind: "cloud", actor, title: "Team" });
             put.onsuccess = () => resolve();
             put.onerror = () => reject(put.error);
           };
         };
       }),
-    { actor },
+    { actor: liveWorker },
   );
 
-  const sheet = await openShare(page, actor);
+  const sheet = await openShare(page, liveWorker);
   const people = sheet.getByRole("list", { name: "People" });
   await expect(people.locator(`li[data-user="${bob}"]`)).toContainText("Bob Builder");
   await expect(people.locator(`li[data-user="${bob}"]`)).toContainText(/Joined by Editor link of/);
@@ -85,7 +85,7 @@ test("Share sheet: people and how they joined, a new link, Remove replaces their
   await sheet.getByRole("button", { name: "New viewer link" }).click();
   await expect(sheet.getByRole("status")).toContainText("New viewer link copied");
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toMatch(new RegExp(`/a/.+/${actor}\\?h=[0-9a-f]+#k=[A-Za-z0-9_-]{32}$`));
+  expect(copied).toMatch(new RegExp(`/a/.+/${liveWorker}\\?h=[0-9a-f]+#k=[A-Za-z0-9_-]{32}$`));
   await expect(links.locator("li")).toHaveCount(2);
   if (shots) await page.screenshot({ path: join(shots, "share-sheet-owner.png") });
 
@@ -111,7 +111,7 @@ test("Share sheet: people and how they joined, a new link, Remove replaces their
   await expect(carolPage.getByText("Added Board")).toBeVisible();
   await carolPage.goto("/");
   await openRecentFiles(carolPage);
-  await carolPage.locator(`.home .file-row[data-file="${actor}"] .file-row-open`).click({ button: "right" });
+  await carolPage.locator(`.home .file-row[data-file="${liveWorker}"] .file-row-open`).click({ button: "right" });
   await carolPage.getByRole("menu").getByRole("menuitem", { name: "Share…" }).click();
   const theirs = carolPage.getByRole("dialog", { name: "Share" });
   await expect(theirs.getByRole("list", { name: "People" }).locator("li")).toHaveCount(2);

@@ -137,7 +137,7 @@ function SessionView({ recording }: { recording: Recording }) {
             <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 p-3 max-md:bg-linear-to-b max-md:from-background max-md:from-60% max-md:to-transparent max-md:pb-6">
               <div className="pointer-events-auto flex items-center gap-2">
                 <RecordingMenu
-                  onNew={() => void appos.newGrain().catch((e: unknown) => console.warn(e))}
+                  onNew={() => void appos.newLiveFile().catch((e: unknown) => console.warn(e))}
                   onVocabulary={() => setVocabularyOpen(true)}
                   onExport={() => setExporting({})}
                   canExport={subjects.length > 0}

@@ -1,5 +1,5 @@
 // Blob objects as plain files: the object store of a host that keeps its data on its own disk (a Mac).
-// One folder per actor; the host picks it (under its data directory, beside the actor's SQLite file).
+// One folder per LiveWorker; the host picks it (under its data directory, beside the LiveWorker's SQLite file).
 // Node only: the host kit exports it; the cloud never loads it.
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";

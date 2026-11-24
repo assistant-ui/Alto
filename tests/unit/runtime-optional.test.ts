@@ -15,7 +15,7 @@ type Appos = {
 };
 type Wrapped = new (ctx: unknown, env: object) => { appos(): Appos; __apposAttach(platform: object, info: object): boolean };
 
-async function actor(platform: object, info: object) {
+async function liveWorker(platform: object, info: object) {
   const mods = backendModules("export class Thing { constructor(ctx, env) { this.env = env; } appos() { return this.env.appos; } }", ["Thing"]);
   const sub = mkdtempSync(join(dir, "m-"));
   for (const [name, mod] of Object.entries(mods)) writeFileSync(join(sub, name), (mod as { js: string }).js);
@@ -27,8 +27,8 @@ async function actor(platform: object, info: object) {
 
 describe("what a host may not offer", () => {
   it("blobs: there with the host's blob calls, undefined without", async () => {
-    expect((await actor({}, {})).blobs).toBeUndefined();
-    const withBlobs = await actor({ blobPut() {}, blobHead: async (key: string) => ({ key }) }, {});
+    expect((await liveWorker({}, {})).blobs).toBeUndefined();
+    const withBlobs = await liveWorker({ blobPut() {}, blobHead: async (key: string) => ({ key }) }, {});
     expect(await withBlobs.blobs!.head("a")).toEqual({ key: "a" });
   });
 
@@ -36,9 +36,9 @@ describe("what a host may not offer", () => {
     const calls: unknown[] = [];
     const platform = { hostCall: async (name: string, payload: unknown) => (calls.push([name, payload]), { ok: true }) };
     // A platform that would answer anything (an RPC stub) but didn't say it offers calls: absent.
-    expect((await actor(platform, {})).host).toBeUndefined();
-    expect((await actor({}, { hostCalls: true })).host).toBeUndefined();
-    const appos = await actor(platform, { hostCalls: true });
+    expect((await liveWorker(platform, {})).host).toBeUndefined();
+    expect((await liveWorker({}, { hostCalls: true })).host).toBeUndefined();
+    const appos = await liveWorker(platform, { hostCalls: true });
     expect(await appos.host!.call("board.stepAnswer", { step: "s1" })).toEqual({ ok: true });
     expect(await appos.host!.call("ping")).toEqual({ ok: true });
     expect(calls).toEqual([["board.stepAnswer", { step: "s1" }], ["ping", null]]);

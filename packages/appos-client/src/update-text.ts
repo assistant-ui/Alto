@@ -11,7 +11,7 @@ export function releaseText(details: Record<string, unknown>): string | undefine
 /** The sheet's text for update-required. Never prints a missing version. */
 export function updateRequiredText(appName: string, details: Record<string, unknown>): string {
   const runs = releaseText(details);
-  return runs ? `This actor runs ${appName} ${runs}. Update to join.` : `This actor needs a newer ${appName}. Update to join.`;
+  return runs ? `This live file runs ${appName} ${runs}. Update to join.` : `This live file needs a newer ${appName}. Update to join.`;
 }
 
 /**

@@ -1,9 +1,9 @@
-// The Draw backend: one Statewire host per board (an actor), whose state is
-// the strokes, stored in the actor's own SQLite by appos-statewire.
+// The Draw backend: one Statewire host per board (a LiveWorker), whose state is
+// the strokes, stored in the LiveWorker's own SQLite by appos-statewire.
 // Built to dist/backend.js and declared in the manifest's appos.actors.
 import { resource } from "@assistant-ui/tap";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
-import { StatewireActor, durable, type AppOSAuth } from "appos-statewire/server";
+import { StatewireLiveWorker, durable, type AppOSAuth } from "appos-statewire/server";
 import { MAX_STROKES, validStroke, type BoardState, type Stroke } from "../src/board";
 
 type Ctx = { caller: { auth: unknown } };
@@ -44,8 +44,8 @@ const BoardHost = resource((restored: unknown) => {
   return durable(state, commands);
 });
 
-export class Board extends StatewireActor((restored) => BoardHost(restored)) {
-  /** Runs once when a newer version of this backend takes over the actor. */
+export class Board extends StatewireLiveWorker((restored) => BoardHost(restored)) {
+  /** Runs once when a newer version of this backend takes over the LiveWorker. */
   onUpgrade(from: string, to: string) {
     console.log(`Draw backend upgraded ${from} -> ${to}`);
   }

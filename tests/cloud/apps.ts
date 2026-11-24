@@ -136,7 +136,7 @@ export interface AppSpec {
   update?: string;
   /** Extra appos manifest members, or a broken backend declaration. */
   appos?: Record<string, unknown>;
-  /** An appos.server module (server.js) and its routes; with it and no classes, the app has no actors. */
+  /** An appos.server module (server.js) and its routes; with it and no classes, the app has no LiveWorkers. */
   server?: { code: string; routes: string[] };
 }
 

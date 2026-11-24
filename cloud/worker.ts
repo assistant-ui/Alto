@@ -1,5 +1,5 @@
 // appOS cloud: runs app backends that signed bundles carry, one supervised
-// instance per actor, each with its own SQLite.
+// instance per LiveWorker, each with its own SQLite.
 // Design and rules: docs/backend.md.
 //
 // The worker has no public route. Two callers reach it over service bindings:
@@ -14,7 +14,7 @@
 // Durable Objects:
 //   AppRunner   the supervisor of one instance; the app's class runs inside
 //               it as a facet (Worker Loader + ctx.facets) with its own SQLite
-//   AppStore    one per app DID: verified bundles by hash, actor quotas
+//   AppStore    one per app DID: verified bundles by hash, LiveWorker quotas
 //   KeyStore    one: the platform key that signs app tokens
 //   Inbox       one per user: notifications apps sent them
 //   AiAccount   one per user: their AI key (encrypted) and each app's spend limit (ai-account.ts)
@@ -60,7 +60,7 @@ import {
 } from "./routing";
 import {
   GrantError,
-  actorId,
+  liveWorkerId,
   applyGrant,
   grantsFrom,
   isGrantRole,
@@ -70,7 +70,7 @@ import {
   type GrantRole,
   type Grants,
   type Role,
-} from "../src/lib/actors/model";
+} from "../src/lib/live-workers/model";
 import { ShareRoom, shareRoute } from "./share";
 import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, lowered, makeLink, newLinkId, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
@@ -101,7 +101,7 @@ import {
 
 export interface Env {
   LOADER: WorkerLoader;
-  /** Blob storage for actors (env.appos.blobs): an R2 bucket. Without it, blobs answer "no blob storage". */
+  /** Blob storage for LiveWorkers (env.appos.blobs): an R2 bucket. Without it, blobs answer "no blob storage". */
   BLOBS?: R2BucketLike;
   /** "production" | "dev" | "test". */
   APPOS_ENV: string;
@@ -121,7 +121,7 @@ export interface Env {
   APPOS_AI_KEYS_SECRET?: string;
   /** Tests only: the AI gateway's model calls go to `${APPOS_TEST_AI}/v1/messages`. */
   APPOS_TEST_AI?: string;
-  /** Tests only: an actor's facet restarts after this many env.appos calls (FACET_BUDGET.restartAt). */
+  /** Tests only: a LiveWorker's facet restarts after this many env.appos calls (FACET_BUDGET.restartAt). */
   APPOS_TEST_FACET_RESTART_AT?: string;
   /** Tests only: an app's store reads its feeds this often (ms) instead of FEED_POLL_MS. Refused in production. */
   APPOS_TEST_FEED_POLL_MS?: string;
@@ -141,7 +141,7 @@ interface R2BucketLike {
   delete(keys: string | string[]): Promise<void>;
 }
 
-/** One actor's objects in the bucket: under a prefix only its supervisor knows how to name. */
+/** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
 function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
   return {
     put: async (name, bytes) => void (await bucket.put(`${prefix}/${name}`, bytes)),
@@ -161,29 +161,29 @@ const shellOrigins = (env: Env) => (env.APPOS_SHELL_ORIGINS ?? "").split(/\s+/).
 export const LIMITS = {
   /** Request bodies from app frames. */
   requestBytes: 1024 * 1024,
-  /** Actors one user may own per app. */
-  actorsPerUser: 50,
+  /** LiveWorkers one user may own per app. */
+  liveWorkersPerUser: 50,
   /** Bundles the cloud keeps per app. */
   bundlesPerApp: 50,
-  /** Apps ShellEntry GET /actors lists one user's actors of (the most recent). */
+  /** Apps ShellEntry GET /actors lists one user's LiveWorkers of (the most recent). */
   appsPerUser: 200,
   /** A facet's SQLite; writes are refused above it. */
   storageBytes: 64 * 1024 * 1024,
   /** Per invocation of app code. */
   cpuMs: 5000,
-  /** Per request of an app's server. An actor's facet has FACET_BUDGET (cloud/facet-budget.ts). */
+  /** Per request of an app's server. A LiveWorker's facet has FACET_BUDGET (cloud/facet-budget.ts). */
   subRequests: 50,
   /** Pending schedules per instance (cloud/schedules.ts has the rest of their rules). */
   schedules: SCHEDULE_LIMITS.pending,
   scheduleDataBytes: SCHEDULE_LIMITS.dataBytes,
   /** Notifications per instance per hour. */
   notifyPerHour: 30,
-  membersPerActor: 100,
+  membersPerLiveWorker: 100,
   /** Access events waiting for an app that doesn't take them (oldest dropped). */
   accessQueue: 200,
-  /** Webhook deliveries per actor per minute. */
+  /** Webhook deliveries per LiveWorker per minute. */
   webhooksPerMinute: 120,
-  /** Members whose profile an actor has never seen are looked up at most this often. */
+  /** Members whose profile a LiveWorker has never seen are looked up at most this often. */
   profileLookupMs: 10 * 60_000,
   // AI has no call caps here: every call runs on the user's own key, under
   // each app's daily spend limit (cloud/ai-account.ts), at most
@@ -278,9 +278,9 @@ async function getPublic(env: Env, raw: string, max: number, timeoutMs: number):
 
 /** How often an app's store reads its feeds while it has actors (tests: APPOS_TEST_FEED_POLL_MS). */
 const FEED_POLL_MS = 60_000;
-/** An actor reads its feeds on a request at most this often (in memory; the store's poll is the rest). */
+/** A LiveWorker reads its feeds on a request at most this often (in memory; the store's poll is the rest). */
 const FEED_MEMO_MS = 60_000;
-/** Polls an actor whose check failed is asked again on, for one feed build. */
+/** Polls a LiveWorker whose check failed is asked again on, for one feed build. */
 const FEED_RETRIES = 30;
 
 function feedPollMs(env: Env): number {
@@ -356,9 +356,9 @@ export class AppStore extends DurableObject<Env> {
     const sql = ctx.storage.sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS bundles (hash TEXT PRIMARY KEY, version TEXT, record TEXT, created INTEGER)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS chunks (hash TEXT, kind TEXT, idx INTEGER, data BLOB, PRIMARY KEY (hash, kind, idx))`);
-    // Each actor's owner. The table keeps its old name: it holds stored data.
+    // Each LiveWorker's owner. The table keeps its old name: it holds stored data.
     sql.exec(`CREATE TABLE IF NOT EXISTS rooms (class TEXT, name TEXT, owner TEXT, PRIMARY KEY (class, name))`);
-    // Who else holds a role in each actor, for appos.actors.list().
+    // Who else holds a role in each LiveWorker, for appos.liveWorkers.list().
     sql.exec(`CREATE TABLE IF NOT EXISTS grants (class TEXT, name TEXT, user TEXT, role TEXT, PRIMARY KEY (class, name, user))`);
     sql.exec(`CREATE INDEX IF NOT EXISTS grants_user ON grants (user)`);
     // Each user's home file of this app (01-spec/01-app-files.md, "Home files").
@@ -374,7 +374,7 @@ export class AppStore extends DurableObject<Env> {
     }
   }
 
-  /** Moves an owner's actor to Trash (its runner said so). No longer their home file: the next open makes a new one. */
+  /** Moves an owner's LiveWorker to Trash (its runner said so). No longer their home file: the next open makes a new one. */
   async trash(app: string, className: string, name: string, owner: string, title: string | null, now: number) {
     const sql = this.ctx.storage.sql;
     this.ctx.storage.kv.put("did", app);
@@ -387,7 +387,7 @@ export class AppStore extends DurableObject<Env> {
     this.ctx.storage.sql.exec(`UPDATE rooms SET deleted = NULL, title = NULL WHERE class = ? AND name = ?`, className, name);
   }
 
-  /** Forgets an actor that is gone for good. */
+  /** Forgets a LiveWorker that is gone for good. */
   forget(className: string, name: string) {
     const sql = this.ctx.storage.sql;
     for (const t of ["rooms", "grants", "homes"]) sql.exec(`DELETE FROM ${t} WHERE class = ? AND name = ?`, className, name);
@@ -399,7 +399,7 @@ export class AppStore extends DurableObject<Env> {
       .exec(`SELECT class, name, title, deleted FROM rooms WHERE owner = ? AND deleted IS NOT NULL ORDER BY deleted DESC`, owner)
       .toArray()
       .map((r) => ({
-        id: actorId({ host: "cloud", name: r.class as string, key: r.name as string }),
+        id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }),
         name: r.class as string,
         role: "owner" as const,
         ...(r.title ? { title: r.title as string } : {}),
@@ -407,7 +407,7 @@ export class AppStore extends DurableObject<Env> {
       }));
   }
 
-  /** Deletes for good every actor in Trash for 30 days at `now`; how many. */
+  /** Deletes for good every LiveWorker in Trash for 30 days at `now`; how many. */
   async purge(now: number): Promise<number> {
     const did = this.ctx.storage.kv.get<string>("did");
     const rows = this.ctx.storage.sql.exec(`SELECT class, name, deleted FROM rooms WHERE deleted IS NOT NULL`).toArray();
@@ -440,7 +440,7 @@ export class AppStore extends DurableObject<Env> {
     await this.purge(now);
   }
 
-  // --- Following the feeds: a new build reaches every actor of this app without anyone opening it
+  // --- Following the feeds: a new build reaches every LiveWorker of this app without anyone opening it
 
   /**
    * An actor of this app runs a build that trusts `feeds` (its requests say
@@ -462,10 +462,10 @@ export class AppStore extends DurableObject<Env> {
   /**
    * Every FEED_POLL_MS: reads the feeds this app's running builds trust
    * (watchFeeds). When their newest build is one it hasn't seen, it asks each
-   * actor to check (platformFeedCheck): the actor reads its own running
+   * LiveWorker to check (platformFeedCheck): the LiveWorker reads its own running
    * build's feeds and upgrades by the same rules as a page's newer build, so
    * nothing here decides what runs. A feed that can't be read changes
-   * nothing and is read again at the next poll; an actor whose check failed
+   * nothing and is read again at the next poll; a LiveWorker whose check failed
    * is asked again at the next polls. Never throws.
    */
   async #pollFeeds(now: number) {
@@ -476,7 +476,7 @@ export class AppStore extends DurableObject<Env> {
       .exec(`SELECT class, name FROM rooms WHERE deleted IS NULL`)
       .toArray()
       .map((r) => ({ className: r.class as string, name: r.name as string }));
-    // Nothing to follow: no actor, or no feed. An actor's next request starts it again.
+    // Nothing to follow: no LiveWorker, or no feed. A LiveWorker's next request starts it again.
     if (!did || feeds.length === 0 || live.length === 0) {
       kv.delete("feed-next");
       return;
@@ -520,40 +520,40 @@ export class AppStore extends DurableObject<Env> {
     return r ? { className: r.class as string, name: r.name as string } : null;
   }
 
-  /** Marks an actor the user's home file, unless one is already; returns the one that is. */
+  /** Marks a LiveWorker the user's home file, unless one is already; returns the one that is. */
   setHome(owner: string, className: string, name: string): { className: string; name: string } {
     this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO homes (owner, class, name) VALUES (?, ?, ?)`, owner, className, name);
     return this.homeOf(owner)!;
   }
 
-  /** Records (or with role null, drops) a user's role in an actor. */
+  /** Records (or with role null, drops) a user's role in a LiveWorker. */
   setGrant(className: string, name: string, user: string, role: GrantRole | null) {
     const sql = this.ctx.storage.sql;
     if (role === null) sql.exec(`DELETE FROM grants WHERE class = ? AND name = ? AND user = ?`, className, name, user);
     else sql.exec(`INSERT OR REPLACE INTO grants (class, name, user, role) VALUES (?, ?, ?, ?)`, className, name, user, role);
   }
 
-  /** An actor's storage in bytes, as its runner measured it. */
+  /** A LiveWorker's storage in bytes, as its runner measured it. */
   setSize(className: string, name: string, size: number) {
     this.ctx.storage.sql.exec(`UPDATE rooms SET size = ? WHERE class = ? AND name = ?`, size, className, name);
   }
 
-  /** The actors a user owns or holds a role in, newest owned first, with their size once measured. */
-  actorsOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number }[] {
+  /** The LiveWorkers a user owns or holds a role in, newest owned first, with their size once measured. */
+  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number }[] {
     const sql = this.ctx.storage.sql;
     const out: { id: string; name: string; role: Role; home?: true; size?: number }[] = [];
     const home = this.homeOf(user);
     const size = (r: Record<string, unknown>) => (typeof r.size === "number" ? { size: r.size } : {});
     for (const r of sql.exec(`SELECT class, name, size FROM rooms WHERE owner = ? AND deleted IS NULL ORDER BY rowid DESC`, user).toArray()) {
       const isHome = !!home && home.className === r.class && home.name === r.name;
-      out.push({ id: actorId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: "owner", ...(isHome && { home: true as const }), ...size(r) });
+      out.push({ id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: "owner", ...(isHome && { home: true as const }), ...size(r) });
     }
     const granted = sql.exec(
       `SELECT g.class, g.name, g.role, r.size FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
       user,
     );
     for (const r of granted.toArray()) {
-      out.push({ id: actorId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: r.role as Role, ...size(r) });
+      out.push({ id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: r.role as Role, ...size(r) });
     }
     return out;
   }
@@ -692,13 +692,13 @@ export class AppStore extends DurableObject<Env> {
     return fail("not-found", "Not found", 404);
   }
 
-  /** Records a new actor's owner; false over the per-user quota. */
-  claimActor(className: string, name: string, owner: string): boolean {
+  /** Records a new LiveWorker's owner; false over the per-user quota. */
+  claimLiveWorker(className: string, name: string, owner: string): boolean {
     const sql = this.ctx.storage.sql;
     const held = sql.exec(`SELECT owner FROM rooms WHERE class = ? AND name = ?`, className, name).toArray()[0];
     if (held) return held.owner === owner;
     const n = sql.exec(`SELECT count(*) AS n FROM rooms WHERE owner = ? AND deleted IS NULL`, owner).one().n as number;
-    if (n >= LIMITS.actorsPerUser) return false;
+    if (n >= LIMITS.liveWorkersPerUser) return false;
     sql.exec(`INSERT INTO rooms (class, name, owner) VALUES (?, ?, ?)`, className, name, owner);
     return true;
   }
@@ -725,7 +725,7 @@ export class Inbox extends DurableObject<Env> {
   clear() {
     this.ctx.storage.kv.put("list", []);
   }
-  /** The apps the user has actors of here (ShellEntry GET /actors reads them): noted when they list or make one. */
+  /** The apps the user has LiveWorkers of here (ShellEntry GET /actors reads them): noted when they list or make one. */
   noteApp(did: string) {
     const apps = this.apps();
     if (!apps.includes(did)) this.ctx.storage.kv.put("apps", [...apps, did].slice(-LIMITS.appsPerUser));
@@ -883,7 +883,7 @@ export interface Call {
 interface Meta {
   app: string;
   className: string;
-  /** The actor's key. */
+  /** The LiveWorker's key. */
   name: string;
   owner: string;
   created: number;
@@ -909,7 +909,7 @@ export class AppRunner extends DurableObject<Env> {
   #attached = false;
   #writes = 0;
   #feedChecked = new Map<string, number>();
-  /** When this actor last read its feeds for a newer build (#followFeeds, platformFeedCheck). */
+  /** When this LiveWorker last read its feeds for a newer build (#followFeeds, platformFeedCheck). */
   #newestChecked = 0;
   /** Feed entries whose bundle or keys were refused: not fetched again this wake. */
   #feedRefused = new Set<string>();
@@ -987,22 +987,22 @@ export class AppRunner extends DurableObject<Env> {
   async #handle(request: Request, call: Call): Promise<Response> {
     const { target, user } = call;
     let meta = this.#meta();
-    if (target.call === "_create" && meta) return fail("exists", "This actor exists already.", 409);
+    if (target.call === "_create" && meta) return fail("exists", "This live file exists already.", 409);
     if (!meta) {
-      // Only appos.actors.create() makes an actor; any other path to one that doesn't exist finds nothing.
-      if (target.call !== "_create") return fail("no-actor", "This actor does not exist.", 404);
-      const ok = await this.#store(call.app).claimActor(target.className, target.name, user);
-      if (!ok) return fail("quota", `You can own at most ${LIMITS.actorsPerUser} actors in this app.`, 429);
+      // Only appos.liveWorkers.create() makes a LiveWorker; any other path to one that doesn't exist finds nothing.
+      if (target.call !== "_create") return fail("no-actor", "This live file does not exist.", 404);
+      const ok = await this.#store(call.app).claimLiveWorker(target.className, target.name, user);
+      if (!ok) return fail("quota", `You can own at most ${LIMITS.liveWorkersPerUser} live files in this app.`, 429);
       meta = { app: call.app, className: target.className, name: target.name, owner: user, created: Date.now() };
       this.#kv.put("meta", meta);
     }
-    if (meta.app !== call.app || meta.className !== target.className) return fail("bad-call", "Instance mismatch.", 400);
+    if (meta.app !== call.app || meta.className !== target.className) return fail("bad-call", "LiveWorker mismatch.", 400);
     const isOwner = meta.owner === user;
     const roles = rolesOf(this.#grants(), user);
     const isMember = roles.length > 0;
 
     if (target.call === "_create") {
-      return json({ id: actorId({ host: "cloud", name: meta.className, key: meta.name }), name: meta.className, role: "owner" }, 201);
+      return json({ id: liveWorkerId({ host: "cloud", name: meta.className, key: meta.name }), name: meta.className, role: "owner" }, 201);
     }
     // In Trash: only its owner reaches it, to restore it or delete it now.
     const trashCall = target.call === "_delete" || target.call === "_restore" || target.call === "_purge";
@@ -1011,7 +1011,7 @@ export class AppRunner extends DurableObject<Env> {
     }
     if (trashCall) return this.#trashCall(request, meta, target.call!, isOwner);
     if (target.call === "_join") return this.#join(request, user, isMember);
-    if (!isMember) return fail("not-member", "You are not a member of this actor. Ask for a share link.", 403);
+    if (!isMember) return fail("not-member", "You are not a member of this live file. Ask for a share link.", 403);
     this.#seen(user, call.profile);
 
     switch (target.call) {
@@ -1033,7 +1033,7 @@ export class AppRunner extends DurableObject<Env> {
         return this.#upgradeCall(request, meta, isOwner);
     }
 
-    // Any request (a CLI's too) that finds the actor behind its feed moves it first.
+    // Any request (a CLI's too) that finds the LiveWorker behind its feed moves it first.
     await this.#followFeeds(call.app);
     const gate = await this.#gate(call, meta, isOwner);
     if (!gate.ok) return gate.response;
@@ -1045,7 +1045,7 @@ export class AppRunner extends DurableObject<Env> {
     await this.#deliverAccess();
     const via = call.via;
     if (request.method !== "GET" && request.method !== "HEAD" && (await this.#overQuota())) {
-      return fail("storage-full", `This instance is over its ${LIMITS.storageBytes >> 20} MB storage quota.`, 507);
+      return fail("storage-full", `This live file is over its ${LIMITS.storageBytes >> 20} MB storage quota.`, 507);
     }
     if (target.call === "_rpc") {
       const body = (await request.json().catch(() => null)) as { method?: unknown; args?: unknown } | null;
@@ -1101,9 +1101,9 @@ export class AppRunner extends DurableObject<Env> {
     return json({ purged: true });
   }
 
-  /** Deletes this actor and its data for good: Trash after 30 days, or Delete now. */
+  /** Deletes this LiveWorker and its data for good: Trash after 30 days, or Delete now. */
   async platformPurge() {
-    // Its files go with it (best effort: a bucket that doesn't answer must not keep the actor alive).
+    // Its files go with it (best effort: a bucket that doesn't answer must not keep the LiveWorker alive).
     if (this.env.BLOBS && this.#meta()) await this.#blobs().then((b) => b.clear()).catch((e) => log("blobs-clear-error", { message: e instanceof Error ? e.message : String(e) }));
     this.#blobStore = undefined;
     this.#stopFacet();
@@ -1132,7 +1132,7 @@ export class AppRunner extends DurableObject<Env> {
     const isOwner = meta.owner === user;
     const g = this.#grants();
     return {
-      id: actorId({ host: "cloud", name: meta.className, key: meta.name }),
+      id: liveWorkerId({ host: "cloud", name: meta.className, key: meta.name }),
       className: meta.className,
       owner: meta.owner,
       isOwner,
@@ -1160,10 +1160,10 @@ export class AppRunner extends DurableObject<Env> {
   async #gate(call: Call, meta: Meta, isOwner: boolean): Promise<Gate> {
     const { version, build, hash } = call.client;
     const client: Release = { version, build };
-    // A CLI carries no bundle: the build the actor runs serves it, and it never starts one (#followFeeds may have moved it to its feed's newest).
+    // A CLI carries no bundle: the build the LiveWorker runs serves it, and it never starts one (#followFeeds may have moved it to its feed's newest).
     if (call.via === "cli" && !hash) {
       if (this.#running()) return { ok: true };
-      return { ok: false, response: fail("not-started", "Open this file in appOS once; a CLI can't start an actor.", 409) };
+      return { ok: false, response: fail("not-started", "Open this file in appOS once; a CLI can't start its LiveWorker.", 409) };
     }
     if (!version || !hash) {
       return { ok: false, response: fail("client-version", "Send x-appos-client-version and x-appos-client-hash.", 400) };
@@ -1188,7 +1188,7 @@ export class AppRunner extends DurableObject<Env> {
         })) ||
         // The owner's own newer client is the owner's approval.
         (isOwner && (await this.#upgradeTo(hash, "owner")));
-      // Another request may have upgraded the actor while this one waited: re-read before asking anyone.
+      // Another request may have upgraded the LiveWorker while this one waited: re-read before asking anyone.
       running = this.#running()!;
       if (!upgraded && hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
         if (!pending || pending.hash !== hash) {
@@ -1205,8 +1205,8 @@ export class AppRunner extends DurableObject<Env> {
           response: fail(
             now.denied ? "upgrade-denied" : "upgrade-pending",
             now.denied
-              ? `This actor runs ${runs}; its owner declined ${wants}.`
-              : `This actor runs ${runs}; its owner must approve ${wants}.`,
+              ? `This live file runs ${runs}; its owner declined ${wants}.`
+              : `This live file runs ${runs}; its owner must approve ${wants}.`,
             409,
             {
               running: running.version,
@@ -1270,7 +1270,7 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * Moves the actor to the newest build its running build's trusted feeds
+   * Moves the LiveWorker to the newest build its running build's trusted feeds
    * list above the highest it ran, by the rules a page's newer build
    * follows (#upgradeTo: the keys must follow from the running build's, the
    * release must be higher). A listed build that is refused (another signer,
@@ -1308,7 +1308,7 @@ export class AppRunner extends DurableObject<Env> {
   /**
    * On a request, at most once per FEED_MEMO_MS: tells the app's store which
    * feeds the running build trusts (it polls them from then on), and reads
-   * them here too, so a request that finds the actor behind (a CLI's
+   * them here too, so a request that finds the LiveWorker behind (a CLI's
    * included) moves it first. A feed that can't be read, or an upgrade that
    * fails, leaves the running build serving.
    */
@@ -1327,7 +1327,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * The app's store saw a new build in a feed (AppStore.#pollFeeds): moves
-   * to the newest one this actor's own trusted feeds list, if any. Throws
+   * to the newest one this LiveWorker's own trusted feeds list, if any. Throws
    * when a feed can't be read (the store asks again).
    */
   async platformFeedCheck(): Promise<"upgraded" | "current" | "idle"> {
@@ -1386,7 +1386,7 @@ export class AppRunner extends DurableObject<Env> {
     const pending = this.#pending();
     if (request.method === "GET") return json(this.#info(meta, meta.owner).pending ?? null);
     if (request.method !== "POST") return fail("method", "GET or POST.", 405);
-    if (!isOwner) return fail("forbidden", "Only the actor's owner can approve updates.", 403);
+    if (!isOwner) return fail("forbidden", "Only the live file's owner can approve updates.", 403);
     if (!pending) return fail("none", "No update is waiting.", 404);
     const body = (await request.json().catch(() => null)) as { approve?: unknown } | null;
     if (body?.approve === true) {
@@ -1410,7 +1410,7 @@ export class AppRunner extends DurableObject<Env> {
     } else if (this.#attached && this.#budget.restartDue(this.#busy)) {
       // Near or over its subrequest cap: a new facet, which ends the streams the old one was charging.
       log("facet-restarted", { app: meta.app, calls: this.#budget.calls });
-      this.ctx.facets.abort("app", new Error("The actor restarted; try again."));
+      this.ctx.facets.abort("app", new Error("The LiveWorker restarted; try again."));
       this.#attached = false;
     }
     this.#facetHash = running.bundleHash;
@@ -1593,12 +1593,12 @@ export class AppRunner extends DurableObject<Env> {
       await this.#setRole(meta, user, null, { type: "left", by: user });
       return json({ left: true });
     }
-    if (!isOwner) return fail("forbidden", "Only the actor's owner can change members.", 403);
+    if (!isOwner) return fail("forbidden", "Only the live file's owner can change members.", 403);
     // POST { user, role? } grants (an editor by default); DELETE { user } revokes.
     const g = this.#grants();
     let next: Grants;
     try {
-      next = applyGrant(g, meta.owner, body?.user, request.method === "DELETE" ? null : (body?.role ?? "editor"), LIMITS.membersPerActor);
+      next = applyGrant(g, meta.owner, body?.user, request.method === "DELETE" ? null : (body?.role ?? "editor"), LIMITS.membersPerLiveWorker);
     } catch (e) {
       if (e instanceof GrantError) return fail(e.code, e.message, e.status);
       throw e;
@@ -1729,7 +1729,7 @@ export class AppRunner extends DurableObject<Env> {
     if (state === "expired") return fail("link-expired", "This share link has expired. Ask for a new one.", 403);
     const meta = this.#meta()!;
     const g = this.#grants();
-    if (Object.keys(g.grants).length >= LIMITS.membersPerActor) return fail("quota", "This actor is full.", 429);
+    if (Object.keys(g.grants).length >= LIMITS.membersPerLiveWorker) return fail("quota", "This live file is full.", 429);
     await this.#setRole(meta, user, link.role, { by: user, via: link.id });
     log("joined", { app: meta.app, role: link.role });
     return json({ joined: true, role: link.role });
@@ -1841,7 +1841,7 @@ export class AppRunner extends DurableObject<Env> {
     if (this.#blobStore) return this.#blobStore;
     const bucket = this.env.BLOBS;
     if (!bucket) throw new Error("This host has no blob storage.");
-    // The prefix is a hash of the instance's name: nothing about the app or the actor is readable in the bucket.
+    // The prefix is a hash of the instance's name: nothing about the app or the LiveWorker is readable in the bucket.
     const prefix = await sha256Hex(new TextEncoder().encode(this.#name()));
     this.#blobStore = new Blobs({
       exec: (query, ...params) => this.ctx.storage.sql.exec(query, ...params).toArray() as Record<string, unknown>[],
@@ -1892,7 +1892,7 @@ export class AppRunner extends DurableObject<Env> {
     const m = (typeof message === "string" ? { title: message } : message) as { title?: unknown; body?: unknown; user?: unknown } | null;
     if (!m || typeof m.title !== "string" || !m.title.trim()) throw new Error("notify({ title, body?, user? })");
     const user = typeof m.user === "string" ? m.user : meta.owner;
-    if (user !== meta.owner && !this.#members().includes(user)) throw new Error("notify(): that user is not in this instance.");
+    if (user !== meta.owner && !this.#members().includes(user)) throw new Error("notify(): that user is not in this live file.");
     const hour = Math.floor(Date.now() / 3600_000);
     const rate = this.#kv.get<{ hour: number; n: number }>("notify-rate");
     const n = rate?.hour === hour ? rate.n + 1 : 1;
@@ -1900,7 +1900,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#kv.put("notify-rate", { hour, n });
     await this.ctx.exports.Inbox.getByName(user).add({
       app: meta.app,
-      instance: actorId({ host: "cloud", name: meta.className, key: meta.name }),
+      instance: liveWorkerId({ host: "cloud", name: meta.className, key: meta.name }),
       title: m.title.slice(0, 200),
       ...(typeof m.body === "string" ? { body: m.body.slice(0, 1000) } : {}),
       at: Date.now(),
@@ -1917,9 +1917,9 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * env.appos.webhookUrl(): <shell origin>/api/cloud/hook/<app DID>/<actor id>/<key>. The key is made on first
+   * env.appos.webhookUrl(): <shell origin>/api/cloud/hook/<app DID>/<LiveWorker id>/<key>. The key is made on first
    * use and never changes; it is in the path because a webhook sender can't carry a fragment or a header of ours,
-   * so it reaches request logs. It only says "deliver to this actor": onWebhook checks who sent it.
+   * so it reaches request logs. It only says "deliver to this LiveWorker": onWebhook checks who sent it.
    */
   platformWebhookUrl(): string {
     this.#budget.charge();
@@ -1931,13 +1931,13 @@ export class AppRunner extends DurableObject<Env> {
       log("webhook-url", { app: meta.app, class: meta.className });
     }
     const origin = shellOrigins(this.env)[0] ?? "";
-    return `${origin}/api/cloud/hook/${encodeURIComponent(meta.app)}/${actorId({ host: "cloud", name: meta.className, key: meta.name })}/${key}`;
+    return `${origin}/api/cloud/hook/${encodeURIComponent(meta.app)}/${liveWorkerId({ host: "cloud", name: meta.className, key: meta.name })}/${key}`;
   }
 
   /**
-   * A delivery to the actor's webhook URL (ShellEntry, POST /hook/…): the one path by which a plain URL reaches
-   * a backend (docs/backend.md, "Webhooks"). Only an actor that asked for its URL has one; a wrong key, an
-   * actor that never asked, a deleted one and an unknown one all answer the same 404. The app's onWebhook runs
+   * A delivery to the LiveWorker's webhook URL (ShellEntry, POST /hook/…): the one path by which a plain URL reaches
+   * a backend (docs/backend.md, "Webhooks"). Only a LiveWorker that asked for its URL has one; a wrong key, an
+   * LiveWorker that never asked, a deleted one and an unknown one all answer the same 404. The app's onWebhook runs
    * with no caller.
    */
   async #webhook(request: Request, key: string): Promise<Response> {
@@ -1967,7 +1967,7 @@ export class AppRunner extends DurableObject<Env> {
       );
     } catch (e) {
       log("webhook-error", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
-      res = fail("backend-error", "The actor's webhook handler failed.", 500);
+      res = fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
     }
     log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
     // The sender learns the status and a short body; nothing the app set in headers goes out.
@@ -1989,7 +1989,7 @@ export class AppRunner extends DurableObject<Env> {
    * The owner and every member as { id, role, name?, image? }: env.appos.profiles()
    * and a frame's _profiles. Names and avatars come from each person's own
    * requests here (their app token carries them); for a member who has never
-   * opened this actor, from what appOS last saw of them (their Inbox). Someone
+   * opened this LiveWorker, from what appOS last saw of them (their Inbox). Someone
    * who never signed in to appOS has an id and a role only. No email, ever.
    */
   platformProfiles(): Promise<{ id: string; role: Role; name?: string; image?: string }[]> {
@@ -2105,10 +2105,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (target.kind === "whoami") return json({ user: claims.sub, app: claims.aud });
     if (target.kind === "actors") {
       if (request.method !== "GET") return fail("method", "GET.", 405);
-      const actors = await this.ctx.exports.AppStore.getByName(claims.aud).actorsOf(claims.sub);
+      const liveWorkers = await this.ctx.exports.AppStore.getByName(claims.aud).liveWorkersOf(claims.sub);
       // So the user's other devices list them without the app (ShellEntry GET /actors).
-      if (actors.length) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(claims.aud);
-      return json({ actors });
+      if (liveWorkers.length) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(claims.aud);
+      return json({ actors: liveWorkers });
     }
     if (target.kind === "trash") {
       // Tests only: the 30-day purge, at a time the test names.
@@ -2127,17 +2127,17 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (target.kind === "server") return this.#server(request, url, claims, hash, target.path);
     let instance: InstanceTarget;
     if (target.kind === "create") {
-      // A new actor in the cloud with a fresh key, owned by the caller.
+      // A new LiveWorker in the cloud with a fresh key, owned by the caller.
       if (request.method !== "POST") return fail("method", "POST.", 405);
       const record: Deployed | null = HASH.test(hash) ? await this.ctx.exports.AppStore.getByName(claims.aud).get(hash) : null;
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
       if (!record.backend?.classes.includes(target.className)) {
-        return fail("no-class", `This app declares no actor ${target.className}.`, 404);
+        return fail("no-class", `This app declares no LiveWorker ${target.className}.`, 404);
       }
       // ?home: the user's home file of this app, the one there is or a new one (marked once it exists).
       if (url.searchParams.has("home")) {
         const home = await this.ctx.exports.AppStore.getByName(claims.aud).homeOf(claims.sub);
-        if (home) return json({ id: actorId({ host: "cloud", name: home.className, key: home.name }), name: home.className, role: "owner", home: true });
+        if (home) return json({ id: liveWorkerId({ host: "cloud", name: home.className, key: home.name }), name: home.className, role: "owner", home: true });
       }
       instance = { kind: "actor", className: target.className, name: toB64(crypto.getRandomValues(new Uint8Array(16))), call: "_create", path: "/" };
     } else instance = target;
@@ -2166,7 +2166,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       // Two first opens at once: the one marked first is the home file.
       const home = await this.ctx.exports.AppStore.getByName(claims.aud).setHome(claims.sub, instance.className, instance.name);
       const status = home.name === instance.name ? 201 : 200;
-      return json({ id: actorId({ host: "cloud", name: home.className, key: home.name }), name: home.className, role: "owner", home: true }, status);
+      return json({ id: liveWorkerId({ host: "cloud", name: home.className, key: home.name }), name: home.className, role: "owner", home: true }, status);
     }
     if (res.status === 101 && res.webSocket) {
       const offered = (request.headers.get("sec-websocket-protocol") ?? "").split(",").map((s) => s.trim());
@@ -2181,7 +2181,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * The app's Web Actor: its appos.server module, the build the client runs,
+   * The app's server Worker: its appos.server module, the build the client runs,
    * one stateless Worker per build and secrets revision. It gets the app's
    * secrets as env, the verified user as x-appos-user, and the network its
    * manifest lists plus appOS's AI gateway (Gateway, props.ai).
@@ -2369,7 +2369,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const relayed = await relayRoute(request, path, owner, shellOrigins(this.env)[0] ?? "", this.ctx.exports);
       if (relayed) return relayed;
     }
-    // A webhook delivery to an actor (env.appos.webhookUrl()): no sign-in; the path's key names the actor.
+    // A webhook delivery to a LiveWorker (env.appos.webhookUrl()): no sign-in; the path's key names the LiveWorker.
     const hook = /^\/hook\/([^/]+)\/([^/]+)\/([A-Za-z0-9_-]{16,64})$/.exec(path);
     if (hook) {
       if (request.method !== "POST") return fail("method", "POST.", 405);
@@ -2401,9 +2401,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if ((path === "/token" || path === "/cli/token") && request.method === "POST") {
       const body = (await request.json().catch(() => null)) as { app?: unknown; url?: unknown } | null;
       const cli = path === "/cli/token";
-      // A CLI may name the app by an actor's CLI URL (…/api/cloud/cli/app/<DID>/actor/<id>), which carries the DID.
+      // A CLI may name the app by a LiveWorker's CLI URL (…/api/cloud/cli/app/<DID>/actor/<id>), which carries the DID.
       const app = typeof body?.app === "string" ? body.app : cli && typeof body?.url === "string" ? (cliUrlApp(body.url) ?? "") : "";
-      if (!parseDid(app)) return fail("bad-did", cli ? "Name the app by its DID ({ app }) or an actor's CLI URL ({ url })." : "Name the app by its DID.", 400);
+      if (!parseDid(app)) return fail("bad-did", cli ? "Name the app by its DID ({ app }) or a live file's CLI URL ({ url })." : "Name the app by its DID.", 400);
       const { signing } = await platformKeys(this.ctx.exports);
       const { token, claims } = await mintAppToken(signing, {
         sub: user,
@@ -2413,7 +2413,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         img: person!.image,
         ...(cli ? { via: "cli" as const } : {}),
       });
-      // What appOS last saw of this person, for actors they are a member of but never opened.
+      // What appOS last saw of this person, for LiveWorkers they are a member of but never opened.
       if (person!.name || person!.image) {
         await this.ctx.exports.Inbox.getByName(user).setProfile({ name: person!.name, image: person!.image }).catch(() => {});
       }
@@ -2421,14 +2421,14 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json({ token, user, app, exp: claims.exp, expiresAt: claims.exp * 1000, lifetime: TOKEN_LIFETIME_S });
     }
     if (path === "/actors" && request.method === "GET") {
-      // The user's actors of every app, each with its app: its newest build here, for a device without it.
+      // The user's LiveWorkers of every app, each with its app: its newest build here, for a device without it.
       const per = await Promise.all(
         ((await this.ctx.exports.Inbox.getByName(user).apps()) as string[]).map(async (did) => {
           const store = this.ctx.exports.AppStore.getByName(did);
-          const [actors, latest]: [ReturnType<AppStore["actorsOf"]>, Deployed | null] = await Promise.all([store.actorsOf(user), store.latest()]);
+          const [liveWorkers, latest]: [ReturnType<AppStore["liveWorkersOf"]>, Deployed | null] = await Promise.all([store.liveWorkersOf(user), store.latest()]);
           if (!latest) return [];
           const src = `/api/cloud/bundles/${encodeURIComponent(did)}/${latest.bundleHash}`;
-          return actors.map((a) => ({ ...a, app: { did, src } }));
+          return liveWorkers.map((a) => ({ ...a, app: { did, src } }));
         }),
       );
       return json({ files: per.flat() });

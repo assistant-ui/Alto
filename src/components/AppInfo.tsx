@@ -37,7 +37,7 @@ export function ago(t: number, now = Date.now()): string {
 }
 
 /** A file's line under its name: where it is stored, its size when known, and when it was last opened. */
-export function fileMeta(f: Pick<HomeFile, "host" | "role" | "grain" | "workspace" | "size" | "at">): string {
+export function fileMeta(f: Pick<HomeFile, "host" | "role" | "liveFile" | "workspace" | "size" | "at">): string {
   return [fileLocation(f), f.size !== undefined && formatSize(f.size), f.at !== undefined && ago(f.at)].filter(Boolean).join(" · ");
 }
 

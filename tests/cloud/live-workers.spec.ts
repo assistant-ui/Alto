@@ -1,13 +1,13 @@
-// Web actors in the cloud, through the real stack under wrangler dev
-// (01-spec/08-web-actors.md): an app declared with appos.actors creates an
-// actor, opens it, and its class reads platform-issued claims.
+// LiveWorkers in the cloud, through the real stack under wrangler dev
+// (01-spec/08-live-workers.md): an app declared with appos.actors creates an
+// LiveWorker, opens it, and its class reads platform-issued claims.
 import { expect, test } from "@playwright/test";
 import { SANDBOX_PORT, makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
 
-test("create an actor in the cloud, open it, and read claims; grants and invites set roles", async () => {
+test("create a LiveWorker in the cloud, open it, and read claims; grants and invites set roles", async () => {
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
   const [a, b, c, d] = [`alice-${uniq()}`, `bob-${uniq()}`, `carol-${uniq()}`, `dave-${uniq()}`];
   const alice = await Frame.open(await Shell.as(a), app, "1.0.0");
@@ -49,7 +49,7 @@ test("create an actor in the cloud, open it, and read claims; grants and invites
   expect((await dave.json(`${base}/_join`, { method: "POST", body: JSON.stringify({ key: editorKey }) })).body).toEqual({ joined: true, role: "editor" });
   expect((await dave.rpc<{ roles: string[] }>(base, "identity")).result?.roles).toEqual(["editor"]);
 
-  // list(): every actor the user owns or holds a role in, with its size once its runner measured it (the Files app shows it).
+  // list(): every LiveWorker the user owns or holds a role in, with its size once its runner measured it (the Files app shows it).
   const size = expect.any(Number);
   expect((await alice.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "owner", size }]);
   expect((await bob.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "viewer", size }]);
@@ -85,7 +85,7 @@ test("?home: the user's home file of the app, made once and the same one after; 
   expect(theirs.body.id).not.toBe(first.body.id);
 });
 
-test("Delete: the owner moves an actor to Trash, restores it, or deletes it now; Trash empties after 30 days", async () => {
+test("Delete: the owner moves a LiveWorker to Trash, restores it, or deletes it now; Trash empties after 30 days", async () => {
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
   const [a, b] = [`alice-${uniq()}`, `bob-${uniq()}`];
   const alice = await Frame.open(await Shell.as(a), app, "1.0.0");
@@ -149,7 +149,7 @@ test("Delete: the owner moves an actor to Trash, restores it, or deletes it now;
   expect(await ids()).toEqual(expect.arrayContaining([plan, next.body.id]));
 });
 
-test("the shell's /api/cloud/actors: the person's actors of every app, each with its app's newest build, for a device without the app", async () => {
+test("the shell's /api/cloud/actors: the person's LiveWorkers of every app, each with its app's newest build, for a device without the app", async () => {
   const [one, two] = [await makeApp({ signer: await newSigner(), version: "1.0.0" }), await makeApp({ signer: await newSigner(), version: "1.0.0" })];
   const sub = `erin-${uniq()}`;
   const shell = await Shell.as(sub);
@@ -183,10 +183,10 @@ async function localLogs(sql: string): Promise<unknown[][]> {
   return ((await res.json()) as { result: { rows: unknown[][] } }).result.rows;
 }
 
-test("an actor that answers before reading a posted body leaves no late read behind; a body it reads arrives whole", async () => {
+test("a LiveWorker that answers before reading a posted body leaves no late read behind; a body it reads arrives whole", async () => {
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
   const alice = await Frame.open(await Shell.as(`alice-${uniq()}`), app, "1.0.0");
-  const base = await alice.actor();
+  const base = await alice.liveWorker();
   const tag = uniq();
   // Statewire's /frames answers 423 to a stale lease without reading the frame: a small body and a large one.
   for (const size of [16, 300_000]) {

@@ -4,7 +4,7 @@
 // document, or open the text as a new one. Copy link moves the document to
 // the appOS cloud as a live file (no account; the link is the key) and copies
 // its short link: anyone who opens it sees the document and edits it live.
-import { appos, type LiveFile } from "appos-client";
+import { appos, type LiveText } from "appos-client";
 import { decodeDoc } from "./link";
 import { render, titleOf } from "./render";
 import { channel, currentFileId, loadDoc, saveDoc } from "./store";
@@ -27,7 +27,7 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let lastTitle: string | undefined;
 /** The cloud copy, once this document is a live file. */
-let live: LiveFile | undefined;
+let live: LiveText | undefined;
 
 function say(message: string, ms = 1600) {
   status.textContent = message;
@@ -88,7 +88,7 @@ function applyRemote(incoming: string) {
   }
 }
 
-function attach(file: LiveFile) {
+function attach(file: LiveText) {
   live = file;
   document.body.dataset.live = "";
   file.onChange(applyRemote);
@@ -115,7 +115,7 @@ async function place(incoming: string) {
     return;
   }
   try {
-    const made = await appos.newGrain();
+    const made = await appos.newLiveFile();
     await saveDoc(made.id, incoming);
   } catch {
     say("Open Markdown from appOS to make new documents.");
@@ -131,7 +131,7 @@ const actions: Record<string, () => void | Promise<void>> = {
   edit: () => setEditing(!editing),
   new: async () => {
     try {
-      await appos.newGrain();
+      await appos.newLiveFile();
     } catch {
       say("Open Markdown from appOS to make new documents.");
     }
@@ -145,7 +145,7 @@ const actions: Record<string, () => void | Promise<void>> = {
       if (live) url = live.url;
       else {
         url = (await appos.shareFile(text)).url;
-        const file = await appos.liveFile();
+        const file = await appos.liveText();
         if (file) {
           attach(file);
           await file.loaded();
@@ -220,7 +220,7 @@ async function start() {
   id = await currentFileId();
   const rec = await loadDoc(id);
   // A live file: the cloud's copy wins; this device's copy shows meanwhile.
-  const file = await appos.liveFile().catch(() => undefined);
+  const file = await appos.liveText().catch(() => undefined);
   if (file) {
     attach(file);
     if (rec) text = rec.text;

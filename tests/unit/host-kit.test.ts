@@ -24,7 +24,7 @@ describe("host kit", () => {
     expect(Object.keys(kit).sort()).toEqual([...new Set(declared)].sort());
   });
 
-  it("verifies a signed bundle and reads its actor module", async () => {
+  it("verifies a signed bundle and reads its LiveWorker module", async () => {
     const signer = await newSigner();
     const { swbn, did, hash } = await makeApp({ signer, version: "1.2.0", classes: ["Board"], backend: "export class Board {}" });
     const { record, code } = await kit.verifyDeploy(swbn, undefined);
@@ -53,7 +53,7 @@ describe("host kit", () => {
     await expect(crypto.subtle.exportKey("jwk", key.privateKey)).rejects.toThrow();
   });
 
-  it("carries the cloud's actor wrapper", () => {
+  it("carries the cloud's LiveWorker wrapper", () => {
     const mods = kit.backendModules("export class Board {}", ["Board"]);
     expect(Object.keys(mods).sort()).toEqual(["app.js", "appos.js"]);
     expect(mods["appos.js"].js).toContain('export const Board = wrap(app["Board"], "Board");');

@@ -1,8 +1,8 @@
 # appOS cloud backends (v0)
 
 A signed app bundle can carry backend code. The appOS cloud runs it for
-signed-in assistant-ui users: one instance per actor
-(`apps/docs/content/01-spec/08-web-actors.md`).
+signed-in assistant-ui users: one instance per LiveWorker
+(`apps/docs/content/01-spec/08-live-workers.md`).
 Each instance is sandboxed and has its own SQLite. Anonymous and local use of
 appOS stays as it is, without backends.
 
@@ -46,7 +46,7 @@ dashboard (https://appos.assistant-ui.workers.dev)
   own SQLite. The app's class runs as a facet (`ctx.facets.get`), with a
   database the supervisor can't read and that can't read the supervisor's.
 - **AppStore** has one instance per app DID. It holds verified bundles,
-  keyed by the SHA-512 of the inner `.wbn`, plus actor ownership for quotas.
+  keyed by the SHA-512 of the inner `.wbn`, plus LiveWorker ownership for quotas.
 - **KeyStore** holds the platform key (Ed25519) that signs app tokens.
 - **Inbox** has one instance per user and holds the notifications apps sent.
 
@@ -54,12 +54,12 @@ dashboard (https://appos.assistant-ui.workers.dev)
 
 | Choice | Why |
 |---|---|
-| No URL reaches a backend: apps get a handle (`backend.fetch`, `backend.connect`), a MessagePort to the shell | Private services must not share a namespace with public URLs (decision 18, Kenton's lesson from Workers). Code that fetches a URL from a link, a message or another site can't hit the app's backend, because no URL does. Until 2026-11-16 backends sat at `/__appos/cloud/*` on the app's origin; that path now answers 404 `no-fetch-path`. The one exception is an actor's own webhook URL, which it must ask for ("Webhooks"). |
+| No URL reaches a backend: apps get a handle (`backend.fetch`, `backend.connect`), a MessagePort to the shell | Private services must not share a namespace with public URLs (decision 18, Kenton's lesson from Workers). Code that fetches a URL from a link, a message or another site can't hit the app's backend, because no URL does. Until 2026-11-16 backends sat at `/__appos/cloud/*` on the app's origin; that path now answers 404 `no-fetch-path`. The one exception is a LiveWorker's own webhook URL, which it must ask for ("Webhooks"). |
 | The shell holds app tokens and sends handle requests from its own page | The frame never sees a token, so its own code can't build a backend request outside the handle either. The shell knows which frame asked (the port came from the frame it opened) and which build it runs, so the version headers are the shell's, not the frame's. |
 | Separate entrypoints for handle requests and the dashboard | Handle requests can't mint tokens or upload bundles. Dashboard requests can't reach instances. |
-| Bundles in Durable Object SQLite (1 MB chunks, 32 MB cap), not R2 | The store is consistent per app, and the code sits next to the records that say it was verified. (R2 holds actors' blobs, not bundles.) |
+| Bundles in Durable Object SQLite (1 MB chunks, 32 MB cap), not R2 | The store is consistent per app, and the code sits next to the records that say it was verified. (R2 holds LiveWorkers' blobs, not bundles.) |
 | Platform key generated inside a Durable Object | No secret to provision or rotate in CI. The key never leaves the cloud worker. |
-| Backend version per instance, not per app | A newer client must not change an actor other people use (see Versions). |
+| Backend version per instance, not per app | A newer client must not change a LiveWorker other people use (see Versions). |
 | Statewire over SSE (`StatewireHttp`), through the handle | Plain HTTP streams relay simply over a port (head, chunks, end, abort). WebSockets work too: the shell opens them with the token in the subprotocol and relays messages. |
 | Schedules run from the supervisor's alarm | Facets can't set alarms ("Facets currently cannot set alarms", in local workerd and on Cloudflare). |
 
@@ -86,15 +86,15 @@ WebSockets from a facet. `wrangler dev` runs all of it locally (wrangler
 ```
 
 - `actors.<Name>.main`: one bundled ES module inside the bundle, at most 4 MB,
-  the same for every actor. It may import only `cloudflare:workers` and
+  the same for every LiveWorker. It may import only `cloudflare:workers` and
   `node:*`; bundle everything else in (`examples/draw/vite.config.ts` shows how).
-- 1 to 16 actor names, each a `DurableObject` class `main` exports. An actor
-  is one instance of a class (`appos.actors.create("Board")`).
+- 1 to 16 LiveWorker names, each a `DurableObject` class `main` exports. A LiveWorker
+  is one instance of a class (`appos.liveWorkers.create("Board")`).
 - `network`: `"none"` (the default) or up to 32 host names. A backend
   reaches https on those hosts only.
 - It is signed with the rest of the bundle, so only the publisher sets it.
 - `server: { main, routes }`: one `export default { fetch }` module, the
-  app's stateless Web Actor, reached at `backend.fetch("/server/<path>")`.
+  app's stateless server Worker, reached at `backend.fetch("/server/<path>")`.
   It gets the app's secrets as `env`, its `network`, and appOS's AI gateway,
   which serves the calling user's own key within their limit for the app.
   A Next.js app's route handlers build into one (docs/nextjs.md). An app
@@ -143,26 +143,26 @@ export class Notes extends DurableObject {
 
 | | |
 |---|---|
-| `identity` | `{ app, user, roles }`: the app's DID, the verified user this code acts for, and their roles here (`["owner"]`, `["editor"]` or `["viewer"]`). That is the caller in a request; the owner in a schedule and anywhere else outside a request ("Identity outside a request" below). Roles and actors: apps/docs/content/01-spec/08-web-actors.md. |
-| `instance` | `{ className, name, owner }`: the actor (its key is `name`) |
+| `identity` | `{ app, user, roles }`: the app's DID, the verified user this code acts for, and their roles here (`["owner"]`, `["editor"]` or `["viewer"]`). That is the caller in a request; the owner in a schedule and anywhere else outside a request ("Identity outside a request" below). Roles and LiveWorkers: apps/docs/content/01-spec/08-live-workers.md. |
+| `instance` | `{ className, name, owner }`: the LiveWorker (its key is `name`) |
 | `caller()` | The verified caller of this request, or undefined: `{ user, roles, role, via? }`. `role` is the one role they hold; `via: "cli"` when their token was minted for a CLI. Only the platform sets these. |
 | `version` | The backend version now running. |
 | `schedule(delayMs \| Date, data, { key }?)` | Runs `onSchedule(data, { id, attempt })` later, through the supervisor's alarm. Returns an id. At most 100 pending (the one being delivered doesn't count), 16 KB of data each, a year ahead. With a key, replaces the pending schedule with that key. Delivered at least once ("Schedules" below). |
 | `cancelSchedule(id)` | |
 | `notify({ title, body?, user? })` | Stores a notification for the owner, or for a member. The dashboard shows it under the account menu. 30 an hour. Web Push is a follow-up. |
-| `members()` | The actor's `{ owner, members, roles }`: ids and roles. |
+| `members()` | The LiveWorker's `{ owner, members, roles }`: ids and roles. |
 | `profiles()` | The owner and members to show: `[{ id, role, name?, image? }]` ("Profiles" below). |
 | `people()` | `profiles()` plus everyone who held a role here once, with `role: null`: names for past authors. A host that keeps no such list answers `profiles()`. |
 | `webhookUrl()` | A public URL that delivers a POST to `onWebhook(request)` ("Webhooks" below). |
-| `blobs` | The actor's files: `put(key, bytes, { type?, append? })`, `get(key)` (a stream), `head`, `delete`, `list`. 1 MB a put, 25 MB a blob, 1 GB an actor. In the cloud they live in R2 (`appos-blobs`), each actor under a prefix of its own. docs/host-contract.md, "Blobs". |
-| `host` | `call(name, payload)`: a service of the host this actor runs on, by name, JSON in and out. Undefined where the host offers none (the cloud offers none): check for it, and keep working without it. |
+| `blobs` | The LiveWorker's files: `put(key, bytes, { type?, append? })`, `get(key)` (a stream), `head`, `delete`, `list`. 1 MB a put, 25 MB a blob, 1 GB a LiveWorker. In the cloud they live in R2 (`appos-blobs`), each LiveWorker under a prefix of its own. docs/host-contract.md, "Blobs". |
+| `host` | `call(name, payload)`: a service of the host this LiveWorker runs on, by name, JSON in and out. Undefined where the host offers none (the cloud offers none): check for it, and keep working without it. |
 
 - Requests reach `fetch()` with the platform's `x-appos-user`,
   `x-appos-roles` and (for a CLI's token) `x-appos-via: cli` headers. The
   supervisor sets them and strips anything the frame sent.
 - `onAccess(event)`: someone's access changed. `{ type, user, role?, was?,
   rev, at }`, type `granted`, `role`, `revoked` or `left`. It runs with no
-  caller, before any later request reaches the actor; if it throws, the
+  caller, before any later request reaches the LiveWorker; if it throws, the
   event stays queued and is tried again before the next request. `rev` only
   grows, so a repeat can be told apart. When someone loses access or goes
   from editor to viewer, the platform first ends their open event streams
@@ -189,7 +189,7 @@ idempotent: `{ id }` is the same on every try, and `attempt` counts from 1.
 A handler that re-arms itself (`schedule()` inside `onSchedule`) should arm
 the next one first and do the work after, so a failure never ends the chain.
 The schedule being delivered doesn't count toward the 100, so that re-arm
-works at the cap. A timer the actor keeps one of should pass a key
+works at the cap. A timer the LiveWorker keeps one of should pass a key
 (`schedule(when, data, { key: "tick" })`): each call replaces the pending
 one with that key, so racing calls can't leave copies behind. Without a key
 nothing is replaced (docs/host-contract.md, "Schedules").
@@ -214,13 +214,13 @@ Outside one there is no caller:
 `env.appos.profiles()` (and `actor.profiles()` in a frame) lists the owner
 and members as `{ id, role, name?, image? }`: a display name and an https
 avatar URL from the person's assistant-ui account. No email reaches an
-actor or a frame.
+LiveWorker or a frame.
 
 - The cloud reads `name` and `picture` from the accounts access token when
   it mints an app token, and puts them in the token (`name`, `img`).
-- An actor keeps what each member's own requests carried, and updates it
+- A LiveWorker keeps what each member's own requests carried, and updates it
   when their token changes (a new name shows after their next request).
-- A member who never opened this actor (granted by id) shows what appOS
+- A member who never opened this LiveWorker (granted by id) shows what appOS
   last saw of them, looked up at most every 10 minutes.
 - A member who never signed in to appOS has `id` and `role` only.
 - Names are cleaned (control characters out, 100 characters); avatars must
@@ -255,7 +255,7 @@ Cloud backends need an assistant-ui account.
   until its hour is up.
 - **The cloud** verifies the access token itself on every ShellEntry call:
   JWKS, `typ` `at+jwt`, issuer, audience (the dashboard origin), user (not
-  service, no actor). The user id is the token's `sub`, the accounts user
+  service, no LiveWorker). The user id is the token's `sub`, the accounts user
   id: opaque, the same on every device. That means multi-device works
   through accounts already.
 - **App tokens:** the dashboard asks the cloud for one per app
@@ -290,9 +290,9 @@ A CLI acts as its user without a browser (the `board` CLI is the first).
    access token names the dashboard origin as audience, like the cookie's.
 2. **App token.** `POST /api/cloud/cli/token` with `Authorization: Bearer
    <device access token>` and `{ "app": "<DID>" }` or `{ "url": "<an
-   actor's CLI URL>" }` answers `{ token, user, app, exp, expiresAt,
+   LiveWorker's CLI URL>" }` answers `{ token, user, app, exp, expiresAt,
    lifetime }`: an app token with `via: "cli"`, good for an hour.
-3. **Calls.** An actor's CLI URL is
+3. **Calls.** A LiveWorker's CLI URL is
    `<dashboard>/api/cloud/cli/app/<DID, percent-encoded>/actor/<actor id>`;
    its routes sit under it (`…/actor/<id>/api/…` reaches the class's
    `fetch()` as `/api/…`), with `Authorization: Bearer <app token>`. SSE
@@ -304,8 +304,8 @@ Rules:
   a `Cookie` header is refused (403 `browser`): a page can't turn the
   person's session into a CLI token. AppEntry refuses a `via: "cli"` token
   on any request with an `Origin` or `Sec-Fetch-Site`.
-- A CLI has no bundle, so it sends no build headers. The build the actor
-  runs serves it. It can't make an actor (`bundle-unknown`) or start one
+- A CLI has no bundle, so it sends no build headers. The build the LiveWorker
+  runs serves it. It can't make a LiveWorker (`bundle-unknown`) or start one
   that never ran (409 `not-started`: open the file in appOS once), and it
   never upgrades one.
 - The CLI is its user: same roles, same limits. Nothing marks a request as
@@ -314,25 +314,25 @@ Rules:
 ### Webhooks
 
 The one way a plain URL reaches a backend, for services that can only call
-a URL (GitHub). It is opt-in per actor and narrows decision 18 instead of
-dropping it: no URL reaches an actor that didn't ask for one, and the URL
+a URL (GitHub). It is opt-in per LiveWorker and narrows decision 18 instead of
+dropping it: no URL reaches a LiveWorker that didn't ask for one, and the URL
 reaches only `onWebhook`.
 
 - `await env.appos.webhookUrl()` answers
   `<dashboard>/api/cloud/hook/<DID>/<actor id>/<key>`. The key (24 random
   bytes) is made on first use and stays. It is in the path, so it reaches
-  request logs: it only says "deliver to this actor".
+  request logs: it only says "deliver to this LiveWorker".
 - A `POST` there runs the class's `onWebhook(request)` with the sender's
   headers and body. No user stands behind it: `caller()` is
   `{ roles: [], webhook: true }`, and there is no `x-appos-user`. **The
   handler must check the sender itself** (GitHub: `X-Hub-Signature-256`
-  with a secret the actor keeps).
+  with a secret the LiveWorker keeps).
 - The sender gets the handler's status and up to 2,000 characters of its
   body; no header the app set goes out.
 - Refused: any request with an `Origin` or `Sec-Fetch-Site` (never from a
   page), anything but `POST`, bodies over 1 MB (413), more than 120
-  deliveries a minute per actor (429). A wrong key, an actor that never
-  asked for a URL, a deleted or unknown actor: the same 404.
+  deliveries a minute per LiveWorker (429). A wrong key, a LiveWorker that never
+  asked for a URL, a deleted or unknown LiveWorker: the same 404.
 - `onWebhook` can't be called over `_rpc`.
 - A host that the internet can't reach (a Mac on a tailnet) gets its deliveries through this cloud's relay
   (`cloud/relay.ts`; docs/host-contract.md, "Webhooks"): the sender gets 202, the host pulls and acknowledges.
@@ -364,22 +364,22 @@ be turned into calls to it.
   app folders, which it reads through the dashboard's `StoreFiles`
   entrypoint (a service binding, GET of store paths only).
 
-## Actors and sharing
+## LiveWorkers and sharing
 
-- `POST /v1/actors/<Class>` makes an actor with a fresh key; its Durable
+- `POST /v1/actors/<Class>` makes a LiveWorker with a fresh key; its Durable
   Object is named `room / app / Class / key` (the old prefix stays, since it
   names stored data). Only this makes one; any other
   path to an id that names none is `404 no-actor`. A user owns at most 50
   per app.
 - Grants: the owner gives and takes `editor` or `viewer` by user id
-  (`_members`). Only people with a role reach the actor. Everyone else gets
+  (`_members`). Only people with a role reach the LiveWorker. Everyone else gets
   `403 not-member`.
 - Share links (`_links`, the owner only): `POST { role, expiresIn? }` makes
   one (`{ id, key, role, expiresAt }`; 7 days unless `expiresIn` says
   otherwise), `GET` lists them (role, expiry, state, who joined by each,
   and a live one's key to copy again), `POST { rotate: id }` replaces one
   with the same role and lifetime, `DELETE { id }` revokes one. At most 20
-  live links. The actor keeps only each key's hash; it derives the key from
+  live links. The LiveWorker keeps only each key's hash; it derives the key from
   a secret of its own and the link's id. `_join { key }` gives the link's
   role at once and records the link; a revoked link answers `bad-key`, an
   expired one `link-expired`. People who joined by a revoked link keep
@@ -422,8 +422,8 @@ resolves the bundle in this order. Every bundle is fully verified
    `{ "type": "AppOSUpdates", "serviceEndpoint": ".../updates.json" }`
    service entry, highest version.
 
-The actor becomes a cloud grain (a file) on this device, or reuses the one
-it has for that actor, and opens in a tab. It is in Recent files from then on.
+The LiveWorker becomes a cloud live file on this device, or reuses the one
+it has for that LiveWorker, and opens in a tab. It is in Recent files from then on.
 There is no install sheet: the
 tab's tooltip and App info show the publisher, and the backend can only
 reach the hosts its signed manifest lists.
@@ -432,52 +432,53 @@ If the user is signed out, the app's own sheet says "Sign in with
 assistant-ui to join". Sign-in returns to the link with its `#k` (kept in
 sessionStorage across the redirect).
 
-## Files (grains)
+## Live files
 
-A grain is this device's record of a file: one instance of an app, local
-to the device, or an actor on any host. It references the app's code, the
+A live file is this device's record of a file: one instance of an app, local
+to the device, or a LiveWorker on any host. It references the app's code, the
 verified bundle the dashboard caches. Home shows apps; Recent files lists
-every file: the actors each host lists for each app (`appos.actors.list`
-across hosts) and the grains, newest first (`src/lib/files.ts`,
-`src/pages/Dashboard.tsx`). Opening an actor makes its grain the first
-time. Opening an app opens its last-used grain (`openedAt`, set when its tab
-opens or is selected), or a new one. The cloud's actor list carries each
-actor's `size` (bytes, as its runner last measured it, in AppStore's
+every file: the LiveWorkers each host lists for each app (`appos.liveWorkers.list`
+across hosts) and the live files, newest first (`src/lib/files.ts`,
+`src/pages/Dashboard.tsx`). Opening a LiveWorker makes its live file the first
+time. Opening an app opens its last-used live file (`openedAt`, set when its tab
+opens or is selected), or a new one. The cloud's LiveWorker list carries each
+LiveWorker's `size` (bytes, as its runner last measured it, in AppStore's
 `rooms.size`).
 
-- **Store:** the dashboard's IndexedDB `grains` (v4): `{ id, app, did,
+- **Store:** the dashboard's IndexedDB `liveFiles` (v5; `grains` until the
+  LiveFile rename, moved over by the v5 upgrade): `{ id, app, did,
   kind, actor?, link?, live?, title?, from, primary?, createdAt, openedAt? }`.
 - **Home files:** an app with `appos.home` opens its home file on the
   default host (`POST /actors/<Class>?home`, made once; the cloud keeps it
   in AppStore's `homes` table), else another host's.
-- **Origins:** every grain of an app runs on the app's origin,
+- **Origins:** every live file of an app runs on the app's origin,
   `label(DID)`, so the cloud's token and origin rules are unchanged. Local
-  grains share that origin's storage; the SDK tells the app which grain it
-  runs (`appos.grain()`) so it can keep them apart. A cloud grain's actor is
+  live files share that origin's storage; the SDK tells the app which live file it
+  runs (`appos.liveFile()`) so it can keep them apart. A cloud live file's LiveWorker is
   `grain.actor`.
-- **New** (on Home): an actor on the default host when the app declares
-  actors, else a local grain. `appos.newGrain()` from inside an app does
+- **New** (on Home): a LiveWorker on the default host when the app declares
+  LiveWorkers, else a local live file. `appos.newLiveFile()` from inside an app does
   the same.
-- **Live files:** a local grain with `live: { id, key }` keeps its data in
-  the cloud and syncs it with everyone who has its link (see "Live files"
+- **Shared by link:** a local live file with `live: { id, key }` keeps its data in
+  the cloud and syncs it with everyone who has its link (see "Shared by link"
   below).
 - **File links (old):** `/a/<app DID>/<name>#d=<data>` (base64url, up to
-  256 KB) opens this device's local grain for that link (`link: <name>`),
+  256 KB) opens this device's local live file for that link (`link: <name>`),
   made on first open, and lands the app on `/#appos-data=<data>`,
   which the SDK hands over once (`appos.launchData()`). Reopening the link
-  reopens the same grain; the app fills it only when it's new. Links shared
-  before live files keep opening; Markdown makes live files now.
-- **Deleting:** a confirm, then the grain goes. A local grain that was the
+  reopens the same live file; the app fills it only when it's new. Links shared
+  before link sharing keep opening; Markdown shares by link now.
+- **Deleting:** a confirm, then the live file goes. A local live file that was the
   app's last erases the origin's storage (boot page `appos:erase`: local
   and session storage, IndexedDB, caches, OPFS, cookies, and the sandbox's
   copy of the bundle). One of several is reported to the app at its next
-  launch (`appos.onGrainRemoved`). A cloud grain leaves the device; the
-  actor and its data stay for its members (actors aren't deleted yet).
-- **Remove** (an app, in Apps): its grains, their data and its code.
+  launch (`appos.onLiveFileRemoved`). A cloud live file leaves the device; the
+  LiveWorker and its data stay for its members (LiveWorkers aren't deleted yet).
+- **Remove** (an app, in Apps): its live files, their data and its code.
 
-## Live files
+## Shared by link
 
-A live file is a file whose data lives in the appOS cloud. It has no owner
+A live file shared by link keeps its data in the appOS cloud. It has no owner
 and needs no account: the link is the capability (decision 25). Whoever has
 it can open the file and edit it.
 
@@ -525,7 +526,7 @@ connect (`Origin`); other sites get 403.
 **Opening** `/f/<id>#k=<key>` (`src/pages/FileOpen.tsx`): the shell reads
 the file's app, gets the app like a share link does (this device's copy,
 the cloud's newest build, or the publisher's feed; always verified), keeps
-one grain for the file in Recent and opens it. The shell holds the socket
+one live file for the file in Recent and opens it. The shell holds the socket
 (`src/livefile/serve.ts`) and relays it to the frame over a port, with
 reconnects.
 
@@ -533,7 +534,7 @@ reconnects.
 
 ```ts
 const { url } = await appos.shareFile(text); // moves this file to the cloud; its link
-const file = await appos.liveFile();          // undefined when the file isn't live
+const file = await appos.liveText();          // undefined when the file isn't shared by link
 const text = await file.loaded();
 file.onChange((text) => show(text));          // someone else's write
 file.save(text);                              // resent after a reconnect until confirmed
@@ -583,10 +584,10 @@ update. Keep local data versioned: an IndexedDB `version` with
   `updates.json`.
 - Not listed, or no feed:
   - **A member's newer client:** the upgrade waits for the owner. The newer
-    client gets `409 upgrade-pending`: "This actor runs Draw 1.1.0; its owner
+    client gets `409 upgrade-pending`: "This LiveWorker runs Draw 1.1.0; its owner
     must approve 1.2.0". The owner sees "Someone wants to update Draw to
     1.2.0 (not in the published feed)" with Approve and Deny (`info()`, or
-    `_upgrade`). If denied, the actor keeps its version and the requester gets
+    `_upgrade`). If denied, the LiveWorker keeps its version and the requester gets
     `upgrade-denied`. A request for a newer version replaces a denied one.
     Older or equal clients keep working throughout.
   - **The owner's newer client** approves it implicitly.
@@ -608,7 +609,7 @@ update. Keep local data versioned: an IndexedDB `version` with
     (`checkIdentity` with the running identity; no takeover in the cloud);
   - must be a higher build. Nothing moves an instance to a lower one;
   - restarts the facet with the new class, then calls `onUpgrade(from, to)`.
-- Statewire actors also negotiate their wire version (`Statewire-Version`,
+- Statewire LiveWorkers also negotiate their wire version (`Statewire-Version`,
   `Statewire-Protocol`) on top of this.
 
 ## The client SDK (`appos-client`)
@@ -616,15 +617,15 @@ update. Keep local data versioned: an IndexedDB `version` with
 ```ts
 import { appos } from "appos-client";
 
-const { id } = await appos.actors.create("Notes"); // signed out: CloudError "signed-out" (and the sheet)
-const notes = await appos.actors.open(id);     // info; shows the owner a waiting upgrade
+const { id } = await appos.liveWorkers.create("Notes"); // signed out: CloudError "signed-out" (and the sheet)
+const notes = await appos.liveWorkers.open(id);     // info; shows the owner a waiting upgrade
 await notes.call("add", "milk");               // RPC
 await notes.fetch("/list");                    // the class's fetch()
 const ws = await notes.websocket("/live");     // a WebSocket-like BackendSocket
 await backend.fetch(`/actor/${id}/list`);      // the handle under all of these (no URL)
-await appos.actors.grant(id, otherUserId, "editor"); // owner
+await appos.liveWorkers.grant(id, otherUserId, "editor"); // owner
 const url = await appos.share(id, "viewer");   // copy and send
-await appos.actors.launched();                 // the actor a share link opened the app on, joined
+await appos.liveWorkers.launched();                 // the actor a share link opened the app on, joined
 appos.onUpgrade((from, to) => migrate(from, to));
 ```
 
@@ -641,19 +642,19 @@ Backends are generic; Statewire is the default for shared state.
 
 ```ts
 // backend
-import { StatewireActor, durable } from "appos-statewire/server";
+import { StatewireLiveWorker, durable } from "appos-statewire/server";
 const BoardHost = resource((restored) => {
   const [state] = useStatewireState(() => restored ?? { strokes: [] });
   const commands = useStatewireCommands({ add(stroke) { state.strokes.push(stroke); } });
   return durable(state, commands);
 });
-export class Board extends StatewireActor((restored) => BoardHost(restored)) {}
+export class Board extends StatewireLiveWorker((restored) => BoardHost(restored)) {}
 
 // frontend
-const { state, commands } = useStatewire({ transport: cloudTransport(board) }); // an Actor
+const { state, commands } = useStatewire({ transport: cloudTransport(board) }); // an LiveWorker
 ```
 
-- `StatewireActor` is `@statewire/cloudflare`'s `StatewireDurableObject`.
+- `StatewireLiveWorker` is `@statewire/cloudflare`'s `StatewireDurableObject`.
   Its `authorize` returns `{ user }` from the verified caller, so commands
   read `this.caller.auth.user`. The snapshot persists in the instance's
   SQLite (1 s debounce).
@@ -670,16 +671,16 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 |---|---|
 | Request body from a frame | 1 MB |
 | CPU per invocation of app code | 5 s (`limits.cpuMs`) |
-| Subrequests | 10,000 for an actor's facet. They are charged to a request the facet still has open, so a stream it holds (SSE) is charged every call made while it is open; the supervisor restarts the facet after 9,000 `env.appos` calls, or after one call failed on the cap, which ends its streams (clients reconnect) |
+| Subrequests | 10,000 for a LiveWorker's facet. They are charged to a request the facet still has open, so a stream it holds (SSE) is charged every call made while it is open; the supervisor restarts the facet after 9,000 `env.appos` calls, or after one call failed on the cap, which ends its streams (clients reconnect) |
 | Instance storage (facet SQLite) | 64 MB; above it, writes get 507 (checked every 25 writes) |
-| Actors a user owns per app | 50 |
-| Members per actor | 100 |
+| LiveWorkers a user owns per app | 50 |
+| Members per LiveWorker | 100 |
 | Bundles kept per app | 50 |
 | Backend module | 4 MB; bundle 32 MB |
 | Schedules | 100 pending per instance |
-| Blobs | 1 MB a put, 25 MB a blob, 1 GB and 10,000 blobs an actor |
+| Blobs | 1 MB a put, 25 MB a blob, 1 GB and 10,000 blobs a LiveWorker |
 | Notifications | 30 per instance per hour; 100 kept per user |
-| Live files | 512 KB each; 30 new per IP an hour, 200 a day; deleted after 90 days unopened ("Live files") |
+| Shared by link | 512 KB each; 30 new per IP an hour, 200 a day; deleted after 90 days unopened ("Shared by link") |
 | AI gateway (app servers) | The user's own key and each app's daily spend limit; no call caps; 4,096 output tokens a call (docs/nextjs.md, "AI") |
 | Server secrets | 64 per app, 8 KB each (docs/nextjs.md, "Server secrets") |
 
@@ -707,7 +708,7 @@ These run in CI under `wrangler dev`, against a mock accounts issuer.
   another DID are refused; an unknown hash never runs;
 - lower versions: deploy verification refuses a rollback, and an instance
   never moves down;
-- a non-member can't reach an actor; a wrong key is refused; invite keys
+- a non-member can't reach a LiveWorker; a wrong key is refused; invite keys
   give their role;
 - network `none` can't fetch, and an allowlist blocks other hosts and plain
   http;
@@ -731,7 +732,7 @@ These run in CI under `wrangler dev`, against a mock accounts issuer.
 - a share link opened signed out and without installing, then sign-in,
   join and live strokes both ways;
 - the link opens as a file on Home, without a sheet;
-- "New board" makes a new file and tab, with a new cloud actor;
+- "New board" makes a new file and tab, with a new cloud LiveWorker;
 - a wrong `#k`, and a bad or unknown build hash.
 
 ## Out of scope in v0

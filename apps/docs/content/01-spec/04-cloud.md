@@ -1,6 +1,6 @@
 # Cloud backends
 
-An app can carry actors in its signed bundle ([Web actors](08-web-actors.md)). appOS runs each one in the cloud with its own SQLite, sandboxed: it reaches only the hosts the app declares, and other apps and users can't read its data. Cloud actors need a sign-in with assistant-ui. Without one, apps run as before, on the device only.
+An app can carry LiveWorkers in its signed bundle ([LiveWorkers](08-live-workers.md)). appOS runs each one in the cloud with its own SQLite, sandboxed: it reaches only the hosts the app declares, and other apps and users can't read its data. Cloud LiveWorkers need a sign-in with assistant-ui. Without one, apps run as before, on the device only.
 
 ## Declare it
 
@@ -19,7 +19,7 @@ An app can carry actors in its signed bundle ([Web actors](08-web-actors.md)). a
 
 - `main` is one bundled ES module in the bundle. It may import only `cloudflare:workers` and `node:*`.
 - Each name in `actors` is a Durable Object class `main` exports.
-- `network` is `"none"` (the default) or a list of hosts the actors may reach over https.
+- `network` is `"none"` (the default) or a list of hosts the LiveWorkers may reach over https.
 
 ## Write it
 
@@ -39,7 +39,7 @@ export class Notes extends DurableObject {
 }
 ```
 
-- `env.appos.identity` is `{ app, user, roles }`: the app's DID, the user the cloud verified, and their roles in this actor (`owner`, `editor` or `viewer`). Apps never handle keys or sign-in tokens.
+- `env.appos.identity` is `{ app, user, roles }`: the app's DID, the user the cloud verified, and their roles in this LiveWorker (`owner`, `editor` or `viewer`). Apps never handle keys or sign-in tokens.
 - `env.appos.schedule(ms, data)` runs `onSchedule(data)` later. `env.appos.notify({ title })` shows a notification in the account menu.
 - Methods are callable from the app. Names starting with `_`, and `fetch`, `alarm`, the `webSocket*` handlers, `onSchedule`, `onUpgrade`, `onWebhook` and `onAccess`, are not.
 
@@ -48,15 +48,15 @@ export class Notes extends DurableObject {
 ```js
 import { appos } from "appos-client";
 
-const { id } = await appos.actors.create("Notes"); // on the default host, the cloud unless the user picked another
-const notes = await appos.actors.open(id);
+const { id } = await appos.liveWorkers.create("Notes"); // on the default host, the cloud unless the user picked another
+const notes = await appos.liveWorkers.open(id);
 await notes.call("add", "milk");
 const link = await appos.share(id); // others join with it
 ```
 
 ## The backend has no URL
 
-`fetch()` never reaches an actor, whatever URL it gets. A link, a message or another site can't be turned into a call to your app's private backend. Actors are reached through a handle:
+`fetch()` never reaches a LiveWorker, whatever URL it gets. A link, a message or another site can't be turned into a call to your app's private backend. LiveWorkers are reached through a handle:
 
 ```js
 import { backend } from "appos-client";
@@ -69,22 +69,22 @@ const ws = await backend.connect(`/actor/${id}/live`);
 
 The handle is a channel to appOS, not a network request. appOS adds the app's token and its build, and sends the request on. The app never sees the token.
 
-Actors follow the same rule. They reach appOS through `env.appos`, never through a host name. `network` can't list appOS's own hosts.
+LiveWorkers follow the same rule. They reach appOS through `env.appos`, never through a host name. `network` can't list appOS's own hosts.
 
 ## Share
 
-- The owner grants roles by appOS ID (in the account menu), or shares a link ([Web actors](08-web-actors.md#share)).
-- A share link opens the actor as a file, in a tab, for anyone: no install step. It is on Home from then on. Its invite key stays in the `#` part of the link. The app reads it from `appos.grain().actor` ([App files](01-app-files.md)).
-- New (in an app's file list, or `appos.newGrain()`) makes an actor on the default host. Signed out, with no other host, it makes a file on this device.
-- Only the owner deletes an actor. It goes to Trash for 30 days, off every member's list, then for good. Members remove it from their Home instead ([App files](01-app-files.md)).
+- The owner grants roles by appOS ID (in the account menu), or shares a link ([LiveWorkers](08-live-workers.md#share)).
+- A share link opens the LiveWorker as a file, in a tab, for anyone: no install step. It is on Home from then on. Its invite key stays in the `#` part of the link. The app reads it from `appos.liveFile().actor` ([App files](01-app-files.md)).
+- New (in an app's file list, or `appos.newLiveFile()`) makes a LiveWorker on the default host. Signed out, with no other host, it makes a file on this device.
+- Only the owner deletes a LiveWorker. It goes to Trash for 30 days, off every member's list, then for good. Members remove it from their Home instead ([App files](01-app-files.md)).
 
 ## Sync with Statewire
 
-For shared state, use Statewire through `appos-statewire`. The actor is a Statewire host stored in its SQLite, and the app gets live state and typed commands. The Draw example (`examples/draw`) is built this way.
+For shared state, use Statewire through `appos-statewire`. The LiveWorker is a Statewire host stored in its SQLite, and the app gets live state and typed commands. The Draw example (`examples/draw`) is built this way.
 
 ```js
 // backend.js
-import { StatewireActor, durable } from "appos-statewire/server";
+import { StatewireLiveWorker, durable } from "appos-statewire/server";
 const BoardHost = resource((restored) => {
   const [state] = useStatewireState(() => restored ?? { strokes: [] });
   const commands = useStatewireCommands({
@@ -92,7 +92,7 @@ const BoardHost = resource((restored) => {
   });
   return durable(state, commands);
 });
-export class Board extends StatewireActor((restored) => BoardHost(restored)) {}
+export class Board extends StatewireLiveWorker((restored) => BoardHost(restored)) {}
 
 // the app
 import { cloudTransport } from "appos-statewire/client";
@@ -101,12 +101,12 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) });
 
 ## Versions
 
-- Each actor runs one build. The build that creates it starts it. Older or equal builds of the app connect to it as they are.
-- When a newer build connects, the actor upgrades by itself if the publisher's stable feed lists that build ([Updates](03-updates.md), or an `AppOSUpdates` service in the DID document), or if it is the owner's. Otherwise the owner approves it.
-- With no client connected, the actor still follows its feeds: a new build they list reaches it within about a minute.
-- An upgrade must be signed by a key the actor already trusts, and must be a higher build. Then `onUpgrade(from, to)` runs once.
+- Each LiveWorker runs one build. The build that creates it starts it. Older or equal builds of the app connect to it as they are.
+- When a newer build connects, the LiveWorker upgrades by itself if the publisher's stable feed lists that build ([Updates](03-updates.md), or an `AppOSUpdates` service in the DID document), or if it is the owner's. Otherwise the owner approves it.
+- With no client connected, the LiveWorker still follows its feeds: a new build they list reaches it within about a minute.
+- An upgrade must be signed by a key the LiveWorker already trusts, and must be a higher build. Then `onUpgrade(from, to)` runs once.
 - In the app, `appos.onUpgrade(from, to)` runs once on the first launch after an update. Use it to migrate local data (versioned IndexedDB, or a schema key in localStorage).
 
 ## Limits
 
-1 MB requests, 5 s of CPU per call, 64 MB per actor, 50 actors per user per app, 100 people per actor. Not yet: Web Push for notifications.
+1 MB requests, 5 s of CPU per call, 64 MB per LiveWorker, 50 LiveWorkers per user per app, 100 people per LiveWorker. Not yet: Web Push for notifications.

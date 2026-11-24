@@ -3,7 +3,7 @@
 // (GET only), so this answers what a Next server would:
 // - The sandbox's service worker hands this page every request to a route
 //   handler (the manifest's appos.server.routes). They go to the app's Web
-//   Actor in the appOS cloud through the backend handle; with no cloud
+//   LiveWorker in the appOS cloud through the backend handle; with no cloud
 //   (signed out, or embedded by another site) the page runs the same module
 //   itself (/_appos/server.js, `export default { fetch }`).
 // - Requests to the Vercel AI Gateway with appOS's key, from that module
@@ -34,7 +34,7 @@ const local = () => (server ??= import(SERVER_URL).then((m: { default: Server })
 /** Set once this page has no cloud at all (outside appOS, or an embed); signed out is checked again each time. */
 let noCloud = false;
 
-/** A route handler request: the app's Web Actor in the cloud, else the module in this page. */
+/** A route handler request: the app's server Worker in the cloud, else the module in this page. */
 async function serverFetch(request: Request, signal: AbortSignal): Promise<Response> {
   if (!noCloud) {
     const url = new URL(request.url);

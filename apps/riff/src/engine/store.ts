@@ -1,6 +1,6 @@
-// One recording = one appOS file (grain). Its whole state (transcript, map,
+// One recording = one appOS live file. Its whole state (transcript, map,
 // agent runs) is one record in this origin's IndexedDB, keyed by the
-// grain's id. The Session (session.ts, ported from Riff's Durable Object)
+// live file's id. The Session (session.ts, ported from Riff's Durable Object)
 // runs here in the page: it mutates the state in place, so the state sits
 // behind a proxy that marks it dirty; the page re-renders from snapshots,
 // and the record is saved a moment after each change.
@@ -37,7 +37,7 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
 }
 
 /** Deletes the data of recordings the user deleted in appOS (they share this origin). */
-appos.onGrainRemoved(async (ids) => {
+appos.onLiveFileRemoved(async (ids) => {
   for (const id of ids) await tx("readwrite", (s) => s.delete(id)).catch(() => {});
 });
 
@@ -132,10 +132,10 @@ async function openRecording(id: string): Promise<Recording> {
   return new Recording(id, rec?.createdAt ?? Date.now(), rec?.state);
 }
 
-/** This frame's file: its grain id in appOS, or "dev" when Riff runs on its own (pnpm dev). */
+/** This frame's file: its live file id in appOS, or "dev" when Riff runs on its own (pnpm dev). */
 export async function currentFileId(): Promise<string> {
   try {
-    return (await appos.grain())?.id ?? "primary";
+    return (await appos.liveFile())?.id ?? "primary";
   } catch {
     return "dev";
   }

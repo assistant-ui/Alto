@@ -1,4 +1,4 @@
-// Settings → Actor hosts end to end, signed out of appOS (a host needs no
+// Settings → Hosts end to end, signed out of appOS (a host needs no
 // appOS account): Add a host sends the browser to a (mocked) host's authorize
 // page with this shell's client metadata URL, PKCE and a state; the host
 // sends it back with a code; the shell trades it, with a DPoP proof, for a
@@ -81,7 +81,7 @@ test("two hosts: each authorized with PKCE and its own DPoP-bound token; one mad
   const seen = await mockHost(page);
   const work = await mockHost(page, { host: WORK });
   await page.goto("/settings");
-  const section = page.getByRole("region", { name: "Actor hosts" });
+  const section = page.getByRole("region", { name: "Hosts" });
   const row = (name: string) => section.getByRole("listitem", { name });
   // Only the cloud at first, and it is the default.
   await expect(row("appOS cloud")).toContainText("Default");
@@ -146,7 +146,7 @@ test("two hosts: each authorized with PKCE and its own DPoP-bound token; one mad
 test("a host that says no, and an answer this page didn't ask for, connect nothing", async ({ page }) => {
   await mockHost(page, { approve: false });
   await page.goto("/settings");
-  const section = page.getByRole("region", { name: "Actor hosts" });
+  const section = page.getByRole("region", { name: "Hosts" });
   // A bare host name is https.
   await section.getByLabel("Host URL").fill("home.test");
   await section.getByRole("button", { name: "Add a host" }).click();

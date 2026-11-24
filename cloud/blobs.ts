@@ -1,18 +1,18 @@
-// Blob storage for actors: env.appos.blobs, the same on every host (docs/host-contract.md, "Blobs").
+// Blob storage for LiveWorkers: env.appos.blobs, the same on every host (docs/host-contract.md, "Blobs").
 //
-// For what doesn't belong in an actor's SQLite: files people attach. One implementation of the rules, used by the
+// For what doesn't belong in a LiveWorker's SQLite: files people attach. One implementation of the rules, used by the
 // cloud's supervisor (worker.ts) and, through the host kit, by any other host. A host gives it two things:
 //   - a SQLite to keep its index in (`exec`: the supervisor's own, never the app's);
 //   - an object store for the bytes (`objects`): R2 in the cloud, plain files on a Mac.
 //
 // A blob is written in parts of at most 1 MB (the size of a request body an app can receive), appended in order,
 // up to 25 MB; it is read back part by part, so no host has to pass a stream between processes. A blob belongs to
-// one actor: its key is the actor's own name for it, and no other actor can name it.
+// one LiveWorker: its key is the LiveWorker's own name for it, and no other LiveWorker can name it.
 
 /** Runs one statement and returns its rows (empty for a write). */
 export type BlobExec = (sql: string, ...params: (string | number | null)[]) => Record<string, unknown>[];
 
-/** Where the bytes go: named objects, written whole. The host scopes the names to one actor. */
+/** Where the bytes go: named objects, written whole. The host scopes the names to one LiveWorker. */
 export interface BlobObjects {
   put(name: string, bytes: Uint8Array): Promise<void>;
   get(name: string): Promise<Uint8Array | null>;
@@ -24,9 +24,9 @@ export const BLOB_LIMITS = {
   partBytes: 1024 * 1024,
   /** One blob, all its parts. */
   blobBytes: 25 * 1024 * 1024,
-  /** Every blob of one actor. */
+  /** Every blob of one LiveWorker. */
   totalBytes: 1024 * 1024 * 1024,
-  /** Blobs per actor. */
+  /** Blobs per LiveWorker. */
   count: 10_000,
 } as const;
 
@@ -119,7 +119,7 @@ export class Blobs {
     return this.#exec(`SELECT key, size, type, parts, at FROM blobs ORDER BY at`).map((r) => ({ key: r.key as string, size: r.size as number, type: r.type as string, parts: r.parts as number, at: r.at as number }));
   }
 
-  /** Deletes every blob (the actor was deleted for good). */
+  /** Deletes every blob (the LiveWorker was deleted for good). */
   async clear(): Promise<void> {
     const all = this.list();
     this.#exec(`DELETE FROM blobs`);

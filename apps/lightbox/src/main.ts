@@ -138,7 +138,7 @@ async function load(src: Source) {
   keepFresh(src);
 }
 
-/** An actor's source URL expires: a new one ten minutes before, so frames that load later still can. */
+/** A LiveWorker's source URL expires: a new one ten minutes before, so frames that load later still can. */
 function keepFresh(src: Source) {
   if (!src.expires || !src.refresh) return;
   setTimeout(

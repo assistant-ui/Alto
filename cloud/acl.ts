@@ -1,18 +1,18 @@
-// Who may open a cloud actor and how they got in: share links, the link each
+// Who may open a cloud LiveWorker and how they got in: share links, the link each
 // grant came by, and the access events the app hears. Pure functions over
-// plain records; the AppRunner (worker.ts) keeps them in the actor's own kv.
+// plain records; the AppRunner (worker.ts) keeps them in the LiveWorker's own kv.
 //
-// A link is a key that grants one role. The actor keeps only the key's hash
+// A link is a key that grants one role. The LiveWorker keeps only the key's hash
 // (to check a join) and derives the key itself from a secret of its own and
 // the link's id, so the owner can copy a live link again from any device.
 // The two keys from before links (one per role, kv invite:<role>) became
 // links of their own, with no expiry, and keep working until revoked or
 // rotated.
-import type { GrantRole } from "../src/lib/actors/model";
+import type { GrantRole } from "../src/lib/live-workers/model";
 
 export const LINK_TTL_MS = 7 * 86400_000;
 export const LIMITS_ACL = {
-  /** Links not revoked and not expired, per actor. */
+  /** Links not revoked and not expired, per LiveWorker. */
   liveLinks: 20,
 };
 

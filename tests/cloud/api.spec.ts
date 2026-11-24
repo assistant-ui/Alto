@@ -6,8 +6,8 @@ import { DASHBOARD, didDocument, makeApp, newSigner, PROBE_BACKEND, appOrigin } 
 import { Frame, Shell, mockHits, mockRoute } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
-const join = (frame: Frame, actor: string, key: string) =>
-  frame.json(`${actor}/_join`, { method: "POST", body: JSON.stringify({ key }) });
+const join = (frame: Frame, liveWorker: string, key: string) =>
+  frame.json(`${liveWorker}/_join`, { method: "POST", body: JSON.stringify({ key }) });
 
 test.describe("sign-in and tokens", () => {
   test("the cloud needs an assistant-ui sign-in", async () => {
@@ -30,13 +30,13 @@ test.describe("sign-in and tokens", () => {
   });
 });
 
-test.describe("actors", () => {
-  test("each actor has its own storage; others can't reach it", async () => {
+test.describe("LiveWorkers", () => {
+  test("each LiveWorker has its own storage; others can't reach it", async () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
     const alice = await Frame.open(await Shell.as("alice"), app, "1.0.0");
     const bob = await Frame.open(await Shell.as("bob"), app, "1.0.0");
-    const a = await alice.actor();
-    const b = await alice.actor();
+    const a = await alice.liveWorker();
+    const b = await alice.liveWorker();
     expect((await alice.fetch(`${a}/`, { method: "POST", body: "alice's note" })).status).toBe(200);
     expect((await alice.json(`${a}/x`)).body).toEqual({ path: "/x", note: "alice's note", user: "alice" });
     expect((await alice.json(`${b}/`)).body).toEqual({ path: "/", note: null, user: "alice" });
@@ -46,7 +46,7 @@ test.describe("actors", () => {
     expect((await alice.json("/whoami")).body).toEqual({ user: "alice", app: app.did });
   });
 
-  test("only create makes an actor; a class the manifest does not declare does not exist", async () => {
+  test("only create makes a LiveWorker; a class the manifest does not declare does not exist", async () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
     const alice = await Frame.open(await Shell.as("alice"), app, "1.0.0");
     const made = await alice.json("/actors/Other", { method: "POST" });
@@ -64,7 +64,7 @@ test.describe("actors", () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
     const shell = await Shell.as(`n-${uniq()}`);
     const alice = await Frame.open(shell, app, "1.0.0");
-    const a = await alice.actor();
+    const a = await alice.liveWorker();
     expect((await alice.rpc(a, "later", 300)).status).toBe(200);
     await expect.poll(async () => (await alice.rpc(a, "scheduled")).result, { timeout: 15_000 }).toEqual({ hello: "world" });
     expect((await alice.rpc(a, "notifyMe", "Board updated")).result).toBe(true);
@@ -129,13 +129,13 @@ test.describe("security", () => {
     expect((await frame.json("/actors/Probe", { method: "POST" })).body.error).toBe("bundle-unknown");
   });
 
-  test("an actor never runs a lower version than it has run", async () => {
+  test("a LiveWorker never runs a lower version than it has run", async () => {
     const signer = await newSigner();
     const v11 = await makeApp({ signer, version: "1.1.0" });
     const v10 = await makeApp({ signer, version: "1.0.0" });
     const shell = await Shell.as(`low-${uniq()}`);
     const new_ = await Frame.open(shell, v11, "1.1.0");
-    const a = await new_.actor();
+    const a = await new_.liveWorker();
     expect((await new_.rpc(a, "version")).result).toBe("1.1.0");
     const old = await Frame.open(shell, v10, "1.0.0");
     // The older client is served by the newer backend; nothing switches it back.
@@ -143,12 +143,12 @@ test.describe("security", () => {
     expect((await old.json(`${a}/_info`)).body.running.version).toBe("1.1.0");
   });
 
-  test("a non-member can't reach an actor; an invite key gives its role", async () => {
+  test("a non-member can't reach a LiveWorker; an invite key gives its role", async () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
     const alice = await Frame.open(await Shell.as("alice"), app, "1.0.0");
     const bob = await Frame.open(await Shell.as("bob"), app, "1.0.0");
     const carol = await Frame.open(await Shell.as("carol"), app, "1.0.0");
-    const a = await alice.actor();
+    const a = await alice.liveWorker();
     expect((await alice.fetch(`${a}/`, { method: "POST", body: "hello board" })).status).toBe(200);
     const denied = await bob.json(`${a}/`);
     expect(denied.status).toBe(403);
@@ -179,11 +179,11 @@ test.describe("security", () => {
   test("a backend with network none can't fetch; an allowlist blocks other hosts", async () => {
     const none = await makeApp({ signer: await newSigner(), version: "1.0.0", network: "none" });
     const frame = await Frame.open(await Shell.as("alice"), none, "1.0.0");
-    const a = await frame.actor();
+    const a = await frame.liveWorker();
     expect((await frame.rpc(a, "tryFetch", "https://example.com/")).result).toMatch(/^error: .*not permitted/);
     const listed = await makeApp({ signer: await newSigner(), version: "1.0.0", network: ["api.example.com"] });
     const f2 = await Frame.open(await Shell.as("alice"), listed, "1.0.0");
-    const b = await f2.actor();
+    const b = await f2.liveWorker();
     expect((await f2.rpc(b, "tryFetch", "https://example.org/")).result).toBe("status 403");
     expect((await f2.rpc(b, "tryFetch", "http://api.example.com/")).result).toBe("status 403");
   });
@@ -191,7 +191,7 @@ test.describe("security", () => {
   test("RPC can't call platform or lifecycle methods", async () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
     const frame = await Frame.open(await Shell.as("alice"), app, "1.0.0");
-    const a = await frame.actor();
+    const a = await frame.liveWorker();
     for (const m of ["__apposAttach", "fetch", "onUpgrade", "onSchedule", "constructor", "_x"]) {
       const r = await frame.rpc(a, m);
       expect(r.status, m).toBe(400);
@@ -203,15 +203,15 @@ test.describe("versions and upgrades", () => {
   const WEB = () => `did:web:appos-test.example.com:apps:${uniq()}`;
   const docUrl = (did: string) => `https://appos-test.example.com/apps/${did.split(":").at(-1)}/did.json`;
 
-  /** Alice's new actor running `v1`, and an invite key for it. */
+  /** Alice's new LiveWorker running `v1`, and an invite key for it. */
   async function owned(v1: Awaited<ReturnType<typeof makeApp>>, version = "1.0.0", build?: number) {
     const alice = await Frame.open(await Shell.as("alice"), v1, version, build);
-    const a = await alice.actor();
+    const a = await alice.liveWorker();
     await alice.json(`${a}/`); // The owner's build starts it.
     return { alice, a, key: (await alice.json(`${a}/_invite`)).body.key as string };
   }
 
-  test("a member's unlisted newer version can't upgrade an actor; the owner approves or denies", async () => {
+  test("a member's unlisted newer version can't upgrade a LiveWorker; the owner approves or denies", async () => {
     const signer = await newSigner();
     const v1 = await makeApp({ signer, version: "1.0.0" });
     const v2 = await makeApp({ signer, version: "1.1.0" });
@@ -231,7 +231,7 @@ test.describe("versions and upgrades", () => {
     expect(info.pending).toMatchObject({ version: "1.1.0", by: "bob", denied: false });
     // Only the owner decides.
     expect((await bob.json(`${a}/_upgrade`, { method: "POST", body: JSON.stringify({ approve: true }) })).status).toBe(403);
-    // Denied: the actor keeps 1.0.0.
+    // Denied: the LiveWorker keeps 1.0.0.
     expect((await alice.json(`${a}/_upgrade`, { method: "POST", body: JSON.stringify({ approve: false }) })).body).toEqual({
       upgraded: false,
     });
@@ -249,7 +249,7 @@ test.describe("versions and upgrades", () => {
     expect((await alice.rpc(a, "version")).result).toBe("1.2.0");
   });
 
-  test("a version listed in the publisher's feed upgrades an actor by itself", async () => {
+  test("a version listed in the publisher's feed upgrades a LiveWorker by itself", async () => {
     const signer = await newSigner();
     const did = WEB();
     const feed = `https://appos-test.example.com/feeds/${uniq()}/updates.json`;
@@ -296,7 +296,7 @@ test.describe("versions and upgrades", () => {
     expect((await mockHits())[evilFeed]).toBeUndefined();
   });
 
-  test("an upgrade must be signed by a key the actor already trusts", async () => {
+  test("an upgrade must be signed by a key the LiveWorker already trusts", async () => {
     const oldKey = await newSigner();
     const newKey = await newSigner();
     const did = WEB();
@@ -315,13 +315,13 @@ test.describe("versions and upgrades", () => {
     expect((await alice.rpc(a, "version")).result).toBe("1.0.0");
   });
 
-  test("the owner's own newer version upgrades their actor", async () => {
+  test("the owner's own newer version upgrades their LiveWorker", async () => {
     const signer = await newSigner();
     const v1 = await makeApp({ signer, version: "1.0.0" });
     const v2 = await makeApp({ signer, version: "1.1.0" });
     const shell = await Shell.as(`own-${uniq()}`);
     const f1 = await Frame.open(shell, v1, "1.0.0");
-    const a = await f1.actor();
+    const a = await f1.liveWorker();
     expect((await f1.rpc(a, "version")).result).toBe("1.0.0");
     const f2 = await Frame.open(shell, v2, "1.1.0");
     expect((await f2.rpc(a, "version")).result).toBe("1.1.0");
@@ -334,7 +334,7 @@ test.describe("versions and upgrades", () => {
     const v2 = await makeApp({ signer, version: "1.1.0" });
     const shell = await Shell.as(`own-${uniq()}`);
     const f1 = await Frame.open(shell, v1, "1.0.0");
-    const a = await f1.actor();
+    const a = await f1.liveWorker();
     expect((await f1.rpc(a, "version")).result).toBe("1.0.0");
     const f2 = await Frame.open(shell, v2, "1.1.0");
     const all = await Promise.all(Array.from({ length: 6 }, () => f2.rpc(a, "version")));
@@ -345,7 +345,7 @@ test.describe("versions and upgrades", () => {
     expect(info.pending ?? null).toBeNull();
   });
 
-  test("a member's request for a version the actor reached since is dropped, not offered to the owner", async () => {
+  test("a member's request for a version the LiveWorker reached since is dropped, not offered to the owner", async () => {
     const signer = await newSigner();
     const v1 = await makeApp({ signer, version: "1.0.0" });
     const v2 = await makeApp({ signer, version: "1.1.0" });
@@ -366,7 +366,7 @@ test.describe("builds", () => {
   const WEB = () => `did:web:appos-test.example.com:apps:${uniq()}`;
   const docUrl = (did: string) => `https://appos-test.example.com/apps/${did.split(":").at(-1)}/did.json`;
 
-  test("a feed-listed build upgrades an actor started by a 1.0.0, though its version reads 0.0.1", async () => {
+  test("a feed-listed build upgrades a LiveWorker started by a 1.0.0, though its version reads 0.0.1", async () => {
     const signer = await newSigner();
     const did = WEB();
     const feed = `https://appos-test.example.com/feeds/${uniq()}/updates.json`;
@@ -381,7 +381,7 @@ test.describe("builds", () => {
       ],
     });
     const alice = await Frame.open(await Shell.as("alice"), first, "1.0.0");
-    const a = await alice.actor();
+    const a = await alice.liveWorker();
     await alice.json(`${a}/`);
     const key = (await alice.json(`${a}/_invite`)).body.key;
     const bob = await Frame.open(await Shell.as("bob"), b2, "0.0.1", 2);
@@ -393,16 +393,16 @@ test.describe("builds", () => {
     expect((await alice.rpc(a, "version")).result).toBe("0.0.1");
   });
 
-  test("a lower build with a higher version never upgrades an actor", async () => {
+  test("a lower build with a higher version never upgrades a LiveWorker", async () => {
     const signer = await newSigner();
     const b5 = await makeApp({ signer, version: "0.0.5", build: 5 });
     const b4 = await makeApp({ signer, version: "9.0.0", build: 4 });
     const shell = await Shell.as(`build-${uniq()}`);
     const f5 = await Frame.open(shell, b5, "0.0.5", 5);
-    const a = await f5.actor();
+    const a = await f5.liveWorker();
     expect((await f5.rpc(a, "version")).result).toBe("0.0.5");
     expect((await (await Frame.open(shell, b4, "9.0.0", 4)).rpc(a, "version")).result).toBe("0.0.5");
-    // A newer build with free-form version text does upgrade the owner's actor.
+    // A newer build with free-form version text does upgrade the owner's LiveWorker.
     const b6 = await makeApp({ signer, version: "0.0.6-dev", build: 6 });
     const f6 = await Frame.open(shell, b6, "0.0.6-dev", 6);
     expect((await f6.rpc(a, "version")).result).toBe("0.0.6-dev");
@@ -692,7 +692,7 @@ test.describe("store-only feeds", () => {
     expect((await fetch(`${DASHBOARD}/apps/board/did-web/board.swbn`)).status).toBe(401);
   });
 
-  test("a build the store-only feed lists upgrades a cloud actor on a member's request, with no owner", async () => {
+  test("a build the store-only feed lists upgrades a cloud LiveWorker on a member's request, with no owner", async () => {
     const { readFileSync } = await import("node:fs");
     const dir = new URL("../../public/apps/board/did-web/", import.meta.url);
     const feed = JSON.parse(readFileSync(new URL("updates.json", dir), "utf8")) as {
@@ -703,7 +703,7 @@ test.describe("store-only feeds", () => {
     const old = { did: BOARD, swbn: new Uint8Array(readFileSync(new URL(previous!.src, dir))), hash: previous!.hash };
     const aliceShell = await Shell.as(`board-owner-${uniq()}`);
     const alice = await Frame.open(aliceShell, old, previous!.version, previous!.build);
-    const a = await alice.actor("Board");
+    const a = await alice.liveWorker("Board");
     expect((await alice.json(`${a}/`)).body?.error).not.toBe("upgrade-pending"); // The owner's build starts it.
     const key = (await alice.json(`${a}/_invite`)).body.key as string;
     // Bob's client runs the newest build, which he never uploads: the cloud reads the feed and the bundle itself.
@@ -719,7 +719,7 @@ test.describe("store-only feeds", () => {
     expect((await mockHits())[`https://appos.assistant-ui.workers.dev${FEED_PATH}`]).toBeUndefined();
   });
 
-  test("a feed-listed build signed by a key the actor doesn't trust still waits for the owner", async () => {
+  test("a feed-listed build signed by a key the LiveWorker doesn't trust still waits for the owner", async () => {
     const oldKey = await newSigner();
     const newKey = await newSigner();
     const did = `did:web:appos-test.example.com:apps:${uniq()}`;
@@ -728,7 +728,7 @@ test.describe("store-only feeds", () => {
     await mockRoute(doc, didDocument(did, [oldKey], feedUrl), "application/did+json");
     const v1 = await makeApp({ signer: oldKey, did, version: "1.0.0" });
     const alice = await Frame.open(await Shell.as("alice"), v1, "1.0.0");
-    const a = await alice.actor();
+    const a = await alice.liveWorker();
     await alice.json(`${a}/`);
     const key = (await alice.json(`${a}/_invite`)).body.key as string;
     // The document now lists a second key, which alone signs 1.1.0; the feed lists it.
@@ -757,10 +757,10 @@ test.describe("store-only feeds", () => {
       await mockRoute(src, bytes, "application/octet-stream");
       await mockRoute(feedUrl, { versions: [{ version: "1.1.0", src }] });
       const alice = await Frame.open(await Shell.as("alice"), v1, "1.0.0");
-      const a = await alice.actor();
+      const a = await alice.liveWorker();
       await alice.json(`${a}/`);
       const key = (await alice.json(`${a}/_invite`)).body.key as string;
-      // Bob runs 1.1.0 but never uploads it: only the feed's bundle could upgrade the actor.
+      // Bob runs 1.1.0 but never uploads it: only the feed's bundle could upgrade the LiveWorker.
       const bob = new Frame(await appOrigin(did), await (await Shell.as("bob")).appToken(did), "1.1.0", v2.hash);
       await join(bob, a, key);
       expect((await bob.json(`${a}/`)).status).toBe(409);

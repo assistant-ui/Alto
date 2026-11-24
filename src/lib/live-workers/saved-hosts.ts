@@ -1,8 +1,8 @@
-// Settings → Actor hosts: the hosts this shell is signed in to (each with
+// Settings → Hosts: the hosts this shell is signed in to (each with
 // its URL, host token and DPoP key) and the default one, kept in the shell's
 // IndexedDB on the dashboard origin. App frames run on their own origins and
 // never read them; requests to a host go from this page (host-client.ts).
-// Every saved host is registered with the actor router.
+// Every saved host is registered with the LiveWorker router.
 //
 // The appOS cloud is in the list too, as "cloud": it can be the default, but
 // it is signed in to with the appOS account, not added or removed here.
@@ -11,18 +11,17 @@
 // sends it back to /settings with a code, and finishAddHost() trades it for
 // the token. This shell's client_id is its metadata document
 // (/oauth-client.json, served by the dashboard worker).
-import { META, req, store } from "../db";
-import { registerActorHost, setDefaultActorHost } from "./hosts";
-import { ActorHostClient, authorizeUrl, hostOrigin, newAuthorization, newDpopKey, redeemCode, revokeHostToken } from "./host-client";
+import { META, SAVED_HOSTS, req, store } from "../db";
+import { registerLiveWorkerHost, setDefaultLiveWorkerHost } from "./hosts";
+import { LiveWorkerHostClient, authorizeUrl, hostOrigin, newAuthorization, newDpopKey, redeemCode, revokeHostToken } from "./host-client";
 import { CLOUD } from "./model";
 
-const KEY = "actor-hosts";
 const PENDING = "appos-host-pending";
 const listeners = new Set<() => void>();
 const unregister = new Map<string, () => void>();
 
 export interface SavedHost {
-  /** Its name in actor ids: its URL's host. */
+  /** Its name in LiveWorker ids: its URL's host. */
   id: string;
   url: string;
   token: string;
@@ -43,7 +42,7 @@ export const redirectUri = () => `${location.origin}/settings`;
 export async function loadHosts(): Promise<SavedHosts> {
   let saved: Partial<SavedHosts> | undefined;
   try {
-    saved = (await req((await store("readonly", META)).get(KEY))) as Partial<SavedHosts> | undefined;
+    saved = (await req((await store("readonly", META)).get(SAVED_HOSTS))) as Partial<SavedHosts> | undefined;
   } catch {
     /* no database: no hosts */
   }
@@ -53,7 +52,7 @@ export async function loadHosts(): Promise<SavedHosts> {
 }
 
 async function save(next: SavedHosts) {
-  await req((await store("readwrite", META)).put(next, KEY));
+  await req((await store("readwrite", META)).put(next, SAVED_HOSTS));
   register(next);
   for (const fn of listeners) fn();
 }
@@ -63,12 +62,12 @@ function register({ hosts, default: def }: SavedHosts) {
   unregister.clear();
   for (const h of hosts) {
     try {
-      unregister.set(h.id, registerActorHost(new ActorHostClient(h)));
+      unregister.set(h.id, registerLiveWorkerHost(new LiveWorkerHostClient(h)));
     } catch {
       /* a stored host this build can't read: left out */
     }
   }
-  setDefaultActorHost(unregister.has(def) ? def : CLOUD);
+  setDefaultLiveWorkerHost(unregister.has(def) ? def : CLOUD);
 }
 
 /** Registers the saved hosts (the shell calls this at start). */
@@ -124,7 +123,7 @@ export async function removeHost(id: string): Promise<void> {
   await revokeHostToken(host.url, host.token, host.key).catch(() => {});
 }
 
-/** Makes "cloud" or a saved host the one new actors go to. */
+/** Makes "cloud" or a saved host the one new LiveWorkers go to. */
 export async function setDefaultHost(id: string): Promise<void> {
   const saved = await loadHosts();
   if (id !== CLOUD && !saved.hosts.some((h) => h.id === id)) return;

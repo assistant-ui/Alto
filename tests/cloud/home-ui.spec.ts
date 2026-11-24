@@ -1,5 +1,5 @@
-// Home end to end (01-spec/01-app-files.md): files from two actor hosts in
-// one list, opening one opens its app bound to that actor, and an
+// Home end to end (01-spec/01-app-files.md): files from two hosts in
+// one list, opening one opens its app bound to that LiveWorker, and an
 // appos.home app opens its home file on the default host, made there on the
 // first open and reused after. Signed out of appOS: the hosts are mocked
 // (home.test, work.test), connected through Settings like host-ui.spec.ts.
@@ -14,15 +14,15 @@ import { makeApp, newSigner } from "./apps";
 
 const TOKEN = "h".repeat(43);
 
-interface Actor {
+interface LiveWorker {
   id: string;
   name: string;
   role: "owner";
   home?: true;
 }
 
-/** A host that connects at once and keeps the actors it lists; POST /actors/<Class>?home makes its home file once. */
-async function mockHost(page: Page, host: string, actors: Actor[], forApp?: string) {
+/** A host that connects at once and keeps the LiveWorkers it lists; POST /actors/<Class>?home makes its home file once. */
+async function mockHost(page: Page, host: string, liveWorkers: LiveWorker[], forApp?: string) {
   const seen: string[] = [];
   const cors = (route: Route) => ({
     "access-control-allow-origin": route.request().headers()["origin"] ?? "*",
@@ -45,14 +45,14 @@ async function mockHost(page: Page, host: string, actors: Actor[], forApp?: stri
     if (path === "/token") return route.fulfill({ headers: cors(route), json: { access_token: TOKEN, token_type: "DPoP" } });
     if (path === "/actors" && r.method() === "GET") {
       const mine = !forApp || r.headers()["x-appos-app"] === forApp;
-      return route.fulfill({ headers: cors(route), json: { actors: mine ? actors : [] } });
+      return route.fulfill({ headers: cors(route), json: { actors: mine ? liveWorkers : [] } });
     }
     const create = /^\/actors\/([A-Z]\w*)$/.exec(path);
     if (create && r.method() === "POST") {
-      const had = url.searchParams.has("home") ? actors.find((a) => a.home) : undefined;
+      const had = url.searchParams.has("home") ? liveWorkers.find((a) => a.home) : undefined;
       if (had) return route.fulfill({ headers: cors(route), json: had });
-      const made: Actor = { id: `${create[1]}-new${actors.length}`, name: create[1], role: "owner", ...(url.searchParams.has("home") && { home: true as const }) };
-      actors.push(made);
+      const made: LiveWorker = { id: `${create[1]}-new${liveWorkers.length}`, name: create[1], role: "owner", ...(url.searchParams.has("home") && { home: true as const }) };
+      liveWorkers.push(made);
       return route.fulfill({ status: 201, headers: cors(route), json: made });
     }
     return route.fulfill({ status: 404, headers: cors(route), json: { error: "not-found" } });
@@ -62,7 +62,7 @@ async function mockHost(page: Page, host: string, actors: Actor[], forApp?: stri
 
 async function addHost(page: Page, host: string, makeDefault = false) {
   await page.goto("/settings");
-  const section = page.getByRole("region", { name: "Actor hosts" });
+  const section = page.getByRole("region", { name: "Hosts" });
   await section.getByLabel("Host URL").fill(host);
   await section.getByRole("button", { name: "Add a host" }).click();
   const row = section.getByRole("listitem", { name: new URL(host).host });
@@ -84,24 +84,24 @@ async function install(page: Page, name: string, appos: Record<string, unknown> 
   return app;
 }
 
-/** The actor this device's grain for a tab binds (IndexedDB "appos", store "grains"). */
-const grainActor = (page: Page, grainId: string) =>
+/** The LiveWorker this device's live file for a tab binds (IndexedDB "appos", store "liveFiles"). */
+const liveFileLiveWorker = (page: Page, liveFileId: string) =>
   page.evaluate(
     (id) =>
       new Promise<string | undefined>((resolve, reject) => {
         const open = indexedDB.open("appos");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
-          const get = open.result.transaction("grains").objectStore("grains").get(id);
+          const get = open.result.transaction("liveFiles").objectStore("liveFiles").get(id);
           get.onsuccess = () => resolve((get.result as { actor?: string } | undefined)?.actor);
         };
       }),
-    grainId,
+    liveFileId,
   );
 
 const files = (page: Page) => page.locator(".home .file-row");
 
-test("Home lists files from two hosts in one list; opening one opens its app on that actor", async ({ page }) => {
+test("Home lists files from two hosts in one list; opening one opens its app on that LiveWorker", async ({ page }) => {
   await mockHost(page, "https://home.test", [{ id: "Probe-h1", name: "Probe", role: "owner" }]);
   await mockHost(page, "https://work.test", [{ id: "Probe-w1", name: "Probe", role: "owner" }]);
   await addHost(page, "https://home.test");
@@ -115,8 +115,8 @@ test("Home lists files from two hosts in one list; opening one opens its app on 
 
   await page.locator('.home .file-row[data-host="work.test"] .file-row-open').click();
   await expect(page).toHaveURL(/\/apps\/[\w-]+$/);
-  const grain = new URL(page.url()).pathname.split("/").pop()!;
-  expect(await grainActor(page, grain)).toBe("work.test-Probe-w1");
+  const liveFile = new URL(page.url()).pathname.split("/").pop()!;
+  expect(await liveFileLiveWorker(page, liveFile)).toBe("work.test-Probe-w1");
   await expect(page.locator(".app-pane.active iframe.app-frame")).toBeVisible();
 
   // Back on Home, the opened one is first, with when it was opened.
@@ -125,7 +125,7 @@ test("Home lists files from two hosts in one list; opening one opens its app on 
   await expect(files(page).first()).toContainText("now");
   // Opening it again opens the same file.
   await files(page).first().locator(".file-row-open").click();
-  await expect(page).toHaveURL(new RegExp(`/apps/${grain}$`));
+  await expect(page).toHaveURL(new RegExp(`/apps/${liveFile}$`));
 });
 
 test("an appos.home app opens its home file on the default host: made on the first open, the same one after", async ({ page }) => {
@@ -144,7 +144,7 @@ test("an appos.home app opens its home file on the default host: made on the fir
     return new URL(page.url()).pathname.split("/").pop()!;
   };
   const first = await openFromApps();
-  expect(await grainActor(page, first)).toBe("work.test-Board-new0");
+  expect(await liveFileLiveWorker(page, first)).toBe("work.test-Board-new0");
   expect(work.filter((s) => s.startsWith("POST /actors/"))).toEqual(["POST /actors/Board?home"]);
   expect(home.filter((s) => s.startsWith("POST /actors"))).toEqual([]);
 

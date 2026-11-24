@@ -91,25 +91,25 @@ async function feeds(page: Page, served: Record<string, Uint8Array | object>) {
 
 async function addHost(page: Page, host: { origin: string; id: string }) {
   await page.goto("/settings");
-  const section = page.getByRole("region", { name: "Actor hosts" });
+  const section = page.getByRole("region", { name: "Hosts" });
   await section.getByLabel("Host URL").fill(host.origin);
   await section.getByRole("button", { name: "Add a host" }).click();
   await expect(section.getByRole("listitem", { name: host.id })).toBeVisible();
 }
 
-/** The actor this device's grain for a tab binds (IndexedDB "appos", store "grains"). */
-const grainActor = (page: Page, grainId: string) =>
+/** The LiveWorker this device's live file for a tab binds (IndexedDB "appos", store "liveFiles"). */
+const liveFileLiveWorker = (page: Page, liveFileId: string) =>
   page.evaluate(
     (id) =>
       new Promise<string | undefined>((resolve, reject) => {
         const open = indexedDB.open("appos");
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
-          const get = open.result.transaction("grains").objectStore("grains").get(id);
+          const get = open.result.transaction("liveFiles").objectStore("liveFiles").get(id);
           get.onsuccess = () => resolve((get.result as { actor?: string } | undefined)?.actor);
         };
       }),
-    grainId,
+    liveFileId,
   );
 
 /** The apps on this device (IndexedDB "appos", store "apps"). */
@@ -127,7 +127,7 @@ const installed = (page: Page) =>
   );
 
 const row = (page: Page, id: string) => page.locator(`.home .file-row[data-file="${id}"]`);
-const tabGrain = (page: Page) => new URL(page.url()).pathname.split("/").pop()!;
+const tabLiveFile = (page: Page) => new URL(page.url()).pathname.split("/").pop()!;
 
 test("a host's file whose app isn't here shows on Home; opening it installs the app from the host and opens it on that file", async ({ page }) => {
   const board = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Life Board", appos: { home: true } });
@@ -147,7 +147,7 @@ test("a host's file whose app isn't here shows on Home; opening it installs the 
 
   await row(page, id).locator(".file-row-open").click();
   await expect(page).toHaveURL(/\/apps\/[\w-]+$/);
-  expect(await grainActor(page, tabGrain(page))).toBe(id);
+  expect(await liveFileLiveWorker(page, tabLiveFile(page))).toBe(id);
   await expect(page.locator(".app-pane.active iframe.app-frame")).toBeVisible();
   // The app runs: its page, from the bundle.
   await expect
@@ -189,7 +189,7 @@ test("src may be the app's update feed: the newest build it lists; a bundle of a
   await page.goto("/");
   await openRecentFiles(page);
 
-  // Unnamed: the actor's class names it until the app is here.
+  // Unnamed: the LiveWorker's class names it until the app is here.
   await expect(row(page, `${host.id}-Notes-n1`)).toContainText("Notes");
   await row(page, `${host.id}-Notes-x1`).locator(".file-row-open").click();
   await expect(page.getByText(/imposter\.swbn isn't Other/)).toBeVisible();
@@ -198,6 +198,6 @@ test("src may be the app's update feed: the newest build it lists; a bundle of a
 
   await row(page, `${host.id}-Notes-n1`).locator(".file-row-open").click();
   await expect(page).toHaveURL(/\/apps\/[\w-]+$/);
-  expect(await grainActor(page, tabGrain(page))).toBe(`${host.id}-Notes-n1`);
+  expect(await liveFileLiveWorker(page, tabLiveFile(page))).toBe(`${host.id}-Notes-n1`);
   expect(await installed(page)).toEqual([{ name: "Notes", version: "2.0.0", bundleId: v1.did }]);
 });

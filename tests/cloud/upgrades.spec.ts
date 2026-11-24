@@ -1,6 +1,6 @@
-// A cloud actor follows its feed by itself (docs/backend.md, "Versions"): the app's store reads the feeds its
-// running builds trust (every 2 s here, APPOS_TEST_FEED_POLL_MS; a minute in production) and asks each actor to
-// check; any request that finds an actor behind (a CLI's too) moves it first. Same rules as a page's newer build:
+// A cloud LiveWorker follows its feed by itself (docs/backend.md, "Versions"): the app's store reads the feeds its
+// running builds trust (every 2 s here, APPOS_TEST_FEED_POLL_MS; a minute in production) and asks each LiveWorker to
+// check; any request that finds a LiveWorker behind (a CLI's too) moves it first. Same rules as a page's newer build:
 // the keys must follow from the running build's, the build must be higher, and only a feed the running build
 // trusts counts. `_info` reads never check, so a test that only reads `_info` sees the poll alone.
 import { readFileSync } from "node:fs";
@@ -22,7 +22,7 @@ async function published(signer: Signer, did: string, build: number) {
   return { ...app, build, src, entry: { version: `0.0.${build}`, build, src } };
 }
 
-/** An app with a DID document naming `feed`, an owner's actor started on build `start`, and the owner's CLI. */
+/** An app with a DID document naming `feed`, an owner's LiveWorker started on build `start`, and the owner's CLI. */
 async function setup(start = 1, keys?: Signer[]) {
   const signer = keys?.[0] ?? (await newSigner());
   const did = WEB();
@@ -31,7 +31,7 @@ async function setup(start = 1, keys?: Signer[]) {
   const first = await makeApp({ signer, did, version: `0.0.${start}`, build: start });
   const sub = `owner-${uniq()}`;
   const owner = await Frame.open(await Shell.as(sub), first, `0.0.${start}`, start);
-  const a = await owner.actor();
+  const a = await owner.liveWorker();
   await owner.json(`${a}/`); // The owner's build starts it.
   const cli = await Cli.as(sub, did);
   const running = async () => (await owner.json(`${a}/_info`)).body.running as { version: string; build: number; hash: string };
@@ -46,14 +46,14 @@ async function feedAnswers(url: string, status: number) {
   });
 }
 
-test.describe("cloud actors follow their feed", () => {
-  test("an actor nobody opens takes the newest build its feed lists, by itself", async () => {
+test.describe("cloud LiveWorkers follow their feed", () => {
+  test("a LiveWorker nobody opens takes the newest build its feed lists, by itself", async () => {
     const s = await setup(1);
     await mockRoute(s.feed, { versions: [] });
     // One request (a CLI's) after the start: the store learns the feed the running build trusts.
     expect((await s.cliVersion()).result).toBe("0.0.1");
     const [b2, b3] = [await published(s.signer, s.did, 2), await published(s.signer, s.did, 3)];
-    // Published: the feed now lists two newer builds. Nobody sends the actor anything; only `_info` is read.
+    // Published: the feed now lists two newer builds. Nobody sends the LiveWorker anything; only `_info` is read.
     await mockRoute(s.feed, { versions: [b3.entry, b2.entry] });
     await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(3);
     expect((await s.running()).hash).toBe(b3.hash);
@@ -61,7 +61,7 @@ test.describe("cloud actors follow their feed", () => {
     expect((await mockHits())[b2.src]).toBeUndefined(); // Straight to the newest.
   });
 
-  test("a CLI request that finds the actor behind moves it first and is served by the new build", async () => {
+  test("a CLI request that finds the LiveWorker behind moves it first and is served by the new build", async () => {
     const s = await setup(1);
     const b2 = await published(s.signer, s.did, 2);
     await mockRoute(s.feed, { versions: [b2.entry] });
@@ -71,10 +71,10 @@ test.describe("cloud actors follow their feed", () => {
     expect((await s.owner.rpc(s.a, "version")).result).toBe("0.0.2");
   });
 
-  test("a newer build from another signer is ignored; the newest one the actor's keys sign is taken", async () => {
+  test("a newer build from another signer is ignored; the newest one the LiveWorker's keys sign is taken", async () => {
     const oldKey = await newSigner();
     const newKey = await newSigner();
-    // The DID document lists both keys; build 3 is signed by the new key alone, which the actor never trusted.
+    // The DID document lists both keys; build 3 is signed by the new key alone, which the LiveWorker never trusted.
     const s = await setup(1, [oldKey, newKey]);
     const b2 = await published(oldKey, s.did, 2);
     const b3 = await published(newKey, s.did, 3);
@@ -85,7 +85,7 @@ test.describe("cloud actors follow their feed", () => {
     expect((await s.owner.json(`${s.a}/_info`)).body.pending ?? null).toBeNull();
   });
 
-  test("never a downgrade: an actor above everything its feed lists stays", async () => {
+  test("never a downgrade: a LiveWorker above everything its feed lists stays", async () => {
     const s = await setup(3);
     const [b1, b2] = [await published(s.signer, s.did, 1), await published(s.signer, s.did, 2)];
     await mockRoute(s.feed, { versions: [b2.entry, b1.entry] });
@@ -109,7 +109,7 @@ test.describe("cloud actors follow their feed", () => {
     await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(2);
   });
 
-  test("an upgrade that fails leaves the actor on its running build, and readable", async () => {
+  test("an upgrade that fails leaves the LiveWorker on its running build, and readable", async () => {
     const s = await setup(1);
     // Build 3's bundle with one byte changed after signing (refused, and skipped for the next one down); build 2's bundle isn't there.
     const b3 = await published(s.signer, s.did, 3);
@@ -156,7 +156,7 @@ test.describe("cloud actors follow their feed", () => {
     const sub = `board-owner-${uniq()}`;
     const old = { did: BOARD, swbn: new Uint8Array(readFileSync(new URL(previous!.src, dir))), hash: previous!.hash };
     const owner = await Frame.open(await Shell.as(sub), old, previous!.version, previous!.build);
-    const a = await owner.actor("Board");
+    const a = await owner.liveWorker("Board");
     await owner.json(`${a}/`);
     expect((await owner.json(`${a}/_info`)).body.running.build).toBe(previous!.build);
     const cli = await Cli.as(sub, BOARD);

@@ -66,7 +66,7 @@ describe("schedules (any runtime with SQLite and one wake)", () => {
     void id;
   });
 
-  it("an actor that can't run keeps its schedules; limits are refused", async () => {
+  it("a LiveWorker that can't run keeps its schedules; limits are refused", async () => {
     const { s, now } = make();
     await s.schedule(now(), "kept");
     await s.run(undefined);
