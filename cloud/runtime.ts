@@ -94,7 +94,7 @@ function makeAppos(state) {
     /**
      * Blob storage: this actor's files (what doesn't belong in its SQLite). Keys are the actor's own names
      * (letters, digits, . _ -, up to 128). A put is at most 1 MB; larger files are appended part by part, up to
-     * 25 MB a blob. get() answers { key, size, type, body } with body a ReadableStream, or null. Undefined on a
+     * 1 GB a blob. get() answers { key, size, type, body } with body a ReadableStream, or null. Undefined on a
      * host without blob storage.
      */
     get blobs() {
