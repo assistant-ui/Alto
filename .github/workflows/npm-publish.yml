@@ -1,7 +1,7 @@
-# Publishes packages/appos-host to npm as `appos`. A push to main that
-# changes its package.json publishes the version in it when npm doesn't have
-# that version yet. A manual run (Actions tab) checks and packs only, unless
-# dry_run is unticked.
+# Publishes packages/appos-host to npm as `@assistant-ui/appos`. A push to
+# main that changes its package.json publishes the version in it when npm
+# doesn't have that version yet. A manual run (Actions tab) checks and packs
+# only, unless dry_run is unticked.
 #
 # The pack job runs the install and the build checks; the publish job holds
 # the publishing identity (npm trusted publishing over OIDC, no npm token),

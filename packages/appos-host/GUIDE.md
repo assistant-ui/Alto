@@ -1,4 +1,4 @@
-# appos (packages/appos-host)
+# @assistant-ui/appos (packages/appos-host)
 
 Embed an appOS app in your website. Your page becomes the app's shell: it
 loads the app's bundle, runs it in appOS's sandbox on the app's own origin,
@@ -7,7 +7,7 @@ default permissions. The app needs no changes. It calls `appos.ai` (or
 `apposModel()` from `appos-client/ai-sdk`) exactly as it does inside appOS.
 
 ```tsx
-import { AppOSApp, aiGateway } from "appos";
+import { AppOSApp, aiGateway } from "@assistant-ui/appos";
 
 <AppOSApp
   src="/apps/article-assistant.wbn"
@@ -21,7 +21,7 @@ import { AppOSApp, aiGateway } from "appos";
 Your backend's end of `aiGateway` (any runtime with `Request`/`Response`):
 
 ```ts
-import { aiResponse, aiErrorResponse } from "appos/server";
+import { aiResponse, aiErrorResponse } from "@assistant-ui/appos/server";
 import { createAnthropic } from "@ai-sdk/anthropic";
 
 const anthropic = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -51,7 +51,7 @@ export async function POST(request: Request) {
 Pack a built app in your site's build:
 
 ```ts
-import { pack } from "appos/pack";
+import { pack } from "@assistant-ui/appos/pack";
 
 const { out, hash } = await pack({ dir: "examples/assistant/dist", out: "public/apps/assistant.wbn" });
 // "[hash]" in `out` becomes the first 12 hex digits of the SHA-256: assistant.[hash].wbn
@@ -64,11 +64,11 @@ storage, on every change; use a stable name if the app keeps data.
 
 ## Install
 
-Published on npm as `appos` (`.github/workflows/npm-publish.yml` publishes a
+Published on npm as `@assistant-ui/appos` (`.github/workflows/npm-publish.yml` publishes a
 version bump of this package.json from main):
 
 ```sh
-pnpm add appos
+pnpm add @assistant-ui/appos
 ```
 
 It ships built (`dist/`, committed): the bundle verification and packing code
