@@ -66,8 +66,6 @@ function set(next: DesktopIcon[], now = false) {
 
 if (typeof window !== "undefined") window.addEventListener("pagehide", () => timer !== undefined && flush());
 
-export const getIcons = () => icons;
-
 export function useIcons(): DesktopIcon[] {
   return useSyncExternalStore(
     (fn) => {

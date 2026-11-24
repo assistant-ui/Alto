@@ -91,9 +91,6 @@ export function screens(wm: Wm): { win: Win; at: number; url: string }[] {
   return [...of("main"), ...of("side")];
 }
 
-/** Whether two states show the same screens with the same way back (what is forward doesn't count). */
-export const sameBack = (a: Wm, b: Wm) => JSON.stringify(screens(a)) === JSON.stringify(screens(b));
-
 /** A state read back from storage (a history entry), or null if it isn't one. */
 export function parse(value: unknown): Wm | null {
   const stack = (v: unknown): Stack | null => {
