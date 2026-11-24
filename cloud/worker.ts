@@ -78,6 +78,7 @@ import { HookRelay, relayRoute } from "./relay";
 import { SignInRenewals } from "./renewals";
 import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
+import { storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { BlobError, Blobs, type BlobObjects } from "./blobs";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
@@ -1533,9 +1534,32 @@ export class AppRunner extends DurableObject<Env> {
       // For the Files app: what each file holds (best effort).
       const meta = this.#meta();
       if (meta) await this.#store(meta.app).setSize(meta.className, meta.name, size).catch(() => {});
+      if (meta) await this.#storageWarning(meta, size).catch(() => {});
       return size > LIMITS.storageBytes;
     }
     return (usage?.size ?? 0) > LIMITS.storageBytes;
+  }
+
+  /**
+   * A file filling up is told before it refuses writes (cloud/storage-warning.ts): at STORAGE_WARN of
+   * LIMITS.storageBytes its owner gets one notice in their appOS Inbox and the log has a `storage-warning` line; again
+   * only after it dropped back under STORAGE_WARN_CLEAR.
+   */
+  async #storageWarning(meta: Meta, size: number) {
+    const next = storageWarning(size, LIMITS.storageBytes, this.#kv.get<boolean>("usage-warned") === true);
+    if (next === "clear") this.#kv.delete("usage-warned");
+    if (next !== "warn") return;
+    this.#kv.put("usage-warned", true);
+    const share = size / LIMITS.storageBytes;
+    const mb = (n: number) => Math.round(n / (1 << 20));
+    log("storage-warning", { app: meta.app, className: meta.className, name: meta.name, size, limit: LIMITS.storageBytes });
+    await this.ctx.exports.Inbox.getByName(meta.owner).add({
+      app: meta.app,
+      instance: liveWorkerId({ host: "cloud", name: meta.className, key: meta.name }),
+      title: `A live file is ${Math.round(share * 100)}% full`,
+      body: `It holds ${mb(size)} MB of its ${mb(LIMITS.storageBytes)} MB. When it's full it refuses every change until something in it is removed.`,
+      at: Date.now(),
+    } satisfies Notice);
   }
 
   // --- Sharing (cloud/acl.ts): grants, the link each came by, share links, and what the app hears
