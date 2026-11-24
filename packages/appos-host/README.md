@@ -300,5 +300,4 @@ Locally, `pnpm sandbox` in appOS serves `http://{key}.localhost:10032`.
   fails with `keys-changed` (appOS offers a takeover; the embed doesn't).
 - Apps served file by file from a URL (`appos:remote`); unsigned bundles
   from another origin (sign them).
-- Published packages: until then, depend on it with `link:` to
-  `packages/appos-host` in an appOS checkout.
+- Published packages: install it from git by commit ("Install" above).

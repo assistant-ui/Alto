@@ -41,7 +41,7 @@ export class Notes extends DurableObject {
 
 - `env.appos.identity` is `{ app, user, roles }`: the app's DID, the user the cloud verified, and their roles in this actor (`owner`, `editor` or `viewer`). Apps never handle keys or sign-in tokens.
 - `env.appos.schedule(ms, data)` runs `onSchedule(data)` later. `env.appos.notify({ title })` shows a notification in the account menu.
-- Methods are callable from the app. Names starting with `_`, and `fetch`, `onSchedule` and `onUpgrade`, are not.
+- Methods are callable from the app. Names starting with `_`, and `fetch`, `alarm`, the `webSocket*` handlers, `onSchedule`, `onUpgrade`, `onWebhook` and `onAccess`, are not.
 
 ## Use it from the app
 
