@@ -455,7 +455,7 @@ LiveWorker's `size` (bytes, as its runner last measured it, in AppStore's
   `label(DID)`, so the cloud's token and origin rules are unchanged. Local
   live files share that origin's storage; the SDK tells the app which live file it
   runs (`appos.liveFile()`) so it can keep them apart. A cloud live file's LiveWorker is
-  `grain.actor`.
+  `liveFile.actor`.
 - **New** (on Home): a LiveWorker on the default host when the app declares
   LiveWorkers, else a local live file. `appos.newLiveFile()` from inside an app does
   the same.
