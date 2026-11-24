@@ -51,6 +51,8 @@
         "APPOS_TEST_AI": "http://localhost:10125/__mock/anthropic",
         // Facets restart after 25 env.appos calls (production: FACET_BUDGET.restartAt), so every suite runs through restarts.
         "APPOS_TEST_FACET_RESTART_AT": "25",
+        // An app's store reads its feeds every 2 s (production: every minute), so the feed suites don't wait.
+        "APPOS_TEST_FEED_POLL_MS": "2000",
         // The test dashboard serves the same public/apps/ files.
         "APPOS_STORE_ORIGIN": "https://appos.assistant-ui.workers.dev"
       },

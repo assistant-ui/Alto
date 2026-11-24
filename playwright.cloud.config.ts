@@ -14,7 +14,7 @@ export default defineConfig({
   fullyParallel: true,
   use: { baseURL: "http://localhost:10071", ...devices["Desktop Chrome"] },
   projects: [
-    { name: "api", testMatch: /(api|platform|share|livefile|actors|acl)\.spec\.ts$/ },
+    { name: "api", testMatch: /(api|platform|share|livefile|actors|acl|upgrades)\.spec\.ts$/ },
     { name: "e2e", testMatch: /(draw|next|share-ui|share-sheet-ui|store-ui|markdown-link|host-ui|home-ui|delete-ui|host-files-ui|signout-ui)\.spec\.ts$/ },
     // Home on a phone: long press for a file's menu, files whose app isn't here (WebKit, iPhone screen and touch).
     { name: "phone", testMatch: /(delete-ui|host-files-ui)\.spec\.ts$/, use: { ...devices["iPhone 15"] } },

@@ -34,7 +34,7 @@ import {
   updateFeedsFromDidDocument,
 } from "../src/lib/swbn/identity";
 import { isStorePath } from "../dashboard/store";
-import { BUNDLE_MAX_BYTES, MANIFEST_MAX_BYTES, checkUpdateUrl, parseUpdateManifest } from "../src/lib/swbn/updates";
+import { BUNDLE_MAX_BYTES, MANIFEST_MAX_BYTES, checkUpdateUrl, parseUpdateManifest, type UpdateEntry } from "../src/lib/swbn/updates";
 import {
   DeployError,
   MAX_BUNDLE_BYTES,
@@ -44,7 +44,7 @@ import {
   verifyDeploy,
   type Deployed,
 } from "./deploy";
-import { isDisplayVersion, parseBuild, releaseLabel, sameRelease, type Release } from "../src/lib/swbn/release";
+import { compareReleases, isDisplayVersion, parseBuild, releaseLabel, sameRelease, type Release } from "../src/lib/swbn/release";
 import {
   APP_PROTOCOL,
   API_PREFIX,
@@ -122,6 +122,8 @@ export interface Env {
   APPOS_TEST_AI?: string;
   /** Tests only: an actor's facet restarts after this many env.appos calls (FACET_BUDGET.restartAt). */
   APPOS_TEST_FACET_RESTART_AT?: string;
+  /** Tests only: an app's store reads its feeds this often (ms) instead of FEED_POLL_MS. Refused in production. */
+  APPOS_TEST_FEED_POLL_MS?: string;
   /**
    * The hosted dashboard's origin. Its store-only app folders (dashboard/store.ts)
    * answer 401 to the public, so feeds and bundles there are read through
@@ -271,6 +273,44 @@ async function getPublic(env: Env, raw: string, max: number, timeoutMs: number):
   return bytes;
 }
 
+// --- Following the feeds (docs/backend.md, "Versions")
+
+/** How often an app's store reads its feeds while it has actors (tests: APPOS_TEST_FEED_POLL_MS). */
+const FEED_POLL_MS = 60_000;
+/** An actor reads its feeds on a request at most this often (in memory; the store's poll is the rest). */
+const FEED_MEMO_MS = 60_000;
+/** Polls an actor whose check failed is asked again on, for one feed build. */
+const FEED_RETRIES = 30;
+
+function feedPollMs(env: Env): number {
+  const test = env.APPOS_TEST_FEED_POLL_MS;
+  if (test && env.APPOS_ENV === "production") throw new Error("APPOS_TEST_FEED_POLL_MS is set in production");
+  return test ? Number(test) : FEED_POLL_MS;
+}
+
+/**
+ * The feeds a build trusts: its own appos.update and its DID document's
+ * AppOSUpdates entries. `strict`: a DID document that can't be read throws
+ * (the caller tries again later) instead of counting as no feed.
+ */
+async function trustedFeeds(env: Env, record: Deployed, strict = false): Promise<string[]> {
+  const feeds = record.update ? [record.update] : [];
+  const did = parseDid(record.did);
+  if (did && did.method !== "key") {
+    const res = await didFetcher(env)(`/__appos/did?id=${encodeURIComponent(did.id)}`);
+    if (res.ok) feeds.push(...updateFeedsFromDidDocument(await res.json(), did.id));
+    else if (strict) throw new Error(`the DID document of ${did.id} answered ${res.status}`);
+  }
+  return [...new Set(feeds)];
+}
+
+async function readFeed(env: Env, feed: string): Promise<UpdateEntry[]> {
+  return parseUpdateManifest(JSON.parse(new TextDecoder().decode(await getPublic(env, feed, MANIFEST_MAX_BYTES, 10_000))), feed);
+}
+
+/** A feed's bundle that isn't what the feed says (unsigned, another build, another hash): not tried again. */
+class ListedBundleRefused extends Error {}
+
 // --- Platform key
 
 let keyCache: Promise<{ signing: SigningKey; verifying: VerifyingKey }> | undefined;
@@ -336,7 +376,7 @@ export class AppStore extends DurableObject<Env> {
     this.ctx.storage.kv.put("did", app);
     sql.exec(`UPDATE rooms SET deleted = ?, title = ? WHERE class = ? AND name = ? AND owner = ?`, now, title, className, name, owner);
     sql.exec(`DELETE FROM homes WHERE owner = ? AND class = ? AND name = ?`, owner, className, name);
-    await this.#armPurge();
+    await this.#arm();
   }
 
   restore(className: string, name: string) {
@@ -376,18 +416,98 @@ export class AppStore extends DurableObject<Env> {
       n++;
     }
     if (n) log("trash-purged", { app: did, n });
-    await this.#armPurge();
+    await this.#arm();
     return n;
   }
 
-  async #armPurge() {
+  /** One alarm for two jobs: the next Trash purge and the next feed poll. */
+  async #arm() {
     const first = this.ctx.storage.sql.exec(`SELECT min(deleted) AS at FROM rooms WHERE deleted IS NOT NULL`).one().at as number | null;
-    if (first === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(purgeAt(first));
+    const feed = this.ctx.storage.kv.get<number>("feed-next");
+    const at = [first === null ? undefined : purgeAt(first), feed].filter((t): t is number => t !== undefined);
+    if (at.length === 0) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(Math.min(...at));
   }
 
   async alarm() {
-    await this.purge(Date.now());
+    const now = Date.now();
+    const feed = this.ctx.storage.kv.get<number>("feed-next");
+    if (feed !== undefined && feed <= now) await this.#pollFeeds(now);
+    await this.purge(now);
+  }
+
+  // --- Following the feeds: a new build reaches every actor of this app without anyone opening it
+
+  /**
+   * An actor of this app runs a build that trusts `feeds` (its requests say
+   * so, at most once a minute): they join the feeds polled here, and the
+   * poll starts if it isn't running. Only feeds a running build trusts are
+   * read, never one a bundle merely names.
+   */
+  async watchFeeds(did: string, feeds: string[]) {
+    const kv = this.ctx.storage.kv;
+    if (!kv.get("did")) kv.put("did", did);
+    const known = kv.get<string[]>("feeds") ?? [];
+    const next = [...new Set([...feeds, ...known])].slice(0, 8);
+    if (next.length !== known.length || next.some((f, i) => f !== known[i])) kv.put("feeds", next);
+    if (next.length === 0 || kv.get<number>("feed-next") !== undefined) return;
+    kv.put("feed-next", Date.now() + feedPollMs(this.env));
+    await this.#arm();
+  }
+
+  /**
+   * Every FEED_POLL_MS: reads the feeds this app's running builds trust
+   * (watchFeeds). When their newest build is one it hasn't seen, it asks each
+   * actor to check (platformFeedCheck): the actor reads its own running
+   * build's feeds and upgrades by the same rules as a page's newer build, so
+   * nothing here decides what runs. A feed that can't be read changes
+   * nothing and is read again at the next poll; an actor whose check failed
+   * is asked again at the next polls. Never throws.
+   */
+  async #pollFeeds(now: number) {
+    const kv = this.ctx.storage.kv;
+    const did = kv.get<string>("did");
+    const feeds = kv.get<string[]>("feeds") ?? [];
+    const live = this.ctx.storage.sql
+      .exec(`SELECT class, name FROM rooms WHERE deleted IS NULL`)
+      .toArray()
+      .map((r) => ({ className: r.class as string, name: r.name as string }));
+    // Nothing to follow: no actor, or no feed. An actor's next request starts it again.
+    if (!did || feeds.length === 0 || live.length === 0) {
+      kv.delete("feed-next");
+      return;
+    }
+    kv.put("feed-next", now + feedPollMs(this.env));
+    let newest: UpdateEntry | undefined;
+    try {
+      for (const feed of feeds) {
+        for (const e of await readFeed(this.env, feed)) if (!newest || releaseLess(newest, e)) newest = e;
+      }
+    } catch (e) {
+      log("feed-error", { app: did, message: e instanceof Error ? e.message : String(e) });
+      return;
+    }
+    if (!newest) return;
+    type Ask = { className: string; name: string; tries: number };
+    const seen = `${newest.build ?? ""}:${newest.version}:${newest.hash ?? newest.src}`;
+    const asks: Ask[] = kv.get<string>("feed-seen") === seen ? (kv.get<Ask[]>("feed-retry") ?? []) : live.map((a) => ({ ...a, tries: 0 }));
+    if (asks.length === 0) return;
+    const again: Ask[] = [];
+    for (let i = 0; i < asks.length; i += 8) {
+      const batch = asks.slice(i, i + 8);
+      const results = await Promise.allSettled(
+        batch.map((a) =>
+          this.ctx.exports.AppRunner.getByName(instanceName(did, { kind: "actor", className: a.className, name: a.name, path: "/" })).platformFeedCheck(),
+        ),
+      );
+      results.forEach((r, j) => {
+        if (r.status === "fulfilled") return;
+        log("feed-check-error", { app: did, class: batch[j]!.className, message: r.reason instanceof Error ? r.reason.message : String(r.reason) });
+        if (batch[j]!.tries + 1 < FEED_RETRIES) again.push({ ...batch[j]!, tries: batch[j]!.tries + 1 });
+      });
+    }
+    kv.put("feed-seen", seen);
+    kv.put("feed-retry", again);
   }
 
   /** The user's home file of this app, if it has one. */
@@ -785,6 +905,10 @@ export class AppRunner extends DurableObject<Env> {
   #attached = false;
   #writes = 0;
   #feedChecked = new Map<string, number>();
+  /** When this actor last read its feeds for a newer build (#followFeeds, platformFeedCheck). */
+  #newestChecked = 0;
+  /** Feed entries whose bundle or keys were refused: not fetched again this wake. */
+  #feedRefused = new Set<string>();
   #schedules: Schedules;
   /** What the running facet called through env.appos, and when to restart it (cloud/facet-budget.ts). */
   #budget: FacetBudget;
@@ -905,6 +1029,8 @@ export class AppRunner extends DurableObject<Env> {
         return this.#upgradeCall(request, meta, isOwner);
     }
 
+    // Any request (a CLI's too) that finds the actor behind its feed moves it first.
+    await this.#followFeeds(call.app);
     const gate = await this.#gate(call, meta, isOwner);
     if (!gate.ok) return gate.response;
     if (!this.#running()!.backend?.classes.includes(meta.className)) {
@@ -1092,17 +1218,6 @@ export class AppRunner extends DurableObject<Env> {
     return { ok: true };
   }
 
-  /** The feeds the running version trusts: its own appos.update and the DID document's AppOSUpdates entries. */
-  async #feeds(running: Deployed): Promise<string[]> {
-    const feeds = running.update ? [running.update] : [];
-    const did = parseDid(running.did);
-    if (did && did.method !== "key") {
-      const res = await didFetcher(this.env)(`/__appos/did?id=${encodeURIComponent(did.id)}`);
-      if (res.ok) feeds.push(...updateFeedsFromDidDocument(await res.json(), did.id));
-    }
-    return [...new Set(feeds)];
-  }
-
   /**
    * Upgrades if a trusted feed lists the client's build (or, for apps
    * without builds, its version). The host reads the feed itself.
@@ -1111,34 +1226,103 @@ export class AppRunner extends DurableObject<Env> {
     const key = `${running.bundleHash}:${client.build ?? ""}:${client.version}`;
     if ((this.#feedChecked.get(key) ?? 0) > Date.now() - 60_000) return false;
     this.#feedChecked.set(key, Date.now());
-    for (const feed of await this.#feeds(running)) {
-      const entries = parseUpdateManifest(
-        JSON.parse(new TextDecoder().decode(await getPublic(this.env, feed, MANIFEST_MAX_BYTES, 10_000))),
-        feed,
-      );
-      const entry = entries.find((e) => sameRelease(e, client));
+    for (const feed of await trustedFeeds(this.env, running)) {
+      const entry = (await readFeed(this.env, feed)).find((e) => sameRelease(e, client));
       if (!entry) continue;
-      const store = this.#store(running.did);
-      let hash: string;
-      if (entry.hash && entry.hash === clientHash && (await store.get(clientHash))) {
-        hash = clientHash;
-      } else {
-        // Fetch the listed bundle; AppStore.put verifies it.
-        const bytes = await getPublic(this.env, entry.src, BUNDLE_MAX_BYTES, 60_000);
-        const res: Response = await store.fetch(
-          new Request(`https://store/put?did=${encodeURIComponent(running.did)}`, { method: "POST", body: bytes as BodyInit }),
-        );
-        const out = (await res.json()) as { hash?: string; version?: string; build?: number; message?: string };
-        if (!res.ok || !out.hash) throw new Error(`the feed's bundle was refused: ${out.message}`);
-        if (out.version !== entry.version || out.build !== entry.build) {
-          throw new Error(`the feed lists ${releaseLabel(entry)} but its bundle is ${releaseLabel({ version: out.version, build: out.build })}`);
-        }
-        if (entry.hash && entry.hash !== out.hash) throw new Error("the feed's hash does not match its bundle");
-        hash = out.hash;
-      }
-      return this.#upgradeTo(hash, `feed ${feed}`);
+      return this.#upgradeTo(await this.#storeListed(running, entry, clientHash), `feed ${feed}`);
     }
     return false;
+  }
+
+  /**
+   * A feed entry's bundle in this app's store, fetched when it isn't there
+   * (AppStore.put verifies its signature): its hash. Throws
+   * ListedBundleRefused when the bundle isn't what the feed says.
+   */
+  async #storeListed(running: Deployed, entry: UpdateEntry, clientHash?: string): Promise<string> {
+    const store = this.#store(running.did);
+    if (entry.hash && (clientHash === undefined || entry.hash === clientHash) && (await store.get(entry.hash))) return entry.hash;
+    const bytes = await getPublic(this.env, entry.src, BUNDLE_MAX_BYTES, 60_000);
+    const res: Response = await store.fetch(
+      new Request(`https://store/put?did=${encodeURIComponent(running.did)}`, { method: "POST", body: bytes as BodyInit }),
+    );
+    const out = (await res.json()) as { hash?: string; version?: string; build?: number; message?: string };
+    if (res.status >= 500) throw new Error(`the store couldn't take the feed's bundle: ${out.message}`);
+    if (!res.ok || !out.hash) throw new ListedBundleRefused(`the feed's bundle was refused: ${out.message}`);
+    if (out.version !== entry.version || out.build !== entry.build) {
+      throw new ListedBundleRefused(`the feed lists ${releaseLabel(entry)} but its bundle is ${releaseLabel({ version: out.version, build: out.build })}`);
+    }
+    if (entry.hash && entry.hash !== out.hash) throw new ListedBundleRefused("the feed's hash does not match its bundle");
+    return out.hash;
+  }
+
+  /**
+   * Moves the actor to the newest build its running build's trusted feeds
+   * list above the highest it ran, by the rules a page's newer build
+   * follows (#upgradeTo: the keys must follow from the running build's, the
+   * release must be higher). A listed build that is refused (another signer,
+   * a bundle that isn't what the feed says) is skipped for the next one
+   * down; nothing below the running build is ever tried. True if it
+   * upgraded. A feed or DID document that can't be read throws: nothing
+   * changed, and the caller tries again later.
+   */
+  async #upgradeToNewest(running: Deployed, feeds: string[]): Promise<boolean> {
+    const listed: UpdateEntry[] = [];
+    for (const feed of feeds) {
+      for (const e of await readFeed(this.env, feed)) if (releaseLess(running.highest, e)) listed.push(e);
+    }
+    listed.sort((a, b) => compareReleases(b, a));
+    for (const entry of listed) {
+      const key = `${entry.build ?? ""}:${entry.version}:${entry.hash ?? entry.src}`;
+      if (this.#feedRefused.has(key)) continue;
+      let hash: string;
+      try {
+        hash = await this.#storeListed(running, entry);
+      } catch (e) {
+        if (!(e instanceof ListedBundleRefused)) throw e;
+        log("feed-bundle-refused", { app: running.did, version: entry.version, build: entry.build, message: e.message });
+        this.#feedRefused.add(key);
+        continue;
+      }
+      if (await this.#upgradeTo(hash, "feed (newest listed)")) return true;
+      // Another request moved it meanwhile: the next check starts from there.
+      if (this.#running()!.bundleHash !== running.bundleHash) return false;
+      this.#feedRefused.add(key);
+    }
+    return false;
+  }
+
+  /**
+   * On a request, at most once per FEED_MEMO_MS: tells the app's store which
+   * feeds the running build trusts (it polls them from then on), and reads
+   * them here too, so a request that finds the actor behind (a CLI's
+   * included) moves it first. A feed that can't be read, or an upgrade that
+   * fails, leaves the running build serving.
+   */
+  async #followFeeds(app: string) {
+    const running = this.#running();
+    if (!running || this.#newestChecked > Date.now() - FEED_MEMO_MS) return;
+    this.#newestChecked = Date.now();
+    try {
+      const feeds = await trustedFeeds(this.env, running, true);
+      await this.#store(app).watchFeeds(app, feeds);
+      await this.#upgradeToNewest(running, feeds);
+    } catch (e) {
+      log("feed-error", { app, message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /**
+   * The app's store saw a new build in a feed (AppStore.#pollFeeds): moves
+   * to the newest one this actor's own trusted feeds list, if any. Throws
+   * when a feed can't be read (the store asks again).
+   */
+  async platformFeedCheck(): Promise<"upgraded" | "current" | "idle"> {
+    const meta = this.#meta();
+    const running = this.#running();
+    if (!meta || meta.deleted !== undefined || !running) return "idle";
+    this.#newestChecked = Date.now();
+    return (await this.#upgradeToNewest(running, await trustedFeeds(this.env, running, true))) ? "upgraded" : "current";
   }
 
   /**

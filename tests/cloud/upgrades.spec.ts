@@ -1,0 +1,167 @@
+// A cloud actor follows its feed by itself (docs/backend.md, "Versions"): the app's store reads the feeds its
+// running builds trust (every 2 s here, APPOS_TEST_FEED_POLL_MS; a minute in production) and asks each actor to
+// check; any request that finds an actor behind (a CLI's too) moves it first. Same rules as a page's newer build:
+// the keys must follow from the running build's, the build must be higher, and only a feed the running build
+// trusts counts. `_info` reads never check, so a test that only reads `_info` sees the poll alone.
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { MOCK, didDocument, makeApp, newSigner } from "./apps";
+import type { Signer } from "../../src/lib/swbn/integrity";
+import { Cli, Frame, Shell, mockHits, mockRoute } from "./client";
+
+const uniq = () => Math.random().toString(36).slice(2, 10);
+const WEB = () => `did:web:appos-test.example.com:apps:${uniq()}`;
+const docUrl = (did: string) => `https://appos-test.example.com/apps/${did.split(":").at(-1)}/did.json`;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A build of `did`, published at a src the mock serves (the feed's bundles are never uploaded by a client). */
+async function published(signer: Signer, did: string, build: number) {
+  const app = await makeApp({ signer, did, version: `0.0.${build}`, build });
+  const src = `https://appos-test.example.com/b/${uniq()}-${build}.swbn`;
+  await mockRoute(src, app.swbn, "application/octet-stream");
+  return { ...app, build, src, entry: { version: `0.0.${build}`, build, src } };
+}
+
+/** An app with a DID document naming `feed`, an owner's actor started on build `start`, and the owner's CLI. */
+async function setup(start = 1, keys?: Signer[]) {
+  const signer = keys?.[0] ?? (await newSigner());
+  const did = WEB();
+  const feed = `https://appos-test.example.com/feeds/${uniq()}/updates.json`;
+  await mockRoute(docUrl(did), didDocument(did, keys ?? [signer], feed), "application/did+json");
+  const first = await makeApp({ signer, did, version: `0.0.${start}`, build: start });
+  const sub = `owner-${uniq()}`;
+  const owner = await Frame.open(await Shell.as(sub), first, `0.0.${start}`, start);
+  const a = await owner.actor();
+  await owner.json(`${a}/`); // The owner's build starts it.
+  const cli = await Cli.as(sub, did);
+  const running = async () => (await owner.json(`${a}/_info`)).body.running as { version: string; build: number; hash: string };
+  const cliVersion = async () => (await cli.json(`${a}/_rpc`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ method: "version" }) })).body;
+  return { signer, did, feed, owner, a, cli, running, cliVersion };
+}
+
+async function feedAnswers(url: string, status: number) {
+  await fetch(`${MOCK}/__control/route`, {
+    method: "POST",
+    body: JSON.stringify({ url, status, contentType: "text/plain", body: Buffer.from("down").toString("base64") }),
+  });
+}
+
+test.describe("cloud actors follow their feed", () => {
+  test("an actor nobody opens takes the newest build its feed lists, by itself", async () => {
+    const s = await setup(1);
+    await mockRoute(s.feed, { versions: [] });
+    // One request (a CLI's) after the start: the store learns the feed the running build trusts.
+    expect((await s.cliVersion()).result).toBe("0.0.1");
+    const [b2, b3] = [await published(s.signer, s.did, 2), await published(s.signer, s.did, 3)];
+    // Published: the feed now lists two newer builds. Nobody sends the actor anything; only `_info` is read.
+    await mockRoute(s.feed, { versions: [b3.entry, b2.entry] });
+    await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(3);
+    expect((await s.running()).hash).toBe(b3.hash);
+    expect((await s.owner.rpc(s.a, "upgraded")).result).toBe("0.0.1->0.0.3");
+    expect((await mockHits())[b2.src]).toBeUndefined(); // Straight to the newest.
+  });
+
+  test("a CLI request that finds the actor behind moves it first and is served by the new build", async () => {
+    const s = await setup(1);
+    const b2 = await published(s.signer, s.did, 2);
+    await mockRoute(s.feed, { versions: [b2.entry] });
+    expect((await s.cliVersion()).result).toBe("0.0.2");
+    expect((await s.running()).build).toBe(2);
+    // The owner's page still on build 1 keeps working against build 2 (an older page is never refused here).
+    expect((await s.owner.rpc(s.a, "version")).result).toBe("0.0.2");
+  });
+
+  test("a newer build from another signer is ignored; the newest one the actor's keys sign is taken", async () => {
+    const oldKey = await newSigner();
+    const newKey = await newSigner();
+    // The DID document lists both keys; build 3 is signed by the new key alone, which the actor never trusted.
+    const s = await setup(1, [oldKey, newKey]);
+    const b2 = await published(oldKey, s.did, 2);
+    const b3 = await published(newKey, s.did, 3);
+    await mockRoute(s.feed, { versions: [b3.entry, b2.entry] });
+    expect((await s.cliVersion()).result).toBe("0.0.2");
+    await sleep(5_000); // Two polls.
+    expect((await s.running()).build).toBe(2);
+    expect((await s.owner.json(`${s.a}/_info`)).body.pending ?? null).toBeNull();
+  });
+
+  test("never a downgrade: an actor above everything its feed lists stays", async () => {
+    const s = await setup(3);
+    const [b1, b2] = [await published(s.signer, s.did, 1), await published(s.signer, s.did, 2)];
+    await mockRoute(s.feed, { versions: [b2.entry, b1.entry] });
+    expect((await s.cliVersion()).result).toBe("0.0.3");
+    await sleep(5_000);
+    expect((await s.running()).build).toBe(3);
+    expect((await s.cliVersion()).result).toBe("0.0.3");
+    const hits = await mockHits();
+    expect(hits[b1.src] ?? 0).toBe(0);
+    expect(hits[b2.src] ?? 0).toBe(0);
+  });
+
+  test("a feed that can't be read changes nothing and is read again", async () => {
+    const s = await setup(1);
+    await feedAnswers(s.feed, 500);
+    expect((await s.cliVersion()).result).toBe("0.0.1"); // Served by the running build.
+    await expect.poll(async () => (await mockHits())[s.feed] ?? 0, { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+    expect((await s.running()).build).toBe(1);
+    const b2 = await published(s.signer, s.did, 2);
+    await mockRoute(s.feed, { versions: [b2.entry] });
+    await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(2);
+  });
+
+  test("an upgrade that fails leaves the actor on its running build, and readable", async () => {
+    const s = await setup(1);
+    const b2 = await published(s.signer, s.did, 2);
+    // Build 2's bundle with one byte changed after signing; build 3's bundle isn't there.
+    const tampered = b2.swbn.slice();
+    tampered[Buffer.from(tampered).indexOf("0.0.2")] ^= 1;
+    await mockRoute(b2.src, tampered, "application/octet-stream");
+    const missing = `https://appos-test.example.com/b/${uniq()}-gone.swbn`;
+    await mockRoute(s.feed, { versions: [{ version: "0.0.3", build: 3, src: missing }, b2.entry] });
+    expect((await s.cliVersion()).result).toBe("0.0.1");
+    await sleep(5_000);
+    expect((await s.running()).build).toBe(1);
+    expect((await s.owner.rpc(s.a, "version")).result).toBe("0.0.1");
+    expect((await s.cli.fetch(`${s.a}/`, { method: "POST", body: "still writable" })).status).toBe(200);
+    expect((await s.cliVersion()).result).toBe("0.0.1");
+    const hits = await mockHits();
+    expect(hits[b2.src]).toBeGreaterThanOrEqual(1);
+    expect(hits[missing]).toBeGreaterThanOrEqual(1);
+    // The good build, once published, still gets through.
+    const b4 = await published(s.signer, s.did, 4);
+    await mockRoute(s.feed, { versions: [b4.entry, { version: "0.0.3", build: 3, src: missing }, b2.entry] });
+    await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(4);
+  });
+
+  test("a cloud Board on the previous published build takes the newest on a CLI request", async () => {
+    // The real Board bundles and their store-only feed (public/apps/board/did-web), as in api.spec.ts.
+    const BOARD = "did:web:assistant-ui.com:apps:board";
+    const FEED = "https://appos.assistant-ui.workers.dev/apps/board/did-web/updates.json";
+    await mockRoute(
+      "https://assistant-ui.com/apps/board/did.json",
+      {
+        "@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/multikey/v1"],
+        id: BOARD,
+        verificationMethod: [{ id: `${BOARD}#key-1`, type: "Multikey", controller: BOARD, publicKeyMultibase: "z6Mkjmc2fjhYjtYfbBtVnqGbtcTAhAoofWNB8AbG9x5H5z3e" }],
+        authentication: [`${BOARD}#key-1`],
+        assertionMethod: [`${BOARD}#key-1`],
+        service: [{ id: `${BOARD}#updates`, type: "AppOSUpdates", serviceEndpoint: FEED }],
+      },
+      "application/did+json",
+    );
+    const dir = new URL("../../public/apps/board/did-web/", import.meta.url);
+    const feed = JSON.parse(readFileSync(new URL("updates.json", dir), "utf8")) as { versions: { version: string; build: number; src: string; hash: string }[] };
+    const [newest, previous] = feed.versions;
+    const sub = `board-owner-${uniq()}`;
+    const old = { did: BOARD, swbn: new Uint8Array(readFileSync(new URL(previous!.src, dir))), hash: previous!.hash };
+    const owner = await Frame.open(await Shell.as(sub), old, previous!.version, previous!.build);
+    const a = await owner.actor("Board");
+    await owner.json(`${a}/`);
+    expect((await owner.json(`${a}/_info`)).body.running.build).toBe(previous!.build);
+    const cli = await Cli.as(sub, BOARD);
+    const info = await cli.json(`${a}/api/board/info`);
+    expect(info.status).toBe(200);
+    expect(info.body.build).toBe(newest!.build);
+    expect((await owner.json(`${a}/_info`)).body.running).toMatchObject({ build: newest!.build, hash: newest!.hash });
+  });
+});
