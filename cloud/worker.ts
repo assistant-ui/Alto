@@ -967,7 +967,7 @@ export class AppRunner extends DurableObject<Env> {
 
   #info(meta: Meta, user: string) {
     const running = this.#running();
-    const pending = this.#kv.get<Pending>("pending");
+    const pending = this.#pending();
     const isOwner = meta.owner === user;
     const g = this.#grants();
     return {
@@ -1019,7 +1019,7 @@ export class AppRunner extends DurableObject<Env> {
       return { ok: true };
     }
     if (hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
-      const pending = this.#kv.get<Pending>("pending");
+      const pending = this.#pending();
       const upgraded =
         (await this.#upgradeFromFeed(running, client, hash).catch((e) => {
           log("feed-error", { app: call.app, message: e instanceof Error ? e.message : String(e) });
@@ -1027,7 +1027,9 @@ export class AppRunner extends DurableObject<Env> {
         })) ||
         // The owner's own newer client is the owner's approval.
         (isOwner && (await this.#upgradeTo(hash, "owner")));
-      if (!upgraded) {
+      // Another request may have upgraded the actor while this one waited: re-read before asking anyone.
+      running = this.#running()!;
+      if (!upgraded && hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
         if (!pending || pending.hash !== hash) {
           if (!(await store.get(hash))) {
             return { ok: false, response: fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash }) };
@@ -1130,6 +1132,9 @@ export class AppRunner extends DurableObject<Env> {
       }
       throw e;
     }
+    // A concurrent request switched the instance while the identity check ran: one upgrade, one onUpgrade.
+    const now = this.#running()!;
+    if (now.bundleHash !== running.bundleHash) return now.bundleHash === record.bundleHash;
     const next: Deployed = { ...record, identity, highest: releaseOf(record) };
     this.#kv.put("running", next);
     this.#kv.delete("pending");
@@ -1138,8 +1143,19 @@ export class AppRunner extends DurableObject<Env> {
     return true;
   }
 
-  async #upgradeCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
+  /** The waiting update request, if it is still above what this instance has run (a stale one is dropped). */
+  #pending(): Pending | undefined {
     const pending = this.#kv.get<Pending>("pending");
+    const running = this.#running();
+    if (pending && running && !releaseLess(running.highest, { version: pending.version, build: pending.build })) {
+      this.#kv.delete("pending");
+      return undefined;
+    }
+    return pending;
+  }
+
+  async #upgradeCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
+    const pending = this.#pending();
     if (request.method === "GET") return json(this.#info(meta, meta.owner).pending ?? null);
     if (request.method !== "POST") return fail("method", "GET or POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the actor's owner can approve updates.", 403);

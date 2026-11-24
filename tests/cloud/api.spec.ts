@@ -327,6 +327,39 @@ test.describe("versions and upgrades", () => {
     expect((await f2.rpc(a, "version")).result).toBe("1.1.0");
     expect((await f2.rpc(a, "upgraded")).result).toBe("1.0.0->1.1.0");
   });
+
+  test("the owner's newer version, sent by several requests at once, upgrades once and asks no one", async () => {
+    const signer = await newSigner();
+    const v1 = await makeApp({ signer, version: "1.0.0" });
+    const v2 = await makeApp({ signer, version: "1.1.0" });
+    const shell = await Shell.as(`own-${uniq()}`);
+    const f1 = await Frame.open(shell, v1, "1.0.0");
+    const a = await f1.actor();
+    expect((await f1.rpc(a, "version")).result).toBe("1.0.0");
+    const f2 = await Frame.open(shell, v2, "1.1.0");
+    const all = await Promise.all(Array.from({ length: 6 }, () => f2.rpc(a, "version")));
+    expect(all.map((r) => r.result)).toEqual(Array(6).fill("1.1.0"));
+    expect((await f2.rpc(a, "upgraded")).result).toBe("1.0.0->1.1.0");
+    const info = (await f2.json(`${a}/_info`)).body;
+    expect(info.running.version).toBe("1.1.0");
+    expect(info.pending ?? null).toBeNull();
+  });
+
+  test("a member's request for a version the actor reached since is dropped, not offered to the owner", async () => {
+    const signer = await newSigner();
+    const v1 = await makeApp({ signer, version: "1.0.0" });
+    const v2 = await makeApp({ signer, version: "1.1.0" });
+    const { a, key } = await owned(v1);
+    const bob = await Frame.open(await Shell.as("bob"), v2, "1.1.0");
+    await join(bob, a, key);
+    expect((await bob.json(`${a}/`)).body).toMatchObject({ error: "upgrade-pending", canApprove: false });
+    // The owner's own 1.1.0 upgrades it; the member's request for 1.1.0 is gone.
+    const alice2 = await Frame.open(await Shell.as("alice"), v2, "1.1.0");
+    expect((await alice2.rpc(a, "version")).result).toBe("1.1.0");
+    expect((await alice2.json(`${a}/_info`)).body.pending ?? null).toBeNull();
+    expect((await alice2.json(`${a}/_upgrade`, { method: "POST", body: JSON.stringify({ approve: true }) })).status).toBe(404);
+    expect((await bob.rpc(a, "version")).result).toBe("1.1.0");
+  });
 });
 
 test.describe("builds", () => {

@@ -255,8 +255,15 @@ export function showSheet(opts: {
 
 let appName = document.title || "this app";
 
-/** Shows the built-in sheet for a cloud problem the user can act on. */
-export function explain(error: CloudError) {
+/** "0.0.24 (24)" from an error's version and build details. */
+const releaseText = (version: unknown, build: unknown) =>
+  `${typeof version === "string" ? version : "?"}${typeof build === "number" ? ` (${build})` : ""}`;
+
+/** The actor a backend path belongs to ("/actor/<id>"), if any. */
+const actorPathOf = (path: string) => /^\/actor\/[^/?#]+/.exec(path)?.[0];
+
+/** Shows the built-in sheet for a cloud problem the user can act on (`actorPath`: the actor the call went to). */
+export function explain(error: CloudError, actorPath?: string) {
   switch (error.code) {
     case "signed-out":
       showSheet({
@@ -287,12 +294,34 @@ export function explain(error: CloudError) {
       });
       break;
     case "upgrade-pending":
-    case "upgrade-denied":
-      showSheet({
-        title: error.code === "upgrade-pending" ? "Waiting for the owner" : "Update declined",
-        text: error.message,
-      });
+    case "upgrade-denied": {
+      // The owner decides here: Approve (or Deny) the build they asked for.
+      const owner = error.details.canApprove === true && actorPath;
+      const decide = async (approve: boolean) => {
+        try {
+          await actorJson(`${actorPath}/_upgrade`, { method: "POST", json: { approve } });
+          if (approve) location.reload();
+        } catch {
+          // actorJson showed why.
+        }
+      };
+      showSheet(
+        owner
+          ? {
+              title: `Update ${appName}?`,
+              text: `This file runs ${releaseText(error.details.running, error.details.runningBuild)}. Approve ${releaseText(error.details.requested, error.details.requestedBuild)} to update it for everyone.`,
+              actions: [
+                ...(error.code === "upgrade-pending" ? [{ label: "Deny", run: () => decide(false) }] : []),
+                { label: "Approve", primary: true, run: () => decide(true) },
+              ],
+            }
+          : {
+              title: error.code === "upgrade-pending" ? "Waiting for the owner" : "Update declined",
+              text: error.message,
+            },
+      );
       break;
+    }
   }
 }
 
@@ -600,7 +629,7 @@ async function actorJson<T>(path: string, init: Init = {}): Promise<T> {
   const res = await backend.fetch(path, { ...rest, headers, body });
   if (!res.ok) {
     const err = (await errorOf(res)) ?? new CloudError("error", `${path} failed (${res.status})`, res.status);
-    explain(err);
+    explain(err, actorPathOf(path));
     throw err;
   }
   return (await res.json()) as T;
@@ -620,7 +649,7 @@ export class Actor {
     const res = await backend.fetch(this.path + (sub.startsWith("/") ? sub : `/${sub}`).replace(/^\/$/, ""), init);
     if (!res.ok) {
       const err = await errorOf(res.clone());
-      if (err) explain(err);
+      if (err) explain(err, this.path);
     }
     return res;
   }
@@ -654,7 +683,7 @@ export class Actor {
       const decide = (approve: boolean) => void actorJson(`${this.path}/_upgrade`, { method: "POST", json: { approve } }).catch(() => {});
       showSheet({
         title: "Update this board?",
-        text: `Someone wants to update ${appName} to ${p.version} (not in the published feed). It runs ${info.running?.version ?? "?"} now.`,
+        text: `Someone wants to update ${appName} to ${p.version}. It runs ${info.running?.version ?? "?"} now.`,
         dismissable: false,
         actions: [
           { label: "Deny", run: () => decide(false) },
