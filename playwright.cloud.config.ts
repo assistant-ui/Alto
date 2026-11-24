@@ -27,18 +27,20 @@ export default defineConfig({
       url: "http://localhost:10125/health",
       reuseExistingServer: true,
     },
+    // The dashboard first, so the cloud's readiness check can go through it (and the cloud's STORE_FILES binding finds it).
     {
       command:
-        "pnpm sandbox:build && pnpm exec wrangler dev -c sandbox/wrangler.jsonc -c cloud/wrangler.jsonc --env test --port 10072 --ip 127.0.0.1 --show-interactive-dev-session=false",
-      url: "http://localhost:10072/__appos/boot.html",
+        "VITE_APPOS_SANDBOX_PORT=10072 pnpm exec vite build --outDir dist-cloud-e2e --emptyOutDir --logLevel warn && pnpm exec wrangler dev -c wrangler.dashboard.jsonc --env test --port 10071 --ip 127.0.0.1 --show-interactive-dev-session=false",
+      url: "http://localhost:10071/",
       env,
       reuseExistingServer: true,
       timeout: 180_000,
     },
     {
       command:
-        "VITE_APPOS_SANDBOX_PORT=10072 pnpm exec vite build --outDir dist-cloud-e2e --emptyOutDir --logLevel warn && pnpm exec wrangler dev -c wrangler.dashboard.jsonc --env test --port 10071 --ip 127.0.0.1 --show-interactive-dev-session=false",
-      url: "http://localhost:10071/",
+        "pnpm sandbox:build && pnpm exec wrangler dev -c sandbox/wrangler.jsonc -c cloud/wrangler.jsonc --env test --port 10072 --ip 127.0.0.1 --show-interactive-dev-session=false",
+      // Ready when the dashboard reaches it: the cloud's own 401 for a signed-out token request (503 until then).
+      url: "http://localhost:10071/api/cloud/token",
       env,
       reuseExistingServer: true,
       timeout: 180_000,

@@ -710,8 +710,8 @@ test.describe("store-only feeds", () => {
     const bobShell = await Shell.as(`board-member-${uniq()}`);
     const bob = new Frame(await appOrigin(BOARD), await bobShell.appToken(BOARD), newest!.version, newest!.hash, newest!.build);
     expect((await join(bob, a, key)).body.joined).toBe(true);
-    const res = await bob.json(`${a}/`);
-    expect(res.body?.error ?? null).toBeNull();
+    // Board answers its own 404 at "/": what matters is that the version gate let Bob through.
+    expect(["upgrade-pending", "upgrade-denied", "bundle-unknown"]).not.toContain((await bob.json(`${a}/`)).body?.error);
     const info = (await alice.json(`${a}/_info`)).body;
     expect(info.running).toMatchObject({ version: newest!.version, build: newest!.build, hash: newest!.hash });
     expect(info.pending ?? null).toBeNull();
