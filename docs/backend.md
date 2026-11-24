@@ -381,7 +381,8 @@ be turned into calls to it.
   expired one `link-expired`. People who joined by a revoked link keep
   their role.
 - `_members`: `GET` gives `{ owner, members, roles, rev }`, and the owner
-  also `via` (each person's link id, or `direct`). `DELETE { user }` by the
+  also `via` (each person's link id, `direct`, or null for a grant from
+  before links were recorded). `DELETE { user }` by the
   owner revokes a person; the link they joined by is revoked too, and when
   it was still live a new one with its settings is made and returned as
   `rotated: { id, key, role }`. `DELETE { user: <self> }` by anyone else
