@@ -160,7 +160,10 @@ test("delete from Home: Trash for cloud files, this device's files, a workspace,
   await expect(row(page, ws2)).toBeVisible();
 
   // Separate: no confirm; each of its files is on Home again, the workspace is gone, and the files are untouched.
-  await (await menuOf("g-sep")).getByRole("menuitem", { name: "Separate" }).click();
+  const sep = await menuOf("g-sep");
+  if (shots) await page.screenshot({ path: join(shots, `separate-menu-${form}.png`) });
+  await sep.getByRole("menuitem", { name: "Separate" }).click();
+  if (shots) await page.screenshot({ path: join(shots, `separate-done-${form}.png`) });
   await expect(row(page, "g-sep")).toHaveCount(0);
   await expect(row(page, ws3)).toBeVisible();
   await expect(row(page, ws4)).toBeVisible();
