@@ -5,7 +5,7 @@
 #
 # The pack job runs the install and the build checks; the publish job holds
 # the publishing identity (npm trusted publishing over OIDC, no npm token),
-# runs in the "npm Publish" environment (main only, a reviewer approves) and
+# runs in the "npm Publish" environment (deploys from main only) and
 # runs no package code: it publishes the tarball the pack job made.
 name: npm Publish
 
