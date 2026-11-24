@@ -10,7 +10,8 @@
 //   appos pack <dir> [--out <file.wbn>] [--no-build]
 //              an unsigned .wbn, for a site that embeds it (appos-host)
 //   appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]
-//                 [--force] [--no-build]
+//                 [--keep <n>] [--force] [--no-build]
+//   appos prune <dir|feed.json> --keep <n>
 //   appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]
 //   appos keygen [<keyfile>] [--did did:web:<host>[:path]]
 //   appos origin <did> [--sandbox <origin template>]
@@ -27,7 +28,7 @@
 // did:key, origin and data across pushes.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -48,7 +49,9 @@ function usage(code = 1) {
       "  appos pack <dir> [--out <file.wbn>] [--no-build]\n" +
       "             an unsigned .wbn, for a site that embeds it (appos-host)\n" +
       "  appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]\n" +
-      "                [--force] [--no-build]\n" +
+      "                [--keep <n>] [--force] [--no-build]\n" +
+      "  appos prune <dir|feed.json> --keep <n>\n" +
+      "             a feed keeps its newest n builds and those marked \"pinned\": true; the others' bundles go\n" +
       "  appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]\n" +
       "  appos keygen [<keyfile>] [--did did:web:<host>[:path]]\n" +
       "  appos origin <did>\n" +
@@ -530,11 +533,13 @@ function feedsIn(dir) {
  * the channel's feed there (made if missing): updates.json for stable (the
  * manifest's appos.update), updates-<channel>.json for --channel <name>
  * (or the file name of appos.channels[<name>]). Upload the folder's
- * contents to where those URLs point.
+ * contents to where those URLs point. With --keep <n>, the feed is then
+ * pruned to its newest n builds (pruneFeeds).
  */
 async function publish(target, opts) {
   if (!opts.key) die("appos publish needs --key <keyfile> (make one with appos keygen).");
   if (!opts.out) die("appos publish needs --out <dir> (where the .swbn files and updates.json live).");
+  const keep = opts.keep === undefined ? undefined : keepCount(opts.keep);
   const base = process.env.INIT_CWD ?? process.cwd();
   if (!existsSync(resolve(base, target)) || !statSync(resolve(base, target)).isDirectory()) {
     die("appos publish takes an app folder.");
@@ -615,9 +620,65 @@ async function publish(target, opts) {
   writeFeed(listFile, list);
   console.log(`Signed ${name} ${label({ version, build })} as ${did} → ${relative(process.cwd(), out) || out}`);
   console.log(`${basename(listFile)} lists ${list.versions.length} version${list.versions.length === 1 ? "" : "s"}: ${list.versions.map(label).join(", ")}`);
+  if (keep !== undefined) pruneFeeds([listFile], keep);
   if (typeof feedUrl === "string") {
     console.log(`Upload ${relative(process.cwd(), outDir) || outDir}/ so that ${feedUrl} is its ${basename(listFile)}.`);
   }
+}
+
+function keepCount(value) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) die(`--keep must be a whole number from 1, got ${value}.`);
+  return n;
+}
+
+/**
+ * Keeps each feed to its newest `keep` entries plus any marked
+ * `"pinned": true` (set by hand, for a build something still needs from
+ * this folder), and deletes the bundles of the entries it drops, unless a
+ * feed in the same folder still lists them (promote shares bundles across
+ * channels). Only bundles in the feed's own folder are deleted; installed
+ * copies and the appOS cloud hold their own copies by hash, and clients only
+ * ever take a build above the one they run.
+ */
+function pruneFeeds(files, keep) {
+  const removed = [];
+  const listed = new Set();
+  const srcs = (dir, versions) => versions.filter((v) => typeof v?.src === "string").map((v) => resolve(dir, v.src));
+  for (const file of files) {
+    const list = readFeed(file);
+    const sorted = sortEntries(list.versions);
+    const kept = sorted.filter((v, i) => i < keep || v?.pinned === true);
+    for (const f of srcs(dirname(file), kept)) listed.add(f);
+    if (kept.length === sorted.length) continue;
+    const dropped = sorted.filter((v) => !kept.includes(v));
+    list.versions = kept;
+    writeFeed(file, list);
+    console.log(`${basename(file)} keeps ${kept.map(label).join(", ")}; dropped ${dropped.map(label).join(", ")}`);
+    const dir = dirname(file);
+    for (const v of dropped) {
+      if (typeof v?.src !== "string" || /^[a-z][a-z0-9+.-]*:/i.test(v.src)) continue;
+      const bundle = resolve(dir, v.src);
+      if (dirname(bundle) === dir) removed.push(bundle);
+    }
+  }
+  for (const dir of new Set(removed.map(dirname))) {
+    for (const feed of feedsIn(dir)) for (const f of srcs(dir, feed.list.versions)) listed.add(f);
+  }
+  const gone = [...new Set(removed)].filter((f) => !listed.has(f) && existsSync(f));
+  for (const f of gone) rmSync(f);
+  if (gone.length) console.log(`Deleted ${gone.length} bundle${gone.length === 1 ? "" : "s"}: ${gone.map((f) => basename(f)).join(", ")}`);
+  return gone;
+}
+
+function prune(target, opts) {
+  if (opts.keep === undefined) die("appos prune needs --keep <n> (how many of the newest builds each feed keeps).");
+  const keep = keepCount(opts.keep);
+  const path = resolve(process.env.INIT_CWD ?? process.cwd(), target);
+  if (!existsSync(path)) die(`No feed or folder at ${path}.`);
+  const files = statSync(path).isDirectory() ? feedsIn(path).map((f) => f.file) : [path];
+  if (files.length === 0) die(`${path} has no updates*.json feed.`);
+  if (pruneFeeds(files, keep).length === 0) console.log("Nothing to delete.");
 }
 
 /**
@@ -1008,6 +1069,7 @@ else if (cmd === "sign" && opts._.length === 1) await sign(opts._[0], opts);
 else if (cmd === "pack" && opts._.length === 1) await packCmd(opts._[0], opts);
 else if (cmd === "publish" && opts._.length === 1) await publish(opts._[0], opts);
 else if (cmd === "promote" && opts._.length === 1) promote(opts._[0], opts);
+else if (cmd === "prune" && opts._.length === 1) prune(opts._[0], opts);
 else if (cmd === "keygen" && opts._.length <= 1) keygen(opts._[0], opts);
 else if (cmd === "origin" && opts._.length === 1) origin(opts._[0], opts);
 else if (cmd === "secrets" && opts._.length === 1) await secrets(opts._[0], opts);

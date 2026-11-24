@@ -689,7 +689,7 @@ test.describe("store-only feeds", () => {
 
   test("the store-only folder still answers 401 to a signed-out request", async () => {
     expect((await fetch(`${DASHBOARD}${FEED_PATH}`)).status).toBe(401);
-    expect((await fetch(`${DASHBOARD}/apps/board/did-web/board-0.0.24-24.swbn`)).status).toBe(401);
+    expect((await fetch(`${DASHBOARD}/apps/board/did-web/board.swbn`)).status).toBe(401);
   });
 
   test("a build the store-only feed lists upgrades a cloud actor on a member's request, with no owner", async () => {

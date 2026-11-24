@@ -233,6 +233,55 @@ describe("appos publish", () => {
     await expect(cli("promote", "chsite", "--from", "stable", "--to", "other/updates.json", "--build", "1")).rejects.toThrow(/does not match/);
   });
 
+  it("--keep prunes a feed to its newest builds plus pinned ones, and deletes only bundles no feed lists", async () => {
+    const did = "did:web:example.com:apps:kp";
+    const update = "https://example.com/apps/kp/updates.json";
+    const beta = "https://example.com/apps/kp/updates-beta.json";
+    mkdirSync(join(dir, "kp"));
+    writeFileSync(join(dir, "kp/index.html"), '<!doctype html><link rel="manifest" href="manifest.webmanifest"><title>Kp</title>');
+    await cli("keygen", "kp.key");
+    const pub = (build: number, ...args: string[]) => {
+      writeFileSync(
+        join(dir, "kp/manifest.webmanifest"),
+        JSON.stringify({ name: "Kp", version: `0.0.${build}`, appos: { did, build, update, channels: { beta } } }),
+      );
+      return cli("publish", "kp", "--key", "kp.key", "--out", "kpsite", "--no-build", ...args);
+    };
+    const feedFile = join(dir, "kpsite/updates.json");
+    const builds = (f = feedFile) => JSON.parse(readFileSync(f, "utf8")).versions.map((v: { build: number }) => v.build);
+    const bundles = () => readdirSync(join(dir, "kpsite")).filter((f) => f.endsWith(".swbn")).sort();
+
+    // Without --keep nothing is pruned.
+    for (const b of [1, 2, 3, 4, 5, 6]) await pub(b);
+    expect(builds()).toEqual([6, 5, 4, 3, 2, 1]);
+    // Build 2 is promoted to beta too: its bundle stays while beta lists it.
+    await cli("promote", "kpsite", "--from", "stable", "--to", "beta", "--build", "2");
+
+    const out = await pub(7, "--keep", "5");
+    expect(out.stdout).toMatch(/updates\.json keeps 0\.0\.7 \(7\), .*0\.0\.3 \(3\); dropped 0\.0\.2 \(2\), 0\.0\.1 \(1\)/);
+    expect(builds()).toEqual([7, 6, 5, 4, 3]);
+    expect(bundles()).toEqual(["kp-0.0.2-2.swbn", "kp-0.0.3-3.swbn", "kp-0.0.4-4.swbn", "kp-0.0.5-5.swbn", "kp-0.0.6-6.swbn", "kp-0.0.7-7.swbn"]);
+
+    // A pinned build is kept past the newest five, every time.
+    const feed = JSON.parse(readFileSync(feedFile, "utf8"));
+    feed.versions.find((v: { build: number }) => v.build === 3).pinned = true;
+    writeFileSync(feedFile, JSON.stringify(feed));
+    await pub(8, "--keep", "5");
+    await pub(9, "--keep", "5");
+    expect(builds()).toEqual([9, 8, 7, 6, 5, 3]);
+    expect(bundles()).toEqual(["kp-0.0.2-2.swbn", "kp-0.0.3-3.swbn", "kp-0.0.5-5.swbn", "kp-0.0.6-6.swbn", "kp-0.0.7-7.swbn", "kp-0.0.8-8.swbn", "kp-0.0.9-9.swbn"]);
+
+    // appos prune: every feed in the folder; beta drops build 2 and its bundle goes.
+    await pub(10, "--channel", "beta");
+    expect((await cli("prune", "kpsite", "--keep", "1")).stdout).toMatch(/Deleted 5 bundles/);
+    expect(builds()).toEqual([9, 3]);
+    expect(builds(join(dir, "kpsite/updates-beta.json"))).toEqual([10]);
+    expect(bundles()).toEqual(["kp-0.0.10-10.swbn", "kp-0.0.3-3.swbn", "kp-0.0.9-9.swbn"]);
+    expect((await cli("prune", "kpsite", "--keep", "1")).stdout).toMatch(/Nothing to delete/);
+    await expect(cli("prune", "kpsite", "--keep", "0")).rejects.toThrow(/--keep must be a whole number from 1/);
+    await expect(cli("prune", "kpsite")).rejects.toThrow(/needs --keep/);
+  });
+
   it("prints its version", async () => {
     expect((await cli("--version")).stdout.trim()).toBe("0.0.1");
   });
