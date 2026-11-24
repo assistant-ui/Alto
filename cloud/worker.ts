@@ -172,7 +172,7 @@ export const LIMITS = {
   /** Apps ShellEntry GET /actors lists one user's LiveWorkers of (the most recent). */
   appsPerUser: 200,
   /** A facet's SQLite; writes are refused above it. */
-  storageBytes: 64 * 1024 * 1024,
+  storageBytes: 256 * 1024 * 1024,
   /** Per invocation of app code. */
   cpuMs: 5000,
   /** Per request of an app's server. A LiveWorker's facet has FACET_BUDGET (cloud/facet-budget.ts). */

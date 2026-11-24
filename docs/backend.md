@@ -674,7 +674,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 | Request body from a frame | 1 MB |
 | CPU per invocation of app code | 5 s (`limits.cpuMs`) |
 | Subrequests | 10,000 for a LiveWorker's facet. They are charged to a request the facet still has open, so a stream it holds (SSE) is charged every call made while it is open; the supervisor restarts the facet after 9,000 `env.appos` calls, or after one call failed on the cap, which ends its streams (clients reconnect) |
-| Instance storage (facet SQLite) | 64 MB; above it, writes get 507 (checked every 25 writes) |
+| Instance storage (facet SQLite) | 256 MB; above it, writes get 507 (checked every 25 writes) |
 | LiveWorkers a user owns per app | 50 |
 | Members per LiveWorker | 100 |
 | Bundles kept per app | 50; a new build past it prunes the lowest builds no LiveWorker runs or waits to approve, down to 40 (the newest 10 always stay) |

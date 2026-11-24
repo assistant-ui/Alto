@@ -109,4 +109,4 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) });
 
 ## Limits
 
-1 MB requests, 5 s of CPU per call, 64 MB per LiveWorker, 50 LiveWorkers per user per app, 100 people per LiveWorker. Not yet: Web Push for notifications.
+1 MB requests, 5 s of CPU per call, 256 MB per LiveWorker, 50 LiveWorkers per user per app, 100 people per LiveWorker. Not yet: Web Push for notifications.

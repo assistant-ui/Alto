@@ -63,7 +63,7 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
   `onWebhook(request)`.
 - **`title()`**, optional: the file's name, a string. The shell's Open sheet calls it through `_rpc` as the
   person picking, and shows it; nothing stores it.
-- **Limits** (the same numbers on every host): 5 s of CPU per invocation, 64 MB storage, 100 pending
+- **Limits** (the same numbers on every host): 5 s of CPU per invocation, 256 MB storage, 100 pending
   schedules of 16 KB each, 100 members, 1 MB bodies. CPU is the one limit an app plans for. A host may also
   stop a call by the clock, never sooner than 30 s (a streamed response is not one call: it lasts as long as
   its client holds it).
