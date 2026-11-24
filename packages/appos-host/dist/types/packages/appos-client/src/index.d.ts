@@ -184,6 +184,22 @@ export declare class Actor {
  * in its own share sheet.
  */
 declare function share(id: string, role?: "editor" | "viewer"): Promise<string>;
+/**
+ * Opens appOS's Share sheet for actor `id`: the people on it with their role
+ * and the link each joined by, and, for its owner, the share links (new,
+ * copy, revoke). The same sheet for every app; resolves once it is shown.
+ */
+declare function openShare(id: string): Promise<void>;
+/** What appOS tells the page when the person's role in an actor changed: role null once they lost access. */
+export interface AccessChange {
+    actor: string;
+    role: ActorRole | null;
+}
+/**
+ * Calls `fn` when appOS finds the signed-in person's access to an actor
+ * changed (revoked, or they left on another device). Returns an unsubscribe.
+ */
+declare function onAccess(fn: (change: AccessChange) => void): () => void;
 export type LiveFileStatus = {
     state: "connecting";
 } | {
@@ -324,6 +340,10 @@ export declare const appos: {
     };
     /** A share link to an actor for a role: share(id, "viewer"). */
     share: typeof share;
+    /** appOS's Share sheet for an actor: openShare(id). */
+    openShare: typeof openShare;
+    /** Hears when the person's access to an actor changed: onAccess(({ actor, role }) => …). */
+    onAccess: typeof onAccess;
     /** { version, previousVersion }: previousVersion only on the first launch after an update. */
     ready: typeof ready;
     /** This build's manifest version (after ready()). */
