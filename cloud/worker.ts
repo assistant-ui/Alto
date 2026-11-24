@@ -33,6 +33,7 @@ import {
   parseDid,
   updateFeedsFromDidDocument,
 } from "../src/lib/swbn/identity";
+import { isStorePath } from "../dashboard/store";
 import { BUNDLE_MAX_BYTES, MANIFEST_MAX_BYTES, checkUpdateUrl, parseUpdateManifest } from "../src/lib/swbn/updates";
 import {
   DeployError,
@@ -120,6 +121,13 @@ export interface Env {
   APPOS_TEST_AI?: string;
   /** Tests only: an actor's facet restarts after this many env.appos calls (FACET_BUDGET.restartAt). */
   APPOS_TEST_FACET_RESTART_AT?: string;
+  /**
+   * The hosted dashboard's origin. Its store-only app folders (dashboard/store.ts)
+   * answer 401 to the public, so feeds and bundles there are read through
+   * STORE_FILES, the dashboard's StoreFiles entrypoint, instead.
+   */
+  APPOS_STORE_ORIGIN?: string;
+  STORE_FILES?: { fetch(request: Request): Promise<Response> };
 }
 
 /** The little of R2 the blob store uses. */
@@ -247,7 +255,12 @@ async function bodyBytes(request: Request): Promise<BodyInit | null | undefined>
 async function getPublic(env: Env, raw: string, max: number, timeoutMs: number): Promise<Uint8Array> {
   const url = checkUpdateUrl(raw);
   if (typeof url === "string") throw new Error(url);
-  const res = await publicFetch(env)(url.href, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  const init: RequestInit = { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
+  // The dashboard's store-only folders: through its internal entrypoint, never a public request.
+  const res =
+    env.STORE_FILES && url.origin === env.APPOS_STORE_ORIGIN && isStorePath(url.pathname)
+      ? await env.STORE_FILES.fetch(new Request(url.href, init))
+      : await publicFetch(env)(url.href, init);
   if (res.status >= 300 && res.status < 400) throw new Error(`${url.href} redirects; redirects are not followed`);
   if (!res.ok) throw new Error(`${url.host} answered ${res.status}`);
   const bytes = await readCapped(res.body, max, res.headers.get("content-length"));

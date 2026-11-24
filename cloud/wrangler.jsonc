@@ -27,8 +27,11 @@
     "AUI_AUDIENCE": "https://appos.assistant-ui.workers.dev",
     // The only page that may send app backend requests (an app's handle,
     // relayed by the shell). App origins have no path to AppEntry.
-    "APPOS_SHELL_ORIGINS": "https://appos.assistant-ui.workers.dev"
+    "APPOS_SHELL_ORIGINS": "https://appos.assistant-ui.workers.dev",
+    "APPOS_STORE_ORIGIN": "https://appos.assistant-ui.workers.dev"
   },
+  // Store-only app folders (feeds, bundles) are read through the dashboard's StoreFiles entrypoint.
+  "services": [{ "binding": "STORE_FILES", "service": "appos", "entrypoint": "StoreFiles" }],
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "env": {
     // Local integration and e2e runs (tests/cloud/): a mock accounts issuer,
@@ -47,8 +50,11 @@
         "APPOS_AI_KEYS_SECRET": "YXBwb3MtdGVzdC1haS1rZXlzLXNlY3JldC0zMmJ5dGU=",
         "APPOS_TEST_AI": "http://localhost:10125/__mock/anthropic",
         // Facets restart after 25 env.appos calls (production: FACET_BUDGET.restartAt), so every suite runs through restarts.
-        "APPOS_TEST_FACET_RESTART_AT": "25"
-      }
+        "APPOS_TEST_FACET_RESTART_AT": "25",
+        // The test dashboard serves the same public/apps/ files.
+        "APPOS_STORE_ORIGIN": "https://appos.assistant-ui.workers.dev"
+      },
+      "services": [{ "binding": "STORE_FILES", "service": "appos-test", "entrypoint": "StoreFiles" }]
     }
   }
 }

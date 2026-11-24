@@ -16,6 +16,7 @@
 import { createAuth, resolveEnvironment, type AuiJson } from "aui-auth";
 import aui from "../aui.json";
 import { csp } from "./csp";
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath } from "./store";
 
 interface Env {
@@ -326,6 +327,24 @@ function clientMetadata(origin: string) {
     application_type: "web",
     dpop_bound_access_tokens: true,
   };
+}
+
+/**
+ * The cloud worker's way to read store-only app folders (update feeds and
+ * bundles), which answer 401 to the public. Only a service binding reaches a
+ * named entrypoint, so this is never a public route. GET of store paths only.
+ */
+export class StoreFiles extends WorkerEntrypoint<Env> {
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method !== "GET" || !isStorePath(url.pathname) || url.pathname.toLowerCase() === "/apps/catalog.json") {
+      return new Response("Not found\n", { status: 404 });
+    }
+    const res = await this.env.ASSETS.fetch(new Request(url.href));
+    // A missing file falls back to the SPA's index.html: that is not a feed or a bundle.
+    if (!res.ok || (res.headers.get("Content-Type") ?? "").startsWith("text/html")) return new Response("Not found\n", { status: 404 });
+    return res;
+  }
 }
 
 export default {

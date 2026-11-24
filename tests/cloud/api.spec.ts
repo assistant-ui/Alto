@@ -2,7 +2,7 @@
 // service bindings, the cloud worker with Worker Loader and facets) under
 // wrangler dev, with the mock accounts issuer. No browser.
 import { expect, test } from "@playwright/test";
-import { didDocument, makeApp, newSigner, PROBE_BACKEND, appOrigin } from "./apps";
+import { DASHBOARD, didDocument, makeApp, newSigner, PROBE_BACKEND, appOrigin } from "./apps";
 import { Frame, Shell, mockHits, mockRoute } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
@@ -664,5 +664,108 @@ test.describe("each user's AI (cloud/ai-account.ts)", () => {
     expect(calls.length).toBe(206);
     expect(calls.at(-1)?.max_tokens).toBe(4096);
     expect((await (await user.fetch("/api/cloud/ai")).json()).apps[did].spent).toBe(206 * Math.ceil(5 * 0.1 + 4 * 0.5));
+  });
+});
+
+test.describe("store-only feeds", () => {
+  // Board's published builds (public/apps/board/did-web): its feed and bundles sit in a store-only folder.
+  const BOARD = "did:web:assistant-ui.com:apps:board";
+  const FEED_PATH = "/apps/board/did-web/updates.json";
+  const BOARD_DOC = {
+    "@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/multikey/v1"],
+    id: BOARD,
+    verificationMethod: [
+      {
+        id: `${BOARD}#key-1`,
+        type: "Multikey",
+        controller: BOARD,
+        publicKeyMultibase: "z6Mkjmc2fjhYjtYfbBtVnqGbtcTAhAoofWNB8AbG9x5H5z3e",
+      },
+    ],
+    authentication: [`${BOARD}#key-1`],
+    assertionMethod: [`${BOARD}#key-1`],
+    service: [{ id: `${BOARD}#updates`, type: "AppOSUpdates", serviceEndpoint: `https://appos.assistant-ui.workers.dev${FEED_PATH}` }],
+  };
+
+  test("the store-only folder still answers 401 to a signed-out request", async () => {
+    expect((await fetch(`${DASHBOARD}${FEED_PATH}`)).status).toBe(401);
+    expect((await fetch(`${DASHBOARD}/apps/board/did-web/board-0.0.24-24.swbn`)).status).toBe(401);
+  });
+
+  test("a build the store-only feed lists upgrades a cloud actor on a member's request, with no owner", async () => {
+    const { readFileSync } = await import("node:fs");
+    const dir = new URL("../../public/apps/board/did-web/", import.meta.url);
+    const feed = JSON.parse(readFileSync(new URL("updates.json", dir), "utf8")) as {
+      versions: { version: string; build: number; src: string; hash: string }[];
+    };
+    const [newest, previous] = feed.versions;
+    await mockRoute("https://assistant-ui.com/apps/board/did.json", BOARD_DOC, "application/did+json");
+    const old = { did: BOARD, swbn: new Uint8Array(readFileSync(new URL(previous!.src, dir))), hash: previous!.hash };
+    const aliceShell = await Shell.as(`board-owner-${uniq()}`);
+    const alice = await Frame.open(aliceShell, old, previous!.version, previous!.build);
+    const a = await alice.actor("Board");
+    expect((await alice.json(`${a}/`)).body?.error).not.toBe("upgrade-pending"); // The owner's build starts it.
+    const key = (await alice.json(`${a}/_invite`)).body.key as string;
+    // Bob's client runs the newest build, which he never uploads: the cloud reads the feed and the bundle itself.
+    const bobShell = await Shell.as(`board-member-${uniq()}`);
+    const bob = new Frame(await appOrigin(BOARD), await bobShell.appToken(BOARD), newest!.version, newest!.hash, newest!.build);
+    expect((await join(bob, a, key)).body.joined).toBe(true);
+    const res = await bob.json(`${a}/`);
+    expect(res.body?.error ?? null).toBeNull();
+    const info = (await alice.json(`${a}/_info`)).body;
+    expect(info.running).toMatchObject({ version: newest!.version, build: newest!.build, hash: newest!.hash });
+    expect(info.pending ?? null).toBeNull();
+    // Nothing went out as a public request for the store-only folder.
+    expect((await mockHits())[`https://appos.assistant-ui.workers.dev${FEED_PATH}`]).toBeUndefined();
+  });
+
+  test("a feed-listed build signed by a key the actor doesn't trust still waits for the owner", async () => {
+    const oldKey = await newSigner();
+    const newKey = await newSigner();
+    const did = `did:web:appos-test.example.com:apps:${uniq()}`;
+    const doc = `https://appos-test.example.com/apps/${did.split(":").at(-1)}/did.json`;
+    const feedUrl = `https://appos-test.example.com/feeds/${uniq()}/updates.json`;
+    await mockRoute(doc, didDocument(did, [oldKey], feedUrl), "application/did+json");
+    const v1 = await makeApp({ signer: oldKey, did, version: "1.0.0" });
+    const alice = await Frame.open(await Shell.as("alice"), v1, "1.0.0");
+    const a = await alice.actor();
+    await alice.json(`${a}/`);
+    const key = (await alice.json(`${a}/_invite`)).body.key as string;
+    // The document now lists a second key, which alone signs 1.1.0; the feed lists it.
+    await mockRoute(doc, didDocument(did, [oldKey, newKey], feedUrl), "application/did+json");
+    const v2 = await makeApp({ signer: newKey, did, version: "1.1.0" });
+    await mockRoute(feedUrl, { versions: [{ version: "1.1.0", src: "v2.swbn", hash: v2.hash }] });
+    const bob = await Frame.open(await Shell.as("bob"), v2, "1.1.0");
+    await join(bob, a, key);
+    expect((await bob.json(`${a}/`)).body.error).toBe("upgrade-pending");
+    expect((await alice.rpc(a, "version")).result).toBe("1.0.0");
+  });
+
+  test("a feed-listed bundle without a valid signature is refused", async () => {
+    const signer = await newSigner();
+    const did = `did:web:appos-test.example.com:apps:${uniq()}`;
+    const feedUrl = `https://appos-test.example.com/feeds/${uniq()}/updates.json`;
+    await mockRoute(`https://appos-test.example.com/apps/${did.split(":").at(-1)}/did.json`, didDocument(did, [signer], feedUrl), "application/did+json");
+    const v1 = await makeApp({ signer, did, version: "1.0.0" });
+    const v2 = await makeApp({ signer, did, version: "1.1.0" });
+    const { innerBundle } = await import("../../src/lib/swbn/integrity");
+    const tampered = v2.swbn.slice();
+    tampered[Buffer.from(tampered).indexOf("this.env.appos.identity")] ^= 1;
+    // Unsigned (the inner .wbn alone), then signed with one byte changed after: the host fetches each and refuses it.
+    for (const bytes of [innerBundle(v2.swbn), tampered]) {
+      const src = `https://appos-test.example.com/b/${uniq()}.swbn`;
+      await mockRoute(src, bytes, "application/octet-stream");
+      await mockRoute(feedUrl, { versions: [{ version: "1.1.0", src }] });
+      const alice = await Frame.open(await Shell.as("alice"), v1, "1.0.0");
+      const a = await alice.actor();
+      await alice.json(`${a}/`);
+      const key = (await alice.json(`${a}/_invite`)).body.key as string;
+      // Bob runs 1.1.0 but never uploads it: only the feed's bundle could upgrade the actor.
+      const bob = new Frame(await appOrigin(did), await (await Shell.as("bob")).appToken(did), "1.1.0", v2.hash);
+      await join(bob, a, key);
+      expect((await bob.json(`${a}/`)).status).toBe(409);
+      expect((await mockHits())[src]).toBe(1);
+      expect((await alice.rpc(a, "version")).result).toBe("1.0.0");
+    }
   });
 });
