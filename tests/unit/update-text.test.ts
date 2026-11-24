@@ -1,6 +1,6 @@
 // The "Update to join" sheet (packages/appos-client): never "Draw undefined".
 import { describe, expect, it } from "vitest";
-import { releaseText, updateRequiredText } from "../../packages/appos-client/src/update-text";
+import { releaseText, updateRequiredText, upgradeSheet } from "../../packages/appos-client/src/update-text";
 
 describe("update-required text", () => {
   it("names the version and build the actor runs", () => {
@@ -16,5 +16,28 @@ describe("update-required text", () => {
       expect(text).not.toMatch(/undefined|null/);
     }
     expect(releaseText({})).toBeUndefined();
+  });
+});
+
+describe("upgrade sheet", () => {
+  const details = { running: "0.0.23", runningBuild: 23, requested: "0.0.24", requestedBuild: 24 };
+  const msg = "This actor runs 0.0.23 (23); its owner must approve 0.0.24 (24).";
+
+  it("gives the owner Approve and Deny", () => {
+    expect(upgradeSheet("Board", "upgrade-pending", msg, { ...details, canApprove: true })).toEqual({
+      title: "Update Board?",
+      text: "This file runs Board 0.0.23 (23). Approve 0.0.24 (24) to update it for everyone.",
+      actions: ["deny", "approve"],
+    });
+    expect(upgradeSheet("Board", "upgrade-denied", msg, { ...details, canApprove: true }).actions).toEqual(["approve"]);
+  });
+
+  it("tells anyone else to wait for the owner, with nothing to press", () => {
+    expect(upgradeSheet("Board", "upgrade-pending", msg, { ...details, canApprove: false })).toEqual({
+      title: "Waiting for the owner",
+      text: msg,
+      actions: [],
+    });
+    expect(upgradeSheet("Board", "upgrade-denied", "declined", details).title).toBe("Update declined");
   });
 });

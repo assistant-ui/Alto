@@ -13,3 +13,25 @@ export function updateRequiredText(appName: string, details: Record<string, unkn
   const runs = releaseText(details);
   return runs ? `This actor runs ${appName} ${runs}. Update to join.` : `This actor needs a newer ${appName}. Update to join.`;
 }
+
+/**
+ * The sheet for upgrade-pending / upgrade-denied. The owner (`canApprove`) gets
+ * Approve (and Deny while it is pending); anyone else gets the server's words.
+ */
+export function upgradeSheet(
+  appName: string,
+  code: "upgrade-pending" | "upgrade-denied",
+  message: string,
+  details: Record<string, unknown>,
+): { title: string; text: string; actions: ("approve" | "deny")[] } {
+  if (details.canApprove !== true) {
+    return { title: code === "upgrade-pending" ? "Waiting for the owner" : "Update declined", text: message, actions: [] };
+  }
+  const runs = releaseText({ version: details.running, build: details.runningBuild });
+  const wants = releaseText({ version: details.requested, build: details.requestedBuild }) ?? "the newer version";
+  return {
+    title: `Update ${appName}?`,
+    text: `${runs ? `This file runs ${appName} ${runs}. ` : ""}Approve ${wants} to update it for everyone.`,
+    actions: code === "upgrade-pending" ? ["deny", "approve"] : ["approve"],
+  };
+}

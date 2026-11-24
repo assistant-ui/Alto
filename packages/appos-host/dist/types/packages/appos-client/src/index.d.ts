@@ -72,8 +72,8 @@ export declare function showSheet(opts: {
     }[];
     dismissable?: boolean;
 }): void;
-/** Shows the built-in sheet for a cloud problem the user can act on. */
-export declare function explain(error: CloudError): void;
+/** Shows the built-in sheet for a cloud problem the user can act on (`actorPath`: the actor the call went to). */
+export declare function explain(error: CloudError, actorPath?: string): void;
 /**
  * The app's backend. It has no URL: `fetch()` can't reach it, so a URL that
  * came from anywhere (a link, a message, another site) never becomes a call

@@ -14,7 +14,7 @@
 // token and sends them on. The app never sees a token or a key.
 //
 // Light or dark comes from the shell too (theme.ts): appos.theme.get().
-import { updateRequiredText } from "./update-text";
+import { updateRequiredText, upgradeSheet } from "./update-text";
 import { theme } from "./theme";
 
 export { theme, type ColorScheme } from "./theme";
@@ -255,10 +255,6 @@ export function showSheet(opts: {
 
 let appName = document.title || "this app";
 
-/** "0.0.24 (24)" from an error's version and build details. */
-const releaseText = (version: unknown, build: unknown) =>
-  `${typeof version === "string" ? version : "?"}${typeof build === "number" ? ` (${build})` : ""}`;
-
 /** The actor a backend path belongs to ("/actor/<id>"), if any. */
 const actorPathOf = (path: string) => /^\/actor\/[^/?#]+/.exec(path)?.[0];
 
@@ -295,8 +291,7 @@ export function explain(error: CloudError, actorPath?: string) {
       break;
     case "upgrade-pending":
     case "upgrade-denied": {
-      // The owner decides here: Approve (or Deny) the build they asked for.
-      const owner = error.details.canApprove === true && actorPath;
+      const sheet = upgradeSheet(appName, error.code, error.message, error.details);
       const decide = async (approve: boolean) => {
         try {
           await actorJson(`${actorPath}/_upgrade`, { method: "POST", json: { approve } });
@@ -305,21 +300,16 @@ export function explain(error: CloudError, actorPath?: string) {
           // actorJson showed why.
         }
       };
-      showSheet(
-        owner
-          ? {
-              title: `Update ${appName}?`,
-              text: `This file runs ${releaseText(error.details.running, error.details.runningBuild)}. Approve ${releaseText(error.details.requested, error.details.requestedBuild)} to update it for everyone.`,
-              actions: [
-                ...(error.code === "upgrade-pending" ? [{ label: "Deny", run: () => decide(false) }] : []),
-                { label: "Approve", primary: true, run: () => decide(true) },
-              ],
-            }
-          : {
-              title: error.code === "upgrade-pending" ? "Waiting for the owner" : "Update declined",
-              text: error.message,
-            },
-      );
+      showSheet({
+        title: sheet.title,
+        text: sheet.text,
+        // The owner decides here, on the actor the call went to.
+        actions: actorPath
+          ? sheet.actions.map((a) =>
+              a === "approve" ? { label: "Approve", primary: true, run: () => decide(true) } : { label: "Deny", run: () => decide(false) },
+            )
+          : [],
+      });
       break;
     }
   }

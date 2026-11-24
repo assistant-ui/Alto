@@ -11,6 +11,30 @@ function updateRequiredText(appName, details) {
 	const runs = releaseText(details);
 	return runs ? `This actor runs ${appName} ${runs}. Update to join.` : `This actor needs a newer ${appName}. Update to join.`;
 }
+/**
+* The sheet for upgrade-pending / upgrade-denied. The owner (`canApprove`) gets
+* Approve (and Deny while it is pending); anyone else gets the server's words.
+*/
+function upgradeSheet(appName, code, message, details) {
+	if (details.canApprove !== true) return {
+		title: code === "upgrade-pending" ? "Waiting for the owner" : "Update declined",
+		text: message,
+		actions: []
+	};
+	const runs = releaseText({
+		version: details.running,
+		build: details.runningBuild
+	});
+	const wants = releaseText({
+		version: details.requested,
+		build: details.requestedBuild
+	}) ?? "the newer version";
+	return {
+		title: `Update ${appName}?`,
+		text: `${runs ? `This file runs ${appName} ${runs}. ` : ""}Approve ${wants} to update it for everyone.`,
+		actions: code === "upgrade-pending" ? ["deny", "approve"] : ["approve"]
+	};
+}
 // packages/appos-client/src/theme.ts
 var EVENT = "appos:color-scheme";
 var DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -226,8 +250,10 @@ function showSheet(opts) {
 	sheetHost = host;
 }
 var appName = document.title || "this app";
-/** Shows the built-in sheet for a cloud problem the user can act on. */
-function explain(error) {
+/** The actor a backend path belongs to ("/actor/<id>"), if any. */
+var actorPathOf = (path) => /^\/actor\/[^/?#]+/.exec(path)?.[0];
+/** Shows the built-in sheet for a cloud problem the user can act on (`actorPath`: the actor the call went to). */
+function explain(error, actorPath) {
 	switch (error.code) {
 		case "signed-out":
 			showSheet({
@@ -255,10 +281,31 @@ function explain(error) {
 			});
 			break;
 		case "upgrade-pending":
-		case "upgrade-denied": showSheet({
-			title: error.code === "upgrade-pending" ? "Waiting for the owner" : "Update declined",
-			text: error.message
-		});
+		case "upgrade-denied": {
+			const sheet = upgradeSheet(appName, error.code, error.message, error.details);
+			const decide = async (approve) => {
+				try {
+					await actorJson(`${actorPath}/_upgrade`, {
+						method: "POST",
+						json: { approve }
+					});
+					if (approve) location.reload();
+				} catch {}
+			};
+			showSheet({
+				title: sheet.title,
+				text: sheet.text,
+				actions: actorPath ? sheet.actions.map((a) => a === "approve" ? {
+					label: "Approve",
+					primary: true,
+					run: () => decide(true)
+				} : {
+					label: "Deny",
+					run: () => decide(false)
+				}) : []
+			});
+			break;
+		}
 	}
 }
 var port;
@@ -518,7 +565,7 @@ async function actorJson(path, init = {}) {
 	});
 	if (!res.ok) {
 		const err = await errorOf(res) ?? new CloudError("error", `${path} failed (${res.status})`, res.status);
-		explain(err);
+		explain(err, actorPathOf(path));
 		throw err;
 	}
 	return await res.json();
@@ -538,7 +585,7 @@ var Actor = class {
 		const res = await backend.fetch(this.path + (sub.startsWith("/") ? sub : `/${sub}`).replace(/^\/$/, ""), init);
 		if (!res.ok) {
 			const err = await errorOf(res.clone());
-			if (err) explain(err);
+			if (err) explain(err, this.path);
 		}
 		return res;
 	}
@@ -577,7 +624,7 @@ var Actor = class {
 			}).catch(() => {});
 			showSheet({
 				title: "Update this board?",
-				text: `Someone wants to update ${appName} to ${p.version} (not in the published feed). It runs ${info.running?.version ?? "?"} now.`,
+				text: `Someone wants to update ${appName} to ${p.version}. It runs ${info.running?.version ?? "?"} now.`,
 				dismissable: false,
 				actions: [{
 					label: "Deny",
