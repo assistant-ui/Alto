@@ -276,7 +276,7 @@ async function getPublic(env: Env, raw: string, max: number, timeoutMs: number):
 
 // --- Following the feeds (docs/backend.md, "Versions")
 
-/** How often an app's store reads its feeds while it has actors (tests: APPOS_TEST_FEED_POLL_MS). */
+/** How often an app's store reads its feeds while it has LiveWorkers (tests: APPOS_TEST_FEED_POLL_MS). */
 const FEED_POLL_MS = 60_000;
 /** A LiveWorker reads its feeds on a request at most this often (in memory; the store's poll is the rest). */
 const FEED_MEMO_MS = 60_000;
@@ -443,7 +443,7 @@ export class AppStore extends DurableObject<Env> {
   // --- Following the feeds: a new build reaches every LiveWorker of this app without anyone opening it
 
   /**
-   * An actor of this app runs a build that trusts `feeds` (its requests say
+   * A LiveWorker of this app runs a build that trusts `feeds` (its requests say
    * so, at most once a minute): they join the feeds polled here, and the
    * poll starts if it isn't running. Only feeds a running build trusts are
    * read, never one a bundle merely names.
@@ -1834,7 +1834,7 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- env.appos, through InstanceApi
 
-  // --- env.appos.blobs (cloud/blobs.ts): this actor's files, in R2 under a prefix of its own.
+  // --- env.appos.blobs (cloud/blobs.ts): this LiveWorker's files, in R2 under a prefix of its own.
 
   #blobStore?: Blobs;
   async #blobs(): Promise<Blobs> {

@@ -94,7 +94,7 @@ function readSchemes(): Scheme[] {
 
 // --- The source
 
-/** A request to the source; once more with a fresh URL when an actor's has expired. */
+/** A request to the source; once more with a fresh URL when a LiveWorker's has expired. */
 async function sourceFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const go = () => fetch(new URL(path, source!.url), { ...init, credentials: "omit", cache: "no-store" });
   const res = await go();

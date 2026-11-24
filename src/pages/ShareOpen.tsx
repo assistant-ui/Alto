@@ -26,7 +26,7 @@ import { installVerifiedUpdate } from "../lib/updates";
 
 // A share link: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
 //
-// Opening it just runs it (decision 19): the actor becomes a grain (a file)
+// Opening it just runs it (decision 19): the LiveWorker becomes a live file
 // in Recent, or the one this device already has, and opens in a tab. No
 // install step. `h` names the build to fetch when this device has no copy
 // of the app; it is a hint, never a requirement, and the newest build the
@@ -35,7 +35,7 @@ import { installVerifiedUpdate } from "../lib/updates";
 // the sandbox never runs a version older than one its origin ran.
 //
 // A file link, /a/<app DID>/<name>#d=<data>, is a local file instead of an
-// actor: this device's file for <name> (made on first open, in Recent), and
+// LiveWorker: this device's file for <name> (made on first open, in Recent), and
 // the app gets <data> at launch to fill it (appos.launchData()).
 
 interface Candidate {

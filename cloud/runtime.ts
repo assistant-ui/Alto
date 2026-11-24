@@ -51,7 +51,7 @@ function makeAppos(state) {
       const roles = current?.roles ?? (user === info.owner ? ["owner"] : []);
       return Object.freeze({ app: info.app, user, roles: Object.freeze([...roles]) });
     },
-    /** { className, name, owner } of this actor (its key is name). */
+    /** { className, name, owner } of this LiveWorker (its key is name). */
     get instance() {
       if (!state.info) throw new Error("env.appos.instance is ready once the first request arrives.");
       return state.info.instance;
@@ -72,7 +72,7 @@ function makeAppos(state) {
     },
     /**
      * Runs onSchedule(data) after delayMs (or at a Date). Returns its id.
-     * { key }: replaces any pending schedule of this actor with the same key.
+     * { key }: replaces any pending schedule of this LiveWorker with the same key.
      */
     schedule(when, data, options) {
       const at = when instanceof Date ? when.getTime() : Date.now() + Number(when);
@@ -87,12 +87,12 @@ function makeAppos(state) {
     notify(message) {
       return platform().notify(message);
     },
-    /** The actor's owner and members. */
+    /** The LiveWorker's owner and members. */
     members() {
       return platform().members();
     },
     /**
-     * Blob storage: this actor's files (what doesn't belong in its SQLite). Keys are the actor's own names
+     * Blob storage: this LiveWorker's files (what doesn't belong in its SQLite). Keys are the LiveWorker's own names
      * (letters, digits, . _ -, up to 128). A put is at most 1 MB; larger files are appended part by part, up to
      * 25 MB a blob. get() answers { key, size, type, body } with body a ReadableStream, or null. Undefined on a
      * host without blob storage.
@@ -145,7 +145,7 @@ function makeAppos(state) {
       });
     },
     /**
-     * A public URL that delivers a POST to this actor's onWebhook(request): for services that can only call a
+     * A public URL that delivers a POST to this LiveWorker's onWebhook(request): for services that can only call a
      * URL (GitHub). Whoever has the URL reaches onWebhook, so the handler must check the sender (a signature).
      */
     webhookUrl() {
@@ -160,7 +160,7 @@ function makeAppos(state) {
       return platform().profiles();
     },
     /**
-     * profiles() plus everyone who held a role in this actor once, with role null: [{ id, role, name?, image? }].
+     * profiles() plus everyone who held a role in this LiveWorker once, with role null: [{ id, role, name?, image? }].
      * For names of past authors. A host that keeps no such list answers profiles().
      */
     async people() {

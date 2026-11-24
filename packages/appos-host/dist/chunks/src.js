@@ -9,7 +9,7 @@ function releaseText(details) {
 /** The sheet's text for update-required. Never prints a missing version. */
 function updateRequiredText(appName, details) {
 	const runs = releaseText(details);
-	return runs ? `This actor runs ${appName} ${runs}. Update to join.` : `This actor needs a newer ${appName}. Update to join.`;
+	return runs ? `This live file runs ${appName} ${runs}. Update to join.` : `This live file needs a newer ${appName}. Update to join.`;
 }
 /**
 * The sheet for upgrade-pending / upgrade-denied. The owner (`canApprove`) gets
@@ -250,10 +250,10 @@ function showSheet(opts) {
 	sheetHost = host;
 }
 var appName = document.title || "this app";
-/** The actor a backend path belongs to ("/actor/<id>"), if any. */
-var actorPathOf = (path) => /^\/actor\/[^/?#]+/.exec(path)?.[0];
-/** Shows the built-in sheet for a cloud problem the user can act on (`actorPath`: the actor the call went to). */
-function explain(error, actorPath) {
+/** The LiveWorker a backend path belongs to ("/actor/<id>"), if any. */
+var liveWorkerPathOf = (path) => /^\/actor\/[^/?#]+/.exec(path)?.[0];
+/** Shows the built-in sheet for a cloud problem the user can act on (`liveWorkerPath`: the LiveWorker the call went to). */
+function explain(error, liveWorkerPath) {
 	switch (error.code) {
 		case "signed-out":
 			showSheet({
@@ -286,7 +286,7 @@ function explain(error, actorPath) {
 			const sheet = upgradeSheet(appName, error.code, error.message, error.details);
 			const decide = async (approve) => {
 				try {
-					await actorJson(`${actorPath}/_upgrade`, {
+					await liveWorkerJson(`${liveWorkerPath}/_upgrade`, {
 						method: "POST",
 						json: { approve }
 					});
@@ -296,7 +296,7 @@ function explain(error, actorPath) {
 			showSheet({
 				title: sheet.title,
 				text: sheet.text,
-				actions: actorPath ? sheet.actions.map((a) => a === "approve" ? {
+				actions: liveWorkerPath ? sheet.actions.map((a) => a === "approve" ? {
 					label: "Approve",
 					primary: true,
 					run: () => decide(true)
@@ -399,11 +399,11 @@ async function bodyBytes(body) {
 /**
 * The app's backend. It has no URL: `fetch()` can't reach it, so a URL that
 * came from anywhere (a link, a message, another site) never becomes a call
-* to it. Paths name an actor and what to send it:
+* to it. Paths name a LiveWorker and what to send it:
 *
 *   /whoami
-*   /actors                    GET: the user's actors; POST /actors/<Class>: a new one
-*   /actor/<id>/<path>         one actor
+*   /actors                    GET: the user's LiveWorkers; POST /actors/<Class>: a new one
+*   /actor/<id>/<path>         one LiveWorker
 */
 var backend = {
 	/** Sends a request to the backend; resolves to its streamed response. */
@@ -541,7 +541,7 @@ function launchDataOnce() {
 	history.replaceState(history.state, "", location.pathname + location.search);
 	return m[1];
 }
-/** The actor a share link opened this app on, and the link's key, as the shell passes them. */
+/** The LiveWorker a share link opened this app on, and the link's key, as the shell passes them. */
 function launchLinkOnce() {
 	const m = /^#appos-actor=([^&]+)&k=([A-Za-z0-9_-]+)$/.exec(location.hash);
 	if (!m) return void 0;
@@ -551,7 +551,7 @@ function launchLinkOnce() {
 		key: m[2]
 	};
 }
-async function actorJson(path, init = {}) {
+async function liveWorkerJson(path, init = {}) {
 	const headers = new Headers(init.headers);
 	let body = init.body;
 	if (init.json !== void 0) {
@@ -566,13 +566,13 @@ async function actorJson(path, init = {}) {
 	});
 	if (!res.ok) {
 		const err = await errorOf(res) ?? new CloudError("error", `${path} failed (${res.status})`, res.status);
-		explain(err, actorPathOf(path));
+		explain(err, liveWorkerPathOf(path));
 		throw err;
 	}
 	return await res.json();
 }
-/** A connection to one actor: RPC, fetch and a live socket, each with the user's claims. */
-var Actor = class {
+/** A connection to one LiveWorker: RPC, fetch and a live socket, each with the user's claims. */
+var LiveWorker = class {
 	id;
 	path;
 	/** The signed-in user's roles, as of open(). */
@@ -581,7 +581,7 @@ var Actor = class {
 		this.id = id;
 		this.path = `/actor/${encodeURIComponent(id)}`;
 	}
-	/** backend.fetch() to the actor's own fetch handler, at `sub` under it. Problems the user can act on get the SDK's sheets. */
+	/** backend.fetch() to the LiveWorker's own fetch handler, at `sub` under it. Problems the user can act on get the SDK's sheets. */
 	async fetch(sub = "/", init = {}) {
 		const res = await backend.fetch(this.path + (sub.startsWith("/") ? sub : `/${sub}`).replace(/^\/$/, ""), init);
 		if (!res.ok) {
@@ -590,9 +590,9 @@ var Actor = class {
 		}
 		return res;
 	}
-	/** Calls a method of the actor's class. Throws CloudError on failure. */
+	/** Calls a method of the LiveWorker's class. Throws CloudError on failure. */
 	async call(method, ...args) {
-		return (await actorJson(`${this.path}/_rpc`, {
+		return (await liveWorkerJson(`${this.path}/_rpc`, {
 			method: "POST",
 			json: {
 				method,
@@ -600,7 +600,7 @@ var Actor = class {
 			}
 		})).result;
 	}
-	/** A WebSocket to the actor's fetch handler. */
+	/** A WebSocket to the LiveWorker's fetch handler. */
 	websocket(sub = "/", protocols = []) {
 		return backend.connect(this.path + (sub.startsWith("/") ? sub : `/${sub}`), protocols);
 	}
@@ -608,18 +608,18 @@ var Actor = class {
 	* The owner and members to show: [{ id, role, name?, image? }]. `name` and
 	* `image` (an https avatar URL) come from each person's assistant-ui
 	* account; someone who never signed in to appOS has only id and role.
-	* The backend reads the same list with env.appos.profiles(). Cloud actors only.
+	* The backend reads the same list with env.appos.profiles(). Cloud LiveWorkers only.
 	*/
 	async profiles() {
-		return (await actorJson(`${this.path}/_profiles`)).profiles;
+		return (await liveWorkerJson(`${this.path}/_profiles`)).profiles;
 	}
 	/** Owner, roles, the build it runs. Shows the owner a newer build a member asked for (Approve / Deny). */
 	async info() {
-		const info = await actorJson(`${this.path}/_info`);
+		const info = await liveWorkerJson(`${this.path}/_info`);
 		this.roles = info.roles;
 		const p = info.pending;
 		if (info.isOwner && p && !p.denied) {
-			const decide = (approve) => void actorJson(`${this.path}/_upgrade`, {
+			const decide = (approve) => void liveWorkerJson(`${this.path}/_upgrade`, {
 				method: "POST",
 				json: { approve }
 			}).catch(() => {});
@@ -640,28 +640,28 @@ var Actor = class {
 		return info;
 	}
 };
-var actors = {
+var liveWorkers = {
 	/**
-	* A new actor of class `name`, owned by the user, on their default host.
+	* A new LiveWorker of class `name`, owned by the user, on their default host.
 	* `host` says where it went: "cloud" or the host's name.
 	*/
 	create(name) {
-		return actorJson(`/actors/${encodeURIComponent(name)}`, { method: "POST" });
+		return liveWorkerJson(`/actors/${encodeURIComponent(name)}`, { method: "POST" });
 	},
-	/** A connection to an actor the user holds a role in. Rejects with "not-member" otherwise. */
+	/** A connection to a LiveWorker the user holds a role in. Rejects with "not-member" otherwise. */
 	async open(id) {
-		const a = new Actor(id);
+		const a = new LiveWorker(id);
 		await a.info();
 		return a;
 	},
-	/** The actors the user owns or holds a role in, on every host. */
+	/** The LiveWorkers the user owns or holds a role in, on every host. */
 	async list() {
-		return (await actorJson("/actors")).actors;
+		return (await liveWorkerJson("/actors")).actors;
 	},
-	/** Owner only: gives `user` a role in actor `id`. */
-	/** Owner only: gives `user` (their appOS ID) a role in actor `id`. */
+	/** Owner only: gives `user` a role in LiveWorker `id`. */
+	/** Owner only: gives `user` (their appOS ID) a role in LiveWorker `id`. */
 	async grant(id, user, role) {
-		await actorJson(`${new Actor(id).path}/_members`, {
+		await liveWorkerJson(`${new LiveWorker(id).path}/_members`, {
 			method: "POST",
 			json: {
 				user,
@@ -669,23 +669,23 @@ var actors = {
 			}
 		});
 	},
-	/** Owner only: takes `user`'s role in actor `id` away. */
+	/** Owner only: takes `user`'s role in LiveWorker `id` away. */
 	async revoke(id, user) {
-		await actorJson(`${new Actor(id).path}/_members`, {
+		await liveWorkerJson(`${new LiveWorker(id).path}/_members`, {
 			method: "DELETE",
 			json: { user }
 		});
 	},
 	/**
-	* The actor a share link opened this app on, joined with the link's key
+	* The LiveWorker a share link opened this app on, joined with the link's key
 	* (once per launch). Undefined when the app was not opened from one.
 	*/
 	async launched() {
 		const l = launchLink;
 		launchLink = void 0;
 		if (!l) return void 0;
-		const a = new Actor(l.actor);
-		await actorJson(`${a.path}/_join`, {
+		const a = new LiveWorker(l.actor);
+		await liveWorkerJson(`${a.path}/_join`, {
 			method: "POST",
 			json: { key: l.key }
 		});
@@ -694,19 +694,19 @@ var actors = {
 	}
 };
 /**
-* A link that opens this app on actor `id` and gives whoever opens it `role`
+* A link that opens this app on LiveWorker `id` and gives whoever opens it `role`
 * (editor by default; viewers can share only as viewers). The app shows it
 * in its own share sheet.
 */
 async function share(id, role = "editor") {
-	const { key } = await actorJson(`${new Actor(id).path}/_invite?role=${role}`);
+	const { key } = await liveWorkerJson(`${new LiveWorker(id).path}/_invite?role=${role}`);
 	return (await ask("appos:share-link", {
 		actor: id,
 		key
 	})).url;
 }
 /**
-* Opens appOS's Share sheet for actor `id`: the people on it with their role
+* Opens appOS's Share sheet for LiveWorker `id`: the people on it with their role
 * and the link each joined by, and, for its owner, the share links (new,
 * copy, revoke). The same sheet for every app; resolves once it is shown.
 */
@@ -714,7 +714,7 @@ async function openShare(id) {
 	await ask("appos:share-sheet", { actor: id });
 }
 /**
-* Calls `fn` when appOS finds the signed-in person's access to an actor
+* Calls `fn` when appOS finds the signed-in person's access to a LiveWorker
 * changed (revoked, or they left on another device). Returns an unsubscribe.
 */
 function onAccess(fn) {
@@ -731,8 +731,8 @@ function onAccess(fn) {
 	addEventListener("message", listener);
 	return () => removeEventListener("message", listener);
 }
-/** The live file this frame runs (appos.liveFile()). */
-var LiveFile = class {
+/** The text of the live file this frame runs, when it is shared by link (appos.liveText()). */
+var LiveText = class {
 	/** The link that opens this file, to copy and send. */
 	url;
 	#port;
@@ -855,11 +855,11 @@ var LiveFile = class {
 		}
 	}
 };
-async function liveFile() {
+async function liveText() {
 	const channel = new MessageChannel();
 	try {
 		const r = await ask("appos:live-file", {}, 2e4, [channel.port2]);
-		return new LiveFile(channel.port1, r.url);
+		return new LiveText(channel.port1, r.url);
 	} catch (e) {
 		channel.port1.close();
 		if (e instanceof CloudError && e.code === "not-live") return void 0;
@@ -870,7 +870,7 @@ async function liveFile() {
 * Moves the file this frame runs to the appOS cloud as a live file holding
 * `data` (text, at most 512 KB), and returns its link. Anyone with the link
 * opens the file and edits it live; no sign-in. Already live: its link.
-* Afterwards appos.liveFile() connects to it.
+* Afterwards appos.liveText() connects to it.
 */
 async function shareFile(data) {
 	return ask("appos:share-file", { data }, 3e4);
@@ -1015,13 +1015,13 @@ var launchedData = launchDataOnce();
 var appos = {
 	/** The app's backend: backend.fetch(path), backend.connect(path). No URL reaches it. */
 	backend,
-	/** The app's actors: create, open, list, grant, revoke, launched (appos.actors in the manifest). */
-	actors,
-	/** A share link to an actor for a role: share(id, "viewer"). */
+	/** The app's LiveWorkers: create, open, list, grant, revoke, launched (appos.actors in the manifest). */
+	liveWorkers,
+	/** A share link to a LiveWorker for a role: share(id, "viewer"). */
 	share,
-	/** appOS's Share sheet for an actor: openShare(id). */
+	/** appOS's Share sheet for a LiveWorker: openShare(id). */
 	openShare,
-	/** Hears when the person's access to an actor changed: onAccess(({ actor, role }) => …). */
+	/** Hears when the person's access to a LiveWorker changed: onAccess(({ LiveWorker, role }) => …). */
 	onAccess,
 	/** { version, previousVersion }: previousVersion only on the first launch after an update. */
 	ready,
@@ -1071,11 +1071,11 @@ var appos = {
 	* save(), hear others with onChange(). Undefined when the file is not live
 	* (see shareFile()).
 	*/
-	liveFile,
+	liveText,
 	/** Moves this frame's file to the cloud as a live file; resolves to its link. */
 	shareFile,
-	/** The file (grain) this frame runs; undefined in appOS from before grains. */
-	async grain() {
+	/** The live file this frame runs; undefined in appOS from before live files. */
+	async liveFile() {
 		return (await getHello()).grain;
 	},
 	/**
@@ -1106,15 +1106,15 @@ var appos = {
 			return ask("appos:files-open-in", { key }, 6e4);
 		}
 	},
-	/** Makes a new file of this app (an actor when it has them) and opens it in its own tab. */
-	newGrain() {
+	/** Makes a new file of this app (a LiveWorker when it has them) and opens it in its own tab. */
+	newLiveFile() {
 		return ask("appos:new-grain");
 	},
 	/**
-	* Local grains the user deleted since the app last ran: delete their data
+	* Local live files the user deleted since the app last ran: delete their data
 	* (it shares this origin). Called once per launch with the ids.
 	*/
-	onGrainRemoved(fn) {
+	onLiveFileRemoved(fn) {
 		removedListeners.push(fn);
 		if (removedSeen?.length) fn(removedSeen);
 		else getHello().catch(() => {});
@@ -1171,4 +1171,4 @@ var appos = {
 	/** Light or dark, from the shell: get(), onChange(fn), autoApply(false). Applied to <html> by default. */
 	theme
 };
-export { Actor, BackendSocket, CloudError, LiveFile, aiCall, appos, appos as default, backend, explain, showSheet, theme };
+export { BackendSocket, CloudError, LiveText, LiveWorker, aiCall, appos, appos as default, backend, explain, showSheet, theme };

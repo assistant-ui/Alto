@@ -211,7 +211,7 @@ Outside one there is no caller:
 
 ### Profiles
 
-`env.appos.profiles()` (and `actor.profiles()` in a frame) lists the owner
+`env.appos.profiles()` (and `liveWorker.profiles()` in a frame) lists the owner
 and members as `{ id, role, name?, image? }`: a display name and an https
 avatar URL from the person's assistant-ui account. No email reaches an
 LiveWorker or a frame.
@@ -625,7 +625,7 @@ const ws = await notes.websocket("/live");     // a WebSocket-like BackendSocket
 await backend.fetch(`/actor/${id}/list`);      // the handle under all of these (no URL)
 await appos.liveWorkers.grant(id, otherUserId, "editor"); // owner
 const url = await appos.share(id, "viewer");   // copy and send
-await appos.liveWorkers.launched();                 // the actor a share link opened the app on, joined
+await appos.liveWorkers.launched();                 // the LiveWorker a share link opened the app on, joined
 appos.onUpgrade((from, to) => migrate(from, to));
 ```
 
@@ -658,7 +658,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
   Its `authorize` returns `{ user }` from the verified caller, so commands
   read `this.caller.auth.user`. The snapshot persists in the instance's
   SQLite (1 s debounce).
-- `cloudTransport(actor)` is `StatewireHttp` on `<actor path>/sw`. It adds
+- `cloudTransport(liveWorker)` is `StatewireHttp` on `<LiveWorker path>/sw`. It adds
   the app token and the build headers to every request, `/frames`
   included, because Statewire sends only its lease there. It shows the
   SDK's sheets on cloud refusals.

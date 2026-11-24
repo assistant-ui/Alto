@@ -15,7 +15,7 @@ var server;
 var local = () => server ??= import(SERVER_URL).then((m) => m.default);
 /** Set once this page has no cloud at all (outside appOS, or an embed); signed out is checked again each time. */
 var noCloud = false;
-/** A route handler request: the app's Web Actor in the cloud, else the module in this page. */
+/** A route handler request: the app's server Worker in the cloud, else the module in this page. */
 async function serverFetch(request, signal) {
 	if (!noCloud) {
 		const url = new URL(request.url);

@@ -1,19 +1,19 @@
 export { compareVersions, parseVersion } from "./release";
-/** appos.actors: { Name: { main } }, the app's actors (01-spec/08-web-actors.md). */
-export type ActorsInfo = Record<string, {
+/** appos.actors: { Name: { main } }, the app's LiveWorkers (01-spec/08-live-workers.md). */
+export type LiveWorkersInfo = Record<string, {
     main: string;
 }>;
-/** The code a host runs for this app's actors: their one module and its classes. */
+/** The code a host runs for this app's LiveWorkers: their one module and its classes. */
 export interface BackendInfo {
-    /** The actors' module, a path inside the bundle ("board.js"). */
+    /** The LiveWorkers' module, a path inside the bundle ("board.js"). */
     main: string;
-    /** The classes it exports, one per actor name. */
+    /** The classes it exports, one per LiveWorker name. */
     classes: string[];
 }
 /**
  * appos.server: one fetch handler (`export default { fetch }`) for the paths
  * it serves, such as a Next.js app's route handlers (docs/nextjs.md). The
- * cloud runs it as the app's Web Actor; without a cloud the page runs it.
+ * cloud runs it as the app's server Worker; without a cloud the page runs it.
  */
 export interface ServerInfo {
     /** The module, a path inside the bundle ("_appos/server.js"). */
@@ -43,14 +43,14 @@ export interface ManifestInfo {
     /** appos.actors as the code to run (module and classes), when well formed. */
     backend?: BackendInfo;
     /** appos.actors. */
-    actors?: ActorsInfo;
+    actors?: LiveWorkersInfo;
     /** appos.server, when well formed. */
     server?: ServerInfo;
     /** Why appos.actors, appos.server or appos.network was refused. */
     backendError?: string;
     /**
-     * appos.network: the hosts the actors may fetch (https only), or "none".
-     * Missing means "none": an actor reaches nothing it did not declare.
+     * appos.network: the hosts the LiveWorkers may fetch (https only), or "none".
+     * Missing means "none": a LiveWorker reaches nothing it did not declare.
      */
     network?: "none" | string[];
 }
@@ -72,10 +72,10 @@ export declare const MAX_BACKEND_CLASSES = 16;
 export declare const MAX_NETWORK_HOSTS = 32;
 /**
  * appos.actors: { Name: { main } }. v1 runs one bundled module per app, so
- * every actor names the same main. Returns the normalized actors or an error.
+ * every LiveWorker names the same main. Returns the normalized LiveWorkers or an error.
  */
-export declare function parseActors(v: unknown): {
-    actors: ActorsInfo;
+export declare function parseLiveWorkers(v: unknown): {
+    actors: LiveWorkersInfo;
     main: string;
 } | {
     error: string;

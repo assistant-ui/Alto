@@ -119,13 +119,13 @@ async function withLinks(entries: LiveWorkerEntry[], cloud: CloudSide): Promise<
 
 /**
  * Routes a LiveWorker request: a Response, or undefined when it goes to the
- * cloud as it is (a LiveWorker in the cloud, or any non-actor path).
+ * cloud as it is (a LiveWorker in the cloud, or any non-LiveWorker path).
  */
 export async function routeLiveWorker(app: HostedApp, req: LiveWorkerHostRequest, cloud: CloudSide): Promise<Response | undefined> {
   const pathname = req.path.split("?")[0];
   if (pathname === "/actors" && req.method === "GET") {
     // An app that declares no LiveWorkers has none in the cloud (whose LiveWorkers run the bundle's code): its LiveWorkers are
-    // on other hosts only, like an app whose actors a host serves itself.
+    // on other hosts only, like an app whose LiveWorkers a host serves itself.
     const declared = await cloud.declared();
     const signedIn = declared && (await cloud.signedIn());
     const others = liveWorkerHosts();

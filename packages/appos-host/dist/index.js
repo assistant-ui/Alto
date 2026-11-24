@@ -668,24 +668,24 @@ var cleanMain = (m) => {
 };
 /**
 * appos.actors: { Name: { main } }. v1 runs one bundled module per app, so
-* every actor names the same main. Returns the normalized actors or an error.
+* every LiveWorker names the same main. Returns the normalized LiveWorkers or an error.
 */
-function parseActors(v) {
-	if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "appos.actors must be { \"Name\": { \"main\": \"actor.js\" } }." };
+function parseLiveWorkers(v) {
+	if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "appos.actors must be { \"Name\": { \"main\": \"worker.js\" } }." };
 	const entries = Object.entries(v);
-	if (entries.length === 0 || entries.length > 16) return { error: `appos.actors must list 1 to 16 actors.` };
-	const actors = {};
+	if (entries.length === 0 || entries.length > 16) return { error: `appos.actors must list 1 to 16 LiveWorker classes.` };
+	const liveWorkers = {};
 	let main;
 	for (const [name, a] of entries) {
 		if (!CLASS_NAME.test(name)) return { error: `appos.actors: "${name}" is not a class name, like Board.` };
 		const m = cleanMain(a && typeof a === "object" ? a.main : void 0);
-		if (!m) return { error: `appos.actors.${name}.main must be a .js path inside the bundle, like actor.js.` };
-		if (main !== void 0 && m !== main) return { error: "appos.actors: every actor must name the same main module for now." };
+		if (!m) return { error: `appos.actors.${name}.main must be a .js path inside the bundle, like worker.js.` };
+		if (main !== void 0 && m !== main) return { error: "appos.actors: every LiveWorker class must name the same main module for now." };
 		main = m;
-		actors[name] = { main: m };
+		liveWorkers[name] = { main: m };
 	}
 	return {
-		actors,
+		actors: liveWorkers,
 		main
 	};
 }
@@ -718,7 +718,7 @@ function parseBackend(appos) {
 		if (!out.backendError) out.server = server;
 	}
 	if (!("actors" in appos)) return out;
-	const r = parseActors(appos.actors);
+	const r = parseLiveWorkers(appos.actors);
 	if ("error" in r) {
 		out.backendError = r.error;
 		return out;

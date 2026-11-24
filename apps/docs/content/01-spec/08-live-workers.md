@@ -128,7 +128,7 @@ export class Board extends DurableObject {
 ## Profiles
 
 ```js
-const people = await this.env.appos.profiles(); // in the actor
+const people = await this.env.appos.profiles(); // in the LiveWorker
 const same = await board.profiles();            // in the app
 // [{ id, role: "owner", name: "Ada", image: "https://…" }, { id, role: "editor" }]
 ```
