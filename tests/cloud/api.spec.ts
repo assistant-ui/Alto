@@ -171,7 +171,7 @@ test.describe("security", () => {
     // Grants by id, owner only.
     expect((await bob.json(`${a}/_members`, { method: "POST", body: JSON.stringify({ user: "dave", role: "editor" }) })).status).toBe(403);
     const members = (await alice.json(`${a}/_members`)).body;
-    expect(members).toEqual({ owner: "alice", members: ["bob", "carol"], roles: { bob: "editor", carol: "viewer" } });
+    expect(members).toMatchObject({ owner: "alice", members: ["bob", "carol"], roles: { bob: "editor", carol: "viewer" } });
     const list = (await carol.json("/actors")).body.actors as { id: string; role: string }[];
     expect(list.find((x) => `/actor/${x.id}` === a)?.role).toBe("viewer");
   });

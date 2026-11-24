@@ -33,15 +33,17 @@ test("create an actor in the cloud, open it, and read claims; grants and invites
   expect((await bob.rpc(base, "identity")).error).toBe("not-member");
   expect((await bob.json(`${base}/_members`, { method: "POST", body: JSON.stringify({ user: c, role: "editor" }) })).status).toBe(403);
   const granted = await alice.json(`${base}/_members`, { method: "POST", body: JSON.stringify({ user: b, role: "viewer" }) });
-  expect(granted.body).toEqual({ owner: a, members: [b], roles: { [b]: "viewer" } });
+  expect(granted.body).toEqual({ owner: a, members: [b], roles: { [b]: "viewer" }, rev: 1, via: { [b]: "direct" } });
   expect((await bob.rpc(base, "identity")).result).toEqual({ app: app.did, user: b, roles: ["viewer"] });
   expect((await bob.json(`${base}/claims`)).body.roles).toEqual(["viewer"]);
   expect((await alice.json(`${base}/_members`, { method: "POST", body: JSON.stringify({ user: b, role: "owner" }) })).body.error).toBe("bad-role");
 
-  // Invites name their role; viewers can't hand out editor links.
+  // Invites name their role; viewers can't hand out editor links; only the owner makes one, a member gets the one there is.
   expect((await bob.json(`${base}/_invite?role=editor`)).status).toBe(403);
-  const viewerKey = (await bob.json(`${base}/_invite?role=viewer`)).body.key as string;
+  expect((await bob.json(`${base}/_invite?role=viewer`)).status).toBe(403);
   const editorKey = (await alice.json(`${base}/_invite?role=editor`)).body.key as string;
+  const viewerKey = (await alice.json(`${base}/_invite?role=viewer`)).body.key as string;
+  expect((await bob.json(`${base}/_invite?role=viewer`)).body.key).toBe(viewerKey);
   expect(viewerKey).not.toBe(editorKey);
   expect((await carol.json(`${base}/_join`, { method: "POST", body: JSON.stringify({ key: viewerKey }) })).body).toEqual({ joined: true, role: "viewer" });
   expect((await dave.json(`${base}/_join`, { method: "POST", body: JSON.stringify({ key: editorKey }) })).body).toEqual({ joined: true, role: "editor" });

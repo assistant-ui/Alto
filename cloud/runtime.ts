@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "8";
+export const RUNTIME_VERSION = "9";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -21,6 +21,7 @@ export const RESERVED_METHODS = [
   "onSchedule",
   "onUpgrade",
   "onWebhook",
+  "onAccess",
 ];
 
 /** Source of appos.js. Kept as plain JS: it runs as is in the app's isolate. */
@@ -59,9 +60,15 @@ function makeAppos(state) {
     get version() {
       return state.info?.version;
     },
-    /** The verified caller of the request or call being handled, or undefined. */
+    /**
+     * The verified caller of the request or call being handled, or undefined: { user, roles, role, via? }. role is
+     * the one role they hold ("owner", "editor" or "viewer"); via "cli" when their token was minted for a CLI (an
+     * agent on its person's account, for now). Only the platform sets these, never a request.
+     */
     caller() {
-      return als.getStore();
+      const c = als.getStore();
+      if (!c || !c.user) return c;
+      return Object.freeze({ ...c, role: c.roles?.[0] });
     },
     /**
      * Runs onSchedule(data) after delayMs (or at a Date). Returns its id.
@@ -152,6 +159,14 @@ function makeAppos(state) {
     profiles() {
       return platform().profiles();
     },
+    /**
+     * profiles() plus everyone who held a role in this actor once, with role null: [{ id, role, name?, image? }].
+     * For names of past authors. A host that keeps no such list answers profiles().
+     */
+    async people() {
+      const p = platform();
+      return typeof p.people === "function" ? p.people() : p.profiles();
+    },
   });
 }
 
@@ -164,6 +179,33 @@ function wrap(Base, name) {
       const state = { platform: null, info: null };
       super(ctx, { ...env, appos: makeAppos(state) });
       Object.defineProperty(this, "__apposState", { value: state });
+      // Hibernatable WebSockets carry their person, so __apposAccess can close them when access ends.
+      try {
+        const accept = ctx.acceptWebSocket?.bind(ctx);
+        if (accept) {
+          ctx.acceptWebSocket = (ws, tags) => {
+            const user = als.getStore()?.user;
+            return accept(ws, user ? [...(tags ?? []), "appos.user:" + user] : tags);
+          };
+        }
+      } catch {
+        // A state that can't be wrapped: its sockets end when the app ends them.
+      }
+    }
+    /**
+     * Someone's access changed ({ type: "granted" | "role" | "revoked" | "left", user, role?, was?, rev, at }).
+     * Their WebSockets close when they lost access or a role (4403); then the app's onAccess(event) runs, with no
+     * caller. Throwing keeps the event queued: the platform tries again before the next request.
+     */
+    async __apposAccess(event) {
+      const out = event.type === "revoked" || event.type === "left" || (event.type === "role" && event.was === "editor" && event.role === "viewer");
+      if (out && typeof this.ctx.getWebSockets === "function") {
+        for (const ws of this.ctx.getWebSockets("appos.user:" + event.user)) {
+          try { ws.close(4403, "access changed"); } catch {}
+        }
+      }
+      if (typeof this.onAccess === "function") await als.run({ user: undefined, roles: [], access: true }, () => this.onAccess(event));
+      return true;
     }
     __apposAttach(platform, info) {
       this.__apposState.platform = platform;
@@ -182,12 +224,13 @@ function wrap(Base, name) {
       }
       const user = request.headers.get("x-appos-user") ?? undefined;
       const roles = (request.headers.get("x-appos-roles") ?? "").split(",").filter(Boolean);
+      const via = request.headers.get("x-appos-via") === "cli" ? "cli" : undefined;
       const handler = super.fetch;
       if (typeof handler !== "function") return new Response("This backend has no fetch handler.", { status: 501 });
-      return als.run(user ? { user, roles } : undefined, () => handler.call(this, request));
+      return als.run(user ? { user, roles, ...(via ? { via } : {}) } : undefined, () => handler.call(this, request));
     }
     async __apposRpc(method, args, caller) {
-      const { user, roles } = caller ?? {};
+      const { user, roles, via } = caller ?? {};
       if (typeof method !== "string" || method.startsWith("_") || RESERVED.has(method)) {
         throw new Error("Method " + method + " can't be called.");
       }
@@ -199,7 +242,7 @@ function wrap(Base, name) {
         proto = Object.getPrototypeOf(proto);
       }
       if (!fn) throw new Error("No method " + method + ".");
-      return als.run({ user, roles: Array.isArray(roles) ? roles : [] }, () => fn.apply(this, Array.isArray(args) ? args : []));
+      return als.run({ user, roles: Array.isArray(roles) ? roles : [], ...(via === "cli" ? { via } : {}) }, () => fn.apply(this, Array.isArray(args) ? args : []));
     }
     async __apposScheduled(id, data, info) {
       if (typeof this.onSchedule !== "function") return false;

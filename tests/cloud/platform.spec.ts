@@ -71,6 +71,9 @@ test.describe("CLI sign-in", () => {
     expect((await cli.fetch(`${actor}/`, { method: "POST", body: "from the cli" })).status).toBe(200);
     expect((await frame.json(`${actor}/`)).body.note).toBe("from the cli");
     expect((await cli.json(`${actor}/claims`)).body).toEqual({ app: app.did, user: sub, roles: ["owner"] });
+    // The app can tell a CLI's call from the page's: the platform says so, a header can't.
+    expect((await cli.json(`${actor}/caller`)).body).toEqual({ user: sub, roles: ["owner"], role: "owner", via: "cli" });
+    expect((await frame.json(`${actor}/caller`, { headers: { "x-appos-via": "cli" } })).body).toEqual({ user: sub, roles: ["owner"], role: "owner" });
     expect((await cli.json("/actors")).body.actors.map((x: { id: string }) => `/actor/${x.id}`)).toContain(actor);
 
     // A stream it can hold: several events over one response.

@@ -72,6 +72,7 @@ import {
   type Role,
 } from "../src/lib/actors/model";
 import { ShareRoom, shareRoute } from "./share";
+import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, lowered, makeLink, newLinkId, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { HookRelay, relayRoute } from "./relay";
 import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
@@ -175,6 +176,8 @@ export const LIMITS = {
   /** Notifications per instance per hour. */
   notifyPerHour: 30,
   membersPerActor: 100,
+  /** Access events waiting for an app that doesn't take them (oldest dropped). */
+  accessQueue: 200,
   /** Webhook deliveries per actor per minute. */
   webhooksPerMinute: 120,
   /** Members whose profile an actor has never seen are looked up at most this often. */
@@ -714,6 +717,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   profiles() {
     return this.#runner().platformProfiles();
   }
+  people() {
+    return this.#runner().platformPeople();
+  }
   webhookUrl() {
     return this.#runner().platformWebhookUrl();
   }
@@ -882,12 +888,17 @@ export class AppRunner extends DurableObject<Env> {
 
     switch (target.call) {
       case "_members":
-        return this.#membersCall(request, meta, isOwner);
+        return this.#membersCall(request, meta, user, isOwner);
+      case "_links":
+        return this.#linksCall(request, user, isOwner);
+      case "_people":
+        if (request.method !== "GET") return fail("method", "GET.", 405);
+        return json({ people: await this.#people() });
       case "_profiles":
         if (request.method !== "GET") return fail("method", "GET.", 405);
         return json({ profiles: await this.#profiles() });
       case "_invite":
-        return this.#invite(request, roles);
+        return this.#invite(request, roles, user);
       case "_info":
         return json(this.#info(meta, user));
       case "_upgrade":
@@ -900,6 +911,9 @@ export class AppRunner extends DurableObject<Env> {
       return fail("no-class", `This app's backend has no class ${meta.className}.`, 404);
     }
 
+    // What changed in who may come in reaches the app before this request does.
+    await this.#deliverAccess();
+    const via = call.via;
     if (request.method !== "GET" && request.method !== "HEAD" && (await this.#overQuota())) {
       return fail("storage-full", `This instance is over its ${LIMITS.storageBytes >> 20} MB storage quota.`, 507);
     }
@@ -908,7 +922,7 @@ export class AppRunner extends DurableObject<Env> {
       if (!body || typeof body.method !== "string") return fail("bad-rpc", "Send { method, args }.", 400);
       try {
         const result = await this.#withFacet((facet) =>
-          facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles }),
+          facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles, ...(via ? { via } : {}) }),
         );
         return json({ result: result === undefined ? null : result });
       } catch (e) {
@@ -921,9 +935,13 @@ export class AppRunner extends DurableObject<Env> {
     headers.delete("x-appos-call");
     headers.set("x-appos-user", user);
     headers.set("x-appos-roles", roles.join(","));
+    // A CLI's token (an agent's, for now on its person's account): the app may tell it from the person's page.
+    if (via) headers.set("x-appos-via", via);
+    else headers.delete("x-appos-via");
     const body = await bodyBytes(request);
     if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
-    return this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
+    const res: Response = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
+    return this.#track(user, res);
   }
 
   /** The shell's Delete, Restore and Delete now. Only the owner; shared people remove it from their Home instead. */
@@ -1267,16 +1285,120 @@ export class AppRunner extends DurableObject<Env> {
     return (usage?.size ?? 0) > LIMITS.storageBytes;
   }
 
-  // --- Sharing
+  // --- Sharing (cloud/acl.ts): grants, the link each came by, share links, and what the app hears
 
-  async #membersCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
+  #rev() {
+    return this.#kv.get<number>("acl-rev") ?? 0;
+  }
+  #vias() {
+    return this.#kv.get<Record<string, Via>>("grant-via") ?? {};
+  }
+  /** Everyone who ever held a role here, with when they first did: people() answers for them. */
+  #ever() {
+    return this.#kv.get<Record<string, number>>("ever") ?? {};
+  }
+  #linkSecret() {
+    let s = this.#kv.get<string>("link-secret");
+    if (!s) {
+      s = toB64(crypto.getRandomValues(new Uint8Array(32)));
+      this.#kv.put("link-secret", s);
+    }
+    return s;
+  }
+
+  /** The links, with the two keys from before links (kv invite:<role>) made links on first read. */
+  async #links(): Promise<Record<string, Link>> {
+    const links = { ...(this.#kv.get<Record<string, Link>>("links") ?? {}) };
+    let changed = false;
+    for (const role of ["editor", "viewer"] as const) {
+      const key = this.#kv.get<string>(`invite:${role}`);
+      if (!key || this.#kv.get<string>(`invite-link:${role}`)) continue;
+      const id = newLinkId();
+      links[id] = { id, role, keyHash: await keyHash(key), by: this.#meta()!.owner, at: Date.now(), expiresAt: null, legacy: true };
+      this.#kv.put(`invite-link:${role}`, id);
+      changed = true;
+    }
+    if (changed) this.#kv.put("links", links);
+    return links;
+  }
+
+  async #linkKeyOf(l: Link): Promise<string | undefined> {
+    if (!l.legacy) return linkKey(this.#linkSecret(), l.id);
+    return this.#kv.get<string>(`invite-link:${l.role}`) === l.id ? this.#kv.get<string>(`invite:${l.role}`) : undefined;
+  }
+
+  /** Revokes a link; when it was still live and `remake`, a new one with its role and lifetime takes its place. */
+  async #revokeLink(links: Record<string, Link>, id: string, remake: boolean, by: string): Promise<{ id: string; key: string; role: GrantRole } | undefined> {
+    const old = links[id];
+    if (!old || old.revokedAt !== undefined) return undefined;
+    const wasLive = linkState(old, Date.now()) === "live";
+    links[id] = { ...old, revokedAt: Date.now() };
+    const slot = `invite-link:${old.role}`;
+    const wasInvite = this.#kv.get<string>(slot) === id;
+    if (wasInvite) {
+      this.#kv.delete(slot);
+      this.#kv.delete(`invite:${old.role}`);
+    }
+    if (!remake || !wasLive) return undefined;
+    const made = await makeLink(this.#linkSecret(), old.role, by, Date.now(), old);
+    links[made.link.id] = made.link;
+    // The app's own share sheet (_invite) hands out the new one in its place.
+    if (wasInvite) this.#kv.put(slot, made.link.id);
+    return { id: made.link.id, key: made.key, role: old.role };
+  }
+
+  #bump() {
+    const rev = this.#rev() + 1;
+    this.#kv.put("acl-rev", rev);
+    return rev;
+  }
+
+  /** Writes one person's role (null: none), the index for "my files", and what the app is told. */
+  async #setRole(meta: Meta, user: string, role: GrantRole | null, how: { type?: AccessType; via?: string; by: string }) {
     const g = this.#grants();
-    const view = (x: Grants) => ({ owner: x.owner, members: Object.keys(x.grants), roles: x.grants });
-    if (request.method === "GET") return json(view(g));
+    const was = g.grants[user];
+    const grants = { ...g.grants };
+    if (role === null) delete grants[user];
+    else grants[user] = role;
+    this.#setGrants({ owner: g.owner, grants });
+    const vias = this.#vias();
+    if (role === null) delete vias[user];
+    else if (!was || how.via) vias[user] = { via: how.via ?? "direct", by: how.by, at: Date.now() };
+    this.#kv.put("grant-via", vias);
+    if ((role !== null || was) && !this.#ever()[user]) this.#kv.put("ever", { ...this.#ever(), [user]: Date.now() });
+    await this.#store(meta.app).setGrant(meta.className, meta.name, user, role);
+    const rev = this.#bump();
+    const type: AccessType = how.type ?? (role === null ? "revoked" : was ? "role" : "granted");
+    if (role === was && type !== "revoked" && type !== "left") return;
+    // Out or lower: their open connections end now; the next request finds the new role.
+    if (role === null || lowered(was, role)) this.#closeConnections(user);
+    await this.#access({ type, user, ...(role ? { role } : {}), ...(was ? { was } : {}), rev, at: Date.now() });
+  }
+
+  async #membersCall(request: Request, meta: Meta, user: string, isOwner: boolean): Promise<Response> {
+    const view = () => {
+      const g = this.#grants();
+      const vias = this.#vias();
+      return {
+        owner: g.owner,
+        members: Object.keys(g.grants),
+        roles: g.grants,
+        rev: this.#rev(),
+        // How each got in: the owner's to see.
+        ...(isOwner ? { via: Object.fromEntries(Object.keys(g.grants).map((u) => [u, vias[u]?.via ?? "direct"])) } : {}),
+      };
+    };
+    if (request.method === "GET") return json(view());
     if (request.method !== "POST" && request.method !== "DELETE") return fail("method", "GET, POST or DELETE.", 405);
+    const body = (await request.json().catch(() => null)) as { user?: unknown; role?: unknown } | null;
+    // DELETE { user: <self> }: anyone but the owner leaves.
+    if (request.method === "DELETE" && !isOwner && body?.user === user) {
+      await this.#setRole(meta, user, null, { type: "left", by: user });
+      return json({ left: true });
+    }
     if (!isOwner) return fail("forbidden", "Only the actor's owner can change members.", 403);
     // POST { user, role? } grants (an editor by default); DELETE { user } revokes.
-    const body = (await request.json().catch(() => null)) as { user?: unknown; role?: unknown } | null;
+    const g = this.#grants();
     let next: Grants;
     try {
       next = applyGrant(g, meta.owner, body?.user, request.method === "DELETE" ? null : (body?.role ?? "editor"), LIMITS.membersPerActor);
@@ -1284,30 +1406,119 @@ export class AppRunner extends DurableObject<Env> {
       if (e instanceof GrantError) return fail(e.code, e.message, e.status);
       throw e;
     }
-    this.#setGrants(next);
     const who = (body!.user as string).trim();
-    await this.#store(meta.app).setGrant(meta.className, meta.name, who, next.grants[who] ?? null);
-    return json(view(next));
+    const role = next.grants[who] ?? null;
+    if (role === null && !(who in g.grants)) return json(view());
+    let rotated: { id: string; key: string; role: GrantRole } | undefined;
+    if (role === null) {
+      // The link they came by goes with them; a live one is replaced, so the others it was sent to can still join.
+      const via = this.#vias()[who]?.via;
+      if (via && via !== "direct") {
+        const links = await this.#links();
+        rotated = await this.#revokeLink(links, via, true, user);
+        this.#kv.put("links", links);
+      }
+    }
+    await this.#setRole(meta, who, role, { by: user, via: role !== null && !(who in g.grants) ? "direct" : undefined });
+    return json({ ...view(), ...(rotated ? { rotated } : {}) });
   }
 
-  /** The kv key of a role's invite key. */
-  #inviteSlot(role: GrantRole) {
-    return `invite:${role}`;
+  /**
+   * The owner's links: GET lists them (a live one with its key, to copy again), POST { role } makes one (expires
+   * in 7 days), POST { rotate: id } replaces one, DELETE { id } revokes one. People who joined by a revoked link
+   * keep their role.
+   */
+  async #linksCall(request: Request, user: string, isOwner: boolean): Promise<Response> {
+    if (!isOwner) return fail("forbidden", "Only the file's owner makes and sees its links.", 403);
+    const links = await this.#links();
+    const now = Date.now();
+    if (request.method === "GET") {
+      const vias = this.#vias();
+      const out = await Promise.all(
+        Object.values(links)
+          .sort((a, b) => b.at - a.at)
+          .map(async (l) => {
+            const state = linkState(l, now);
+            const key = state === "live" ? await this.#linkKeyOf(l) : undefined;
+            return {
+              id: l.id,
+              role: l.role,
+              by: l.by,
+              at: l.at,
+              expiresAt: l.expiresAt,
+              ...(l.revokedAt !== undefined ? { revokedAt: l.revokedAt } : {}),
+              state,
+              ...(key ? { key } : {}),
+              joined: Object.entries(vias)
+                .filter(([, v]) => v.via === l.id)
+                .map(([u]) => u),
+            };
+          }),
+      );
+      return json({ links: out });
+    }
+    const body = (await request.json().catch(() => null)) as { role?: unknown; rotate?: unknown; id?: unknown; expiresIn?: unknown; seedLegacy?: unknown } | null;
+    // Tests only: a role key as appOS kept them before links (kv invite:<role>), to show it still opens the file.
+    if (request.method === "POST" && this.env.APPOS_ENV === "test" && isGrantRole(body?.seedLegacy)) {
+      const key = toB64(crypto.getRandomValues(new Uint8Array(24)));
+      this.#kv.put(`invite:${body.seedLegacy}`, key);
+      this.#kv.delete(`invite-link:${body.seedLegacy}`);
+      return json({ key });
+    }
+    if (request.method === "DELETE") {
+      const id = typeof body?.id === "string" ? body.id : "";
+      if (!links[id]) return fail("no-link", "No such link.", 404);
+      await this.#revokeLink(links, id, false, user);
+      this.#kv.put("links", links);
+      this.#bump();
+      return json({ revoked: id });
+    }
+    if (request.method !== "POST") return fail("method", "GET, POST or DELETE.", 405);
+    if (typeof body?.rotate === "string") {
+      if (!links[body.rotate]) return fail("no-link", "No such link.", 404);
+      const made = await this.#revokeLink(links, body.rotate, true, user);
+      if (!made) return fail("link-dead", "That link is revoked or expired already; make a new one.", 409);
+      this.#kv.put("links", links);
+      this.#bump();
+      return json(made, 201);
+    }
+    const role = body?.role ?? "editor";
+    if (!isGrantRole(role)) return fail("bad-role", 'role is "editor" or "viewer".', 400);
+    if (liveLinks(links, now).length >= LIMITS_ACL.liveLinks) return fail("quota", `A file has at most ${LIMITS_ACL.liveLinks} live links; revoke one first.`, 429);
+    // expiresIn (ms, up to a year): a shorter or longer life than the 7 days.
+    const ttl = typeof body?.expiresIn === "number" && body.expiresIn >= 1000 && body.expiresIn <= 365 * 86400_000 ? body.expiresIn : undefined;
+    const made = await makeLink(this.#linkSecret(), role, user, now, undefined, ttl);
+    links[made.link.id] = made.link;
+    this.#kv.put("links", links);
+    this.#bump();
+    return json({ id: made.link.id, key: made.key, role, expiresAt: made.link.expiresAt }, 201);
   }
 
-  /** An actor's invite key for a role (?role=viewer; editor by default). Viewers get only theirs. */
-  async #invite(request: Request, roles: Role[]): Promise<Response> {
+  /**
+   * The app's own share sheet (appos.share(id, role) before the shell's Share sheet): the role's standing link.
+   * A key from before links keeps working until revoked or rotated; with none live, the owner gets a new one
+   * (7 days) and anyone else a refusal, since only the owner makes links. Viewers get only the viewer link.
+   */
+  async #invite(request: Request, roles: Role[], user: string): Promise<Response> {
     if (request.method !== "GET") return fail("method", "GET.", 405);
     const role = new URL(request.url).searchParams.get("role") ?? "editor";
     if (!isGrantRole(role)) return fail("bad-role", 'role is "editor" or "viewer".', 400);
     if (role === "editor" && roles.includes("viewer")) return fail("forbidden", "Viewers can share only as viewers.", 403);
-    const slot = this.#inviteSlot(role);
-    let key = this.#kv.get<string>(slot);
-    if (!key) {
-      key = toB64(crypto.getRandomValues(new Uint8Array(24)));
-      this.#kv.put(slot, key);
+    const links = await this.#links();
+    const slot = `invite-link:${role}`;
+    const current = links[this.#kv.get<string>(slot) ?? ""];
+    if (current && linkState(current, Date.now()) === "live") {
+      const key = await this.#linkKeyOf(current);
+      if (key) return json({ key, role });
     }
-    return json({ key, role });
+    if (!roles.includes("owner")) return fail("forbidden", "Only the file's owner makes share links.", 403);
+    if (liveLinks(links, Date.now()).length >= LIMITS_ACL.liveLinks) return fail("quota", `A file has at most ${LIMITS_ACL.liveLinks} live links; revoke one first.`, 429);
+    const made = await makeLink(this.#linkSecret(), role, user, Date.now());
+    links[made.link.id] = made.link;
+    this.#kv.put("links", links);
+    this.#kv.put(slot, made.link.id);
+    this.#bump();
+    return json({ key: made.key, role });
   }
 
   async #join(request: Request, user: string, isMember: boolean): Promise<Response> {
@@ -1315,19 +1526,113 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method !== "POST") return fail("method", "POST { key }.", 405);
     const body = (await request.json().catch(() => null)) as { key?: unknown } | null;
     const given = typeof body?.key === "string" ? body.key : "";
-    // The key names the role it grants.
-    const role = (["editor", "viewer"] as const).find((r) => {
-      const key = this.#kv.get<string>(this.#inviteSlot(r));
-      return key !== undefined && timingSafeEqual(given, key);
-    });
-    if (!role) return fail("bad-key", "This share link is not valid (it may have been replaced).", 403);
+    const link = await linkForKey(await this.#links(), given);
+    const state = link && linkState(link, Date.now());
+    if (!link || state === "revoked") return fail("bad-key", "This share link is not valid (it may have been replaced).", 403);
+    if (state === "expired") return fail("link-expired", "This share link has expired. Ask for a new one.", 403);
     const meta = this.#meta()!;
     const g = this.#grants();
     if (Object.keys(g.grants).length >= LIMITS.membersPerActor) return fail("quota", "This actor is full.", 429);
-    this.#setGrants({ owner: g.owner, grants: { ...g.grants, [user]: role } });
-    await this.#store(meta.app).setGrant(meta.className, meta.name, user, role);
-    log("joined", { app: meta.app, role });
-    return json({ joined: true, role });
+    await this.#setRole(meta, user, link.role, { by: user, via: link.id });
+    log("joined", { app: meta.app, role: link.role });
+    return json({ joined: true, role: link.role });
+  }
+
+  /** Anyone who ever held a role here, as { id, role (null once gone), name?, image? }: old authors keep a name. */
+  async #people(): Promise<{ id: string; role: Role | null; name?: string; image?: string }[]> {
+    const meta = this.#meta()!;
+    const current = await this.#profiles();
+    const have = new Set(current.map((p) => p.id));
+    const known = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
+    const gone = Object.keys(this.#ever())
+      .filter((u) => !have.has(u) && u !== meta.owner)
+      .map((id) => ({ id, role: null, ...(known[id]?.name ? { name: known[id].name } : {}), ...(known[id]?.image ? { image: known[id].image } : {}) }));
+    return [...current, ...gone];
+  }
+
+  // --- Connections and access events
+
+  /** Each person's open streams (SSE answers from the app), to end when their access ends. */
+  #streams = new Map<string, Set<() => void>>();
+
+  /** An event stream answer for `user`, tracked so #closeConnections can end it. Other answers pass as they are. */
+  #track(user: string, res: Response): Response {
+    if (!res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) return res;
+    const reader = res.body.getReader();
+    const set = this.#streams.get(user) ?? new Set();
+    this.#streams.set(user, set);
+    let ctrl!: ReadableStreamDefaultController<Uint8Array>;
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      set.delete(end);
+      if (!set.size) this.#streams.delete(user);
+    };
+    const cut = () => {
+      end();
+      try {
+        ctrl.close();
+      } catch {
+        // Closed already.
+      }
+      reader.cancel("access").catch(() => {});
+    };
+    set.add(cut);
+    const body = new ReadableStream<Uint8Array>({
+      start: (c) => {
+        ctrl = c;
+      },
+      pull: async (c) => {
+        const r = await reader.read().catch(() => ({ done: true as const, value: undefined }));
+        if (ended) return;
+        if (r.done) {
+          end();
+          c.close();
+        } else c.enqueue(r.value);
+      },
+      cancel: (reason) => {
+        end();
+        return reader.cancel(reason);
+      },
+    });
+    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+  }
+
+  /** Ends `user`'s open streams here and asks the facet to close their WebSockets (tagged at accept). */
+  #closeConnections(user: string) {
+    for (const cut of [...(this.#streams.get(user) ?? [])]) cut();
+  }
+
+  /** Queues an access event for the app's onAccess and delivers the queue. */
+  async #access(e: AccessEvent) {
+    const queue = this.#kv.get<AccessEvent[]>("access-queue") ?? [];
+    this.#kv.put("access-queue", [...queue, e].slice(-LIMITS.accessQueue));
+    await this.#deliverAccess();
+  }
+
+  /**
+   * Delivers queued access events to the app, oldest first, before any later request reaches it (#handle calls this
+   * first). One the app throws on stays queued and is tried again on the next request.
+   */
+  async #deliverAccess() {
+    const queue = this.#kv.get<AccessEvent[]>("access-queue");
+    if (!queue?.length) return;
+    const meta = this.#meta();
+    const running = this.#running();
+    if (!meta || !running?.backend?.classes.includes(meta.className)) return;
+    let sent = 0;
+    try {
+      for (const e of queue) {
+        await this.#withFacet((facet) => facet.__apposAccess(e));
+        sent++;
+      }
+    } catch (err) {
+      log("access-error", { app: meta.app, message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      const now = this.#kv.get<AccessEvent[]>("access-queue") ?? [];
+      this.#kv.put("access-queue", now.slice(sent));
+    }
   }
 
   // --- env.appos, through InstanceApi
@@ -1493,6 +1798,12 @@ export class AppRunner extends DurableObject<Env> {
   platformProfiles(): Promise<{ id: string; role: Role; name?: string; image?: string }[]> {
     this.#budget.charge();
     return this.#profiles();
+  }
+
+  /** env.appos.people(): profiles(), plus everyone who held a role here once, with role null. */
+  platformPeople(): Promise<{ id: string; role: Role | null; name?: string; image?: string }[]> {
+    this.#budget.charge();
+    return this.#people();
   }
 
   async #profiles(): Promise<{ id: string; role: Role; name?: string; image?: string }[]> {

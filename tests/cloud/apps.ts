@@ -49,6 +49,7 @@ export class Probe extends DurableObject {
       return new Response("saved");
     }
     if (url.pathname === "/claims") return Response.json(this.env.appos.identity);
+    if (url.pathname === "/caller") return Response.json(this.env.appos.caller() ?? null);
     if (url.pathname === "/events") return this.events();
     if (url.pathname.startsWith("/blob/")) {
       // env.appos.blobs: PUT a part (?append=1 for the next one), GET the whole blob as a stream, DELETE, HEAD as JSON at /blobinfo/.
@@ -108,6 +109,16 @@ export class Probe extends DurableObject {
   // This facet instance (new after a restart), and n env.appos calls.
   boot() { return (this.bootId ??= crypto.randomUUID()); }
   async platformCalls(n) { for (let i = 0; i < n; i++) await this.env.appos.members(); return n; }
+  // Who calls, as the platform says; what it heard about access; everyone who held a role.
+  caller() { return this.env.appos.caller() ?? null; }
+  async people() { return this.env.appos.people(); }
+  accessEvents() { return this.ctx.storage.kv.get("access") ?? []; }
+  failAccess(n) { this.ctx.storage.kv.put("fail-access", n); }
+  onAccess(event) {
+    const left = this.ctx.storage.kv.get("fail-access") ?? 0;
+    if (left > 0) { this.ctx.storage.kv.put("fail-access", left - 1); throw new Error("not now"); }
+    this.ctx.storage.kv.put("access", [...(this.ctx.storage.kv.get("access") ?? []), { ...event, caller: this.env.appos.caller() ?? null }]);
+  }
 }
 `;
 
