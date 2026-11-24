@@ -384,6 +384,13 @@ export default {
       res = await cloud(request, env, ctx);
     } else if (pathname.startsWith("/api/")) {
       res = new Response("Not found\n", { status: 404 });
+    } else if (pathname === "/.well-known/oauth-protected-resource") {
+      // Protected resource metadata (RFC 9728): who signs people in for this origin's APIs. A CLI given a URL here
+      // (an actor's CLI URL) reads the issuer from it, as it takes a personal host, which names none, for its own.
+      const iss = issuerOf(env);
+      res = iss
+        ? Response.json({ resource: new URL(request.url).origin, authorization_servers: [new URL(iss).origin] }, { headers: { "Cache-Control": "public, max-age=300" } })
+        : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
     } else if (pathname === "/oauth-client.json") {
       res = Response.json(clientMetadata(new URL(request.url).origin), { headers: { "Cache-Control": "public, max-age=300" } });
     } else if (isStorePath(pathname)) {

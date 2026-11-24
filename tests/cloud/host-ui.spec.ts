@@ -56,6 +56,14 @@ async function mockHost(page: Page, { host = HOST, approve = true, state }: { ho
   return seen;
 }
 
+test("the protected resource metadata names the accounts issuer, so a CLI finds it from any URL here", async ({ request, baseURL }) => {
+  const res = await request.get("/.well-known/oauth-protected-resource");
+  expect(res.status()).toBe(200);
+  const body = await res.json();
+  expect(body.resource).toBe(baseURL);
+  expect(body.authorization_servers).toEqual([expect.stringMatching(/^http:\/\/(localhost|127\.0\.0\.1):10125$/)]);
+});
+
 test("the shell's client metadata document names it and where hosts send the user back", async ({ request, baseURL }) => {
   const res = await request.get("/oauth-client.json");
   expect(res.status()).toBe(200);

@@ -123,7 +123,9 @@ nothing.
   - `GET /api/auth/oauth2/userinfo` with the access token;
   - access tokens are short-lived; refresh tokens rotate.
   A CLI signs in with `aui-auth/cli`, `cli({ issuer, clientId: origin, audience: origin, app: origin })`:
-  against the cloud the issuer is accounts; against a personal host it is the host's own origin.
+  against the cloud the issuer is accounts; against a personal host it is the host's own origin. A CLI given
+  only a URL on a host finds the issuer there: `GET <origin>/.well-known/oauth-protected-resource` (RFC 9728)
+  lists it in `authorization_servers`; a host that serves no such document is its own issuer.
 - **Ids.** The id an actor sees for a person (`x-appos-user`, `identity.user`, `instance.owner`, `members()`,
   `profiles()`) is the adapter's `Person.id`, the same string on every request and in every actor of that
   host. How a host keys its own records is its business. A host that used a fixed name for its one person
