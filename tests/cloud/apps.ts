@@ -110,6 +110,8 @@ export class Probe extends DurableObject {
   async notifyMe(title) { return this.env.appos.notify({ title }); }
   // This facet instance (new after a restart), and n env.appos calls.
   boot() { return (this.bootId ??= crypto.randomUUID()); }
+  // The runtime discards this facet (as when it evicts its isolate): its next call starts a new one.
+  reset() { this.ctx.abort(new Error("reset by the test")); }
   async platformCalls(n) { for (let i = 0; i < n; i++) await this.env.appos.members(); return n; }
   // Who calls, as the platform says; what it heard about access; everyone who held a role.
   caller() { return this.env.appos.caller() ?? null; }

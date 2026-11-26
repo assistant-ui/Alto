@@ -76,7 +76,7 @@ import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, lowered
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { HookRelay, relayRoute } from "./relay";
 import { SignInRenewals } from "./renewals";
-import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules } from "./runtime";
+import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules, isUnattached } from "./runtime";
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
@@ -1472,6 +1472,9 @@ export class AppRunner extends DurableObject<Env> {
     }
     this.#facetHash = running.bundleHash;
     const facet = this.ctx.facets.get("app", async () => {
+      // The runtime starts the facet: on its own too (its isolate evicted, an abort), under a supervisor that attached
+      // the one before. This one has nothing attached yet.
+      this.#attached = false;
       // The cap is in the id: a warm isolate loaded with another cap is not reused.
       const worker = this.env.LOADER.get(`appos:${RUNTIME_VERSION}:${FACET_BUDGET.subRequests}:${running.bundleHash}`, async () => {
         const stored: { record: Deployed; code: string } | null = await this.#store(running.did).code(running.bundleHash);
@@ -1482,7 +1485,7 @@ export class AppRunner extends DurableObject<Env> {
           compatibilityDate: COMPATIBILITY_DATE,
           compatibilityFlags: ["nodejs_als"],
           mainModule: "appos.js",
-          modules: backendModules(stored.code, running.backend?.classes ?? []),
+          modules: backendModules(stored.code, running.backend?.classes ?? [], { attachFirst: true }),
           env: {},
           globalOutbound:
             running.network === "none"
@@ -1512,16 +1515,24 @@ export class AppRunner extends DurableObject<Env> {
    * that failed on the cap restarts it before the next one.
    */
   async #withFacet<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
-    const facet = await this.#facet();
-    const which = this.#budget.facet;
-    this.#busy++;
-    try {
-      return await fn(facet);
-    } catch (e) {
-      this.#budget.failed(e, which);
-      throw e;
-    } finally {
-      this.#busy--;
+    for (let again = false; ; again = true) {
+      const facet = await this.#facet();
+      const which = this.#budget.facet;
+      this.#busy++;
+      try {
+        return await fn(facet);
+      } catch (e) {
+        // A facet the runtime started again under this supervisor refuses the call before any app code runs
+        // (runtime.ts FACET_UNATTACHED): it is attached, and the call made once more.
+        if (!again && isUnattached(e)) {
+          this.#attached = false;
+          continue;
+        }
+        this.#budget.failed(e, which);
+        throw e;
+      } finally {
+        this.#busy--;
+      }
     }
   }
 

@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "9";
+export const RUNTIME_VERSION = "10";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -24,6 +24,14 @@ export const RESERVED_METHODS = [
   "onAccess",
 ];
 
+/**
+ * What a facet answers, before any app code runs, when a call reaches it with nothing attached (`attachFirst`): the
+ * runtime started it again on its own (its isolate evicted, an abort) under a supervisor that attached the one before.
+ * The supervisor then attaches this one and makes the call once more (worker.ts #withFacet).
+ */
+export const FACET_UNATTACHED = "appos: this LiveWorker's facet started again with nothing attached yet.";
+export const isUnattached = (e: unknown) => (e instanceof Error ? e.message : String(e)).includes(FACET_UNATTACHED);
+
 /** Source of appos.js. Kept as plain JS: it runs as is in the app's isolate. */
 const RUNTIME = String.raw`
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -31,6 +39,12 @@ import * as app from "./app.js";
 
 const RESERVED = new Set(__RESERVED__);
 const als = new AsyncLocalStorage();
+// A host that attaches before every call into the facet (the cloud) has a call with nothing attached refused.
+const ATTACH_FIRST = __ATTACH_FIRST__;
+const UNATTACHED = __UNATTACHED__;
+const attached = (self) => {
+  if (ATTACH_FIRST && !self.__apposState.platform) throw new Error(UNATTACHED);
+};
 
 function makeAppos(state) {
   const platform = () => {
@@ -198,6 +212,7 @@ function wrap(Base, name) {
      * caller. Throwing keeps the event queued: the platform tries again before the next request.
      */
     async __apposAccess(event) {
+      attached(this);
       const out = event.type === "revoked" || event.type === "left" || (event.type === "role" && event.was === "editor" && event.role === "viewer");
       if (out && typeof this.ctx.getWebSockets === "function") {
         for (const ws of this.ctx.getWebSockets("appos.user:" + event.user)) {
@@ -213,6 +228,7 @@ function wrap(Base, name) {
       return true;
     }
     fetch(request) {
+      attached(this);
       // A webhook delivery (the supervisor's own header; it strips x-appos-* from everything else): no user
       // stands behind it, so onWebhook runs with no caller and no roles, and checks the sender itself.
       if (request.headers.get("x-appos-webhook") === "1") {
@@ -230,6 +246,7 @@ function wrap(Base, name) {
       return als.run(user ? { user, roles, ...(via ? { via } : {}) } : undefined, () => handler.call(this, request));
     }
     async __apposRpc(method, args, caller) {
+      attached(this);
       const { user, roles, via } = caller ?? {};
       if (typeof method !== "string" || method.startsWith("_") || RESERVED.has(method)) {
         throw new Error("Method " + method + " can't be called.");
@@ -245,12 +262,14 @@ function wrap(Base, name) {
       return als.run({ user, roles: Array.isArray(roles) ? roles : [], ...(via === "cli" ? { via } : {}) }, () => fn.apply(this, Array.isArray(args) ? args : []));
     }
     async __apposScheduled(id, data, info) {
+      attached(this);
       if (typeof this.onSchedule !== "function") return false;
       const attempt = info?.attempt ?? 1;
       await als.run({ user: this.__apposState.info?.owner, roles: ["owner"], scheduled: id }, () => this.onSchedule(data, { id, attempt }));
       return true;
     }
     async __apposUpgrade(from, to) {
+      attached(this);
       if (typeof this.onUpgrade === "function") await this.onUpgrade(from, to);
       return true;
     }
@@ -263,14 +282,21 @@ function wrap(Base, name) {
 __EXPORTS__
 `;
 
-/** The modules for one verified backend. */
-export function backendModules(code: string, classes: string[]): Record<string, { js: string }> {
+/**
+ * The modules for one verified backend. `attachFirst`: the host attaches the facet (__apposAttach) before every call
+ * into it, so a call that finds nothing attached is refused with FACET_UNATTACHED before the app's code runs, for the
+ * host to attach it and call again; without it (a host that may call before attaching), such a call runs as it is.
+ */
+export function backendModules(code: string, classes: string[], options: { attachFirst?: boolean } = {}): Record<string, { js: string }> {
   const exports = classes
     .map((c) => `export const ${c} = wrap(app[${JSON.stringify(c)}], ${JSON.stringify(c)});`)
     .join("\n");
   return {
     "appos.js": {
-      js: RUNTIME.replace("__RESERVED__", JSON.stringify(RESERVED_METHODS)).replace("__EXPORTS__", exports),
+      js: RUNTIME.replace("__RESERVED__", JSON.stringify(RESERVED_METHODS))
+        .replace("__ATTACH_FIRST__", JSON.stringify(!!options.attachFirst))
+        .replace("__UNATTACHED__", JSON.stringify(FACET_UNATTACHED))
+        .replace("__EXPORTS__", exports),
     },
     "app.js": { js: code },
   };

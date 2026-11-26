@@ -234,6 +234,27 @@ test.describe("subrequest budget", () => {
   });
 });
 
+test.describe("a facet the runtime starts again", () => {
+  // The runtime may start a LiveWorker's facet again on its own (its isolate evicted, an abort), under a supervisor
+  // that attached the old one. Its next call still finds env.appos ready: a request, an RPC, a schedule.
+  test("its first call after the restart runs with env.appos attached", async () => {
+    const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+    const alice = await Frame.open(await Shell.as(`r-${uniq()}`), app, "1.0.0");
+    const a = await alice.liveWorker();
+    const first = (await alice.rpc<string>(a, "boot")).result;
+    expect((await alice.rpc<{ className: string }>(a, "instance")).result?.className).toBe("Probe");
+    await alice.rpc(a, "reset");
+    const after = await alice.rpc<{ className: string }>(a, "instance");
+    expect(after.body).toMatchObject({ result: { className: "Probe" } });
+    expect((await alice.rpc<string>(a, "boot")).result).not.toBe(first);
+    // A request's first try after another restart: the same.
+    await alice.rpc(a, "reset");
+    const claims = await alice.json(`${a}/claims`);
+    expect(claims.status).toBe(200);
+    expect(claims.body.app).toBe(app.did);
+  });
+});
+
 test.describe("webhooks", () => {
   test("a LiveWorker's webhook URL delivers a POST to onWebhook with no caller; nothing else reaches it", async () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
