@@ -13,7 +13,7 @@ import { closeTab, getTabs, openTab, setTabInfo, takeStartPath, useTabInfo, useT
 import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
 import { can } from "../lib/wm";
 import { updateApp } from "../lib/apps";
-import { appForLaunch, checkOnOpen } from "../lib/updates";
+import { appForOpen } from "../lib/updates";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, updateLiveFile, type LiveFile } from "../lib/live-files";
 import { isBrowserId, isBuiltinId, isStoreId, isTerminalId } from "../terminal/bridge";
 import { StorePane } from "../store/StorePane";
@@ -37,9 +37,8 @@ export function AppRoute() {
       const appId = g?.app ?? id;
       // Selecting its tab uses it too: opening the app comes back to it (decision 26).
       if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
-      // Opening a file (not selecting its open tab) checks its app for an update.
+      // Opening a file (not selecting its open tab). Its frame checks the app for an update (AppPane).
       if (!opening) return;
-      checkOnOpen(appId);
       void updateApp(appId, { lastOpenedAt: Date.now() });
     });
   }, [id]);
@@ -162,18 +161,26 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
     let appId: string | undefined;
     const keep = (a: InstalledApp | undefined) =>
       setApp((current) => (current && a && current.hash === a.hash ? current : (a ?? null)));
-    // A verified update that waited for the app to close applies first.
+    // The frame opens on the newest build: an update that waited applies first, and the app's feed is checked
+    // (briefly), so the frame doesn't relaunch with a newer build a few seconds in. Changes to the apps meanwhile
+    // don't launch it; they're read once it opens.
+    let opened = false;
+    let changed = false;
+    const reread = () => void (appId && getApp(appId).then(keep));
     void getLiveFile(id)
       .then(async (g) => {
         if (!g) return keep(undefined);
         appId = g.app;
         setLiveFile(g);
-        keep(await appForLaunch(g.app));
+        keep(await appForOpen(g.app));
+        opened = true;
+        if (changed) reread();
       })
       .catch((e: Error) => setError(e.message));
     // A push or promote can replace the bundle while the app is open: reload.
     const offApps = onAppsChanged(() => {
-      if (appId) void getApp(appId).then(keep);
+      if (opened) reread();
+      else changed = true;
     });
     // A renamed live file shows its new title.
     const offLiveFiles = onLiveFilesChanged(() => void getLiveFile(id).then((g) => g && setLiveFile(g)));

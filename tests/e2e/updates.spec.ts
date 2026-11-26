@@ -119,7 +119,8 @@ class Publisher {
     );
     writeFileSync(
       join(this.app, "app.js"),
-      `const show = () => (document.getElementById("note").textContent = "Note: " + (localStorage.getItem("note") ?? "none"));
+      `console.log("updater opened " + document.getElementById("v").textContent);
+const show = () => (document.getElementById("note").textContent = "Note: " + (localStorage.getItem("note") ?? "none"));
 document.getElementById("save").onclick = () => { localStorage.setItem("note", document.getElementById("text").value); show(); };
 show();
 // appos.checkForUpdate(), as the SDK sends it.
@@ -268,15 +269,57 @@ test("a closed app updates now, an open one too (it relaunches); data survives",
   await expectRunning(page, "1.2.0");
 });
 
-test("opening an app finds its update and applies it at once", async ({ page }) => {
+/** The versions the app's frame opened on, in order (its script logs each start). */
+function versionsOpened(page: Page) {
+  const opened: string[] = [];
+  page.on("console", (m) => {
+    const v = /^updater opened Version (.+)$/.exec(m.text())?.[1];
+    if (v) opened.push(v);
+  });
+  return opened;
+}
+
+test("opening an app finds its update first and opens on it, with no relaunch", async ({ page }) => {
   const { pub, key } = await installV1(page, "onopen");
   await pub.publish("1.1.0", key);
   await closeActiveTab(page);
   served.length = 0;
+  const opened = versionsOpened(page);
   await openApp(page, NAME);
-  await expect.poll(() => served.filter((p) => p.endsWith("/onopen/updater-1.1.0.swbn")).length).toBe(1);
-  // The open app relaunches with it: no waiting for the next launch.
   await expectRunning(page, "1.1.0");
+  expect(served.filter((p) => p.endsWith("/onopen/updater-1.1.0.swbn")).length).toBe(1);
+  // 1.0.0 never ran, and the frame doesn't relaunch.
+  await page.waitForTimeout(1500);
+  expect(opened).toEqual(["1.1.0"]);
+
+  // A reload brings the tab back, and its frame checks first too.
+  await pub.publish("1.2.0", key);
+  opened.length = 0;
+  await page.reload();
+  await expectRunning(page, "1.2.0");
+  await page.waitForTimeout(1500);
+  expect(opened).toEqual(["1.2.0"]);
+});
+
+test("a feed that doesn't answer holds the open only briefly; its update applies later", async ({ page }) => {
+  const { pub, key } = await installV1(page, "slowfeed");
+  await pub.publish("1.1.0", key);
+  await closeActiveTab(page);
+  // The feed answers after 4 s: the frame opens on 1.0.0 first, then relaunches with 1.1.0.
+  await page.route(
+    (url) => url.pathname === "/__appos/fetch-update" && url.searchParams.get("type") === "manifest",
+    async (route) => {
+      await new Promise((r) => setTimeout(r, 4000));
+      await route.fallback();
+    },
+  );
+  const opened = versionsOpened(page);
+  const start = Date.now();
+  await openApp(page, NAME);
+  await expectRunning(page, "1.0.0");
+  expect(Date.now() - start).toBeLessThan(4000);
+  await expectRunning(page, "1.1.0");
+  expect(opened).toEqual(["1.0.0", "1.1.0"]);
 });
 
 test("the app asks for its newest build (appos.checkForUpdate): what its feed lists applies at once, whatever the setting", async ({ page }) => {

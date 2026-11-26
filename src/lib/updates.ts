@@ -24,8 +24,9 @@
 // erased: an update signed by an unpinned key fails instead of offering a
 // takeover.
 //
-// When: on app open, every CHECK_INTERVAL_MS while appOS is open, and
-// "Check for updates" in App info.
+// When: as an app's frame opens (it waits a moment for the check, so it
+// opens on a newer build instead of relaunching with it: appForOpen), every
+// CHECK_INTERVAL_MS while appOS is open, and "Check for updates" in App info.
 import {
   getApp,
   listApps,
@@ -376,9 +377,13 @@ async function recordFailure(id: string, error: unknown): Promise<CheckResult> {
 
 /**
  * Checks one app for an update. `manual` checks even when updates are off,
- * and then only offers what it finds.
+ * and then only offers what it finds. `onFeed` hears, once the feed is read,
+ * whether a newer build will now be installed.
  */
-export function checkForUpdate(id: string, { manual = false }: { manual?: boolean } = {}): Promise<CheckResult> {
+export function checkForUpdate(
+  id: string,
+  { manual = false, onFeed }: { manual?: boolean; onFeed?: (newer: boolean) => void } = {},
+): Promise<CheckResult> {
   return once(id, async () => {
     const stored = await getApp(id);
     if (!stored) return { status: "skipped" };
@@ -393,6 +398,7 @@ export function checkForUpdate(id: string, { manual = false }: { manual?: boolea
       const entries = parseUpdateManifest(await res.json(), url.href, DEV_ORIGINS);
       await updateApp(id, { updates: { lastCheck: Date.now(), lastError: undefined } });
       const best = pickUpdate(entries, releaseOf(app));
+      onFeed?.(best !== undefined && mode === "auto");
       if (!best) {
         await updateApp(id, { updates: { available: undefined } }, { notify: true });
         return { status: "none" };
@@ -541,12 +547,40 @@ export function startUpdateChecks(): () => void {
   };
 }
 
-/** An open's check waits this long, so it never competes with the launch. */
-const OPEN_CHECK_DELAY_MS = 2000;
+/** How long an opening frame waits for the app's feed to answer before it launches the installed build. */
+export const OPEN_FEED_MS = 1500;
+/** Once the feed lists a newer build, how long the frame waits for it to download and install. */
+export const OPEN_UPDATE_MS = 8000;
+const openChecks = new Map<string, Promise<void>>();
 
-/** Called when an app is opened (a new tab, not selecting an open one). */
-export function checkOnOpen(id: string) {
-  setTimeout(() => void checkForUpdate(id), OPEN_CHECK_DELAY_MS);
+/**
+ * The app to launch as its frame opens (a new tab, or a tab back after a reload): appForLaunch's, after the app's
+ * feed is checked. The frame shows "Opening…" meanwhile. Without the wait, the installed build opened and the frame
+ * relaunched with the newer one a few seconds in (a Board that ships every merge did it on most opens). The wait is
+ * bounded: a feed that doesn't answer in OPEN_FEED_MS, or a newer build not installed in OPEN_UPDATE_MS, leaves the
+ * installed build to open, and the update applies when it lands (the frame relaunches, as before). Tabs of the same
+ * app share one wait.
+ */
+export async function appForOpen(id: string): Promise<InstalledApp | undefined> {
+  const app = await appForLaunch(id);
+  if (!app) return app;
+  let wait = openChecks.get(id);
+  if (!wait) {
+    wait = checkBeforeOpen(id).finally(() => openChecks.delete(id));
+    openChecks.set(id, wait);
+  }
+  await wait;
+  return getApp(id);
+}
+
+async function checkBeforeOpen(id: string) {
+  const timer = (ms: number) => new Promise<"late">((r) => setTimeout(() => r("late"), ms));
+  let feedAnswered!: (newer: boolean) => void;
+  const answered = new Promise<boolean>((r) => (feedAnswered = r));
+  const check = checkForUpdate(id, { onFeed: feedAnswered });
+  // A check already running (the background scan) is joined without onFeed: then only its end counts.
+  const first = await Promise.race([answered, check.then(() => "done" as const), timer(OPEN_FEED_MS)]);
+  if (first === true) await Promise.race([check, timer(OPEN_UPDATE_MS)]);
 }
 
 /** Text for App info's update status. */
