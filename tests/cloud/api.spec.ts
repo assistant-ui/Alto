@@ -345,6 +345,65 @@ test.describe("versions and upgrades", () => {
     expect(info.pending ?? null).toBeNull();
   });
 
+  /**
+   * A backend whose onUpgrade is a data migration that takes `slowMs` (a wait the facet's other calls can run during)
+   * and throws on its first `failTimes` tries. Its tries are kept in its own storage, so the test sees each one.
+   */
+  const MIGRATING = (version: string, { slowMs = 0, failTimes = 0 } = {}) => `
+import { DurableObject } from "cloudflare:workers";
+export class Probe extends DurableObject {
+  version() { return ${JSON.stringify(version)}; }
+  state() { return { version: ${JSON.stringify(version)}, migrated: this.ctx.storage.kv.get("migrated") ?? [], tries: this.ctx.storage.kv.get("tries") ?? 0 }; }
+  reset() { this.ctx.abort(new Error("reset by the test")); }
+  async onUpgrade(from, to) {
+    const tries = (this.ctx.storage.kv.get("tries") ?? 0) + 1;
+    this.ctx.storage.kv.put("tries", tries);
+    if (tries <= ${failTimes}) throw new Error("This migration fails.");
+    await new Promise((r) => setTimeout(r, ${slowMs}));
+    this.ctx.storage.kv.put("migrated", [...(this.ctx.storage.kv.get("migrated") ?? []), from + "->" + to]);
+  }
+}
+`;
+
+  test("onUpgrade finishes before the new build serves anything: a call that comes while it runs waits for it", async () => {
+    const signer = await newSigner();
+    const v1 = await makeApp({ signer, version: "1.0.0", backend: MIGRATING("1.0.0") });
+    const v2 = await makeApp({ signer, version: "1.1.0", backend: MIGRATING("1.1.0", { slowMs: 3_000 }) });
+    const shell = await Shell.as(`own-${uniq()}`);
+    const f1 = await Frame.open(shell, v1, "1.0.0");
+    const a = await f1.liveWorker();
+    expect((await f1.rpc(a, "version")).result).toBe("1.0.0");
+    const f2 = await Frame.open(shell, v2, "1.1.0");
+    // The owner's build 1.1.0 moves it; its migration takes 3 s. A second call, from the page still on 1.0.0, comes
+    // during it.
+    const moving = f2.rpc(a, "version");
+    await new Promise((r) => setTimeout(r, 1_000));
+    const during = await f1.rpc(a, "state");
+    expect(during.result).toEqual({ version: "1.1.0", migrated: ["1.0.0->1.1.0"], tries: 1 });
+    expect((await moving).result).toBe("1.1.0");
+  });
+
+  test("an onUpgrade that throws runs again before the next call; the new build serves only once it succeeded, and never runs it twice", async () => {
+    const signer = await newSigner();
+    const v1 = await makeApp({ signer, version: "1.0.0", backend: MIGRATING("1.0.0") });
+    const v2 = await makeApp({ signer, version: "1.1.0", backend: MIGRATING("1.1.0", { failTimes: 1 }) });
+    const shell = await Shell.as(`own-${uniq()}`);
+    const f1 = await Frame.open(shell, v1, "1.0.0");
+    const a = await f1.liveWorker();
+    expect((await f1.rpc(a, "version")).result).toBe("1.0.0");
+    const f2 = await Frame.open(shell, v2, "1.1.0");
+    const failed = await f2.rpc(a, "version");
+    expect(failed.status).toBe(500);
+    expect(failed.error).toBe("upgrade-failed");
+    expect(failed.body.message).toMatch(/onUpgrade\(1\.0\.0, 1\.1\.0\) failed: This migration fails/);
+    // The next call runs it again (it succeeds), then is served.
+    expect((await f2.rpc(a, "state")).result).toEqual({ version: "1.1.0", migrated: ["1.0.0->1.1.0"], tries: 2 });
+    // A new facet (as when the runtime evicts it) and later calls run nothing again.
+    await f2.rpc(a, "reset");
+    expect((await f2.rpc(a, "state")).result).toEqual({ version: "1.1.0", migrated: ["1.0.0->1.1.0"], tries: 2 });
+    expect((await f1.rpc(a, "state")).result).toEqual({ version: "1.1.0", migrated: ["1.0.0->1.1.0"], tries: 2 });
+  });
+
   test("a member's request for a version the LiveWorker reached since is dropped, not offered to the owner", async () => {
     const signer = await newSigner();
     const v1 = await makeApp({ signer, version: "1.0.0" });

@@ -654,7 +654,12 @@ update. Keep local data versioned: an IndexedDB `version` with
     include the signer, and the signer is pinned or endorsed by a pinned key
     (`checkIdentity` with the running identity; no takeover in the cloud);
   - must be a higher build. Nothing moves an instance to a lower one;
-  - restarts the facet with the new class, then calls `onUpgrade(from, to)`.
+  - restarts the facet with the new class. `onUpgrade(from, to)` runs once,
+    before anything else reaches the new build (calls that come meanwhile
+    wait for it), from the build that last ran: `from` is that build's
+    version, even when a build in between never ran. If it throws, it runs
+    again before the next call, and nothing reaches the new build until it
+    succeeds, so it must be safe to run twice.
 - Statewire LiveWorkers also negotiate their wire version (`Statewire-Version`,
   `Statewire-Protocol`) on top of this.
 

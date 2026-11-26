@@ -60,7 +60,10 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
 | `host` | `call(name, payload)` → the host's JSON answer: the host's own services for this app, by name. Undefined where the host offers none (the cloud offers none), so an app checks for it. A host that offers calls attaches the LiveWorker with `info.hostCalls: true` and answers `platform.hostCall(name, payload)`; names and payloads are between that host and the app, JSON only. For a name it does not offer, a host answers `{ refused: "unknown_call", message: "This host has no <name>." }` and never throws, so an app can tell a missing service from a failed one (the Board app answers its own caller `capability_off`) |
 
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
-  `onWebhook(request)`.
+  `onWebhook(request)`. `onUpgrade` runs once per move to a higher build, before anything else reaches that build,
+  whichever request comes first; `from` is the build that last ran. A host keeps that build in its own durable state
+  (not with the request that moved it) and runs the hook again before the next call when it throws. A LiveWorker's
+  first build runs none.
 - **`title()`**, optional: the file's name, a string. The shell's Open sheet calls it through `_rpc` as the
   person picking, and shows it; nothing stores it.
 - **Limits** (the same numbers on every host): 5 s of CPU per invocation, 256 MB storage, 100 pending

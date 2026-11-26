@@ -325,6 +325,12 @@ const listedKey = (e: UpdateEntry) => `${e.build ?? ""}:${e.version}:${e.hash ??
 /** A feed's bundle that isn't what the feed says (unsigned, another build, another hash): not tried again. */
 class ListedBundleRefused extends Error {}
 
+/** The running build's onUpgrade threw: nothing reaches that build until it succeeds (AppRunner #upgraded). */
+class UpgradeFailed extends Error {}
+
+/** The build that last ran a LiveWorker's facet (its onUpgrade done): the supervisor's "ran". */
+type Ran = { bundleHash: string; version: string; build?: number };
+
 // --- Platform key
 
 let keyCache: Promise<{ signing: SigningKey; verifying: VerifyingKey }> | undefined;
@@ -984,6 +990,8 @@ export class AppRunner extends DurableObject<Env> {
   #budget: FacetBudget;
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
+  /** The running build's onUpgrade while it runs: every call into the facet waits for it (#upgraded). */
+  #upgrading?: Promise<void>;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -1037,7 +1045,7 @@ export class AppRunner extends DurableObject<Env> {
     }
     const res = await this.#handle(request, call).catch((e) => {
       log("runner-error", { app: call.app, message: e instanceof Error ? e.stack : String(e) });
-      return fail("backend-error", e instanceof Error ? e.message : String(e), 500);
+      return fail(e instanceof UpgradeFailed ? "upgrade-failed" : "backend-error", e instanceof Error ? e.message : String(e), 500);
     });
     log("request", {
       app: call.app,
@@ -1125,6 +1133,7 @@ export class AppRunner extends DurableObject<Env> {
         );
         return json({ result: result === undefined ? null : result });
       } catch (e) {
+        if (e instanceof UpgradeFailed) throw e;
         return fail("rpc-error", e instanceof Error ? e.message : String(e), 400);
       }
     }
@@ -1419,7 +1428,8 @@ export class AppRunner extends DurableObject<Env> {
   /**
    * Switches the instance to a stored bundle: the DID's current keys must
    * include a signer the instance already trusts (pinned, or endorsed by a
-   * pinned key), and the version must be higher. Then onUpgrade runs.
+   * pinned key), and the version must be higher. Its onUpgrade runs before
+   * the next call into the facet (#upgraded), whichever call that is.
    */
   async #upgradeTo(hash: string, reason: string): Promise<boolean> {
     const running = this.#running()!;
@@ -1438,14 +1448,13 @@ export class AppRunner extends DurableObject<Env> {
       }
       throw e;
     }
-    // A concurrent request switched the instance while the identity check ran: one upgrade, one onUpgrade.
+    // A concurrent request switched the instance while the identity check ran: one upgrade.
     const now = this.#running()!;
     if (now.bundleHash !== running.bundleHash) return now.bundleHash === record.bundleHash;
     const next: Deployed = { ...record, identity, highest: releaseOf(record) };
     this.#kv.put("running", next);
     this.#kv.delete("pending");
     log("upgraded", { app: record.did, from: running.version, to: record.version, reason });
-    await this.#withFacet((facet) => facet.__apposUpgrade(running.version, record.version));
     return true;
   }
 
@@ -1532,8 +1541,46 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * One call into the facet. The facet restarts only between such calls (unless it is over its cap), and a call
-   * that failed on the cap restarts it before the next one.
+   * The running build's onUpgrade(from, to), exactly once, before anything else reaches that build: "ran" is the build
+   * that last ran here, kept in this supervisor's storage, and a call into the facet on a newer build runs the hook
+   * first; every call that comes meanwhile waits for it. A hook that throws leaves "ran" where it was (its writes so
+   * far stay: it should be safe to run again), and the next call runs it again; until it succeeds, nothing reaches
+   * that build. No "ran" (a new LiveWorker, or one from before it was kept): the running build is recorded, no hook.
+   */
+  #upgraded(facet: FacetStub): Promise<void> {
+    if (this.#kv.get<Ran>("ran")?.bundleHash === this.#running()!.bundleHash) return Promise.resolve();
+    if (!this.#upgrading) {
+      const run = this.#upgrade(facet);
+      this.#upgrading = run;
+      const done = () => {
+        if (this.#upgrading === run) this.#upgrading = undefined;
+      };
+      run.then(done, done);
+    }
+    return this.#upgrading;
+  }
+
+  async #upgrade(facet: FacetStub): Promise<void> {
+    const running = this.#running()!;
+    const ran = this.#kv.get<Ran>("ran");
+    if (ran?.bundleHash === running.bundleHash) return;
+    if (ran && releaseLess(releaseOf(ran), releaseOf(running))) {
+      try {
+        await facet.__apposUpgrade(ran.version, running.version);
+      } catch (e) {
+        // A facet the runtime started again refused it before any app code ran: #withFacet attaches it and calls again.
+        if (isUnattached(e)) throw e;
+        const message = e instanceof Error ? e.message : String(e);
+        log("upgrade-hook-failed", { app: running.did, from: ran.version, to: running.version, message });
+        throw new UpgradeFailed(`The app's onUpgrade(${ran.version}, ${running.version}) failed: ${message}`);
+      }
+    }
+    this.#kv.put("ran", { bundleHash: running.bundleHash, version: running.version, ...(running.build !== undefined && { build: running.build }) } satisfies Ran);
+  }
+
+  /**
+   * One call into the facet, after the running build's onUpgrade (#upgraded). The facet restarts only between such
+   * calls (unless it is over its cap), and a call that failed on the cap restarts it before the next one.
    */
   async #withFacet<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
     for (let again = false; ; again = true) {
@@ -1541,6 +1588,7 @@ export class AppRunner extends DurableObject<Env> {
       const which = this.#budget.facet;
       this.#busy++;
       try {
+        await this.#upgraded(facet);
         return await fn(facet);
       } catch (e) {
         // A facet the runtime started again under this supervisor refuses the call before any app code runs
@@ -1937,6 +1985,8 @@ export class AppRunner extends DurableObject<Env> {
         sent++;
       }
     } catch (err) {
+      // The running build's onUpgrade failed: this request fails with it (and its access events wait).
+      if (err instanceof UpgradeFailed) throw err;
       log("access-error", { app: meta.app, message: err instanceof Error ? err.message : String(err) });
     } finally {
       const now = this.#kv.get<AccessEvent[]>("access-queue") ?? [];
