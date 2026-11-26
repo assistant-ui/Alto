@@ -70,7 +70,7 @@ function set(next: Account) {
  * backend call waits on it, so it is bounded: an answer that never came left a Board saying "Connecting to the
  * board…" for good (AUI-323).
  */
-export const SESSION_ANSWER_MS = 4_000;
+export const SESSION_ANSWER_MS = 3_000;
 /** A sign-in that couldn't be read is read again by the next ask this long after. */
 export const SESSION_RETRY_MS = 3_000;
 

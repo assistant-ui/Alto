@@ -85,7 +85,7 @@ describe("what a frame's backend call says about access", () => {
   const json = (status: number, body: unknown) => Response.json(body, { status });
   test("signed out, unreachable and not a member of a LiveWorker; an answer is ok", async () => {
     const { accessOf } = await import("../../src/lib/backend");
-    expect(await accessOf(json(401, { error: "signed-out" }), "/actor/cloud-Board-k/_info")).toEqual({ state: "signed-out" });
+    expect(await accessOf(json(401, { error: "signed-out" }), "/actor/cloud-Board-k/_info")).toEqual({ state: "signed-out", liveWorker: "cloud-Board-k" });
     expect(await accessOf(json(503, { error: "unreachable" }), "/actors")).toEqual({ state: "unreachable" });
     expect(await accessOf(json(403, { error: "not-member" }), "/actor/cloud-Board-k/_info")).toEqual({ state: "not-member", liveWorker: "cloud-Board-k" });
     expect(await accessOf(json(200, {}), "/actor/cloud-Board-k/_info")).toEqual({ state: "ok", liveWorker: "cloud-Board-k" });

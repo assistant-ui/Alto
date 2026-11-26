@@ -243,13 +243,10 @@ async function aiRefusedSince(did: string, since: string): Promise<string | null
 }
 
 /**
- * What a frame's backend call found about the person's access: an answer (`liveWorker`: the LiveWorker it went to),
- * signed out, the sign-in not readable just now, or not a member of a LiveWorker. Other refusals say nothing of it.
+ * What a frame's backend call found about the person's access: an answer, signed out, the sign-in not readable just
+ * now, or not a member. `liveWorker`: the LiveWorker the call went to. Other refusals say nothing of it.
  */
-export type Access =
-  | { state: "ok"; liveWorker?: string }
-  | { state: "signed-out" | "unreachable" }
-  | { state: "not-member"; liveWorker: string };
+export type Access = { state: "ok" | "signed-out" | "unreachable" | "not-member"; liveWorker?: string };
 
 const liveWorkerOf = (path: string) => {
   const m = /^\/actor\/([^/?]+)/.exec(path);
@@ -259,12 +256,13 @@ const liveWorkerOf = (path: string) => {
 /** What an answer to a frame's backend call at `path` says about the person's access. Exported for tests. */
 export async function accessOf(res: Response, path: string): Promise<Access | undefined> {
   const liveWorker = liveWorkerOf(path);
-  if (res.ok || res.status === 101) return { state: "ok", ...(liveWorker && { liveWorker }) };
+  const at = (state: Access["state"]): Access => ({ state, ...(liveWorker && { liveWorker }) });
+  if (res.ok || res.status === 101) return at("ok");
   if (res.status !== 401 && res.status !== 403 && res.status !== 503) return undefined;
   const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
-  if (res.status === 401 && err?.error === "signed-out") return { state: "signed-out" };
-  if (res.status === 503 && err?.error === "unreachable") return { state: "unreachable" };
-  if (res.status === 403 && err?.error === "not-member" && liveWorker) return { state: "not-member", liveWorker };
+  if (res.status === 401 && err?.error === "signed-out") return at("signed-out");
+  if (res.status === 503 && err?.error === "unreachable") return at("unreachable");
+  if (res.status === 403 && err?.error === "not-member" && liveWorker) return at("not-member");
   return undefined;
 }
 
@@ -314,7 +312,7 @@ export function serveBackend(
       const access = await accessOf(res, m.path);
       if (access) onAccess?.(access);
       // The person lost their role in this LiveWorker (revoked, or they left elsewhere): the shell tells the page.
-      if (access?.state === "not-member") onAccessLost?.(access.liveWorker);
+      if (access?.state === "not-member" && access.liveWorker) onAccessLost?.(access.liveWorker);
       const headers = [...res.headers].filter(([k]) => !/^x-appos-ai-/i.test(k));
       send({ op: "head", id: m.id, status: res.status, statusText: res.statusText, headers });
       if (res.body) {
@@ -370,7 +368,8 @@ export function serveBackend(
       };
     } catch (e) {
       const code = (e as { code?: string })?.code;
-      if (code === "signed-out" || code === "unreachable") onAccess?.({ state: code });
+      const liveWorker = liveWorkerOf(m.path);
+      if (code === "signed-out" || code === "unreachable") onAccess?.({ state: code, ...(liveWorker && { liveWorker }) });
       send({ op: "error", id: m.id, code: code ?? "network", message: e instanceof Error ? e.message : String(e) });
     }
   }

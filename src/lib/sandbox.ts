@@ -500,13 +500,13 @@ export function launch(
             // A request found the person no longer on the file: the page hears it (appos.onAccess).
             (liveWorker) => post({ type: "appos:access", actor: liveWorker, role: null }),
             // And the shell says what's wrong over the frame (AppView): signed out, the wrong account, no answer.
-            // Not a member is about the file's own LiveWorkers, and only an answer from one of them clears it.
+            // Only about the file's own LiveWorkers (an app that only lists files signed out says nothing); any answer
+            // clears signed out and unreachable, and only one from the file's clears not a member.
             (access) => {
-              const file = new Set([liveFile?.actor, ...(liveFile?.actors ?? [])]);
-              if (access.state === "not-member") {
-                if (file.has(access.liveWorker)) found("not-member");
-              } else if (access.state !== "ok") found(access.state);
-              else if (problem !== "not-member" || (access.liveWorker && file.has(access.liveWorker))) found(null);
+              const own = !!access.liveWorker && [liveFile?.actor, ...(liveFile?.actors ?? [])].includes(access.liveWorker);
+              if (access.state !== "ok") {
+                if (own) found(access.state);
+              } else if (problem !== "not-member" || own) found(null);
             },
           ),
         );
