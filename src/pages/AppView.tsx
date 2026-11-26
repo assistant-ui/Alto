@@ -136,6 +136,8 @@ export function TabPane({ id, active, windowed, side }: { id: string; active: bo
 
 function AppPane({ id, active, windowed, side }: { id: string; active: boolean; windowed?: boolean; side?: boolean }) {
   const [app, setApp] = useState<InstalledApp | null | undefined>(undefined);
+  /** The installed app as the open found it: its name and icon while the open waits for an update. */
+  const [installed, setInstalled] = useState<InstalledApp | undefined>(undefined);
   const [liveFile, setLiveFile] = useState<LiveFile | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
@@ -172,6 +174,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
         if (!g) return keep(undefined);
         appId = g.app;
         setLiveFile(g);
+        void getApp(g.app).then((a) => a && setInstalled(a));
         keep(await appForOpen(g.app));
         opened = true;
         if (changed) reread();
@@ -221,25 +224,27 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, generation]);
 
-  // What the header tab shows: name, icon, tooltip and test hooks.
-  const verified = identity ?? app?.sandbox?.identity;
+  // What the header tab shows: name, icon, tooltip and test hooks. While the open waits for an update, the installed
+  // app's.
+  const shown = app ?? installed;
+  const verified = identity ?? shown?.sandbox?.identity;
   useEffect(() => {
-    if (!app) return;
-    const origin = sandboxOrigin(app.key);
+    if (!shown) return;
+    const origin = sandboxOrigin(shown.key);
     setTabInfo(id, {
-      name: liveFile ? liveFileTitle(liveFile, app) : app.name,
-      icon: app.icon,
-      appKey: app.key,
+      name: liveFile ? liveFileTitle(liveFile, shown) : shown.name,
+      icon: shown.icon,
+      appKey: shown.key,
       origin,
-      publisher: publisherLabel({ ...app, verifiedId: verified?.id }).text,
+      publisher: publisherLabel({ ...shown, verifiedId: verified?.id }).text,
       openMs: timing?.ms,
       openPath: timing?.path,
       error: error ?? undefined,
       title: [
-        liveFile ? liveFileTitle(liveFile, app) : app.name,
-        publisherLabel({ ...app, verifiedId: verified?.id }).text,
-        `DID: ${app.bundleId}`,
-        `From: ${sourceLabel(app)}`,
+        liveFile ? liveFileTitle(liveFile, shown) : shown.name,
+        publisherLabel({ ...shown, verifiedId: verified?.id }).text,
+        `DID: ${shown.bundleId}`,
+        `From: ${sourceLabel(shown)}`,
         `Origin: ${origin}`,
         verified?.keysChanged && "Keys changed since install",
         timing && `Opened in ${timing.ms} ms (${timing.path})`,
@@ -247,7 +252,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
         .filter(Boolean)
         .join("\n"),
     });
-  }, [id, app, liveFile, timing, verified, error]);
+  }, [id, shown, liveFile, timing, verified, error]);
 
   return (
     <div
@@ -282,7 +287,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
       ) : (
         !loaded && (
           <div className="app-message app-loading" role="status">
-            Opening {app?.name ?? "app"}…
+            Opening {shown?.name ?? "app"}…
           </div>
         )
       )}
