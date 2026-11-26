@@ -166,6 +166,8 @@ test.describe("cloud LiveWorkers follow their feed", () => {
     // refused as "at most 50", and one pruned a build for nothing).
     test.setTimeout(180_000);
     const s = await setup(1);
+    // More LiveWorkers make the prune ask more of them, as a busy app's store does: a wider window for the others.
+    for (let i = 0; i < 23; i++) await s.owner.liveWorker();
     const shell = await Shell.as(`uploader-${uniq()}`);
     const builds: { hash: string }[] = [];
     for (let b = 2; b <= 50; b++) {
