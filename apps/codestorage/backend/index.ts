@@ -1,0 +1,292 @@
+// CodeStorage's LiveWorker (appos.actors.Repo): each file is one git
+// repository, held in this LiveWorker's own SQLite (sqlfs.ts), and this
+// class's fetch() is its git server.
+//
+//   <file's address>/[<name>.git/]info/refs, git-upload-pack, git-receive-pack
+//       stock git: clone, fetch, pull, push (smart-http.ts). From the open web
+//       (its owner opened the file: appos.requestOpenWeb()) with a token this
+//       repository gave out, as the HTTP password; from appOS (a CLI's token)
+//       as its signed-in user. Owners and editors push; viewers fetch.
+//   /api/…  the app's own calls, signed in only (the platform names the user):
+//       refs, log, trees, files, commits, branches, uploads, bundles, the name,
+//       and each member's git tokens.
+//
+// Tokens are stored as SHA-256 hashes, shown once, and stop working when
+// revoked or when their person loses access to the file.
+import "../src/buffer";
+import { DurableObject, type DurableObjectState } from "cloudflare:workers";
+import { MovedError, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
+import { advertise, receivePack, uploadPack } from "./smart-http";
+import { SqlFs } from "./sqlfs";
+
+type Role = "owner" | "editor" | "viewer";
+interface Caller {
+  user?: string;
+  roles: Role[];
+  web?: true;
+}
+interface Env {
+  appos: {
+    caller(): Caller | undefined;
+    members(): Promise<{ owner: string; members: string[]; roles: Record<string, "editor" | "viewer"> }>;
+  };
+}
+
+const TOKEN_PREFIX = "csg_";
+const UPLOAD_PART = 1024 * 1024;
+const UPLOAD_MAX = 100 * 1024 * 1024;
+
+const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+const error = (status: number, code: string, message: string) => json({ error: code, message }, status);
+const bytes = (data: Uint8Array) => new Response(data as BodyInit, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+const sha256 = async (text: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+/** The password of an HTTP Basic credential (git sends the token there; any user name). */
+function basicPassword(header: string | null): string | undefined {
+  const m = /^Basic\s+(\S+)$/i.exec(header ?? "");
+  if (!m) return undefined;
+  try {
+    const text = atob(m[1]);
+    const i = text.indexOf(":");
+    const pass = i < 0 ? text : text.slice(i + 1);
+    // A token pasted as the user name with an empty password works too.
+    return pass || (i < 0 ? undefined : text.slice(0, i)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function bodyOf(request: Request): Promise<Uint8Array> {
+  if (!request.body) return new Uint8Array();
+  const gz = (request.headers.get("content-encoding") ?? "").toLowerCase() === "gzip";
+  const stream = gz ? request.body.pipeThrough(new DecompressionStream("gzip")) : request.body;
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+export class Repo extends DurableObject<Env> {
+  #fs: SqlFs;
+  #repo?: Promise<GitRepo<SqlFs>>;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.#fs = new SqlFs(ctx.storage.sql);
+    const sql = ctx.storage.sql;
+    sql.exec(`CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS uploads (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (id, n))`);
+  }
+
+  #git(): Promise<GitRepo<SqlFs>> {
+    return (this.#repo ??= GitRepo.open(this.#fs));
+  }
+
+  #rows(query: string, ...bindings: unknown[]) {
+    return this.ctx.storage.sql.exec(query, ...bindings).toArray();
+  }
+
+  #server(repo: GitRepo<SqlFs>) {
+    const storage = this.ctx.storage as unknown as { transactionSync<T>(fn: () => T): T };
+    return { repo, fs: this.#fs, transaction: <T>(fn: () => T) => storage.transactionSync(fn) };
+  }
+
+  /** The file's name, as Home, the picker and the Files app show it. */
+  title(): string | undefined {
+    return this.ctx.storage.kv.get<string>("name") ?? undefined;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    // A clone URL may end in <name>.git, so `git clone` names the folder.
+    const path = url.pathname.replace(/^\/[^/]+\.git(?=\/|$)/, "") || "/";
+    if (path === "/info/refs" || path === "/git-upload-pack" || path === "/git-receive-pack") return this.#gitRoute(request, url, path);
+    const caller = this.env.appos.caller();
+    // The open web reaches git, nothing else.
+    if (!caller?.user) return error(404, "not-found", "Not found.");
+    if (path.startsWith("/api/")) {
+      try {
+        return await this.#api(request, url, path.slice(4), caller as Caller & { user: string });
+      } catch (e) {
+        if (e instanceof MovedError) return error(409, "moved", e.message);
+        return error(400, "bad-request", e instanceof Error ? e.message : String(e));
+      }
+    }
+    return error(404, "not-found", "Not found.");
+  }
+
+  // --- Git
+
+  /** Who may use git here: a signed-in caller as themselves, else a token's person while they still have a role. */
+  async #gitAccess(request: Request, write: boolean): Promise<Response | undefined> {
+    const caller = this.env.appos.caller();
+    let role: Role | undefined = caller?.user ? caller.roles[0] : undefined;
+    if (!caller?.user) {
+      const token = basicPassword(request.headers.get("authorization"));
+      const row = token?.startsWith(TOKEN_PREFIX) ? this.#rows(`SELECT id, user FROM tokens WHERE hash = ?`, await sha256(token))[0] : undefined;
+      if (!row) {
+        return new Response("Sign in with a git access token from CodeStorage (Clone → Git access tokens) as the password.\n", {
+          status: 401,
+          headers: { "www-authenticate": 'Basic realm="CodeStorage", charset="UTF-8"', "content-type": "text/plain" },
+        });
+      }
+      const m = await this.env.appos.members();
+      const user = row.user as string;
+      role = user === m.owner ? "owner" : m.roles[user];
+      if (!role) return new Response("This token's person no longer has access to this repository.\n", { status: 403 });
+      this.#rows(`UPDATE tokens SET used = ? WHERE id = ?`, Date.now(), row.id);
+    }
+    if (write && role !== "owner" && role !== "editor") return new Response("You can fetch from this repository, not push to it.\n", { status: 403 });
+    return undefined;
+  }
+
+  async #gitRoute(request: Request, url: URL, path: string): Promise<Response> {
+    if (path === "/info/refs") {
+      const service = url.searchParams.get("service");
+      if (request.method !== "GET") return new Response("GET.\n", { status: 405 });
+      if (service !== "git-upload-pack" && service !== "git-receive-pack") return new Response("This server speaks git's smart HTTP only.\n", { status: 404 });
+      const refused = await this.#gitAccess(request, service === "git-receive-pack");
+      if (refused) return refused;
+      return advertise(this.#server(await this.#git()), service === "git-upload-pack" ? "upload-pack" : "receive-pack", request.headers.get("git-protocol") ?? "");
+    }
+    if (request.method !== "POST") return new Response("POST.\n", { status: 405 });
+    const push = path === "/git-receive-pack";
+    const refused = await this.#gitAccess(request, push);
+    if (refused) return refused;
+    const server = this.#server(await this.#git());
+    const body = await bodyOf(request);
+    return push ? receivePack(server, body) : uploadPack(server, body);
+  }
+
+  // --- The app's calls
+
+  async #api(request: Request, url: URL, path: string, caller: Caller & { user: string }): Promise<Response> {
+    const repo = await this.#git();
+    const q = (k: string) => url.searchParams.get(k) ?? "";
+    const write = caller.roles.includes("owner") || caller.roles.includes("editor");
+    const method = request.method;
+    const needWrite = () => (write ? undefined : error(403, "forbidden", "Viewers can't change this repository."));
+    const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+
+    if (method === "GET" && path === "/refs") {
+      const branches: Record<string, string> = {};
+      for (const b of await repo.branches()) {
+        const oid = await repo.head(b);
+        if (oid) branches[b] = oid;
+      }
+      return json({ head: await repo.defaultBranch(), branches, name: this.title() ?? null, role: caller.roles[0] });
+    }
+    if (method === "GET" && path === "/log") return json(await repo.log(q("branch"), Math.min(Number(q("depth")) || 300, 1000)));
+    if (method === "GET" && parts[0] === "commit" && OID.test(parts[1] ?? "")) return json(await repo.readCommit(parts[1]));
+    if (method === "GET" && parts[0] === "changes" && OID.test(parts[1] ?? "")) return json(await repo.changesIn(parts[1]));
+    if (method === "GET" && path === "/tree") return json(OID.test(q("commit")) ? await repo.list(q("commit"), q("dir")) : []);
+    if (method === "GET" && path === "/file") {
+      const data = OID.test(q("commit")) ? await repo.read(q("commit"), q("path")) : undefined;
+      return data ? bytes(data) : error(404, "not-found", "No such file.");
+    }
+    if (method === "GET" && parts[0] === "blob" && OID.test(parts[1] ?? "")) return bytes(await repo.readBlob(parts[1]));
+    if (method === "GET" && path === "/bundle") {
+      const bundle = await repo.exportBundle();
+      return bundle ? bytes(bundle) : new Response(null, { status: 204 });
+    }
+    if (path === "/name") {
+      if (method === "GET") return json({ name: this.title() ?? null });
+      const denied = needWrite();
+      if (denied) return denied;
+      const { name } = (await request.json()) as { name?: unknown };
+      if (typeof name !== "string" || !name.trim()) return error(400, "bad-request", "Send { name }.");
+      this.ctx.storage.kv.put("name", name.replace(/\s+/g, " ").trim().slice(0, 80));
+      return json({ name: this.title() });
+    }
+    if (parts[0] === "tokens") return this.#tokens(request, parts[1], caller.user);
+
+    // Everything below changes the repository.
+    const denied = needWrite();
+    if (denied) return denied;
+    if (method === "POST" && path === "/blobs") return json({ oid: await repo.writeBlob(await bodyOf(request)) });
+    if (method === "POST" && parts[0] === "upload" && parts.length === 3) return this.#upload(request, repo, parts[1], parts[2]);
+    if (method === "POST" && path === "/commit") {
+      const body = (await request.json()) as { branch?: unknown; expect?: unknown; message?: unknown; author?: Author; changes?: Record<string, unknown> };
+      if (typeof body.branch !== "string" || typeof body.message !== "string" || !body.author?.name || !body.author.email || !body.changes) {
+        return error(400, "bad-request", "Send { branch, expect, message, author, changes }.");
+      }
+      const changes: Changes = new Map();
+      for (const [p, v] of Object.entries(body.changes)) {
+        if (v !== null && !(typeof v === "string" && OID.test(v))) return error(400, "bad-request", `Upload ${p} first.`);
+        changes.set(p, v === null ? null : { oid: v });
+      }
+      const expect = body.expect === null || typeof body.expect === "string" ? (body.expect as string | null) : undefined;
+      const oid = await repo.commit({ branch: body.branch, message: body.message, author: { name: String(body.author.name), email: String(body.author.email) }, changes, expect });
+      return json({ oid });
+    }
+    if (method === "POST" && path === "/branch") {
+      const { name, from } = (await request.json()) as { name?: unknown; from?: unknown };
+      if (typeof name !== "string" || typeof from !== "string" || !OID.test(from)) return error(400, "bad-request", "Send { name, from }.");
+      await repo.createBranch(name, from);
+      return json({ ok: true }, 201);
+    }
+    if (method === "DELETE" && parts[0] === "branch" && parts[1]) {
+      if (parts[1] === (await repo.defaultBranch())) return error(409, "default", "Make another branch the default first.");
+      await repo.deleteBranch(parts[1]);
+      return json({ ok: true });
+    }
+    if (method === "POST" && path === "/default") {
+      const { branch } = (await request.json()) as { branch?: unknown };
+      if (typeof branch !== "string" || !(await repo.head(branch))) return error(400, "bad-request", "No such branch.");
+      await repo.setDefaultBranch(branch);
+      return json({ ok: true });
+    }
+    return error(404, "not-found", "Not found.");
+  }
+
+  /**
+   * Uploads past the 1 MB a request through appOS carries: parts (`n` from 0), then `blob` (a file to commit) or
+   * `bundle` (fills an empty repository, as Move to server and Import a git bundle do). Parts older than a day go.
+   */
+  async #upload(request: Request, repo: GitRepo<SqlFs>, id: string, step: string): Promise<Response> {
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return error(400, "bad-request", "Bad upload id.");
+    this.#rows(`DELETE FROM uploads WHERE at < ?`, Date.now() - 86_400_000);
+    if (/^\d+$/.test(step)) {
+      const part = await bodyOf(request);
+      if (part.byteLength > UPLOAD_PART) return error(413, "too-big", "Upload parts are at most 1 MB.");
+      const total = Number(this.#rows(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM uploads WHERE id = ?`, id)[0]?.n ?? 0);
+      if (total + part.byteLength > UPLOAD_MAX) return error(413, "too-big", "Uploads are at most 100 MB.");
+      this.#rows(`INSERT OR REPLACE INTO uploads (id, n, data, at) VALUES (?, ?, ?, ?)`, id, Number(step), part, Date.now());
+      return json({ ok: true });
+    }
+    const rows = this.#rows(`SELECT data FROM uploads WHERE id = ? ORDER BY n`, id);
+    const whole = new Uint8Array(rows.reduce((n, r) => n + (r.data as ArrayBuffer).byteLength, 0));
+    let at = 0;
+    for (const r of rows) {
+      whole.set(new Uint8Array(r.data as ArrayBuffer), at);
+      at += (r.data as ArrayBuffer).byteLength;
+    }
+    this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
+    if (step === "blob") return json({ oid: await repo.writeBlob(whole) });
+    if (step === "bundle") {
+      await repo.importBundle(whole);
+      return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
+    }
+    return error(404, "not-found", "Not found.");
+  }
+
+  /** The caller's own git tokens here: GET lists them, POST { name } makes one (shown once), DELETE /<id> revokes one. */
+  async #tokens(request: Request, id: string | undefined, user: string): Promise<Response> {
+    if (request.method === "GET" && !id) {
+      return json(this.#rows(`SELECT id, name, created, used FROM tokens WHERE user = ? ORDER BY created DESC`, user).map((r) => ({ id: r.id, name: r.name, created: r.created, used: r.used ?? null })));
+    }
+    if (request.method === "POST" && !id) {
+      const { name } = (await request.json().catch(() => ({}))) as { name?: unknown };
+      if (Number(this.#rows(`SELECT COUNT(*) AS n FROM tokens WHERE user = ?`, user)[0]?.n ?? 0) >= 20) return error(429, "too-many", "At most 20 tokens each. Revoke one first.");
+      const token = TOKEN_PREFIX + b64url(crypto.getRandomValues(new Uint8Array(32)));
+      const row = { id: b64url(crypto.getRandomValues(new Uint8Array(9))), name: typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : "git", created: Date.now() };
+      this.#rows(`INSERT INTO tokens (id, hash, user, name, created) VALUES (?, ?, ?, ?, ?)`, row.id, await sha256(token), user, row.name, row.created);
+      return json({ ...row, used: null, token }, 201);
+    }
+    if (request.method === "DELETE" && id) {
+      this.#rows(`DELETE FROM tokens WHERE id = ? AND user = ?`, id, user);
+      return json({ ok: true });
+    }
+    return error(405, "method", "Not allowed.");
+  }
+}
+

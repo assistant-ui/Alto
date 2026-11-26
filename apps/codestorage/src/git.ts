@@ -1,11 +1,19 @@
 // One CodeStorage file = one bare git repository, real git objects through
-// isomorphic-git on a RepoFs (fs.ts). Nothing is checked out: the app reads
-// trees and blobs from commits, and a commit is written straight from the
-// changes the person made (path → new bytes, or null to delete), so a
-// bundle of it clones with stock git.
+// isomorphic-git on a file system: a RepoFs (fs.ts, the browser's IndexedDB)
+// for a repository on this device, a SqlFs (backend/sqlfs.ts, the
+// LiveWorker's SQLite) for one on the server. Nothing is checked out: the app
+// reads trees and blobs from commits, and a commit is written straight from
+// the changes the person made (path → new bytes, a blob already stored, or
+// null to delete), so stock git clones it.
 import git, { type CommitObject, type ReadCommitResult, type TagObject, type TreeEntry, type TreeObject } from "isomorphic-git";
 import { buildBundle, parseBundle } from "./bundle";
 import type { RepoFs } from "./fs";
+
+/** The file system a repository lives in: isomorphic-git's promise fs, and flush() to save what changed. */
+export interface GitFs {
+  promises: RepoFs["promises"];
+  flush(): Promise<void>;
+}
 
 export const GITDIR = "/git";
 export const DEFAULT_BRANCH = "main";
@@ -15,8 +23,23 @@ export interface Author {
   email: string;
 }
 
-/** Staged changes: each path's new bytes, or null to delete it. */
-export type Changes = Map<string, Uint8Array | null>;
+/** A blob the repository holds already (uploaded before a commit on the server). */
+export interface BlobRef {
+  oid: string;
+}
+
+/** Staged changes: each path's new bytes, a stored blob, or null to delete it. */
+export type Changes = Map<string, Uint8Array | BlobRef | null>;
+
+/** A branch moved since the change was made on top of it. */
+export class MovedError extends Error {
+  constructor(readonly branch: string) {
+    super(`${branch} moved since you started. Reload it and try again.`);
+  }
+}
+
+export const ZERO_OID = "0".repeat(40);
+export const OID = /^[0-9a-f]{40}$/;
 
 export interface Entry {
   name: string;
@@ -50,14 +73,14 @@ export function cleanPath(path: string): string | undefined {
   return segs.join("/");
 }
 
-export class Repo {
+export class Repo<F extends GitFs = GitFs> {
   /** Pack indexes, parsed once per open. */
   private cache = {};
 
-  private constructor(readonly fs: RepoFs) {}
+  private constructor(readonly fs: F) {}
 
   /** The repository in `fs`, made (empty, on `main`) when there is none yet. */
-  static async open(fs: RepoFs): Promise<Repo> {
+  static async open<F extends GitFs>(fs: F): Promise<Repo<F>> {
     const repo = new Repo(fs);
     if (!(await fs.promises.stat(`${GITDIR}/HEAD`).catch(() => undefined))) {
       await git.init({ fs, gitdir: GITDIR, bare: true, defaultBranch: DEFAULT_BRANCH });
@@ -130,13 +153,17 @@ export class Repo {
     return (await git.readBlob({ ...this.o, oid })).blob;
   }
 
-  /** Commits `changes` on top of `branch` (its first commit if it has none) and moves the branch there. */
-  async commit({ branch, message, author, changes, now = Date.now() }: { branch: string; message: string; author: Author; changes: Changes; now?: number }): Promise<string> {
+  /**
+   * Commits `changes` on top of `branch` (its first commit if it has none) and moves the branch there. `expect`: the
+   * commit the changes were made on (null: none yet); a branch that moved since throws MovedError.
+   */
+  async commit({ branch, message, author, changes, now = Date.now(), expect }: { branch: string; message: string; author: Author; changes: Changes; now?: number; expect?: string | null }): Promise<string> {
     const text = message.trim();
     if (!text) throw new Error("Write a commit message.");
     const parent = await this.head(branch);
+    if (expect !== undefined && (expect ?? undefined) !== parent) throw new MovedError(branch);
     const base = parent ? (await this.readCommit(parent)).commit.tree : undefined;
-    const split: [string[], Uint8Array | null][] = [];
+    const split: [string[], Uint8Array | BlobRef | null][] = [];
     for (const [path, data] of changes) {
       const clean = cleanPath(path);
       if (!clean) throw new Error(`"${path}" can't be a file name in git.`);
@@ -149,22 +176,51 @@ export class Repo {
       gitdir: GITDIR,
       commit: { message: `${text}\n`, tree, parent: parent ? [parent] : [], author: who, committer: who },
     });
+    // Something else may have moved the branch while this ran: check once more, then move it.
+    if (expect !== undefined && (await this.head(branch)) !== parent) throw new MovedError(branch);
     await git.writeRef({ fs: this.fs, gitdir: GITDIR, ref: `refs/heads/${branch}`, value: oid, force: true });
     await this.fs.flush();
     return oid;
   }
 
+  /** Stores a blob; its id. */
+  async writeBlob(data: Uint8Array): Promise<string> {
+    const oid = await git.writeBlob({ fs: this.fs, gitdir: GITDIR, blob: data });
+    await this.fs.flush();
+    return oid;
+  }
+
+  /** An object's type and raw content. */
+  async readObject(oid: string): Promise<{ type: string; bytes: Uint8Array }> {
+    const o = await git.readObject({ ...this.o, oid, format: "content" });
+    return { type: o.type, bytes: o.object as Uint8Array };
+  }
+
+  /** An object's type, or undefined when the repository doesn't have it. */
+  async typeOf(oid: string): Promise<"blob" | "tree" | "commit" | "tag" | undefined> {
+    if (!OID.test(oid)) return undefined;
+    try {
+      // "content": a loose object's type is inside its compressed header.
+      return (await git.readObject({ ...this.o, oid, format: "content" })).type as "blob" | "tree" | "commit" | "tag";
+    } catch {
+      return undefined;
+    }
+  }
+
   /** `base` with the changes under it applied; undefined when nothing is left in it. */
-  private async writeTree(base: string | undefined, changes: [string[], Uint8Array | null][]): Promise<string | undefined> {
+  private async writeTree(base: string | undefined, changes: [string[], Uint8Array | BlobRef | null][]): Promise<string | undefined> {
     const entries = new Map<string, TreeEntry>();
     if (base) for (const e of (await git.readTree({ ...this.o, oid: base })).tree) entries.set(e.path, e);
-    const deeper = new Map<string, [string[], Uint8Array | null][]>();
+    const deeper = new Map<string, [string[], Uint8Array | BlobRef | null][]>();
     for (const [[name, ...rest], data] of changes) {
       if (rest.length) deeper.set(name, [...(deeper.get(name) ?? []), [rest, data]]);
       else if (data === null) entries.delete(name);
       else {
         const had = entries.get(name);
-        const oid = await git.writeBlob({ fs: this.fs, gitdir: GITDIR, blob: data });
+        let oid: string;
+        if (data instanceof Uint8Array) oid = await git.writeBlob({ fs: this.fs, gitdir: GITDIR, blob: data });
+        else if ((await this.typeOf(data.oid)) === "blob") oid = data.oid;
+        else throw new Error(`No uploaded file ${data.oid} for ${name}.`);
         entries.set(name, { mode: had?.type === "blob" ? had.mode : "100644", path: name, oid, type: "blob" });
       }
     }
@@ -217,8 +273,8 @@ export class Repo {
     await this.fs.flush();
   }
 
-  /** Every ref a clone gets: HEAD first, then branches and tags. */
-  private async refs(): Promise<[string, string][]> {
+  /** Every ref a clone gets: HEAD first, then branches and tags, as [oid, name]. */
+  async refs(): Promise<[string, string][]> {
     const refs: [string, string][] = [];
     for (const b of await this.branches()) {
       const oid = await this.head(b);
@@ -254,8 +310,59 @@ export class Repo {
       }
     };
     for (const [oid] of refs) await walk(oid);
-    const { packfile } = await git.packObjects({ ...this.o, oids: [...seen] });
-    return buildBundle(refs, packfile!);
+    return buildBundle(refs, await this.pack([...seen]));
+  }
+
+  /** A packfile of these objects (whole objects, no deltas). */
+  async pack(oids: string[]): Promise<Uint8Array> {
+    return (await git.packObjects({ ...this.o, oids })).packfile!;
+  }
+
+  /**
+   * What a fetch needs: every object reachable from `wants` that isn't reachable from `haves` (commits the other side
+   * has). Annotated tags among the wants come with what they point at.
+   */
+  async objectsFor(wants: string[], haves: string[]): Promise<string[]> {
+    const have = new Set<string>();
+    const tree = async (oid: string, into: Set<string>, skip?: Set<string>): Promise<void> => {
+      if (into.has(oid) || skip?.has(oid)) return;
+      into.add(oid);
+      for (const e of (await git.readTree({ ...this.o, oid })).tree) {
+        if (e.type === "tree") await tree(e.oid, into, skip);
+        else if (e.type === "blob" && !skip?.has(e.oid)) into.add(e.oid);
+      }
+    };
+    const commits = async (starts: string[], into: Set<string>, skip?: Set<string>) => {
+      const queue = [...starts];
+      while (queue.length) {
+        const oid = queue.pop()!;
+        if (into.has(oid) || skip?.has(oid)) continue;
+        const obj = await git.readObject({ ...this.o, oid, format: "parsed" });
+        into.add(oid);
+        if (obj.type === "tag") queue.push((obj.object as TagObject).object);
+        else if (obj.type === "commit") {
+          const c = obj.object as CommitObject;
+          await tree(c.tree, into, skip);
+          queue.push(...c.parent);
+        } else if (obj.type === "tree") await tree(oid, into, skip);
+      }
+    };
+    await commits(haves.filter((h) => OID.test(h)), have);
+    const send = new Set<string>();
+    await commits(wants, send, have);
+    return [...send];
+  }
+
+  /**
+   * Stores a packfile as it came (with its index), so its objects are the repository's. A thin pack's deltas against
+   * objects already here resolve too. Its objects, by id.
+   */
+  async storePack(pack: Uint8Array): Promise<string[]> {
+    const file = `objects/pack/pack-${hex(pack.subarray(pack.length - 20))}.pack`;
+    await this.fs.promises.writeFile(`${GITDIR}/${file}`, pack);
+    const { oids } = await git.indexPack({ fs: this.fs, dir: GITDIR, gitdir: GITDIR, filepath: file, cache: this.cache });
+    await this.fs.flush();
+    return oids;
   }
 
   /** Fills an empty repository from a git bundle (`git bundle create x.bundle --all`): its branches, tags and history. */
@@ -264,9 +371,7 @@ export class Repo {
     const { refs, pack } = parseBundle(bytes);
     const branches = refs.filter(([, r]) => r.startsWith("refs/heads/")).map(([oid, r]) => [oid, r.slice(11)] as const);
     if (!branches.length) throw new Error("This bundle has no branches.");
-    const file = `objects/pack/pack-${hex(pack.subarray(pack.length - 20))}.pack`;
-    await this.fs.promises.writeFile(`${GITDIR}/${file}`, pack);
-    await git.indexPack({ fs: this.fs, dir: GITDIR, gitdir: GITDIR, filepath: file, cache: this.cache });
+    await this.storePack(pack);
     for (const [oid, ref] of refs) {
       if (ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/")) await git.writeRef({ fs: this.fs, gitdir: GITDIR, ref, value: oid, force: true });
     }

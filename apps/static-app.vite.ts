@@ -1,14 +1,18 @@
-// The Vite config the static store apps share (apps/codestorage, apps/files,
+// The Vite config the store apps share (apps/codestorage, apps/files,
 // apps/lightbox, apps/markdown): a static bundle whose manifest.webmanifest
 // is the app's manifest.json with the version, build, feed and DID that
 // scripts/app-publish.mjs (or a test) sets in APPOS_<APP>_VERSION, _BUILD,
-// _UPDATE and _DID.
+// _UPDATE and _DID (and _OUT, another folder than dist/ for a test's own
+// build). `backend`: an entry built after the UI into dist/backend.js,
+// one ES module with its dependencies inside, as an appOS LiveWorker module must
+// be (only cloudflare:* and node:* imports stay out).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { defineConfig, type Plugin } from "vite";
+import { build, defineConfig, type Plugin } from "vite";
 
-export function staticApp(root: string, name: string, port: number) {
+export function staticApp(root: string, name: string, port: number, { backend }: { backend?: string } = {}) {
   const env = (key: string) => process.env[`APPOS_${name.toUpperCase()}_${key}`];
+  const outDir = env("OUT") || resolve(root, "dist");
 
   function readManifest() {
     const m = JSON.parse(readFileSync(resolve(root, "manifest.json"), "utf8"));
@@ -35,11 +39,35 @@ export function staticApp(root: string, name: string, port: number) {
     };
   }
 
+  function backendModule(entry: string): Plugin {
+    return {
+      name: `${name}-backend`,
+      apply: "build",
+      async closeBundle() {
+        await build({
+          configFile: false,
+          logLevel: "warn",
+          root,
+          define: { "process.env.NODE_ENV": JSON.stringify("production") },
+          build: {
+            outDir,
+            emptyOutDir: false,
+            target: "es2022",
+            minify: true,
+            copyPublicDir: false,
+            lib: { entry: resolve(root, entry), formats: ["es"], fileName: () => "backend.js" },
+            rollupOptions: { external: [/^cloudflare:/, /^node:/] },
+          },
+        });
+      },
+    };
+  }
+
   return defineConfig({
     root,
     base: "/",
-    plugins: [manifest()],
+    plugins: [manifest(), ...(backend ? [backendModule(backend)] : [])],
     server: { port, strictPort: true, host: "127.0.0.1" },
-    build: { outDir: resolve(root, "dist"), emptyOutDir: true },
+    build: { outDir, emptyOutDir: true },
   });
 }

@@ -1,0 +1,250 @@
+// CodeStorage v2 (apps/codestorage/backend): each repository file's LiveWorker
+// is its git server. Stock git clones, pushes, pulls, fetches and deletes
+// branches against the local cloud stack, once the owner opened the file to
+// the web, with a token the repository gave out. No token, a wrong one,
+// another repository's or a person who lost access: refused.
+import { expect, test } from "@playwright/test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { makeApp, newSigner } from "./apps";
+import { Cli, Frame, Shell } from "./client";
+
+const repoRoot = resolve(import.meta.dirname, "../..");
+test.describe.configure({ mode: "serial" });
+const uniq = () => Math.random().toString(36).slice(2, 10);
+const post = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+let dir: string;
+let backend: string;
+
+test.beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "codestorage-git-"));
+  // The real backend module, built as the app's publish builds it.
+  const built = join(dir, "dist");
+  const env = { ...process.env, INIT_CWD: repoRoot, APPOS_CODESTORAGE_VERSION: "0.0.0", APPOS_CODESTORAGE_BUILD: "1", APPOS_CODESTORAGE_OUT: built };
+  execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/codestorage/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
+  backend = readFileSync(join(built, "backend.js"), "utf8");
+});
+test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+// Stock git, away from this machine's config and credential helpers, never prompting.
+const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_AUTHOR_NAME: "Ada",
+  GIT_AUTHOR_EMAIL: "ada@example.com",
+  GIT_COMMITTER_NAME: "Ada",
+  GIT_COMMITTER_EMAIL: "ada@example.com",
+};
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "credential.helper=", "-c", "init.defaultBranch=main", ...args], { cwd, env: GIT_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const gitFails = (cwd: string, ...args: string[]) => {
+  const r = spawnSync("git", ["-c", "credential.helper=", ...args], { cwd, env: GIT_ENV, encoding: "utf8" });
+  expect(r.status, `git ${args.join(" ")} should fail`).not.toBe(0);
+  return `${r.stdout}${r.stderr}`;
+};
+const withToken = (url: string, token: string) => url.replace("http://", `http://git:${token}@`);
+
+/** A CodeStorage app (the real backend), a repository owned by `sub`, open to the web, with a token. */
+async function setUp(sub = `ada-${uniq()}`) {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: 100 * 1024 * 1024 } } });
+  const owner = await Frame.open(await Shell.as(sub), app, "1.0.0");
+  const repo = await owner.liveWorker("Repo");
+  expect((await owner.json(`${repo}/api/refs`)).body).toMatchObject({ head: "main", branches: {}, role: "owner" });
+  const opened = await owner.json(`${repo}/_openweb`, post({ open: true }));
+  expect(opened.status).toBe(200);
+  const made = await owner.json(`${repo}/api/tokens`, post({ name: "laptop" }));
+  expect(made.status).toBe(201);
+  return { app, owner, repo, url: `${opened.body.openWeb.url}/demo.git`, token: made.body.token as string, sub };
+}
+
+test("stock git: clone an empty repository, push, clone again, pull, fetch, branches, tags, force", async () => {
+  const { owner, repo, url, token } = await setUp();
+  const remote = withToken(url, token);
+  const a = join(dir, `a-${uniq()}`);
+  // Cloning an empty repository works, with git's usual warning.
+  const empty = spawnSync("git", ["-c", "credential.helper=", "clone", remote, a], { env: GIT_ENV, encoding: "utf8" });
+  expect(empty.status).toBe(0);
+  expect(empty.stderr).toContain("empty repository");
+  writeFileSync(join(a, "README.md"), "# Demo\n");
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "First");
+  git(a, "push", "-q", "origin", "main");
+  // The app sees it.
+  const refs = (await owner.json(`${repo}/api/refs`)).body;
+  expect(Object.keys(refs.branches)).toEqual(["main"]);
+  expect(refs.branches.main).toBe(git(a, "rev-parse", "HEAD").trim());
+
+  // A second clone, a commit there, pulled into the first.
+  const b = join(dir, `b-${uniq()}`);
+  git(dir, "clone", "-q", remote, b);
+  expect(readFileSync(join(b, "README.md"), "utf8")).toBe("# Demo\n");
+  writeFileSync(join(b, "notes.txt"), "from b\n");
+  git(b, "add", ".");
+  git(b, "commit", "-qm", "From b");
+  git(b, "push", "-q");
+  git(a, "pull", "-q", "--ff-only");
+  expect(readFileSync(join(a, "notes.txt"), "utf8")).toBe("from b\n");
+
+  // A branch and an annotated tag; fetch sees them; the branch is deleted again.
+  git(a, "checkout", "-qb", "feature");
+  writeFileSync(join(a, "f.txt"), "f\n");
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "Feature");
+  git(a, "tag", "-a", "v1", "-m", "v1");
+  git(a, "push", "-q", "origin", "feature", "v1");
+  git(b, "fetch", "-q", "--tags");
+  expect(git(b, "branch", "-r").trim().split("\n").map((s) => s.trim())).toContain("origin/feature");
+  expect(git(b, "tag").trim()).toBe("v1");
+  git(a, "push", "-q", "origin", "--delete", "feature");
+  expect(git(a, "ls-remote", "--heads", "origin").trim().split("\n").map((l) => l.split("\t")[1])).toEqual(["refs/heads/main"]);
+
+  // A non-fast-forward push is refused unless forced.
+  git(b, "reset", "-q", "--hard", "HEAD~1");
+  writeFileSync(join(b, "other.txt"), "rewrite\n");
+  git(b, "add", ".");
+  git(b, "commit", "-qm", "Rewrite");
+  expect(gitFails(b, "push", "origin", "main")).toMatch(/rejected|fetch first|non-fast-forward/);
+  git(b, "push", "-q", "--force", "origin", "main");
+  expect(git(a, "ls-remote", "origin", "refs/heads/main").split("\t")[0]).toBe(git(b, "rev-parse", "HEAD").trim());
+
+  // The default branch can't be deleted from git.
+  expect(gitFails(a, "push", "origin", "--delete", "main")).toContain("default branch");
+
+  // What git pushed is what the app reads.
+  const head = (await owner.json(`${repo}/api/refs`)).body.branches.main as string;
+  const file = await owner.fetch(`${repo}/api/file?commit=${head}&path=other.txt`);
+  expect(await file.text()).toBe("rewrite\n");
+});
+
+test("the server swaps refs only if they are what the client saw", async () => {
+  const { url, token } = await setUp();
+  const a = join(dir, `cas-${uniq()}`);
+  git(dir, "init", "-q", a);
+  writeFileSync(join(a, "x"), "x\n");
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "x");
+  git(a, "push", "-q", withToken(url, token), "main", "main:refs/heads/side");
+  const head = git(a, "rev-parse", "HEAD").trim();
+  // A delete of side that thinks side is somewhere else: refused, and side stays.
+  const pktLine = (s: string) => (s.length + 4).toString(16).padStart(4, "0") + s;
+  const body = `${pktLine(`${"1".repeat(40)} ${"0".repeat(40)} refs/heads/side\0report-status\n`)}0000`;
+  const res = await fetch(`${url}/git-receive-pack`, {
+    method: "POST",
+    headers: { authorization: `Basic ${btoa(`git:${token}`)}`, "content-type": "application/x-git-receive-pack-request" },
+    body,
+  });
+  expect(res.status).toBe(200);
+  const report = await res.text();
+  expect(report).toContain("unpack ok");
+  expect(report).toContain("ng refs/heads/side stale info");
+  expect(git(a, "ls-remote", withToken(url, token), "refs/heads/side").split("\t")[0]).toBe(head);
+});
+
+test("no token, a wrong one, another repository's, a viewer pushing, a person who lost access: refused", async () => {
+  const { app, owner, repo, url, token } = await setUp();
+  const a = join(dir, `auth-${uniq()}`);
+  git(dir, "init", "-q", a);
+  writeFileSync(join(a, "x"), "x\n");
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "x");
+  git(a, "push", "-q", withToken(url, token), "main");
+
+  // No credentials: 401 with a Basic challenge, so git asks for them.
+  const bare = await fetch(`${url}/info/refs?service=git-upload-pack`, { headers: { "git-protocol": "version=2" } });
+  expect(bare.status).toBe(401);
+  expect(bare.headers.get("www-authenticate")).toContain("Basic");
+  expect(gitFails(dir, "ls-remote", url)).toMatch(/Authentication failed|could not read Username|terminal prompts disabled/);
+  expect(gitFails(dir, "ls-remote", withToken(url, "csg_wrong"))).toMatch(/Authentication failed|401/);
+
+  // Bob's token for his own repository doesn't open Ada's.
+  const bob = `bob-${uniq()}`;
+  const bobs = await setUp(bob);
+  expect(gitFails(dir, "ls-remote", withToken(url, bobs.token))).toMatch(/Authentication failed|401/);
+
+  // As a viewer of Ada's, his token from Ada's repository fetches but doesn't push.
+  expect((await owner.json(`${repo}/_members`, post({ user: bob, role: "viewer" }))).status).toBe(200);
+  const bobFrame = await Frame.open(await Shell.as(bob), app, "1.0.0");
+  const bobToken = (await bobFrame.json(`${repo}/api/tokens`, post({ name: "bob" }))).body.token as string;
+  expect(git(dir, "ls-remote", withToken(url, bobToken), "refs/heads/main")).toContain("refs/heads/main");
+  const b = join(dir, `bob-${uniq()}`);
+  git(dir, "clone", "-q", withToken(url, bobToken), b);
+  writeFileSync(join(b, "y"), "y\n");
+  git(b, "add", ".");
+  git(b, "commit", "-qm", "y");
+  expect(gitFails(b, "push", "origin", "main")).toMatch(/403/);
+  // Bob sees only his own tokens.
+  expect(((await bobFrame.json(`${repo}/api/tokens`)).body as { name: string }[]).map((t) => t.name)).toEqual(["bob"]);
+
+  // Removed from the file, his token stops working.
+  expect((await owner.fetch(`${repo}/_members`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ user: bob }) })).status).toBe(200);
+  expect(gitFails(dir, "ls-remote", withToken(url, bobToken))).toMatch(/403/);
+
+  // A revoked token stops at once.
+  const list = (await owner.json(`${repo}/api/tokens`)).body as { id: string }[];
+  expect((await owner.fetch(`${repo}/api/tokens/${list[0].id}`, { method: "DELETE" })).status).toBe(200);
+  expect(gitFails(dir, "ls-remote", withToken(url, token))).toMatch(/Authentication failed|401/);
+
+  // Closed to the web: the platform's 401, whatever the token.
+  const fresh = (await owner.json(`${repo}/api/tokens`, post({}))).body.token as string;
+  expect((await owner.json(`${repo}/_openweb`, post({ open: false }))).body.openWeb).toBeNull();
+  const closed = await fetch(`${url}/info/refs?service=git-upload-pack`, { headers: { authorization: `Basic ${btoa(`git:${fresh}`)}`, "git-protocol": "version=2" } });
+  expect(closed.status).toBe(401);
+  expect((await closed.json()).error).toBe("signed-out");
+  // The app's own API isn't on the open web, even open and with a token.
+  await owner.json(`${repo}/_openweb`, post({ open: true }));
+  expect((await fetch(`${url.replace(/\/demo\.git$/, "")}/api/refs`, { headers: { authorization: `Basic ${btoa(`git:${fresh}`)}` } })).status).toBe(404);
+});
+
+test("the app's own calls: commit uploaded files with compare-and-swap, read them, bundles in and out", async () => {
+  const { app, owner, repo, url, token, sub } = await setUp();
+  // Upload a file in parts (past the 1 MB a request through appOS carries), and a small one whole.
+  const big = new Uint8Array(1536 * 1024).map((_, i) => i % 251);
+  const id = `up-${uniq()}`;
+  expect((await owner.fetch(`${repo}/api/upload/${id}/0`, { method: "POST", body: big.slice(0, 1024 * 1024) })).status).toBe(200);
+  expect((await owner.fetch(`${repo}/api/upload/${id}/1`, { method: "POST", body: big.slice(1024 * 1024) })).status).toBe(200);
+  const bigOid = (await owner.json(`${repo}/api/upload/${id}/blob`, { method: "POST" })).body.oid as string;
+  const small = (await owner.json(`${repo}/api/blobs`, { method: "POST", body: "hello\n" })).body.oid as string;
+  const author = { name: "Ada", email: "ada@example.com" };
+  const first = await owner.json(`${repo}/api/commit`, post({ branch: "main", expect: null, message: "Add files", author, changes: { "data.bin": bigOid, "src/hello.txt": small } }));
+  expect(first.status).toBe(200);
+  // A commit made on a stale head is refused.
+  const stale = await owner.json(`${repo}/api/commit`, post({ branch: "main", expect: null, message: "Again", author, changes: { "x.txt": small } }));
+  expect(stale.status).toBe(409);
+  expect(stale.body.error).toBe("moved");
+  expect((await owner.json(`${repo}/api/tree?commit=${first.body.oid}&dir=`)).body.map((e: { name: string }) => e.name)).toEqual(["src", "data.bin"]);
+  expect((await owner.json(`${repo}/api/log?branch=main`)).body.map((c: { commit: { message: string } }) => c.commit.message)).toEqual(["Add files\n"]);
+
+  // Stock git clones exactly that.
+  const c = join(dir, `api-${uniq()}`);
+  git(dir, "clone", "-q", withToken(url, token), c);
+  expect(new Uint8Array(readFileSync(join(c, "data.bin")))).toEqual(big);
+  expect(git(c, "log", "--format=%an <%ae>|%s").trim()).toBe("Ada <ada@example.com>|Add files");
+
+  // A bundle out, into a new repository, in parts.
+  const bundle = new Uint8Array(await (await owner.fetch(`${repo}/api/bundle`)).arrayBuffer());
+  const other = await owner.liveWorker("Repo");
+  await owner.json(`${other}/api/refs`);
+  const up = `bn-${uniq()}`;
+  for (let i = 0, n = 0; i < bundle.byteLength; i += 1024 * 1024, n++) {
+    expect((await owner.fetch(`${other}/api/upload/${up}/${n}`, { method: "POST", body: bundle.slice(i, i + 1024 * 1024) })).status).toBe(200);
+  }
+  const imported = await owner.json(`${other}/api/upload/${up}/bundle`, { method: "POST" });
+  expect(imported.body).toEqual({ branches: ["main"], head: "main" });
+  expect((await owner.json(`${other}/api/refs`)).body.branches.main).toBe(first.body.oid);
+
+  // A viewer reads but doesn't write; the name is the file's title.
+  const viewer = `vic-${uniq()}`;
+  await owner.json(`${repo}/_members`, post({ user: viewer, role: "viewer" }));
+  const v = await Frame.open(await Shell.as(viewer), app, "1.0.0");
+  expect((await v.json(`${repo}/api/refs`)).body.role).toBe("viewer");
+  expect((await v.json(`${repo}/api/blobs`, { method: "POST", body: "x" })).status).toBe(403);
+  expect((await owner.json(`${repo}/api/name`, post({ name: "  Analytical   Engine " }))).body.name).toBe("Analytical Engine");
+  expect((await owner.rpc(repo, "title")).result).toBe("Analytical Engine");
+  // A CLI signed in as the owner uses git without a token (an hour's app token, as http.extraHeader).
+  const cli = await Cli.as(sub, app.did);
+  const out = execFileSync("git", ["-c", `http.extraHeader=Authorization: Bearer ${cli.token}`, "ls-remote", Cli.liveWorkerUrl(app.did, repo), "refs/heads/main"], { env: GIT_ENV, encoding: "utf8" });
+  expect(out.split("\t")[0]).toBe(first.body.oid);
+});

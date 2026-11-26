@@ -245,22 +245,41 @@ Markdown no longer makes them.
 
 `apps/codestorage` (did:web:appos.assistant-ui.workers.dev:apps:codestorage,
 DID document `public/apps/codestorage/did.json`) is git in appOS: each file
-is one repository, a bare git repo whose files (refs, objects, packs) are
-kept in the app origin's IndexedDB under the live file id, through
-isomorphic-git (`apps/codestorage/src/fs.ts`, `git.ts`). Nothing is checked
-out: Code reads a branch's tree, edits, new files, uploads and deletes
-collect as changes (saved as a draft) until Commit writes one commit, with
-the author name and email the person gives once. History shows each
-commit's diff; Branches makes, shows, deletes and picks the default branch;
-Repositories lists the app's other files and opens one
-(`appos.openLiveFile(id)`). Add uploads files, a folder or a .zip; an
-empty repository also takes a git bundle (`git bundle create x.bundle
---all`: every branch and its history), and Download bundle saves one that
-`git clone` takes. No network: clone, push and pull need a git server path
-appOS doesn't have yet. Install: `https://appos.assistant-ui.workers.dev/?install=/apps/codestorage/codestorage.swbn`.
-Release: `pnpm codestorage:publish` signs the next build into
-`public/apps/codestorage/` with `~/.config/appos/keys/appos-codestorage.pem`
-(nomOS secret `APPOS_CODESTORAGE_KEY`); commit and push.
+is one repository, and the file's LiveWorker (`appos.actors.Repo`,
+`apps/codestorage/backend/`) is its git server. The repository is a bare git
+repo whose files (refs, objects, packs) live in the LiveWorker's own SQLite
+in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
+(`src/git.ts`).
+
+- **Git from anywhere:** once the file's owner opens it to the web
+  (`appos.openWeb`, appOS's own prompt, docs/backend.md "Open to the web"),
+  stock git reaches `fetch()` at the file's address:
+  `git clone https://appos.assistant-ui.workers.dev/api/cloud/cli/app/<DID>/actor/cloud-Repo-<key>/<name>.git`.
+  Fetch and clone speak protocol v2 (git 2.26+, or `-c protocol.version=2`);
+  push is receive-pack, its pack stored as it came, refs moved by
+  compare-and-swap in one transaction (`backend/smart-http.ts`).
+- **Auth:** git access tokens each member makes in the app (Clone → Git
+  access tokens), per repository, stored hashed and shown once, given as the
+  HTTP password (any user name). Owners and editors push; viewers fetch. A
+  token stops when revoked or when its person loses access to the file. No
+  token: 401 with a Basic challenge. The app's own calls (`/api/…`) are on
+  the signed-in path only.
+- **The app** reads and writes the server's repository (`src/server.ts`):
+  Code (tree, highlighted files, edits, uploads, deletes collected as
+  changes, one commit), History with diffs, Branches, Clone (the URL with
+  Copy, Make clonable, tokens), Repositories. Uploads past the 1 MB a request
+  through appOS carries go up in parts. A file from v1 keeps its repository
+  on this device (IndexedDB, `src/store.ts`) and offers Move to server: a new
+  file on the server takes in its history (a bundle, uploaded in parts), name
+  and draft, and the old file empties.
+- Install: `https://appos.assistant-ui.workers.dev/?install=/apps/codestorage/codestorage.swbn`.
+  Release: `pnpm codestorage:publish` signs the next build into
+  `public/apps/codestorage/` with `~/.config/appos/keys/appos-codestorage.pem`
+  (nomOS secret `APPOS_CODESTORAGE_KEY`); commit and push.
+- Tests: `tests/unit/codestorage*.test.ts`, `tests/e2e/codestorage.spec.ts`
+  (on this device), `tests/cloud/codestorage-git.spec.ts` (stock git: clone,
+  push, pull, fetch, branches, tags, force, auth) and
+  `tests/cloud/codestorage-ui.spec.ts` (the prompt, tokens, Move to server).
 
 ## Shared frames
 

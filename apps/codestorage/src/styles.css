@@ -430,9 +430,66 @@ select:focus {
   gap: 8px;
 }
 
-/* History, Branches, Repositories */
+/* A repository on this device: Move to server */
+.notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Clone: the git address and tokens */
+.clone h3 {
+  margin: 28px 0 4px;
+  font-size: 14px;
+}
+.clone > p {
+  margin: 8px 0;
+}
+.clone-url,
+.new-token {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.clone-url code,
+.new-token code {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--subtle);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.new-token .hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.new-token-form {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.new-token-form input {
+  flex: 1;
+  max-width: 280px;
+}
+
+/* History, Branches, Clone, Repositories */
 .history,
 .branches,
+.clone,
 .repos,
 .commit {
   max-width: 880px;

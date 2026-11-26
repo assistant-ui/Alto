@@ -1,0 +1,280 @@
+// Git's smart HTTP protocol for one repository (gitprotocol-http,
+// gitprotocol-v2, gitprotocol-pack). Fetch and clone speak protocol v2
+// (git 2.26+ by default, older with -c protocol.version=2): ls-refs, and
+// fetch, which answers in one round once a want is reachable from a common
+// commit. Push speaks receive-pack (protocol v0, as every git does): the
+// commands, then the pack, stored as it came and indexed; refs move by
+// compare-and-swap, all in one SQLite transaction, so a push that raced
+// another is refused for the ref that moved. Git checks fast-forward itself
+// and asks for a non-fast-forward update only with --force.
+import { GITDIR, OID, ZERO_OID, type Repo } from "../src/git";
+import type { SqlFs } from "./sqlfs";
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+const AGENT = "agent=codestorage/2";
+/** The most a pkt-line carries; side-band data loses one byte to the band. */
+const MAX_PKT_DATA = 65516;
+
+export function concat(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out;
+}
+
+/** One pkt-line: four hex digits of length (itself included), then the data. */
+export function pkt(data: string | Uint8Array): Uint8Array {
+  const body = typeof data === "string" ? enc.encode(data) : data;
+  return concat([enc.encode((body.byteLength + 4).toString(16).padStart(4, "0")), body]);
+}
+export const FLUSH = enc.encode("0000");
+export const DELIM = enc.encode("0001");
+
+export type Line = { kind: "data"; text: string; bytes: Uint8Array } | { kind: "flush" } | { kind: "delim" };
+
+/** pkt-lines from `at` up to and including the first flush (or the end); where they stopped. */
+export function readLines(bytes: Uint8Array, at = 0): { lines: Line[]; end: number } {
+  const lines: Line[] = [];
+  while (at + 4 <= bytes.byteLength) {
+    const len = parseInt(dec.decode(bytes.subarray(at, at + 4)), 16);
+    if (Number.isNaN(len)) throw new GitError("bad pkt-line");
+    if (len === 0) return { lines: [...lines, { kind: "flush" }], end: at + 4 };
+    if (len === 1) {
+      lines.push({ kind: "delim" });
+      at += 4;
+      continue;
+    }
+    if (len < 4 || at + len > bytes.byteLength) throw new GitError("bad pkt-line");
+    const data = bytes.subarray(at + 4, at + len);
+    lines.push({ kind: "data", bytes: data, text: dec.decode(data).replace(/\n$/, "") });
+    at += len;
+  }
+  return { lines, end: at };
+}
+
+/** `data` on side-band channel `band` (1 the pack or report, 2 progress, 3 an error). */
+export function sideband(data: Uint8Array, band = 1): Uint8Array[] {
+  const out: Uint8Array[] = [];
+  for (let at = 0; at < data.byteLength; at += MAX_PKT_DATA - 1) out.push(pkt(concat([new Uint8Array([band]), data.subarray(at, at + MAX_PKT_DATA - 1)])));
+  return out;
+}
+
+export class GitError extends Error {}
+
+/** git check-ref-format, for the refs a push may write: refs/heads/* and refs/tags/*. */
+export function validRef(ref: string): boolean {
+  if (!/^refs\/(heads|tags)\/./.test(ref) || ref.length > 255) return false;
+  if (/[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\/|\/\.|\.lock(\/|$)|^\/|\/$|\.$/.test(ref)) return false;
+  return ref !== "@";
+}
+
+export interface Server {
+  repo: Repo<SqlFs>;
+  fs: SqlFs;
+  /** Runs `fn` in one SQLite transaction. */
+  transaction<T>(fn: () => T): T;
+}
+
+const result = (service: string, parts: Uint8Array[]) =>
+  new Response(concat(parts) as BodyInit, { headers: { "content-type": `application/x-git-${service}-result`, "cache-control": "no-cache" } });
+
+/** GET info/refs?service=…: the advertisement (protocol v2's capabilities for upload-pack). */
+export async function advertise(s: Server, service: "upload-pack" | "receive-pack", gitProtocol: string): Promise<Response> {
+  const headers = { "content-type": `application/x-git-${service}-advertisement`, "cache-control": "no-cache" };
+  if (service === "upload-pack") {
+    if (!/(^|:)version=2(:|$)/.test(gitProtocol)) {
+      const msg = "ERR This server speaks git protocol v2: use git 2.26 or newer, or git -c protocol.version=2.\n";
+      return new Response(concat([pkt("# service=git-upload-pack\n"), FLUSH, pkt(msg), FLUSH]) as BodyInit, { headers });
+    }
+    const caps = ["version 2", AGENT, "ls-refs=unborn", "fetch", "server-option", "object-format=sha1"];
+    return new Response(concat([...caps.map((c) => pkt(`${c}\n`)), FLUSH]) as BodyInit, { headers });
+  }
+  const caps = `report-status delete-refs side-band-64k quiet atomic ofs-delta no-thin object-format=sha1 ${AGENT}`;
+  const refs = (await s.repo.refs()).filter(([, name]) => name !== "HEAD");
+  const lines = refs.length
+    ? refs.map(([oid, name], i) => pkt(i === 0 ? `${oid} ${name}\0${caps}\n` : `${oid} ${name}\n`))
+    : [pkt(`${ZERO_OID} capabilities^{}\0${caps}\n`)];
+  return new Response(concat([pkt("# service=git-receive-pack\n"), FLUSH, ...lines, FLUSH]) as BodyInit, { headers });
+}
+
+/** POST git-upload-pack, protocol v2: ls-refs or fetch. */
+export async function uploadPack(s: Server, body: Uint8Array): Promise<Response> {
+  const { lines } = readLines(body);
+  const command = lines.find((l): l is Extract<Line, { kind: "data" }> => l.kind === "data" && l.text.startsWith("command="))?.text.slice(8);
+  const delim = lines.findIndex((l) => l.kind === "delim");
+  const args = (delim < 0 ? [] : lines.slice(delim + 1)).flatMap((l) => (l.kind === "data" ? [l.text] : []));
+  if (command === "ls-refs") return result("upload-pack", await lsRefs(s, args));
+  if (command === "fetch") return result("upload-pack", await fetchPack(s, args));
+  return result("upload-pack", [pkt(`ERR unknown command ${command ?? ""}\n`), FLUSH]);
+}
+
+async function lsRefs(s: Server, args: string[]): Promise<Uint8Array[]> {
+  const prefixes = args.filter((a) => a.startsWith("ref-prefix ")).map((a) => a.slice(11));
+  const wanted = (name: string) => !prefixes.length || prefixes.some((p) => name.startsWith(p));
+  const symrefs = args.includes("symrefs");
+  const peel = args.includes("peel");
+  const out: Uint8Array[] = [];
+  const target = `refs/heads/${await s.repo.defaultBranch()}`;
+  const refs = await s.repo.refs();
+  if (wanted("HEAD")) {
+    const head = refs.find(([, n]) => n === "HEAD")?.[0];
+    if (head) out.push(pkt(`${head} HEAD${symrefs ? ` symref-target:${target}` : ""}\n`));
+    else if (args.includes("unborn")) out.push(pkt(`unborn HEAD${symrefs ? ` symref-target:${target}` : ""}\n`));
+  }
+  for (const [oid, name] of refs) {
+    if (name === "HEAD" || !wanted(name)) continue;
+    let line = `${oid} ${name}`;
+    if (peel && name.startsWith("refs/tags/") && (await s.repo.typeOf(oid)) === "tag") line += ` peeled:${await peeled(s, oid)}`;
+    out.push(pkt(`${line}\n`));
+  }
+  return [...out, FLUSH];
+}
+
+async function peeled(s: Server, oid: string): Promise<string> {
+  let at = oid;
+  for (let i = 0; i < 8 && (await s.repo.typeOf(at)) === "tag"; i++) {
+    const text = dec.decode((await s.repo.readObject(at)).bytes);
+    at = /^object ([0-9a-f]{40})/m.exec(text)?.[1] ?? at;
+  }
+  return at;
+}
+
+async function fetchPack(s: Server, args: string[]): Promise<Uint8Array[]> {
+  const wants = args.filter((a) => a.startsWith("want ")).map((a) => a.slice(5));
+  const haves = args.filter((a) => a.startsWith("have ")).map((a) => a.slice(5));
+  const done = args.includes("done");
+  for (const w of wants) if (!OID.test(w) || !(await s.repo.typeOf(w))) return [pkt(`ERR upload-pack: not our ref ${w}\n`), FLUSH];
+  const common: string[] = [];
+  for (const h of haves) if (OID.test(h) && (await s.repo.typeOf(h)) === "commit") common.push(h);
+  const out: Uint8Array[] = [];
+  if (!done) {
+    // Nothing in common yet, and the client has more to tell: ask for more haves.
+    if (!common.length && haves.length) return [pkt("acknowledgments\n"), pkt("NAK\n"), FLUSH];
+    out.push(pkt("acknowledgments\n"), ...(common.length ? common.map((c) => pkt(`ACK ${c}\n`)) : [pkt("NAK\n")]), pkt("ready\n"), DELIM);
+  }
+  const objects = await s.repo.objectsFor(wants, common);
+  if (args.includes("include-tag")) {
+    const set = new Set(objects);
+    for (const [oid, name] of await s.repo.refs()) {
+      if (name.startsWith("refs/tags/") && !set.has(oid) && (await s.repo.typeOf(oid)) === "tag" && set.has(await peeled(s, oid))) objects.push(oid);
+    }
+  }
+  const pack = await s.repo.pack(objects);
+  out.push(pkt("packfile\n"));
+  if (!args.includes("no-progress")) out.push(...sideband(enc.encode(`codestorage: ${objects.length} objects\n`), 2));
+  out.push(...sideband(pack, 1), FLUSH);
+  return out;
+}
+
+// --- Push
+
+/** A ref as stored: its loose file, else packed-refs. */
+function readRef(fs: SqlFs, ref: string): string | undefined {
+  const loose = fs.readSync(`${GITDIR}/${ref}`);
+  if (loose) return dec.decode(loose).trim();
+  const packed = fs.readSync(`${GITDIR}/packed-refs`);
+  if (!packed) return undefined;
+  for (const line of dec.decode(packed).split("\n")) {
+    const [oid, name] = line.split(" ");
+    if (name === ref && OID.test(oid)) return oid;
+  }
+  return undefined;
+}
+
+function writeRef(fs: SqlFs, ref: string, oid: string | null) {
+  if (oid) return fs.writeSync(`${GITDIR}/${ref}`, `${oid}\n`);
+  fs.deleteSync(`${GITDIR}/${ref}`);
+  const packed = fs.readSync(`${GITDIR}/packed-refs`);
+  if (packed) {
+    const lines = dec.decode(packed).split("\n");
+    // A ref's packed line, and the peeled ^ line under an annotated tag.
+    const kept = lines.filter((l, i) => l.split(" ")[1] !== ref && !(l.startsWith("^") && lines[i - 1]?.split(" ")[1] === ref));
+    fs.writeSync(`${GITDIR}/packed-refs`, kept.join("\n"));
+  }
+}
+
+interface Command {
+  old: string;
+  new: string;
+  ref: string;
+}
+
+/** POST git-receive-pack: the commands, the pack, and the report. */
+export async function receivePack(s: Server, body: Uint8Array): Promise<Response> {
+  const { lines, end } = readLines(body);
+  const commands: Command[] = [];
+  let caps: string[] = [];
+  for (const l of lines) {
+    if (l.kind !== "data") continue;
+    const [line, capText] = l.text.split("\0");
+    if (capText !== undefined) caps = capText.trim().split(" ");
+    if (line.startsWith("shallow ")) continue;
+    const m = /^([0-9a-f]{40}) ([0-9a-f]{40}) (.+)$/.exec(line);
+    if (m) commands.push({ old: m[1], new: m[2], ref: m[3] });
+  }
+  const results = new Map<string, string>();
+  let unpack = "ok";
+  const pack = body.subarray(end);
+  if (commands.some((c) => c.new !== ZERO_OID)) {
+    try {
+      await storePack(s, pack);
+    } catch (e) {
+      unpack = e instanceof Error ? e.message.replace(/\n/g, " ").slice(0, 200) : "unpack failed";
+    }
+  }
+  const defaultRef = `refs/heads/${await s.repo.defaultBranch()}`;
+  // What each update needs that only the object store can say, before the transaction (which can't wait).
+  for (const c of commands) {
+    if (unpack !== "ok") results.set(c.ref, "unpacker error");
+    else if (!validRef(c.ref)) results.set(c.ref, "funny refname");
+    else if (c.new !== ZERO_OID) {
+      const type = await s.repo.typeOf(c.new);
+      if (!type) results.set(c.ref, "missing necessary objects");
+      else if (c.ref.startsWith("refs/heads/") && type !== "commit") results.set(c.ref, "not a commit");
+    } else if (c.ref === defaultRef && commands.every((o) => o.ref !== c.ref || o.new === ZERO_OID)) {
+      results.set(c.ref, "deleting the default branch is not allowed; make another branch the default first");
+    }
+  }
+  const atomic = caps.includes("atomic");
+  s.transaction(() => {
+    // Compare and swap: each ref must still be what the client saw.
+    for (const c of commands) {
+      if (results.has(c.ref)) continue;
+      if ((readRef(s.fs, c.ref) ?? ZERO_OID) !== c.old) results.set(c.ref, "stale info: the ref moved since you fetched");
+    }
+    if (atomic && commands.some((c) => results.has(c.ref))) {
+      for (const c of commands) if (!results.has(c.ref)) results.set(c.ref, "atomic push failed");
+      return;
+    }
+    for (const c of commands) {
+      if (results.has(c.ref)) continue;
+      writeRef(s.fs, c.ref, c.new === ZERO_OID ? null : c.new);
+      results.set(c.ref, "ok");
+    }
+  });
+  await keepHeadBorn(s);
+  const report = [pkt(`unpack ${unpack}\n`), ...commands.map((c) => pkt(results.get(c.ref) === "ok" ? `ok ${c.ref}\n` : `ng ${c.ref} ${results.get(c.ref)}\n`)), FLUSH];
+  const parts = caps.includes("side-band-64k") ? [...sideband(concat(report), 1), FLUSH] : report;
+  return result("receive-pack", parts);
+}
+
+/** Stores a pushed pack as it came, after checking its trailing SHA-1. An empty pack (refs moved to known commits) stores nothing. */
+async function storePack(s: Server, pack: Uint8Array) {
+  if (pack.byteLength < 32 || dec.decode(pack.subarray(0, 4)) !== "PACK") throw new GitError("missing or bad pack");
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-1", pack.subarray(0, pack.byteLength - 20) as BufferSource));
+  if (sum.some((b, i) => b !== pack[pack.byteLength - 20 + i])) throw new GitError("pack checksum mismatch");
+  const count = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
+  if (count === 0) return;
+  await s.repo.storePack(pack.slice());
+}
+
+/** A first push to a branch other than the default: HEAD names a branch there is, so a clone checks one out. */
+async function keepHeadBorn(s: Server) {
+  const branches = await s.repo.branches();
+  if (!branches.length || branches.includes(await s.repo.defaultBranch())) return;
+  await s.repo.setDefaultBranch(branches.find((b) => b === "main" || b === "master") ?? branches[0]);
+}

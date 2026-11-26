@@ -57,7 +57,7 @@
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
       "name": "CodeStorage",
-      "description": "Git repositories, one per file: browse code, commit, branch, see diffs.",
+      "description": "Git repositories, one per file: browse, commit and branch here; clone and push with git.",
       "icon": "codestorage/icon.svg",
       "publisher": "appos.assistant-ui.workers.dev",
       "feed": "codestorage/updates.json",

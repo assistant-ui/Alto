@@ -1,21 +1,28 @@
-// CodeStorage on appOS: each file is one git repository. Code shows a
-// branch's tree and files; edits, new files, uploads and deletes collect as
-// changes until Commit writes them as one commit. History shows commits and
-// their diffs, Branches makes, switches and deletes branches, Repositories
-// lists this app's other files (opened with appos.openLiveFile). Download
-// saves the repository as a git bundle, which stock git clones.
+// CodeStorage on appOS: each file is one git repository. On the server (a
+// file in the appOS cloud), the file's LiveWorker holds it and is its git
+// server (backend/); this page reads and writes it there (server.ts). A file
+// from before, on this device, keeps its repository here (git.ts over
+// IndexedDB) until Move to server. Code shows a branch's tree and files;
+// edits, new files, uploads and deletes collect as changes until Commit
+// writes them as one commit. History shows commits and their diffs, Branches
+// makes, switches and deletes branches, Clone gives the git address and
+// tokens, Repositories lists this app's files opened here.
 import "./buffer";
-import { appos } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "appos-client";
 import { ago, asText, formatSize, imageType, lineDiff, type DiffLine } from "./content";
-import { cleanPath, DEFAULT_BRANCH, Repo, type Author, type Changes, type Commit, type Entry, type FileChange } from "./git";
+import type { RepoFs } from "./fs";
+import { cleanPath, DEFAULT_BRANCH, Repo, type Author, type Commit, type Entry, type FileChange } from "./git";
 import { highlight } from "./highlight";
 import { filesFromPick, filesFromZip, nameFrom } from "./importer";
-import { channel, deleteRepo, getMeta, listRepos, loadDraft, loadFiles, openFs, putMeta, saveDraft, type RepoMeta } from "./store";
+import { ServerRepo, type GitToken } from "./server";
+import { channel, deleteRepo, getMeta, listRepos, loadDraft, loadFiles, openFs, putMeta, putMove, saveDraft, takeMove, type RepoMeta } from "./store";
 import "./styles.css";
 
 appos.setName("CodeStorage");
 
-type View = "code" | "history" | "branches" | "repos";
+type View = "code" | "history" | "branches" | "clone" | "repos";
+/** What the person changed and hasn't committed: each path's new bytes, or null to delete it. */
+type Staged = Map<string, Uint8Array | null>;
 type Status = "added" | "modified" | "deleted";
 
 const NEW_NAME = "New repository";
@@ -43,12 +50,21 @@ const button = (label: string, onclick: () => void, props: Partial<HTMLButtonEle
 const enc = (s: string) => new TextEncoder().encode(s);
 
 let id = "dev";
-let repo: Repo;
+let repo: Repo<RepoFs> | ServerRepo;
+/** The repository on this device (a file from before Move to server), or undefined on the server. */
+let local: Repo<RepoFs> | undefined;
+/** The repository on the server: the file's LiveWorker. */
+let server: ServerRepo | undefined;
+let worker: LiveWorker | undefined;
+/** The file is open to the web: git reaches it at this address. */
+let openWeb: { url: string; since: number } | null = null;
+/** A token just made, shown once. */
+let freshToken: string | undefined;
 let meta: RepoMeta;
 let branch = DEFAULT_BRANCH;
 let head: string | undefined;
 let view: View = "code";
-let changes: Changes = new Map();
+let changes: Staged = new Map();
 let message = "";
 /** The open file, in Code. */
 let selected: string | undefined;
@@ -296,6 +312,8 @@ function nameFile() {
 async function rename(name: string) {
   const next = name.replace(/\s+/g, " ").trim().slice(0, 80);
   if (!next || next === meta.name) return;
+  // On the server the name is the repository's (its file's title everywhere).
+  if (server) await server.setName(next);
   meta = { ...meta, name: next };
   await putMeta(meta);
   nameFile();
@@ -805,7 +823,7 @@ async function newRepo() {
 }
 
 async function reposView(): Promise<HTMLElement> {
-  const all = await listRepos();
+  const all = (await listRepos()).filter((r) => !r.movedTo);
   return el(
     "section",
     { className: "repos" },
@@ -817,7 +835,7 @@ async function reposView(): Promise<HTMLElement> {
         el(
           "li",
           { className: "item" },
-          el("span", { className: "item-text" }, el("span", { className: "title" }, r.name), el("span", { className: "meta" }, `changed ${ago(r.updatedAt)}`)),
+          el("span", { className: "item-text" }, el("span", { className: "title" }, r.name), el("span", { className: "meta" }, `${r.server ? "on the server" : "on this device"} · changed ${ago(r.updatedAt)}`)),
           r.id === id
             ? el("span", { className: "badge" }, "open here")
             : button("Open", async () => {
@@ -835,7 +853,7 @@ async function reposView(): Promise<HTMLElement> {
         ),
       ),
     ),
-    el("p", { className: "hint" }, "Each repository is its own file in appOS, on this device. Delete one from Home or App info."),
+    el("p", { className: "hint" }, "Each repository is its own file in appOS; these are the ones opened here. Delete one from Home or App info."),
   );
 }
 
@@ -902,9 +920,11 @@ async function renderBar() {
 let renderSeq = 0;
 async function render() {
   const mine = ++renderSeq;
+  renderNotice();
+  if (meta.movedTo) return main.replaceChildren(movedView());
   await Promise.all([renderHeader(), renderBar()]);
   if (view === "code") return showCode();
-  const node = await (view === "history" ? historyView() : view === "branches" ? branchesView() : reposView());
+  const node = await (view === "history" ? historyView() : view === "branches" ? branchesView() : view === "clone" ? cloneView() : reposView());
   if (mine === renderSeq) main.replaceChildren(node);
 }
 
@@ -917,27 +937,214 @@ appos.onLiveFileRemoved(async (ids) => {
 // Another tab of this origin saved: this repository (reload it) or another (the list).
 channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: string }>) => {
   if (!repo) return;
-  if (e.data?.id === id && e.data.type === "saved") {
-    repo.fs.load(await loadFiles(id));
-    repo.reset();
-    moveTo(await repo.head(branch));
+  if (e.data?.id === id && e.data.type === "saved" && local) {
+    local.fs.load(await loadFiles(id));
+    local.reset();
+    moveTo(await local.head(branch));
     await render();
   } else if (e.data?.id === id && e.data.type === "meta") {
     meta = (await getMeta(id)) ?? meta;
     nameFile();
+    if (meta.movedTo) await render();
   } else if (view === "repos") await render();
 });
 
-async function start() {
+// Back to a repository on the server: git pushes and other people may have moved it.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !server) return;
+  server.reset();
+  void (async () => {
+    moveTo(await server.head(branch));
+    await render();
+  })().catch(() => {});
+});
+
+// --- On the server, or on this device
+
+/** Under the header: a repository on this device can move to the server. */
+function renderNotice() {
+  document.querySelector(".notice")?.remove();
+  if (!local || meta.movedTo) return;
+  const notice = el(
+    "div",
+    { className: "notice", role: "note" },
+    el("span", {}, "This repository is only on this device. On the server, git clones and pushes it, and your other devices open it."),
+    button("Move to server", () => void moveToServer(), { className: "primary" }),
+  );
+  document.querySelector(".bar")!.after(notice);
+}
+
+/** Starts Move to server: a new file of this app in the cloud takes this repository in (adopt()), then this one empties. */
+async function moveToServer() {
   try {
-    id = (await appos.liveFile())?.id ?? "primary";
+    await appos.liveWorkers.list();
+  } catch (e) {
+    if (e instanceof CloudError && e.code === "signed-out") return say("Sign in to the appOS cloud first: appOS menu → Manage accounts.", 6000);
+  }
+  await saveDraft({ id, changes: [...changes], message });
+  await putMove(id);
+  try {
+    await appos.newLiveFile();
+    say("Moving to the server: it opens as a new repository.", 6000);
+  } catch {
+    say("Open CodeStorage from appOS to move repositories.");
+  }
+}
+
+/** A new, empty repository on the server takes in the one waiting to move here: its history, name and draft. */
+async function adopt(from: string) {
+  const old = await Repo.open(await openFs(from));
+  const bundle = await old.exportBundle();
+  if (bundle) await server!.importBundle(bundle);
+  const was = await getMeta(from);
+  if (was && was.name !== NEW_NAME) await rename(was.name);
+  const draft = await loadDraft(from);
+  if (draft) await saveDraft({ ...draft, id });
+  // Nothing of it stays on this device; its file says where it went.
+  await deleteRepo(from);
+  await putMeta({ id: from, name: was?.name ?? NEW_NAME, createdAt: was?.createdAt ?? Date.now(), updatedAt: Date.now(), movedTo: id });
+  say(`Moved ${was?.name ?? "the repository"} to the server.`, 4000);
+}
+
+function movedView(): HTMLElement {
+  return el(
+    "section",
+    { className: "start" },
+    el("h2", {}, `${meta.name} moved to the server`),
+    el("p", {}, "Its history and branches are in a repository on the server now. Nothing of it is left in this file: delete it from Home."),
+    el("div", { className: "actions" }, button("Open it", () => void appos.openLiveFile(meta.movedTo!).catch(() => say("Open it from Home.")), { className: "primary" })),
+  );
+}
+
+// --- Clone
+
+async function makeClonable() {
+  try {
+    const answer = await appos.requestOpenWeb();
+    if (!answer.open) return say("It stays closed to git from the web.");
+    openWeb = { url: answer.url!, since: Date.now() };
+    await render();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function copy(text: string, what: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    say(`Copied the ${what}.`);
+  } catch {
+    say(`Select the ${what} and copy it.`);
+  }
+}
+
+const slug = () => meta.name.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "repository";
+
+async function cloneView(): Promise<HTMLElement> {
+  if (!server) {
+    return el(
+      "section",
+      { className: "clone" },
+      el("h2", {}, "Clone with git"),
+      el("p", {}, "This repository is only on this device. Move it to the server to clone and push it with git from any computer."),
+      el("div", { className: "actions" }, button("Move to server", () => void moveToServer(), { className: "primary" })),
+      el("p", { className: "hint" }, "Or download it as a git bundle (Code → Download bundle) and ", el("code", {}, "git clone"), " the file."),
+    );
+  }
+  const refs = await server.refs();
+  const tokens = await server.tokens().catch(() => [] as GitToken[]);
+  const url = openWeb && `${openWeb.url}/${slug()}.git`;
+  const input = el("input", { placeholder: "Name it, like laptop", ariaLabel: "Token name", maxLength: 60 });
+  const form = el(
+    "form",
+    {
+      className: "new-token-form",
+      onsubmit: async (e: SubmitEvent) => {
+        e.preventDefault();
+        try {
+          freshToken = (await server!.createToken(input.value.trim() || "git")).token;
+          await render();
+        } catch (err) {
+          fail(err);
+        }
+      },
+    },
+    input,
+    el("button", { type: "submit" }, "Create token"),
+  );
+  return el(
+    "section",
+    { className: "clone" },
+    el("h2", {}, "Clone with git"),
+    url
+      ? el("div", { className: "clone-url" }, el("code", { ariaLabel: "Clone URL" }, url), button("Copy", () => void copy(url, "clone URL")))
+      : el("p", {}, "Only you and the people you share it with in appOS reach this repository. To clone and push it with git from any computer, open it to the web."),
+    url
+      ? el("p", { className: "hint" }, el("code", {}, `git clone ${url}`), " asks for a password: give it a token from below. Any user name works.")
+      : refs.role === "owner"
+        ? el("div", { className: "actions" }, button("Make clonable", () => void makeClonable(), { className: "primary" }))
+        : el("p", { className: "hint" }, "Ask its owner to make it clonable."),
+    el("h3", {}, "Git access tokens"),
+    el("p", { className: "hint" }, `Yours, for this repository. A token can ${refs.role === "viewer" ? "fetch" : "fetch and push"} until you revoke it or lose access to the file.`),
+    form,
+    freshToken &&
+      el(
+        "div",
+        { className: "new-token" },
+        el("code", { ariaLabel: "New token" }, freshToken),
+        button("Copy", () => void copy(freshToken!, "token")),
+        el("p", { className: "hint" }, "Copy it now: it isn't shown again."),
+      ),
+    tokens.length
+      ? el(
+          "ul",
+          { className: "list" },
+          ...tokens.map((t) =>
+            el(
+              "li",
+              { className: "item" },
+              el("span", { className: "item-text" }, el("span", { className: "title" }, t.name), el("span", { className: "meta" }, `made ${ago(t.created)} · ${t.used ? `used ${ago(t.used)}` : "not used yet"}`)),
+              confirmButton("Revoke", "Revoke?", async () => {
+                await server!.revokeToken(t.id);
+                if (freshToken) freshToken = undefined;
+                await render();
+              }),
+            ),
+          ),
+        )
+      : el("p", { className: "hint" }, "No tokens yet."),
+  );
+}
+
+async function start() {
+  let file: Awaited<ReturnType<typeof appos.liveFile>>;
+  try {
+    file = await appos.liveFile();
+    id = file?.id ?? "primary";
   } catch {
     id = "dev";
   }
   const had = await getMeta(id);
   meta = had ?? { id, name: NEW_NAME, createdAt: Date.now(), updatedAt: Date.now() };
-  if (!had) await putMeta(meta);
-  repo = await Repo.open(await openFs(id));
+  // A file in the appOS cloud: its LiveWorker holds the repository. Anything else keeps it on this device.
+  if (file?.kind === "cloud" && file.actor) {
+    worker = await appos.liveWorkers.open(file.actor);
+    server = new ServerRepo(worker);
+    repo = server;
+    openWeb = (await worker.info()).openWeb ?? null;
+    const refs = await server.refs();
+    if (refs.name) meta = { ...meta, name: refs.name };
+    meta = { ...meta, server: true };
+    await putMeta(meta);
+    if (!Object.keys(refs.branches).length) {
+      const from = await takeMove();
+      if (from) await adopt(from);
+    }
+  } else {
+    if (!had) await putMeta(meta);
+    local = await Repo.open(await openFs(id));
+    repo = local;
+  }
   const names = await repo.branches();
   let remembered: string | null = null;
   try {

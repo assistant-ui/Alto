@@ -1,8 +1,12 @@
-// Where CodeStorage keeps its data: this origin's IndexedDB, keyed by the
-// appOS file id, since every file of the app shares the origin.
-//   repos   one record per file: its name and when it changed
-//   git     the repository's files (refs, objects, packs), [repo, path] → bytes
+// What CodeStorage keeps on this device: this origin's IndexedDB, keyed by
+// the appOS file id, since every file of the app shares the origin.
+//   repos   one record per file opened here: its name, when it changed, and
+//           where the repository is (on the server, or here, or moved)
+//   git     a repository on this device (v1): its files, [repo, path] → bytes.
+//           A repository on the server keeps nothing here (server.ts).
 //   drafts  changes not yet committed, so closing the tab loses nothing
+//   moves   "Move to server": a repository here waiting for the new server
+//           file that takes it in
 import { RepoFs } from "./fs";
 
 const DB = "codestorage";
@@ -12,6 +16,10 @@ export interface RepoMeta {
   name: string;
   createdAt: number;
   updatedAt: number;
+  /** The repository is on the server (the file's LiveWorker), not here. */
+  server?: true;
+  /** Moved to the server: the file that holds it now. Nothing of it is left here. */
+  movedTo?: string;
 }
 
 export interface Draft {
@@ -23,11 +31,13 @@ export interface Draft {
 let dbPromise: Promise<IDBDatabase> | undefined;
 function db() {
   dbPromise ??= new Promise((resolve, reject) => {
-    const open = indexedDB.open(DB, 1);
+    const open = indexedDB.open(DB, 2);
     open.onupgradeneeded = () => {
-      open.result.createObjectStore("repos", { keyPath: "id" });
-      open.result.createObjectStore("git", { keyPath: ["repo", "path"] });
-      open.result.createObjectStore("drafts", { keyPath: "id" });
+      const names = open.result.objectStoreNames;
+      if (!names.contains("repos")) open.result.createObjectStore("repos", { keyPath: "id" });
+      if (!names.contains("git")) open.result.createObjectStore("git", { keyPath: ["repo", "path"] });
+      if (!names.contains("drafts")) open.result.createObjectStore("drafts", { keyPath: "id" });
+      if (!names.contains("moves")) open.result.createObjectStore("moves", { keyPath: "from" });
     };
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
@@ -104,4 +114,20 @@ export async function deleteRepo(id: string) {
   t.objectStore("git").delete(range(id));
   t.objectStore("drafts").delete(id);
   await done(t);
+}
+
+/** "Move to server": this device's repository `from` waits for the new server file that takes it in. */
+export async function putMove(from: string) {
+  await req((await db()).transaction("moves", "readwrite").objectStore("moves").put({ from, at: Date.now() }));
+}
+
+/** The move a new, empty server file takes: the newest from the last ten minutes, gone from the list once taken. */
+export async function takeMove(): Promise<string | undefined> {
+  const t = (await db()).transaction("moves", "readwrite");
+  const s = t.objectStore("moves");
+  const all = (await req(s.getAll() as IDBRequest<{ from: string; at: number }[]>)).filter((m) => Date.now() - m.at < 600_000);
+  const pick = all.sort((a, b) => b.at - a.at)[0];
+  if (pick) s.delete(pick.from);
+  await done(t);
+  return pick?.from;
 }
