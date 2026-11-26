@@ -1,6 +1,8 @@
 # Every push to main deploys right away: the cloud worker, the sandbox
 # worker, then the dashboard worker, then a smoke check. Tests run separately
-# (test.yml) and never gate or delay a deploy.
+# (test.yml) and never gate or delay a deploy. A push that only changes
+# public/ (a Board build) deploys the dashboard alone: deploying the cloud
+# restarts every actor (scripts/deploy-plan.mjs).
 name: Deploy
 
 on:
@@ -10,6 +12,8 @@ on:
 
 permissions:
   contents: read
+  # scripts/deploy-plan.mjs reads this workflow's past runs.
+  actions: read
 
 env:
   NODE_VERSION: "26"
@@ -57,15 +61,26 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
+      # Only public/ changed since the last run that deployed the cloud and
+      # the sandbox: they keep running. Anything unknown, this step failing
+      # too, deploys everything.
+      - name: Backend changed?
+        id: plan
+        if: steps.head.outputs.stale != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/deploy-plan.mjs
       - if: steps.head.outputs.stale != 'true'
         run: pnpm install --frozen-lockfile
-      # The cloud first: the sandbox and the dashboard bind to it.
+      # The cloud first: the sandbox and the dashboard bind to it. These two
+      # steps' names are how scripts/deploy-plan.mjs finds the last deploy.
       - name: Deploy cloud (appos-cloud)
-        if: steps.head.outputs.stale != 'true'
+        if: steps.head.outputs.stale != 'true' && steps.plan.outputs.backend != 'false'
         run: pnpm cloud:deploy
       # Then the sandbox: the new dashboard may rely on it.
       - name: Deploy sandbox (appos-sandbox)
-        if: steps.head.outputs.stale != 'true'
+        if: steps.head.outputs.stale != 'true' && steps.plan.outputs.backend != 'false'
         run: pnpm sandbox:deploy
       - name: Deploy dashboard (appos)
         if: steps.head.outputs.stale != 'true'
