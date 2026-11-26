@@ -63,5 +63,6 @@ describe("Files app grouping", () => {
     expect(fileMeta(file({ key: "b", host: "cloud", location: "appOS cloud · shared with you", size: 2048 }), now)).toBe("shared with you · 2.0 KB");
     expect(fileMeta(file({ key: "c", host: "device", location: "Workspace on this device · 2 files" }), now)).toBe("Workspace on this device · 2 files");
     expect(fileMeta(file({ key: "d", host: "home.example.com", install: true }), now)).toBe("app not on this device");
+    expect(fileMeta(file({ key: "e", host: "cloud", location: "appOS cloud", openWeb: true, size: 1024 }), now)).toBe("open to the web · 1.0 KB");
   });
 });

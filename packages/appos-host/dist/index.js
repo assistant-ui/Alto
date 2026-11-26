@@ -702,7 +702,19 @@ function parseServer(v) {
 		routes: [...new Set(routes)]
 	};
 }
-/** Validates appos.actors, appos.server and appos.network; never throws. */
+var OPEN_WEB_DEFAULT_BODY = 1048576;
+/** The most the platform streams to a LiveWorker in one request from the open web (the Workers runtime's own cap). */
+var OPEN_WEB_MAX_BODY = 104857600;
+/** appos.openWeb: true, {} or { maxBody: <bytes> }, the body capped at OPEN_WEB_MAX_BODY. */
+function parseOpenWeb(v) {
+	if (v === true) return { maxBody: OPEN_WEB_DEFAULT_BODY };
+	if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "appos.openWeb must be { \"maxBody\": <bytes> }." };
+	const max = v.maxBody;
+	if (max === void 0) return { maxBody: OPEN_WEB_DEFAULT_BODY };
+	if (!Number.isSafeInteger(max) || max < 1) return { error: "appos.openWeb.maxBody must be a whole number of bytes." };
+	return { maxBody: Math.min(max, OPEN_WEB_MAX_BODY) };
+}
+/** Validates appos.actors, appos.server, appos.network and appos.openWeb; never throws. */
 function parseBackend(appos) {
 	const out = {};
 	const net = appos.network;
@@ -729,6 +741,11 @@ function parseBackend(appos) {
 			classes: Object.keys(r.actors)
 		};
 		out.actors = r.actors;
+	}
+	if ("openWeb" in appos && !out.backendError) {
+		const open = parseOpenWeb(appos.openWeb);
+		if ("error" in open) out.backendError = open.error;
+		else out.openWeb = open;
 	}
 	return out;
 }
@@ -1217,6 +1234,7 @@ var UNSERVED_REQUESTS = /* @__PURE__ */ new Set([
 	"appos:hello",
 	"appos:new-grain",
 	"appos:open-grain",
+	"appos:open-web",
 	"appos:files-open",
 	"appos:set-title",
 	"appos:share-link",

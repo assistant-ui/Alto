@@ -63,7 +63,7 @@ export function ago(t: number, now = Date.now()): string {
 /** A file's line under its title: how it's shared (the host is its section), its size and when it was opened. */
 export function fileMeta(f: IndexedFile, now = Date.now()): string {
   const where = f.location.startsWith(`${f.hostLabel} · `) ? f.location.slice(f.hostLabel.length + 3) : f.location === f.hostLabel ? "" : f.location;
-  return [where, f.size !== undefined && formatSize(f.size), f.at !== undefined && `opened ${ago(f.at, now)}`, f.install && "app not on this device"]
+  return [where, f.openWeb && "open to the web", f.size !== undefined && formatSize(f.size), f.at !== undefined && `opened ${ago(f.at, now)}`, f.install && "app not on this device"]
     .filter(Boolean)
     .join(" · ");
 }

@@ -141,9 +141,12 @@ export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[
   return ((await res.json()) as { actors: LiveWorkerEntry[] }).actors;
 }
 
-/** Home's own calls on a LiveWorker (Delete, Restore, Delete now) and its Trash: never an app frame's. */
+/**
+ * Home's own calls on a LiveWorker (Delete, Restore, Delete now), its Trash, and opening it to the web (appOS's
+ * prompt, App info, Files; src/lib/open-web.ts): never an app frame's.
+ */
 export type ShellCall = "_delete" | "_restore" | "_purge";
-const shellOnly = (path: string) => /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge)(?:[/?]|$)/.test(path);
+export const shellOnly = (path: string) => /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb)(?:[/?]|$)/.test(path);
 
 /** A shell call on one LiveWorker, on the host its id names. Throws the host's refusal, as a CloudError. */
 export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCall, body?: unknown): Promise<void> {
@@ -162,7 +165,7 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
 }
 
 /** The shell's Share sheet: a file's people, links and info, as its host answers them. Throws the host's refusal. */
-export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | "_members" | "_links" | "_people", method = "GET", body?: unknown): Promise<T> {
+export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | "_members" | "_links" | "_people" | "_openweb", method = "GET", body?: unknown): Promise<T> {
   const path = `/actor/${id}/${call}`;
   const req = {
     method,
@@ -261,7 +264,7 @@ export function serveBackend(
       let res: Response;
       if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
       else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
-      else if (shellOnly(url.pathname.slice(BASE.length))) res = jsonError(403, "shell-only", "Only appOS's Home deletes and restores files.");
+      else if (shellOnly(url.pathname.slice(BASE.length))) res = jsonError(403, "shell-only", "Only appOS itself deletes, restores and opens files to the web.");
       else if (m.body !== undefined && (!(m.body instanceof ArrayBuffer) || m.body.byteLength > MAX_BODY)) {
         res = jsonError(413, "too-big", "Request bodies are capped at 1 MB.");
       } else {

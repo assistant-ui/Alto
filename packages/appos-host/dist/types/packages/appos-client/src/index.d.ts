@@ -34,6 +34,8 @@ export interface IndexedFile {
     workspace?: number;
     /** Its app isn't on this device yet: opening the file gets it. */
     install?: true;
+    /** Open to the web (appos.requestOpenWeb()); the Files app closes it with appos.files.closeOpenWeb(key). */
+    openWeb?: true;
 }
 /** appos.files.all(): every host (this device first) and every file. */
 export interface FileIndex {
@@ -148,6 +150,11 @@ export interface LiveWorkerInfo {
         by: string;
         denied: boolean;
     };
+    /** Open to the web (appos.requestOpenWeb()): the address requests from anywhere reach, and since when; else null. */
+    openWeb?: {
+        url: string;
+        since: number;
+    } | null;
 }
 /** A person in a LiveWorker, to show: never an email. */
 export interface LiveWorkerProfile {
@@ -412,6 +419,8 @@ export declare const appos: {
         all(): Promise<FileIndex>;
         /** The Files app only: opens a file all() listed in its own app, in a tab. */
         openInApp(key: string): Promise<void>;
+        /** The Files app only: closes a file all() listed as openWeb to the web. */
+        closeOpenWeb(key: string): Promise<void>;
     };
     /** Makes a new file of this app (a LiveWorker when it has them) and opens it in its own tab. */
     newLiveFile(): Promise<{
@@ -423,6 +432,17 @@ export declare const appos: {
      * lists its own files opens one this way. Rejects with CloudError "no-file" for an id that isn't this app's.
      */
     openLiveFile(id: string): Promise<void>;
+    /**
+     * Asks appOS to open the file this frame runs (a LiveWorker in the appOS cloud) to the open web, for an app whose
+     * manifest declares appos.openWeb. appOS shows its own prompt to the file's owner; the app never sets it. Answers
+     * { open: true, url } (already open: no prompt), or { open: false } when the owner said no. Requests from the web
+     * reach the LiveWorker's fetch() at `url` with no user the platform vouches for (caller() is { roles: [], web: true }),
+     * and Authorization untouched: the app checks who they are. The owner closes it in App info or the Files app.
+     */
+    requestOpenWeb(): Promise<{
+        open: boolean;
+        url?: string;
+    }>;
     /**
      * Local live files the user deleted since the app last ran: delete their data
      * (it shares this origin). Called once per launch with the ids.

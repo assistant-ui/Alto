@@ -5,8 +5,10 @@
 // the shell's to give, by DID: no prompt, no grant in Settings. The DID is a
 // did:web on appOS's own domain, so only appOS's key signs a bundle that
 // passes as it.
+import { getApp } from "./apps";
 import { liveWorkerHosts } from "./live-workers/hosts";
 import { fileIndex, loadAllFiles, openHomeFile, type FileIndex } from "./files";
+import { setOpenWeb } from "./open-web";
 
 export const FILES_APP_DID = "did:web:appos.assistant-ui.workers.dev:apps:files";
 
@@ -33,4 +35,13 @@ export async function allFiles(self: string): Promise<FileIndex> {
 export async function liveFileToOpen(key: string): Promise<string | undefined> {
   const f = (await loadAllFiles()).find((x) => x.key === key);
   return f && openHomeFile(f);
+}
+
+/** appos.files.closeOpenWeb(key): closes a file appos.files.all() listed as open to the web. False when it's gone. */
+export async function closeOpenWebOf(key: string): Promise<boolean> {
+  const f = (await loadAllFiles()).find((x) => x.key === key);
+  const app = f?.liveWorker && f.app.id ? await getApp(f.app.id) : undefined;
+  if (!f?.liveWorker || !app) return false;
+  await setOpenWeb(app, f.liveWorker, false);
+  return true;
 }

@@ -106,6 +106,8 @@ describe("The Files app's index (appos.files.all)", () => {
       new Map([["a2", [entry("cloud-Board-c1", { size: 2048 }), entry("other.example.com-Board-o1", { role: "viewer" })]]]),
     );
     const index = fileIndex(files, ["work.example.com"]);
+    // Nothing here is open to the web.
+    expect(index.files.some((f) => f.openWeb)).toBe(false);
     expect(index.hosts.map((h) => [h.id, h.label])).toEqual([
       ["device", "This device"],
       ["cloud", "appOS cloud"],
@@ -260,5 +262,20 @@ describe("the home rule", () => {
       off();
       setDefaultLiveWorkerHost(undefined);
     }
+  });
+});
+
+describe("open to the web (docs/backend.md)", () => {
+  it("a LiveWorker its host lists as open shows so on Home, App info and in the Files app's index", () => {
+    const draw = app("a2", "Draw");
+    const files = homeFiles([draw], [], new Map([["a2", [entry("cloud-Board-c1", { openWeb: true }), entry("cloud-Board-c2")]]]));
+    expect(files.map((f) => [f.key, f.openWeb ?? false])).toEqual([
+      ["cloud-Board-c1", true],
+      ["cloud-Board-c2", false],
+    ]);
+    expect(fileIndex(files, []).files.map((f) => [f.key, f.openWeb ?? false])).toEqual([
+      ["cloud-Board-c1", true],
+      ["cloud-Board-c2", false],
+    ]);
   });
 });

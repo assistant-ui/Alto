@@ -237,7 +237,9 @@ async function hook(request: Request, env: Env): Promise<Response> {
  *     /api/cloud/app/v1/<rest> with that app token as the bearer. So one URL
  *     names a LiveWorker for a CLI: …/cli/app/<DID>/actor/<id>, and its routes
  *     sit under it. The DID in the path only says which token to ask for;
- *     the token decides which app is reached.
+ *     the token decides which app is reached. Without a bearer it is the open
+ *     web (docs/backend.md, "Open to the web"): /v1/open/<DID>/<rest>, which
+ *     reaches only a LiveWorker its owner opened, with no x-appos-* a client sent.
  */
 async function cli(request: Request, env: Env): Promise<Response> {
   const noStore = { "Cache-Control": "no-store" };
@@ -251,6 +253,12 @@ async function cli(request: Request, env: Env): Promise<Response> {
   const app = /^\/api\/cloud\/cli\/app\/([^/]+)\/(.+)$/.exec(url.pathname);
   if (app) {
     if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
+    if (!auth?.startsWith("Bearer ")) {
+      const target = new URL(`/v1/open/${app[1]}/${app[2]}${url.search}`, "https://appos-cloud.internal");
+      const headers = new Headers();
+      for (const [k, v] of h) if (!k.toLowerCase().startsWith("x-appos-")) headers.set(k, v);
+      return env.CLOUD_APP.fetch(new Request(target, { method: request.method, headers, body: write ? request.body : undefined, redirect: "manual" }));
+    }
     const target = new URL(`/v1/${app[2]}${url.search}`, "https://appos-cloud.internal");
     return env.CLOUD_APP.fetch(new Request(target, { method: request.method, headers: new Headers(h), body: write ? request.body : undefined, redirect: "manual" }));
   }

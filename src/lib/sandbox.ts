@@ -14,7 +14,8 @@ import { parseLiveWorkerId } from "./live-workers/model";
 import { getLiveFile, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
 import { newFile } from "./files";
 import { pickFiles } from "./picker";
-import { allFiles, liveFileToOpen, mayListFiles } from "./files-app";
+import { allFiles, closeOpenWebOf, liveFileToOpen, mayListFiles } from "./files-app";
+import { requestOpenWeb } from "./open-web";
 import { MAX_FILE_BYTES, byteLength, liveFileUrl } from "../livefile/protocol";
 import { serveLiveFile } from "../livefile/serve";
 import { compareReleases, type Release } from "./swbn/release";
@@ -102,6 +103,19 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
       const picked = await pickFiles(current, { multiple: msg.multiple === true, ...(kind ? { kind } : {}) });
       if (!picked) throw new CloudError("cancelled", "Nothing was picked.");
       return picked;
+    }
+    case "appos:open-web": {
+      // appos.requestOpenWeb(): appOS's own prompt opens this frame's file to the open web (docs/backend.md, "Open to the web").
+      const actor = liveFile?.actor;
+      if (!actor || parseLiveWorkerId(actor)?.host !== "cloud") throw new CloudError("bad-request", "Only files in the appOS cloud open to the web.");
+      const title = (await getLiveFile(liveFile.id))?.title || current.name;
+      return { ...(await requestOpenWeb(current, actor, title)) };
+    }
+    case "appos:files-close-open-web": {
+      // The Files app only: closes a file it listed (appos.files.all(), openWeb) to the web.
+      if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app closes other apps' files.");
+      if (typeof msg.key !== "string" || !(await closeOpenWebOf(msg.key))) throw new CloudError("no-file", "That file is gone.");
+      return {};
     }
     case "appos:files-all":
     case "appos:files-open-in": {
@@ -565,6 +579,8 @@ export function launch(
       case "appos:files-open":
       case "appos:files-all":
       case "appos:files-open-in":
+      case "appos:open-web":
+      case "appos:files-close-open-web":
       case "appos:set-title":
       case "appos:share-link":
       case "appos:share-sheet":

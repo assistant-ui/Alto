@@ -11,16 +11,19 @@ import {
   type SetupNotice,
 } from "../lib/permissions";
 import { OPEN_SETTINGS } from "../lib/sandbox";
+import { answerOpenWebPrompt, currentOpenWebPrompt, onOpenWebPrompts, type OpenWebPrompt } from "../lib/open-web";
 import { DEFAULT_LIMIT, type SpendLimit } from "../lib/ai-spend";
 import { LimitNoticeBar, LimitPicker } from "./SpendLimit";
 
 /**
  * The shell's own permission prompt: "Riff wants to use your microphone". One
- * at a time. Then, if an app's AI call found no provider, "Set up AI".
+ * at a time. Then, if an app's AI call found no provider, "Set up AI". Then a
+ * file's owner opening it to the open web (src/lib/open-web.ts).
  */
 export function PermissionPrompts() {
   const [prompt, setPrompt] = useState<Prompt | undefined>(currentPrompt);
   const [setup, setSetup] = useState<SetupNotice | undefined>(currentSetupNotice);
+  const [web, setWeb] = useState<OpenWebPrompt | undefined>(currentOpenWebPrompt);
   useEffect(
     () =>
       onPrompts(() => {
@@ -29,9 +32,10 @@ export function PermissionPrompts() {
       }),
     [],
   );
+  useEffect(() => onOpenWebPrompts(() => setWeb(currentOpenWebPrompt())), []);
   return (
     <>
-      {prompt ? <PromptDialog key={prompt.id} prompt={prompt} /> : setup ? <SetupDialog notice={setup} /> : null}
+      {prompt ? <PromptDialog key={prompt.id} prompt={prompt} /> : setup ? <SetupDialog notice={setup} /> : web ? <OpenWebDialog key={web.id} prompt={web} /> : null}
       <LimitNoticeBar />
     </>
   );
@@ -110,6 +114,44 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
           Don't allow
         </button>
         <button type="button" autoFocus disabled={ai && limit === undefined} onClick={() => answer("granted")}>
+          Allow
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/**
+ * "Allow connections from the open web to <file>?": appOS asks, never the app. Anyone may then send requests to the
+ * file's address; the app decides who gets in. Escape or Don't allow: closed, and the app may ask again.
+ */
+function OpenWebDialog({ prompt }: { prompt: OpenWebPrompt }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const answered = useRef(false);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const answer = (allow: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    answerOpenWebPrompt(prompt.id, allow);
+  };
+  return (
+    <dialog ref={ref} className="app-info permission-prompt" aria-labelledby="open-web-title" data-testid="open-web-prompt" onClose={() => answer(false)}>
+      <div className="app-info-head">
+        <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />
+        <h2 id="open-web-title">Allow connections from the open web to {prompt.fileName}?</h2>
+      </div>
+      <p className="notice">
+        Anyone on the internet can then send requests to this file at its address. {prompt.appName} decides who gets in, for example with access
+        tokens it gives out. appOS doesn't check them.
+      </p>
+      <p className="notice">You can close it again in App info or Files.</p>
+      <div className="app-info-actions permission-actions">
+        <button type="button" className="ghost" onClick={() => answer(false)}>
+          Don't allow
+        </button>
+        <button type="button" onClick={() => answer(true)}>
           Allow
         </button>
       </div>

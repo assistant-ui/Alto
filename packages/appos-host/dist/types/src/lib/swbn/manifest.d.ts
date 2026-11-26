@@ -46,7 +46,12 @@ export interface ManifestInfo {
     actors?: LiveWorkersInfo;
     /** appos.server, when well formed. */
     server?: ServerInfo;
-    /** Why appos.actors, appos.server or appos.network was refused. */
+    /**
+     * appos.openWeb: the app may ask its files' owners to open a file to the open web (docs/backend.md, "Open to the
+     * web"), with the largest request body such a request may carry. Declaring it opens nothing.
+     */
+    openWeb?: OpenWebInfo;
+    /** Why appos.actors, appos.server, appos.network or appos.openWeb was refused. */
     backendError?: string;
     /**
      * appos.network: the hosts the LiveWorkers may fetch (https only), or "none".
@@ -85,8 +90,19 @@ export declare const MAX_SERVER_ROUTES = 256;
 export declare function parseServer(v: unknown): ServerInfo | {
     error: string;
 };
-/** Validates appos.actors, appos.server and appos.network; never throws. */
-export declare function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server">;
+/** appos.openWeb: { maxBody } in bytes; the default and the most a request from the open web may carry. */
+export interface OpenWebInfo {
+    maxBody: number;
+}
+export declare const OPEN_WEB_DEFAULT_BODY: number;
+/** The most the platform streams to a LiveWorker in one request from the open web (the Workers runtime's own cap). */
+export declare const OPEN_WEB_MAX_BODY: number;
+/** appos.openWeb: true, {} or { maxBody: <bytes> }, the body capped at OPEN_WEB_MAX_BODY. */
+export declare function parseOpenWeb(v: unknown): OpenWebInfo | {
+    error: string;
+};
+/** Validates appos.actors, appos.server, appos.network and appos.openWeb; never throws. */
+export declare function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server" | "openWeb">;
 /** A channel name: lowercase, like "beta" or "dev". */
 export declare const CHANNEL_NAME: RegExp;
 /** The channel appos.update is. */

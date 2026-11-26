@@ -1589,6 +1589,22 @@ button.file-row-open {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A file its owner opened to the web (src/lib/open-web.ts): says so, with Close. */
+.file-open-web {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.file-open-web button {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
 .app-files-empty {
   margin: 8px 0 0;
   font-size: 13px;

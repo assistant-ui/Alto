@@ -209,6 +209,7 @@ const UNSERVED_REQUESTS = new Set([
   "appos:hello",
   "appos:new-grain",
   "appos:open-grain",
+  "appos:open-web",
   "appos:files-open",
   "appos:set-title",
   "appos:share-link",

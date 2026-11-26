@@ -1110,6 +1110,10 @@ var appos = {
 		/** The Files app only: opens a file all() listed in its own app, in a tab. */
 		openInApp(key) {
 			return ask("appos:files-open-in", { key }, 6e4);
+		},
+		/** The Files app only: closes a file all() listed as openWeb to the web. */
+		closeOpenWeb(key) {
+			return ask("appos:files-close-open-web", { key }, 6e4);
 		}
 	},
 	/** Makes a new file of this app (a LiveWorker when it has them) and opens it in its own tab. */
@@ -1122,6 +1126,16 @@ var appos = {
 	*/
 	async openLiveFile(id) {
 		await ask("appos:open-grain", { file: id });
+	},
+	/**
+	* Asks appOS to open the file this frame runs (a LiveWorker in the appOS cloud) to the open web, for an app whose
+	* manifest declares appos.openWeb. appOS shows its own prompt to the file's owner; the app never sets it. Answers
+	* { open: true, url } (already open: no prompt), or { open: false } when the owner said no. Requests from the web
+	* reach the LiveWorker's fetch() at `url` with no user the platform vouches for (caller() is { roles: [], web: true }),
+	* and Authorization untouched: the app checks who they are. The owner closes it in App info or the Files app.
+	*/
+	requestOpenWeb() {
+		return ask("appos:open-web", {}, 864e5);
 	},
 	/**
 	* Local live files the user deleted since the app last ran: delete their data

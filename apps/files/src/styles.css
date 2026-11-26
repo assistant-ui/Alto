@@ -135,6 +135,11 @@ ul {
 .file:hover {
   background: var(--subtle);
 }
+.file-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
 .file-text {
   min-width: 0;
   display: grid;

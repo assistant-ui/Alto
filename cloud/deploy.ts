@@ -4,7 +4,7 @@
 // did not pass here.
 import { labelForId, type VerifiedIdentity } from "../src/lib/swbn/identity";
 import { parseSignedBundle } from "../src/lib/swbn/integrity";
-import { readBundleFile, type BackendInfo, type ServerInfo } from "../src/lib/swbn/manifest";
+import { readBundleFile, type BackendInfo, type OpenWebInfo, type ServerInfo } from "../src/lib/swbn/manifest";
 import { asRelease, compareReleases, parseVersion, type Release } from "../src/lib/swbn/release";
 import { verifyBundle, VerifyError } from "../src/lib/swbn/verify";
 
@@ -36,6 +36,8 @@ export interface Deployed {
   /** appos.update of this version: the feed the host reads for upgrades. */
   update?: string;
   network: "none" | string[];
+  /** appos.openWeb: its files' owners may open one to the open web, with this largest body (docs/backend.md, "Open to the web"). */
+  openWeb?: OpenWebInfo;
   /** SHA-256 of the LiveWorkers' module text, hex; checked again before it runs ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -132,6 +134,7 @@ export async function verifyDeploy(
       ...(manifest.backend ? { backend: manifest.backend } : {}),
       ...(manifest.server && server ? { server: { ...manifest.server, codeHash: await sha256Hex(server.file) } } : {}),
       ...(manifest.update ? { update: manifest.update } : {}),
+      ...(manifest.openWeb ? { openWeb: manifest.openWeb } : {}),
       network: manifest.network ?? "none",
       codeHash: liveWorkers ? await sha256Hex(liveWorkers.file) : "",
       deployedAt: now,

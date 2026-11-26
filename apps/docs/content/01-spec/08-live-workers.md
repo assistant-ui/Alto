@@ -167,7 +167,7 @@ const same = await board.profiles();            // in the app
 
 - `await env.appos.webhookUrl()` gives a public URL for this LiveWorker. A `POST` to it runs `onWebhook(request)`.
 - No user stands behind a delivery. The handler checks the sender itself, for example GitHub's signature.
-- No other URL reaches a LiveWorker ([Cloud backends](04-cloud.md)).
+- The only other URL that reaches a LiveWorker is its own address once its owner opened it to the web ([Cloud backends](04-cloud.md#open-a-file-to-the-web)).
 
 ## From a CLI
 

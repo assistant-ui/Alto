@@ -1,7 +1,8 @@
 // Files (01-spec/01-app-files.md, "The Files app"): every app's files,
 // grouped by host, then by app, with where each is stored and its size.
-// "Open in <app>" asks the shell to open the file in its own app. It reads
-// only what appos.files.all() gives, which the shell gives this app alone.
+// "Open in <app>" asks the shell to open the file in its own app; a file open
+// to the web has "Close to web" (appos.files.closeOpenWeb). It reads only what
+// appos.files.all() gives, which the shell gives this app alone.
 import { appos, CloudError, type FileIndex } from "appos-client";
 import { fileMeta, groupFiles, hostMeta } from "./group";
 import "./styles.css";
@@ -51,11 +52,26 @@ function render(index: FileIndex) {
                         },
                       );
                     });
+                    const actions = el("div", { className: "file-actions" }, open);
+                    if (f.openWeb) {
+                      const close = el("button", { type: "button", className: "open", ariaLabel: `Close ${f.title} to the web` }, "Close to web");
+                      close.addEventListener("click", () => {
+                        close.disabled = true;
+                        appos.files.closeOpenWeb(f.key).then(
+                          () => void load(),
+                          (e: Error) => {
+                            close.disabled = false;
+                            status.textContent = `Couldn't close ${f.title}: ${e.message}`;
+                          },
+                        );
+                      });
+                      actions.prepend(close);
+                    }
                     return el(
                       "li",
                       { className: "file" },
                       el("div", { className: "file-text" }, el("span", { className: "title" }, f.title), el("span", { className: "meta" }, fileMeta(f))),
-                      open,
+                      actions,
                     );
                   }),
                 ),

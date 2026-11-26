@@ -124,6 +124,20 @@ describe("manifest backends", () => {
     }
   });
 
+  it("appos.openWeb: an app with LiveWorkers may ask to open its files to the web, with a body limit capped at 100 MB", () => {
+    const actors = { Repo: { main: "backend.js" } };
+    expect(parseBackend({ actors, openWeb: { maxBody: 50_000_000 } }).openWeb).toEqual({ maxBody: 50_000_000 });
+    expect(parseBackend({ actors, openWeb: {} }).openWeb).toEqual({ maxBody: 1024 * 1024 });
+    expect(parseBackend({ actors, openWeb: true }).openWeb).toEqual({ maxBody: 1024 * 1024 });
+    expect(parseBackend({ actors, openWeb: { maxBody: 10 ** 12 } }).openWeb).toEqual({ maxBody: 100 * 1024 * 1024 });
+    for (const bad of [{ maxBody: "100mb" }, { maxBody: -1 }, { maxBody: 1.5 }, "yes", []]) {
+      expect(parseBackend({ actors, openWeb: bad }).backendError, JSON.stringify(bad)).toMatch(/openWeb/);
+    }
+    // Only LiveWorkers are opened: without appos.actors it means nothing; absent, nothing is declared.
+    expect(parseBackend({ openWeb: { maxBody: 10 } }).openWeb).toBeUndefined();
+    expect(parseBackend({ actors }).openWeb).toBeUndefined();
+  });
+
   it("reads AppOSUpdates feeds from a DID document, https only", () => {
     const did = "did:web:example.com";
     expect(

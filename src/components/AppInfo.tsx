@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./AppIcon";
 import { appFileName, downloadApp, publisherLabel, sourceLabel, type AppSummary } from "../lib/apps";
 import { fileLocation, type HomeFile } from "../lib/files";
+import { getApp } from "../lib/apps";
+import { setOpenWeb } from "../lib/open-web";
 import { sandboxOrigin } from "../lib/sandbox";
 import { releaseLabel } from "../lib/swbn/release";
 import { GrantList, useGrants } from "../pages/Settings";
@@ -39,6 +41,31 @@ export function ago(t: number, now = Date.now()): string {
 /** A file's line under its name: where it is stored, its size when known, and when it was last opened. */
 export function fileMeta(f: Pick<HomeFile, "host" | "role" | "liveFile" | "workspace" | "size" | "at">): string {
   return [fileLocation(f), f.size !== undefined && formatSize(f.size), f.at !== undefined && ago(f.at)].filter(Boolean).join(" · ");
+}
+
+/** A file open to the web: says so, and its owner closes it here (docs/backend.md, "Open to the web"). */
+function OpenWebRow({ app, file }: { app: AppSummary; file: HomeFile }) {
+  const [state, setState] = useState<"open" | "closing" | "closed" | string>("open");
+  if (state === "closed") return null;
+  const close = async () => {
+    setState("closing");
+    try {
+      const full = await getApp(app.id);
+      if (!full || !file.liveWorker) throw new Error("This app isn't on this device.");
+      await setOpenWeb(full, file.liveWorker, false);
+      setState("closed");
+    } catch (e) {
+      setState(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <div className="file-open-web">
+      <span>{state === "open" || state === "closing" ? "Open to the web" : `Couldn't close it: ${state}`}</span>
+      <button type="button" className="ghost" disabled={state === "closing"} onClick={() => void close()} aria-label={`Close ${file.title} to the web`}>
+        Close
+      </button>
+    </div>
+  );
 }
 
 /** App info's Files: what Home's file list was, per app (decision 26). */
@@ -151,6 +178,7 @@ function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesP
                 <span className="file-title">{f.title}</span>
                 <span className="file-meta">{fileMeta(f)}</span>
               </button>
+              {f.openWeb && f.role === "owner" && <OpenWebRow app={app} file={f} />}
             </li>
           ))}
         </ul>

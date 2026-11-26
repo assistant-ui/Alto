@@ -54,7 +54,7 @@ dashboard (https://appos.assistant-ui.workers.dev)
 
 | Choice | Why |
 |---|---|
-| No URL reaches a backend: apps get a handle (`backend.fetch`, `backend.connect`), a MessagePort to the shell | Private services must not share a namespace with public URLs (decision 18, Kenton's lesson from Workers). Code that fetches a URL from a link, a message or another site can't hit the app's backend, because no URL does. Until 2026-11-16 backends sat at `/__appos/cloud/*` on the app's origin; that path now answers 404 `no-fetch-path`. The one exception is a LiveWorker's own webhook URL, which it must ask for ("Webhooks"). |
+| No URL reaches a backend: apps get a handle (`backend.fetch`, `backend.connect`), a MessagePort to the shell | Private services must not share a namespace with public URLs (decision 18, Kenton's lesson from Workers). Code that fetches a URL from a link, a message or another site can't hit the app's backend, because no URL does. Until 2026-11-16 backends sat at `/__appos/cloud/*` on the app's origin; that path now answers 404 `no-fetch-path`. Two exceptions, each opt-in per LiveWorker: its own webhook URL, which it must ask for ("Webhooks"), and a file its owner opened to the web through appOS's prompt ("Open to the web"). |
 | The shell holds app tokens and sends handle requests from its own page | The frame never sees a token, so its own code can't build a backend request outside the handle either. The shell knows which frame asked (the port came from the frame it opened) and which build it runs, so the version headers are the shell's, not the frame's. |
 | Separate entrypoints for handle requests and the dashboard | Handle requests can't mint tokens or upload bundles. Dashboard requests can't reach instances. |
 | Bundles in Durable Object SQLite (1 MB chunks, 32 MB cap), not R2 | The store is consistent per app, and the code sits next to the records that say it was verified. (R2 holds LiveWorkers' blobs, not bundles.) |
@@ -339,6 +339,48 @@ reaches only `onWebhook`.
 - A host that the internet can't reach (a Mac on a tailnet) gets its deliveries through this cloud's relay
   (`cloud/relay.ts`; docs/host-contract.md, "Webhooks"): the sender gets 202, the host pulls and acknowledges.
 
+### Open to the web
+
+The second way a plain URL reaches a backend (2026-11-26, Simon: "one manifest field, git server in the actor's
+fetch()", and "per actor … a permissions prompt where the app can ask to allow connections from the open web"). It
+is for programs that can't sign in to appOS, such as `git` cloning a CodeStorage repository. Like webhooks, it
+narrows decision 18 instead of dropping it: no URL reaches a LiveWorker its owner didn't open, and what reaches it
+carries no identity.
+
+- **Manifest:** `"appos": { "openWeb": { "maxBody": <bytes> } }` (or `true`, `{}`: 1 MB). The app may ask; declaring
+  it opens nothing. `maxBody` is capped at 100 MB (the Workers runtime's own request limit). Only apps with
+  `appos.actors` declare it (`parseOpenWeb`, src/lib/swbn/manifest.ts).
+- **The ask:** `appos.requestOpenWeb()` in a frame running a cloud LiveWorker. The shell (src/lib/open-web.ts)
+  answers at once when it is open; otherwise it shows its own prompt to the file's owner, "Allow connections from
+  the open web to <file>? Don't allow / Allow" (PermissionPrompts). Only the owner opens a file.
+- **The grant lives on the LiveWorker**, never with the app: the runner's `open-web` record, set by the shell's
+  `_openweb { open }` call, owner only, refused for a CLI's token (an agent on the person's account doesn't open
+  their file to the internet), and never reachable from a frame (the shell's relay refuses it, like `_delete`).
+  `_openweb` needs a build that declares `appos.openWeb`. The AppStore's listing carries `openWeb: true` so App info
+  and the Files app (`appos.files.all()`, `appos.files.closeOpenWeb(key)`) show it and close it. Default: closed.
+- **The route:** the LiveWorker's CLI URL, `<dashboard>/api/cloud/cli/app/<DID>/actor/<id>/<rest>`. With a bearer
+  it is the CLI path, unchanged. Without one, the dashboard drops every `x-appos-*` header the client sent and sends
+  it to AppEntry as `/v1/open/<DID>/actor/<id>/<rest>` (the DID rides in the path, since no token names the app).
+  AppEntry refuses any request with an `Origin`, `Sec-Fetch-Site`, `Cookie` or `Upgrade`, and any platform call
+  (`_rpc`, `_members`, …): the same 401 `signed-out` every unsigned request got before. So does the runner for a
+  LiveWorker that is unknown, deleted, never ran, not opened, or whose running build doesn't declare `appos.openWeb`.
+- **What the app gets:** its class's `fetch()` at `/<rest>`, with the request's own headers (`Authorization`
+  untouched) and no `x-appos-user`, `x-appos-roles` or `x-appos-via`. The platform strips every `x-appos-*` a client
+  sent on every path, so no identity header always means nobody the platform vouches for: the runtime runs it with
+  `caller()` `{ roles: [], web: true }` and `identity.user` undefined (never the owner, as outside a request). The
+  app checks who it is, for example tokens it gave its members, checked against `env.appos.members()`.
+- **Bodies** stream through to the build's `maxBody` (a larger `Content-Length` is 413 before the app runs; a
+  chunked body is cut off there and answered 413). The facet is attached before a streamed body goes, so the
+  supervisor's one retry never needs it again. Writes count against the storage quota (507).
+- **Answers** stream back with the app's status and headers, minus `Set-Cookie` and `x-appos-*`, with
+  `Cache-Control: no-store` and `nosniff`.
+- **Limits:** 600 requests a minute per LiveWorker (429). No WebSockets.
+- Closing it (App info, Files) takes effect on the next request; a build without `appos.openWeb` closes the route
+  while it runs (the grant stays). Trash closes it too.
+- Tests: tests/cloud/open-web.spec.ts (closed by default, undeclared refused, owner only and no CLI, headers,
+  browser refused, body limit, revoke, delete), tests/cloud/open-web-ui.spec.ts (the prompt, App info's Close),
+  tests/unit/runtime-web.test.ts (nobody, never the owner).
+
 ## No fetch path to a backend
 
 Decision 18: private origins are never reachable through plain `fetch`. A
@@ -346,6 +388,8 @@ URL can come from anywhere (a link, a chat message, another site, a
 redirect), so if a URL could name the backend, code that fetches URLs could
 be turned into calls to it.
 
+- **Exceptions:** a LiveWorker's webhook URL ("Webhooks") and a file its owner opened to the web ("Open to the
+  web"), each opt-in per LiveWorker and carrying no identity.
 - **Frontends:** the backend has no URL. `backend.fetch(path, init)` and
   `backend.connect(path, protocols)` in `appos-client` post to a
   MessagePort the frame hands the shell (`appos:backend`). The shell

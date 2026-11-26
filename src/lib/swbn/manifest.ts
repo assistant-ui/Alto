@@ -77,7 +77,12 @@ export interface ManifestInfo {
   actors?: LiveWorkersInfo;
   /** appos.server, when well formed. */
   server?: ServerInfo;
-  /** Why appos.actors, appos.server or appos.network was refused. */
+  /**
+   * appos.openWeb: the app may ask its files' owners to open a file to the open web (docs/backend.md, "Open to the
+   * web"), with the largest request body such a request may carry. Declaring it opens nothing.
+   */
+  openWeb?: OpenWebInfo;
+  /** Why appos.actors, appos.server, appos.network or appos.openWeb was refused. */
   backendError?: string;
   /**
    * appos.network: the hosts the LiveWorkers may fetch (https only), or "none".
@@ -157,9 +162,27 @@ export function parseServer(v: unknown): ServerInfo | { error: string } {
   return { main, routes: [...new Set(routes as string[])] };
 }
 
-/** Validates appos.actors, appos.server and appos.network; never throws. */
-export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server"> {
-  const out: Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server"> = {};
+/** appos.openWeb: { maxBody } in bytes; the default and the most a request from the open web may carry. */
+export interface OpenWebInfo {
+  maxBody: number;
+}
+export const OPEN_WEB_DEFAULT_BODY = 1024 * 1024;
+/** The most the platform streams to a LiveWorker in one request from the open web (the Workers runtime's own cap). */
+export const OPEN_WEB_MAX_BODY = 100 * 1024 * 1024;
+
+/** appos.openWeb: true, {} or { maxBody: <bytes> }, the body capped at OPEN_WEB_MAX_BODY. */
+export function parseOpenWeb(v: unknown): OpenWebInfo | { error: string } {
+  if (v === true) return { maxBody: OPEN_WEB_DEFAULT_BODY };
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: 'appos.openWeb must be { "maxBody": <bytes> }.' };
+  const max = (v as { maxBody?: unknown }).maxBody;
+  if (max === undefined) return { maxBody: OPEN_WEB_DEFAULT_BODY };
+  if (!Number.isSafeInteger(max) || (max as number) < 1) return { error: "appos.openWeb.maxBody must be a whole number of bytes." };
+  return { maxBody: Math.min(max as number, OPEN_WEB_MAX_BODY) };
+}
+
+/** Validates appos.actors, appos.server, appos.network and appos.openWeb; never throws. */
+export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server" | "openWeb"> {
+  const out: Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server" | "openWeb"> = {};
   const net = appos.network;
   if (net === undefined || net === "none") out.network = "none";
   else if (
@@ -188,6 +211,12 @@ export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo,
   if (!out.backendError) {
     out.backend = { main: r.main, classes: Object.keys(r.actors) };
     out.actors = r.actors;
+  }
+  // Only LiveWorkers are opened to the web, one file at a time.
+  if ("openWeb" in appos && !out.backendError) {
+    const open = parseOpenWeb(appos.openWeb);
+    if ("error" in open) out.backendError = open.error;
+    else out.openWeb = open;
   }
   return out;
 }

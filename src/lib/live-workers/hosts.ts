@@ -20,6 +20,8 @@ export interface LiveWorkerEntry {
   home?: true;
   /** Its storage in bytes, when its host measures it (the appOS cloud does). */
   size?: number;
+  /** Its owner opened it to the web (docs/backend.md, "Open to the web"). */
+  openWeb?: true;
 }
 
 /**

@@ -188,6 +188,8 @@ export const LIMITS = {
   accessQueue: 200,
   /** Webhook deliveries per LiveWorker per minute. */
   webhooksPerMinute: 120,
+  /** Requests from the open web to one LiveWorker its owner opened (docs/backend.md, "Open to the web"). */
+  openWebPerMinute: 600,
   /** Members whose profile a LiveWorker has never seen are looked up at most this often. */
   profileLookupMs: 10 * 60_000,
   // AI has no call caps here: every call runs on the user's own key, under
@@ -203,6 +205,9 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
     headers: { "Content-Type": "application/json", ...NO_STORE, ...headers },
   });
 }
+
+/** What every request without the platform's sign-in gets, unless it reaches a file its owner opened to the web. */
+const signedOut = () => fail("signed-out", "Sign in to appOS to use this app's cloud.", 401);
 
 function fail(error: string, message: string, status: number, extra: Record<string, unknown> = {}): Response {
   return json({ error, message, ...extra }, status);
@@ -370,7 +375,8 @@ export class AppStore extends DurableObject<Env> {
     sql.exec(`CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, class TEXT, name TEXT)`);
     // Trash: when the owner deleted it (null: not deleted) and the title it had on Home.
     // size: its storage in bytes, as its runner last measured it (the Files app shows it).
-    for (const col of ["deleted INTEGER", "title TEXT", "size INTEGER"]) {
+    // open_web: 1 while its owner has it open to the web (its runner holds the grant; this is for listing it).
+    for (const col of ["deleted INTEGER", "title TEXT", "size INTEGER", "open_web INTEGER"]) {
       try {
         sql.exec(`ALTER TABLE rooms ADD COLUMN ${col}`);
       } catch {
@@ -538,23 +544,28 @@ export class AppStore extends DurableObject<Env> {
     else sql.exec(`INSERT OR REPLACE INTO grants (class, name, user, role) VALUES (?, ?, ?, ?)`, className, name, user, role);
   }
 
+  /** Whether a LiveWorker is open to the web, as its runner says (App info and the Files app show it). */
+  setOpenWeb(className: string, name: string, open: boolean) {
+    this.ctx.storage.sql.exec(`UPDATE rooms SET open_web = ? WHERE class = ? AND name = ?`, open ? 1 : null, className, name);
+  }
+
   /** A LiveWorker's storage in bytes, as its runner measured it. */
   setSize(className: string, name: string, size: number) {
     this.ctx.storage.sql.exec(`UPDATE rooms SET size = ? WHERE class = ? AND name = ?`, size, className, name);
   }
 
   /** The LiveWorkers a user owns or holds a role in, newest owned first, with their size once measured. */
-  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number }[] {
+  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true }[] {
     const sql = this.ctx.storage.sql;
-    const out: { id: string; name: string; role: Role; home?: true; size?: number }[] = [];
+    const out: { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true }[] = [];
     const home = this.homeOf(user);
-    const size = (r: Record<string, unknown>) => (typeof r.size === "number" ? { size: r.size } : {});
-    for (const r of sql.exec(`SELECT class, name, size FROM rooms WHERE owner = ? AND deleted IS NULL ORDER BY rowid DESC`, user).toArray()) {
+    const size = (r: Record<string, unknown>) => ({ ...(typeof r.size === "number" ? { size: r.size } : {}), ...(r.open_web === 1 ? { openWeb: true as const } : {}) });
+    for (const r of sql.exec(`SELECT class, name, size, open_web FROM rooms WHERE owner = ? AND deleted IS NULL ORDER BY rowid DESC`, user).toArray()) {
       const isHome = !!home && home.className === r.class && home.name === r.name;
       out.push({ id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: "owner", ...(isHome && { home: true as const }), ...size(r) });
     }
     const granted = sql.exec(
-      `SELECT g.class, g.name, g.role, r.size FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
+      `SELECT g.class, g.name, g.role, r.size, r.open_web FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
       user,
     );
     for (const r of granted.toArray()) {
@@ -928,6 +939,8 @@ export interface Call {
   profile?: Profile;
   /** "cli": the token was minted for a CLI (no bundle of its own; the running build serves it). */
   via?: "cli";
+  /** A request from the open web: no user, no token (AppEntry #openWeb; docs/backend.md, "Open to the web"). */
+  open?: true;
 }
 
 interface Meta {
@@ -1035,6 +1048,7 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   async #handle(request: Request, call: Call): Promise<Response> {
+    if (call.open) return this.#openWebRequest(request, call);
     const { target, user } = call;
     let meta = this.#meta();
     if (target.call === "_create" && meta) return fail("exists", "This live file exists already.", 409);
@@ -1079,6 +1093,8 @@ export class AppRunner extends DurableObject<Env> {
         return this.#invite(request, roles, user);
       case "_info":
         return json(this.#info(meta, user));
+      case "_openweb":
+        return this.#openWebCall(request, meta, call, isOwner);
       case "_upgrade":
         return this.#upgradeCall(request, meta, isOwner);
     }
@@ -1190,6 +1206,8 @@ export class AppRunner extends DurableObject<Env> {
       isOwner,
       roles: rolesOf(g, user),
       grants: isOwner ? g.grants : undefined,
+      // Open to the web: its address, for the app to show its members.
+      openWeb: this.#openWebState(meta),
       running: running && { version: running.version, build: running.build, hash: running.bundleHash },
       pending: pending && {
         version: pending.version,
@@ -2066,6 +2084,111 @@ export class AppRunner extends DurableObject<Env> {
     return new Response(text, { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "text/plain", ...NO_STORE } });
   }
 
+  // --- Open to the web (docs/backend.md, "Open to the web")
+
+  /** The owner's grant: set through appOS's own prompt, cleared in App info or Files. */
+  #openWebGrant() {
+    return this.#kv.get<{ at: number; by: string }>("open-web");
+  }
+
+  /** Where the open web reaches this LiveWorker: its CLI URL (docs/backend.md, "CLI sign-in"), without a token. */
+  #openWebState(meta: Meta): { url: string; since: number } | null {
+    const grant = this.#openWebGrant();
+    if (!grant) return null;
+    const id = liveWorkerId({ host: "cloud", name: meta.className, key: meta.name });
+    return { url: `${shellOrigins(this.env)[0] ?? ""}/api/cloud/cli/app/${encodeURIComponent(meta.app)}/actor/${id}`, since: grant.at };
+  }
+
+  /**
+   * The shell's _openweb { open }: appOS's prompt opened this file to the web, or App info or Files closed it. Only its
+   * owner, and never with a CLI's token (an agent on the person's account doesn't open their file to the internet).
+   * App frames never reach it: the shell's relay refuses it, as it does Delete (src/lib/backend.ts, shellOnly).
+   */
+  async #openWebCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
+    if (request.method !== "POST") return fail("method", "POST.", 405);
+    if (!isOwner) return fail("forbidden", "Only the file's owner opens it to the web.", 403);
+    if (call.via === "cli") return fail("forbidden", "Only appOS's own prompt opens a file to the web.", 403);
+    const body = (await request.json().catch(() => null)) as { open?: unknown } | null;
+    if (typeof body?.open !== "boolean") return fail("bad-request", "Send { open: true } or { open: false }.", 400);
+    if (body.open) {
+      if (!this.#running()?.openWeb) return fail("not-declared", "This app's build doesn't declare appos.openWeb.", 409);
+      if (!this.#openWebGrant()) this.#kv.put("open-web", { at: Date.now(), by: call.user });
+    } else this.#kv.delete("open-web");
+    await this.#store(meta.app).setOpenWeb(meta.className, meta.name, body.open).catch(() => {});
+    log("open-web", { app: meta.app, class: meta.className, open: body.open });
+    return json({ openWeb: this.#openWebState(meta) });
+  }
+
+  /**
+   * A request from the open web (AppEntry #openWeb: no platform sign-in). It reaches the app's fetch() only when the
+   * owner opened this file and the running build declares appos.openWeb; anything else gets the same 401 as before.
+   * It carries no identity header, so the app sees nobody the platform vouches for (runtime.ts: caller() is
+   * { roles: [], web: true }), and Authorization arrives untouched for the app to check. The body streams through
+   * up to the build's appos.openWeb.maxBody.
+   */
+  async #openWebRequest(request: Request, call: Call): Promise<Response> {
+    const meta = this.#meta();
+    const running = this.#running();
+    const limit = running?.openWeb?.maxBody;
+    if (!meta || meta.deleted !== undefined || !this.#openWebGrant() || !limit || meta.app !== call.app || meta.className !== call.target.className || !running.backend?.classes.includes(meta.className)) {
+      return signedOut();
+    }
+    const started = Date.now();
+    const minute = Math.floor(started / 60_000);
+    const rate = this.#kv.get<{ minute: number; n: number }>("open-web-rate");
+    const n = rate?.minute === minute ? rate.n + 1 : 1;
+    this.#kv.put("open-web-rate", { minute, n });
+    if (n > LIMITS.openWebPerMinute) return fail("rate-limited", "Too many requests to this file; try again in a minute.", 429);
+    const tooBig = () => fail("too-big", `Requests to this file are capped at ${limit} bytes.`, 413);
+    const write = request.method !== "GET" && request.method !== "HEAD";
+    if (write && (await this.#overQuota())) return fail("storage-full", `This live file is over its ${LIMITS.storageBytes >> 20} MB storage quota.`, 507);
+    if (Number(request.headers.get("content-length")) > limit) return tooBig();
+    let over = false;
+    let body: ReadableStream<Uint8Array> | null = null;
+    if (write && request.body) {
+      let seen = 0;
+      body = request.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, ctrl) {
+            seen += chunk.byteLength;
+            if (seen > limit) {
+              over = true;
+              ctrl.error(new Error("The request body is over this file's limit."));
+            } else ctrl.enqueue(chunk);
+          },
+        }),
+      );
+      // A streamed body goes once: attach the facet first, so #withFacet's one retry never needs it again.
+      await this.#withFacet((facet) => facet.__apposSize());
+    }
+    // What changed in who may come in reaches the app before this request does.
+    await this.#deliverAccess();
+    const url = new URL(request.url);
+    url.pathname = call.target.path;
+    const headers = new Headers();
+    for (const [k, v] of request.headers) {
+      const name = k.toLowerCase();
+      if (name === "cookie" || name.startsWith("x-appos-")) continue;
+      headers.set(k, v);
+    }
+    let res: Response;
+    try {
+      res = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
+    } catch (e) {
+      if (over) return tooBig();
+      throw e;
+    }
+    if (over) {
+      await res.body?.cancel().catch(() => {});
+      return tooBig();
+    }
+    log("request", { app: meta.app, kind: "open-web", class: meta.className, status: res.status, ms: Date.now() - started });
+    const out = new Response(res.body, res);
+    out.headers.delete("set-cookie");
+    for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
+    return out;
+  }
+
   /** Notes a member's name and avatar from their token, when they changed. */
   #seen(user: string, profile: Profile | undefined) {
     if (!profile) return;
@@ -2179,7 +2302,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (!url.pathname.startsWith(API_PREFIX)) return fail("not-found", "Not found", 404);
     if (url.pathname === `${API_PREFIX}health`) return json({ ok: true });
     const token = bearerOf(request);
-    if (!token) return fail("signed-out", "Sign in to appOS to use this app's cloud.", 401);
+    if (!token) return this.#openWeb(request, url);
     const { verifying } = await platformKeys(this.ctx.exports);
     let claims;
     try {
@@ -2266,6 +2389,44 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       if (offered.includes(APP_PROTOCOL)) h.set("Sec-WebSocket-Protocol", APP_PROTOCOL);
       return new Response(null, { status: 101, webSocket: res.webSocket, headers: h });
     }
+    const out = new Response(res.body, res);
+    out.headers.set("Cache-Control", "no-store");
+    out.headers.set("X-Content-Type-Options", "nosniff");
+    return out;
+  }
+
+  /**
+   * A request with no platform token: the open web (docs/backend.md, "Open to the web"). The dashboard sends a
+   * LiveWorker's CLI URL here as /v1/open/<DID>/actor/<id>/<rest> when it carries no bearer, since no token names the
+   * app. It reaches that LiveWorker's fetch() only if its owner opened it (AppRunner #openWebRequest); everything else
+   * gets the 401 every unsigned request got before. Never from a page: an Origin, fetch metadata or a cookie refuses it
+   * the same way. Nothing a client sent as x-appos-* goes on; Authorization does, for the app to check.
+   */
+  async #openWeb(request: Request, url: URL): Promise<Response> {
+    const h = request.headers;
+    if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null || h.get("upgrade") !== null) return signedOut();
+    const m = /^\/v1\/open\/([^/]+)\/(actor\/.+)$/.exec(url.pathname);
+    if (!m) return signedOut();
+    let did: string;
+    try {
+      did = decodeURIComponent(m[1]);
+    } catch {
+      return signedOut();
+    }
+    const target = parseTarget(`${API_PREFIX}${m[2]}`);
+    if (!parseDid(did) || !target || target.kind !== "actor" || target.call !== undefined) return signedOut();
+    const call: Call = { app: did, label: "", user: "", target, client: {}, open: true };
+    const headers = new Headers();
+    for (const [k, v] of h) {
+      const name = k.toLowerCase();
+      if (name === "cookie" || name.startsWith("x-appos-")) continue;
+      headers.set(k, v);
+    }
+    headers.set("x-appos-call", JSON.stringify(call));
+    const write = request.method !== "GET" && request.method !== "HEAD";
+    const res: Response = await this.ctx.exports.AppRunner.getByName(instanceName(did, target)).fetch(
+      new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
+    );
     const out = new Response(res.body, res);
     out.headers.set("Cache-Control", "no-store");
     out.headers.set("X-Content-Type-Options", "nosniff");

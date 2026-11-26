@@ -40,6 +40,8 @@ export interface HomeFile {
   install?: AppRef;
   /** Its storage in bytes, when its host reports it. */
   size?: number;
+  /** Open to the web: requests from anywhere reach it (docs/backend.md, "Open to the web"). */
+  openWeb?: true;
 }
 
 export const hostLabel = (host: FileHost) => (host === DEVICE ? "This device" : host === CLOUD ? "appOS cloud" : host);
@@ -97,6 +99,7 @@ export function homeFiles(apps: AppSummary[], liveFiles: LiveFile[], liveWorkers
         ...(had?.liveFile ? { liveFile: had.liveFile, at: had.at } : {}),
         ...(e.home ? { home: true as const } : {}),
         ...(typeof e.size === "number" ? { size: e.size } : {}),
+        ...(e.openWeb ? { openWeb: true as const } : {}),
       });
     }
   }
@@ -323,6 +326,8 @@ export interface IndexedFile {
   workspace?: number;
   /** Its app isn't on this device yet: opening the file gets it. */
   install?: true;
+  /** Open to the web; the Files app closes it with appos.files.closeOpenWeb(key). */
+  openWeb?: true;
 }
 
 export interface FileIndex {
@@ -349,6 +354,7 @@ export function fileIndex(files: HomeFile[], savedHosts: string[]): FileIndex {
       ...(f.liveFile?.live || (f.role && f.role !== "owner") ? { shared: true as const } : {}),
       ...(f.workspace ? { workspace: f.workspace.length } : {}),
       ...(f.install ? { install: true as const } : {}),
+      ...(f.openWeb ? { openWeb: true as const } : {}),
     })),
   };
 }

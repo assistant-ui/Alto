@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "10";
+export const RUNTIME_VERSION = "11";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -61,6 +61,8 @@ function makeAppos(state) {
       const info = state.info;
       if (!info) throw new Error("env.appos.identity is ready once the first request arrives.");
       const current = als.getStore();
+      // A request from the open web (no user the platform vouches for): nobody, never the owner.
+      if (current?.web) return Object.freeze({ app: info.app, user: undefined, roles: Object.freeze([]) });
       const user = current?.user ?? info.owner;
       const roles = current?.roles ?? (user === info.owner ? ["owner"] : []);
       return Object.freeze({ app: info.app, user, roles: Object.freeze([...roles]) });
@@ -77,7 +79,8 @@ function makeAppos(state) {
     /**
      * The verified caller of the request or call being handled, or undefined: { user, roles, role, via? }. role is
      * the one role they hold ("owner", "editor" or "viewer"); via "cli" when their token was minted for a CLI (an
-     * agent on its person's account, for now). Only the platform sets these, never a request.
+     * agent on its person's account, for now). Only the platform sets these, never a request. A request from the open
+     * web (a file its owner opened to it) has { roles: [], web: true }: nobody the platform vouches for.
      */
     caller() {
       const c = als.getStore();
@@ -243,7 +246,9 @@ function wrap(Base, name) {
       const via = request.headers.get("x-appos-via") === "cli" ? "cli" : undefined;
       const handler = super.fetch;
       if (typeof handler !== "function") return new Response("This backend has no fetch handler.", { status: 501 });
-      return als.run(user ? { user, roles, ...(via ? { via } : {}) } : undefined, () => handler.call(this, request));
+      // No x-appos-user (the supervisor strips every x-appos-* a client sent): a request from the open web, to a file
+      // its owner opened (docs/backend.md, "Open to the web"). Nobody the platform vouches for: the app checks it.
+      return als.run(user ? { user, roles, ...(via ? { via } : {}) } : { user: undefined, roles: [], web: true }, () => handler.call(this, request));
     }
     async __apposRpc(method, args, caller) {
       attached(this);
