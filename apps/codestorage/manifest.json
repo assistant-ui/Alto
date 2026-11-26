@@ -1,0 +1,12 @@
+{
+  "name": "CodeStorage",
+  "short_name": "CodeStorage",
+  "description": "Git repositories, one per file.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
+    "update": "https://appos.assistant-ui.workers.dev/apps/codestorage/updates.json"
+  }
+}

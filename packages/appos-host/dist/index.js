@@ -1216,6 +1216,7 @@ var READY_TIMEOUT_MS = 15e3;
 var UNSERVED_REQUESTS = /* @__PURE__ */ new Set([
 	"appos:hello",
 	"appos:new-grain",
+	"appos:open-grain",
 	"appos:files-open",
 	"appos:set-title",
 	"appos:share-link",

@@ -1,0 +1,25 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
+  "verificationMethod": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage#appos",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
+      "publicKeyMultibase": "z6Mko64FveAbxWbxGkTwXxnPL3tVnndmjVL62X7QqVR5KpH9"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:appos.assistant-ui.workers.dev:apps:codestorage#appos"
+  ],
+  "service": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:codestorage#updates",
+      "type": "AppOSUpdates",
+      "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/codestorage/updates.json"
+    }
+  ]
+}

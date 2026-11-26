@@ -241,6 +241,27 @@ and edits it live (`appos.shareFile()`, `appos.liveText()`; docs/backend.md,
 `/a/<app DID>/<name>#d=<data>`, still open (`appos.launchData()`), but
 Markdown no longer makes them.
 
+## CodeStorage
+
+`apps/codestorage` (did:web:appos.assistant-ui.workers.dev:apps:codestorage,
+DID document `public/apps/codestorage/did.json`) is git in appOS: each file
+is one repository, a bare git repo whose files (refs, objects, packs) are
+kept in the app origin's IndexedDB under the live file id, through
+isomorphic-git (`apps/codestorage/src/fs.ts`, `git.ts`). Nothing is checked
+out: Code reads a branch's tree, edits, new files, uploads and deletes
+collect as changes (saved as a draft) until Commit writes one commit, with
+the author name and email the person gives once. History shows each
+commit's diff; Branches makes, shows, deletes and picks the default branch;
+Repositories lists the app's other files and opens one
+(`appos.openLiveFile(id)`). Add uploads files, a folder or a .zip; an
+empty repository also takes a git bundle (`git bundle create x.bundle
+--all`: every branch and its history), and Download bundle saves one that
+`git clone` takes. No network: clone, push and pull need a git server path
+appOS doesn't have yet. Install: `https://appos.assistant-ui.workers.dev/?install=/apps/codestorage/codestorage.swbn`.
+Release: `pnpm codestorage:publish` signs the next build into
+`public/apps/codestorage/` with `~/.config/appos/keys/appos-codestorage.pem`
+(nomOS secret `APPOS_CODESTORAGE_KEY`); commit and push.
+
 ## Shared frames
 
 A frame on the canvas (a rectangle around windows) can be shared: right-click

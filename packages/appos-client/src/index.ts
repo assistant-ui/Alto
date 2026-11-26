@@ -1177,6 +1177,13 @@ export const appos = {
     return ask("appos:new-grain");
   },
   /**
+   * Opens another of this app's files (its id from liveFile()) in its own tab, as App info does: an app that
+   * lists its own files opens one this way. Rejects with CloudError "no-file" for an id that isn't this app's.
+   */
+  async openLiveFile(id: string): Promise<void> {
+    await ask("appos:open-grain", { file: id });
+  },
+  /**
    * Local live files the user deleted since the app last ran: delete their data
    * (it shares this origin). Called once per launch with the ids.
    */

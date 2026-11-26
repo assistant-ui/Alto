@@ -208,6 +208,7 @@ const READY_TIMEOUT_MS = 15_000;
 const UNSERVED_REQUESTS = new Set([
   "appos:hello",
   "appos:new-grain",
+  "appos:open-grain",
   "appos:files-open",
   "appos:set-title",
   "appos:share-link",

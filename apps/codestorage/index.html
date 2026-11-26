@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>CodeStorage</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <meta name="color-scheme" content="light dark" />
+  </head>
+  <body>
+    <header class="bar">
+      <button type="button" class="name" title="Rename this repository">Repository</button>
+      <select class="branch" aria-label="Branch" title="Branch"></select>
+      <nav class="tabs" aria-label="Views">
+        <button type="button" data-view="code" aria-pressed="true">Code</button>
+        <button type="button" data-view="history" aria-pressed="false">History</button>
+        <button type="button" data-view="branches" aria-pressed="false">Branches</button>
+        <button type="button" data-view="repos" aria-pressed="false">Repositories</button>
+      </nav>
+      <span class="status" role="status" aria-live="polite"></span>
+    </header>
+    <main class="main"></main>
+    <footer class="commit-bar" hidden></footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

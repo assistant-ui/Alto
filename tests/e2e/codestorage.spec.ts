@@ -1,0 +1,114 @@
+import { expect, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { activeTab, appFrame, clickApp, dropFile, homeIcon, openApps, sideFrame } from "./helpers";
+
+// CodeStorage (apps/codestorage): each file is a git repository. A repository
+// starts empty, takes files and commits, shows History with diffs, opens
+// another of its files, and downloads as a bundle stock git clones.
+const repo = resolve(import.meta.dirname, "../..");
+let dir: string;
+let bundle: Buffer;
+
+test.beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "appos-codestorage-"));
+  const key = join(dir, "key.pem");
+  const keygen = execFileSync(process.execPath, [join(repo, "scripts/appos.mjs"), "keygen", key], { encoding: "utf8" });
+  const did = /did:key:\S+/.exec(keygen)![0];
+  const env = { ...process.env, INIT_CWD: repo, APPOS_CODESTORAGE_DID: did, APPOS_CODESTORAGE_VERSION: "0.0.1", APPOS_CODESTORAGE_BUILD: "1" };
+  execFileSync(process.execPath, [join(repo, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/codestorage/vite.config.ts", "--logLevel", "warn"], { cwd: repo, env });
+  const out = join(dir, "codestorage.swbn");
+  execFileSync(process.execPath, [join(repo, "scripts/appos.mjs"), "sign", "apps/codestorage", "--key", key, "--out", out, "--no-build"], { cwd: repo, env });
+  bundle = readFileSync(out);
+});
+
+test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+
+test("a repository: README, upload, commits, History with diffs, and a bundle git clones", async ({ page }) => {
+  await page.goto("/");
+  await dropFile(page, "codestorage.swbn", bundle);
+  await openApps(page);
+  await expect(homeIcon(page, "CodeStorage")).toBeVisible();
+  await clickApp(page, "CodeStorage");
+  const app = appFrame(page);
+  await expect(app.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
+
+  // The name is the file's name in appOS.
+  await app.getByRole("button", { name: "New repository" }).click();
+  await app.getByRole("textbox", { name: "Repository name" }).fill("Hello");
+  await app.getByRole("textbox", { name: "Repository name" }).press("Enter");
+  await expect(activeTab(page)).toContainText("Hello");
+
+  await app.getByRole("button", { name: "Start with a README" }).click();
+  const editor = app.getByRole("textbox", { name: "Edit README.md" });
+  await expect(editor).toHaveValue("# Hello\n");
+  await editor.fill("# Hello\n\nA repository in appOS.\n");
+  await app.getByRole("button", { name: "Done" }).click();
+
+  await app.getByRole("textbox", { name: "Author name" }).fill("Ada Lovelace");
+  await app.getByRole("textbox", { name: "Author email" }).fill("ada@example.com");
+  await app.getByRole("textbox", { name: "Commit message" }).fill("Add README");
+  await app.getByRole("button", { name: "Commit to main" }).click();
+  await expect(app.locator(".commit-bar")).toBeHidden();
+  await expect(app.locator(".viewer .lines")).toContainText("A repository in appOS.");
+
+  // Upload a file: a change until the next commit, highlighted.
+  await app.getByText("Add", { exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await app.getByRole("button", { name: "Upload files" }).click();
+  await (await chooser).setFiles({ name: "app.ts", mimeType: "text/plain", buffer: Buffer.from("export const answer: number = 42;\n") });
+  await expect(app.locator(".row.file.added", { hasText: "app.ts" })).toBeVisible();
+  await app.locator(".row.file", { hasText: "app.ts" }).click();
+  await expect(app.locator(".viewer .hljs-keyword").first()).toHaveText("export");
+  await expect(app.locator(".commit-bar")).toContainText("as Ada Lovelace");
+  await app.getByRole("textbox", { name: "Commit message" }).fill("Add the answer");
+  await app.getByRole("button", { name: "Commit to main" }).click();
+  await expect(app.locator(".commit-bar")).toBeHidden();
+
+  await app.getByRole("button", { name: "History" }).click();
+  await expect(app.locator(".history .item .title")).toHaveText(["Add the answer", "Add README"]);
+  await app.locator(".history .item", { hasText: "Add the answer" }).click();
+  await expect(app.locator(".commit")).toContainText("1 file changed");
+  await expect(app.locator(".dl.add .tx")).toHaveText(["export const answer: number = 42;"]);
+
+  // Download: every branch as a git bundle, which stock git clones.
+  await app.getByRole("button", { name: "Code" }).click();
+  const download = page.waitForEvent("download");
+  await app.getByRole("button", { name: "Download bundle" }).click();
+  const file = join(dir, "hello.bundle");
+  await (await download).saveAs(file);
+  git(dir, "clone", "--quiet", file, "clone");
+  expect(readFileSync(join(dir, "clone/app.ts"), "utf8")).toBe("export const answer: number = 42;\n");
+  expect(git(join(dir, "clone"), "log", "--format=%s <%ae>").trim().split("\n")).toEqual(["Add the answer <ada@example.com>", "Add README <ada@example.com>"]);
+});
+
+test("New makes another repository; Repositories opens it again", async ({ page }) => {
+  await page.goto("/");
+  await dropFile(page, "codestorage.swbn", bundle);
+  await clickApp(page, "CodeStorage");
+  const app = appFrame(page);
+  await expect(app.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
+  await app.getByRole("button", { name: "Repositories" }).click();
+  await app.locator(".repos").getByRole("button", { name: "New repository" }).click();
+  await expect(page.locator(".app-tabs .app-tab")).toHaveCount(2);
+
+  // On a wide screen it opens beside the first. Name it, then close the side window.
+  const side = sideFrame(page);
+  await expect(side.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
+  await side.locator(".name").click();
+  await side.getByRole("textbox", { name: "Repository name" }).fill("Second");
+  await side.getByRole("textbox", { name: "Repository name" }).press("Enter");
+  await expect(side.locator(".name")).toHaveText("Second");
+  await page.getByRole("button", { name: "Close the side window" }).click();
+
+  // The first lists both, itself marked, and opens the second in its own tab again.
+  await expect(app.locator(".repos .item")).toHaveCount(2);
+  await expect(app.locator(".repos .item", { hasText: "New repository" })).toContainText("open here");
+  await app.locator(".repos .item", { hasText: "Second" }).getByRole("button", { name: "Open" }).click();
+  await expect(sideFrame(page).getByRole("heading", { name: "Second is empty" })).toBeVisible();
+});

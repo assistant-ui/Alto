@@ -58,7 +58,7 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
   const did = current.bundleId;
   const here = liveFile?.id ?? app.id;
   // Apps from a URL have no bundle, so no build and no cloud backend.
-  if (current.remote && msg.type !== "appos:hello" && msg.type !== "appos:new-grain" && msg.type !== "appos:set-title") {
+  if (current.remote && msg.type !== "appos:hello" && msg.type !== "appos:new-grain" && msg.type !== "appos:open-grain" && msg.type !== "appos:set-title") {
     throw new CloudError("unavailable", "Apps from a URL have no appOS cloud backend.");
   }
   switch (msg.type) {
@@ -88,6 +88,13 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
       const made = (await getLiveFile(await newFile(current)))!;
       window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: made.id }));
       return { id: made.id, kind: made.kind };
+    }
+    case "appos:open-grain": {
+      // appos.openLiveFile(id): another of this app's own files, in its tab, as App info opens it.
+      const file = typeof msg.file === "string" ? await getLiveFile(msg.file) : undefined;
+      if (!file || file.app !== app.id) throw new CloudError("no-file", "That file is gone.");
+      window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: file.id }));
+      return {};
     }
     case "appos:files-open": {
       // The shell's picker: only what the user picks or makes there reaches the app.
@@ -554,6 +561,7 @@ export function launch(
       }
       case "appos:hello":
       case "appos:new-grain":
+      case "appos:open-grain":
       case "appos:files-open":
       case "appos:files-all":
       case "appos:files-open-in":

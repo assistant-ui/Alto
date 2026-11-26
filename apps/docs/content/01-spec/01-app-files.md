@@ -102,8 +102,10 @@ const file = await appos.liveFile();        // { id, kind: "local" | "cloud", pr
 const key = file?.primary ? "notes" : `notes:${file.id}`;
 appos.onLiveFileRemoved((ids) => ids.forEach((id) => localStorage.removeItem(`notes:${id}`)));
 await appos.newLiveFile();                  // a new file of this app, in its own tab
+await appos.openLiveFile(otherId);          // another of its files, in its tab
 ```
 
 - The app's first file is `primary`. It owns what the origin stored before files existed, so apps keep their data.
 - A cloud file is a LiveWorker someone shared: open it with `appos.liveWorkers.open(file.actor)`. See [LiveWorkers](08-live-workers.md).
 - Deleting an app's last local file erases its origin's storage. Deleting one of several tells the app at its next launch (`onLiveFileRemoved`), since only it knows where that file's data is.
+- An app that lists its own files (CodeStorage lists its repositories) opens one with `appos.openLiveFile(id)`, the id `liveFile()` gave that file, as App info opens it. An id that isn't one of the app's files gets `no-file`.

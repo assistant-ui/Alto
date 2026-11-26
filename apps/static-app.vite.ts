@@ -1,6 +1,6 @@
-// The Vite config the static store apps share (apps/files, apps/lightbox,
-// apps/markdown): a static bundle whose manifest.webmanifest is the app's
-// manifest.json with the version, build, feed and DID that
+// The Vite config the static store apps share (apps/codestorage, apps/files,
+// apps/lightbox, apps/markdown): a static bundle whose manifest.webmanifest
+// is the app's manifest.json with the version, build, feed and DID that
 // scripts/app-publish.mjs (or a test) sets in APPOS_<APP>_VERSION, _BUILD,
 // _UPDATE and _DID.
 import { readFileSync } from "node:fs";
