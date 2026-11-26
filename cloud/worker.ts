@@ -657,14 +657,13 @@ export class AppStore extends DurableObject<Env> {
     if (result.record.did !== did) throw new DeployError(`This bundle is ${result.record.did}, not ${did}.`, "wrong-app");
     const existing = this.get(result.record.bundleHash);
     if (existing) return existing;
-    const count = this.ctx.storage.sql.exec(`SELECT count(*) AS n FROM bundles`).one().n as number;
-    if (count >= LIMITS.bundlesPerApp && !(await this.#makeRoom(did))) {
-      throw new DeployError(`The cloud keeps at most ${LIMITS.bundlesPerApp} versions of an app.`, "quota", 507);
-    }
-    // The same bundle sent twice at once (two LiveWorkers reading one feed): the other put may have stored it while
-    // this one awaited the verify or the prune. Nothing awaits from here on, so this check and the insert can't race.
+    if (this.#full()) await this.#makeRoom(did);
+    // The same bundle sent several times at once (LiveWorkers reading one feed): another put may have stored it, or
+    // made the room, while this one awaited the verify or the prune. Nothing awaits from here on, so these checks and
+    // the insert can't race.
     const stored = this.get(result.record.bundleHash);
     if (stored) return stored;
+    if (this.#full()) throw new DeployError(`The cloud keeps at most ${LIMITS.bundlesPerApp} versions of an app.`, "quota", 507);
     const { record } = result;
     this.#write(record.bundleHash, "code", new TextEncoder().encode(result.code));
     if (result.serverCode !== undefined) this.#write(record.bundleHash, "server", new TextEncoder().encode(result.serverCode));
@@ -680,15 +679,19 @@ export class AppStore extends DurableObject<Env> {
     return record;
   }
 
+  #full(): boolean {
+    return (this.ctx.storage.sql.exec(`SELECT count(*) AS n FROM bundles`).one().n as number) >= LIMITS.bundlesPerApp;
+  }
+
   /**
    * The store is full: deletes the lowest builds no LiveWorker of the app
    * runs or waits to approve (each one, in Trash too, is asked), down to
    * BUNDLES_AFTER_PRUNE, so
    * an app that ships often keeps taking new builds. The newest
-   * BUNDLES_KEPT_NEWEST always stay. False when nothing can go or a
-   * LiveWorker didn't answer (nothing is deleted then).
+   * BUNDLES_KEPT_NEWEST always stay. Nothing is deleted when a LiveWorker
+   * didn't answer, or when another put made the room meanwhile.
    */
-  async #makeRoom(did: string): Promise<boolean> {
+  async #makeRoom(did: string): Promise<void> {
     const sql = this.ctx.storage.sql;
     const inUse = new Set<string>();
     const rooms = sql.exec(`SELECT class, name FROM rooms`).toArray();
@@ -704,8 +707,9 @@ export class AppStore extends DurableObject<Env> {
       }
     } catch (e) {
       log("bundle-prune-error", { app: did, message: e instanceof Error ? e.message : String(e) });
-      return false;
+      return;
     }
+    if (!this.#full()) return;
     const bundles = sql
       .exec(`SELECT hash, record FROM bundles`)
       .toArray()
@@ -718,7 +722,6 @@ export class AppStore extends DurableObject<Env> {
       sql.exec(`DELETE FROM bundles WHERE hash = ?`, b.hash);
     }
     if (go.length) log("bundles-pruned", { app: did, n: go.length, builds: go.map((b) => releaseLabel(b.release)) });
-    return go.length > 0;
   }
 
   async fetch(request: Request): Promise<Response> {

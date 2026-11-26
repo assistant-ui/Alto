@@ -160,18 +160,25 @@ test.describe("cloud LiveWorkers follow their feed", () => {
   });
 
   test("the same build stored by several requests at once, while the store prunes, is stored once and none is refused", async () => {
-    // Two LiveWorkers reading one feed store its new build at once; the prune's questions to each LiveWorker let the
-    // other request in between the "stored already?" check and the insert.
+    // LiveWorkers reading one feed store its new build at once (the store asks them 8 at a time); the prune's questions
+    // to each LiveWorker let the others in between the "stored already?" check and the insert. One prune makes the
+    // room: the others find the build stored, or the room made, and prune nothing more (Nov 26: three of them were
+    // refused as "at most 50", and one pruned a build for nothing).
     test.setTimeout(180_000);
     const s = await setup(1);
     const shell = await Shell.as(`uploader-${uniq()}`);
+    const builds: { hash: string }[] = [];
     for (let b = 2; b <= 50; b++) {
       const app = await makeApp({ signer: s.signer, did: s.did, version: `0.0.${b}`, build: b });
       expect((await shell.upload(s.did, app.swbn)).status).toBe(200);
+      builds[b] = app;
     }
     const b51 = await makeApp({ signer: s.signer, did: s.did, version: "0.0.51", build: 51 });
-    const all = await Promise.all([1, 2, 3, 4].map(() => shell.upload(s.did, b51.swbn)));
-    expect(all.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    const all = await Promise.all(Array.from({ length: 8 }, () => shell.upload(s.did, b51.swbn)));
+    expect(all.map((r) => r.status)).toEqual(Array(8).fill(200));
+    const kept = async (hash: string) => (await shell.fetch(`/api/cloud/bundles/${encodeURIComponent(s.did)}/${hash}/info`)).status;
+    expect(await kept(builds[11]!.hash)).toBe(404);
+    expect(await kept(builds[12]!.hash)).toBe(200);
   });
 
   test("a cloud Board on the previous published build takes the newest on a CLI request", async () => {
