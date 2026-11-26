@@ -37,6 +37,7 @@ import {
   type InstalledApp,
   type VerifiedSummary,
 } from "./apps";
+import { signedInFetch } from "./cloud";
 import { SANDBOX_FLAGS, sandboxOrigin } from "./sandbox";
 import { isSigned, parseSignedBundle, verifySignatures } from "./swbn/integrity";
 import { DEFAULT_CHANNEL, readManifest } from "./swbn/manifest";
@@ -175,35 +176,6 @@ async function withManifest(app: InstalledApp): Promise<InstalledApp> {
   }
   await updateApp(app.id, { version, build, updateUrl, channels });
   return { ...app, version, build, updateUrl, channels };
-}
-
-/** How long a signed-in feed request waits for its answer to start before it is sent again. */
-export const SIGNED_IN_ANSWER_MS = 10_000;
-
-/**
- * A request that goes with the sign-in may renew it: the answer carries the new sign-in cookies, and the refresh
- * token the browser still holds is spent at accounts. If that answer never arrives (a dropped connection, a Mac going
- * to sleep), the browser keeps the spent token, and the next request sends it; accounts takes a spent token as stolen
- * once its 60-second grace is over and ends every appOS sign-in the person has (LIFE-3042: a Board tab's update check
- * on Nov 24, which asked again 95 s later). So the answer's start is waited for SIGNED_IN_ANSWER_MS, and a request
- * that got none, or no connection, is sent once more at once, inside the grace, where the same token gets the same
- * answer. Only the wait for the headers is timed: a large bundle may take as long as it takes to arrive.
- */
-export async function signedInFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const once = async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new DOMException("No answer in time.", "TimeoutError")), SIGNED_IN_ANSWER_MS);
-    try {
-      return await fetch(url, { ...init, credentials: "same-origin", signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-  try {
-    return await once();
-  } catch {
-    return once();
-  }
 }
 
 /** Exported for tests. */

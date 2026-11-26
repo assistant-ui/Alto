@@ -56,6 +56,7 @@ type Message =
 
 async function token(did: string, fresh = false) {
   const acct = await loadAccount();
+  if (acct.status === "unavailable" && acct.unreachable) throw new CloudError("unreachable", "appOS can't reach your account right now.");
   if (acct.status === "unavailable") throw new CloudError("unavailable", "The appOS cloud is not available here.");
   if (acct.status !== "signed-in") throw new CloudError("signed-out", "Sign in to appOS Cloud first.");
   return (await appToken(did, fresh)).token;
@@ -242,14 +243,42 @@ async function aiRefusedSince(did: string, since: string): Promise<string | null
 }
 
 /**
+ * What a frame's backend call found about the person's access: an answer (`liveWorker`: the LiveWorker it went to),
+ * signed out, the sign-in not readable just now, or not a member of a LiveWorker. Other refusals say nothing of it.
+ */
+export type Access =
+  | { state: "ok"; liveWorker?: string }
+  | { state: "signed-out" | "unreachable" }
+  | { state: "not-member"; liveWorker: string };
+
+const liveWorkerOf = (path: string) => {
+  const m = /^\/actor\/([^/?]+)/.exec(path);
+  return m ? decodeURIComponent(m[1]) : undefined;
+};
+
+/** What an answer to a frame's backend call at `path` says about the person's access. Exported for tests. */
+export async function accessOf(res: Response, path: string): Promise<Access | undefined> {
+  const liveWorker = liveWorkerOf(path);
+  if (res.ok || res.status === 101) return { state: "ok", ...(liveWorker && { liveWorker }) };
+  if (res.status !== 401 && res.status !== 403 && res.status !== 503) return undefined;
+  const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
+  if (res.status === 401 && err?.error === "signed-out") return { state: "signed-out" };
+  if (res.status === 503 && err?.error === "unreachable") return { state: "unreachable" };
+  if (res.status === 403 && err?.error === "not-member" && liveWorker) return { state: "not-member", liveWorker };
+  return undefined;
+}
+
+/**
  * Serves one frame's handle port. `current` returns the app as it is now
- * (an update can replace the bundle while it runs). Returns a cleanup.
+ * (an update can replace the bundle while it runs). `onAccess` hears what
+ * each call found about the person's access. Returns a cleanup.
  */
 export function serveBackend(
   port: MessagePort,
   current: () => Promise<BackendApp>,
   onAiRefused?: (refused: string) => void,
   onAccessLost?: (liveWorker: string) => void,
+  onAccess?: (access: Access) => void,
 ): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
@@ -282,12 +311,10 @@ export function serveBackend(
       const refused = res.headers.get("x-appos-ai-refused");
       const since = res.headers.get("x-appos-ai-since");
       if (refused) onAiRefused?.(refused);
+      const access = await accessOf(res, m.path);
+      if (access) onAccess?.(access);
       // The person lost their role in this LiveWorker (revoked, or they left elsewhere): the shell tells the page.
-      const lost = res.status === 403 && /^\/actor\/([^/?]+)/.exec(m.path);
-      if (lost && onAccessLost) {
-        const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
-        if (err?.error === "not-member") onAccessLost(decodeURIComponent(lost[1]));
-      }
+      if (access?.state === "not-member") onAccessLost?.(access.liveWorker);
       const headers = [...res.headers].filter(([k]) => !/^x-appos-ai-/i.test(k));
       send({ op: "head", id: m.id, status: res.status, statusText: res.statusText, headers });
       if (res.body) {
@@ -331,14 +358,20 @@ export function serveBackend(
       const ws = new WebSocket(url, ["appos", `appos.bearer.${await token(app.did)}`, ...own]);
       ws.binaryType = "arraybuffer";
       sockets.set(m.id, ws);
-      ws.onopen = () => send({ op: "ws-open", id: m.id, protocol: ws.protocol === "appos" ? "" : ws.protocol });
+      ws.onopen = () => {
+        const liveWorker = liveWorkerOf(m.path);
+        onAccess?.({ state: "ok", ...(liveWorker && { liveWorker }) });
+        send({ op: "ws-open", id: m.id, protocol: ws.protocol === "appos" ? "" : ws.protocol });
+      };
       ws.onmessage = (e) => send({ op: "ws-message", id: m.id, data: e.data });
       ws.onclose = (e) => {
         sockets.delete(m.id);
         send({ op: "ws-close", id: m.id, code: e.code, reason: e.reason, clean: e.wasClean });
       };
     } catch (e) {
-      send({ op: "error", id: m.id, code: (e as { code?: string })?.code ?? "network", message: e instanceof Error ? e.message : String(e) });
+      const code = (e as { code?: string })?.code;
+      if (code === "signed-out" || code === "unreachable") onAccess?.({ state: code });
+      send({ op: "error", id: m.id, code: code ?? "network", message: e instanceof Error ? e.message : String(e) });
     }
   }
 

@@ -8,7 +8,8 @@ import {
   type InstalledApp,
   type VerifiedSummary,
 } from "../lib/apps";
-import { launch, sandboxOrigin, type OpenTiming } from "../lib/sandbox";
+import { launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
+import { loadAccount, signIn, useAccount, type Account } from "../lib/cloud";
 import { closeTab, getTabs, openTab, setTabInfo, takeStartPath, useTabInfo, useTabs } from "../lib/tabs";
 import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
 import { can } from "../lib/wm";
@@ -146,6 +147,9 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
   const [loaded, setLoaded] = useState(false);
   const [timing, setTiming] = useState<OpenTiming | null>(null);
   const [identity, setIdentity] = useState<VerifiedSummary | null>(null);
+  const [access, setAccess] = useState<AccessProblem | null>(null);
+  const account = useAccount();
+  const navigate = useNavigate();
   const frame = useRef<HTMLIFrameElement>(null);
   // The mic is delegated into the frame only once the app has the grant
   // (src/lib/permissions.ts). A change applies from its next navigation, so
@@ -200,6 +204,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
     setLoaded(false);
     setTiming(null);
     setIdentity(null);
+    setAccess(null);
     const run = takeover;
     setTakeover(false);
     const startPath = takeStartPath(id);
@@ -217,6 +222,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
         },
         onHide: () => setLoaded(false),
         onIdentity: setIdentity,
+        onAccess: setAccess,
       },
       { takeover: run, startPath, liveFile: liveFile, pinchToCanvas: !!windowed },
     );
@@ -291,6 +297,16 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
           </div>
         )
       )}
+      {app && access && (
+        <AccessBar
+          problem={access}
+          account={account}
+          file={liveFile ? liveFileTitle(liveFile, app) : app.name}
+          onSignIn={() => signIn(launchLinks.get(id) ?? `/apps/${id}`)}
+          onSwitch={() => navigate("/accounts")}
+          onRetry={() => void loadAccount(true).then(() => setGeneration((g) => g + 1))}
+        />
+      )}
       {app && (
         <iframe
           key={generation}
@@ -302,6 +318,44 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
           allow={[...BASE_FRAME_ALLOW, ...(mic ? ["microphone"] : []), ...frameAllow(app.permissions)].join("; ")}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * What's wrong with the person's access to the file the frame runs, said over it at once, with the one thing to do
+ * (AUI-323: a signed-out window or a second account just sat there). Static text, no spinner; gone once a call
+ * gets through.
+ */
+function AccessBar({
+  problem,
+  account,
+  file,
+  onSignIn,
+  onSwitch,
+  onRetry,
+}: {
+  problem: AccessProblem;
+  account: Account;
+  file: string;
+  onSignIn: () => void;
+  onSwitch: () => void;
+  onRetry: () => void;
+}) {
+  const user = account.status === "signed-in" ? account.user : undefined;
+  const who = user?.name && user.email ? `${user.name} (${user.email})` : (user?.name ?? user?.email ?? "another account");
+  const [text, action, act] =
+    problem === "signed-out"
+      ? ["You're signed out of appOS.", "Sign in", onSignIn]
+      : problem === "not-member"
+        ? [`You're signed in as ${who}, who isn't on ${file}.`, "Switch account", onSwitch]
+        : ["appOS can't reach your account right now. It keeps trying.", "Try again", onRetry];
+  return (
+    <div className="app-access" role="status" data-access={problem}>
+      <span>{text}</span>
+      <button type="button" onClick={act}>
+        {action}
+      </button>
     </div>
   );
 }

@@ -280,7 +280,15 @@ export interface LaunchHandlers {
   onLocation?: (path: string) => void;
   /** The sandbox verified the app's signature and identity. */
   onIdentity?: (identity: VerifiedSummary) => void;
+  /**
+   * What the app's backend calls found about the person's access to the file this frame runs: signed out, the
+   * sign-in not readable just now, not a member of its LiveWorker, or (null) an answer that clears what the last one
+   * found. A refusal from another LiveWorker than the file's says nothing about the file.
+   */
+  onAccess?: (problem: AccessProblem | null) => void;
 }
+
+export type AccessProblem = "signed-out" | "unreachable" | "not-member";
 
 export interface LaunchOptions {
   /** Land on this path instead of the primary document. */
@@ -324,7 +332,7 @@ function takeOpenStart() {
 export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
-  { onError, onAppLoaded, onHide, onLocation, onIdentity }: LaunchHandlers,
+  { onError, onAppLoaded, onHide, onLocation, onIdentity, onAccess }: LaunchHandlers,
   { startPath, persist = true, takeover = false, liveFile, pinchToCanvas = false }: LaunchOptions = {},
 ): () => void {
   const origin = sandboxOrigin(app.key);
@@ -337,6 +345,13 @@ export function launch(
   // Backend handle ports this frame opened, and the app record they use
   // (re-read after an update replaces the bundle).
   const backendPorts: (() => void)[] = [];
+  // What the backend calls last found about the person's access (onAccess).
+  let problem: AccessProblem | null = null;
+  const found = (next: AccessProblem | null) => {
+    if (next === problem) return;
+    problem = next;
+    onAccess?.(next);
+  };
   let latest: Promise<InstalledApp> | undefined;
   const currentApp = () => (latest ??= getApp(app.id).then((a) => a ?? app));
   const offApps = onAppsChanged(() => (latest = undefined));
@@ -484,6 +499,15 @@ export function launch(
             },
             // A request found the person no longer on the file: the page hears it (appos.onAccess).
             (liveWorker) => post({ type: "appos:access", actor: liveWorker, role: null }),
+            // And the shell says what's wrong over the frame (AppView): signed out, the wrong account, no answer.
+            // Not a member is about the file's own LiveWorkers, and only an answer from one of them clears it.
+            (access) => {
+              const file = new Set([liveFile?.actor, ...(liveFile?.actors ?? [])]);
+              if (access.state === "not-member") {
+                if (file.has(access.liveWorker)) found("not-member");
+              } else if (access.state !== "ok") found(access.state);
+              else if (problem !== "not-member" || (access.liveWorker && file.has(access.liveWorker))) found(null);
+            },
           ),
         );
         post({ type: "appos:backend:reply", id: typeof id === "string" ? id : "" });

@@ -11,6 +11,35 @@ import type { HostFile } from "./live-workers/hosts";
 import { FILE_KEY_HEADER } from "../livefile/protocol";
 import { useEffect, useState } from "react";
 
+/** How long a signed-in request waits for its answer to start before it is sent again. */
+export const SIGNED_IN_ANSWER_MS = 10_000;
+
+/**
+ * A request that goes with the sign-in may renew it: the answer carries the new sign-in cookies, and the refresh
+ * token the browser still holds is spent at accounts. If that answer never arrives (a dropped connection, a Mac going
+ * to sleep), the browser keeps the spent token, and the next request sends it; accounts takes a spent token as stolen
+ * once its 60-second grace is over and ends every appOS sign-in the person has (LIFE-3042: a Board tab's update check
+ * on Nov 24, which asked again 95 s later). So the answer's start is waited for SIGNED_IN_ANSWER_MS, and a request
+ * that got none, or no connection, is sent once more at once, inside the grace, where the same token gets the same
+ * answer. Only the wait for the headers is timed: a large bundle may take as long as it takes to arrive.
+ */
+export async function signedInFetch(url: string, init: RequestInit = {}, answerMs = SIGNED_IN_ANSWER_MS): Promise<Response> {
+  const once = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new DOMException("No answer in time.", "TimeoutError")), answerMs);
+    try {
+      return await fetch(url, { ...init, credentials: "same-origin", signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    return await once();
+  } catch {
+    return once();
+  }
+}
+
 export interface AccountUser {
   id: string;
   email: string | null;
@@ -20,34 +49,54 @@ export interface AccountUser {
 
 export type Account =
   | { status: "loading" }
-  | { status: "unavailable" }
+  /** No sign-in here (a dev dashboard), or, `unreachable`, the sign-in couldn't be read just now (read again soon). */
+  | { status: "unavailable"; unreachable?: true }
   | { status: "signed-out" }
   | { status: "signed-in"; user: AccountUser };
 
 let account: Account = { status: "loading" };
 const listeners = new Set<() => void>();
 let loading: Promise<Account> | undefined;
+let reading = false;
+let readAt = 0;
 
 function set(next: Account) {
   account = next;
   for (const fn of listeners) fn();
 }
 
-/** The sign-in state, fetched once and on refreshAccount(). */
+/**
+ * How long the sign-in read waits for its answer to start (then once more at once: signedInFetch). An app's every
+ * backend call waits on it, so it is bounded: an answer that never came left a Board saying "Connecting to the
+ * board…" for good (AUI-323).
+ */
+export const SESSION_ANSWER_MS = 4_000;
+/** A sign-in that couldn't be read is read again by the next ask this long after. */
+export const SESSION_RETRY_MS = 3_000;
+
+/** The sign-in state: read once, again on loadAccount(true), and again soon after a read that couldn't reach it. */
 export function loadAccount(force = false): Promise<Account> {
-  if (loading && !force) return loading;
+  const retry = !reading && account.status === "unavailable" && account.unreachable && Date.now() - readAt >= SESSION_RETRY_MS;
+  if (loading && !force && !retry) return loading;
+  reading = true;
   loading = (async () => {
     try {
-      const res = await fetch("/api/auth/session", { cache: "no-store", credentials: "same-origin" });
+      // It may renew the sign-in: an answer that never arrives is asked for again at once (signedInFetch).
+      const res = await signedInFetch("/api/auth/session", { cache: "no-store" }, SESSION_ANSWER_MS);
       const type = res.headers.get("content-type") ?? "";
       if (!res.ok || !type.includes("json")) {
-        set({ status: "unavailable" });
+        // A server error is a moment's (a deploy); anything else means there's no sign-in here.
+        const configured = (await res.clone().json().catch(() => null))?.error !== "sign-in-not-configured";
+        set(res.status >= 500 && configured ? { status: "unavailable", unreachable: true } : { status: "unavailable" });
         return account;
       }
       const body = (await res.json()) as { user: AccountUser | null };
       set(body.user ? { status: "signed-in", user: body.user } : { status: "signed-out" });
     } catch {
-      set({ status: "unavailable" });
+      set({ status: "unavailable", unreachable: true });
+    } finally {
+      reading = false;
+      readAt = Date.now();
     }
     return account;
   })();
@@ -147,7 +196,10 @@ export class CloudError extends Error {
 }
 
 async function cloudJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api/cloud${path}`, { credentials: "same-origin", cache: "no-store", ...init });
+  return cloudAnswer<T>(await fetch(`/api/cloud${path}`, { credentials: "same-origin", cache: "no-store", ...init }));
+}
+
+async function cloudAnswer<T>(res: Response): Promise<T> {
   const type = res.headers.get("content-type") ?? "";
   if (!type.includes("json")) throw new CloudError("unavailable", "The appOS cloud is not available here.");
   const body = (await res.json()) as T & { error?: string; message?: string };
@@ -212,11 +264,15 @@ export async function appToken(did: string, fresh = false): Promise<AppToken> {
   const cached = tokens.get(did);
   if (!fresh && cached && cached.exp * 1000 - Date.now() > 120_000) return cached;
   try {
-    const t = await cloudJson<AppToken>("/token", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ app: did }),
+    // Goes with the sign-in, which it may renew; bounded like the sign-in read, since every backend call waits on it.
+    const res = await signedInFetch(
+      "/api/cloud/token",
+      { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: did }) },
+      SESSION_ANSWER_MS,
+    ).catch(() => {
+      throw new CloudError("unreachable", "appOS can't reach the cloud right now.");
     });
+    const t = await cloudAnswer<AppToken>(res);
     tokens.set(did, t);
     return t;
   } catch (e) {

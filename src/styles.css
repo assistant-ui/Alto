@@ -1004,6 +1004,28 @@ a.ghost:hover {
   background: transparent;
 }
 
+/* What's wrong with the person's access to the frame's file (AppView AccessBar): above the frame, over "Opening…". */
+.app-access {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+  text-align: center;
+}
+
+.app-access span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* The dev viewer's preview bar and stage. */
 .app-bar {
   height: 40px;

@@ -1,7 +1,8 @@
 // A signed-in feed request whose answer never arrives is sent again inside accounts' 60-second grace, instead of
-// leaving the browser with a spent refresh token until the next check (src/lib/updates.ts, LIFE-3042).
+// leaving the browser with a spent refresh token until the next check (src/lib/cloud.ts signedInFetch, LIFE-3042).
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { proxyFetch, SIGNED_IN_ANSWER_MS } from "../../src/lib/updates";
+import { SIGNED_IN_ANSWER_MS } from "../../src/lib/cloud";
+import { proxyFetch } from "../../src/lib/updates";
 
 const FEED = "https://appos.example/apps/board/did-web/updates.json";
 const app = { key: "board" } as never;
