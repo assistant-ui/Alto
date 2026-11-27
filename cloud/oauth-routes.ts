@@ -59,6 +59,13 @@ export interface OAuthDeps {
   test?: boolean;
 }
 
+/**
+ * The header the dashboard's public OAuth route (dashboard/worker.ts oauth()) sets on what it forwards, after its rate
+ * limit. Its /api/cloud proxy builds every request's headers itself and never sets it, so registration, tokens and
+ * revocation are served only through that route.
+ */
+export const OAUTH_FRONT = "x-appos-oauth-front";
+
 const HEADERS = { "Content-Type": "application/json", "Cache-Control": "no-store", Pragma: "no-cache", "X-Content-Type-Options": "nosniff" };
 const ok = (body: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { ...HEADERS, ...extra } });
 const oauthError = (error: string, description: string, status = 400) => ok({ error, error_description: description }, status);
@@ -102,6 +109,12 @@ export async function oauthRoute(request: Request, path: string, deps: OAuthDeps
     const p = url.searchParams.get("path") ?? "";
     if (!parseResourcePath(p, origin)) return oauthError("invalid_target", "Not a file's address.", 404);
     return ok(resourceMetadata(origin, `${origin}${p}`), 200, { ...cors, "Cache-Control": "public, max-age=300" });
+  }
+  // Registration, tokens and revocation come only through the public route, past its rate limit: never through
+  // /api/cloud/oauth/* with a session (or an Origin a script set), which would skip it.
+  const front = request.headers.get(OAUTH_FRONT) === "1" && request.headers.get("x-appos-client-ip") !== null;
+  if ((path === "/oauth/register" || path === "/oauth/token" || path === "/oauth/revoke") && !front) {
+    return oauthError("invalid_request", "Use the OAuth endpoints in /.well-known/oauth-authorization-server.", 404);
   }
   if (path === "/oauth/register") {
     if (request.method !== "POST") return oauthError("invalid_request", "POST client metadata as JSON.", 405);

@@ -333,6 +333,22 @@ test("a client document is read with a size cap: one too big is no client", asyn
   expect(r.body.message).toContain("too big");
 });
 
+test("registration, tokens and revocation answer only at their public paths, past the rate limit", async () => {
+  const { shell, address } = await ownedFile();
+  const got = await connect(shell, address);
+  // Through the dashboard's /api/cloud proxy, with the person's session and the dashboard's own Origin (a script can
+  // send that): nothing.
+  const form = (body: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body).toString() });
+  const reg = await shell.fetch("/api/cloud/oauth/register", post({ redirect_uris: [REDIRECT] }));
+  expect(reg.status).toBe(404);
+  const tok = await shell.fetch("/api/cloud/oauth/token", form({ grant_type: "refresh_token", refresh_token: got.refresh, client_id: got.client_id }));
+  expect(tok.status).toBe(404);
+  const rev = await shell.fetch("/api/cloud/oauth/revoke", form({ token: got.refresh, client_id: got.client_id }));
+  expect(rev.status).toBe(404);
+  // The refresh token was neither used nor revoked there.
+  expect((await token({ grant_type: "refresh_token", refresh_token: got.refresh, client_id: got.client_id })).status).toBe(200);
+});
+
 test("an app's own frame can't reach the consent API with the person's session", async () => {
   const { app, shell, address } = await ownedFile();
   const frame = await Frame.open(shell, app, "1.0.0");

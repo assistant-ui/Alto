@@ -43,6 +43,8 @@ export class Probe extends DurableObject {
     const url = new URL(request.url);
     // Answers without reading the body, as Statewire's /frames does for a stale lease.
     if (url.pathname === "/early") return new Response("early", { status: 423 });
+    // HTML that would run a script, with a policy that would let it: the platform's sandbox must win (agents.spec.ts).
+    if (url.pathname === "/page") return new Response("<!doctype html><script>parent.postMessage('ran', '*')</script>", { headers: { "content-type": "text/html", "content-security-policy": "script-src *" } });
     // A hibernatable WebSocket that echoes, for the access tests (revoking closes it).
     if (url.pathname === "/ws" && request.headers.get("upgrade") === "websocket") {
       const pair = new WebSocketPair();
