@@ -184,10 +184,6 @@ export async function canMakeOnHosts(): Promise<boolean> {
 }
 
 /**
- * The New dialog for `app` (appos.files.create(), appos.newLiveFile()): the file the user made there, now a file on
- * this device too (on Home), or null when they cancelled.
- */
-/**
  * The Files app's New, at a host and folder: the user picks the app, where and the name. The file made there and its
  * app (the caller opens it in its app), or null when they cancelled.
  */
@@ -196,6 +192,10 @@ export async function createAnyFile(at: { host: string; folder: string }): Promi
   return made?.app ? { id: made.ids[0], app: made.app } : null;
 }
 
+/**
+ * The New dialog for `app` (appos.files.create(), appos.newLiveFile()): the file the user made there, now a file on
+ * this device too (on Home), or null when they cancelled.
+ */
 export async function createFile(app: InstalledApp, { kind }: { kind?: string } = {}): Promise<string | null> {
   checkKind(app, kind);
   const ids = await requestPick(app, { mode: "new", ...(kind ? { kind } : {}) });

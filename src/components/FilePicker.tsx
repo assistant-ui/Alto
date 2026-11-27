@@ -276,11 +276,13 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
 
   const onListKey = (e: KeyboardEvent) => {
     const els = rowEls();
+    // On a row, or on the pane itself (an empty folder): not in New folder's name.
     const i = els.indexOf(document.activeElement as HTMLElement);
-    if (i < 0) return;
+    if (i < 0 && document.activeElement !== pane.current) return;
     const move = (to: number) => {
       e.preventDefault();
       const j = Math.max(0, Math.min(els.length - 1, to));
+      if (!els[j]) return;
       setActive(j);
       els[j].focus();
       els[j].scrollIntoView({ block: "nearest" });
@@ -393,7 +395,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
       onKeyDown={(e) => {
         if (e.target !== ref.current || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
         e.preventDefault();
-        rowEls()[0]?.focus();
+        (rowEls()[0] ?? pane.current)?.focus();
       }}
     >
       <header className="picker-head">
@@ -411,7 +413,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
         >
           {!pick.app && (
             <>
-              <span className="picker-label" id="picker-app-label">
+              <span className="picker-label for-apps" id="picker-app-label">
                 App
               </span>
               <div className="picker-apps" role="radiogroup" aria-labelledby="picker-app-label">
@@ -469,7 +471,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
             </Fragment>
           ))}
         </nav>
-        <div className="picker-pane" ref={pane} onKeyDown={onListKey}>
+        <div className="picker-pane" ref={pane} tabIndex={-1} onKeyDown={onListKey}>
           {!loading && (
             <ul className="picker-list" aria-label={mode === "open" ? `${appName} files` : "Folders"}>
               {making && (
