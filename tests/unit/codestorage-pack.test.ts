@@ -526,7 +526,7 @@ describe("a pack of many tiny objects", () => {
     expect(got.objects).toBe(500_001);
     // The index is 28 bytes an object (14 MB), what's kept to make it about 40 more; about 50 MB here, some of it
     // buffers node frees a moment after a GC. With an object each, and the chain made in a promise each, one inside
-    // the next, this pack held 264 MB (and 500k blobs alone 129 MB, a million 260 MB).
+    // the next, this pack held 264 MB (and 500k blobs alone 135 MB, a million 271 MB).
     console.log(`500k tiny objects: ${(live / MB).toFixed(1)} MB alive at most`);
     expect(live).toBeLessThan(64 * MB);
     // PACK_BUDGET counts each OBJECT_COST: past 2 GB at about 260k of them, so a push of these is refused.
