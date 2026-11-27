@@ -8,6 +8,7 @@
   "appos": {
     "did": "did:web:appos.assistant-ui.workers.dev:apps:codestorage",
     "extension": "repo",
+    "placement": "server",
     "update": "https://appos.assistant-ui.workers.dev/apps/codestorage/updates.json",
     "actors": { "Repo": { "main": "backend.js" } },
     "openWeb": { "maxBody": 104857600 }

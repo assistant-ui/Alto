@@ -9,6 +9,7 @@
 // through CloudSide). The others are backends the shell is signed in to
 // (host-client.ts); they plug in with registerLiveWorkerHost.
 import { CLOUD, parseLiveWorkerId, type LiveWorkerRef, type Role } from "./model";
+import { isPublicHost } from "../swbn/identity";
 
 export interface LiveWorkerEntry {
   id: string;
@@ -99,6 +100,17 @@ export function registerLiveWorkerHost(host: LiveWorkerHost): () => void {
 
 export function liveWorkerHosts(): LiveWorkerHost[] {
   return [...hosts.values()];
+}
+
+/**
+ * Whether a host is an always-on server, as far as its name tells: the appOS cloud, or a host with a public DNS name
+ * (a home server or a VPS that has one). A host on loopback (this device), an IP address, or a local or special-use
+ * name (.local, .lan, .home.arpa, …) is a device: a computer that sleeps, which agents reach only while it's awake
+ * and services on the internet can't reach at all. A name is all the shell knows of a host, so an always-on box on a
+ * LAN name counts as a device. The New dialog warns before an app with appos.placement "server" makes a file on one.
+ */
+export function isServerHost(host: string): boolean {
+  return host === CLOUD || isPublicHost(host.replace(/:\d+$/, ""));
 }
 
 /** Where new LiveWorkers go now: "cloud" or a registered host's id. */

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type K
 import { AppIcon } from "./AppIcon";
 import type { InstalledApp } from "../lib/apps";
 import type { CloudFolder } from "../lib/cloud";
-import type { LiveWorkerEntry } from "../lib/live-workers/hosts";
+import { isServerHost, type LiveWorkerEntry } from "../lib/live-workers/hosts";
 import { CLOUD, parseLiveWorkerId } from "../lib/live-workers/model";
 import { hostLabel } from "../lib/files";
 import {
@@ -35,6 +35,7 @@ const GLYPHS = {
   cloud: "M7 18a5 5 0 0 1-.6-9.96A6 6 0 0 1 18 8.5a4.5 4.5 0 0 1-.5 9.5z",
   host: "M5 3h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 13h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM7 7h.01M7 17h.01",
   chevron: "M9.5 6l6 6-6 6",
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01",
 };
 
 const Glyph = ({ d, kind = "" }: { d: string; kind?: string }) => (
@@ -225,8 +226,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
     answered.current = true;
     answerPick(pick.id, ids, app);
   };
-  const remember = () => {
-    if (app && place) rememberPlace(app.bundleId, { host: place.host, folder: keepsFolders(place.host) ? place.folder : "" });
+  const remember = (at = place) => {
+    if (app && at) rememberPlace(app.bundleId, { host: at.host, folder: keepsFolders(at.host) ? at.folder : "" });
   };
   const open = (ids: string[]) => {
     remember();
@@ -235,19 +236,33 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
   const toggle = (id: string) => setChosen((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
 
   const keepsNames = place === null || place.host === CLOUD;
-  const create = async () => {
-    if (!app || !place || busy || committing.current) return;
+  const create = async (at = place) => {
+    if (!app || !at || busy || committing.current) return;
     setBusy(true);
     setError(null);
     try {
-      const folder = keepsFolders(place.host) ? place.folder : "";
-      const id = await newOnHost(app, place.host, kind, { name: name.trim() || app.name, ...(folder ? { folder } : {}) });
-      remember();
+      const folder = keepsFolders(at.host) ? at.folder : "";
+      const id = await newOnHost(app, at.host, kind, { name: name.trim() || app.name, ...(folder ? { folder } : {}) });
+      remember(at);
       answer([id]);
     } catch (e) {
       setError(why(e));
       setBusy(false);
     }
+  };
+
+  // appos.placement "server" and a device picked: a warning, and Create on server (the default) or Create here anyway.
+  const servers = hosts.filter((h) => isServerHost(h) && (h !== CLOUD || !!tree?.signedIn));
+  const warn = mode === "new" && app?.placement === "server" && place !== null && !isServerHost(place.host);
+  const server = warn ? servers[0] : undefined;
+  const device = place && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(place.host) ? "this device" : hostLabel(place?.host ?? "");
+  /** Create on server: the location switches to the server (where this app's last file there went, else its top), and the file is made there. */
+  const createOnServer = () => {
+    if (!app || !server || busy) return;
+    const last = lastPlace(app.bundleId);
+    const to = { host: server, folder: last?.host === server && keepsFolders(server) && known.has(last.folder) ? last.folder : "" };
+    go(to);
+    void create(to);
   };
 
   /** New folder's row: Enter or leaving it makes the folder and goes in; Esc or an empty name drops it. */
@@ -408,7 +423,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           className="picker-fields"
           onSubmit={(e) => {
             e.preventDefault();
-            void create();
+            if (server) createOnServer();
+            else void create();
           }}
         >
           {!pick.app && (
@@ -506,6 +522,22 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
         </div>
       </section>
 
+      {warn && (
+        <div className="picker-warning" role="note">
+          <Glyph d={GLYPHS.info} />
+          <div>
+            <p>
+              {appName} works best on a server. Agents can only reach it while <span className="picker-nowrap">{device}</span> is awake, and services like ChatGPT can't reach it at all.
+            </p>
+            {server && (
+              <button type="button" className="ghost" disabled={busy} onClick={() => void create()}>
+                Create here anyway
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {error && (
         <p className="picker-error" role="alert">
           {error}
@@ -537,8 +569,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
             Cancel
           </button>
           {mode === "new" ? (
-            <button type="button" disabled={busy || !app || !place} onClick={() => void create()}>
-              {busy && !making ? "Creating…" : "Create"}
+            <button type="button" disabled={busy || !app || !place} onClick={() => (server ? createOnServer() : void create())}>
+              {busy && !making ? "Creating…" : server ? "Create on server" : "Create"}
             </button>
           ) : (
             multiple && (

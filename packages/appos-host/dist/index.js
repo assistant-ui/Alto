@@ -804,6 +804,7 @@ function readManifest(wbn) {
 		if (m.appos && typeof m.appos === "object" && m.appos.home === true) out.home = true;
 		if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
 		if (m.appos && typeof m.appos === "object" && typeof m.appos.extension === "string" && EXTENSION_RE.test(m.appos.extension)) out.extension = m.appos.extension;
+		if (m.appos && typeof m.appos === "object" && m.appos.placement === "server") out.placement = "server";
 		if (m.appos && typeof m.appos === "object") {
 			const permissions = parsePermissions(m.appos.permissions);
 			if (permissions) out.permissions = permissions;

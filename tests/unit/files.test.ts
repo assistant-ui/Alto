@@ -34,6 +34,12 @@ describe("appos.home in the manifest", () => {
     expect(manifest({ extension: "board" }).extension).toBe("board");
     for (const bad of [".md", "MD", "a.b", "", "x".repeat(17), 3]) expect(manifest({ extension: bad }).extension).toBeUndefined();
   });
+
+  it("appos.placement: \"server\" or no preference", () => {
+    expect(manifest({ placement: "server" }).placement).toBe("server");
+    for (const other of ["device", "Server", true, 1, {}]) expect(manifest({ placement: other }).placement).toBeUndefined();
+    expect(manifest({}).placement).toBeUndefined();
+  });
 });
 
 describe("Home's list", () => {

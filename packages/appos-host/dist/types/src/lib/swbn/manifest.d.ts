@@ -43,6 +43,11 @@ export interface ManifestInfo {
      * DID) is its type, and its path is the same with or without it (docs/backend.md, "File paths").
      */
     extension?: string;
+    /**
+     * appos.placement "server": the app's files work best on an always-on server host (a git server, an MCP server), so
+     * the New dialog warns before one goes on a device. Absent: no preference.
+     */
+    placement?: "server";
     /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
     permissions?: FramePermission[];
     /** appos.actors as the code to run (module and classes), when well formed. */

@@ -51,6 +51,8 @@ export interface InstalledApp {
   multiple?: true;
   /** The signed manifest's appos.extension: shown after its files' names, never part of them. */
   extension?: string;
+  /** The signed manifest's appos.placement: "server" when its files work best on an always-on host (the New dialog warns on a device). */
+  placement?: "server";
   /** The signed manifest's appos.channels: more feeds by name, like beta. */
   channels?: Record<string, string>;
   /** OS updates for this app (src/lib/updates.ts). */
@@ -307,6 +309,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
     home: ready.manifest.home,
     multiple: ready.manifest.multiple,
     extension: ready.manifest.extension,
+    placement: ready.manifest.placement,
     permissions: ready.manifest.permissions,
   };
   await req((await store("readwrite")).put(app));
@@ -372,6 +375,7 @@ export async function replaceBundle(
     home: ready.manifest.home,
     multiple: ready.manifest.multiple,
     extension: ready.manifest.extension,
+    placement: ready.manifest.placement,
     permissions: ready.manifest.permissions,
     // A re-push or a newer install supersedes what updates had found.
     updates: (existing.updates || followChannel(existing, ready.manifest)) && {

@@ -12,7 +12,7 @@ vi.stubGlobal("localStorage", {
 });
 
 const { lastPlace, rememberPlace } = await import("../../src/lib/picker");
-const { registerLiveWorkerHost, setDefaultLiveWorkerHost } = await import("../../src/lib/live-workers/hosts");
+const { isServerHost, registerLiveWorkerHost, setDefaultLiveWorkerHost } = await import("../../src/lib/live-workers/hosts");
 
 const host = (id: string) => ({ id, create: async () => ({ id: "" }), list: async () => [], files: async () => [], fetch: async () => new Response() }) as unknown as LiveWorkerHost;
 
@@ -58,4 +58,10 @@ it("junk in storage, or storage that throws, means the default host's top", () =
   });
   expect(() => rememberPlace("did:key:za", { host: "cloud", folder: "" })).not.toThrow();
   expect(lastPlace("did:key:za")).toBeUndefined();
+});
+
+it("a server host is the cloud or a public name; loopback, IPs and local names are devices", () => {
+  for (const h of ["cloud", "home.simonfarshid.com", "box.example.org:8443", "mini.tail1234.ts.net"]) expect(isServerHost(h), h).toBe(true);
+  for (const h of ["localhost:8787", "127.0.0.1:8787", "192.168.1.20", "mac-mini.local", "nas.lan", "pi.home.arpa", "box.internal", "mini.test"])
+    expect(isServerHost(h), h).toBe(false);
 });

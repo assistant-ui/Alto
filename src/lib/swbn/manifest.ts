@@ -74,6 +74,11 @@ export interface ManifestInfo {
    * DID) is its type, and its path is the same with or without it (docs/backend.md, "File paths").
    */
   extension?: string;
+  /**
+   * appos.placement "server": the app's files work best on an always-on server host (a git server, an MCP server), so
+   * the New dialog warns before one goes on a device. Absent: no preference.
+   */
+  placement?: "server";
   /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
   permissions?: FramePermission[];
   /** appos.actors as the code to run (module and classes), when well formed. */
@@ -291,6 +296,7 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
     if (m.appos && typeof m.appos === "object" && m.appos.home === true) out.home = true;
     if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
     if (m.appos && typeof m.appos === "object" && typeof m.appos.extension === "string" && EXTENSION_RE.test(m.appos.extension)) out.extension = m.appos.extension;
+    if (m.appos && typeof m.appos === "object" && m.appos.placement === "server") out.placement = "server";
     if (m.appos && typeof m.appos === "object") {
       const permissions = parsePermissions(m.appos.permissions);
       if (permissions) out.permissions = permissions;

@@ -471,3 +471,49 @@ test("the shell's New: a folder or a new one, by keyboard too; the next dialog s
   await page.keyboard.press("Enter");
   expect(await reply).toEqual({ type: "appos:files-open:reply", id: "pick-1", ids: [made.actor] });
 });
+
+test("the shell's New warns before an app that wants a server makes a file on a device: Create on server, or here anyway", async ({ page }) => {
+  const repos = await app("Repos", { placement: "server", extension: "repo" });
+  // mini.test is a device by its name (a special-use name, like .local); the cloud is a server.
+  await mockHost(page, "https://mini.test", []);
+  await signInToCloud(page, `pla-${Math.random().toString(36).slice(2, 10)}`);
+  await addHost(page, "https://mini.test");
+  await install(page, repos.name, {}, repos);
+  await (await openApps(page)).getByRole("button", { name: "Repos", exact: true }).click();
+  await expect(page.locator(".app-pane.active iframe.app-frame")).toBeVisible();
+  await expect.poll(() => page.frames().some((f) => /\.localhost:\d+/.test(f.url()))).toBe(true);
+
+  // On the cloud: no warning, Create.
+  let reply = askPicker(page, false, undefined, "appos:files-new");
+  const dialog = page.getByRole("dialog", { name: "New Repos file" });
+  const note = dialog.getByRole("note");
+  await expect(here(dialog)).toHaveText("appOS cloud");
+  await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeVisible();
+  await expect(note).toHaveCount(0);
+  // On a device: the warning; the default is Create on server, and Create here anyway is there too.
+  await toHost(dialog, "mini.test");
+  await expect(note).toHaveText(
+    "Repos works best on a server. Agents can only reach it while mini.test is awake, and services like ChatGPT can't reach it at all.Create here anyway",
+  );
+  await expect(dialog.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Create on server" })).toBeVisible();
+  const dir = process.env.APPOS_SHOTS;
+  if (dir) {
+    mkdirSync(dir, { recursive: true });
+    await dialog.screenshot({ path: join(dir, "new-placement-warning-desktop-light.png") });
+  }
+  await note.getByRole("button", { name: "Create here anyway" }).click();
+  const here1 = (await reply) as { actor: string };
+  expect(here1.actor).toMatch(/^mini\.test-Probe-new/);
+
+  // The next New starts there (where the last one went); Create on server makes it on the cloud, at its top.
+  reply = askPicker(page, false, undefined, "appos:files-new");
+  await expect(here(dialog)).toHaveText("mini.test");
+  await dialog.getByRole("button", { name: "Create on server" }).click();
+  const made = (await reply) as { actor: string };
+  expect(Object.keys(made).sort()).toEqual(["actor", "id", "type"]);
+  expect(made.actor).toMatch(/^cloud-Probe-/);
+  const listed = (await page.evaluate(() => fetch("/api/cloud/actors").then((r) => r.json()))) as { files: { id: string; folder?: string }[] };
+  expect(listed.files.find((f) => f.id === made.actor)?.folder ?? "").toBe("");
+});
+
