@@ -67,6 +67,16 @@ export class Probe extends DurableObject {
       this.ctx.storage.kv.put("note", await request.text());
       return new Response("saved");
     }
+    // env.appos.signUrl (docs/backend.md, "Signed URLs"): ?path=, &ttl= seconds.
+    if (url.pathname === "/sign") {
+      try {
+        const ttl = url.searchParams.get("ttl");
+        const signed = await this.env.appos.signUrl(url.searchParams.get("path"), ttl ? { ttlSeconds: Number(ttl) } : undefined);
+        return Response.json({ url: signed ?? null });
+      } catch (e) {
+        return Response.json({ error: e.message }, { status: 400 });
+      }
+    }
     if (url.pathname === "/claims") return Response.json(this.env.appos.identity);
     // env.appos.passport and env.appos.origins, as an app (or appos-statewire) reads them.
     if (url.pathname === "/passport") return Response.json({ principal: await this.env.appos.passport.validate(request), origins: this.env.appos.origins ?? null });

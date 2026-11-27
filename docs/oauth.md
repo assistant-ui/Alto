@@ -82,9 +82,11 @@ are refused (403 `browser`): pages never use tokens here.
 
 - **No appOS token:** `401` with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource<path>"`.
   At git's routes the resource is the repository (`…/<name>.git`), and `Basic realm="appOS"` follows. The answer is
-  the same whether a file is there or not. The one exception is git's routes at a file its owner opened to the web
-  ("Open to the web" in docs/backend.md): those reach the app anonymously, as before, with the client's own
-  `Authorization` (a Basic login of the app's) untouched. Any other bearer is `invalid_token`.
+  the same whether a file is there or not. There are two exceptions. Git's routes at a file its owner opened to the
+  web ("Open to the web" in docs/backend.md) reach the app anonymously, as before, with the client's own
+  `Authorization` (a Basic login of the app's) untouched. A GET or HEAD at a URL the file's LiveWorker signed, with no
+  `Authorization`, reaches the one path it names ("Signed URLs" in docs/backend.md). Any other bearer is
+  `invalid_token`.
 - **An appOS file token** (`Authorization: Bearer …`, or as git's Basic password or user) passes only when every one
   of these holds. If any fails, the answer is the same `401 … error="invalid_token"`:
   - the signature, type and lifetime check out, and `iss` is this deployment's origin;
