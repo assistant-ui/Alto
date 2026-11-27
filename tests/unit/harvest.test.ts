@@ -320,6 +320,25 @@ describe("the harvest CLI", () => {
     }
   });
 
+  it("stops quietly when its reader does (harvest list | head)", async () => {
+    const file = harvest();
+    const at = await serve(file);
+    try {
+      for (let i = 0; i < 40; i++) await file.onWebhook(hook(`item ${i}\n${"some text ".repeat(50)}`, "text/plain"));
+      const done = await new Promise<{ code: number | null; err: string }>((resolve) => {
+        const p = spawn(process.execPath, [CLI, "list"], { env: { PATH: process.env.PATH ?? "", HOME: tmpdir(), HARVEST_URL: at.url } });
+        let err = "";
+        p.stderr.on("data", (d) => (err += d));
+        // Like head: read the first chunk, then go.
+        p.stdout.once("data", () => p.stdout.destroy());
+        p.on("close", (code) => resolve({ code, err }));
+      });
+      expect(done).toEqual({ code: 0, err: "" });
+    } finally {
+      at.close();
+    }
+  });
+
   it("saves its address for later posts, readable by its user only", async () => {
     const file = harvest();
     const at = await serve(file);

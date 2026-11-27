@@ -227,4 +227,7 @@ async function main(argv) {
   await post(text, flags.card);
 }
 
+// `harvest list | head`: the reader left, which is fine.
+process.stdout.on("error", (e) => process.exit(e.code === "EPIPE" || e.code === "ENOTCONN" ? 0 : 1));
+
 await main(process.argv.slice(2));

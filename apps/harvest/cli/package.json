@@ -1,6 +1,6 @@
 {
   "name": "harvest-cli",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "harvest: post ideas and feedback to a Harvest file (appOS) from a coding agent, and triage them",
   "type": "module",
