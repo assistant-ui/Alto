@@ -282,6 +282,25 @@ describe("indexing a pack", () => {
     }
   });
 
+  it("makes the index stock git makes for packs it writes at each compression level, of incompressible files too", async () => {
+    const random = tmpDir();
+    sh(random, ["init", "--quiet", "-b", "main"]);
+    for (let c = 0; c < 12; c++) {
+      writeFileSync(join(random, `r${c % 6}.bin`), randomBytes([1, 100, 1500, 40_000, 70_000, 300_000][c % 6]));
+      writeFileSync(join(random, "text.txt"), Array.from({ length: 500 + c * 50 }, (_, i) => `line ${i} ${i % (c + 3)}`).join("\n"));
+      sh(random, ["add", "."]);
+      sh(random, ["commit", "--quiet", "-m", `commit ${c}`]);
+    }
+    for (const level of [0, 1, 9]) {
+      const pack = new Uint8Array(sh(random, ["-c", `pack.compression=${level}`, "pack-objects", "--revs", "--stdout", "-q", "--no-reuse-object"], "HEAD\n"));
+      const at = tmpDir();
+      writeFileSync(join(at, "p.pack"), pack);
+      sh(at, ["index-pack", join(at, "p.pack")]);
+      const mine = await indexPack(pack, { max: OBJECT_MAX, external: none });
+      expect(hex(mine.idx), `level ${level}`).toBe(hex(new Uint8Array(readFileSync(join(at, "p.idx")))));
+    }
+  });
+
   it("stores a pack whose objects a repository reads, and a thin pack's deltas on objects it holds already", async () => {
     const repo = await Repo.open(new RepoFs(async () => {}));
     const head = sh(dir, ["rev-parse", "HEAD"]).toString().trim();
@@ -563,11 +582,11 @@ describe("a pack it refuses, having stored nothing", () => {
   });
 
   it("zlib data that runs on without making anything partway: refused, a large object's too", async () => {
-    // A blob of 1 MB, 100 KB of empty dynamic blocks halfway through its zlib data. Under the longest its 1 MB could
-    // need (1 MB + 4 KB), so it's how far its data runs ahead of what it has made that stops it.
+    // A blob of 1 MB, 180 KB of empty dynamic blocks halfway through its zlib data. Before it passes the longest its
+    // 1 MB could need (1 MB + 144 KB), its data runs ahead of what it has made by more than 145 KB, which stops it.
     const data = new Uint8Array(randomBytes(MB));
-    const zlib = paddedZlib(data, 8_000, "dynamic", MB / 2);
-    expect(zlib.byteLength - MB).toBeGreaterThan(80 * 1024);
+    const zlib = paddedZlib(data, 16_000, "dynamic", MB / 2);
+    expect(zlib.byteLength - MB).toBeGreaterThan(170 * 1024);
     const pack = await packOf([[header(BLOB, MB), zlib]]);
     await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow(new PackError("bad pack: an object's zlib data runs on without making what it reads"));
     // The same with a few empty blocks, as no encoder writes but within what zlib could need: taken in.
@@ -625,8 +644,8 @@ describe("a pack it refuses, having stored nothing", () => {
     const skewed = (n: number) => new Uint8Array(randomBytes(n)).map((x) => (x < 200 ? x & 0x0f : x));
     const kinds = { zeros: (n: number) => new Uint8Array(n), random: (n: number) => new Uint8Array(randomBytes(n)), skewed };
     // memLevel 8 is zlib's own and git's (and libgit2's, JGit's, go-git's, pako's): random data comes to its size and a
-    // thousandth. Below 5, zlib's blocks are so short that even stored ones add more than size / 256: refused.
-    const options = [{ level: 0 }, { level: 1 }, { level: 6 }, { level: 9 }, { strategy: constants.Z_HUFFMAN_ONLY }, { strategy: constants.Z_RLE }, { strategy: constants.Z_FIXED }, { level: 9, memLevel: 5 }];
+    // thousandth. At memLevel 1 zlib's blocks are so short that even stored ones add 4%.
+    const options = [{ level: 0 }, { level: 1 }, { level: 6 }, { level: 9 }, { strategy: constants.Z_HUFFMAN_ONLY }, { strategy: constants.Z_RLE }, { strategy: constants.Z_FIXED }, { level: 1, memLevel: 1 }];
     for (const size of [0, 1, 100, 4095, 4096, 16 * 1024, 40 * 1024, 64 * 1024 + 1, 300 * 1024]) {
       for (const [kind, make] of Object.entries(kinds)) {
         const bytes = make(size);
@@ -635,6 +654,77 @@ describe("a pack it refuses, having stored nothing", () => {
         expect((await indexPack(pack, { max: OBJECT_MAX, external: none })).objects, `${kind} of ${size}`).toBe(1);
       }
     }
+  });
+
+  /** `code`'s `n` bits, highest first, as a Huffman code is written. */
+  const huffman = (b: Bits, code: number, n: number) => {
+    for (let i = n - 1; i >= 0; i--) b.put((code >> i) & 1, 1);
+  };
+  /** `b`'s stream ended, byte-aligned, with the adler32 of what it makes, `data`. */
+  const zlibEnd = (b: Bits, data: Uint8Array) => {
+    b.align();
+    let s1 = 1;
+    let s2 = 0;
+    for (const x of data) (s1 = (s1 + x) % 65521), (s2 = (s2 + s1) % 65521);
+    b.bytes.push(s2 >> 8, s2 & 0xff, s1 >> 8, s1 & 0xff);
+    return Uint8Array.from(b.bytes);
+  };
+
+  it("zlib data as zlib-ng writes it at level 1 (every byte a static-Huffman literal, no stored fallback): taken in", async () => {
+    // git built with zlib-ng (Fedora 40's, and others) writes this for core.compression=1 or pack.compression=1: bytes
+    // from 144 up take 9 bits, so random data comes to 5.5% over its size (zlib-ng allows 12.5% and a little more).
+    for (const size of [1500, 68 * 1024, MB]) {
+      const data = new Uint8Array(randomBytes(size));
+      const b = new Bits();
+      b.bytes.push(0x78, 0x01);
+      b.put(1, 1);
+      b.put(1, 2);
+      for (const x of data) x < 144 ? huffman(b, 0x30 + x, 8) : huffman(b, 0x190 + x - 144, 9);
+      huffman(b, 0, 7);
+      const zlib = zlibEnd(b, data);
+      expect(zlib.byteLength).toBeGreaterThan(size * 1.05);
+      const { idx, objects } = await indexPack(await packOf([[header(BLOB, size), zlib]]), { max: OBJECT_MAX, external: none });
+      expect(objects).toBe(1);
+      expect(oidsOf(idx)).toEqual([hex(await sha1(concat([enc(`blob ${size}\0`), data])))]);
+    }
+  });
+
+  it("the most padding the zlib bounds let through, in front of 1 MB, made again for each of 40 deltas: refused by the budget", async () => {
+    // 12k empty dynamic blocks (138 KB): within the longest 1 MB's zlib data may be (1 MB + 144 KB) and how far it may
+    // run ahead of what it has made (145 KB). Each counts BLOCK_COST each time the blob is inflated: 50 MB a time.
+    const size = MB;
+    const zlib = paddedZlib(new Uint8Array(randomBytes(size)), Math.floor(((size >> 3) + (size >> 6)) / 12), "dynamic");
+    expect(zlib.byteLength - size).toBeGreaterThan(130 * 1024);
+    const entries: [number[], Uint8Array][] = [[header(BLOB, size), zlib]];
+    // Alone, it's taken in.
+    expect((await indexPack(await packOf(entries), { max: OBJECT_MAX, external: none })).objects).toBe(1);
+    let at = 12 + entries[0][0].length + zlib.byteLength;
+    const add = (delta: Uint8Array, base: number) => {
+      const h = [...header(OFS_DELTA, delta.byteLength), ...ofs(at - base)];
+      const data = zlibSync(delta);
+      entries.push([h, data]);
+      const start = at;
+      at += h.length + data.byteLength;
+      return start;
+    };
+    for (let i = 0; i < 40; i++) add(new Uint8Array([4, 4, 0x90, 4]), add(new Uint8Array([...varint(size), 4, 0x90, 3, 1, i]), 12));
+    const t = performance.now();
+    await expect(indexPack(await packOf(entries), { max: OBJECT_MAX, external: none, keep: 0 })).rejects.toThrow("more work to take in than one push may be");
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
+
+  it("an object whose first symbol is a match into the object before it: refused, not made from what the stream held", async () => {
+    // One zlib stream inflates every object, started again for each: its window must start empty. 40 KB of "A", then a
+    // 3-byte object of one match, 3 bytes from 1 back, which only the first object's bytes could fill.
+    const b = new Bits();
+    b.bytes.push(0x78, 0x01);
+    b.put(1, 1);
+    b.put(1, 2);
+    huffman(b, 0b0000001, 7); // 257: 3 bytes
+    huffman(b, 0, 5); // from 1 back
+    huffman(b, 0, 7); // end of block
+    const pack = await packOf([[header(BLOB, 40_000), zlibSync(new Uint8Array(40_000).fill(0x41))], [header(BLOB, 3), zlibEnd(b, enc("AAA"))]]);
+    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("bad pack: invalid distance too far back");
   });
 
   it("a thin pack whose deltas look for more than OUTSIDE_MAX bases in the repository: refused at the limit", async () => {

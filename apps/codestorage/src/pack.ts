@@ -41,11 +41,12 @@ const MB = 1024 * 1024;
 
 /**
  * The most work taking in one pack may be (see the top). A LiveWorker has 5 s of CPU a request (LIMITS.cpuMs,
- * cloud/worker.ts). In workerd on an M-series Mac, the slowest pack taken in took 0.9 s (250k tiny objects), and packs
- * past it (deltas that each copy 1 or 16 MB, 16 MB blobs of zeros, a 16 MB blob of 65k dynamic blocks made again for
- * each of 40 deltas, 500k tiny objects) were refused within 0.9 s; twice the budget would be twice that. Honest pushes
- * of 11 MB of real histories (27 of them, six repositories, 3.5k to 37k objects each) counted at most 1.0 GB and took
- * at most 0.9 s. (APPOS_PACK_MEMORY=pack:<file> in tests/cloud/codestorage-pack.spec.ts times a pack.)
+ * cloud/worker.ts). In workerd on an M-series Mac, the slowest pack taken in took 1.1 s (250k tiny objects), and packs
+ * past it (deltas that each copy 1 or 16 MB, 16 MB blobs of zeros, a 16 MB blob of 65k dynamic blocks or behind 2 MB
+ * of empty ones made again for each of 40 deltas, 500k tiny objects) were refused within 1 s; the slowest kind, one
+ * block of 16 MB of 3-byte matches made again for each of 60 deltas, in 1.9 s. Honest pushes of 11 MB of real
+ * histories (27 of them, six repositories, 3.5k to 37k objects each) counted at most 1.0 GB and took at most 0.9 s.
+ * (APPOS_PACK_MEMORY=pack:<file> in tests/cloud/codestorage-pack.spec.ts times a pack.)
  */
 export const PACK_BUDGET = 2048 * MB;
 
@@ -116,17 +117,18 @@ const Z_BLOCK = 5;
  * Inflates the zlib data at `at` into `out` from `from`, which it must fill exactly, never past it; `block` is called
  * for each deflate block after the first (OBJECT_COST counts one). Where the data ends.
  *
- * Its zlib data may be no longer than zlib could need for what it makes (`size`): `size`, `size / 256` more (a stored
- * block's 5 bytes in 64 KB, and more than zlib adds at its usual memLevel) and 64 bytes; nor may it run ahead of what
- * it has made by more than `size / 256` and 1 KB (room for a dynamic block's tables, which come before what the block
- * makes). git never pads; padding costs more than a weight on its bytes could count (pako reads empty dynamic blocks,
- * building each one's tables, at 11 MB/s), so it's refused. Blocks that do make something are counted (BLOCK_COST):
- * pako's own push() inflates to the end, so this drives its inflate() a block at a time, straight into `out`.
+ * Its zlib data may be no longer than any zlib could need for what it makes (`size`): `size`, `size / 8 + size / 64`
+ * more and 64 bytes, zlib-ng's own bound (at level 1 it writes every byte as a static-Huffman literal, up to 9 bits,
+ * with no stored fallback; git built with it, as Fedora's is, writes incompressible data 5.5% larger); nor may it run
+ * ahead of what it has made by more than that and 1 KB (room for a dynamic block's tables, which come before what the
+ * block makes). git never pads; more padding than that is refused, and what fits is blocks, counted (BLOCK_COST:
+ * pako's own push() inflates to the end, so this drives its inflate() a block at a time, straight into `out`).
  */
 function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Array, from: number, block: () => void): number {
   const size = out.byteLength - from;
-  const longest = size + Math.floor(size / 256) + 64;
-  const ahead = Math.floor(size / 256) + 1024;
+  const slack = Math.floor(size / 8) + Math.floor(size / 64);
+  const longest = size + slack + 64;
+  const ahead = slack + 1024;
   // One stream for the pack, started again for each object: its window and tables made once. zlib's inflateReset
   // leaves the window to be taken up again at its full size; pako's port sizes it only when it makes one, so it's
   // sized here (or a match into an earlier block is "too far back").
