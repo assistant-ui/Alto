@@ -2,7 +2,8 @@
 // state each one is triaged to. The file is the one place they live.
 //
 // Two triage them: a person on the page (list, setState), and an agent through
-// the webhook URL (listed and part to read, mark with a note and links).
+// the webhook URL or the file's MCP server (listed and part to read, mark with
+// a note and links).
 
 /** Keep, park and kill are a person's buttons; an agent that triages also says fixed, invalid or needs-owner. */
 export const STATES = ["new", "keep", "park", "kill", "fixed", "invalid", "needs-owner"] as const;
@@ -234,6 +235,12 @@ export class Items {
     if (!row) return undefined;
     const answer = { id, from, text: String(row.text), size: Number(row.size) };
     return cut(answer, (t) => JSON.stringify({ ...answer, text: t }).length <= chars);
+  }
+
+  /** One item as an agent lists it, its text's first `chars` (the `posted` event's payload, backend/mcp.ts). */
+  listedOne(id: string, chars: number): Listed | undefined {
+    const [row] = this.#sql(`SELECT id, at, state, substr(text, 1, ?) AS text, length(text) AS size, src, mark FROM items WHERE id = ?`, chars, id);
+    return row && listedOf(row);
   }
 
   /** One item with its whole text. */

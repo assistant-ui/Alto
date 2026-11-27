@@ -1,0 +1,257 @@
+// Harvest's MCP server (apps/harvest/backend/mcp.ts) at the file's /mcp, through the LiveWorker's fetch() as appOS
+// reaches it (the platform's x-appos-* headers): the official MCP client (SDK v2, negotiating 2026-07-28) lists the
+// tools, posts, lists and marks as a member; a viewer reads but can't write; `posted` reaches wait_for_events and
+// events/stream for items through either door (the webhook URL, the post tool).
+import { DatabaseSync } from "node:sqlite";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PREVIEW_CHARS, type Listed, type Page } from "../../apps/harvest/backend/items";
+import { LIST_CHARS, sinceOf } from "../../apps/harvest/backend/mcp";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+}));
+const { Harvest } = await import("../../apps/harvest/backend/index");
+
+const MCP = "https://actor.local/mcp";
+type HarvestFile = InstanceType<typeof Harvest>;
+
+function harvest(): HarvestFile {
+  const db = new DatabaseSync(":memory:");
+  const sql = { exec: (query: string, ...bindings: unknown[]) => ({ toArray: () => db.prepare(query).all(...(bindings as never[])) as Record<string, unknown>[] }) };
+  return new Harvest({ storage: { sql } } as never, { appos: { webhookUrl: async () => "https://hooks.example/h/abc", origins: ["https://appos.example"] } } as never);
+}
+
+const as = (user: string, role: string) => ({ "x-appos-user": user, "x-appos-roles": role, "x-appos-via": "mcp" });
+const hook = (body: unknown) => new Request("https://actor.local/_webhook", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+/** An MCP client acting as `headers`' person, through the LiveWorker's fetch(). */
+async function connect(file: HarvestFile, headers: Record<string, string>) {
+  const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } });
+  await client.connect(new StreamableHTTPClientTransport(new URL(MCP), { fetch: (url, init) => file.fetch(new Request(url, init)), requestInit: { headers } }));
+  cleanups.push(() => client.close());
+  return client;
+}
+
+type Result = { content: unknown; isError?: boolean; structuredContent?: any };
+const text = (r: Result) => (r.content as { type: string; text: string }[])[0]!.text;
+const call = async (client: Client, name: string, args: Record<string, unknown> = {}) => (await client.callTool({ name, arguments: args })) as Result;
+const ok = async (client: Client, name: string, args: Record<string, unknown> = {}) => {
+  const r = await call(client, name, args);
+  expect(r.isError, text(r)).toBeFalsy();
+  return r.structuredContent;
+};
+const refused = async (client: Client, name: string, args: Record<string, unknown>) => {
+  const r = await call(client, name, args);
+  expect(r.isError).toBe(true);
+  return text(r);
+};
+
+/** A raw MCP request (2026-07-28): events/list and events/stream aren't in the client yet. */
+function rpc(file: HarvestFile, headers: Record<string, string>, method: string, params: Record<string, unknown>, o: { name?: string; signal?: AbortSignal } = {}) {
+  return file.fetch(
+    new Request(MCP, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...(o.name && { "mcp-name": o.name }) },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "t", version: "1" }, "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } } } },
+      }),
+      ...(o.signal && { signal: o.signal }),
+    }),
+  );
+}
+
+/** An events/stream subscription to `posted`: each event notification's params, one at a time. */
+async function subscribe(file: HarvestFile, headers: Record<string, string>) {
+  const abort = new AbortController();
+  cleanups.push(() => abort.abort());
+  const res = await rpc(file, headers, "events/stream", { name: "posted", arguments: {} }, { name: "posted", signal: abort.signal });
+  expect(res.headers.get("content-type")).toContain("text/event-stream");
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  const next = async (): Promise<any> => {
+    for (;;) {
+      const end = buffer.indexOf("\n\n");
+      if (end !== -1) {
+        const data = buffer.slice(0, end).split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("");
+        buffer = buffer.slice(end + 2);
+        if (data) return JSON.parse(data);
+        continue;
+      }
+      const { value, done } = await reader.read();
+      if (done) return null;
+      buffer += value;
+    }
+  };
+  return {
+    /** The next event notification (heartbeats and the opening `active` skipped). */
+    event: async () => {
+      for (;;) {
+        const m = await next();
+        if (!m || m.method === "notifications/events/event") return m?.params;
+      }
+    },
+  };
+}
+
+describe("Harvest's MCP server", () => {
+  it("lists post, list, mark and wait_for_events, and the posted event, negotiating 2026-07-28", async () => {
+    const file = harvest();
+    const client = await connect(file, as("simon", "owner"));
+    expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
+    expect(client.getServerVersion()?.name).toBe("harvest");
+    const { tools } = await client.listTools();
+    expect(tools.map((t) => t.name)).toEqual(["post", "list", "mark", "wait_for_events"]);
+    expect(tools.find((t) => t.name === "mark")!.inputSchema.required).toEqual(["id", "status", "note"]);
+    expect(tools.find((t) => t.name === "list")!.annotations?.readOnlyHint).toBe(true);
+    const events = (await (await rpc(file, as("simon", "owner"), "events/list", {})).json()) as { result: { events: { name: string }[] } };
+    expect(events.result.events.map((e) => e.name)).toEqual(["posted"]);
+  });
+
+  it("posts, lists with whole texts and filters, and marks; the page and the webhook see the same items", async () => {
+    const file = harvest();
+    const client = await connect(file, as("simon", "owner"));
+    const log = `A long log\n${"line of the log\n".repeat(400)}`;
+    const { id } = await ok(client, "post", { text: "The step list jumps when a run ends", card: " AUI-392 " });
+    expect(id).toMatch(/^h_/);
+    const { id: logId } = await ok(client, "post", { text: log });
+    // Through the other door too: the CLI's webhook post.
+    const hooked = (await (await file.onWebhook(hook({ text: "From the CLI", card: "AUI-420", repo: "assistant-ui/appOS" }))).json()) as { id: string };
+
+    const all = (await ok(client, "list")) as { items: Listed[]; next?: number };
+    expect(all.next).toBeUndefined();
+    expect(all.items.map((i) => [i.id, i.status, i.card, i.repo])).toEqual([
+      [hooked.id, "new", "AUI-420", "assistant-ui/appOS"],
+      [logId, "new", undefined, undefined],
+      [id, "new", "AUI-392", undefined],
+    ]);
+    // Whole: longer than a webhook answer (2,000) and a page's preview.
+    expect(all.items[1]!.text).toBe(log);
+    expect(all.items[1]!.size).toBe(log.length);
+    expect((await ok(client, "list", { card: "AUI-392" })).items.map((i: Listed) => i.id)).toEqual([id]);
+    expect((await ok(client, "list", { since: "1h" })).items).toHaveLength(3);
+    expect((await ok(client, "list", { since: "2999-01-01" })).items).toEqual([]);
+
+    expect(await ok(client, "mark", { id, status: "fixed", note: "Fixed in the step list.", links: ["https://github.com/assistant-ui/board/pull/7", "AUI-392"] })).toEqual({ id, status: "fixed" });
+    expect(await ok(client, "mark", { id: logId, status: "invalid", note: "A stale build's log." })).toEqual({ id: logId, status: "invalid" });
+    const fixed = (await ok(client, "list", { status: "fixed" })).items as Listed[];
+    expect(fixed).toEqual([expect.objectContaining({ id, status: "fixed", note: "Fixed in the step list.", links: ["https://github.com/assistant-ui/board/pull/7", "AUI-392"] })]);
+
+    // The page: the counts and the mark under its item.
+    const page = (await (await file.fetch(new Request("https://actor.local/items", { headers: as("simon", "owner") }))).json()) as Page;
+    expect(page.counts).toMatchObject({ new: 1, fixed: 1, invalid: 1 });
+    expect(page.items.find((i) => i.id === id)).toMatchObject({ state: "fixed", from: { card: "AUI-392" }, mark: { state: "fixed", note: "Fixed in the step list." } });
+    // The webhook's list (the CLI's) sees the MCP marks.
+    const listed = (await (await file.onWebhook(hook({ op: "list", status: "invalid", text: "" }))).json()) as { items: Listed[] };
+    expect(listed.items.map((i) => [i.id, i.note])).toEqual([[logId, "A stale build's log."]]);
+  });
+
+  it("refuses what the CLI refuses, in the tool's error", async () => {
+    const file = harvest();
+    const client = await connect(file, as("simon", "owner"));
+    const { id } = await ok(client, "post", { text: "An idea" });
+    expect(await refused(client, "post", { text: "   " })).toBe("Send some text.");
+    expect(await refused(client, "post", { text: "x", card: "A".repeat(101) })).toMatch(/card is a card's key/);
+    expect(await refused(client, "post", { text: "x".repeat(1024 * 1024 + 1) })).toBe("An item is at most 1 MB.");
+    expect(await refused(client, "mark", { id, status: "fixed", note: "Done." })).toBe("fixed needs a link: the PR, commit or card.");
+    expect(await refused(client, "mark", { id, status: "keep", note: " " })).toBe("Say why in a note.");
+    expect(await refused(client, "mark", { id, status: "keep", note: "Good.", links: ["not a link"] })).toMatch(/^links:/);
+    expect(await refused(client, "mark", { id: "h_nothing", status: "keep", note: "Good." })).toBe("No such item.");
+    expect(await refused(client, "mark", { id, status: "maybe", note: "Good." })).toMatch(/"status" must be one of new, keep/);
+    expect(await refused(client, "list", { since: "yesterday-ish" })).toMatch(/^since is 30m, 2h, 3d, 1w or a date/);
+    expect(await refused(client, "list", { before: -1 })).toBe("before is a page's next.");
+  });
+
+  it("lets a viewer list but not post or mark, and nobody in without the platform's user", async () => {
+    const file = harvest();
+    const { id } = (await (await file.onWebhook(hook({ text: "Posted by the CLI" }))).json()) as { id: string };
+    const vera = await connect(file, as("vera", "viewer"));
+    expect((await ok(vera, "list")).items.map((i: Listed) => i.id)).toEqual([id]);
+    expect(await refused(vera, "post", { text: "Mine" })).toBe("Only the file's owner and editors post here.");
+    expect(await refused(vera, "mark", { id, status: "keep", note: "Good." })).toBe("Only the file's owner and editors triage.");
+    const harry = await connect(file, as("harry", "editor"));
+    expect(await ok(harry, "mark", { id, status: "keep", note: "Good." })).toEqual({ id, status: "keep" });
+
+    const anon = await file.fetch(new Request(MCP, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: "{}" }));
+    expect(anon.status).toBe(401);
+    // A page's request from another origin than the shell's.
+    const foreign = await rpc(file, { ...as("simon", "owner"), origin: "https://evil.example" }, "tools/list", {});
+    expect(foreign.status).toBe(403);
+  });
+
+  it("pages a long list by LIST_CHARS, and cuts an item longer than a page", async () => {
+    const file = harvest();
+    const client = await connect(file, as("simon", "owner"));
+    const texts = Array.from({ length: 5 }, (_, i) => `${i}`.repeat(30_000));
+    for (const t of texts) await ok(client, "post", { text: t });
+    const huge = "z".repeat(LIST_CHARS * 2);
+    await ok(client, "post", { text: huge });
+
+    const seen: Listed[] = [];
+    let before: number | undefined;
+    let pages = 0;
+    do {
+      const page = (await ok(client, "list", before === undefined ? {} : { before })) as { items: Listed[]; next?: number };
+      expect(JSON.stringify(page).length).toBeLessThanOrEqual(LIST_CHARS);
+      seen.push(...page.items);
+      before = page.next;
+      pages++;
+    } while (before !== undefined);
+    // The huge one alone and cut, then two whole 30,000-character items a page.
+    expect(seen[0]!.size).toBe(huge.length);
+    expect(seen[0]!.text.length).toBeLessThan(LIST_CHARS);
+    expect(seen.slice(1).map((i) => i.text)).toEqual([...texts].reverse());
+    expect(pages).toBe(4);
+  });
+
+  it("tells wait_for_events and events/stream of each new item, through either door", async () => {
+    const file = harvest();
+    const client = await connect(file, as("simon", "owner"));
+    const stream = await subscribe(file, as("harry", "editor"));
+
+    // Waiting: the CLI's webhook post wakes it.
+    const waiting = ok(client, "wait_for_events", { names: ["posted"] });
+    await new Promise((r) => setTimeout(r, 20));
+    const long = `From the CLI\n${"x".repeat(PREVIEW_CHARS + 10)}`;
+    const hooked = (await (await file.onWebhook(hook({ text: long, card: "AUI-420" }))).json()) as { id: string };
+    const first = (await waiting) as { events: { name: string; data: Listed }[]; cursor: string };
+    expect(first.events.map((e) => e.name)).toEqual(["posted"]);
+    expect(first.events[0]!.data).toMatchObject({ id: hooked.id, status: "new", card: "AUI-420", size: long.length });
+    expect(first.events[0]!.data.text).toBe(long.slice(0, PREVIEW_CHARS));
+
+    // From its cursor: the next one, a post through MCP; the same client id again is no new item.
+    const { id } = await ok(client, "post", { text: "From an agent" });
+    expect((await file.onWebhook(hook({ id: hooked.id, text: long }))).status).toBe(200);
+    const second = (await ok(client, "wait_for_events", { cursor: first.cursor })) as { events: { data: Listed }[] };
+    expect(second.events.map((e) => e.data.id)).toEqual([id]);
+
+    // The stream, as another member: both, in order.
+    expect((await stream.event()).data).toMatchObject({ id: hooked.id, text: long.slice(0, PREVIEW_CHARS) });
+    expect((await stream.event()).data).toMatchObject({ id, text: "From an agent" });
+  });
+});
+
+describe("since", () => {
+  it("reads the CLI's words and dates", () => {
+    const now = Date.UTC(2026, 10, 27, 12);
+    expect(sinceOf("30m", now)).toBe(now - 30 * 60e3);
+    expect(sinceOf("2h", now)).toBe(now - 2 * 3600e3);
+    expect(sinceOf("3d", now)).toBe(now - 3 * 86400e3);
+    expect(sinceOf("1w", now)).toBe(now - 604800e3);
+    expect(sinceOf("2026-11-20", now)).toBe(Date.UTC(2026, 10, 20));
+    expect(sinceOf("soon", now)).toBeUndefined();
+  });
+});
