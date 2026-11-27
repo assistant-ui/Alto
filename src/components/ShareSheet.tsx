@@ -2,14 +2,17 @@
 // app's Share, or the app's appos.openShare(id)). Everyone on the file sees who
 // is on it; its owner also invites people by handle or appOS ID, changes their
 // role or removes them, and picks who the file's link lets in. Sharing is per
-// file: there are no shared folders. The cloud enforces all of it
-// (cloud/acl.ts); this only shows it. Menus are the sheet's own, inside the
+// file: there are no shared folders. It also lists the agents (MCP clients,
+// CLIs, git) people let act as them in this file, each with Revoke (docs/oauth.md):
+// the owner sees and revokes all of them, anyone else their own. The cloud
+// enforces all of it (cloud/acl.ts, cloud/agents.ts); this only shows it. Menus are the sheet's own, inside the
 // dialog, so they sit above it and the keyboard reaches them.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { getApp } from "../lib/apps";
 import { backendApp, shareCall, type BackendApp } from "../lib/backend";
 import { bundleHash, personByHandle, shareLink } from "../lib/cloud";
 import { liveFilesOf, liveFileTitle } from "../lib/live-files";
+import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { accessChange, initials, linkAccess, linkToCopy, type LinkAccess, type LinkRole, type ShareLinkRow } from "../lib/share-access";
 import { Avatar } from "./Avatar";
 import { useSheet } from "./HomeSheets";
@@ -22,8 +25,21 @@ interface Person {
   handle?: string;
   image?: string;
 }
+/** An agent someone let in (cloud/agents.ts AgentView). */
+interface Agent {
+  id: string;
+  user: string;
+  name: string;
+  kind: "cimd" | "dcr";
+  via: "mcp" | "cli" | "git";
+  resource: string;
+  at: number;
+  used?: number;
+}
 interface State {
   isOwner: boolean;
+  me: string;
+  agents: Agent[];
   owner: string;
   roles: Record<string, LinkRole>;
   people: Person[];
@@ -38,6 +54,10 @@ const ACCESS: Record<LinkAccess, string> = {
   editor: "Anyone with the link can edit",
 };
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+/** "since 5:40" today, "since Nov 26" before. */
+const since = (t: number) =>
+  `since ${new Date(t).toDateString() === new Date().toDateString() ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : day(t)}`;
+const VIA: Record<Agent["via"], string> = { mcp: "MCP", cli: "CLI", git: "Git" };
 
 function accessHint(access: LinkAccess, link: ShareLinkRow | undefined): string {
   if (access === "none") return "No link. Only the people above can open it.";
@@ -64,17 +84,22 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
     const app = await getApp(appId);
     if (!app) throw new Error("That app is gone.");
     const b = backendApp(app);
-    const [hash, info, members, people] = await Promise.all([
+    // Agents sign in to files in the cloud (docs/oauth.md); other hosts have none to list yet.
+    const cloud = parseLiveWorkerId(liveWorker)?.host === "cloud";
+    const [hash, info, members, people, agents] = await Promise.all([
       bundleHash(app.bundle),
-      shareCall<{ isOwner: boolean }>(b, liveWorker, "_info"),
+      shareCall<{ isOwner: boolean; me?: string; roles: string[] }>(b, liveWorker, "_info"),
       shareCall<{ owner: string; roles: Record<string, LinkRole> }>(b, liveWorker, "_members"),
       shareCall<{ people: Person[] }>(b, liveWorker, "_people"),
+      cloud ? shareCall<{ agents: Agent[] }>(b, liveWorker, "_agents").then((r) => r.agents, () => []) : Promise.resolve([]),
     ]);
     const links = info.isOwner ? (await shareCall<{ links: ShareLinkRow[] }>(b, liveWorker, "_links")).links : [];
     // Opened by an app (appos.openShare): the file's name as this device knows it.
     if (!given) setTitle(liveFileTitle((await liveFilesOf(appId)).find((g) => g.actor === liveWorker) ?? {}, app));
     setState({
       isOwner: info.isOwner,
+      me: info.me ?? "",
+      agents,
       owner: members.owner,
       roles: members.roles,
       people: people.people,
@@ -114,6 +139,14 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
   const access = state ? linkAccess(state.links) : "none";
   const link = state ? linkToCopy(state.links, access) : undefined;
   const ids = state ? [state.owner, ...Object.keys(state.roles).filter((id) => id !== state.owner)] : [];
+
+  /** Revokes an agent: its tokens stop working and what it has open closes. */
+  function revoke(agent: Agent) {
+    void run(async (b) => {
+      await shareCall(b, liveWorker, "_agents", "DELETE", { id: agent.id });
+      return `${agent.name} can no longer act in this file.`;
+    });
+  }
 
   /** Invites by handle or appOS ID with the picked role. Whatever goes wrong shows under the field. */
   async function invite(e: FormEvent) {
@@ -279,6 +312,29 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
             })}
           </ul>
           {!state.isOwner && <p className="sharing-quiet">Only the owner changes who has access.</p>}
+        </section>
+      )}
+      {state && state.agents.length > 0 && (
+        <section className="sharing-section" aria-labelledby="sharing-agents-title">
+          <h3 id="sharing-agents-title">Connected agents</h3>
+          <ul className="sharing-people sharing-agents" aria-label="Connected agents">
+            {state.agents.map((a) => (
+              <li key={a.id} data-agent={a.id}>
+                <Avatar label={a.name} text={initials(a.name)} />
+                <span className="sharing-who">
+                  <span className="sharing-name">{a.name}</span>
+                  <small>
+                    {VIA[a.via]} · {since(a.at)}
+                    {a.user !== state.me ? ` · ${nameOf(a.user)}'s` : ""}
+                    {a.kind === "dcr" ? " · unverified" : ""}
+                  </small>
+                </span>
+                <button type="button" className="sharing-secondary" disabled={busy} onClick={() => revoke(a)} aria-label={`Revoke ${a.name}`}>
+                  Revoke
+                </button>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
       {state?.isOwner && (

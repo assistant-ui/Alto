@@ -1323,6 +1323,8 @@ export class AppRunner extends DurableObject<Env> {
         return json(await this.#info(meta, user));
       case "_openweb":
         return this.#openWebCall(request, meta, call, isOwner);
+      case "_agents":
+        return this.#agentsCall(request, call, user, isOwner);
       case "_upgrade":
         return this.#upgradeCall(request, meta, isOwner);
     }
@@ -1453,6 +1455,8 @@ export class AppRunner extends DurableObject<Env> {
       className: meta.className,
       owner: meta.owner,
       isOwner,
+      // Who is asking: the Share sheet tells their own agents from others'.
+      me: user,
       roles: rolesOf(g, user),
       grants: isOwner ? g.grants : undefined,
       // Open to the web: its address, for the app to show its members.
@@ -2614,6 +2618,26 @@ export class AppRunner extends DurableObject<Env> {
       return { error: r.error, description: r.description };
     }
     return { user: r.grant.user, role: r.role, via: r.grant.via, resource: r.grant.resource, refresh: r.refresh };
+  }
+
+  /**
+   * The Share sheet's agents (docs/oauth.md): GET lists the grants that can still be used, all of them for the owner
+   * and a member's own for a member; DELETE { id } revokes one (the owner any, a member their own), which refuses its
+   * tokens and closes what it has open. Only appOS's own sheet: never a CLI's or an agent's token, and never a frame
+   * (the shell's relay refuses it, src/lib/backend.ts shellOnly).
+   */
+  async #agentsCall(request: Request, call: Call, user: string, isOwner: boolean): Promise<Response> {
+    if (call.via || call.agent) return fail("forbidden", "Agents are managed in appOS's Share sheet.", 403);
+    const agents = this.#agents();
+    if (request.method === "GET") return json({ agents: agents.list().filter((g) => isOwner || g.user === user) });
+    if (request.method !== "DELETE") return fail("method", "GET or DELETE.", 405);
+    const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
+    const g = typeof body?.id === "string" ? agents.get(body.id) : undefined;
+    if (!g || g.codeUsed === undefined) return fail("no-agent", "No such agent.", 404);
+    if (!isOwner && g.user !== user) return fail("forbidden", "Only the file's owner revokes someone else's agent.", 403);
+    agents.revoke(g.id);
+    await this.#agentGone(g);
+    return json({ revoked: g.id });
   }
 
   /** Revokes a grant for its client (RFC 7009): only one issued to `client`. True when one went. */

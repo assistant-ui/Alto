@@ -6,7 +6,7 @@
 import { expect, test } from "@playwright/test";
 import { get as httpGet } from "node:http";
 import { DASHBOARD } from "./apps";
-import { Shell } from "./client";
+import { Cli, Frame, Shell } from "./client";
 import { REDIRECT, authorizeQuery, checkRequest, claimsOf, clientDoc, connect, decide, ownedFile, pkce, post, token, uniq } from "./agent";
 
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
@@ -212,4 +212,55 @@ test("the consent page and the token endpoint: a token for …/mcp is checked ag
   const back = await decide(shell, checked.body.request, true);
   const t = await token({ grant_type: "authorization_code", code: back.searchParams.get("code")!, client_id, redirect_uri: REDIRECT, code_verifier: verifier });
   expect(claimsOf(t.body.access_token).aud).toBe(`${address}/mcp`);
+});
+
+test.describe("the Share sheet's agents (_agents)", () => {
+  test("the owner sees and revokes everyone's; a member sees and revokes their own; never a CLI", async () => {
+    const { app, sub, shell, owner, liveWorker, address } = await ownedFile();
+    const bob = `bob-${uniq()}`;
+    const carol = `carol-${uniq()}`;
+    await owner.json(`${liveWorker}/_members`, post({ user: bob, role: "editor" }));
+    await owner.json(`${liveWorker}/_members`, post({ user: carol, role: "viewer" }));
+    const bobShell = await Shell.as(bob);
+    const mine = await connect(shell, address, await clientDoc({}, "Claude Code"));
+    const bobs = await connect(bobShell, `${address}/mcp`);
+    const [bobFrame, carolFrame] = await Promise.all([Frame.open(bobShell, app, "1.0.0"), Frame.open(await Shell.as(carol), app, "1.0.0")]);
+
+    const all = (await owner.json(`${liveWorker}/_agents`)).body.agents as { id: string; user: string; name: string; via: string; resource: string }[];
+    expect(all.map((a) => [a.user, a.name, a.via, a.resource]).sort()).toEqual(
+      [
+        [sub, "Claude Code", "mcp", address],
+        [bob, "Test Agent", "mcp", `${address}/mcp`],
+      ].sort(),
+    );
+    expect(JSON.stringify(all)).not.toMatch(/hash|secret|refresh/);
+    const bobsList = (await bobFrame.json(`${liveWorker}/_agents`)).body.agents as { id: string }[];
+    expect(bobsList.map((a) => a.id)).toEqual([all.find((a) => a.user === bob)!.id]);
+    expect((await carolFrame.json(`${liveWorker}/_agents`)).body.agents).toEqual([]);
+    // Bob can't revoke the owner's; a CLI can't touch agents at all.
+    const ownersId = all.find((a) => a.user === sub)!.id;
+    expect((await bobFrame.json(`${liveWorker}/_agents`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: ownersId }) })).status).toBe(403);
+    const cli = await Cli.as(sub, app.did);
+    expect((await cli.json(`${liveWorker}/_agents`)).status).toBe(403);
+    // Bob revokes his own: his token is nothing from now on; the owner's agent works on.
+    expect((await bobFrame.json(`${liveWorker}/_agents`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: bobsList[0]!.id }) })).status).toBe(200);
+    expect((await get(`${address}/mcp`, bearer(bobs.access))).status).toBe(401);
+    expect((await get(`${address}/caller`, bearer(mine.access))).status).toBe(200);
+    expect((await token({ grant_type: "refresh_token", refresh_token: bobs.refresh, client_id: bobs.client_id })).body.error).toBe("invalid_grant");
+  });
+
+  test("the owner's Revoke closes that agent's WebSocket (4403) at once", async () => {
+    const { shell, owner, liveWorker, address } = await ownedFile();
+    const got = await connect(shell, address);
+    const ws = new WebSocket(`${address.replace(/^http/, "ws")}/ws`, { headers: bearer(got.access) } as unknown as string[]);
+    const closed = new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code)));
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => resolve());
+      ws.addEventListener("error", () => reject(new Error("websocket failed")));
+    });
+    const [agent] = (await owner.json(`${liveWorker}/_agents`)).body.agents as { id: string }[];
+    expect((await owner.json(`${liveWorker}/_agents`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: agent!.id }) })).status).toBe(200);
+    expect(await closed).toBe(4403);
+    expect((await owner.json(`${liveWorker}/_agents`)).body.agents).toEqual([]);
+  });
 });

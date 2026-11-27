@@ -101,10 +101,26 @@ are refused (403 `browser`): pages never use tokens here.
   shell. SSE streams and WebSockets work.
 - **What comes back:** the app's status and body, without `Set-Cookie` or any `x-appos-*`, with `Cache-Control: no-store`,
   `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`, since it is served at appOS's own origin.
-- **Revoking** a grant (RFC 7009 now; the Share sheet in the next PR) refuses its tokens from the next request on.
+- **Revoking** a grant (RFC 7009, or the Share sheet's Revoke) refuses its tokens from the next request on.
   It ends the grant's event streams and closes its WebSockets with 4403: the runtime tags each socket with its grant
   (`appos.grant:<id>`) and closes those (`__apposCloseGrant`). The person's other connections stay. A person who
   loses their role loses their agents with them.
+
+## The Share sheet
+
+The Share sheet lists a file's connected agents under "Connected agents", for example "Claude Code · MCP · since
+5:40 · Revoke". The owner sees everyone's, marked with whose they are. A member sees their own. A client that
+registered itself is marked unverified. The sheet reads and revokes them through the shell-only platform call
+`_agents` on the file (cloud: AppRunner `#agentsCall`):
+
+| | |
+|---|---|
+| `GET …/actor/<id>/_agents` | `{ agents: [{ id, user, client, name, kind, via, role, resource, at, used? }] }`: the owner gets all, a member their own. No hashes or secrets. |
+| `DELETE …/actor/<id>/_agents { id }` | Revokes one: the owner can revoke any, a member only their own (403 otherwise). It ends the grant's tokens and closes its WebSockets (4403) and streams. |
+
+Only appOS's own sheet calls it. A CLI's or an agent's token is refused (403), and an app frame never reaches it,
+because the shell's relay refuses it like `_delete` (`shellOnly`, src/lib/backend.ts). `_info` now also says `me`,
+the caller's own id, so the sheet can tell your agents from others'.
 
 ## For the git credential helper and the CLI (the next builder)
 
