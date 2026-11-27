@@ -128,7 +128,7 @@ export async function cliAnswer(request: Request, assets: Assets, now = Date.now
   const cli = await cliOf(assets, url.origin, app, path.extension, now);
   if ("error" in cli) {
     const message = cli.error === "no-cli" ? "This app has no CLI." : "This app's CLI isn't a valid npm package.";
-    return Response.json({ error: cli.error, message }, { status: cli.status, headers: { "Cache-Control": "no-cache" } });
+    return Response.json({ error: cli.error, message }, { status: cli.status, headers: headers("application/json") });
   }
   const address = `${url.origin}${path.address}`;
   const tarball = `${address}/cli.tgz`;

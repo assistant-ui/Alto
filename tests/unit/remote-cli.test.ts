@@ -130,6 +130,8 @@ describe("cliAnswer", () => {
   it("answers 404 no-cli for an app whose newest build ships none, or whose manifest has another extension", async () => {
     const none = (await cliAnswer(get("/simon/Life.board/cli.tgz"), store(bundle({ extension: "board" }))))!;
     expect(none.status).toBe(404);
+    expect(none.headers.get("access-control-allow-origin")).toBe("*");
+    expect(none.headers.get("cache-control")).toBe("no-cache");
     expect((await none.json()).error).toBe("no-cli");
     forgetCliCache();
     const other = (await cliAnswer(get("/simon/Life.board/cli.tgz"), store(bundle({ extension: "task", cli: "cli.tgz" }, { "/cli.tgz": cliPackage() }))))!;
