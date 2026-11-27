@@ -141,9 +141,20 @@ node scripts/appos.mjs git-setup                 # or: appos git-setup [<appOS o
 git clone https://appos.assistant-ui.workers.dev/simon/engine.git
 ```
 
-- **Setup** writes git's global config for that origin: `credential.<origin>.helper` set to `""` (so a keychain helper
-  from the system config never holds appOS's tokens), then `!'<node>' '<appos.mjs>' git-credential`, and
-  `credential.<origin>.useHttpPath true`, since a token is for one file. Running it again replaces what it wrote.
+- **Setup** writes a fresh `[credential "<origin>"]` section at the end of git's global config: `helper` set to `""`
+  (so a keychain helper set before it, such as the system config's, never holds appOS's tokens), then
+  `!'<node>' '<appos.mjs>' git-credential --origin '<origin>'`, and `useHttpPath true`, since a token is for one file.
+  Running it again replaces the section and moves it last.
+- **One appOS:** the helper is pinned to its `--origin` and answers git about nothing else. Asked about any other host,
+  it fetches nothing, registers nowhere and opens no page, so a helper entry git runs for other hosts (a global
+  `credential.helper`, a second setup) can't make it sign in anywhere else. Without `--origin`, with a path, or with
+  plain http to another machine, it refuses to run.
+- **Helpers after it:** git hands `store`, with the token, to every helper in its list for that URL, and a helper set
+  after appOS's section is in the list: one set later in the global config (`git config --global credential.helper
+  osxkeychain` adds a `[credential]` section after appOS's), or in a repository's own config. Setup lists the helpers
+  git would run after appOS's and warns about each. Run it again to put appOS's section last in the global config;
+  scope any other helper to its own hosts (`credential.<url>.helper`). The token it might keep lasts an hour and
+  carries `password_expiry_utc`.
 - **get:** the repository's resource is git's protocol, host and path, each segment encoded as the cloud encodes it.
   The helper answers from its cache, refreshes a token with less than 5 minutes left, or signs in: appOS's metadata
   (its issuer must be the origin git talks to, and every endpoint must be on it), PKCE S256, a loopback redirect on
@@ -162,7 +173,9 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
   stays. One appOS refused while it was good means the grant is gone, so both go and appOS is told (RFC 7009), and
   the Share sheet doesn't list an agent nobody holds. A password the helper didn't give leaves its tokens alone.
   Without a password (`git credential reject` by hand), everything for that repository goes. **store** keeps nothing.
-- **Never:** a token for plain http except to this machine, or for a URL with no repository path.
+- **Never:** a token for another origin, for plain http except to this machine, or for a URL with no repository path.
+- **Submodules:** each submodule in appOS is its own file, so `git clone --recurse-submodules` (or `git submodule
+  update`) asks the person to allow git once for each of them, one page after another.
 - **Not yet:**
   - over SSH, the browser that allows it must reach the helper's loopback port (no paste-back);
   - a push over 1 MB: an agent's request body is capped at 1 MB ("At a file's address"), so git gets 413. The open
