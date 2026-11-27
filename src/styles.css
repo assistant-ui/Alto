@@ -1898,76 +1898,328 @@ button.file-row-open {
   margin-right: 0;
 }
 
-/* The shell's file picker (src/components/FilePicker.tsx). */
-label.file-open {
-  align-items: center;
-  cursor: pointer;
-}
-label.file-open .file-title {
-  flex: 1;
-}
-.picker-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.picker-where {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  margin: 4px 0 8px;
+/* The shell's Open and New dialogs (src/components/FilePicker.tsx), as a save sheet: the name, then where (the
+   hosts, a host's folders under breadcrumbs, this app's files there), then one primary action. */
+.file-picker {
+  width: min(500px, calc(100vw - 32px));
 }
 
-.picker-path {
+.file-picker[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.file-picker:focus {
+  outline: none;
+}
+
+.picker-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  color: var(--muted);
-  font-size: 13px;
+  --icon: 32px;
 }
 
-.picker-path button[aria-current] {
-  color: var(--fg);
+.file-picker .picker-head h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
   font-weight: 600;
 }
 
-.picker-folder .file-title::before {
-  content: "▸ ";
-  color: var(--muted);
+.app-info form.picker-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
 }
 
-.app-info form.picker-new-file {
-  display: grid;
-  justify-content: stretch;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.picker-new-file label {
-  display: grid;
-  gap: 4px;
+.picker-label {
   font-size: 13px;
   color: var(--muted);
 }
 
-.picker-new-file input,
-.picker-new-file select {
+.picker-name {
+  position: relative;
+  min-width: 0;
+}
+
+.picker-name input {
   width: 100%;
+  height: 34px;
+  border-radius: 8px;
 }
 
-.picker-where .picker-host {
-  margin-right: 0;
+.picker-name input:focus-visible {
+  outline: none;
+  border-color: var(--muted);
 }
 
-.picker-host {
-  margin-right: auto;
+.picker-name input:disabled {
+  color: var(--muted);
+  background: var(--subtle);
+}
+
+/* The app's extension, just after the name as typed: the name again, unseen, then the extension, dimmed. */
+.picker-name-ext {
+  position: absolute;
+  inset: 0 11px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
+  color: var(--muted);
+}
+
+.picker-name-ext > span {
+  visibility: hidden;
+}
+
+.picker-note {
+  grid-column: 2;
+  margin: -6px 0 0;
   font-size: 12px;
   color: var(--muted);
+}
+
+.picker-apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button.picker-app {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 400;
+  --icon: 18px;
+}
+
+button.picker-app:hover {
+  background: var(--subtle);
+}
+
+button.picker-app[aria-checked="true"] {
+  border-color: var(--muted);
+  background: var(--subtle);
+  font-weight: 500;
+}
+
+.picker-browser {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.picker-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--subtle);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.picker-crumbs::-webkit-scrollbar {
+  display: none;
+}
+
+.picker-crumb {
+  flex: none;
+  padding: 0 6px;
+}
+
+button.ghost.picker-crumb {
+  height: 26px;
+}
+
+span.picker-crumb {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.picker-sep {
+  flex: none;
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.picker-pane {
+  height: 228px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.picker-row {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+
+.picker-row:hover,
+.picker-row:focus-visible,
+.picker-row:has(input:focus-visible) {
+  outline: none;
+  background: var(--subtle);
+}
+
+.picker-row:focus-visible,
+.picker-row:has(input[type="checkbox"]:focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+
+.picker-row.dim,
+.picker-row.making {
+  cursor: default;
+}
+
+.picker-row.dim {
+  color: var(--muted);
+}
+
+.picker-row.dim:hover {
+  background: none;
+}
+
+.picker-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-row-meta {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.picker-ext {
+  color: var(--muted);
+}
+
+.picker-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--fg);
+}
+
+input.picker-folder-name {
+  flex: 1;
+  height: 26px;
+  margin-left: -6px;
+  padding: 0 6px;
+  font-size: 13px;
+}
+
+input.picker-folder-name:focus-visible {
+  outline: none;
+  border-color: var(--muted);
+}
+
+.picker-glyph {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--muted);
+}
+
+.picker-glyph.folder {
+  fill: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+.picker-glyph.chevron {
+  width: 14px;
+  height: 14px;
+  opacity: 0.7;
+}
+
+.picker-empty {
+  margin: 0;
+  padding: 32px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.picker-error {
+  margin: -4px 0 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+.picker-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.picker-foot-end {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.picker-foot button {
+  height: 32px;
+}
+
+.picker-foot button.ghost {
+  padding: 0 12px;
+}
+
+@media (max-width: 480px) {
+  .picker-pane {
+    height: min(228px, 36dvh);
+  }
 }
 
 /* AI spend limits (src/components/SpendLimit.tsx) */

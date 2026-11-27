@@ -1,9 +1,10 @@
 // The shell's Open and New dialogs (01-spec/01-app-files.md, "Open and New"): an app asks with
 // appos.files.open() or appos.files.create() (and appos.newLiveFile()); the shell shows its own dialog, so a
 // sandboxed app never sees the file tree. Open browses a host's folders and this app's files there (of `kind`,
-// one of the app's LiveWorker classes, when given); New picks a host, a folder and a name. The app gets only
-// what the user picked or made. Apps with appos.multiple may pick several: the shell saves them as a workspace,
-// a file on this device that names them. The Files app's New uses the same dialog, with the app to pick too.
+// one of the app's LiveWorker classes, when given); New picks a host, a folder (or makes one) and a name. Both
+// start where the user last made or picked a file of the app. The app gets only what the user picked or made.
+// Apps with appos.multiple may pick several: the shell saves them as a workspace, a file on this device that
+// names them. The Files app's New uses the same dialog, with the app to pick too.
 // One request at a time; FilePicker (src/components) answers it.
 import { getApp, listApps, type InstalledApp } from "./apps";
 import { CLOUD } from "./live-workers/model";
@@ -12,7 +13,7 @@ import { backendApp, fileTitle, listLiveWorkers, newLiveWorker } from "./backend
 import { createLiveFile, findLiveWorkerLiveFile, liveFilesOf, type LiveFile } from "./live-files";
 import { innerBundle } from "./swbn/integrity";
 import { readManifest } from "./swbn/manifest";
-import { CloudError, cloudTree, loadAccount, type CloudFolder } from "./cloud";
+import { CloudError, cloudTree, driveChange, loadAccount, type CloudFolder } from "./cloud";
 
 export interface PickRequest {
   id: number;
@@ -120,11 +121,55 @@ export async function newOnHost(app: InstalledApp, host: string, kind?: string, 
   return (await newLiveWorker(backendApp(app), cls, { host, ...(name ? { title: name } : {}), ...(folder ? { folder } : {}) })).id;
 }
 
-/** What the dialog browses: the cloud's folders and each file's name and folder there (none signed out). */
-export async function pickTree(): Promise<{ folders: CloudFolder[]; named: Map<string, { title?: string; folder?: string }> }> {
-  if ((await loadAccount()).status !== "signed-in") return { folders: [], named: new Map() };
+/** What the dialog browses: the cloud's folders and each file's name and folder there; signed out, none (and `signedIn` false). */
+export async function pickTree(): Promise<{ folders: CloudFolder[]; named: Map<string, { title?: string; folder?: string }>; signedIn: boolean }> {
+  if ((await loadAccount()).status !== "signed-in") return { folders: [], named: new Map(), signedIn: false };
   const t = await cloudTree().catch(() => ({ files: [], folders: [] }));
-  return { folders: t.folders, named: new Map(t.files.map((f) => [f.id, { title: f.title, folder: f.folder }])) };
+  return { folders: t.folders, named: new Map(t.files.map((f) => [f.id, { title: f.title, folder: f.folder }])), signedIn: true };
+}
+
+/** New folder in the dialog: a folder in the cloud in `parent` ("" the top), under a free name ("untitled folder 2"). */
+export async function newCloudFolder(name: string, parent: string): Promise<CloudFolder> {
+  const { folder } = await driveChange({ op: "mkdir", name, parent });
+  if (!folder) throw new CloudError("error", "The folder wasn't made.");
+  return folder;
+}
+
+/** Where in a host the dialog is: `folder` "" is its top. */
+export interface Place {
+  host: string;
+  folder: string;
+}
+
+const PLACES = "appos:picker-places";
+
+const readPlaces = (): Record<string, Place & { def?: string }> => {
+  try {
+    const all: unknown = JSON.parse(localStorage.getItem(PLACES) ?? "{}");
+    return all && typeof all === "object" ? (all as Record<string, Place & { def?: string }>) : {};
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * Where the dialog starts for an app (by DID): where the user last made or picked one of its files here, while that
+ * host is still one of theirs and the default host is the one it was then (a new default in Settings wins). The
+ * folder may be gone since; the dialog checks.
+ */
+export function lastPlace(did: string): Place | undefined {
+  const p = readPlaces()[did];
+  if (!p || typeof p.host !== "string" || typeof p.folder !== "string") return undefined;
+  if (p.def !== defaultLiveWorkerHost() || !newHosts().includes(p.host)) return undefined;
+  return { host: p.host, folder: p.folder };
+}
+
+export function rememberPlace(did: string, { host, folder }: Place) {
+  try {
+    localStorage.setItem(PLACES, JSON.stringify({ ...readPlaces(), [did]: { host, folder, def: defaultLiveWorkerHost() } }));
+  } catch {
+    // Private mode or full: the dialog starts at the default host next time.
+  }
 }
 
 /** The apps the Files app's New can make a file of: those with LiveWorkers, by name. */
