@@ -43,7 +43,7 @@ const PKG = `export class Pkg {
   }
 }`;
 
-it("a fetch() at a signed URL runs as nobody too: caller { signed: true, signer }, no passport, the header gone", async () => {
+it("a fetch() at a signed URL runs as nobody too: caller { roles: [], signed: true } and nothing more, no passport, the header gone", async () => {
   const sub = join(dir, "signed");
   mkdirSync(sub);
   for (const [name, mod] of Object.entries(backendModules(PKG, ["Pkg"], { attachFirst: true }))) writeFileSync(join(sub, name), mod.js);
@@ -53,10 +53,11 @@ it("a fetch() at a signed URL runs as nobody too: caller { signed: true, signer 
   const pkg = new Pkg({}, {});
   pkg.__apposAttach({}, { app: "did:key:x", owner: "simon", version: "1", instance: { className: "Pkg", name: "p1", owner: "simon" } });
 
-  const signed = await (await pkg.fetch(new Request("https://actor.invalid/pkg.tgz", { headers: { "x-appos-signed": "simon" } }))).json();
-  expect(signed).toEqual({ user: null, roles: [], caller: { roles: [], signed: true, signer: "simon" }, principal: null, appos: [] });
+  // No signer: who had the URL signed isn't known here, so nothing in it can pass for the owner's approval.
+  const signed = await (await pkg.fetch(new Request("https://actor.invalid/pkg.tgz", { headers: { "x-appos-signed": "1" } }))).json();
+  expect(signed).toEqual({ user: null, roles: [], caller: { roles: [], signed: true }, principal: null, appos: [] });
 
   // A request the platform stamped with its user is that user's, whatever else it carries.
-  const stamped = await (await pkg.fetch(new Request("https://actor.invalid/pkg.tgz", { headers: { "x-appos-user": "ana", "x-appos-roles": "viewer", "x-appos-signed": "simon" } }))).json();
+  const stamped = await (await pkg.fetch(new Request("https://actor.invalid/pkg.tgz", { headers: { "x-appos-user": "ana", "x-appos-roles": "viewer", "x-appos-signed": "1" } }))).json();
   expect(stamped).toMatchObject({ user: "ana", roles: ["viewer"], caller: { user: "ana", roles: ["viewer"], role: "viewer" } });
 });

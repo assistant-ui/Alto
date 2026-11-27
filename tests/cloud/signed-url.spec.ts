@@ -1,7 +1,8 @@
 // Signed URLs (docs/backend.md, "Signed URLs"): a LiveWorker signs a URL of one path under its file's address
-// (env.appos.signUrl), and GET or HEAD of exactly that path reaches its fetch() with no sign-in until it expires: as
-// nobody, signed by the owner. Everything else (no signature, another path or method, a tampered or expired one,
-// a token beside it, another parameter) is the address's one answer for nothing. Same stack as api.spec.ts.
+// (env.appos.signUrl), and GET or HEAD of exactly that path reaches its fetch() with no sign-in until it expires, as
+// nobody, at any address of the file. Everything else (no signature, another path or method, a tampered or expired
+// one, a token beside it, another parameter, a file in Trash) is the address's one answer for nothing. Same stack as
+// api.spec.ts.
 import { expect, test } from "@playwright/test";
 import { DASHBOARD } from "./apps";
 import { ownedFile, uniq } from "./agent";
@@ -22,8 +23,8 @@ async function nothing(url: string, init: RequestInit = {}) {
   expect(challenge, url).not.toContain("invalid_token");
 }
 
-test("a signed URL of one path: GET and HEAD reach the app with no sign-in, as nobody, signed by the owner", async () => {
-  const { owner, liveWorker, address, sub } = await ownedFile();
+test("a signed URL of one path: GET and HEAD reach the app with no sign-in, as nobody", async () => {
+  const { owner, liveWorker, address } = await ownedFile();
   const signed = await sign(owner, liveWorker, "/echo");
   expect(signed.status).toBe(200);
   expect(signed.body.url).toMatch(new RegExp(`^${escape(address)}/echo\\?appos-sig=\\d+\\.[A-Za-z0-9_-]{43}$`));
@@ -36,11 +37,37 @@ test("a signed URL of one path: GET and HEAD reach the app with no sign-in, as n
   expect(res.headers.get("x-app")).toBe("kept");
   const body = await res.json();
   expect(body).toMatchObject({ path: "/echo", method: "GET", auth: null, cookie: null, appos: [], identity: { user: null, roles: [] } });
-  expect(body.caller).toEqual({ roles: [], signed: true, signer: sub });
+  expect(body.caller).toEqual({ roles: [], signed: true });
   const head = await fetch(signed.body.url, { method: "HEAD" });
   expect(head.status).toBe(200);
   expect(head.headers.get("cache-control")).toBe("no-store");
   expect(await head.text()).toBe("");
+});
+
+test("the answer goes out without headers that would outlive it, act beyond it or open it to other sites", async () => {
+  const { owner, liveWorker } = await ownedFile();
+  const res = await fetch((await sign(owner, liveWorker, "/cached")).body.url);
+  expect(res.status).toBe(200);
+  expect(await res.text()).toBe("cached");
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect(res.headers.get("x-app")).toBe("kept");
+  for (const name of ["cdn-cache-control", "cloudflare-cdn-cache-control", "surrogate-control", "expires", "clear-site-data", "refresh", "link", "access-control-allow-origin", "access-control-allow-credentials"]) {
+    expect(res.headers.get(name), name).toBeNull();
+  }
+});
+
+test("an event stream at a signed URL ends when the URL expires", async () => {
+  const { owner, liveWorker } = await ownedFile();
+  const stream = await fetch((await sign(owner, liveWorker, "/events", 3)).body.url);
+  expect(stream.status).toBe(200);
+  expect(stream.headers.get("content-type")).toContain("text/event-stream");
+  const reader = stream.body!.getReader();
+  expect(new TextDecoder().decode((await reader.read()).value)).toContain("data: 0");
+  const started = Date.now();
+  let done = false;
+  while (!done && Date.now() - started < 15_000) done = (await reader.read()).done;
+  expect(done).toBe(true);
+  expect(Date.now() - started).toBeLessThan(8_000);
 });
 
 test("a path is signed and checked in one spelling, and the app gets that spelling", async () => {
@@ -82,16 +109,28 @@ test("everything else at a signed URL is the address's one answer for nothing", 
   await nothing(`${DASHBOARD}/nobody-${uniq()}/nothing/echo?appos-sig=${sig}`);
 });
 
-test("a signed URL ends when it expires, and when the file moves away from its address", async () => {
-  const { owner, liveWorker, shell, app, id } = await ownedFile();
+test("a signature works at any address of its file until it expires; only Trash ends it sooner", async () => {
+  const { owner, liveWorker, shell, app, id, sub } = await ownedFile();
   const short = (await sign(owner, liveWorker, "/echo", 1)).body.url as string;
   const long = (await sign(owner, liveWorker, "/echo")).body.url as string;
+  const sig = new URL(long).searchParams.get("appos-sig")!;
   expect((await fetch(long)).status).toBe(200);
   await new Promise((r) => setTimeout(r, 2100));
   await nothing(short);
-  const renamed = await shell.fetch("/api/cloud/drive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "rename", app: app.did, id, name: `Renamed ${uniq()}` }) });
+  // It names the file, not its address: after a rename the old address names nothing, and the new one takes it, in
+  // any case and with an extension too.
+  const name = `Renamed ${uniq()}`;
+  const renamed = await shell.fetch("/api/cloud/drive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "rename", app: app.did, id, name }) });
   expect(renamed.status).toBe(200);
   await nothing(long);
+  const moved = `${DASHBOARD}/${sub}/${encodeURIComponent(name)}`;
+  for (const at of [moved, `${DASHBOARD}/${sub}/${encodeURIComponent(name.toUpperCase())}`, `${moved}.git`, `${moved}.zip`]) {
+    const res = await fetch(`${at}/echo?appos-sig=${sig}`);
+    expect(res.status, at).toBe(200);
+    expect((await res.json()).caller, at).toEqual({ roles: [], signed: true });
+  }
+  expect((await owner.json(`${liveWorker}/_delete`, { method: "POST", body: "{}" })).status).toBe(200);
+  await nothing(`${moved}/echo?appos-sig=${sig}`);
 });
 
 test("signUrl takes a path under the file and a lifetime of an hour at most", async () => {

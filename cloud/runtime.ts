@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "15";
+export const RUNTIME_VERSION = "16";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -117,7 +117,7 @@ function makeAppos(state) {
      * the one role they hold ("owner", "editor" or "viewer"); via "cli" when their token was minted for a CLI (an
      * agent on its person's account, for now). Only the platform sets these, never a request. A request from the open
      * web (a file its owner opened to it) has { roles: [], web: true }: nobody the platform vouches for. A request at a
-     * URL this LiveWorker signed (signUrl) has { roles: [], signed: true, signer }: nobody signed in; the owner signed.
+     * URL this LiveWorker signed (signUrl) has { roles: [], signed: true }: nobody signed in, only the URL's holder.
      */
     caller() {
       const c = als.getStore();
@@ -227,8 +227,7 @@ function makeAppos(state) {
     /**
      * A URL of path under this file's address ("/pkg.tgz") that GET and HEAD reach with no sign-in until it expires:
      * { ttlSeconds } from 1 to 3600, 900 by default (docs/backend.md, "Signed URLs"). The request arrives as nobody:
-     * caller() { roles: [], signed: true, signer } (the file's owner). Undefined while the file has no address, and on
-     * a host without addresses.
+     * caller() { roles: [], signed: true }. Undefined while the file has no address, and on a host without addresses.
      */
     async signUrl(path, options) {
       const p = platform();
@@ -321,12 +320,11 @@ function wrap(Base, name) {
       const stamp = stampOf(request.headers);
       const handler = super.fetch;
       if (typeof handler !== "function") return new Response("This backend has no fetch handler.", { status: 501 });
-      // A GET or HEAD at a URL this LiveWorker signed (the supervisor's own header): no user, the owner as signer.
-      const signer = request.headers.get("x-appos-signed");
-      if (signer !== null && !stamp) {
+      // A GET or HEAD at a URL this LiveWorker signed (the supervisor's own header): no user.
+      if (request.headers.get("x-appos-signed") === "1" && !stamp) {
         const headers = new Headers(request.headers);
         headers.delete("x-appos-signed");
-        return als.run({ user: undefined, roles: [], signed: true, signer }, () => handler.call(this, new Request(request, { headers })));
+        return als.run({ user: undefined, roles: [], signed: true }, () => handler.call(this, new Request(request, { headers })));
       }
       // No x-appos-user (the supervisor strips every x-appos-* a client sent): a request from the open web, to a file
       // its owner opened (docs/backend.md, "Open to the web"). Nobody the platform vouches for: the app checks it.

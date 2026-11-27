@@ -1,9 +1,9 @@
 // Signed URLs (docs/backend.md, "Signed URLs"): an app's LiveWorker asks for a URL of one path under its own file's
 // address (env.appos.signUrl), and the edge lets GET and HEAD of exactly that path through until it expires, with no
 // sign-in: for a program that can't sign in, such as `npm i '<signed URL of <address>/pkg.tgz>'`.
-// Pure: the HMAC and the rules. The key is the deployment's own (KeyStore urlSecret), and the signed message names
-// the deployment's origin, the file (its app and LiveWorker id), the path inside it and the expiry, so a signature fits
-// that one URL alone.
+// Pure: the HMAC, the rules and the headers an answer goes out with. The key is the deployment's own (KeyStore
+// urlSecret), and the signed message names the deployment's origin, the file (its app and LiveWorker id), the path
+// inside it and the expiry, so a signature fits that path of that file alone, at any address the file has.
 
 /** The query parameter: `appos-sig=<expiry, epoch seconds>.<HMAC-SHA256, base64url>`. */
 export const SIG_PARAM = "appos-sig";
@@ -94,6 +94,26 @@ export async function checkSig(key: CryptoKey, value: string, t: SignedTarget, n
   const sig = parseSig(value);
   if (!sig || sig.exp * 1000 <= now || sig.exp * 1000 > now + (SIGNED_URL_MAX_S + SKEW_S) * 1000) return false;
   return crypto.subtle.verify("HMAC", key, sig.mac as BufferSource, message(t.origin, t.app, t.liveWorker, t.path, sig.exp) as BufferSource);
+}
+
+/**
+ * Headers an app's answer at a signed URL never carries: cookies and the platform's own; those a CDN or a proxy would
+ * cache it by past its expiry; those that act on the client beyond this one answer (clearing its site data, a refresh
+ * to elsewhere, preloads); and CORS, so no page elsewhere reads it.
+ */
+const SIGNED_DROPPED = new Set(["set-cookie", "cdn-cache-control", "cloudflare-cdn-cache-control", "surrogate-control", "expires", "clear-site-data", "refresh", "link"]);
+
+/** The app's answer at a signed URL as it goes out: without SIGNED_DROPPED, x-appos-* or CORS; no-store, nosniff, sandboxed. */
+export function signedAnswer(res: Response): Response {
+  const out = new Response(res.body, res);
+  for (const k of [...out.headers.keys()]) {
+    const name = k.toLowerCase();
+    if (SIGNED_DROPPED.has(name) || name.startsWith("x-appos-") || name.startsWith("access-control-")) out.headers.delete(k);
+  }
+  out.headers.set("Cache-Control", "no-store");
+  out.headers.set("X-Content-Type-Options", "nosniff");
+  out.headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+  return out;
 }
 
 /** The lifetime an app asked for, in seconds: the default when it names none; undefined when it is out of range. */

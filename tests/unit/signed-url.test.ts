@@ -1,8 +1,8 @@
 // Signed URLs' rules (cloud/signed-url.ts, docs/backend.md "Signed URLs"): which paths can be signed and in what
-// spelling, the lifetime, and a signature that fits one deployment, one file, one path and one expiry alone. The edge
-// itself: tests/cloud/signed-url.spec.ts.
+// spelling, the lifetime, a signature that fits one deployment, one file, one path and one expiry alone, and the
+// headers an answer goes out with. The edge itself: tests/cloud/signed-url.spec.ts.
 import { describe, expect, it } from "vitest";
-import { SIGNED_URL_DEFAULT_S, canonicalPath, checkSig, importUrlKey, parseSig, signPath, signedUrlLifetime } from "../../cloud/signed-url";
+import { SIGNED_URL_DEFAULT_S, canonicalPath, checkSig, importUrlKey, parseSig, signPath, signedAnswer, signedUrlLifetime } from "../../cloud/signed-url";
 
 const T = { origin: "https://appos.example", app: "did:web:example.com:apps:board", liveWorker: "cloud-Board-abc", path: "/pkg.tgz" };
 const key = () => importUrlKey(crypto.getRandomValues(new Uint8Array(32)));
@@ -81,5 +81,36 @@ describe("signedUrlLifetime", () => {
     expect(signedUrlLifetime({ ttlSeconds: 60 })).toBe(60);
     expect(signedUrlLifetime({ ttlSeconds: 3600 })).toBe(3600);
     for (const ttlSeconds of [0, -1, 3601, 1.5, "60", Number.NaN]) expect(signedUrlLifetime({ ttlSeconds }), String(ttlSeconds)).toBeUndefined();
+  });
+});
+
+describe("signedAnswer", () => {
+  it("drops what would outlive the answer, act beyond it or open it to other sites, and keeps the app's own", async () => {
+    const dropped = {
+      "Set-Cookie": "s=1",
+      "X-Appos-Leak": "1",
+      "CDN-Cache-Control": "max-age=600",
+      "Cloudflare-CDN-Cache-Control": "max-age=600",
+      "Surrogate-Control": "max-age=600",
+      Expires: "Wed, 01 Jan 2099 00:00:00 GMT",
+      "Clear-Site-Data": '"cookies", "storage"',
+      Refresh: "0; url=https://elsewhere.example/",
+      Link: "<https://elsewhere.example/x.js>; rel=preload; as=script",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Credentials": "true",
+      "Access-Control-Expose-Headers": "*",
+    };
+    const app = new Response("pkg", {
+      status: 203,
+      headers: { ...dropped, "Cache-Control": "public, max-age=31536000", "Content-Security-Policy": "script-src *", "Content-Type": "application/gzip", ETag: '"v1"', "X-App": "kept" },
+    });
+    const out = signedAnswer(app);
+    for (const name of Object.keys(dropped)) expect(out.headers.get(name), name).toBeNull();
+    expect(out.headers.get("cache-control")).toBe("no-store");
+    expect(out.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(out.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+    expect([out.headers.get("content-type"), out.headers.get("etag"), out.headers.get("x-app")]).toEqual(["application/gzip", '"v1"', "kept"]);
+    expect(out.status).toBe(203);
+    expect(await out.text()).toBe("pkg");
   });
 });

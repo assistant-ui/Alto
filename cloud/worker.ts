@@ -96,7 +96,8 @@ import { SecretsError, verifySecrets } from "./secrets";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
 import { Directory as HandleDirectory, HandleError, cleanHandle } from "./handles";
 import { addressPath, parseGitAddress } from "../src/lib/address";
-import { SIG_PARAM, canonicalPath, checkSig, importUrlKey, signPath, signedUrlLifetime } from "./signed-url";
+import { SIG_PARAM, canonicalPath, checkSig, importUrlKey, parseSig, signPath, signedAnswer, signedUrlLifetime } from "./signed-url";
+import { endable } from "./streams";
 import {
   FILE_TOKEN_TYPE,
   TOKEN_LIFETIME_S,
@@ -1177,9 +1178,9 @@ export interface Call {
   open?: true;
   /**
    * A GET or HEAD at a signed URL (AppEntry #atAddress; docs/backend.md, "Signed URLs"): no user, no token; the
-   * signature the LiveWorker asked for lets it in. `by` is the file's owner, in whose name it was signed.
+   * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends.
    */
-  signed?: { by: string };
+  signed?: { exp: number };
   /**
    * An agent's file token at the file's address (AppEntry #atAddress, docs/oauth.md): the grant it came from, and its
    * aud. `gitPush`: git's push at the repository (POST …/<name>.git/git-receive-pack), whose body may be as large as
@@ -2300,58 +2301,25 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * An event stream answer, tracked under `keys` (its person; an agent's also under grant:<id>) so #closeConnections
-   * can end it. Other answers pass as they are.
+   * can end it, and ended at `until` (epoch ms: an agent's token's or a signed URL's expiry) when given
+   * (cloud/streams.ts). Other answers pass as they are.
    */
   #track(keys: string[], res: Response, until?: number): Response {
-    if (!res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) return res;
-    const reader = res.body.getReader();
-    const sets = keys.map((k) => {
+    let sets: (readonly [string, Set<() => void>])[] = [];
+    const made = endable(res, until, () => {
+      for (const [k, set] of sets) {
+        set.delete(made!.cut);
+        if (!set.size) this.#streams.delete(k);
+      }
+    });
+    if (!made) return res;
+    sets = keys.map((k) => {
       const set = this.#streams.get(k) ?? new Set();
       this.#streams.set(k, set);
       return [k, set] as const;
     });
-    let ctrl!: ReadableStreamDefaultController<Uint8Array>;
-    let ended = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const end = () => {
-      if (ended) return;
-      ended = true;
-      if (timer !== undefined) clearTimeout(timer);
-      for (const [k, set] of sets) {
-        set.delete(cut);
-        if (!set.size) this.#streams.delete(k);
-      }
-    };
-    const cut = () => {
-      end();
-      try {
-        ctrl.close();
-      } catch {
-        // Closed already.
-      }
-      reader.cancel("access").catch(() => {});
-    };
-    for (const [, set] of sets) set.add(cut);
-    // A stream that may last only so long (an agent's token's expiry): cut then.
-    if (until !== undefined) timer = setTimeout(cut, Math.max(0, until - Date.now()));
-    const body = new ReadableStream<Uint8Array>({
-      start: (c) => {
-        ctrl = c;
-      },
-      pull: async (c) => {
-        const r = await reader.read().catch(() => ({ done: true as const, value: undefined }));
-        if (ended) return;
-        if (r.done) {
-          end();
-          c.close();
-        } else c.enqueue(r.value);
-      },
-      cancel: (reason) => {
-        end();
-        return reader.cancel(reason);
-      },
-    });
-    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    for (const [, set] of sets) set.add(made.cut);
+    return made.res;
   }
 
   /** Ends `user`'s open streams here and asks the facet to close their WebSockets (tagged at accept). */
@@ -2512,7 +2480,8 @@ export class AppRunner extends DurableObject<Env> {
   /**
    * env.appos.signUrl(path, { ttlSeconds }): a URL of `path` under this file's address that GET and HEAD reach with
    * no sign-in until it expires (15 minutes unless asked, an hour at most): the edge checks the signature and lets
-   * that one path through (AppEntry #atAddress). Undefined while the file has no address. Signed in the owner's name.
+   * that one path through (AppEntry #atAddress) at any address the file has until then. Undefined while the file has
+   * no address.
    */
   async platformSignUrl(path: unknown, options: unknown): Promise<string | undefined> {
     this.#budget.charge();
@@ -2533,13 +2502,14 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * A GET or HEAD at a signed URL (AppEntry #atAddress checked the signature, the path and the expiry). It reaches the
-   * app's fetch() with no user: the runtime's caller() says { roles: [], signed: true, signer } (the owner, in whose
-   * name the LiveWorker signed). Headers as the open web's: the client's own, minus cookies and anything x-appos-*.
+   * app's fetch() with no user: the runtime's caller() says { roles: [], signed: true }. Headers as the open web's:
+   * the client's own, minus cookies and anything x-appos-*. An event stream it answers ends when the URL expires.
    */
   async #signedRequest(request: Request, call: Call): Promise<Response> {
     const meta = this.#meta();
     const running = this.#running();
-    if (!meta || meta.deleted !== undefined || meta.app !== call.app || meta.className !== call.target.className || call.target.call !== undefined || !running?.backend?.classes.includes(meta.className)) {
+    const exp = call.signed?.exp;
+    if (!meta || meta.deleted !== undefined || typeof exp !== "number" || meta.app !== call.app || meta.className !== call.target.className || call.target.call !== undefined || !running?.backend?.classes.includes(meta.className)) {
       return signedOut();
     }
     if (request.method !== "GET" && request.method !== "HEAD") return signedOut();
@@ -2559,13 +2529,14 @@ export class AppRunner extends DurableObject<Env> {
       if (name === "cookie" || name === "authorization" || name.startsWith("x-appos-")) continue;
       headers.set(k, v);
     }
-    headers.set("x-appos-signed", meta.owner);
+    headers.set("x-appos-signed", "1");
     const res = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, redirect: "manual" })));
     log("request", { app: meta.app, kind: "signed", class: meta.className, status: res.status, ms: Date.now() - started });
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
     for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-    return out;
+    // An event stream ends when the URL does, as an agent's ends with its token.
+    return this.#track([], out, exp * 1000);
   }
 
   /**
@@ -3148,9 +3119,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (!owner || !hit || !ref || ref.host !== "cloud" || !parseDid(hit.app) || hit.rest.length === 0 || hit.rest[0]!.startsWith("_")) return nothing();
     // The path in its one spelling: what was signed, and what the app gets.
     const path = canonicalPath(`/${pathname.split("/").slice(2 + hit.at + 1).join("/")}`);
-    if (!origin || !path || !(await checkSig(await urlKey(this.ctx.exports), url.searchParams.get(SIG_PARAM)!, { origin, app: hit.app, liveWorker: hit.id, path }))) return nothing();
+    const sig = url.searchParams.get(SIG_PARAM)!;
+    if (!origin || !path || !(await checkSig(await urlKey(this.ctx.exports), sig, { origin, app: hit.app, liveWorker: hit.id, path }))) return nothing();
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path };
-    const call: Call = { app: hit.app, label: "", user: "", target, client: {}, signed: { by: owner } };
+    const call: Call = { app: hit.app, label: "", user: "", target, client: {}, signed: { exp: parseSig(sig)!.exp } };
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));
     const res: Response = await this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)).fetch(new Request(url, { method: request.method, headers, redirect: "manual" }));
@@ -3159,13 +3131,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       await res.body?.cancel().catch(() => {});
       return nothing();
     }
-    const out = new Response(res.body, res);
-    out.headers.delete("set-cookie");
-    for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-    out.headers.set("Cache-Control", "no-store");
-    out.headers.set("X-Content-Type-Options", "nosniff");
-    out.headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
-    return out;
+    return signedAnswer(res);
   }
 
   /**

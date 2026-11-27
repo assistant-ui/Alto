@@ -156,7 +156,7 @@ export class Notes extends DurableObject {
 | `profiles()` | The owner and members to show: `[{ id, role, name?, image? }]` ("Profiles" below). |
 | `people()` | `profiles()` plus everyone who held a role here once, with `role: null`: names for past authors. A host that keeps no such list answers `profiles()`. |
 | `webhookUrl()` | A public URL that delivers a POST to `onWebhook(request)` ("Webhooks" below). |
-| `signUrl(path, { ttlSeconds }?)` | A URL of `path` under the file's address that GET and HEAD reach with no sign-in until it expires (15 minutes unless asked, an hour at most), as nobody: `caller()` `{ roles: [], signed: true, signer }` ("Signed URLs" below). Undefined while the file has no address. |
+| `signUrl(path, { ttlSeconds }?)` | A URL of `path` under the file's address that GET and HEAD reach with no sign-in until it expires (15 minutes unless asked, an hour at most), as nobody: `caller()` `{ roles: [], signed: true }` ("Signed URLs" below). Undefined while the file has no address. |
 | `blobs` | The LiveWorker's files: `put(key, bytes, { type?, append? })`, `get(key)` (a stream), `head`, `delete`, `list`. 1 MB a put, 1 GB a blob, 1 GB a LiveWorker. In the cloud they live in R2 (`appos-blobs`), each LiveWorker under a prefix of its own. docs/host-contract.md, "Blobs". |
 | `host` | `call(name, payload)`: a service of the host this LiveWorker runs on, by name, JSON in and out. Undefined where the host offers none (the cloud offers none): check for it, and keep working without it. |
 
@@ -439,19 +439,27 @@ load at an address opens the file in appOS.
 - **The signature:** HMAC-SHA256 with the deployment's own secret (KeyStore `urlSecret`, 32 random bytes made on first
   use, never sent anywhere), over `appos-signed-url/v1`, the origin, the app's DID, the LiveWorker id, the path and
   the expiry. WebCrypto's verify compares in constant time, and a MAC has one spelling. It fits no other deployment,
-  app, file or path. A rename, a move or a new owner's handle takes the file away from the URL's address, so the URL
-  then names nothing. A file in Trash names nothing either.
+  app, file or path. It names the file, not its address: until it expires, its `appos-sig` works at any address that
+  reaches the file (the new one after a rename, a move or a new owner's handle; the name in another case, or with an
+  extension such as `.git` or `.zip`). Only Trash or deleting the file ends it sooner.
 - **What the app gets:** its class's `fetch()` at the path in its one spelling, without the query. Headers are the
   client's own, minus `Authorization`, cookies and every `x-appos-*`. Nobody signed in: `caller()` is
-  `{ roles: [], signed: true, signer }` (the file's owner, in whose name the LiveWorker signed), `identity.user` is
-  undefined and `passport.validate` answers `null`. The answer goes back without `Set-Cookie` or `x-appos-*`, with
-  `Cache-Control: no-store`, `nosniff` and the sandbox policy; the app's 401 and 404 become the answer for nothing.
-  Each LiveWorker takes at most 600 such requests a minute.
+  `{ roles: [], signed: true }`, whoever holds the URL (it says nothing of who had it signed, so never that the owner
+  approved this request), `identity.user` is undefined and `passport.validate` answers `null`.
+- **The answer** goes back without `Set-Cookie`, `x-appos-*`, the cache headers a CDN or a proxy would keep it by
+  (`CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `Surrogate-Control`, `Expires`), `Clear-Site-Data`,
+  `Refresh`, `Link` or CORS (`Access-Control-*`), and with `Cache-Control: no-store`, `nosniff` and the sandbox
+  policy; the app's 401 and 404 become the answer for nothing. An event stream ends when the URL expires, as an
+  agent's ends with its token; any other answer, once begun, goes out whole. Each LiveWorker takes at most 600 such
+  requests a minute.
 - Anyone holding the URL can GET that path until it expires, so an app signs only what it would hand that person
   anyway, for as short a time as it can.
-- Tests: tests/unit/signed-url.test.ts (paths, lifetimes, signatures), tests/unit/runtime-web.test.ts (nobody, never
-  the owner), tests/cloud/signed-url.spec.ts (the edge: GET and HEAD as nobody, one spelling, every refusal the same
-  as nothing, expiry, rename).
+- The URL shows the file's address (its owner's handle, its folders and its name) to whoever gets it, and what keeps
+  it keeps that too (`npm i <url>` writes it into package-lock.json).
+- Tests: tests/unit/signed-url.test.ts (paths, lifetimes, signatures, the answer's headers), tests/unit/streams.test.ts
+  (an event stream ends at its expiry), tests/unit/runtime-web.test.ts (nobody, never the owner),
+  tests/cloud/signed-url.spec.ts (the edge: GET and HEAD as nobody, one spelling, every refusal the same as nothing,
+  the answer's headers, expiry, an event stream ended, any address of the file, Trash).
 
 ## No fetch path to a backend
 

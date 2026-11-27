@@ -77,6 +77,12 @@ export class Probe extends DurableObject {
         return Response.json({ error: e.message }, { status: 400 });
       }
     }
+    // Headers a signed URL's answer never carries (signed-url.spec.ts), beside one it keeps.
+    if (url.pathname === "/cached") {
+      return new Response("cached", {
+        headers: { "cache-control": "public, max-age=600", "cdn-cache-control": "max-age=600", "cloudflare-cdn-cache-control": "max-age=600", "surrogate-control": "max-age=600", expires: "Wed, 01 Jan 2099 00:00:00 GMT", "clear-site-data": '"cookies"', refresh: "0; url=https://elsewhere.example/", link: "<https://elsewhere.example/x.js>; rel=preload; as=script", "access-control-allow-origin": "*", "access-control-allow-credentials": "true", "x-app": "kept" },
+      });
+    }
     if (url.pathname === "/claims") return Response.json(this.env.appos.identity);
     // env.appos.passport and env.appos.origins, as an app (or appos-statewire) reads them.
     if (url.pathname === "/passport") return Response.json({ principal: await this.env.appos.passport.validate(request), origins: this.env.appos.origins ?? null });
