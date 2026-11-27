@@ -53,7 +53,15 @@ export class Harvest extends DurableObject<Env> {
   #add(post: { text: string; id?: string; from: From }): { id: string; added: boolean } {
     const added = this.#items.add(post);
     const item = added.added ? this.#items.listedOne(added.id, PREVIEW_CHARS) : undefined;
-    if (item) for (const listener of this.#posted) listener(item);
+    if (item)
+      for (const listener of this.#posted) {
+        // The item is kept either way: a listener's failure never fails the post.
+        try {
+          listener(item);
+        } catch (e) {
+          console.error("harvest: telling the MCP server of a post failed", e);
+        }
+      }
     return added;
   }
 
