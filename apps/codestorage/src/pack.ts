@@ -10,21 +10,24 @@
 // Nor may taking in one pack be more work than `budget` (PACK_BUDGET), counted
 // in bytes a delta copies, each time the work is done (an object made again
 // for another delta, again): every byte a delta copies, every byte inflated
-// (INFLATE_COST), every byte of zlib data read to inflate it (READ_COST: 10 MB
-// of empty stored blocks inflate to nothing), every base fetched from the
-// repository, and OBJECT_COST for each object, for what one costs besides its
-// bytes. A few hundred KB of deltas that each copy 16 MB from their base would
-// otherwise make hundreds of gigabytes, minutes of CPU. Past it the pack is
-// refused, before that work is done. And its deltas may look for bases in the
-// repository (a thin pack's) at most OUTSIDE_MAX times: each look reads every
-// pack index the repository has.
+// (INFLATE_COST), every byte of zlib data read to inflate it (READ_COST),
+// every deflate block past an object's first (BLOCK_COST), every base fetched
+// from the repository, and OBJECT_COST for each object, for what one costs
+// besides its bytes. A few hundred KB of deltas that each copy 16 MB from
+// their base would otherwise make hundreds of gigabytes, minutes of CPU. Past
+// it the pack is refused, before that work is done. zlib data longer than its
+// object could need (padding, which costs more than its bytes) is refused as
+// it's read (inflateInto). And its deltas may look for bases in the repository
+// (a thin pack's) at most OUTSIDE_MAX times: each look reads every pack index
+// the repository has.
 //
 // What it keeps of each object is in typed arrays, a few dozen bytes each, not
 // an object of its own: a 12 MB pack can hold a million tiny objects.
 //
 // It writes nothing: the caller stores the pack and this index once both are
 // known good.
-import pako from "pako";
+import zlib from "pako/lib/zlib/inflate.js";
+import ZStream from "pako/lib/zlib/zstream.js";
 
 /** A pack git or a person sent that can't be taken in; the message says why, for git's "unpack" line. */
 export class PackError extends Error {}
@@ -38,11 +41,11 @@ const MB = 1024 * 1024;
 
 /**
  * The most work taking in one pack may be (see the top). A LiveWorker has 5 s of CPU a request (LIMITS.cpuMs,
- * cloud/worker.ts). In workerd on an M-series Mac, the slowest pack taken in took 1.1 s (250k tiny objects), and packs
- * past it (deltas that each copy 1 or 16 MB, a delta behind 10 MB of empty stored blocks made again and again, 16 MB
- * blobs of zeros, 500k tiny objects) were refused within 1 s; twice the budget would be twice that. Honest pushes of
- * 11 MB of real histories (27 of them, six repositories, 3.5k to 37k objects each) counted at most 1.0 GB and took at
- * most 0.9 s. (APPOS_PACK_MEMORY=pack:<file> in tests/cloud/codestorage-pack.spec.ts times a pack.)
+ * cloud/worker.ts). In workerd on an M-series Mac, the slowest pack taken in took 0.9 s (250k tiny objects), and packs
+ * past it (deltas that each copy 1 or 16 MB, 16 MB blobs of zeros, a 16 MB blob of 65k dynamic blocks made again for
+ * each of 40 deltas, 500k tiny objects) were refused within 0.9 s; twice the budget would be twice that. Honest pushes
+ * of 11 MB of real histories (27 of them, six repositories, 3.5k to 37k objects each) counted at most 1.0 GB and took
+ * at most 0.9 s. (APPOS_PACK_MEMORY=pack:<file> in tests/cloud/codestorage-pack.spec.ts times a pack.)
  */
 export const PACK_BUDGET = 2048 * MB;
 
@@ -58,6 +61,15 @@ export const INFLATE_COST = 3;
 
 /** What a byte of zlib data read costs, in bytes a delta copies: pako reads empty stored blocks at about 370 MB/s. */
 export const READ_COST = 8;
+
+/**
+ * What a deflate block past an object's first costs besides its bytes, in bytes a delta copies, each time it's
+ * inflated: pako builds a dynamic block's tables for it, about 1.2 µs. zlib writes a block for every 16k symbols or so
+ * (the honest pushes above had next to none past the first); blocks that each make one 258-byte match keep pace with
+ * what they read, so only their count shows what they cost. In node, a 16 MB blob of 65k of them made again 40 times
+ * took 3.9 s and counted 12.6 GB.
+ */
+export const BLOCK_COST = 4 * 1024;
 
 /** The most times one pack's deltas may look for a base in the repository. git pushes here whole (no-thin), needing none. */
 export const OUTSIDE_MAX = 1000;
@@ -92,26 +104,78 @@ function objectBuffer(type: ObjectType, size: number): [Uint8Array, number] {
   return [out, head.byteLength];
 }
 
-/** Inflates the zlib data at `at` into `out` from `from`, which it must fill exactly, never past it. Where the data ends. */
-function inflateInto(pack: Uint8Array, at: number, out: Uint8Array, from: number): number {
-  // Output in parts of at most 64 KB; one part holds a small object and one byte more, which tells it ran past.
-  const z = new pako.Inflate({ windowBits: 15, chunkSize: Math.min(64 * 1024, Math.max(1024, out.byteLength - from + 1)) });
-  let n = from;
-  let status: number | undefined;
-  z.onData = (chunk) => {
-    if (n + chunk.byteLength > out.byteLength) throw bad("an object inflates past the size its header gives");
-    out.set(chunk, n);
-    n += chunk.byteLength;
-  };
-  z.onEnd = (s) => {
-    status = s;
-  };
-  // Never into the pack's trailing checksum.
-  const input = pack.subarray(at, pack.byteLength - 20);
-  z.push(input, false);
-  if (!z.ended || status !== 0) throw bad(z.strm.msg || "an object's data is cut off");
-  if (n !== out.byteLength) throw bad("an object inflates to less than its header gives");
-  return at + input.byteLength - z.strm.avail_in;
+/** zlib data given to pako at a time, so how far it has read is checked as it goes. */
+const ZLIB_STEP = 4 * 1024;
+const Z_OK = 0;
+const Z_STREAM_END = 1;
+const Z_BUF_ERROR = -5;
+/** inflate()'s flush that stops at the end of each deflate block. */
+const Z_BLOCK = 5;
+
+/**
+ * Inflates the zlib data at `at` into `out` from `from`, which it must fill exactly, never past it; `block` is called
+ * for each deflate block after the first (OBJECT_COST counts one). Where the data ends.
+ *
+ * Its zlib data may be no longer than zlib could need for what it makes (`size`): `size`, `size / 256` more (a stored
+ * block's 5 bytes in 64 KB, and more than zlib adds at its usual memLevel) and 64 bytes; nor may it run ahead of what
+ * it has made by more than `size / 256` and 1 KB (room for a dynamic block's tables, which come before what the block
+ * makes). git never pads; padding costs more than a weight on its bytes could count (pako reads empty dynamic blocks,
+ * building each one's tables, at 11 MB/s), so it's refused. Blocks that do make something are counted (BLOCK_COST):
+ * pako's own push() inflates to the end, so this drives its inflate() a block at a time, straight into `out`.
+ */
+function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Array, from: number, block: () => void): number {
+  const size = out.byteLength - from;
+  const longest = size + Math.floor(size / 256) + 64;
+  const ahead = Math.floor(size / 256) + 1024;
+  // One stream for the pack, started again for each object: its window and tables made once. zlib's inflateReset
+  // leaves the window to be taken up again at its full size; pako's port sizes it only when it makes one, so it's
+  // sized here (or a match into an earlier block is "too far back").
+  zlib.inflateReset(strm);
+  if (strm.state.window) Object.assign(strm.state, { wsize: 1 << 15, whave: 0, wnext: 0 });
+  strm.input = pack;
+  strm.next_in = at;
+  strm.avail_in = 0;
+  strm.output = out;
+  strm.next_out = from;
+  strm.avail_out = size;
+  /** Where it goes once `out` is full: a byte there means the object inflates past its size. */
+  const past = new Uint8Array(1);
+  // Never into the pack's trailing checksum, nor past the longest its data may be.
+  const end = pack.byteLength - 20;
+  const stop = Math.min(end, at + longest);
+  let fed = at;
+  /** Calls in a row that read, made and ended nothing: twice with nothing more to give it, it needs more than it may have. */
+  let idle = 0;
+  let boundaries = 0;
+  for (;;) {
+    if (strm.avail_in === 0 && fed < stop) {
+      const next = Math.min(stop, fed + ZLIB_STEP);
+      strm.avail_in = next - fed;
+      fed = next;
+    }
+    const [read, made] = [strm.total_in, strm.total_out];
+    const status = zlib.inflate(strm, Z_BLOCK);
+    if (status === Z_STREAM_END) break;
+    if (status !== Z_OK && status !== Z_BUF_ERROR) throw bad(strm.msg || "an object's data isn't zlib");
+    if (strm.output === past && strm.next_out) throw bad("an object inflates past the size its header gives");
+    const ended = (strm.data_type & 128) !== 0;
+    // It stops after zlib's header, and at the end of each block, the last one's flagged (64): so the stops between
+    // are the blocks after the first.
+    if (ended && !(strm.data_type & 64) && boundaries++) block();
+    if (strm.total_in > strm.total_out + ahead) throw bad("an object's zlib data runs on without making what it reads");
+    if (strm.avail_out === 0) {
+      strm.output = past;
+      strm.next_out = 0;
+      strm.avail_out = 1;
+    }
+    idle = ended || strm.total_in !== read || strm.total_out !== made ? 0 : idle + 1;
+    if (idle >= 2 && strm.avail_in === 0 && fed >= stop) {
+      throw bad(stop < end ? "an object's zlib data is longer than its size could need" : "an object's data is cut off");
+    }
+  }
+  if (strm.output === past && strm.next_out) throw bad("an object inflates past the size its header gives");
+  if (strm.total_out !== size) throw bad("an object inflates to less than its header gives");
+  return strm.next_in;
 }
 
 /** What a delta starts with: the size of the base it needs, the size it makes, and where its instructions start. */
@@ -235,6 +299,10 @@ export async function indexPack(
   const end = pack.byteLength - 20;
 
   let spent = 0;
+  /** The zlib stream each object is inflated with, started again for each. */
+  const strm = new ZStream();
+  zlib.inflateInit2(strm, 15);
+
   /** Counts `bytes` and `objects` against the budget, before the work. */
   const spend = (bytes: number, objects = 0) => {
     spent += bytes + objects * OBJECT_COST;
@@ -242,12 +310,14 @@ export async function indexPack(
   };
 
   // Each entry, by its place in the pack: where it starts, its kind (as its header gives), its base (an entry's place;
-  // -1 for none, or a base outside the pack), and its id once known. An entry takes at least 9 bytes of the pack (a
-  // header byte, the least zlib) and OBJECT_COST of the budget, so a count past either is never set aside.
+  // -1 for none, or a base outside the pack), how many deflate blocks its zlib data has, and its id once known. An
+  // entry takes at least 9 bytes of the pack (a header byte, the least zlib) and OBJECT_COST of the budget, so a count
+  // past either is never set aside.
   let cap = Math.max(1, Math.min(count, Math.floor((end - 12) / 9) + 1, Math.floor(budget / OBJECT_COST) + 1));
   let starts = new Uint32Array(cap);
   let kinds = new Uint8Array(cap);
   let bases = new Int32Array(cap);
+  let blocks = new Uint32Array(cap);
   let ids = new Uint8Array(cap * 20);
   const grow = () => {
     cap *= 2;
@@ -256,7 +326,7 @@ export async function indexPack(
       b.set(a);
       return b;
     };
-    [starts, kinds, bases, ids] = [more(starts, cap), more(kinds, cap), more(bases, cap), more(ids, cap * 20)];
+    [starts, kinds, bases, blocks, ids] = [more(starts, cap), more(kinds, cap), more(bases, cap), more(blocks, cap), more(ids, cap * 20)];
   };
   /** A ref-delta's base id, as it is in the pack (right before its zlib data). */
   const refs = new List();
@@ -337,13 +407,19 @@ export async function indexPack(
     if (size > max) throw tooBig(kind < OFS_DELTA ? `a ${TYPES[kind]}` : "a delta", size, max);
     spend(INFLATE_COST * size, 1);
     const data = at;
+    // Its blocks counted as they're read, and kept for each time it's inflated again.
+    const entry = n;
+    const block = () => {
+      blocks[entry]++;
+      spend(BLOCK_COST);
+    };
     if (kind < OFS_DELTA) {
       const [out, from] = objectBuffer(TYPES[kind]!, size);
-      at = inflateInto(pack, at, out, from);
+      at = inflateInto(strm, pack, at, out, from, block);
       await name(n, out);
     } else {
       const delta = new Uint8Array(size);
-      at = inflateInto(pack, at, delta, 0);
+      at = inflateInto(strm, pack, at, delta, 0, block);
       const made = deltaSizes(delta)[1];
       if (made > max) throw tooBig("an object made from a delta", made, max);
       deltas++;
@@ -412,15 +488,17 @@ export async function indexPack(
 
   /** Where entry `i` ends: where the next starts. */
   const endOf = (i: number) => (i + 1 < n ? starts[i + 1] : end);
-  /** Counts inflating entry `i` again: what it makes, and all of its zlib data, read again. */
-  const spendInflate = (i: number, size: number, data: number) => spend(INFLATE_COST * size + READ_COST * (endOf(i) - data), 1);
+  /** Counts inflating entry `i` again: what it makes, and all of its zlib data and blocks, read again. */
+  const spendInflate = (i: number, size: number, data: number) => spend(INFLATE_COST * size + READ_COST * (endOf(i) - data) + BLOCK_COST * blocks[i], 1);
+  /** Its blocks were counted on the walk. */
+  const counted = () => {};
 
   /** Delta `i` inflated and applied to `base`: its object. */
   const madeFrom = (i: number, base: Base): [Uint8Array, number] => {
     const [, size, data] = headerAt(starts[i]);
     spendInflate(i, size, data);
     const delta = new Uint8Array(size);
-    inflateInto(pack, data, delta, 0);
+    inflateInto(strm, pack, data, delta, 0, counted);
     spend(deltaSizes(delta)[1]);
     return applyDelta(delta, base, max);
   };
@@ -473,7 +551,7 @@ export async function indexPack(
         const [kind, size, data] = headerAt(starts[e]);
         spendInflate(e, size, data);
         [out, from] = objectBuffer(TYPES[kind]!, size);
-        inflateInto(pack, data, out, from);
+        inflateInto(strm, pack, data, out, from, counted);
         base = { type: TYPES[kind]!, bytes: out.subarray(from) };
       } else {
         [out, from] = madeFrom(e, base!);

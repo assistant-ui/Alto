@@ -5,6 +5,7 @@
 // The same bomb pushed to the real backend: tests/cloud/codestorage-pack.spec.ts.
 import "../../apps/codestorage/src/buffer";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,13 +13,13 @@ import { DatabaseSync } from "node:sqlite";
 import v8 from "node:v8";
 import vm from "node:vm";
 import { Zlib, zlibSync } from "fflate";
-import pako from "pako";
+import zlib from "pako/lib/zlib/inflate.js";
 import { afterAll, describe, expect, it } from "vitest";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
 import { concat, FLUSH, pkt, readLines, receivePack } from "../../apps/codestorage/backend/smart-http";
 import { RepoFs } from "../../apps/codestorage/src/fs";
 import { GITDIR, OBJECT_MAX, Repo } from "../../apps/codestorage/src/git";
-import { INFLATE_COST, indexPack, OBJECT_COST, oidsOf, OUTSIDE_MAX, PACK_BUDGET, PackError, READ_COST } from "../../apps/codestorage/src/pack";
+import { BLOCK_COST, INFLATE_COST, indexPack, OBJECT_COST, oidsOf, OUTSIDE_MAX, PACK_BUDGET, PackError, READ_COST } from "../../apps/codestorage/src/pack";
 
 const MB = 1024 * 1024;
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -135,25 +136,24 @@ function inserts(baseSize: number, n: number, fill: number): Uint8Array {
 async function liveAtInflates<T>(fn: () => Promise<T>): Promise<[T, number]> {
   v8.setFlagsFromString("--expose-gc");
   const gc = vm.runInNewContext("gc") as () => void;
-  // Patched by hand: a vi.spyOn would keep each Inflate it saw, and with it the buffer it inflated into.
-  const { prototype } = pako.Inflate;
-  const push = prototype.push;
+  // Patched by hand (each object is inflated from a reset): a vi.spyOn would keep what it saw.
+  const reset = zlib.inflateReset;
   gc();
   const before = process.memoryUsage().arrayBuffers;
   let peak = 0;
   let inflates = 0;
-  prototype.push = function (data, mode) {
+  zlib.inflateReset = (strm) => {
     gc();
     peak = Math.max(peak, process.memoryUsage().arrayBuffers - before);
     inflates++;
-    return push.call(this, data, mode);
+    return reset(strm);
   };
   try {
     const got = await fn();
     expect(inflates).toBeGreaterThan(0);
     return [got, peak];
   } finally {
-    prototype.push = push;
+    zlib.inflateReset = reset;
   }
 }
 
@@ -175,17 +175,16 @@ async function hashes<T>(fn: () => Promise<T>): Promise<[T, number]> {
 
 /** `fn`'s result, and how many times it inflated something. */
 async function inflates<T>(fn: () => Promise<T>): Promise<[T, number]> {
-  const { prototype } = pako.Inflate;
-  const push = prototype.push;
+  const reset = zlib.inflateReset;
   let n = 0;
-  prototype.push = function (data, mode) {
+  zlib.inflateReset = (strm) => {
     n++;
-    return push.call(this, data, mode);
+    return reset(strm);
   };
   try {
     return [await fn(), n];
   } finally {
-    prototype.push = push;
+    zlib.inflateReset = reset;
   }
 }
 
@@ -434,14 +433,15 @@ describe("a pack it refuses, having stored nothing", () => {
     expect(refused).toBeInstanceOf(PackError);
     expect(hashed).toBeLessThan(1 + 64 * MB / (MB + OBJECT_COST));
     // A chain that fits is fine. What it counts: the blob inflated twice (walked, then again as the chain's base), each
-    // delta's object copied (1 MB each), the deltas' few bytes inflated twice, the zlib data read for each of those, and
-    // OBJECT_COST for each of those 42 objects.
+    // delta's object copied (1 MB each), the deltas' few bytes inflated twice, the zlib data read for each of those,
+    // BLOCK_COST for the blob's deflate blocks past its first, twice (zlib writes one for 16k symbols or so: at most
+    // 64 here), and OBJECT_COST for each of those 42 objects.
     const small = await copiesOf(MB, 20);
     const { objects, spent } = await indexPack(small, { max: OBJECT_MAX, external: none, budget: 64 * MB });
     expect(objects).toBe(21);
     const floor = 2 * INFLATE_COST * MB + 20 * MB + 42 * OBJECT_COST;
     expect(spent).toBeGreaterThan(floor);
-    expect(spent).toBeLessThan(floor + 2 * READ_COST * small.byteLength + 16 * 1024);
+    expect(spent).toBeLessThan(floor + 2 * READ_COST * small.byteLength + 2 * 64 * BLOCK_COST + 16 * 1024);
   });
 
   it("a pack whose deltas make the same tiny objects again and again: each counted OBJECT_COST, so held to the budget too", async () => {
@@ -461,73 +461,180 @@ describe("a pack it refuses, having stored nothing", () => {
     expect(inflated).toBeLessThan((64 * MB) / OBJECT_COST + 1);
   });
 
-  /** zlib data of `data` behind `pad` empty stored blocks: it inflates to `data`, and reading it reads all of them. */
-  function paddedZlib(data: Uint8Array, pad: number): Uint8Array {
-    const out = new Uint8Array(2 + pad * 5 + 5 + data.byteLength + 4);
-    out.set([0x78, 0x01]);
-    let w = 2;
-    for (let i = 0; i < pad; i++, w += 5) out.set([0x00, 0x00, 0x00, 0xff, 0xff], w);
-    out.set([0x01, data.byteLength & 0xff, data.byteLength >> 8, ~data.byteLength & 0xff, (~data.byteLength >> 8) & 0xff], w);
-    out.set(data, (w += 5));
-    let a = 1;
-    let b = 0;
-    for (const x of data) (a = (a + x) % 65521), (b = (b + a) % 65521);
-    new DataView(out.buffer).setUint32(w + data.byteLength, ((b << 16) | a) >>> 0);
-    return out;
+  /** Bits of a deflate stream, low bit first; whole bytes (a stored block's) once aligned. */
+  class Bits {
+    bytes: number[] = [];
+    cur = 0;
+    n = 0;
+    put(value: number, count: number) {
+      for (let i = 0; i < count; i++) {
+        this.cur |= ((value >> i) & 1) << this.n;
+        if (++this.n === 8) this.align();
+      }
+    }
+    align() {
+      if (this.n) this.bytes.push(this.cur);
+      this.cur = 0;
+      this.n = 0;
+    }
+  }
+  type Block = "stored" | "fixed" | "dynamic";
+  /** An empty deflate block that isn't the last: stored (5 bytes), fixed (10 bits) or dynamic (its tables, 12 bytes). */
+  function emptyBlock(b: Bits, kind: Block) {
+    b.put(0, 1);
+    if (kind === "stored") {
+      b.put(0, 2);
+      b.align();
+      b.bytes.push(0, 0, 0xff, 0xff);
+    } else if (kind === "fixed") {
+      b.put(1, 2);
+      b.put(0, 7);
+    } else {
+      // 257 length codes and 1 distance code, all of length 0 but end-of-block's and the distance's: (code-length
+      // codes for 1 and 18 of one bit each) 138 and 118 zeros, then 1, 1; then end-of-block.
+      b.put(2, 2);
+      b.put(0, 5);
+      b.put(0, 5);
+      b.put(14, 4);
+      for (const sym of [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1]) b.put(sym === 18 || sym === 1 ? 1 : 0, 3);
+      b.put(1, 1);
+      b.put(127, 7);
+      b.put(1, 1);
+      b.put(107, 7);
+      b.put(0, 1);
+      b.put(0, 1);
+      b.put(0, 1);
+    }
+  }
+  /** `data` in stored blocks, the last of them the stream's last if `last`. */
+  function storedBlocks(b: Bits, data: Uint8Array, last: boolean) {
+    for (let at = 0; at < data.byteLength || (at === 0 && last); at += 65535) {
+      const part = data.subarray(at, at + 65535);
+      b.put(last && at + 65535 >= data.byteLength ? 1 : 0, 1);
+      b.put(0, 2);
+      b.align();
+      b.bytes.push(part.byteLength & 0xff, part.byteLength >> 8, ~part.byteLength & 0xff, (~part.byteLength >> 8) & 0xff);
+      for (const x of part) b.bytes.push(x);
+    }
+  }
+  /** zlib data of `data`, with `pad` empty blocks of `kind` before its byte at `at`: it inflates to `data` all the same. */
+  function paddedZlib(data: Uint8Array, pad: number, kind: Block, at = 0): Uint8Array {
+    const b = new Bits();
+    b.bytes.push(0x78, 0x01);
+    if (at) storedBlocks(b, data.subarray(0, at), false);
+    for (let i = 0; i < pad; i++) emptyBlock(b, kind);
+    storedBlocks(b, data.subarray(at), true);
+    b.align();
+    let s1 = 1;
+    let s2 = 0;
+    for (const x of data) (s1 = (s1 + x) % 65521), (s2 = (s2 + s1) % 65521);
+    b.bytes.push(s2 >> 8, s2 & 0xff, s1 >> 8, s1 & 0xff);
+    return Uint8Array.from(b.bytes);
   }
 
-  it("a delta whose zlib data is a megabyte of empty stored blocks, made again for each delta on it: every byte read counted", async () => {
-    // A (1 MB) <- B (64 KB of A, its 3-byte delta behind 200k empty stored blocks) <- 100 deltas, each with one on it,
-    // then a last delta on A. A is held while B's deltas are made; B doesn't fit beside it, so each of B's deltas needs B
-    // made again, reading its megabyte of zlib data again. Counted by what it makes (64 KB), that was 100 MB read, and
-    // more (8 KB counted for each 10 MB read, 15 ms; the review's 400 took 5.6 s in workerd and were taken in).
+  it("zlib data longer than it could need for what it makes (empty blocks of any kind): refused as it's walked, at once", async () => {
+    // The review's: A (1 MB) <- B (64 KB of A, its 3-byte delta behind empty blocks) <- deltas, each with one on it,
+    // so B is made again for each, reading its zlib data again. pako reads empty dynamic blocks (it builds their tables
+    // for each) at 11 MB/s: counted by the bytes read, 24 deltas on a B behind 10 MB of them took 25 s and were taken
+    // in. Here 200 KB of each kind; any past the 72 bytes 8 bytes could need is refused.
     const sizeA = MB;
-    const sizeB = 64 * 1024;
-    const blobA = [header(BLOB, sizeA), zlibSync(new Uint8Array(sizeA))] as [number[], Uint8Array];
-    const entries: [number[], Uint8Array][] = [blobA];
-    let at = 12 + blobA[0].length + blobA[1].byteLength;
-    const ofsEntry = (delta: Uint8Array, base: number, data: Uint8Array = zlibSync(delta)): number => {
-      const start = at;
-      const h = [...header(OFS_DELTA, delta.byteLength), ...ofs(start - base)];
-      entries.push([h, data]);
-      at += h.length + data.byteLength;
-      return start;
-    };
-    const bDelta = new Uint8Array([...varint(sizeA), ...varint(sizeB), 0x80]);
-    const b = ofsEntry(bDelta, 12, paddedZlib(bDelta, 200_000));
-    for (let i = 0; i < 100; i++) {
-      const bi = ofsEntry(new Uint8Array([...varint(sizeB), 4, 4, 0, 0, 0, i]), b);
-      ofsEntry(new Uint8Array([4, 4, 4, 0xff, 0, 0, i]), bi);
+    const bDelta = new Uint8Array([...varint(sizeA), ...varint(64 * 1024), 0x80]);
+    for (const [kind, pad] of [["stored", 40_000], ["fixed", 160_000], ["dynamic", 16_000]] as const) {
+      const blobA = [header(BLOB, sizeA), zlibSync(new Uint8Array(sizeA))] as [number[], Uint8Array];
+      const entries: [number[], Uint8Array][] = [blobA];
+      let at = 12 + blobA[0].length + blobA[1].byteLength;
+      const ofsEntry = (delta: Uint8Array, base: number, data: Uint8Array = zlibSync(delta)): number => {
+        const start = at;
+        const h = [...header(OFS_DELTA, delta.byteLength), ...ofs(start - base)];
+        entries.push([h, data]);
+        at += h.length + data.byteLength;
+        return start;
+      };
+      const b = ofsEntry(bDelta, 12, paddedZlib(bDelta, pad, kind));
+      for (let i = 0; i < 24; i++) ofsEntry(new Uint8Array([4, 4, 4, 0xff, 0, 0, i]), ofsEntry(new Uint8Array([...varint(64 * 1024), 4, 4, 0, 0, 0, i]), b));
+      const pack = await packOf(entries);
+      const t = performance.now();
+      const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX, external: none }).catch((e: unknown) => e));
+      // B is the walk's second entry: refused there, having read 72 bytes of its zlib data.
+      expect(refused, kind).toEqual(new PackError("bad pack: an object's zlib data is longer than its size could need"));
+      expect(inflated).toBeLessThan(4);
+      expect(performance.now() - t).toBeLessThan(200);
     }
-    ofsEntry(new Uint8Array([...varint(sizeA), 1, 1, 0x41]), 12);
-    const pack = await packOf(entries);
-    const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX, external: none, keep: sizeA + 2048, budget: 64 * MB }).catch((e: unknown) => e));
-    expect(refused).toEqual(new PackError("this pack is more work to take in than one push may be: push fewer commits at a time"));
-    // The walk inflates each of the 203 entries once, then A and B are made; each of B's deltas after that is three
-    // inflates (B again, it, the one on it), and B's megabyte read again is 8 MB of the 64. Taken in, it's 505.
-    expect(inflated).toBeLessThan(203 + 2 + 3 * ((64 * MB) / (READ_COST * MB)) + 3);
+  });
 
-    // And a whole object behind the same megabyte, inflated again for each of 100 deltas on it, with nothing kept.
-    const blob = [header(BLOB, 1), paddedZlib(enc("x"), 200_000)] as [number[], Uint8Array];
-    const onBlob: [number[], Uint8Array][] = [blob];
-    let next = 12 + blob[0].length + blob[1].byteLength;
-    const starts: number[] = [];
-    for (let i = 0; i < 100; i++) {
-      starts.push(next);
-      const h = [...header(OFS_DELTA, 4), ...ofs(next - 12)];
-      const data = zlibSync(new Uint8Array([1, 1, 1, i]));
-      onBlob.push([h, data]);
-      next += h.length + data.byteLength;
+  it("zlib data that runs on without making anything partway: refused, a large object's too", async () => {
+    // A blob of 1 MB, 100 KB of empty dynamic blocks halfway through its zlib data. Under the longest its 1 MB could
+    // need (1 MB + 4 KB), so it's how far its data runs ahead of what it has made that stops it.
+    const data = new Uint8Array(randomBytes(MB));
+    const zlib = paddedZlib(data, 8_000, "dynamic", MB / 2);
+    expect(zlib.byteLength - MB).toBeGreaterThan(80 * 1024);
+    const pack = await packOf([[header(BLOB, MB), zlib]]);
+    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow(new PackError("bad pack: an object's zlib data runs on without making what it reads"));
+    // The same with a few empty blocks, as no encoder writes but within what zlib could need: taken in.
+    const few = await packOf([[header(BLOB, MB), paddedZlib(data, 100, "dynamic", MB / 2)]]);
+    expect((await indexPack(few, { max: OBJECT_MAX, external: none })).objects).toBe(1);
+  });
+
+  it("dynamic blocks that each make one 258-byte match, made again for each delta on them: each block counted", async () => {
+    // They keep pace with what they read (258 bytes made for 13 read), so the zlib checks let them through; pako
+    // builds each one's tables, about 1.1 µs. A blob of 2000 of them (516 KB from 25 KB), with nothing kept, made again
+    // for each of 30 deltas on it (each with one on it). Counted by its bytes alone, that's 2 MB each, 60 MB: taken in.
+    const b = new Bits();
+    b.bytes.push(0x78, 0x01);
+    storedBlocks(b, enc("x"), false);
+    for (let k = 0; k < 2000; k++) {
+      b.put(0, 1);
+      b.put(2, 2);
+      b.put(29, 5); // 286 length codes
+      b.put(0, 5); // 1 distance code
+      b.put(14, 4);
+      for (const sym of [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1]) b.put(sym === 18 || sym === 1 ? 1 : 0, 3);
+      // 0..255 none (138 and 118 zeros), 256 (end of block) 1 bit, 257..284 none, 285 (258 bytes) 1 bit, the distance 1 bit.
+      [[1, 1], [127, 7], [1, 1], [107, 7], [0, 1], [1, 1], [17, 7], [0, 1], [0, 1]].forEach(([v, n]) => b.put(v, n));
+      b.put(1, 1); // 285: 258 bytes
+      b.put(0, 1); // from 1 back
+      b.put(0, 1); // end of block
     }
-    // Each of those with a delta on it, so the blob is let go between them.
-    for (let i = 0; i < 100; i++) {
-      const h = [...header(OFS_DELTA, 4), ...ofs(next - starts[i])];
-      const data = zlibSync(new Uint8Array([1, 1, 0x90, 1]));
-      onBlob.push([h, data]);
-      next += h.length + data.byteLength;
+    storedBlocks(b, new Uint8Array(0), true);
+    b.align();
+    const size = 1 + 258 * 2000;
+    let s1 = 1;
+    let s2 = 0;
+    for (let i = 0; i < size; i++) (s1 = (s1 + 0x78) % 65521), (s2 = (s2 + s1) % 65521);
+    b.bytes.push(s2 >> 8, s2 & 0xff, s1 >> 8, s1 & 0xff);
+    const entries: [number[], Uint8Array][] = [[header(BLOB, size), Uint8Array.from(b.bytes)]];
+    let at = 12 + entries[0][0].length + entries[0][1].byteLength;
+    for (let i = 0; i < 30; i++) {
+      const start = at;
+      const d = new Uint8Array([...varint(size), 5, 0x90, 4, 1, i]);
+      entries.push([[...header(OFS_DELTA, d.byteLength), ...ofs(start - 12)], zlibSync(d)]);
+      at += entries[entries.length - 1][0].length + entries[entries.length - 1][1].byteLength;
+      const e = new Uint8Array([5, 5, 0x90, 5]);
+      entries.push([[...header(OFS_DELTA, e.byteLength), ...ofs(at - start)], zlibSync(e)]);
+      at += entries[entries.length - 1][0].length + entries[entries.length - 1][1].byteLength;
     }
-    const wholeAgain = await packOf(onBlob);
-    await expect(indexPack(wholeAgain, { max: OBJECT_MAX, external: none, keep: 0, budget: 64 * MB })).rejects.toThrow("more work to take in than one push may be");
+    const pack = await packOf(entries);
+    // Each made again counts 2000 blocks: 8 MB of the 64, so it stops at about the seventh.
+    const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX, external: none, keep: 0, budget: 64 * MB }).catch((e: unknown) => e));
+    expect(refused).toEqual(new PackError("this pack is more work to take in than one push may be: push fewer commits at a time"));
+    expect(inflated).toBeLessThan(61 + 3 * Math.ceil((64 * MB) / (2000 * BLOCK_COST)));
+  });
+
+  it("zlib data as zlib writes it, at every level and strategy, of every size and kind of data: taken in", async () => {
+    const { constants, deflateSync } = await import("node:zlib");
+    const skewed = (n: number) => new Uint8Array(randomBytes(n)).map((x) => (x < 200 ? x & 0x0f : x));
+    const kinds = { zeros: (n: number) => new Uint8Array(n), random: (n: number) => new Uint8Array(randomBytes(n)), skewed };
+    // memLevel 8 is zlib's own and git's (and libgit2's, JGit's, go-git's, pako's): random data comes to its size and a
+    // thousandth. Below 5, zlib's blocks are so short that even stored ones add more than size / 256: refused.
+    const options = [{ level: 0 }, { level: 1 }, { level: 6 }, { level: 9 }, { strategy: constants.Z_HUFFMAN_ONLY }, { strategy: constants.Z_RLE }, { strategy: constants.Z_FIXED }, { level: 9, memLevel: 5 }];
+    for (const size of [0, 1, 100, 4095, 4096, 16 * 1024, 40 * 1024, 64 * 1024 + 1, 300 * 1024]) {
+      for (const [kind, make] of Object.entries(kinds)) {
+        const bytes = make(size);
+        const blobs: [number[], Uint8Array][] = options.map((o) => [header(BLOB, size), new Uint8Array(deflateSync(bytes, o))]);
+        const pack = await packOf(blobs);
+        expect((await indexPack(pack, { max: OBJECT_MAX, external: none })).objects, `${kind} of ${size}`).toBe(1);
+      }
+    }
   });
 
   it("a thin pack whose deltas look for more than OUTSIDE_MAX bases in the repository: refused at the limit", async () => {
