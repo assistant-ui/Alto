@@ -1,14 +1,14 @@
 // What the repository worked out about its commits (each folder's last
 // commits, activity, languages: git.ts Answers), kept in the LiveWorker's
 // SQLite so a LiveWorker that starts again doesn't walk the history again. A
-// commit never changes, so an answer never goes stale; the newest ANSWERS_KEPT
-// stay.
+// commit never changes, so an answer never goes stale. The newest ANSWERS_KEPT
+// stay, at most ANSWER_MAX each: at most 13 MB of the file's 256 MB.
 import type { Answers } from "../src/git";
 import type { Sql } from "./sqlfs";
 
-const ANSWERS_KEPT = 200;
+const ANSWERS_KEPT = 100;
 /** A larger answer (a long file history) is worked out again instead. */
-const ANSWER_MAX = 512 * 1024;
+const ANSWER_MAX = 128 * 1024;
 
 export function sqlAnswers(sql: Sql): Answers {
   sql.exec(`CREATE TABLE IF NOT EXISTS answers (key TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL)`);
