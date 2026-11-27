@@ -240,7 +240,16 @@ async function history(src: string, most: number) {
   /** A step timed and measured; one that fails is noted, and the rest go on. */
   const timed = async (step: string, work: () => Promise<unknown>) => {
     const t = performance.now();
-    const { result, rise } = await peakDuring(() => work().then(() => "", (e: unknown) => ` (failed: ${String(e instanceof Error ? e.message : e).replace(/\s+/g, " ").slice(0, 160)})`));
+    const { result, rise } = await peakDuring(() =>
+      work().then(
+        () => "",
+        (e: unknown) => {
+          // git's own words, whole, before the row's few.
+          console.log(`${step} failed:`, (e as { stderr?: string }).stderr ?? e);
+          return ` (failed: ${String((e as { stderr?: string }).stderr || (e instanceof Error ? e.message : e)).replace(/\s+/g, " ").slice(0, 160)})`;
+        },
+      ),
+    );
     const row = `| ${step}${result} | ${Math.round(performance.now() - t)} ms | ${(rise / MB).toFixed(0)} MB |`;
     console.log(row);
     rows.push(row);

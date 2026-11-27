@@ -17,7 +17,8 @@ export interface Sql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 
-const PART = 1024 * 1024;
+/** How a file is cut into rows: part `idx` holds its bytes from idx × PART. */
+export const PART = 1024 * 1024;
 const fail = (code: string, path: string) => Object.assign(new Error(`${code}: ${path}`), { code });
 const clean = (p: string) => `/${p}`.replace(/\/+/g, "/").replace(/\/$/, "") || "/";
 const utf8 = (opts: unknown) => opts === "utf8" || (opts as { encoding?: string } | undefined)?.encoding === "utf8";
@@ -133,6 +134,16 @@ export class SqlFs {
     this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
     this.sql.exec(`DELETE FROM git_files WHERE path = ?`, path);
     return true;
+  }
+
+  /** A file's size, or undefined when there's none. */
+  sizeSync(p: string): number | undefined {
+    return this.index.files.get(clean(p));
+  }
+
+  /** The names directly in a folder (none when nothing is under it). */
+  listSync(p: string): string[] {
+    return this.children(clean(p)) ?? [];
   }
 
   /** The names directly in a folder; undefined when nothing is under it. */

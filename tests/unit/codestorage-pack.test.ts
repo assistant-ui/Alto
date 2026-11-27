@@ -15,6 +15,7 @@ import vm from "node:vm";
 import { Zlib, zlibSync } from "fflate";
 import zlib from "pako/lib/zlib/inflate.js";
 import { afterAll, describe, expect, it } from "vitest";
+import { PackObjects } from "../../apps/codestorage/backend/objects";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
 import { concat, FLUSH, pkt, readLines, receivePack } from "../../apps/codestorage/backend/smart-http";
 import { RepoFs } from "../../apps/codestorage/src/fs";
@@ -492,11 +493,13 @@ describe("indexing a pack", () => {
 describe("a pack it refuses, having stored nothing", () => {
   /** A repository on SQLite, as the server's is, with one commit already. */
   async function server() {
-    const fs = new SqlFs(sqlite());
-    const repo = await Repo.open(fs);
+    const sql = sqlite();
+    const fs = new SqlFs(sql);
+    const objects = new PackObjects(sql, fs);
+    const repo = await Repo.open(fs, undefined, objects);
     const first = await repo.commit({ branch: "main", message: "First", author: { name: "Ada", email: "ada@example.com" }, changes: new Map([["a.txt", enc("a\n")]]) });
     const packs = () => fs.promises.readdir(`${GITDIR}/objects/pack`).catch(() => []);
-    return { fs, repo, first, packs };
+    return { fs, repo, objects, first, packs };
   }
 
   it("an object over the cap by its header: refused before any of it is inflated", async () => {
@@ -890,11 +893,11 @@ describe("a pack it refuses, having stored nothing", () => {
   });
 
   it("over git's receive-pack, a pack past PACK_BUDGET: git's unpack line says why, and no ref moves", async () => {
-    const { fs, repo, first, packs } = await server();
+    const { fs, repo, objects, first, packs } = await server();
     expect(PACK_BUDGET).toBe(2048 * MB);
     const pack = await copiesOf(MB, 3000, true);
     const commands = pkt(`${first} ${"1".repeat(40)} refs/heads/main\0report-status side-band-64k\n`);
-    const res = await receivePack({ repo, fs, transaction: (fn) => fn() }, concat([commands, FLUSH, pack]));
+    const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, concat([commands, FLUSH, pack]));
     const body = new Uint8Array(await res.arrayBuffer());
     const report = readLines(concat(readLines(body).lines.flatMap((l) => (l.kind === "data" ? [l.bytes.subarray(1)] : []))));
     expect(report.lines.flatMap((l) => (l.kind === "data" ? [l.text] : []))).toEqual([
@@ -906,10 +909,10 @@ describe("a pack it refuses, having stored nothing", () => {
   });
 
   it("over git's receive-pack: the push fails with git's unpack line and why, and no ref moves", async () => {
-    const { fs, repo, first, packs } = await server();
+    const { fs, repo, objects, first, packs } = await server();
     const bomb = await packOf([[header(BLOB, 256 * MB), zeros256()]]);
     const commands = pkt(`${first} ${"1".repeat(40)} refs/heads/main\0report-status side-band-64k\n`);
-    const res = await receivePack({ repo, fs, transaction: (fn) => fn() }, concat([commands, FLUSH, bomb]));
+    const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, concat([commands, FLUSH, bomb]));
     const body = new Uint8Array(await res.arrayBuffer());
     // The report, inside side-band 1.
     const report = readLines(concat(readLines(body).lines.flatMap((l) => (l.kind === "data" ? [l.bytes.subarray(1)] : []))));

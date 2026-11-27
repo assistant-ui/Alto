@@ -22,14 +22,17 @@
 // Heavy work (a push's pack, a fetch's, a bundle in or out, an upload made a
 // file) takes its turn at the isolate's gate (gate.ts), one at a time across
 // every repository the isolate runs; one whose turn doesn't come soon is told
-// the server is busy.
+// the server is busy. Packed objects are read through the object store
+// (objects.ts), never a pack whole, and what a request reads is counted.
 import "../src/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
 import { BadGzip, BodyTooLarge, GIT_PUSH_MAX, readBody, readHead } from "./body";
-import { BUSY, heavy } from "./gate";
+import { BUSY, HEAVY, heavy } from "./gate";
+import { objectsToSend, packOf } from "./fetch";
+import { PackObjects, ReadTooMuch } from "./objects";
 import { advertise, asksForPack, hasCommands, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
 
@@ -76,15 +79,70 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
 const error = (status: number, code: string, message: string) => json({ error: code, message }, status);
 const busy = () => Response.json({ error: "busy", message: BUSY }, { status: 503, headers: { "cache-control": "no-store", "retry-after": "5" } });
 
-/** `work` in its turn at the isolate's gate for heavy work (gate.ts); `refused` if its turn doesn't come. */
+/**
+ * `work` in its turn at the isolate's gate for heavy work (gate.ts); `refused` if its turn doesn't come. Its answer's
+ * body holds the gate until it's sent (a clone's pack is made as it's sent), for HEAVY.holdMs at most: one not sent by
+ * then is cut off, so a client that stops reading holds the gate that long, and no answer outlives its turn.
+ */
 async function heavily(work: () => Promise<Response>, refused: () => Response | Promise<Response> = busy): Promise<Response> {
   const release = await heavy.enter();
   if (!release) return refused();
+  let res: Response;
   try {
-    return await work();
-  } finally {
+    res = await work();
+  } catch (e) {
     release();
+    throw e;
   }
+  if (!res.body) {
+    release();
+    return res;
+  }
+  const reader = res.body.getReader();
+  let out: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let finished = false;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    release();
+  };
+  let cut = false;
+  const timer = setTimeout(() => {
+    if (finished) return;
+    done();
+    cut = true;
+    out?.error(new Error("This answer took too long to send."));
+    reader.cancel("too long").catch(() => {});
+  }, HEAVY.holdMs);
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        out = controller;
+      },
+      async pull(controller) {
+        try {
+          const { done: end, value } = await reader.read();
+          // Cut off while it waited: the stream has failed already.
+          if (cut) return;
+          if (end) {
+            done();
+            controller.close();
+          } else controller.enqueue(value);
+        } catch (e) {
+          if (cut) return;
+          done();
+          controller.error(e);
+        }
+      },
+      cancel(reason) {
+        done();
+        return reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return new Response(body, { status: res.status, headers: res.headers });
 }
 const bytes = (data: Uint8Array) => new Response(data as BodyInit, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -109,36 +167,40 @@ function basicPassword(header: string | null): string | undefined {
 
 export class Repo extends DurableObject<Env> {
   #fs: SqlFs;
+  #objects: PackObjects;
   #repo?: Promise<GitRepo<SqlFs>>;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#fs = new SqlFs(ctx.storage.sql);
+    this.#objects = new PackObjects(ctx.storage.sql, this.#fs, (fn) => this.#transaction(fn));
     const sql = ctx.storage.sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS uploads (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (id, n))`);
   }
 
   #git(): Promise<GitRepo<SqlFs>> {
-    return (this.#repo ??= GitRepo.open(this.#fs, sqlAnswers(this.ctx.storage.sql)));
+    return (this.#repo ??= GitRepo.open(this.#fs, sqlAnswers(this.ctx.storage.sql), this.#objects));
   }
 
   #rows(query: string, ...bindings: unknown[]) {
     return this.ctx.storage.sql.exec(query, ...bindings).toArray();
   }
 
-  #server(repo: GitRepo<SqlFs>) {
+  /** `fn` in one SQLite transaction. */
+  #transaction<T>(fn: () => T): T {
     const storage = this.ctx.storage as unknown as { transactionSync<T>(fn: () => T): T };
-    const transaction = <T>(fn: () => T): T => {
-      try {
-        return storage.transactionSync(fn);
-      } catch (e) {
-        // Rolled back: the files SqlFs keeps in mind may not be the ones in SQLite.
-        this.#fs.forget();
-        throw e;
-      }
-    };
-    return { repo, fs: this.#fs, transaction };
+    try {
+      return storage.transactionSync(fn);
+    } catch (e) {
+      // Rolled back: the files SqlFs keeps in mind may not be the ones in SQLite.
+      this.#fs.forget();
+      throw e;
+    }
+  }
+
+  #server(repo: GitRepo<SqlFs>) {
+    return { repo, fs: this.#fs, objects: this.#objects, transaction: <T>(fn: () => T): T => this.#transaction(fn) };
   }
 
   /** The file's name, as Home, the picker and the Files app show it. */
@@ -171,6 +233,7 @@ export class Repo extends DurableObject<Env> {
       } catch (e) {
         if (e instanceof MovedError) return error(409, "moved", e.message);
         if (e instanceof BodyTooLarge) return error(413, "too-big", e.message);
+        if (e instanceof ReadTooMuch) return error(413, "too-much", e.message);
         return error(400, "bad-request", e instanceof Error ? e.message : String(e));
       }
     }
@@ -276,9 +339,26 @@ export class Repo extends DurableObject<Env> {
     }
     if (method === "GET" && parts[0] === "blob" && OID.test(parts[1] ?? "")) return bytes(await repo.readBlob(parts[1]));
     if (method === "GET" && path === "/bundle") {
+      // The whole repository as a git bundle: its refs, then the pack a clone gets, made as it's sent.
       return heavily(async () => {
-        const bundle = await repo.exportBundle();
-        return bundle ? bytes(bundle) : new Response(null, { status: 204 });
+        const refs = await repo.refs();
+        if (!refs.length) return new Response(null, { status: 204 });
+        const { send, edge } = await objectsToSend(repo, this.#objects, refs.map(([oid]) => oid), []);
+        const pack = packOf(repo, this.#objects, send, edge, false).stream.getReader();
+        const head = new TextEncoder().encode(`# v2 git bundle\n${refs.map(([oid, ref]) => `${oid} ${ref}\n`).join("")}\n`);
+        const body = new ReadableStream<Uint8Array>(
+          {
+            start: (controller) => controller.enqueue(head),
+            pull: async (controller) => {
+              const { done, value } = await pack.read();
+              if (done) controller.close();
+              else controller.enqueue(value);
+            },
+            cancel: (reason) => pack.cancel(reason),
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
       });
     }
     if (path === "/name") {

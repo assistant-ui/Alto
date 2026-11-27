@@ -115,6 +115,7 @@ function pushBody(commands: [string, string, string][], pack: Uint8Array) {
 interface Optional {
   answers?: typeof import("../backend/answers");
   batch?: typeof import("../src/batch");
+  objects?: typeof import("../backend/objects");
 }
 
 async function main(argv: string[], optional: Optional = {}) {
@@ -140,7 +141,10 @@ async function main(argv: string[], optional: Optional = {}) {
   // --- Push: the history in `pushes` parts (one push of all of it is over the push limit).
   const { sql, transaction } = sqlite();
   const fs = new SqlFs(sql);
-  const repo = await Repo.open(fs);
+  // The server's object store, where the checkout has one (it reads every pack as a file without).
+  const store = (f: SqlFs) => (optional.objects ? new optional.objects.PackObjects(sql, f, transaction) : undefined);
+  const objects = store(fs)!;
+  const repo = await Repo.open(fs, undefined, objects);
   let from = ZERO_OID;
   let packTotal = 0;
   for (let i = 1; i <= pushes; i++) {
@@ -149,7 +153,7 @@ async function main(argv: string[], optional: Optional = {}) {
     packTotal += pack.byteLength;
     const objects = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
     const res = await timed(`push ${i}/${pushes}: ${mb(pack.byteLength)} pack, ${fmt(objects)} objects${pack.byteLength > GIT_PUSH_MAX ? ` (over the ${mb(GIT_PUSH_MAX)} push limit)` : ""}`, () =>
-      receivePack({ repo, fs, transaction }, pushBody([[from, to, "refs/heads/main"]], pack)).then((r) => r.text()),
+      receivePack({ repo, fs, objects, transaction }, pushBody([[from, to, "refs/heads/main"]], pack)).then((r) => r.text()),
     );
     if (!res.includes("ok refs/heads/main")) throw new Error(`push ${i} failed: ${res}`);
     from = to;
@@ -163,10 +167,10 @@ async function main(argv: string[], optional: Optional = {}) {
     const pack = new Uint8Array(gitOut(src, ["pack-objects", "--revs", "--stdout", "--delta-base-offset", "-q"], `${tags.map(([oid]) => oid).join("\n")}\n^${from}\n`));
     packTotal += pack.byteLength;
     const res = await timed(`push tags: ${fmt(tags.length)} refs, ${mb(pack.byteLength)} pack`, () =>
-      receivePack({ repo, fs, transaction }, pushBody(tags.map(([oid, ref]) => [ZERO_OID, oid, ref]), pack)).then((r) => r.text()),
+      receivePack({ repo, fs, objects, transaction }, pushBody(tags.map(([oid, ref]) => [ZERO_OID, oid, ref]), pack)).then((r) => r.text()),
     );
     if (!res.includes("ok refs/tags/")) throw new Error(`tags push failed: ${res.slice(0, 300)}`);
-    await timed(`git info/refs for a push (advertises ${fmt(tags.length + 1)} refs)`, () => advertise({ repo, fs, transaction }, "receive-pack", "").then((r) => r.arrayBuffer()), (b) => `${(b.byteLength / 1024).toFixed(1)} KB`);
+    await timed(`git info/refs for a push (advertises ${fmt(tags.length + 1)} refs)`, () => advertise({ repo, fs, objects, transaction }, "receive-pack", "").then((r) => r.arrayBuffer()), (b) => `${(b.byteLength / 1024).toFixed(1)} KB`);
   }
   console.log(`Pushed ${mb(packTotal)} of packs; the repository holds ${mb(fs.size)}.\n`);
 
@@ -189,8 +193,12 @@ async function main(argv: string[], optional: Optional = {}) {
     await timed(`${label} · Commits: 300 newest`, () => r.log("main", 300).then((l) => l.map(lean)), jsonSize);
     await timed(`${label} · a commit's changes`, () => r.changesIn(at), jsonSize);
   };
-  await pages("first visit", await Repo.open(new SqlFs(sql), answers), tip);
-  const again = await Repo.open(new SqlFs(sql), answers);
+  const opened = () => {
+    const f = new SqlFs(sql);
+    return Repo.open(f, answers, store(f));
+  };
+  await pages("first visit", await opened(), tip);
+  const again = await opened();
   await pages("restarted", again, tip);
   const next = await again.commit({
     branch: "main",

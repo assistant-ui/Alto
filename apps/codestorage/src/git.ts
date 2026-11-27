@@ -9,7 +9,9 @@ import git, { type CommitObject, type ReadCommitResult, type TagObject, type Tre
 import { buildBundle, parseBundle } from "./bundle";
 import type { RepoFs } from "./fs";
 import { isVendored, languageFor } from "./languages";
-import { indexPack, type ObjectType } from "./pack";
+import { indexPack, type ObjectType, type PackEntries } from "./pack";
+
+export type { ObjectType };
 
 /** The file system a repository lives in: isomorphic-git's promise fs, and flush() to save what changed. */
 export interface GitFs {
@@ -124,6 +126,42 @@ export interface Answers {
   put(key: string, value: unknown): void;
 }
 
+/**
+ * Where a repository's packed objects are read from, when not from its pack files (the server's object store,
+ * backend/objects.ts): isomorphic-git asks it about packs instead of reading them.
+ */
+export interface PackedObjects {
+  /** Whether a pack holds `oid`. */
+  has(oid: string): boolean;
+  /** Its type, if a pack holds it. */
+  typeOf(oid: string): ObjectType | undefined;
+  /** Its type and bytes; throws if no pack holds it. */
+  read(oid: string): Promise<{ type: ObjectType; bytes: Uint8Array }>;
+  /** A pack just stored, named `name` (pack-<name>.pack), with what indexPack worked out of it. */
+  added(name: string, entries: PackEntries): void;
+  /** A request is done. */
+  reset(): void;
+}
+
+/**
+ * A cache for isomorphic-git whose packs are `packed`: isomorphic-git keeps the indexes of the packs it read under one
+ * symbol (PackfileCache), each a GitPackIndex it asks has() of and read() from; this one answers for every pack, from
+ * `packed`, so isomorphic-git never reads a pack or its index. (isomorphic-git 1.44: readObjectPacked, readPackIndex.)
+ */
+function packedCache(packed: PackedObjects): object {
+  const index = {
+    offsets: { has: (oid: string) => packed.has(oid) },
+    pack: true,
+    _checksumVerification: true,
+    read: async ({ oid }: { oid: string }) => {
+      const { type, bytes } = await packed.read(oid);
+      return { type, format: "content", object: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) };
+    },
+  };
+  const indexes = { get: () => index, set: () => {}, delete: () => {} };
+  return new Proxy({}, { get: (target, key) => (typeof key === "symbol" && key.description === "PackfileCache" ? indexes : Reflect.get(target, key)) });
+}
+
 /** A folder of one commit's tree: its own tree id and each entry's mode and id, by name. */
 interface FolderAt {
   oid: string;
@@ -160,20 +198,26 @@ export function cleanPath(path: string): string | undefined {
 export class Repo<F extends GitFs = GitFs> {
   /**
    * isomorphic-git's cache: each pack it read, whole, and its index parsed, until reset(). The server resets it after
-   * each request (backend/index.ts), or it would hold every pack the repository has.
+   * each request (backend/index.ts), or it would hold every pack the repository has; with `packed`, it reads no pack.
    */
-  private cache = {};
+  private cache: object;
   /** Answers about one commit (rows' last commits, activity, languages): a commit never changes, so they keep. */
   private memo = new Map<string, Promise<unknown>>();
 
   private constructor(
     readonly fs: F,
     private answers?: Answers,
-  ) {}
+    readonly packed?: PackedObjects,
+  ) {
+    this.cache = packed ? packedCache(packed) : {};
+  }
 
-  /** The repository in `fs`, made (empty, on `main`) when there is none yet; `answers` keeps what it works out. */
-  static async open<F extends GitFs>(fs: F, answers?: Answers): Promise<Repo<F>> {
-    const repo = new Repo(fs, answers);
+  /**
+   * The repository in `fs`, made (empty, on `main`) when there is none yet; `answers` keeps what it works out, and
+   * `packed` holds its packed objects.
+   */
+  static async open<F extends GitFs>(fs: F, answers?: Answers, packed?: PackedObjects): Promise<Repo<F>> {
+    const repo = new Repo(fs, answers, packed);
     if (!(await fs.promises.stat(`${GITDIR}/HEAD`).catch(() => undefined))) {
       await git.init({ fs, gitdir: GITDIR, bare: true, defaultBranch: DEFAULT_BRANCH });
       await fs.flush();
@@ -187,7 +231,8 @@ export class Repo<F extends GitFs = GitFs> {
 
   /** Forgets the packs read (another tab saved this repository, or a request on the server is done). */
   reset() {
-    this.cache = {};
+    if (this.packed) this.packed.reset();
+    else this.cache = {};
   }
 
   async branches(): Promise<string[]> {
@@ -525,6 +570,8 @@ export class Repo<F extends GitFs = GitFs> {
   /** An object's type, or undefined when the repository doesn't have it. */
   async typeOf(oid: string): Promise<"blob" | "tree" | "commit" | "tag" | undefined> {
     if (!OID.test(oid)) return undefined;
+    const packed = this.packed?.typeOf(oid);
+    if (packed) return packed;
     try {
       // "content": a loose object's type is inside its compressed header.
       return (await git.readObject({ ...this.o, oid, format: "content" })).type as "blob" | "tree" | "commit" | "tag";
@@ -613,7 +660,10 @@ export class Repo<F extends GitFs = GitFs> {
     return head ? [[head, "HEAD"], ...refs] : refs;
   }
 
-  /** The whole repository as a git bundle (`git clone repo.bundle`); undefined while it has no commits. */
+  /**
+   * The whole repository as a git bundle (`git clone repo.bundle`); undefined while it has no commits. Made whole, for
+   * a repository on this device; the server sends its bundle as it makes it (backend/fetch.ts).
+   */
   async exportBundle(): Promise<Uint8Array | undefined> {
     const refs = await this.refs();
     if (!refs.length) return undefined;
@@ -646,7 +696,8 @@ export class Repo<F extends GitFs = GitFs> {
 
   /**
    * What a fetch needs: every object reachable from `wants` that isn't reachable from `haves` (commits the other side
-   * has). Annotated tags among the wants come with what they point at.
+   * has). Annotated tags among the wants come with what they point at. (The server's fetch works this out from its
+   * object store: backend/fetch.ts.)
    */
   async objectsFor(wants: string[], haves: string[]): Promise<string[]> {
     const have = new Set<string>();
@@ -690,12 +741,14 @@ export class Repo<F extends GitFs = GitFs> {
       const o = await this.readObject(oid).catch(() => undefined);
       return o && { type: o.type as ObjectType, bytes: o.bytes };
     };
-    const { pack: whole, idx } = await indexPack(pack, { max: OBJECT_MAX, external });
+    const { pack: whole, idx, entries } = await indexPack(pack, { max: OBJECT_MAX, external });
     // The pack first: git and isomorphic-git find a pack by its index.
-    const file = `${GITDIR}/objects/pack/pack-${hex(whole.subarray(whole.length - 20))}`;
+    const name = `pack-${hex(whole.subarray(whole.length - 20))}`;
+    const file = `${GITDIR}/objects/pack/${name}`;
     await this.fs.promises.writeFile(`${file}.pack`, whole);
     await this.fs.promises.writeFile(`${file}.idx`, idx);
     await this.fs.flush();
+    this.packed?.added(name, entries);
     return idx;
   }
 

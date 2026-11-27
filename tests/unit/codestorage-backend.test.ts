@@ -14,6 +14,8 @@ import vm from "node:vm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { GIT_PUSH_MAX } from "../../apps/codestorage/backend/body";
 import { BUSY, HEAVY, heavy } from "../../apps/codestorage/backend/gate";
+import { MADE_KEPT, PARTS_KEPT } from "../../apps/codestorage/backend/objects";
+import { SqlFs } from "../../apps/codestorage/backend/sqlfs";
 import { concat, DELIM, FLUSH, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
 import { OBJECT_MAX, ZERO_OID } from "../../apps/codestorage/src/git";
 
@@ -168,8 +170,8 @@ describe("uploads nobody finished", () => {
   });
 });
 
-describe("what isomorphic-git reads for a request", () => {
-  it("is let go when the request is done: reading every pack of a repository, one request at a time, holds none of them after", async () => {
+describe("what a request reads", () => {
+  it("is never a pack whole, and what's kept after is the isolate's few parts and objects, however many packs were read", async () => {
     v8.setFlagsFromString("--expose-gc");
     const gc = vm.runInNewContext("gc") as () => void;
     /** What's alive after a full GC (array buffers' memory freed too). */
@@ -181,13 +183,13 @@ describe("what isomorphic-git reads for a request", () => {
       const m = process.memoryUsage();
       return m.heapUsed + m.arrayBuffers;
     };
-    // Six pushes, each a pack of one 4 MB file of random bytes (so it doesn't compress).
+    // Twelve pushes, each a pack of one 4 MB file of random bytes (so it doesn't compress).
     const { db, call, gitFiles } = liveWorker();
     const dir = tmpDir();
     sh(dir, ["init", "-q", "-b", "main"]);
     let head = ZERO_OID;
     const files: string[] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 12; i++) {
       writeFileSync(join(dir, `file${i}.bin`), randomBytes(4 * MB));
       sh(dir, ["add", "."]);
       sh(dir, ["commit", "-qm", `File ${i}`]);
@@ -199,20 +201,31 @@ describe("what isomorphic-git reads for a request", () => {
       head = next;
       files.push(`file${i}.bin`);
     }
-    expect(gitFiles().filter((f) => f.endsWith(".pack"))).toHaveLength(6);
-    // Then each file read, a request each, from the LiveWorker started again. Kept across requests, the packs come to
-    // 24 MB more, each held whole once a request read it (28 MB measured); let go, about one response's worth stays (4 MB,
-    // which node holds on to a while).
-    const again = liveWorker(db);
-    expect((await again.call("/api/refs")).status).toBe(200);
-    const before = await live();
-    for (const f of files) {
-      const res = await again.call(`/api/file?commit=${head}&path=${f}`);
-      expect((await res.arrayBuffer()).byteLength).toBe(4 * MB);
+    expect(gitFiles().filter((f) => f.endsWith(".pack"))).toHaveLength(12);
+    // Then each file read, a request each, from the LiveWorker started again: from its pack's parts, never the pack or
+    // its index whole (isomorphic-git read every pack a request touched, whole, and parsed its index). What stays is
+    // what the isolate keeps of parts and objects made, at most PARTS_KEPT and MADE_KEPT in all.
+    const whole: string[] = [];
+    const readSync = SqlFs.prototype.readSync;
+    SqlFs.prototype.readSync = function (this: SqlFs, p: string) {
+      if (/\.(pack|idx)$/.test(p)) whole.push(p);
+      return readSync.call(this, p);
+    };
+    try {
+      const again = liveWorker(db);
+      expect((await again.call("/api/refs")).status).toBe(200);
+      const before = await live();
+      for (const f of files) {
+        const res = await again.call(`/api/file?commit=${head}&path=${f}`);
+        expect((await res.arrayBuffer()).byteLength).toBe(4 * MB);
+      }
+      const grew = (await live()) - before;
+      console.log(`after reading 12 files of 4 MB, each in its own pack, a request each: ${(grew / MB).toFixed(1)} MB more alive`);
+      expect(grew).toBeLessThan(PARTS_KEPT + MADE_KEPT + 4 * MB);
+      expect(whole).toEqual([]);
+    } finally {
+      SqlFs.prototype.readSync = readSync;
     }
-    const grew = (await live()) - before;
-    console.log(`after reading 6 files of 4 MB, each in its own pack, a request each: ${(grew / MB).toFixed(1)} MB more alive`);
-    expect(grew).toBeLessThan(8 * MB);
   });
 });
 
@@ -349,7 +362,10 @@ describe("heavy work, one at a time across the isolate's repositories", () => {
     await upload(call, "file-busy", new Uint8Array(10));
     expect((await call("/api/upload/file-busy/blob", { method: "POST" })).status).toBe(503);
     release();
-    expect((await call("/api/bundle")).status).toBe(200);
+    // Sent whole, so the gate is free again.
+    const out = await call("/api/bundle");
+    expect(out.status).toBe(200);
+    await out.arrayBuffer();
     expect(await (await call("/api/upload/file-busy/blob", { method: "POST" })).json()).toMatchObject({ oid: expect.stringMatching(/^[0-9a-f]{40}$/) });
   });
 });

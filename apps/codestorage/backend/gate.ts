@@ -8,8 +8,11 @@
 // A waiter looks again every POLL_MS, from a timer of its own request, rather than being woken by the request before
 // it: so its work goes on in its own request (and its own LiveWorker's), never from another's code.
 
-/** How long a request may wait its turn, and how many may wait at once. */
-export const HEAVY = { waitMs: 30_000, queue: 8 };
+/**
+ * How long a request may wait its turn, how many may wait at once, and how long an answer sent as it's made may hold
+ * it (a clone of the most a repository may hold, 256 MB, at 3 MB/s).
+ */
+export const HEAVY = { waitMs: 30_000, queue: 8, holdMs: 120_000 };
 
 const POLL_MS = 25;
 

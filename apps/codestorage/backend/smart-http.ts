@@ -2,12 +2,15 @@
 // gitprotocol-v2, gitprotocol-pack). Fetch and clone speak protocol v2
 // (git 2.26+ by default, older with -c protocol.version=2): ls-refs, and
 // fetch, which answers in one round once a want is reachable from a common
-// commit. Push speaks receive-pack (protocol v0, as every git does): the
+// commit, its pack made from the entries packs stored as it's sent
+// (fetch.ts). Push speaks receive-pack (protocol v0, as every git does): the
 // commands, then the pack, stored whole and indexed; refs move by
 // compare-and-swap, all in one SQLite transaction, so a push that raced
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
 import { GITDIR, OID, ZERO_OID, type Repo } from "../src/git";
+import { objectsToSend, packOf } from "./fetch";
+import { ReadTooMuch, type PackObjects } from "./objects";
 import type { SqlFs } from "./sqlfs";
 
 const enc = new TextEncoder();
@@ -75,6 +78,8 @@ export function validRef(ref: string): boolean {
 export interface Server {
   repo: Repo<SqlFs>;
   fs: SqlFs;
+  /** Where the repository's packed objects are (the repo reads them from it too). */
+  objects: PackObjects;
   /** Runs `fn` in one SQLite transaction. */
   transaction<T>(fn: () => T): T;
 }
@@ -150,7 +155,7 @@ export async function uploadPack(s: Server, body: Uint8Array): Promise<Response>
   const delim = lines.findIndex((l) => l.kind === "delim");
   const args = (delim < 0 ? [] : lines.slice(delim + 1)).flatMap((l) => (l.kind === "data" ? [l.text] : []));
   if (command === "ls-refs") return result("upload-pack", await lsRefs(s, args));
-  if (command === "fetch") return result("upload-pack", await fetchPack(s, args));
+  if (command === "fetch") return fetchPack(s, args);
   return result("upload-pack", [pkt(`ERR unknown command ${command ?? ""}\n`), FLUSH]);
 }
 
@@ -185,31 +190,66 @@ async function peeled(s: Server, oid: string): Promise<string> {
   return at;
 }
 
-async function fetchPack(s: Server, args: string[]): Promise<Uint8Array[]> {
+async function fetchPack(s: Server, args: string[]): Promise<Response> {
   const wants = args.filter((a) => a.startsWith("want ")).map((a) => a.slice(5));
   const haves = args.filter((a) => a.startsWith("have ")).map((a) => a.slice(5));
   const done = args.includes("done");
-  for (const w of wants) if (!OID.test(w) || !(await s.repo.typeOf(w))) return [pkt(`ERR upload-pack: not our ref ${w}\n`), FLUSH];
+  const answer = (parts: Uint8Array[]) => result("upload-pack", parts);
+  for (const w of wants) if (!OID.test(w) || !(await s.repo.typeOf(w))) return answer([pkt(`ERR upload-pack: not our ref ${w}\n`), FLUSH]);
   const common: string[] = [];
   for (const h of haves) if (OID.test(h) && (await s.repo.typeOf(h)) === "commit") common.push(h);
   const out: Uint8Array[] = [];
   if (!done) {
     // Nothing in common yet, and the client has more to tell: ask for more haves.
-    if (!common.length && haves.length) return [pkt("acknowledgments\n"), pkt("NAK\n"), FLUSH];
+    if (!common.length && haves.length) return answer([pkt("acknowledgments\n"), pkt("NAK\n"), FLUSH]);
     out.push(pkt("acknowledgments\n"), ...(common.length ? common.map((c) => pkt(`ACK ${c}\n`)) : [pkt("NAK\n")]), pkt("ready\n"), DELIM);
   }
-  const objects = await s.repo.objectsFor(wants, common);
+  let send: Set<string>;
+  let edge: Set<string>;
+  try {
+    ({ send, edge } = await objectsToSend(s.repo, s.objects, wants, common));
+  } catch (e) {
+    // git prints "remote error: …".
+    const why = e instanceof ReadTooMuch ? `${e.message}: fetch a branch at a time` : e instanceof Error ? e.message : String(e);
+    return answer([pkt(`ERR ${why.replace(/\n/g, " ").slice(0, 300)}\n`), FLUSH]);
+  }
   if (args.includes("include-tag")) {
-    const set = new Set(objects);
     for (const [oid, name] of await s.repo.refs()) {
-      if (name.startsWith("refs/tags/") && !set.has(oid) && (await s.repo.typeOf(oid)) === "tag" && set.has(await peeled(s, oid))) objects.push(oid);
+      if (name.startsWith("refs/tags/") && !send.has(oid) && (await s.repo.typeOf(oid)) === "tag" && send.has(await peeled(s, oid))) send.add(oid);
     }
   }
-  const pack = await s.repo.pack(objects);
+  const { count, stream } = packOf(s.repo, s.objects, send, edge, args.includes("thin-pack"));
   out.push(pkt("packfile\n"));
-  if (!args.includes("no-progress")) out.push(...sideband(enc.encode(`codestorage: ${objects.length} objects\n`), 2));
-  out.push(...sideband(pack, 1), FLUSH);
-  return out;
+  if (!args.includes("no-progress")) out.push(...sideband(enc.encode(`codestorage: ${count} objects\n`), 2));
+  // The pack on side-band 1 as it's made, after what's above; if it can't be made, why, on side-band 3 (git prints
+  // "remote error: …").
+  const reader = stream.getReader();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        controller.enqueue(concat(out));
+      },
+      async pull(controller) {
+        let got: ReadableStreamReadResult<Uint8Array>;
+        try {
+          got = await reader.read();
+        } catch (e) {
+          controller.enqueue(concat([...sideband(enc.encode(e instanceof Error ? e.message : String(e)), 3), FLUSH]));
+          controller.close();
+          return;
+        }
+        if (got.done) {
+          controller.enqueue(FLUSH);
+          controller.close();
+        } else controller.enqueue(concat(sideband(got.value, 1)));
+      },
+      cancel(reason) {
+        return reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return new Response(body, { headers: { "content-type": "application/x-git-upload-pack-result", "cache-control": "no-cache" } });
 }
 
 // --- Push

@@ -198,9 +198,10 @@ const past = new Uint8Array(1);
  * with no stored fallback; git built with it, as Fedora's is, writes incompressible data 5.5% larger); nor may it run
  * ahead of what it has made by more than that and 1 KB (room for a dynamic block's tables, which come before what the
  * block makes). git never pads; more padding than that is refused, and what fits is blocks, counted (BLOCK_COST:
- * pako's own push() inflates to the end, so this drives its inflate() a block at a time, straight into `out`).
+ * pako's own push() inflates to the end, so this drives its inflate() a block at a time, straight into `out`). It
+ * reads no further than `end`: in a pack, its trailing checksum.
  */
-function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Array, from: number, block: () => void): number {
+function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Array, from: number, block: () => void, end = pack.byteLength - 20): number {
   const size = out.byteLength - from;
   const slack = Math.floor(size / 8) + Math.floor(size / 64);
   const longest = size + slack + 64;
@@ -216,8 +217,7 @@ function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Arra
   strm.output = out;
   strm.next_out = from;
   strm.avail_out = size;
-  // Never into the pack's trailing checksum, nor past the longest its data may be.
-  const end = pack.byteLength - 20;
+  // Never past `end`, nor past the longest its data may be.
   const stop = Math.min(end, at + longest);
   let fed = at;
   /** Calls in a row that read, made and ended nothing: twice with nothing more to give it, it needs more than it may have. */
@@ -273,13 +273,16 @@ function deltaSizes(delta: Uint8Array): [number, number, number] {
   return [varint(), varint(), i];
 }
 
-/** `delta` applied to `base`: the object, with its git header, never more than `max` bytes, in a buffer from `pool`. */
-function applyDelta(pool: Pool, delta: Uint8Array, base: Base, max: number): [Uint8Array, number] {
+/**
+ * `delta` applied to `base`: the object, never more than `max` bytes, in the buffer `buffer` sets aside for its size
+ * (from where it starts there).
+ */
+function applyDelta(delta: Uint8Array, base: Uint8Array, max: number, buffer: (size: number) => [Uint8Array, number]): [Uint8Array, number] {
   const [baseSize, size, start] = deltaSizes(delta);
-  if (baseSize !== base.bytes.byteLength) throw bad("a delta's base isn't the size the delta expects");
+  if (baseSize !== base.byteLength) throw bad("a delta's base isn't the size the delta expects");
   if (size > max) throw tooBig("an object made from a delta", size, max);
   let i = start;
-  const [out, from] = objectBuffer(pool, base.type, size);
+  const [out, from] = buffer(size);
   let n = from;
   while (i < delta.byteLength) {
     const op = delta[i++];
@@ -291,9 +294,9 @@ function applyDelta(pool: Pool, delta: Uint8Array, base: Base, max: number): [Ui
       for (let b = 0; b < 3; b++) if (op & (0x10 << b)) length += delta[i++] * 2 ** (8 * b);
       if (i > delta.byteLength) throw bad("a delta is cut off");
       length ||= 0x10000;
-      if (offset + length > base.bytes.byteLength) throw bad("a delta copies from past its base");
+      if (offset + length > base.byteLength) throw bad("a delta copies from past its base");
       if (n + length > out.byteLength) throw bad("a delta makes more than its header gives");
-      out.set(base.bytes.subarray(offset, offset + length), n);
+      out.set(base.subarray(offset, offset + length), n);
       n += length;
     } else if (op) {
       // Insert the next `op` bytes of the delta.
@@ -306,6 +309,69 @@ function applyDelta(pool: Pool, delta: Uint8Array, base: Base, max: number): [Ui
   }
   if (n !== out.byteLength) throw bad("a delta makes less than its header gives");
   return [out, from];
+}
+
+/** A stored pack entry's header: its kind (a whole object's type 1–4, OFS_DELTA or REF_DELTA), the size it gives, an ofs-delta's distance back to its base, a ref-delta's base id (at `ref`), and where its zlib data starts. */
+export interface EntryHead {
+  kind: number;
+  size: number;
+  back: number;
+  ref: number;
+  data: number;
+}
+
+/** The header of the entry at `at` in `bytes` (one indexPack took in, so well formed, if cut off at the end of `bytes`). */
+export function entryAt(bytes: Uint8Array, at: number): EntryHead {
+  let c = bytes[at++];
+  const kind = (c >> 4) & 7;
+  let size = c & 15;
+  for (let shift = 4; c & 0x80; shift += 7) {
+    if (at >= bytes.byteLength) throw bad("an object's header is cut off");
+    c = bytes[at++];
+    size += (c & 0x7f) * 2 ** shift;
+  }
+  let back = 0;
+  let ref = -1;
+  if (kind === OFS_DELTA) {
+    c = bytes[at++];
+    back = c & 0x7f;
+    while (c & 0x80) {
+      if (at >= bytes.byteLength) throw bad("an object's header is cut off");
+      c = bytes[at++];
+      back = (back + 1) * 128 + (c & 0x7f);
+    }
+  } else if (kind === REF_DELTA) {
+    ref = at;
+    at += 20;
+  }
+  if (at > bytes.byteLength) throw bad("an object's header is cut off");
+  return { kind, size, back, ref, data: at };
+}
+
+export { OFS_DELTA, REF_DELTA, TYPES, entryHeader };
+
+/**
+ * Objects out of entries a pack stored, made within the bounds indexPack takes them in by (the same zlib checks, no
+ * object over `max`): for reading a repository.
+ */
+export class EntryReader {
+  private strm = new ZStream();
+  constructor(private max: number) {
+    zlib.inflateInit2(this.strm, 15);
+  }
+
+  /** The `size` bytes the zlib data at `at` of `bytes` (to its end) inflates to; `block` is called for each deflate block past the first. */
+  inflate(bytes: Uint8Array, at: number, size: number, block: () => void = () => {}): Uint8Array {
+    if (size > this.max) throw tooBig("an object", size, this.max);
+    const out = new Uint8Array(size);
+    inflateInto(this.strm, bytes, at, out, 0, block, bytes.byteLength);
+    return out;
+  }
+
+  /** `delta` applied to `base`. */
+  apply(delta: Uint8Array, base: Uint8Array): Uint8Array {
+    return applyDelta(delta, base, this.max, (size) => [new Uint8Array(size), 0])[0];
+  }
 }
 
 /** Compares 20-byte ids: `a` at `ai`, `b` at `bi`, from byte `from`. */
@@ -371,7 +437,7 @@ type Held = Base & { refs: number; whole?: Uint8Array };
 export async function indexPack(
   pack: Uint8Array,
   { max, external, keep = max, budget = PACK_BUDGET }: { max: number; external: (oid: string) => Promise<Base | undefined>; keep?: number; budget?: number },
-): Promise<{ pack: Uint8Array; idx: Uint8Array; objects: number; spent: number; allocated: number }> {
+): Promise<{ pack: Uint8Array; idx: Uint8Array; objects: number; spent: number; allocated: number; entries: PackEntries }> {
   if (pack.byteLength < 32 || pack[0] !== 0x50 || pack[1] !== 0x41 || pack[2] !== 0x43 || pack[3] !== 0x4b) throw bad("no PACK header");
   const head = new DataView(pack.buffer, pack.byteOffset, 12);
   const version = head.getUint32(4);
@@ -412,6 +478,8 @@ export async function indexPack(
   let bases = new Int32Array(cap);
   let blocks = new Uint32Array(cap);
   let depths = new Uint8Array(cap);
+  /** Each object's type, once known (a delta's is its base's). */
+  let types = new Uint8Array(cap);
   let ids = new Uint8Array(cap * 20);
   const grow = (to = cap * 2) => {
     cap = to;
@@ -420,7 +488,7 @@ export async function indexPack(
       b.set(a);
       return b;
     };
-    [starts, kinds, bases, blocks, depths, ids] = [more(starts, cap), more(kinds, cap), more(bases, cap), more(blocks, cap), more(depths, cap), more(ids, cap * 20)];
+    [starts, kinds, bases, blocks, depths, types, ids] = [more(starts, cap), more(kinds, cap), more(bases, cap), more(blocks, cap), more(depths, cap), more(types, cap), more(ids, cap * 20)];
   };
   /** A ref-delta's base id, as it is in the pack (right before its zlib data). */
   const refs = new List();
@@ -472,6 +540,7 @@ export async function indexPack(
     }
     starts[n] = start;
     kinds[n] = kind;
+    types[n] = kind < OFS_DELTA ? kind : 0;
     bases[n] = -1;
     if (kind === OFS_DELTA) {
       c = pack[at++];
@@ -606,13 +675,13 @@ export async function indexPack(
     const delta = pool.take(size);
     inflateInto(strm, pack, data, delta, 0, counted);
     spend(deltaSizes(delta)[1]);
-    const [out, from] = applyDelta(pool, delta, base, max);
+    const [out, from] = applyDelta(delta, base.bytes, max, (size) => objectBuffer(pool, base.type, size));
     pool.give(delta);
     return { type: base.type, bytes: out.subarray(from), whole: out, refs: 1 };
   };
   let lookups = 0;
   /** Bases from the repository, to be added to the pack whole: each one's entry (its header and zlib data) by id. */
-  const fixes = new Map<string, Uint8Array>();
+  const fixes = new Map<string, { type: ObjectType; entry: Uint8Array }>();
   let fixedBytes = 0;
   /** `oid` from the repository, if it holds it: at most OUTSIDE_MAX looks a pack, each counted, and at most `max` bytes of what they find. */
   const lookUp = async (oid: string): Promise<Held | undefined> => {
@@ -630,7 +699,7 @@ export async function indexPack(
       const entry = new Uint8Array(head.byteLength + data.byteLength);
       entry.set(head);
       entry.set(data, head.byteLength);
-      fixes.set(oid, entry);
+      fixes.set(oid, { type: got.type, entry });
     }
     return { ...got, refs: 0 };
   };
@@ -739,6 +808,7 @@ export async function indexPack(
       const depth = (base < 0 ? 0 : depths[base]) + 1;
       if (depth > DEPTH_MAX) throw new PackError(`this pack's deltas chain more than ${DEPTH_MAX} deep: push with git -c pack.depth=${DEPTH_MAX}`);
       depths[e] = depth;
+      types[e] = TYPES.indexOf(hand.type);
       const out = madeFrom(e, hand);
       await name(e, out.whole!);
       made++;
@@ -791,13 +861,14 @@ export async function indexPack(
   let wholeEnd = end;
   if (fixes.size) {
     let size = end;
-    for (const entry of fixes.values()) size += entry.byteLength;
+    for (const { entry } of fixes.values()) size += entry.byteLength;
     whole = new Uint8Array(size + 20);
     whole.set(pack.subarray(0, end));
     new DataView(whole.buffer).setUint32(8, count + fixes.size);
     if (n + fixes.size > cap) grow(n + fixes.size);
-    for (const [oid, entry] of fixes) {
+    for (const [oid, { type, entry }] of fixes) {
       starts[n] = wholeEnd;
+      kinds[n] = types[n] = TYPES.indexOf(type);
       for (let b = 0; b < 20; b++) ids[n * 20 + b] = parseInt(oid.slice(2 * b, 2 * b + 2), 16);
       whole.set(entry, wholeEnd);
       wholeEnd += entry.byteLength;
@@ -825,5 +896,35 @@ export async function indexPack(
   for (let k = 0; k < u; k++, w += 4) view.setUint32(w, starts[order[k]]);
   out.set(whole.subarray(wholeEnd), w);
   out.set(new Uint8Array(await crypto.subtle.digest("SHA-1", out.subarray(0, w + 20))), w + 20);
-  return { pack: whole, idx: out, objects: u, spent, allocated: pool.allocated };
+  const entries: PackEntries = {
+    count: n,
+    ids,
+    starts,
+    end: wholeEnd,
+    types,
+    depths,
+    baseOf: (i) => {
+      if (kinds[i] === OFS_DELTA) return ids.subarray(bases[i] * 20, bases[i] * 20 + 20);
+      if (kinds[i] !== REF_DELTA) return undefined;
+      const at = headerAt(starts[i])[2] - 20;
+      return whole.subarray(at, at + 20);
+    },
+  };
+  return { pack: whole, idx: out, objects: u, spent, allocated: pool.allocated, entries };
+}
+
+/** Each entry of a pack indexPack took in, by its place: what a server's object store keeps of each (backend/objects.ts). */
+export interface PackEntries {
+  count: number;
+  /** Each one's object id, 20 bytes each. */
+  ids: Uint8Array;
+  /** Where each one starts; each ends where the next starts, the last at `end` (where the pack's checksum starts). */
+  starts: Uint32Array;
+  end: number;
+  /** Each object's type, 1 to 4 (commit, tree, blob, tag): a delta's is its base's. */
+  types: Uint8Array;
+  /** How deep in a chain of deltas each is: 0 for a whole object. */
+  depths: Uint8Array;
+  /** A delta's base id, 20 bytes; undefined for a whole object. */
+  baseOf(i: number): Uint8Array | undefined;
 }
