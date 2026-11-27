@@ -532,7 +532,11 @@ export async function indexPack(
       base = await external(oid);
       if (base) spend(base.bytes.byteLength);
     }
-    if (!base) continue;
+    if (!base) {
+      // Looked for once for all the deltas on it.
+      while (k + 1 < refs.n && compareIds(pack, refsAt[k + 1], pack, refsAt[k]) === 0) k++;
+      continue;
+    }
     const [rFrom, rTo] = takeRefs(pack, refsAt[k]);
     await descend(-1, oid, base, 0, 0, rFrom, rTo);
   }
