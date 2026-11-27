@@ -18,6 +18,8 @@
 //   appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard url>]
 //                 the server env (not NEXT_PUBLIC_*) of a Next.js app's .env files, for
 //                 its server Worker in the appOS cloud; signed with the app's key, never bundled
+//   appos git-setup [<appOS origin>]
+//                 makes git sign in to appOS's files through `appos git-credential` (below)
 //   appos git-credential <get|store|erase>
 //                 git's credential helper for files' repositories: `git clone <appOS>/<handle>/<name>.git`
 //                 signs in to that one file through appOS's OAuth server (docs/oauth.md, "git")
@@ -31,10 +33,10 @@
 // did:key, origin and data across pushes.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, hostname } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -61,8 +63,10 @@ function usage(code = 1) {
       "  appos origin <did>\n" +
       "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
       "             the app server's env (not NEXT_PUBLIC_*), for its server Worker in the appOS cloud\n" +
+      "  appos git-setup [<appOS origin>]\n" +
+      "             git signs in to appOS's files (git clone <appOS>/<handle>/<name>.git) through appos git-credential\n" +
       "  appos git-credential <get|store|erase>\n" +
-      "             git's credential helper for files' repositories (git clone <appOS>/<handle>/<name>.git)\n" +
+      "             git's credential helper (git runs it)\n" +
       "  appos --version\n" +
       "  token: --token, $APPOS_TOKEN, or .appos-token in the appOS repo\n" +
       "  url:   --url, $APPOS_URL, default http://localhost:10031\n" +
@@ -1069,9 +1073,9 @@ async function secrets(target, opts) {
 // helper, and the helper signs in to that one file through appOS's OAuth server: the person allows it on appOS's own
 // page (a browser), PKCE S256, a loopback redirect, `appos_via: "git"`. It keeps each file's tokens in
 // ~/.config/appos/git/ (0600) and hands git the access token as the password (git sends Basic; appOS reads a file
-// token there). It never prints a token or puts one in a URL. git runs it for appOS's origin, with the path:
-// credential.<origin>.helper and credential.<origin>.useHttpPath true.
+// token there). It never prints a token or puts one in a URL. `appos git-setup` points git at it.
 
+const DEFAULT_CLOUD = "https://appos.assistant-ui.workers.dev";
 /** The user name git sends with the token; appOS reads only the password. */
 const GIT_USERNAME = "appos";
 /** A token with less than this left isn't handed out: a clone or push that starts on it should finish on it. */
@@ -1109,7 +1113,7 @@ function parseCredential(text) {
  * The repository git asks about, as appOS names the resource: the origin and the file's path plus `.git`, each
  * segment encoded as the cloud encodes it. Undefined for a URL this helper never sends a token to: plain http except
  * to this machine (a local appOS). git decodes the path before it sends it; it sends one only with
- * credential.useHttpPath.
+ * credential.useHttpPath, which `appos git-setup` sets.
  */
 function gitTarget(cred) {
   const { protocol, host, path } = cred;
@@ -1126,7 +1130,7 @@ function gitTarget(cred) {
   } catch {
     return undefined;
   }
-  if (!path) throw new GitError(`git didn't say which repository on ${host} it wants: git config --global credential.${origin}.useHttpPath true`);
+  if (!path) throw new GitError(`git didn't say which repository on ${host} it wants. Run appos git-setup ${origin}, which sets credential.useHttpPath.`);
   const segments = path.split("/").filter(Boolean);
   if (segments.length < 2 || segments.some((s) => s === "." || s === "..")) return undefined;
   const resource = `${origin}/${segments.map(encodeURIComponent).join("/")}`;
@@ -1405,6 +1409,51 @@ async function gitCredential(action) {
   }
 }
 
+const shellQuote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** This Node as PATH names it (a stable link like /opt/homebrew/bin/node, not a versioned folder an upgrade removes). */
+function nodePath() {
+  const real = realpathSync(process.execPath);
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, process.platform === "win32" ? "node.exe" : "node");
+    try {
+      if (realpathSync(candidate) === real) return candidate;
+    } catch {}
+  }
+  return process.execPath;
+}
+
+/**
+ * Points git (global config) at this helper for one appOS: its helper list for that origin starts empty (so a
+ * keychain helper from the system config doesn't keep appOS's tokens), then this one, with the path, since tokens are
+ * per file. Running it again replaces what it wrote.
+ */
+function gitSetup(target) {
+  const raw = (target ?? process.env.APPOS_CLOUD_URL ?? DEFAULT_CLOUD).replace(/\/+$/, "");
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    die(`${raw} is not a URL. Give appOS's origin, like ${DEFAULT_CLOUD}.`);
+  }
+  if (u.origin !== raw) die(`Give appOS's origin only, like ${DEFAULT_CLOUD}.`);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname))) die("git signs in to appOS over https (or http to this machine).");
+  const helper = `!${shellQuote(nodePath())} ${shellQuote(realpathSync(fileURLToPath(import.meta.url)))} git-credential`;
+  const key = `credential.${u.origin}`;
+  const git = (...args) => execFileSync("git", ["config", "--global", ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    git("--unset-all", `${key}.helper`);
+  } catch {
+    // None yet.
+  }
+  git("--add", `${key}.helper`, "");
+  git("--add", `${key}.helper`, helper);
+  git(`${key}.useHttpPath`, "true");
+  console.log(`git signs in to ${u.origin} through appOS now: the first clone, fetch or push of a file's repository`);
+  console.log("opens appOS to allow it, once per file. Tokens are kept in ~/.config/appos/git/.");
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 if (cmd === "--version" || cmd === "version") {
   console.log(CLI_VERSION);
@@ -1422,4 +1471,5 @@ else if (cmd === "keygen" && opts._.length <= 1) keygen(opts._[0], opts);
 else if (cmd === "origin" && opts._.length === 1) origin(opts._[0], opts);
 else if (cmd === "secrets" && opts._.length === 1) await secrets(opts._[0], opts);
 else if (cmd === "git-credential" && opts._.length === 1) await gitCredential(opts._[0]);
+else if (cmd === "git-setup" && opts._.length <= 1) gitSetup(opts._[0]);
 else usage();

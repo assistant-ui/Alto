@@ -2,7 +2,7 @@
 // appOS OAuth server: the sign-in (PKCE, loopback redirect, state and iss), the cache (0600), erase, and the URLs it
 // never sends a token to. tests/cloud/git-credential.spec.ts runs it with real git against
 // the real server.
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -228,7 +228,7 @@ describe("what it never signs in to", () => {
     expect((await helper("get", { protocol: "http", host: host(), path: "ada" }).done).stdout).toBe("");
     const nopath = await helper("get", { protocol: "https", host: "appos.example" }).done;
     expect(nopath.stdout).toBe("");
-    expect(nopath.stderr).toContain("credential.https://appos.example.useHttpPath true");
+    expect(nopath.stderr).toContain("credential.useHttpPath");
     expect(as.tokens).toBe(tokens);
   });
 
@@ -236,5 +236,21 @@ describe("what it never signs in to", () => {
     const got = await helper("store", { protocol: "https", host: "appos.example", path: REPO, username: "x", password: "csg_secret" }).done;
     expect(got.code).toBe(0);
     expect(() => readdirSync(join(home, ".config/appos/git"))).toThrow();
+  });
+});
+
+describe("appos git-setup", () => {
+  it("points git at the helper for one appOS, with the path, ahead of any system keychain; again replaces it", async () => {
+    const env = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: join(home, ".gitconfig") };
+    const setup = () => execFileSync(process.execPath, [CLI, "git-setup", "https://appos.example"], { env, encoding: "utf8" });
+    expect(setup()).toContain("https://appos.example");
+    setup();
+    const get = (key: string) => execFileSync("git", ["config", "--global", "--get-all", key], { env, encoding: "utf8" }).split("\n").slice(0, -1);
+    const helpers = get("credential.https://appos.example.helper");
+    expect(helpers).toHaveLength(2);
+    expect(helpers[0]).toBe("");
+    expect(helpers[1]).toMatch(/^!'.+node(\.exe)?' '.+appos\.mjs' git-credential$/);
+    expect(get("credential.https://appos.example.usehttppath")).toEqual(["true"]);
+    expect(() => execFileSync(process.execPath, [CLI, "git-setup", "http://appos.example"], { env, stdio: "pipe" })).toThrow(/https/);
   });
 });

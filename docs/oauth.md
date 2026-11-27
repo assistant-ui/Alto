@@ -130,12 +130,43 @@ Only appOS's own sheet calls it. A CLI's or an agent's token is refused (403), a
 because the shell's relay refuses it like `_delete` (`shellOnly`, src/lib/backend.ts). `_info` now also says `me`,
 the caller's own id, so the sheet can tell your agents from others'.
 
-## For the git credential helper and the CLI (the next builder)
+## git
 
-- `git-credential-appos` asks for a token for the repository's address as `resource`, for example
-  `https://appos.assistant-ui.workers.dev/simon/engine.git`. It registers through a client metadata document with
-  `"appos_via": "git"` and a loopback redirect URI. It hands git the access token as the password (git sends Basic).
-  The edge reads a Basic password that is an appOS file token as that token. It refreshes with the refresh token
-  before the hour is up.
-- The device-login CLI path folded into OAuth: the same endpoints with `"appos_via": "cli"`.
-- Neither needs anything new in the server. Both are clients of the endpoints above.
+`appos git-credential` (scripts/appos.mjs) is git's credential helper for files' repositories:
+`git clone <origin>/<handle>/<folders>/<name>.git` works for a member of a file nobody opened to the web, after a
+one-time setup.
+
+```sh
+node scripts/appos.mjs git-setup                 # or: appos git-setup [<appOS origin>]
+git clone https://appos.assistant-ui.workers.dev/simon/engine.git
+```
+
+- **Setup** writes git's global config for that origin: `credential.<origin>.helper` set to `""` (so a keychain helper
+  from the system config never holds appOS's tokens), then `!'<node>' '<appos.mjs>' git-credential`, and
+  `credential.<origin>.useHttpPath true`, since a token is for one file. Running it again replaces what it wrote.
+- **get:** the repository's resource is git's protocol, host and path, each segment encoded as the cloud encodes it.
+  The helper answers from its cache (a token with more than 5 minutes left), or signs in: appOS's metadata
+  (its issuer must be the origin git talks to, and every endpoint must be on it), PKCE S256, a loopback redirect on
+  `127.0.0.1` at a free port, `resource` the repository, `appos_via: "git"`. It prints the consent page's URL and
+  opens a browser unless there is none (`APPOS_NO_BROWSER`, SSH, Linux without a display). The redirect counts only
+  with the sign-in's `state`, and only with `iss` this issuer (RFC 9207). It waits 5 minutes. git gets `username=appos`,
+  the access token as `password`, and `password_expiry_utc`.
+- **Client:** the helper registers itself once per appOS (RFC 7591: `git on <hostname>`, native, loopback,
+  `appos_via: "git"`), so the consent page shows it as unverified. `APPOS_GIT_CLIENT_ID` names a client metadata
+  document instead. appOS's own hosts can't publish one, so none is published yet.
+- **Tokens** live in `~/.config/appos/git/` (0700), one file per resource (0600), written whole. Never printed, never
+  in a URL, never in the repository's config.
+- **erase** (git's answer to a 401 with the token it was given): the token goes, with its refresh token, and appOS is
+  told (RFC 7009), so the Share sheet doesn't list an agent nobody holds. A password the helper didn't give leaves its
+  tokens alone.
+  Without a password (`git credential reject` by hand), everything for that repository goes. **store** keeps nothing.
+- **Never:** a token for plain http except to this machine, or for a URL with no repository path.
+- **Not yet:**
+  - refreshing: a token is good for an hour, then git asks the person again;
+  - over SSH, the browser that allows it must reach the helper's loopback port (no paste-back);
+  - a push over 1 MB: an agent's request body is capped at 1 MB ("At a file's address"), so git gets 413. The open
+    web's path streams up to the build's `maxBody`; an agent's doesn't yet.
+- Tests: `tests/unit/git-credential.test.ts` (a mock appOS), `tests/cloud/git-credential.spec.ts` (stock git
+  against the cloud stack: clone, push, fetch, revoke and erase, a non-member, a viewer).
+
+The device-login CLI path (docs/backend.md, "CLI sign-in") is unchanged; it is not folded into these endpoints yet.

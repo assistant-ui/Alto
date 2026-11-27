@@ -275,6 +275,13 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   Fetch and clone speak protocol v2 (git 2.26+, or `-c protocol.version=2`);
   push is receive-pack, its pack stored as it came, refs moved by
   compare-and-swap in one transaction (`backend/smart-http.ts`).
+- **Members, signed in:** a repository nobody opened to the web clones for
+  its members through appOS's own sign-in. Once per machine,
+  `node scripts/appos.mjs git-setup` (or `appos git-setup`) points git at
+  `appos git-credential`; the first clone of each file opens appOS to allow
+  git there, and the helper keeps and refreshes that file's token
+  (docs/oauth.md, "git"). The token is the file's: the person's role, capped
+  on every request, listed and revoked in the Share sheet.
 - **Auth:** git access tokens each member makes in the app (Clone → Git
   access tokens), per repository, stored hashed and shown once, given as the
   HTTP password (any user name). Owners and editors push; viewers fetch (a
