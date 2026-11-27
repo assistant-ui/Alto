@@ -44,8 +44,10 @@ jobs:
       - run: pnpm test:e2e --retries=2 --reporter=line
       # The cloud: dashboard, sandbox and cloud workers under wrangler dev
       # (Worker Loader and facets run locally) against a mock accounts
-      # issuer; see playwright.cloud.config.ts.
-      - run: pnpm test:cloud --retries=2 --reporter=line
+      # issuer; see playwright.cloud.config.ts. Runs even when e2e failed, so
+      # one e2e failure doesn't hide the cloud results.
+      - if: ${{ !cancelled() }}
+        run: pnpm test:cloud --retries=2 --reporter=line
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
