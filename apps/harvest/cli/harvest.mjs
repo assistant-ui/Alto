@@ -4,15 +4,19 @@
 //
 //   harvest "<text>" [--card <KEY>]   post it; prints the item's id
 //   harvest - [--card <KEY>]          the text from stdin (a log, a diff)
-//   harvest list [--status <s>] [--card <KEY>] [--since <when>] [--json]
-//   harvest mark <id> <status> --note "<why>" [--link <url|KEY>]...
+//   harvest list [--status <s>] [--card <KEY>] [--since <when>] [--changed-since <when>] [--json]
+//   harvest show <id> [--json]        one item, its whole text and its mark
+//   harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]...
 //   harvest url [<url>]               the address it posts to: print it, or save it
 //
 // The address is the file's own (Harvest's page shows it): HARVEST_URL, else
 // the one `harvest url <url>` saved in ~/.config/harvest/config.json.
 // Each post carries what it can find: the agent's session id, --card, the git
 // repository, commit and folder it runs in.
-// list and mark go to the same address: a webhook answers at most 2,000
+// A post's text is one quoted argument (or stdin): a bare first word that
+// reads like a command (`harvest show h_x`) is refused, not posted; after
+// `--` everything is text.
+// list, show and mark go to the same address: a webhook answers at most 2,000
 // characters, so list reads page by page (backend/index.ts).
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -24,13 +28,18 @@ const MAX_BYTES = 1024 * 1024;
 /** How much of one item's text list reads (a long log comes 2,000 characters a call). */
 const MAX_TEXT = 64 * 1024;
 const STATUSES = "new keep park kill fixed invalid needs-owner";
+const COMMANDS = ["list", "show", "mark", "url"];
+const ID = /^[A-Za-z0-9_-]{6,64}$/;
 const USAGE = `usage:
-  harvest "<text>" [--card <KEY>]   post it; prints the item's id
+  harvest "<text>" [--card <KEY>]   post it (quoted); prints the item's id
   harvest - [--card <KEY>]          the text from stdin
-  harvest list [--status <s>] [--card <KEY>] [--since <2h|3d|date>] [--json]
-                                    items, newest first, with their whole text
-  harvest mark <id> <status> --note "<why>" [--link <url|KEY>]...
-                                    triage one (fixed needs a --link; up to 3)
+  harvest list [--status <s>] [--card <KEY>] [--since <2h|3d|date>] [--changed-since <when>] [--json]
+                                    items, newest first, with their whole text;
+                                    --changed-since: only those whose status changed since
+  harvest show <id> [--json]        one item, with its whole text and its mark
+  harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]...
+                                    triage one: every status but keep needs a --note;
+                                    fixed also needs a --link (up to 3)
   harvest url [<url>]               print or save the address (HARVEST_URL overrides it)
 statuses: ${STATUSES}`;
 
@@ -141,73 +150,106 @@ async function triage(call) {
 /** Characters as Harvest counts them (code points). */
 const chars = (s) => [...s].length;
 
-function since(when) {
+function since(when, flag = "since") {
   const rel = /^(\d+)([mhdw])$/.exec(when);
   if (rel) return Date.now() - Number(rel[1]) * { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 }[rel[2]];
   const at = Date.parse(when);
-  return Number.isNaN(at) ? die(`--since is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${when}.`, 2) : at;
+  return Number.isNaN(at) ? die(`--${flag} is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${when}.`, 2) : at;
 }
 
-async function list({ status, card, since: after, json }) {
-  const items = [];
-  let before;
-  do {
-    const page = await triage({ op: "list", status, card, since: after, before });
-    items.push(...page.items);
-    before = page.next;
-  } while (before !== undefined);
-  // A text too long for one answer comes cut: read the rest, up to MAX_TEXT.
-  for (const item of items) {
-    while (chars(item.text) < Math.min(item.size, MAX_TEXT)) {
-      const part = await triage({ op: "get", id: item.id, from: chars(item.text) });
-      if (!part.text) break;
-      item.text += part.text;
-    }
+/** A text too long for one answer comes cut: read the rest, up to MAX_TEXT. */
+async function readRest(item) {
+  while (chars(item.text) < Math.min(item.size, MAX_TEXT)) {
+    const part = await triage({ op: "get", id: item.id, from: chars(item.text) });
+    if (!part.text) break;
+    item.text += part.text;
   }
-  if (json) return void process.stdout.write(`${JSON.stringify(items, null, 2)}\n`);
-  if (!items.length) return void process.stderr.write("No items.\n");
+}
+
+function print(items) {
   const indent = (s) => s.replace(/\s+$/, "").replace(/^/gm, "  ");
   for (const i of items) {
     const head = [i.id, i.status, i.card, i.created.slice(0, 16).replace("T", " ")].filter(Boolean).join("  ");
     const cut = chars(i.text) < i.size ? `\n  [… cut: ${i.size} characters in all]` : "";
-    const mark = i.note ? `\n  -> ${i.status}: ${i.note}${i.links ? ` (${i.links.join(", ")})` : ""}` : "";
+    const mark = i.note || i.links ? `\n  -> ${i.status}:${i.note ? ` ${i.note}` : ""}${i.links ? ` (${i.links.join(", ")})` : ""}` : "";
     process.stdout.write(`${head}\n${indent(i.text)}${cut}${mark}\n\n`);
   }
+}
+
+async function list({ status, card, since: after, changedSince, json }) {
+  const items = [];
+  let before;
+  do {
+    const page = await triage({ op: "list", status, card, since: after, changedSince, before });
+    items.push(...page.items);
+    before = page.next;
+  } while (before !== undefined);
+  for (const item of items) await readRest(item);
+  if (json) return void process.stdout.write(`${JSON.stringify(items, null, 2)}\n`);
+  if (!items.length) return void process.stderr.write("No items.\n");
+  print(items);
+}
+
+/** One item by id. A Harvest from before list took `id` lists everything: then this reads pages until it finds it. */
+async function show(id, { json }) {
+  let before;
+  do {
+    const page = await triage({ op: "list", id, before });
+    const item = page.items.find((i) => i.id === id);
+    if (item) {
+      await readRest(item);
+      if (json) return void process.stdout.write(`${JSON.stringify(item, null, 2)}\n`);
+      return print([item]);
+    }
+    before = page.next;
+  } while (before !== undefined);
+  die(`No item ${id} in this Harvest.`);
 }
 
 async function main(argv) {
   const words = [];
   const flags = { link: [] };
+  /** After a leading `--`, the words are a post's text, whatever they say. */
+  let literal = false;
   const value = (i) => argv[i] ?? die(USAGE, 2);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
+      literal = words.length === 0;
       words.push(...argv.slice(i + 1));
       break;
     }
     const [flag, inline] = a.startsWith("--") ? a.slice(2).split(/=(.*)/s) : [];
     if (flag === "json") flags.json = true;
     else if (flag === "link") flags.link.push(inline ?? value(++i));
-    else if (["card", "status", "since", "note"].includes(flag)) flags[flag] = inline ?? value(++i);
+    else if (["card", "status", "since", "changed-since", "note"].includes(flag)) flags[flag] = inline ?? value(++i);
     else if (a === "-h" || a === "--help" || a === "help") return void process.stdout.write(`${USAGE}\n`);
     else if (a.startsWith("--")) die(`harvest doesn't take ${a}.\n${USAGE}`, 2);
     else words.push(a);
   }
+  const command = literal ? undefined : words[0];
   const only = (...allowed) => {
     const extra = Object.keys(flags).find((f) => !allowed.includes(f) && (f === "link" ? flags.link.length : true));
-    if (extra) die(`${words[0] === "list" || words[0] === "mark" ? `harvest ${words[0]}` : "A post"} doesn't take --${extra}.\n${USAGE}`, 2);
+    if (extra) die(`${COMMANDS.includes(command) ? `harvest ${command}` : "A post"} doesn't take --${extra}.\n${USAGE}`, 2);
   };
-  if (words[0] === "list" && words.length === 1) {
-    only("status", "card", "since", "json");
-    return list({ ...flags, since: flags.since && since(flags.since) });
+  if (command === "list" && words.length === 1) {
+    only("status", "card", "since", "changed-since", "json");
+    const changed = flags["changed-since"];
+    return list({ ...flags, since: flags.since && since(flags.since), changedSince: changed && since(changed, "changed-since") });
   }
-  if (words[0] === "mark" && words.length === 3) {
+  if (command === "show" && words.length === 2) {
+    only("json");
+    if (!ID.test(words[1])) die(`${words[1]} isn't an item's id (h_…).`, 2);
+    return show(words[1], flags);
+  }
+  if (command === "mark" && words.length === 3) {
     only("note", "link");
-    if (!flags.note?.trim()) die(`harvest mark needs --note "<why>".`, 2);
-    const done = await triage({ op: "mark", id: words[1], status: words[2], note: flags.note, ...(flags.link.length && { links: flags.link }) });
+    const note = flags.note?.trim();
+    if (!note && words[2] !== "keep") die(`harvest mark ${words[2]} needs --note "<why>": every status but keep says why.`, 2);
+    const done = await triage({ op: "mark", id: words[1], status: words[2], ...(note && { note }), ...(flags.link.length && { links: flags.link }) });
     return void process.stdout.write(`${done.id} ${done.status}\n`);
   }
-  if (words[0] === "url" && words.length <= 2) {
+  if (command === "url" && words.length <= 2) {
     only();
     if (words.length === 1) {
       const url = address();
@@ -221,6 +263,10 @@ async function main(argv) {
     chmodSync(file, 0o600);
     return void process.stdout.write(`Saved to ${file}\n`);
   }
+  // A command with the wrong words, or a bare first word that reads like one (show, get, status): not a post.
+  if (COMMANDS.includes(command)) die(`harvest ${command}: wrong arguments.\n${USAGE}`, 2);
+  if (command !== undefined && /^[a-z][a-z-]*$/.test(command))
+    die(`harvest has no command "${command}" (it has ${COMMANDS.join(", ")}), so this wasn't posted. To post it, quote the whole text: harvest "${words.join(" ")}" (or harvest -- ${words.join(" ")}).`, 2);
   only("card");
   const text = words.length === 1 && words[0] === "-" ? await readStdin() : words.join(" ");
   if (!text.trim()) die(USAGE, 2);

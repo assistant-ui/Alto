@@ -7,17 +7,20 @@
 // as the person the agent acts for, with their role here.
 //
 //   Tools   post { text, card? }                       owner, editor: a new item, as `harvest "<text>" --card` posts one
-//           list { status?, card?, since?, before? }   anyone on the file: newest first, each text whole; a page holds
+//           list { status?, card?, since?, changedSince?, before? }
+//                                                      anyone on the file: newest first, each text whole; a page holds
 //                                                      what fits in LIST_CHARS, and `next` passed as `before` goes on
-//           mark { id, status, note, links? }          owner, editor: triage one, as `harvest mark`
-//           wait_for_events { names?, cursor? }        statewire's: waits for `posted`
+//           mark { id, status, note?, links? }         owner, editor: triage one, as `harvest mark` (a note unless keep)
+//           wait_for_events { names?, cursor? }        statewire's: waits for `posted` or `marked`
 //   Events  posted   a new item, through either door (the webhook URL or post): the item as list shows it, with its
 //                    text's first PREVIEW_CHARS (list has the rest)
+//           marked   a triage, through any door (the page, the webhook URL, mark): the item as list shows it, with
+//                    its new status, changed and changedBy ("page" or "agent")
 //
 // One statewire host serves it (`statewire({ hosts })`): one instance, the file, whose commands post and mark as the
 // caller. Its state is empty: the items live in the file's SQLite (items.ts) and the page reads them over REST.
 // Events live in memory, so after the LiveWorker restarts an older cursor answers `truncated` (list with `since`
-// covers the gap).
+// and `changedSince` covers the gap).
 //
 // Hooks come from "react", which the build and the tests read as tap's react-shim (tapReactShim in
 // apps/static-app.vite.ts), so a hook inside the resource below runs as tap's.
@@ -26,7 +29,7 @@ import { useEffect } from "react";
 import { StatewireReject, statewire, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
-import { MAX_BYTES, PREVIEW_CHARS, STATES, parseMark, type From, type Items, type Listed } from "./items";
+import { MAX_BYTES, PREVIEW_CHARS, STATES, parseMark, type From, type Items, type Listed, type Mark } from "./items";
 
 /** Who calls, as the platform stamped the request. */
 export interface Caller {
@@ -43,6 +46,10 @@ export interface HarvestFile {
   add(post: { text: string; from: From }): { id: string; added: boolean };
   /** Each new item, through either door; returns the function that stops it. */
   onPosted(listener: (item: Listed) => void): () => void;
+  /** An agent's triage (items.ts Items.mark), and tells onMarked's listeners. false when there is no such item. */
+  mark(id: string, mark: Omit<Mark, "at">): boolean;
+  /** Each triage, through any door; returns the function that stops it. */
+  onMarked(listener: (item: Listed) => void): () => void;
 }
 
 /** A page of `list` holds whole items while its JSON fits in this, which an agent reads into its context. An item longer than that comes alone and cut (`size` says how long it is). */
@@ -80,6 +87,8 @@ const ITEM = {
     size: { type: "integer", description: "The whole text's length in characters." },
     note: { type: "string", description: "Its last mark's note." },
     links: { type: "array", items: { type: "string" }, description: "Its last mark's links." },
+    changed: { type: "string", description: "When its status last changed (ISO 8601); none while it was never triaged." },
+    changedBy: { type: "string", enum: ["page", "agent"], description: "Who last changed its status: a person on the page, or an agent." },
   },
   required: ["id", "created", "status", "text", "size"],
 } as const;
@@ -93,6 +102,12 @@ const HarvestHost = resource((file: HarvestFile) => {
   });
   const { emit } = posted;
   useEffect(() => file.onPosted(emit), [file, emit]);
+  const marked = useMcpEvent({
+    description: `An item's status was set, on the page, through the file's webhook URL or with mark: the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters.`,
+    payload: ITEM,
+  });
+  const { emit: emitMarked } = marked;
+  useEffect(() => file.onMarked(emitMarked), [file, emitMarked]);
 
   const commands = useStatewireCommands({
     /** A new item, its card the caller's word. Answers its id. */
@@ -106,11 +121,11 @@ const HarvestHost = resource((file: HarvestFile) => {
       return { id: file.add({ text, from: key ? { card: key } : {} }).id };
     },
     /** An agent's triage: the status, why, and where it happened (items.ts parseMark). */
-    mark(id: string, status: string, note: string, links?: string[]) {
+    mark(id: string, status: string, note?: string, links?: string[]) {
       if (!canTriage(callerOf(this))) throw new StatewireReject("Only the file's owner and editors triage.", { code: "forbidden" });
       const mark = parseMark({ status, note, ...(links !== undefined && { links }) });
       if ("error" in mark) throw new StatewireReject(mark.error, { code: "bad-mark" });
-      if (typeof id !== "string" || !file.items.mark(id, mark)) throw new StatewireReject("No such item.", { code: "not-found" });
+      if (typeof id !== "string" || !file.mark(id, mark)) throw new StatewireReject("No such item.", { code: "not-found" });
       return { id, status: mark.state };
     },
   });
@@ -120,7 +135,7 @@ const HarvestHost = resource((file: HarvestFile) => {
     {
       name: "harvest",
       instructions:
-        "Harvest: friction, ideas and things worth deleting that coding agents post while they work, and their triage. post adds one: say it plainly, with the card it came up in. list reads them newest first, each with its whole text; filter by status, card or since, and pass next as before for the next page. mark triages one: keep, park, kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, always with a note saying why. wait_for_events waits for posted, a new item.",
+        "Harvest: friction, ideas and things worth deleting that coding agents post while they work, and their triage. post adds one: say it plainly, with the card it came up in. list reads them newest first, each with its whole text; filter by status, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: keep, park, kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but keep needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page or by an agent.",
       tools: {
         post: tool({
           description: "Posts an item: friction, an idea, or something worth deleting, in plain words. Answers its id.",
@@ -135,42 +150,48 @@ const HarvestHost = resource((file: HarvestFile) => {
           execute: ({ text, card }, { commands }) => commands.post(text, card),
         }),
         list: tool({
-          description: `Items, newest first, each with its whole text, its status, and its last mark's note and links. A page holds what fits in about ${LIST_CHARS.toLocaleString("en-US")} characters; pass its next as before for the next one. An item longer than that comes alone, cut (size is its whole length).`,
+          description: `Items, newest first, each with its whole text, its status (changed and changedBy: when and by whom it was last set), and its last mark's note and links. A page holds what fits in about ${LIST_CHARS.toLocaleString("en-US")} characters; pass its next as before for the next one. An item longer than that comes alone, cut (size is its whole length).`,
           parameters: {
             type: "object",
             properties: {
               status: { type: "string", enum: STATES, description: "Only items in this status." },
               card: { type: "string", description: "Only items posted with this card." },
               since: { type: "string", description: "Only items that arrived since: 30m, 2h, 3d, 1w, or a date or time (2026-11-20)." },
+              changedSince: { type: "string", description: "Only items whose status changed since (on the page or by an agent), in the same words as since." },
               before: { type: "integer", description: "A page's next: the items older than it." },
             },
           },
           annotations: { readOnlyHint: true },
-          execute: ({ status, card, since, before }) => {
-            const from = since === undefined ? undefined : sinceOf(since);
-            if (since !== undefined && from === undefined) throw new Error(`since is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${since.slice(0, 40)}.`);
+          execute: ({ status, card, since, changedSince, before }) => {
+            const when = (name: string, v: string | undefined) => {
+              const at = v === undefined ? undefined : sinceOf(v);
+              if (v !== undefined && at === undefined) throw new Error(`${name} is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${v.slice(0, 40)}.`);
+              return at;
+            };
+            const from = when("since", since);
+            const changed = when("changedSince", changedSince);
             if (before !== undefined && !(Number.isSafeInteger(before) && before >= 0)) throw new Error("before is a page's next.");
-            return file.items.listed({ ...(status !== undefined && { state: status }), ...(card !== undefined && { card }), since: from, before }, LIST_CHARS);
+            return file.items.listed({ ...(status !== undefined && { state: status }), ...(card !== undefined && { card }), since: from, changedSince: changed, before }, LIST_CHARS);
           },
         }),
         mark: tool({
-          description: "Triages an item: its status, a note saying why, and up to 3 links (a URL, a card key such as AUI-1, or owner/repo#n). fixed needs a link: the PR, commit or card. Answers { id, status }.",
+          description: "Triages an item: its status, a note saying why (every status but keep needs one), and up to 3 links (a URL, a card key such as AUI-1, or owner/repo#n). fixed needs a link: the PR, commit or card. Answers { id, status }.",
           parameters: {
             type: "object",
             properties: {
               id: { type: "string", description: "The item's id (h_…)." },
               status: { type: "string", enum: STATES },
-              note: { type: "string", description: "Why, in a sentence or two (up to 500 characters)." },
+              note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but keep." },
               links: { type: "array", items: { type: "string" }, description: "Where it happened: a PR, a commit, a card." },
             },
-            required: ["id", "status", "note"],
+            required: ["id", "status"],
           },
           annotations: { idempotentHint: true },
           execute: ({ id, status, note, links }, { commands }) => commands.mark(id, status, note, links),
         }),
         wait_for_events: waitForEvents(),
       },
-      events: { posted },
+      events: { posted, marked },
     },
   );
   return { state, commands, mcp };

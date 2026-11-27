@@ -1,9 +1,10 @@
 // Harvest's items: what agents post, kept in the file's own SQLite, and the
 // state each one is triaged to. The file is the one place they live.
 //
-// Two triage them: a person on the page (list, setState), and an agent through
-// the webhook URL or the file's MCP server (listed and part to read, mark with
-// a note and links).
+// Two triage them: a person on the page (list), and an agent through the
+// webhook URL or the file's MCP server (listed and part to read). Every door
+// marks the same way (parseMark, mark): each status but keep says why, in a
+// note, and fixed also says where, in a link.
 
 /** Keep, park and kill are a person's buttons; an agent that triages also says fixed, invalid or needs-owner. */
 export const STATES = ["new", "keep", "park", "kill", "fixed", "invalid", "needs-owner"] as const;
@@ -31,7 +32,7 @@ const ID = /^[A-Za-z0-9_-]{6,64}$/;
 /** An http(s) URL, a card key (AUI-421) or a GitHub ref (assistant-ui/appOS#120). */
 const LINK = /^(?:https?:\/\/\S+|[A-Z][A-Z0-9]{0,15}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/;
 
-/** An agent's triage of an item: the state it set, why, and where it happened. A person's later triage keeps it. */
+/** The last triage of an item that said why: the state it set, the note, and where it happened. A keep without a note keeps it. */
 export interface Mark {
   state: State;
   note: string;
@@ -39,6 +40,9 @@ export interface Mark {
   /** When (ms). */
   at: number;
 }
+
+/** Who last set an item's status: a person on the page, or an agent (the webhook URL, MCP, a CLI's token). */
+export type By = "page" | "agent";
 
 export interface Item {
   id: string;
@@ -51,6 +55,9 @@ export interface Item {
   size: number;
   from: From;
   mark?: Mark;
+  /** When its status last changed (ms), and who changed it; none while it was never triaged. */
+  changed?: number;
+  changedBy?: By;
 }
 
 export interface Page {
@@ -74,14 +81,21 @@ export interface Listed {
   size: number;
   note?: string;
   links?: string[];
+  /** When its status last changed (ISO), and who changed it. */
+  changed?: string;
+  changedBy?: By;
 }
 
 export interface Query {
+  /** Only this item (harvest show). */
+  id?: string;
   state?: State;
   /** Only items posted with this --card. */
   card?: string;
   /** Only items that arrived at or after this (ms). */
   since?: number;
+  /** Only items whose status changed at or after this (ms). */
+  changedSince?: number;
   /** A page's `next`: only items older than it. */
   before?: number;
 }
@@ -122,11 +136,11 @@ export function parsePost(contentType: string | null, body: string): { text: str
   return { text, ...(id && { id }), from };
 }
 
-/** An agent's mark as it sends it: { status, note, links? }. */
+/** A mark as any door sends it: { status, note?, links? }. Every status but keep needs a note; fixed also needs a link. */
 export function parseMark(o: Record<string, unknown>): Omit<Mark, "at"> | { error: string } {
   if (!isState(o.status)) return { error: `status is one of ${STATES.join(", ")}.` };
   const note = typeof o.note === "string" ? o.note.trim() : "";
-  if (!note) return { error: "Say why in a note." };
+  if (!note && o.status !== "keep") return { error: "Say why in a note: every status but keep needs one." };
   // Its JSON, so an escaped note can't crowd a list's answer either.
   if (JSON.stringify(note).length > NOTE_CHARS + 2) return { error: `A note is at most ${NOTE_CHARS} characters.` };
   const links = o.links === undefined ? [] : o.links;
@@ -151,11 +165,13 @@ export class Items {
       state_at INTEGER
     )`);
     sql(`CREATE INDEX IF NOT EXISTS items_by_state ON items (state, seq)`);
-    try {
-      // An agent's mark (JSON), from build 3.
-      sql(`ALTER TABLE items ADD COLUMN mark TEXT`);
-    } catch {
-      // Added already.
+    // Columns later builds added: an agent's mark (JSON), from build 3; who last set the status (By), from build 4.
+    for (const column of ["mark TEXT", "state_by TEXT"]) {
+      try {
+        sql(`ALTER TABLE items ADD COLUMN ${column}`);
+      } catch {
+        // Added already.
+      }
     }
   }
 
@@ -167,9 +183,13 @@ export class Items {
   }
 
   /** Newest first, with each text's first `chars`. */
-  #select({ state, card, since, before }: Query, chars: number, limit: number): Record<string, unknown>[] {
+  #select({ id, state, card, since, changedSince, before }: Query, chars: number, limit: number): Record<string, unknown>[] {
     const where: string[] = [];
     const args: unknown[] = [];
+    if (id !== undefined) {
+      where.push("id = ?");
+      args.push(id);
+    }
     if (state) {
       where.push("state = ?");
       args.push(state);
@@ -182,12 +202,16 @@ export class Items {
       where.push("at >= ?");
       args.push(since);
     }
+    if (changedSince !== undefined) {
+      where.push("state_at >= ?");
+      args.push(changedSince);
+    }
     if (before !== undefined) {
       where.push("seq < ?");
       args.push(before);
     }
     return this.#sql(
-      `SELECT seq, id, at, state, substr(text, 1, ${chars}) AS text, length(text) AS size, src, mark FROM items ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ?`,
+      `SELECT seq, id, at, state, substr(text, 1, ${chars}) AS text, length(text) AS size, src, mark, state_at, state_by FROM items ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ?`,
       ...args,
       limit,
     );
@@ -239,25 +263,25 @@ export class Items {
 
   /** One item as an agent lists it, its text's first `chars` (the `posted` event's payload, backend/mcp.ts). */
   listedOne(id: string, chars: number): Listed | undefined {
-    const [row] = this.#sql(`SELECT id, at, state, substr(text, 1, ?) AS text, length(text) AS size, src, mark FROM items WHERE id = ?`, chars, id);
+    const [row] = this.#sql(`SELECT id, at, state, substr(text, 1, ?) AS text, length(text) AS size, src, mark, state_at, state_by FROM items WHERE id = ?`, chars, id);
     return row && listedOf(row);
   }
 
   /** One item with its whole text. */
   get(id: string): Item | undefined {
-    const [row] = this.#sql(`SELECT id, at, state, text, length(text) AS size, src, mark FROM items WHERE id = ?`, id);
+    const [row] = this.#sql(`SELECT id, at, state, text, length(text) AS size, src, mark, state_at, state_by FROM items WHERE id = ?`, id);
     return row && itemOf(row);
   }
 
-  /** Triage: false when there is no such item. */
-  setState(id: string, state: State, now = Date.now()): boolean {
-    return this.#sql(`UPDATE items SET state = ?, state_at = ? WHERE id = ? RETURNING id`, state, now, id).length > 0;
-  }
-
-  /** An agent's triage: the state, and its mark. false when there is no such item. */
-  mark(id: string, mark: Omit<Mark, "at">, now = Date.now()): boolean {
+  /**
+   * Triage, through any door, by `by`: the state, and the mark when it says something (a keep with no note and no
+   * links changes the state only, so the item keeps the reason it had). false when there is no such item.
+   */
+  mark(id: string, mark: Omit<Mark, "at">, by: By, now = Date.now()): boolean {
+    if (!mark.note && !mark.links.length)
+      return this.#sql(`UPDATE items SET state = ?, state_at = ?, state_by = ? WHERE id = ? RETURNING id`, mark.state, now, by, id).length > 0;
     const json = JSON.stringify({ ...mark, at: now });
-    return this.#sql(`UPDATE items SET state = ?, state_at = ?, mark = ? WHERE id = ? RETURNING id`, mark.state, now, json, id).length > 0;
+    return this.#sql(`UPDATE items SET state = ?, state_at = ?, state_by = ?, mark = ? WHERE id = ? RETURNING id`, mark.state, now, by, json, id).length > 0;
   }
 }
 
@@ -295,7 +319,18 @@ function fromOf(raw: unknown): From {
 
 function itemOf(r: Record<string, unknown>): Item {
   const mark = markOf(r.mark);
-  return { id: String(r.id), at: Number(r.at), state: isState(r.state) ? r.state : "new", text: String(r.text), size: Number(r.size), from: fromOf(r.src), ...(mark && { mark }) };
+  const by = r.state_by === "page" || r.state_by === "agent" ? r.state_by : undefined;
+  return {
+    id: String(r.id),
+    at: Number(r.at),
+    state: isState(r.state) ? r.state : "new",
+    text: String(r.text),
+    size: Number(r.size),
+    from: fromOf(r.src),
+    ...(mark && { mark }),
+    ...(typeof r.state_at === "number" && { changed: r.state_at }),
+    ...(by && { changedBy: by }),
+  };
 }
 
 /** Provenance that a list has room for: short (a card key, owner/repo), else left to the page. */
@@ -313,7 +348,9 @@ function listedOf(r: Record<string, unknown>): Listed {
     ...(repo && { repo }),
     text: item.text,
     size: item.size,
-    ...(item.mark && { note: item.mark.note }),
+    ...(item.mark?.note && { note: item.mark.note }),
     ...(item.mark && item.mark.links.length > 0 && { links: item.mark.links }),
+    ...(item.changed !== undefined && { changed: new Date(item.changed).toISOString() }),
+    ...(item.changedBy && { changedBy: item.changedBy }),
   };
 }

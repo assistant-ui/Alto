@@ -210,6 +210,53 @@ async function localLogs(sql: string): Promise<unknown[][]> {
   return ((await res.json()) as { result: { rows: unknown[][] } }).result.rows;
 }
 
+test("_info tells a spec a LiveWorker's longest call, to check against the CPU limit wrangler dev doesn't enforce", async () => {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+  const alice = await Frame.open(await Shell.as(`alice-${uniq()}`), app, "1.0.0");
+  const base = await alice.liveWorker();
+  const timing = async () => (await alice.json(`${base}/_info`)).body.test as { longestCallMs: number; cpuMs: number };
+  expect((await alice.json(`${base}/claims`)).status).toBe(200);
+  const quick = await timing();
+  expect(quick.cpuMs).toBe(5000);
+  expect(quick.longestCallMs).toBeLessThan(quick.cpuMs);
+  // Some 0.7 s of CPU on a laptop: wall time, the most it could have used.
+  expect((await alice.json(`${base}/burn?n=200000000`)).status).toBe(200);
+  const burnt = await timing();
+  expect(burnt.longestCallMs).toBeGreaterThan(Math.max(100, quick.longestCallMs));
+});
+
+/** A LiveWorker that fails as a deploy's reset fails it (Cloudflare's own words), on /reset always and on /once the first time. */
+const RESET_BACKEND = `
+import { DurableObject } from "cloudflare:workers";
+const RESET = "Durable Object reset because its code was updated.";
+export class Probe extends DurableObject {
+  async fetch(request) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path === "/count") return Response.json(this.ctx.storage.kv.get(url.searchParams.get("p")) ?? 0);
+    const n = (this.ctx.storage.kv.get(path) ?? 0) + 1;
+    this.ctx.storage.kv.put(path, n);
+    if (path === "/reset" || (path === "/once" && n === 1)) throw new Error(RESET);
+    return Response.json({ path, n });
+  }
+}`;
+
+test("a deploy's reset mid-request: a read goes again once and answers; a write, or a second reset, is 503 with Retry-After", async () => {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", backend: RESET_BACKEND });
+  const alice = await Frame.open(await Shell.as(`alice-${uniq()}`), app, "1.0.0");
+  const base = await alice.liveWorker();
+  // The read was cut off once: it went again, and the person never saw it.
+  expect((await alice.json(`${base}/once`)).body).toEqual({ path: "/once", n: 2 });
+  for (const init of [{}, { method: "POST", body: "{}" }]) {
+    const res = await alice.json(`${base}/reset`, init);
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe("1");
+    expect(res.body).toEqual({ error: "restarting", message: "appOS was updating. Try again." });
+  }
+  // The read reached the LiveWorker twice (the second reset is the 503), the write once.
+  expect((await alice.json(`${base}/count?p=/reset`)).body).toBe(3);
+});
+
 test("a LiveWorker that answers before reading a posted body leaves no late read behind; a body it reads arrives whole", async () => {
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
   const alice = await Frame.open(await Shell.as(`alice-${uniq()}`), app, "1.0.0");

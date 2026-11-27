@@ -3,7 +3,7 @@
 // AppEntry), refuses what it must, and nothing else broke. Production sign-in
 // waits for the origin client's key (docs/backend.md), so until then the
 // dashboard shows no sign-in. Run by hand:
-//   APPOS_LIVE=1 pnpm exec playwright test -c playwright.cloud.config.ts --project live
+//   APPOS_LIVE=1 pnpm exec playwright test -c playwright.cloud.config.ts --project=live
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

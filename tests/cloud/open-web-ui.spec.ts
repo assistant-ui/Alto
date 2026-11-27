@@ -3,14 +3,14 @@
 // opens the file at its address, and App info shows it and closes it.
 import { expect, test, type Page } from "@playwright/test";
 import { clickApp, dropFile, signInToCloud } from "../e2e/helpers";
-import { DASHBOARD, makeApp, newSigner } from "./apps";
+import { DASHBOARD, makeApp, newSigner, probePage } from "./apps";
 import { Frame, Shell } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
 
-/** appos.requestOpenWeb() from inside the app's frame, as appos-client sends it. */
-function askOpenWeb(page: Page, id: string) {
-  const frame = page.frames().find((f) => f !== page.mainFrame() && /\.localhost:\d+/.test(f.url()))!;
+/** appos.requestOpenWeb() from inside the app's own page (not its boot page, which navigates away), as appos-client sends it. */
+async function askOpenWeb(page: Page, id: string) {
+  const frame = await probePage(page);
   return frame.evaluate(
     (id) =>
       new Promise<Record<string, unknown>>((resolve) => {
@@ -32,7 +32,7 @@ test("appOS asks the owner to open a file to the web; Don't allow keeps it close
   await dropFile(page, "Repos.swbn", app.swbn);
   await expect(page.getByText("Added Repos")).toBeVisible();
   await clickApp(page, "Repos");
-  await expect.poll(() => page.frames().some((f) => /\.localhost:\d+/.test(f.url()))).toBe(true);
+  await probePage(page);
 
   // The file it opened is a LiveWorker in the cloud; it runs once.
   const mine = await Frame.open(await Shell.as(me), app, "1.0.0");

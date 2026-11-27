@@ -42,6 +42,7 @@
     "harvest:dev": "vite -c apps/harvest/vite.config.ts",
     "harvest:publish": "node scripts/app-publish.mjs harvest",
     "test:cloud": "playwright test -c playwright.cloud.config.ts",
+    "cloud:mcp": "node scripts/cloud-mcp.mjs",
     "desktop:install": "pnpm -C apps/desktop install",
     "desktop:dev": "pnpm -C apps/desktop install && pnpm -C apps/desktop dev",
     "desktop:demo": "pnpm -C apps/desktop install && pnpm -C apps/desktop demo",

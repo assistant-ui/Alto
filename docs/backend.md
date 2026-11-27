@@ -881,7 +881,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 | | |
 |---|---|
 | Request body from a frame | 1 MB |
-| CPU per invocation of app code | 5 s (`limits.cpuMs`) |
+| CPU per invocation of app code | 5 s (`limits.cpuMs`). wrangler dev doesn't enforce or measure it, so in the cloud suites `_info`'s `test.longestCallMs` gives a LiveWorker's longest call in wall time, an upper bound on its CPU for a call that waits on nothing (a push, a parse): a spec checks it against `test.cpuMs` |
 | Subrequests | 10,000 for a LiveWorker's facet. They are charged to a request the facet still has open, so a stream it holds (SSE) is charged every call made while it is open; the supervisor restarts the facet after 9,000 `env.appos` calls, or after one call failed on the cap, which ends its streams (clients reconnect) |
 | Instance storage (facet SQLite) | 256 MB; above it, writes get 507 (checked every 25 writes). At 80% the owner gets one notice in their appOS Inbox and the log a `storage-warning` line (again after it drops under 70%) |
 | LiveWorkers a user owns per app | 50 |
@@ -979,4 +979,10 @@ pnpm test:cloud          # the cloud suites, local
   2026-11-16. It rotates monthly (the 1st, 04:41 UTC); run it by hand for a
   leaked key. Without `AUI_ORIGIN_CLIENT_KEY`, the dashboard falls back to
   no sign-in.
-- Live checks after a deploy: `APPOS_LIVE=1 pnpm exec playwright test -c playwright.cloud.config.ts --project live`.
+- A deploy of the cloud resets the AppRunners that are running (Cloudflare
+  applies new code to an object that hasn't hibernated, and one a page
+  polls never does), and what was in flight fails with "Durable Object reset
+  because its code was updated." The edge sends a GET or HEAD once more on a
+  new stub; anything else gets 503 `restarting` with `Retry-After: 1`
+  (`cloud/runner-reset.ts`), never 500.
+- Live checks after a deploy: `APPOS_LIVE=1 pnpm exec playwright test -c playwright.cloud.config.ts --project=live`.

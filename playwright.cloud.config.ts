@@ -8,6 +8,10 @@ import { DEFAULT_PORT_BASE, portsFor, reservePortBase } from "./tests/cloud/port
 // (tests/cloud/mock-accounts.ts). The sandbox and the cloud share one wrangler
 // process; the dashboard reaches the cloud through wrangler's dev registry.
 //   pnpm test:cloud
+//   pnpm test:cloud tests/cloud/harvest-api.spec.ts --project=api   one file, one project
+// Name the project with `=` (or put the files first): Playwright 1.64 reads every
+// word after `--project ` as another project name, so `--project api <file>`
+// fails with Project(s) "<file>" not found.
 //
 // Ports come from one base (tests/cloud/ports.ts): by default the dashboard
 // on :10071, the sandbox and cloud on :10072 and mock accounts on :10125.
@@ -66,10 +70,10 @@ export default defineConfig({
   use: { baseURL: dashboard, ...devices["Desktop Chrome"] },
   projects: [
     { name: "api", testMatch: /(api|platform|share|livefile|live-workers|acl|upgrades|open-web|codestorage-git|codestorage-pack|drive|auth|oauth|agents|mcp|git-credential|signed-url)\.spec\.ts$/ },
-    { name: "e2e", testMatch: /(draw|path-ui|next|share-ui|share-sheet-ui|store-ui|markdown-link|accounts-ui|home-ui|delete-ui|host-files-ui|signout-ui|renewal-ui|open-web-ui|codestorage-ui|oauth-ui|agents-ui)\.spec\.ts$/ },
+    { name: "e2e", testMatch: /(draw|path-ui|next|share-ui|share-sheet-ui|store-ui|markdown-link|accounts-ui|home-ui|delete-ui|host-files-ui|signout-ui|renewal-ui|open-web-ui|codestorage-ui|harvest-ui|oauth-ui|agents-ui)\.spec\.ts$/ },
     // Home on a phone: long press for a file's menu, files whose app isn't here (WebKit, iPhone screen and touch).
     { name: "phone", testMatch: /(delete-ui|host-files-ui|oauth-ui|agents-ui)\.spec\.ts$/, use: { ...devices["iPhone 15"] } },
-    // By hand, after a deploy: APPOS_LIVE=1 … --project live (skips otherwise).
+    // By hand, after a deploy: APPOS_LIVE=1 … --project=live (skips otherwise).
     { name: "live", testMatch: /live\.spec\.ts$/ },
   ],
   // Playwright starts these one at a time, each once the one before answers.

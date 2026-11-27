@@ -1,9 +1,9 @@
 // Harvest's page: the file's items, newest first, for a person to triage.
-// Each item's first line is its title; the rest folds under it. An agent that
-// triages (harvest list / mark) leaves a mark: the state it set, its note and
-// links, shown under the item; the person's buttons still decide. Everything is
-// read from and written to the file's LiveWorker (backend/index.ts); nothing
-// is kept here.
+// Each item's first line is its title; the rest folds under it. Every triage
+// but keep says why: Park, Kill and putting an item back in New ask for a
+// reason first. The last reason (a person's, or an agent's from harvest mark,
+// with its links) shows under the item. Everything is read from and written to
+// the file's LiveWorker (backend/index.ts); nothing is kept here.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "appos-client";
 import type { Item, Mark, Page, State } from "../backend/items";
@@ -25,6 +25,12 @@ const ACTIONS: { state: State; label: string }[] = [
   { state: "park", label: "Park" },
   { state: "kill", label: "Kill" },
 ];
+/** What the reason field asks, and its button, for each state the page asks a reason for (every one but keep). */
+const ASK: Partial<Record<State, { question: string; button: string }>> = {
+  new: { question: "Why put it back in New?", button: "Reopen" },
+  park: { question: "Why park it?", button: "Park" },
+  kill: { question: "Why kill it?", button: "Kill" },
+};
 
 const nav = document.querySelector<HTMLElement>(".filter")!;
 const list = document.querySelector<HTMLElement>(".list")!;
@@ -41,6 +47,8 @@ const open = new Set<string>();
 /** Whole texts of items whose list entry was cut (a long log). */
 const whole = new Map<string, string>();
 const failed = new Map<string, string>();
+/** The item whose reason field is open, the state it would go to, and what's typed so far. */
+let asking: { id: string; to: State; note: string } | undefined;
 
 type Props = Record<string, unknown> & { className?: string };
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ...children: (Node | string | false | undefined)[]): HTMLElementTagNameMap[K] {
@@ -109,8 +117,41 @@ function markLink(link: string): Node {
 }
 
 function renderMark(mark: Mark): HTMLElement {
-  const links = mark.links.flatMap((l) => [" · ", markLink(l)]);
-  return el("div", { className: "mark", title: `An agent marked it ${new Date(mark.at).toLocaleString()}` }, el("span", { className: "marked" }, `${MARKED[mark.state]}:`), ` ${mark.note}`, ...links);
+  const links = mark.links.flatMap((l, i) => [mark.note || i ? " · " : " ", markLink(l)]);
+  return el("div", { className: "mark", title: `Marked ${new Date(mark.at).toLocaleString()}` }, el("span", { className: "marked" }, `${MARKED[mark.state]}:`), mark.note ? ` ${mark.note}` : undefined, ...links);
+}
+
+/** The reason field under an item's buttons: the triage goes once it says why. */
+function renderAsk(item: Item, ask: { to: State; note: string }): HTMLElement {
+  const { question, button } = ASK[ask.to]!;
+  const input = el("input", { type: "text", className: "reason-input", "aria-label": question, placeholder: question, maxlength: 500 });
+  input.value = ask.note;
+  const submit = el("button", { type: "submit", className: "reason-go", disabled: !ask.note.trim() }, button);
+  input.addEventListener("input", () => {
+    ask.note = input.value;
+    submit.disabled = !input.value.trim();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") cancelAsk();
+  });
+  const send = (e: Event) => {
+    e.preventDefault();
+    if (ask.note.trim()) void triage(item, ask.to, ask.note.trim());
+  };
+  const form = el(
+    "form",
+    { className: "reason", onsubmit: send },
+    input,
+    submit,
+    el("button", { type: "button", className: "reason-cancel", onclick: cancelAsk }, "Cancel"),
+  );
+  queueMicrotask(() => input.focus());
+  return form;
+}
+
+function cancelAsk() {
+  asking = undefined;
+  render();
 }
 
 function renderNav() {
@@ -148,10 +189,19 @@ function renderItem(item: Item): HTMLElement {
     el(
       "div",
       { className: "actions" },
-      ...ACTIONS.map((a) => el("button", { type: "button", "aria-pressed": item.state === a.state, onclick: () => void triage(item, a.state) }, a.label)),
+      ...ACTIONS.map((a) => el("button", { type: "button", "aria-pressed": item.state === a.state, onclick: () => choose(item, a.state) }, a.label)),
       failed.has(item.id) ? el("span", { className: "problem" }, failed.get(item.id)) : undefined,
     ),
+    asking?.id === item.id ? renderAsk(item, asking) : undefined,
   );
+}
+
+/** A button: keep goes at once; any other state asks why first. Pressing the state it is in puts it back in New. */
+function choose(item: Item, state: State) {
+  const to: State = item.state === state ? "new" : state;
+  if (!ASK[to]) return void triage(item, to);
+  asking = asking?.id === item.id && asking.to === to ? undefined : { id: item.id, to, note: "" };
+  render();
 }
 
 function render() {
@@ -207,12 +257,11 @@ async function loadWhole(id: string) {
   render();
 }
 
-async function triage(item: Item, state: State) {
-  // Pressing the state it is in puts it back in New.
-  const to: State = item.state === state ? "new" : state;
+async function triage(item: Item, to: State, note?: string) {
   try {
-    await call(`/items/${encodeURIComponent(item.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: to }) });
+    await call(`/items/${encodeURIComponent(item.id)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: to, ...(note && { note }) }) });
     failed.delete(item.id);
+    if (asking?.id === item.id) asking = undefined;
     await load();
   } catch (e) {
     failed.set(item.id, errorText(e));

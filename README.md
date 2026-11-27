@@ -171,7 +171,15 @@ servers already listening on those ports:
 
 ```sh
 APPOS_TEST_PORT_BASE=10471 pnpm test:cloud   # :10471, :10472 and :10525
+pnpm test:cloud tests/cloud/harvest-api.spec.ts --project=api   # one file
+pnpm cloud:mcp harvest list '{"status":"new"}'   # call an app's MCP tool by hand
 ```
+
+Name a project with `=`: Playwright 1.64 reads every word after `--project `
+as another project name. `pnpm cloud:mcp <app> <tool> [<json>] …` builds
+`apps/<app>`, opens a file of it as a new person, signs an MCP client in to
+its `/mcp` through appOS's OAuth and calls each tool in turn, printing the
+answers (`tests/cloud/try-mcp.spec.ts`).
 
 ## Next.js apps
 

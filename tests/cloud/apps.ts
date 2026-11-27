@@ -1,5 +1,6 @@
 // Test apps for the cloud suites: signed bundles with a small backend, made
 // in the test process (no build step).
+import { expect, type Frame, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { didKeyFor, labelForId } from "../../src/lib/swbn/identity";
@@ -52,6 +53,12 @@ export class Probe extends DurableObject {
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
     if (url.pathname === "/length") return Response.json({ bytes: (await request.arrayBuffer()).byteLength, length: request.headers.get("content-length") });
+    // CPU and nothing else, ?n= rounds of it (a Worker's clock stands still meanwhile).
+    if (url.pathname === "/burn") {
+      let x = 0;
+      for (let i = 0, n = Number(url.searchParams.get("n")); i < n; i++) x = (x * 31 + i) % 1000003;
+      return Response.json({ x });
+    }
     if (url.pathname === "/echo" || url.pathname === "/info/refs" || url.pathname === "/git-upload-pack" || url.pathname === "/git-receive-pack") {
       // What a request from the open web (git at a file's address) or anyone brings: its path, body's size,
       // Authorization, any x-appos-* header, and who the platform says it is. Answers with headers the platform must
@@ -211,6 +218,29 @@ export async function makeApp(spec: AppSpec): Promise<{ swbn: Uint8Array; did: s
   ]);
   const swbn = await signBundle(wbn, did, [spec.signer]);
   return { swbn, did, hash: await sha512Hex(innerBundle(swbn)) };
+}
+
+/**
+ * A makeApp app's own page (its "probe" paragraph) in `page`, as a Frame for evaluate, once it runs. An app's frame
+ * shows the sandbox's boot page first (or an empty page that sends it there), which then navigates to the app: code
+ * evaluated there dies with it ("Execution context was destroyed"), so a sandbox URL alone isn't enough.
+ */
+export async function probePage(page: Page): Promise<Frame> {
+  let found: Frame | undefined;
+  await expect
+    .poll(
+      async () => {
+        found = undefined;
+        for (const f of page.frames()) {
+          if (f === page.mainFrame() || !/\.localhost:\d+/.test(f.url())) continue;
+          if (await f.locator("p", { hasText: "probe" }).count().catch(() => 0)) return Boolean((found = f));
+        }
+        return false;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+  return found!;
 }
 
 export async function sha512Hex(bytes: Uint8Array) {

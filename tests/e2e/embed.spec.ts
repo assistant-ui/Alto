@@ -2,7 +2,7 @@
 // AI calls with its own service. The app is unchanged: it calls appos:ai as
 // it does inside appOS. The host page (tests/e2e/embed/) runs on the dev
 // dashboard's origin, an allowed sandbox parent.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { labelForId, labelForUrl } from "../../src/lib/swbn/identity";
 import { aiProbeWbn, signedAiProbe } from "./ai-probe";
 import { SANDBOX_PORT } from "./helpers";
@@ -140,14 +140,31 @@ test("a pinch the browser hands the host page, on the frame element, goes to the
   await expect(frame.locator("#pinches")).toHaveText("1");
 });
 
-test("Chrome's own trackpad pinch over the app zooms the app, not the host page", async ({ playwright, page: fallback, baseURL }) => {
-  // Real Chrome when it's installed: Chrome 158 misroutes the pinch (the test
-  // above) and Playwright's bundled Chromium 156 doesn't. The host page is on
-  // 127.0.0.1, its own site, so the app's frame is cross-site; and the app sits
-  // below and right of the page's top left. Both are needed to see it.
-  const chrome = await playwright.chromium.launch({ channel: "chrome" }).catch(() => undefined);
-  const page = chrome ? await chrome.newPage() : fallback;
-  try {
+test.describe("in real Chrome, when it's installed", () => {
+  // Chrome 158 misroutes the pinch (the test above) and Playwright's bundled
+  // Chromium 156 doesn't. It is a second browser, started cold: on CI its
+  // launch and first page take 4 to 6 s and now and then 20 s or more, which
+  // once ran the test past its 30 s (AUI-458). So it starts here, on a clock
+  // of its own; and since a call on a browser the test didn't get from its
+  // fixtures isn't named when the test times out, its page fails a call that
+  // hangs by name.
+  let chrome: Browser | undefined;
+  let real: Page | undefined;
+  test.beforeAll(async ({ playwright }) => {
+    test.setTimeout(120_000);
+    chrome = await playwright.chromium.launch({ channel: "chrome", timeout: 90_000 }).catch(() => undefined);
+    real = await chrome?.newPage();
+    real?.setDefaultTimeout(15_000);
+  });
+  test.afterAll(async () => {
+    await chrome?.close();
+  });
+
+  test("Chrome's own trackpad pinch over the app zooms the app, not the host page", async ({ page: fallback, baseURL }) => {
+    // The host page is on 127.0.0.1, its own site, so the app's frame is
+    // cross-site; and the app sits below and right of the page's top left.
+    // Both are needed to see it.
+    const page = real ?? fallback;
     await page.setViewportSize({ width: 1200, height: 800 });
     const host = new URL(baseURL!);
     host.hostname = "127.0.0.1";
@@ -170,7 +187,5 @@ test("Chrome's own trackpad pinch over the app zooms the app, not the host page"
     await page.mouse.wheel(0, 40);
     await page.waitForTimeout(200);
     await expect(frame.locator("#pinches")).toHaveText(pinches!);
-  } finally {
-    await chrome?.close();
-  }
+  });
 });

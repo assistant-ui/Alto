@@ -115,10 +115,11 @@ describe("Harvest's MCP server", () => {
     expect(client.getServerVersion()?.name).toBe("harvest");
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(["post", "list", "mark", "wait_for_events"]);
-    expect(tools.find((t) => t.name === "mark")!.inputSchema.required).toEqual(["id", "status", "note"]);
+    // The note is checked by status: every one but keep needs it (items.ts parseMark).
+    expect(tools.find((t) => t.name === "mark")!.inputSchema.required).toEqual(["id", "status"]);
     expect(tools.find((t) => t.name === "list")!.annotations?.readOnlyHint).toBe(true);
     const events = (await (await rpc(file, as("simon", "owner"), "events/list", {})).json()) as { result: { events: { name: string }[] } };
-    expect(events.result.events.map((e) => e.name)).toEqual(["posted"]);
+    expect(events.result.events.map((e) => e.name)).toEqual(["posted", "marked"]);
   });
 
   it("posts, lists with whole texts and filters, and marks; the page and the webhook see the same items", async () => {
@@ -167,7 +168,13 @@ describe("Harvest's MCP server", () => {
     expect(await refused(client, "post", { text: "x", card: "A".repeat(101) })).toMatch(/card is a card's key/);
     expect(await refused(client, "post", { text: "x".repeat(1024 * 1024 + 1) })).toBe("An item is at most 1 MB.");
     expect(await refused(client, "mark", { id, status: "fixed", note: "Done." })).toBe("fixed needs a link: the PR, commit or card.");
-    expect(await refused(client, "mark", { id, status: "keep", note: " " })).toBe("Say why in a note.");
+    for (const status of ["park", "kill", "invalid", "needs-owner", "new"]) {
+      expect(await refused(client, "mark", { id, status })).toBe("Say why in a note: every status but keep needs one.");
+      expect(await refused(client, "mark", { id, status, note: " " })).toBe("Say why in a note: every status but keep needs one.");
+    }
+    expect(await refused(client, "mark", { id, status: "fixed", links: ["AUI-1"] })).toBe("Say why in a note: every status but keep needs one.");
+    // Keep alone needs no reason.
+    expect(await ok(client, "mark", { id, status: "keep" })).toEqual({ id, status: "keep" });
     expect(await refused(client, "mark", { id, status: "keep", note: "Good.", links: ["not a link"] })).toMatch(/^links:/);
     expect(await refused(client, "mark", { id: "h_nothing", status: "keep", note: "Good." })).toBe("No such item.");
     expect(await refused(client, "mark", { id, status: "maybe", note: "Good." })).toMatch(/"status" must be one of new, keep/);
@@ -241,6 +248,41 @@ describe("Harvest's MCP server", () => {
     // The stream, as another member: both, in order.
     expect((await stream.event()).data).toMatchObject({ id: hooked.id, text: long.slice(0, PREVIEW_CHARS) });
     expect((await stream.event()).data).toMatchObject({ id, text: "From an agent" });
+  });
+
+  it("tells wait_for_events of each triage, through any door, with who set it; list takes changedSince", async () => {
+    const file = harvest();
+    const client = await connect(file, as("simon", "owner"));
+    const { id: a } = await ok(client, "post", { text: "One" });
+    const { id: b } = await ok(client, "post", { text: "Two" });
+    const { id: c } = await ok(client, "post", { text: "Three" });
+    type Got = { events: { name: string; data: Listed }[]; cursor: string };
+
+    // The page (no via), the webhook URL (the CLI), and mark.
+    const waiting = ok(client, "wait_for_events", { names: ["marked"] });
+    await new Promise((r) => setTimeout(r, 20));
+    await file.fetch(new Request(`https://actor.local/items/${a}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state: "kill", note: "Spam." }) }));
+    const first = (await waiting) as Got;
+    await file.onWebhook(hook({ op: "mark", id: b, status: "keep", text: "" }));
+    await ok(client, "mark", { id: c, status: "park", note: "Later." });
+    // A refused mark tells nobody.
+    await call(client, "mark", { id: c, status: "kill" });
+    const got = { events: [...first.events], cursor: first.cursor };
+    while (got.events.length < 3) {
+      const next = (await ok(client, "wait_for_events", { names: ["marked"], cursor: got.cursor })) as Got;
+      got.events.push(...next.events);
+      got.cursor = next.cursor;
+    }
+    expect(got.events.map((e) => [e.name, e.data.id, e.data.status, e.data.changedBy, e.data.note])).toEqual([
+      ["marked", a, "kill", "page", "Spam."],
+      ["marked", b, "keep", "agent", undefined],
+      ["marked", c, "park", "agent", "Later."],
+    ]);
+    expect(got.events.every((e) => typeof e.data.changed === "string")).toBe(true);
+
+    expect((await ok(client, "list", { changedSince: "1h" })).items.map((i: Listed) => i.id)).toEqual([c, b, a]);
+    expect((await ok(client, "list", { changedSince: "2999-01-01" })).items).toEqual([]);
+    expect(await refused(client, "list", { changedSince: "lately" })).toMatch(/^changedSince is 30m, 2h/);
   });
 });
 

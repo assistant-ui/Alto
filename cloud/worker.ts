@@ -87,6 +87,7 @@ import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules, isUnattached } fro
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
+import { RUNNER_RESET, isCodeReset, resetAnswer, toRunner } from "./runner-reset";
 import { BlobError, Blobs, type BlobObjects } from "./blobs";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
@@ -1227,6 +1228,13 @@ export class AppRunner extends DurableObject<Env> {
   #budget: FacetBudget;
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
+  /**
+   * Tests only: the longest call into the facet since this object started, in wall time until its answer (or result).
+   * wrangler dev neither measures nor enforces a LiveWorker's CPU (limits.cpuMs; its tails get cpuTime 0), and a
+   * Worker's clock stands still while code runs, so this is what a spec can check against LIMITS.cpuMs: an upper
+   * bound on the CPU for a call that waits on nothing (a push, a parse), in _info's `test`.
+   */
+  #longestCallMs = 0;
   /** The running build's onUpgrade while it runs: every call into the facet waits for it (#upgraded). */
   #upgrading?: Promise<void>;
   /** The rows the running facet had written at the last call that may write; a change AppStore hasn't heard yet, and when it last did (#noteChange). */
@@ -1287,6 +1295,8 @@ export class AppRunner extends DurableObject<Env> {
     }
     const res = await this.#handle(request, call).catch((e) => {
       log("runner-error", { app: call.app, message: e instanceof Error ? e.stack : String(e) });
+      // A deploy reset this object mid-request: the edge tries a read again (cloud/runner-reset.ts).
+      if (isCodeReset(e)) return resetAnswer();
       return fail(e instanceof UpgradeFailed ? "upgrade-failed" : "backend-error", e instanceof Error ? e.message : String(e), 500);
     });
     log("request", {
@@ -1407,7 +1417,7 @@ export class AppRunner extends DurableObject<Env> {
         this.#noteChange();
         return json({ result: result === undefined ? null : result });
       } catch (e) {
-        if (e instanceof UpgradeFailed) throw e;
+        if (e instanceof UpgradeFailed || isCodeReset(e)) throw e;
         return fail("rpc-error", e instanceof Error ? e.message : String(e), 400);
       }
     }
@@ -1561,6 +1571,8 @@ export class AppRunner extends DurableObject<Env> {
         by: pending.by,
         denied: pending.denied === true,
       },
+      // Tests only: what a spec checks a call's CPU against (#longestCallMs).
+      ...(this.env.APPOS_ENV === "test" && { test: { longestCallMs: this.#longestCallMs, cpuMs: LIMITS.cpuMs } }),
     };
   }
 
@@ -1922,8 +1934,10 @@ export class AppRunner extends DurableObject<Env> {
       const facet = await this.#facet();
       const which = this.#budget.facet;
       this.#busy++;
+      let started: number | undefined;
       try {
         await this.#upgraded(facet);
+        started = Date.now();
         return await fn(facet);
       } catch (e) {
         // A facet the runtime started again under this supervisor refuses the call before any app code runs
@@ -1936,6 +1950,7 @@ export class AppRunner extends DurableObject<Env> {
         throw e;
       } finally {
         this.#busy--;
+        if (started !== undefined && this.env.APPOS_ENV === "test") this.#longestCallMs = Math.max(this.#longestCallMs, Date.now() - started);
       }
     }
   }
@@ -2572,12 +2587,15 @@ export class AppRunner extends DurableObject<Env> {
       );
     } catch (e) {
       log("webhook-error", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
-      res = fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
+      // A deploy's reset: the sender retries a 503 (cloud/runner-reset.ts).
+      res = isCodeReset(e) ? resetAnswer() : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
     }
     log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
     // The sender learns the status and a short body; nothing the app set in headers goes out.
     const text = (await res.text().catch(() => "")).slice(0, 2000);
-    return new Response(text, { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "text/plain", ...NO_STORE } });
+    const out = new Response(text, { status: res.status, headers: { "Content-Type": res.headers.get("content-type") ?? "text/plain", ...NO_STORE } });
+    if (res.headers.has(RUNNER_RESET)) out.headers.set("Retry-After", "1");
+    return out;
   }
 
   // --- Open to the web (docs/backend.md, "Open to the web")
@@ -3009,9 +3027,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // Nothing the frame sent about identity reaches the app.
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));
-    const stub = this.ctx.exports.AppRunner.getByName(instanceName(claims.aud, instance));
-    const res: Response = await stub.fetch(
-      new Request(url, { method: request.method, headers, body: request.body, redirect: "manual" }),
+    const res: Response = await toRunner(
+      () => this.ctx.exports.AppRunner.getByName(instanceName(claims.aud, instance)),
+      () => new Request(url, { method: request.method, headers, body: request.body, redirect: "manual" }),
     );
     if (target.kind === "create" && res.ok) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(claims.aud);
     if (target.kind === "create" && res.status === 201) {
@@ -3080,8 +3098,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }
     headers.set("x-appos-call", JSON.stringify(call));
     const write = request.method !== "GET" && request.method !== "HEAD";
-    const res: Response = await this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)).fetch(
-      new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
+    const res: Response = await toRunner(
+      () => this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)),
+      () => new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
     );
     // Not open, the rate limit, the body limit, no token, a wrong one, someone without a role: one answer.
     if (res.status >= 400 && res.status < 500) {
@@ -3125,7 +3144,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const call: Call = { app: hit.app, label: "", user: "", target, client: {}, signed: { exp: parseSig(sig)!.exp } };
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));
-    const res: Response = await this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)).fetch(new Request(url, { method: request.method, headers, redirect: "manual" }));
+    const res: Response = await toRunner(
+      () => this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)),
+      () => new Request(url, { method: request.method, headers, redirect: "manual" }),
+    );
     // A LiveWorker gone or not running the app any more: the same answer as for nothing.
     if (res.status === 401 || res.status === 404) {
       await res.body?.cancel().catch(() => {});
@@ -3183,8 +3205,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));
     const write = request.method !== "GET" && request.method !== "HEAD";
-    const res: Response = await this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)).fetch(
-      new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
+    const res: Response = await toRunner(
+      () => this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)),
+      () => new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
     );
     if (res.headers.get(AGENT_REFUSED) !== null) {
       await res.body?.cancel().catch(() => {});
@@ -3468,7 +3491,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const headers = new Headers(request.headers);
       headers.delete("x-appos-call");
       headers.set("x-appos-hook", hook[3]);
-      return this.ctx.exports.AppRunner.getByName(instanceName(did, target)).fetch(new Request("https://runner.invalid/_hook", { method: "POST", headers, body: request.body }));
+      return toRunner(
+        () => this.ctx.exports.AppRunner.getByName(instanceName(did, target)),
+        () => new Request("https://runner.invalid/_hook", { method: "POST", headers, body: request.body }),
+      );
     }
     // appOS as the OAuth server for agents (cloud/oauth-routes.ts, docs/oauth.md): the public endpoints need no
     // sign-in; the consent page's calls check it themselves.

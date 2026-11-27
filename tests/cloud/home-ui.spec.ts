@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page, type Route } from "@playwright/t
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { appsSheet, dropFile, hostAccountRow, hostMetadata, openApps, openRecentFiles, signInToCloud, startHostSignIn } from "../e2e/helpers";
-import { DASHBOARD, makeApp, newSigner } from "./apps";
+import { DASHBOARD, makeApp, newSigner, probePage } from "./apps";
 
 const TOKEN = "h".repeat(43);
 
@@ -205,9 +205,9 @@ test("screenshots of Home with files from two hosts", async ({ page }) => {
   }
 });
 
-/** Asks the shell for its Open dialog from inside the app's frame, as appos.files.open() does (or New, appos.files.create()). */
-function askPicker(page: Page, multiple: boolean, kind?: string, type = "appos:files-open") {
-  const frame = page.frames().find((f) => f !== page.mainFrame() && /\.localhost:\d+/.test(f.url()))!;
+/** Asks the shell for its Open dialog from inside the app's own page (not its boot page), as appos.files.open() does (or New, appos.files.create()). */
+async function askPicker(page: Page, multiple: boolean, kind?: string, type = "appos:files-open") {
+  const frame = await probePage(page);
   return frame.evaluate(
     ({ multiple, kind, type }) =>
       new Promise<Record<string, unknown>>((resolve) => {

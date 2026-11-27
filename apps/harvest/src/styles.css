@@ -170,6 +170,48 @@ button {
   gap: 4px;
   margin: 6px 0 0 10px;
 }
+.reason {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0 0 20px;
+}
+.reason-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.reason-input:focus {
+  outline: none;
+  border-color: var(--brand);
+}
+.reason-go,
+.reason-cancel {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.reason-go {
+  background: var(--subtle);
+  font-weight: 500;
+}
+.reason-go:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.reason-cancel {
+  color: var(--muted);
+}
+.reason-cancel:hover {
+  color: var(--fg);
+}
 .problem {
   margin-left: 8px;
   font-size: 12px;
