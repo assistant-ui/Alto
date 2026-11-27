@@ -1391,9 +1391,11 @@ export class AppRunner extends DurableObject<Env> {
     if (agent) headers.set("x-appos-grant", agent.id);
     else headers.delete("x-appos-grant");
     // An agent's git push (AppEntry #asAgent) streams in up to the limit the build declares for git
-    // (appos.openWeb.maxBody, as the open web's does), whether or not the file is open to the web. Every other body is
-    // read whole, up to 1 MB.
-    const pushLimit = call.agent?.gitPush && request.method === "POST" && target.path === "/git-receive-pack" ? this.#running()?.openWeb?.maxBody : undefined;
+    // (appos.openWeb.maxBody, as the open web's does), whether or not the file is open to the web, but only when its
+    // capped role may write (owner or editor): a viewer's token stays at 1 MB, so it can't stream a large body into an
+    // app that reads the body before it checks the role. Every other body is read whole, up to 1 MB.
+    const writer = roles.some((r) => r === "owner" || r === "editor");
+    const pushLimit = call.agent?.gitPush && writer && request.method === "POST" && target.path === "/git-receive-pack" ? this.#running()?.openWeb?.maxBody : undefined;
     const tooBig = (limit: number) => fail("too-big", limit === LIMITS.requestBytes ? "Request bodies are capped at 1 MB." : `Pushes to this file are capped at ${limit} bytes.`, 413);
     let body: BodyInit | null | undefined;
     let over = false;

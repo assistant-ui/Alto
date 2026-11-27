@@ -332,6 +332,23 @@ test.describe("an agent's request body", () => {
     expect(await (await send(`${address}/note`, file.access, 1000)).text()).toBe("saved");
   });
 
+  test("only a writer's push gets the larger limit: a viewer's token stays at 1 MB, and so does a role lowered since", async () => {
+    const { owner, liveWorker, address } = await ownedFile({ openWeb: { maxBody: 2 * MB } });
+    const push = `${address}.git/git-receive-pack`;
+    const bob = `bob-${uniq()}`;
+    const vic = `vic-${uniq()}`;
+    await owner.json(`${liveWorker}/_members`, post({ user: bob, role: "editor" }));
+    await owner.json(`${liveWorker}/_members`, post({ user: vic, role: "viewer" }));
+    const editor = await connect(await Shell.as(bob), `${address}.git`);
+    const viewer = await connect(await Shell.as(vic), `${address}.git`);
+    expect((await send(push, editor.access, 1.5 * MB)).status).toBe(200);
+    for (const stream of [false, true]) expect((await send(push, viewer.access, 1.5 * MB, stream)).status, `chunked: ${stream}`).toBe(413);
+    expect((await send(push, viewer.access, 1000)).status).toBe(200);
+    // Bob made a viewer: his editor's token is capped at once, and so is its body.
+    await owner.json(`${liveWorker}/_members`, post({ user: bob, role: "viewer" }));
+    for (const stream of [false, true]) expect((await send(push, editor.access, 1.5 * MB, stream)).status, `chunked: ${stream}`).toBe(413);
+  });
+
   test("a build that declares no limit for git keeps git's push at 1 MB too", async () => {
     const { shell, address } = await ownedFile();
     const repo = await connect(shell, `${address}.git`);
