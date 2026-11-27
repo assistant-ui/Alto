@@ -1072,16 +1072,19 @@ async function secrets(target, opts) {
 // `git clone <appOS>/<handle>/<folders>/<name>.git` for a file shared with you: appOS answers 401, git asks this
 // helper, and the helper signs in to that one file through appOS's OAuth server: the person allows it on appOS's own
 // page (a browser), PKCE S256, a loopback redirect, `appos_via: "git"`. It keeps each file's tokens in
-// ~/.config/appos/git/ (0600) and hands git the access token as the password (git sends Basic; appOS reads a file
-// token there). It never prints a token or puts one in a URL. `appos git-setup` points git at it.
+// ~/.config/appos/git/ (0600), refreshes them before they run out, and hands git the access token as the password
+// (git sends Basic; appOS reads a file token there). It never prints a token or puts one in a URL.
+// `appos git-setup` points git at it.
 
 const DEFAULT_CLOUD = "https://appos.assistant-ui.workers.dev";
 /** The user name git sends with the token; appOS reads only the password. */
 const GIT_USERNAME = "appos";
-/** A token with less than this left isn't handed out: a clone or push that starts on it should finish on it. */
+/** A token with less than this left is refreshed first, so a clone or push that starts on it finishes on it. */
 const GIT_MARGIN_MS = 5 * 60_000;
 /** How long the helper waits for the person on appOS's consent page. */
 const GIT_CONSENT_MS = 5 * 60_000;
+/** A lock older than this was left by a helper that died mid-sign-in. */
+const GIT_LOCK_STALE_MS = GIT_CONSENT_MS + 60_000;
 /** A registration that never led to a token is registered again after this (appOS drops an unused one after a day). */
 const GIT_UNUSED_CLIENT_MS = 20 * 3600_000;
 /** The redirect URI it registers. appOS lets a native client's loopback URI take any port (RFC 8252 §7.3). */
@@ -1166,6 +1169,54 @@ function readEntry(target) {
 
 const writeEntry = (target, entry) => writePrivate(target.file, `${JSON.stringify(entry)}\n`);
 const fresh = (entry) => typeof entry?.access_token === "string" && entry.access_token !== "" && entry.expires_at - Date.now() > GIT_MARGIN_MS;
+
+/**
+ * Runs `fn` holding the file's lock, so two gits never refresh one token at once: appOS takes a refresh token once,
+ * and a second use of it ends the grant. Undefined when another helper still holds it after `waitMs`.
+ */
+async function gitLocked(file, waitMs, fn) {
+  mkdirPrivate(dirname(file));
+  const lock = `${file}.lock`;
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      if (lockIsStale(lock)) {
+        rmSync(lock, { force: true });
+        continue;
+      }
+      if (Date.now() > until) return undefined;
+      await sleep(200);
+    }
+  }
+  try {
+    return { value: await fn() };
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+function lockIsStale(lock) {
+  let age;
+  let pid;
+  try {
+    age = Date.now() - statSync(lock).mtimeMs;
+    pid = Number(readFileSync(lock, "utf8"));
+  } catch {
+    return false;
+  }
+  if (age > GIT_LOCK_STALE_MS) return true;
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (e) {
+    return e.code === "ESRCH";
+  }
+}
 
 const gitFetch = (url, init = {}) =>
   fetch(url, { redirect: "error", signal: AbortSignal.timeout(15_000), ...init }).catch((e) => {
@@ -1356,20 +1407,40 @@ async function gitSignIn(target, as) {
   }
 }
 
-/** get: a token for the repository, from the cache or signed in for; nothing when it isn't appOS's. */
+/** get: a token for the repository, from the cache, refreshed, or signed in for; nothing when it isn't appOS's. */
 async function gitGet(cred) {
   const target = gitTarget(cred);
   if (!target) return;
   let entry = readEntry(target);
   if (!fresh(entry)) {
-    entry = await gitSignIn(target, await gitAuthServer(target.origin));
-    writeEntry(target, entry);
+    const got = await gitLocked(target.file, GIT_LOCK_STALE_MS, async () => {
+      // Another git may have refreshed or signed in while this one waited.
+      let e = readEntry(target);
+      if (fresh(e)) return e;
+      const as = await gitAuthServer(target.origin);
+      if (e?.refresh_token) {
+        const t = await gitTokenRequest(as, { grant_type: "refresh_token", refresh_token: e.refresh_token, client_id: e.client_id, resource: target.resource });
+        if (t.ok) {
+          e = entryFrom(target, as, e.client_id, t.body);
+          writeEntry(target, e);
+          return e;
+        }
+        rmSync(target.file, { force: true });
+        console.error(`appOS: git's sign-in to ${target.resource} has ended (${t.description || t.error}).`);
+      }
+      e = await gitSignIn(target, as);
+      writeEntry(target, e);
+      return e;
+    });
+    if (!got) throw new GitError("Another git is signing in to this repository. Try again in a moment.");
+    entry = got.value;
   }
   process.stdout.write(`username=${GIT_USERNAME}\npassword=${entry.access_token}\npassword_expiry_utc=${Math.floor(entry.expires_at / 1000)}\n`);
 }
 
 /**
- * erase: git's answer to a 401 with the token it was given. The token this helper gave goes, with its refresh token,
+ * erase: git's answer to a 401 with the token it was given. The token this helper gave is dropped: one that ran out
+ * is refreshed next time; one appOS refused while it was good means the grant is gone, so the refresh token goes too
  * and appOS is told (RFC 7009), so the file's Share sheet doesn't list an agent nobody holds. A token this helper
  * didn't give (another helper's, or one it has since replaced) leaves its tokens alone. Without a password (git
  * credential reject by hand), everything for the repository goes.
@@ -1377,22 +1448,30 @@ async function gitGet(cred) {
 async function gitErase(cred) {
   const target = gitTarget(cred);
   if (!target) return;
-  const e = readEntry(target);
-  if (!e || (cred.password !== undefined && cred.password !== e.access_token)) return;
-  rmSync(target.file, { force: true });
-  if (!e.refresh_token) return;
-  try {
-    const as = await gitAuthServer(target.origin);
-    if (as.revocation_endpoint) {
-      await gitFetch(as.revocation_endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ token: e.refresh_token, client_id: e.client_id }).toString(),
-      });
+  await gitLocked(target.file, 10_000, async () => {
+    const e = readEntry(target);
+    if (!e) return;
+    const given = cred.password;
+    if (given !== undefined && given !== e.access_token) return;
+    if (given !== undefined && e.expires_at <= Date.now()) {
+      writeEntry(target, { ...e, access_token: "", expires_at: 0 });
+      return;
     }
-  } catch {
-    // The tokens are gone here; appOS ends an unused grant in 30 days.
-  }
+    rmSync(target.file, { force: true });
+    if (!e.refresh_token) return;
+    try {
+      const as = await gitAuthServer(target.origin);
+      if (as.revocation_endpoint) {
+        await gitFetch(as.revocation_endpoint, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ token: e.refresh_token, client_id: e.client_id }).toString(),
+        });
+      }
+    } catch {
+      // The tokens are gone here; appOS ends an unused grant in 30 days.
+    }
+  });
 }
 
 async function gitCredential(action) {

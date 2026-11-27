@@ -145,7 +145,7 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
   from the system config never holds appOS's tokens), then `!'<node>' '<appos.mjs>' git-credential`, and
   `credential.<origin>.useHttpPath true`, since a token is for one file. Running it again replaces what it wrote.
 - **get:** the repository's resource is git's protocol, host and path, each segment encoded as the cloud encodes it.
-  The helper answers from its cache (a token with more than 5 minutes left), or signs in: appOS's metadata
+  The helper answers from its cache, refreshes a token with less than 5 minutes left, or signs in: appOS's metadata
   (its issuer must be the origin git talks to, and every endpoint must be on it), PKCE S256, a loopback redirect on
   `127.0.0.1` at a free port, `resource` the repository, `appos_via: "git"`. It prints the consent page's URL and
   opens a browser unless there is none (`APPOS_NO_BROWSER`, SSH, Linux without a display). The redirect counts only
@@ -155,18 +155,19 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
   `appos_via: "git"`), so the consent page shows it as unverified. `APPOS_GIT_CLIENT_ID` names a client metadata
   document instead. appOS's own hosts can't publish one, so none is published yet.
 - **Tokens** live in `~/.config/appos/git/` (0700), one file per resource (0600), written whole. Never printed, never
-  in a URL, never in the repository's config.
-- **erase** (git's answer to a 401 with the token it was given): the token goes, with its refresh token, and appOS is
-  told (RFC 7009), so the Share sheet doesn't list an agent nobody holds. A password the helper didn't give leaves its
-  tokens alone.
+  in a URL, never in the repository's config. A lock per file keeps two gits from refreshing one token at once:
+  appOS takes a refresh token once, and a second use ends the grant. A refresh appOS refuses (the grant ended) drops
+  the file and signs in again.
+- **erase** (git's answer to a 401 with the token it was given): a token that ran out goes and its refresh token
+  stays. One appOS refused while it was good means the grant is gone, so both go and appOS is told (RFC 7009), and
+  the Share sheet doesn't list an agent nobody holds. A password the helper didn't give leaves its tokens alone.
   Without a password (`git credential reject` by hand), everything for that repository goes. **store** keeps nothing.
 - **Never:** a token for plain http except to this machine, or for a URL with no repository path.
 - **Not yet:**
-  - refreshing: a token is good for an hour, then git asks the person again;
   - over SSH, the browser that allows it must reach the helper's loopback port (no paste-back);
   - a push over 1 MB: an agent's request body is capped at 1 MB ("At a file's address"), so git gets 413. The open
     web's path streams up to the build's `maxBody`; an agent's doesn't yet.
 - Tests: `tests/unit/git-credential.test.ts` (a mock appOS), `tests/cloud/git-credential.spec.ts` (stock git
-  against the cloud stack: clone, push, fetch, revoke and erase, a non-member, a viewer).
+  against the cloud stack: clone, push, fetch, refresh, revoke and erase, a non-member, a viewer).
 
 The device-login CLI path (docs/backend.md, "CLI sign-in") is unchanged; it is not folded into these endpoints yet.

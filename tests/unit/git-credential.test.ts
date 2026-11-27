@@ -1,6 +1,6 @@
 // `appos git-credential`, git's credential helper for files' repositories (docs/oauth.md, "git"), against a mock
-// appOS OAuth server: the sign-in (PKCE, loopback redirect, state and iss), the cache (0600), erase, and the URLs it
-// never sends a token to. tests/cloud/git-credential.spec.ts runs it with real git against
+// appOS OAuth server: the sign-in (PKCE, loopback redirect, state and iss), the cache (0600), refresh (one at a time),
+// erase, and the URLs it never sends a token to. tests/cloud/git-credential.spec.ts runs it with real git against
 // the real server.
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -22,7 +22,9 @@ const as = {
   codes: new Map<string, { challenge: string; redirect: string; client: string; resource: string }>(),
   refresh: new Map<string, { client: string; resource: string }>(),
   tokens: 0,
+  refreshes: 0,
   revoked: [] as string[],
+  refreshDelayMs: 0,
 };
 let server: Server;
 let home: string;
@@ -66,6 +68,14 @@ beforeAll(async () => {
         return json(400, { error: "invalid_grant", error_description: "bad code" });
       }
       return json(200, issue(c.client, c.resource));
+    }
+    if (url.pathname === "/oauth/token" && f.get("grant_type") === "refresh_token") {
+      await new Promise((r) => setTimeout(r, as.refreshDelayMs));
+      const r = as.refresh.get(f.get("refresh_token")!);
+      if (!r || r.client !== f.get("client_id") || r.resource !== f.get("resource")) return json(400, { error: "invalid_grant", error_description: "This refresh token is not valid." });
+      as.refresh.delete(f.get("refresh_token")!);
+      as.refreshes++;
+      return json(200, issue(r.client, r.resource));
     }
     if (url.pathname === "/oauth/revoke") {
       as.revoked.push(f.get("token")!);
@@ -168,6 +178,39 @@ describe("get", () => {
     expect(cacheFiles()).toHaveLength(2);
   });
 
+  it("refreshes a token about to run out, rotating the refresh token; two gits at once refresh once", async () => {
+    const first = await signIn();
+    const soon = (left: number) => writeFileSync(join(home, ".config/appos/git", cacheFiles()[0]!), JSON.stringify({ ...cacheEntry(), expires_at: Date.now() + left }));
+    soon(60_000);
+    const before = cacheEntry().refresh_token;
+    const refreshes = as.refreshes;
+    const got = await helper("get", { protocol: "http", host: host(), path: REPO }).done;
+    expect(got.out.password).not.toBe(first.out.password);
+    expect(got.stderr).toBe("");
+    expect(as.refreshes).toBe(refreshes + 1);
+    expect(cacheEntry().refresh_token).not.toBe(before);
+    // appOS takes a refresh token once, and a second use ends the grant: the lock keeps it to one.
+    soon(0);
+    as.refreshDelayMs = 300;
+    const runs = await Promise.all([1, 2, 3].map(() => helper("get", { protocol: "http", host: host(), path: REPO }).done));
+    as.refreshDelayMs = 0;
+    expect(as.refreshes).toBe(refreshes + 2);
+    expect(new Set(runs.map((r) => r.out.password)).size).toBe(1);
+    expect(runs.every((r) => r.code === 0)).toBe(true);
+  });
+
+  it("a refresh appOS refuses (the grant ended) signs in again", async () => {
+    await signIn();
+    const e = cacheEntry();
+    as.refresh.delete(e.refresh_token);
+    writeFileSync(join(home, ".config/appos/git", cacheFiles()[0]!), JSON.stringify({ ...e, expires_at: 0 }));
+    const run = helper("get", { protocol: "http", host: host(), path: REPO });
+    await allow(await run.page());
+    const got = await run.done;
+    expect(got.code).toBe(0);
+    expect(got.stderr).toContain("has ended (This refresh token is not valid.)");
+    expect(got.out.password).not.toBe(e.access_token);
+  });
 });
 
 describe("the redirect", () => {
@@ -207,6 +250,17 @@ describe("erase", () => {
     await helper("erase", { protocol: "http", host: host(), path: REPO, username: "appos", password: got.out.password }).done;
     expect(cacheFiles()).toEqual([]);
     expect(as.revoked).toContain(e.refresh_token);
+  });
+
+  it("a token that ran out mid-operation goes, its refresh token stays", async () => {
+    await signIn();
+    const e = cacheEntry();
+    writeFileSync(join(home, ".config/appos/git", cacheFiles()[0]!), JSON.stringify({ ...e, expires_at: Date.now() - 1000 }));
+    await helper("erase", { protocol: "http", host: host(), path: REPO, password: e.access_token }).done;
+    expect(cacheEntry()).toMatchObject({ access_token: "", refresh_token: e.refresh_token });
+    const got = await helper("get", { protocol: "http", host: host(), path: REPO }).done;
+    expect(got.out.password).toMatch(/^at\./);
+    expect(got.stderr).toBe("");
   });
 
   it("without a password (git credential reject), everything for the repository goes", async () => {

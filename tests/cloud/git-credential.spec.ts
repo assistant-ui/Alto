@@ -2,8 +2,8 @@
 // repository its owner never opened to the web, so only its members reach it. `appos git-setup` points git at the
 // helper; the first clone gets appOS's 401, the helper prints the consent page's URL (no browser here) and waits on
 // its loopback redirect; the person allows it through the consent page's API, as tests/cloud/agent.ts does. Then
-// clone, push and fetch need nothing more. Also: a non-member is refused, and a revoked grant is erased and signed in
-// for again. Same stack as api.spec.ts.
+// clone, push and fetch need nothing more. Also: a non-member is refused, a token about to run out is refreshed, and
+// a revoked grant is erased and signed in for again. Same stack as api.spec.ts.
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -181,6 +181,25 @@ test("a member clones, pushes and fetches a members-only repository after allowi
     [ada, "git", url],
     [bob, "git", url],
   ].sort());
+});
+
+test("a token about to run out is refreshed, without asking", async () => {
+  const b = join(dir, `bob-${uniq()}`);
+  await quietly(bob, dir, "clone", "-q", url, b);
+  const before = entryOf(bob);
+  // Four minutes left: less than a long push needs, so the next git refreshes first.
+  writeFileSync(join(homes[bob]!, ".config/appos/git", tokenFiles(bob)[0]!), JSON.stringify({ ...before, expires_at: Date.now() + 4 * 60_000 }));
+  await quietly(bob, b, "fetch", "-q");
+  const after = entryOf(bob);
+  expect(after.access_token).not.toBe(before.access_token);
+  expect(after.refresh_token).not.toBe(before.refresh_token);
+  expect(after.expires_at).toBeGreaterThan(Date.now() + 55 * 60_000);
+  // The new token is the one that works now.
+  writeFileSync(join(b, "r.txt"), "refreshed\n");
+  await quietly(bob, b, "add", ".");
+  await quietly(bob, b, "commit", "-qm", "Refreshed");
+  await quietly(bob, b, "push", "-q");
+  expect(entryOf(bob).access_token).toBe(after.access_token);
 });
 
 test("revoked in the Share sheet: git's next try fails and erases the token; the one after asks again", async () => {
