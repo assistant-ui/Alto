@@ -18,6 +18,9 @@
 //   appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard url>]
 //                 the server env (not NEXT_PUBLIC_*) of a Next.js app's .env files, for
 //                 its server Worker in the appOS cloud; signed with the app's key, never bundled
+//   appos git-credential <get|store|erase>
+//                 git's credential helper for files' repositories: `git clone <appOS>/<handle>/<name>.git`
+//                 signs in to that one file through appOS's OAuth server (docs/oauth.md, "git")
 //
 // A folder is built first if it has a package.json "build" script (or a
 // vite.config.* when run from the appOS repo), then dist/ (or build/, out/,
@@ -28,8 +31,9 @@
 // did:key, origin and data across pushes.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir, hostname } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -57,6 +61,8 @@ function usage(code = 1) {
       "  appos origin <did>\n" +
       "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
       "             the app server's env (not NEXT_PUBLIC_*), for its server Worker in the appOS cloud\n" +
+      "  appos git-credential <get|store|erase>\n" +
+      "             git's credential helper for files' repositories (git clone <appOS>/<handle>/<name>.git)\n" +
       "  appos --version\n" +
       "  token: --token, $APPOS_TOKEN, or .appos-token in the appOS repo\n" +
       "  url:   --url, $APPOS_URL, default http://localhost:10031\n" +
@@ -1057,6 +1063,348 @@ async function secrets(target, opts) {
   console.log(`${did}: ${names.length ? names.join(", ") : "no secrets"} set (revision ${body.rev}).`);
 }
 
+// --- git's credential helper (docs/oauth.md, "git")
+//
+// `git clone <appOS>/<handle>/<folders>/<name>.git` for a file shared with you: appOS answers 401, git asks this
+// helper, and the helper signs in to that one file through appOS's OAuth server: the person allows it on appOS's own
+// page (a browser), PKCE S256, a loopback redirect, `appos_via: "git"`. It keeps each file's tokens in
+// ~/.config/appos/git/ (0600) and hands git the access token as the password (git sends Basic; appOS reads a file
+// token there). It never prints a token or puts one in a URL. git runs it for appOS's origin, with the path:
+// credential.<origin>.helper and credential.<origin>.useHttpPath true.
+
+/** The user name git sends with the token; appOS reads only the password. */
+const GIT_USERNAME = "appos";
+/** A token with less than this left isn't handed out: a clone or push that starts on it should finish on it. */
+const GIT_MARGIN_MS = 5 * 60_000;
+/** How long the helper waits for the person on appOS's consent page. */
+const GIT_CONSENT_MS = 5 * 60_000;
+/** A registration that never led to a token is registered again after this (appOS drops an unused one after a day). */
+const GIT_UNUSED_CLIENT_MS = 20 * 3600_000;
+/** The redirect URI it registers. appOS lets a native client's loopback URI take any port (RFC 8252 §7.3). */
+const GIT_REDIRECT = "http://127.0.0.1/callback";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+class GitError extends Error {}
+
+const gitDir = () => join(homedir(), ".config", "appos", "git");
+const b64url = (bytes) => Buffer.from(bytes).toString("base64url");
+const sha256Hex = (text) => crypto.createHash("sha256").update(text).digest("hex");
+
+/** git's credential protocol: key=value lines, `key[]` for lists. */
+function parseCredential(text) {
+  const out = {};
+  for (const line of text.split("\n")) {
+    if (line === "") break;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq);
+    const value = line.slice(eq + 1);
+    if (key.endsWith("[]")) (out[key] ??= []).push(value);
+    else out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * The repository git asks about, as appOS names the resource: the origin and the file's path plus `.git`, each
+ * segment encoded as the cloud encodes it. Undefined for a URL this helper never sends a token to: plain http except
+ * to this machine (a local appOS). git decodes the path before it sends it; it sends one only with
+ * credential.useHttpPath.
+ */
+function gitTarget(cred) {
+  const { protocol, host, path } = cred;
+  if (!host || (protocol !== "https" && protocol !== "http")) return undefined;
+  let origin;
+  try {
+    const u = new URL(`${protocol}://${host}`);
+    if (u.username || u.password || u.pathname !== "/" || u.host !== host.toLowerCase()) return undefined;
+    if (protocol === "http" && !LOOPBACK_HOSTS.has(u.hostname)) {
+      console.error(`appOS: not signing in to ${host} over plain http.`);
+      return undefined;
+    }
+    origin = u.origin;
+  } catch {
+    return undefined;
+  }
+  if (!path) throw new GitError(`git didn't say which repository on ${host} it wants: git config --global credential.${origin}.useHttpPath true`);
+  const segments = path.split("/").filter(Boolean);
+  if (segments.length < 2 || segments.some((s) => s === "." || s === "..")) return undefined;
+  const resource = `${origin}/${segments.map(encodeURIComponent).join("/")}`;
+  return { origin, resource, file: join(gitDir(), `${sha256Hex(resource).slice(0, 40)}.json`) };
+}
+
+function mkdirPrivate(dir) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+}
+
+/** Writes a file only its owner reads (0600), whole: a reader never sees half of it. */
+function writePrivate(file, text) {
+  mkdirPrivate(dirname(file));
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
+  renameSync(tmp, file);
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+/** A file's tokens: { resource, issuer, client_id, access_token, expires_at (ms), refresh_token }. */
+function readEntry(target) {
+  const entry = readJson(target.file);
+  return entry && entry.resource === target.resource ? entry : undefined;
+}
+
+const writeEntry = (target, entry) => writePrivate(target.file, `${JSON.stringify(entry)}\n`);
+const fresh = (entry) => typeof entry?.access_token === "string" && entry.access_token !== "" && entry.expires_at - Date.now() > GIT_MARGIN_MS;
+
+const gitFetch = (url, init = {}) =>
+  fetch(url, { redirect: "error", signal: AbortSignal.timeout(15_000), ...init }).catch((e) => {
+    throw new GitError(`Could not reach ${new URL(url).origin}: ${e.cause?.message ?? e.message}`);
+  });
+
+/** appOS's OAuth metadata (RFC 8414). Its issuer is the origin git talks to, and every endpoint is on it. */
+async function gitAuthServer(origin) {
+  const res = await gitFetch(`${origin}/.well-known/oauth-authorization-server`, { headers: { accept: "application/json" } });
+  const meta = await res.json().catch(() => null);
+  if (!res.ok || !meta || typeof meta !== "object") throw new GitError(`${origin} doesn't sign agents in (no OAuth metadata: ${res.status}).`);
+  if (meta.issuer !== origin) throw new GitError(`${origin}'s OAuth metadata names another issuer.`);
+  const on = (u) => {
+    try {
+      return new URL(u).origin === origin;
+    } catch {
+      return false;
+    }
+  };
+  for (const k of ["authorization_endpoint", "token_endpoint"]) if (!on(meta[k])) throw new GitError(`${origin}'s ${k} is not on ${origin}.`);
+  for (const k of ["registration_endpoint", "revocation_endpoint"]) if (meta[k] !== undefined && !on(meta[k])) throw new GitError(`${origin}'s ${k} is not on ${origin}.`);
+  if (!Array.isArray(meta.code_challenge_methods_supported) || !meta.code_challenge_methods_supported.includes("S256")) {
+    throw new GitError(`${origin} doesn't take PKCE S256.`);
+  }
+  return meta;
+}
+
+/** POSTs a form to the token endpoint: { ok, body } or appOS's refusal { ok: false, error, description }. */
+async function gitTokenRequest(as, form) {
+  const res = await gitFetch(as.token_endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams(form).toString(),
+  });
+  const body = await res.json().catch(() => null);
+  if (res.ok && body && typeof body.access_token === "string" && /^bearer$/i.test(body.token_type) && Number.isFinite(body.expires_in)) {
+    return { ok: true, body };
+  }
+  if (res.status >= 400 && res.status < 500 && typeof body?.error === "string") {
+    return { ok: false, error: body.error, description: typeof body.error_description === "string" ? body.error_description : "" };
+  }
+  throw new GitError(`appOS's token endpoint answered ${res.status}.`);
+}
+
+/** A token response as the helper keeps it. A token git can't carry on one line is refused. */
+function entryFrom(target, as, clientId, body) {
+  const token = /^[\x21-\x7e]+$/;
+  if (!token.test(body.access_token) || (body.refresh_token !== undefined && !token.test(body.refresh_token))) throw new GitError("appOS sent a token git can't carry.");
+  return {
+    resource: target.resource,
+    issuer: as.issuer,
+    client_id: clientId,
+    access_token: body.access_token,
+    expires_at: Date.now() + body.expires_in * 1000,
+    ...(typeof body.refresh_token === "string" ? { refresh_token: body.refresh_token } : {}),
+  };
+}
+
+/**
+ * The OAuth client this helper is to appOS. $APPOS_GIT_CLIENT_ID names a client metadata document; without it the
+ * helper registers itself once per appOS (RFC 7591), which appOS's consent page shows as unverified.
+ */
+async function gitClient(as) {
+  if (process.env.APPOS_GIT_CLIENT_ID) return { client_id: process.env.APPOS_GIT_CLIENT_ID };
+  const file = join(gitDir(), "clients.json");
+  const all = readJson(file) ?? {};
+  const known = all[as.issuer];
+  if (typeof known?.client_id === "string" && (known.used || Date.now() - known.registered < GIT_UNUSED_CLIENT_MS)) return { ...known, file };
+  if (!as.registration_endpoint) throw new GitError(`${as.issuer} takes no registrations; set APPOS_GIT_CLIENT_ID to a client metadata document.`);
+  const name = hostname().replace(/\.local$/i, "");
+  const res = await gitFetch(as.registration_endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      client_name: name ? `git on ${name}` : "git",
+      redirect_uris: [GIT_REDIRECT],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+      application_type: "native",
+      appos_via: "git",
+    }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || typeof body?.client_id !== "string") throw new GitError(`appOS didn't register this helper: ${body?.error_description ?? res.status}`);
+  const record = { client_id: body.client_id, registered: Date.now() };
+  writePrivate(file, `${JSON.stringify({ ...(readJson(file) ?? {}), [as.issuer]: record })}\n`);
+  return { ...record, file };
+}
+
+/** Notes that a registration led to a token: appOS keeps it from then on. */
+function markUsed(client, issuer) {
+  const all = client.file && !client.used ? readJson(client.file) : undefined;
+  if (all?.[issuer]?.client_id !== client.client_id) return;
+  writePrivate(client.file, `${JSON.stringify({ ...all, [issuer]: { ...all[issuer], used: true } })}\n`);
+}
+
+const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const sameSecret = (a, b) => typeof a === "string" && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/**
+ * The loopback redirect (RFC 8252 §7.3): a server on 127.0.0.1 at a free port that waits for appOS to send the
+ * browser back. Only a request with this sign-in's state counts, so another page can't end or answer it; the answer
+ * must name appOS as its issuer (RFC 9207).
+ */
+function loopback(state, issuer) {
+  let settle;
+  const code = new Promise((resolve, reject) => (settle = { resolve, reject }));
+  code.catch(() => {});
+  const page = (res, status, text) => {
+    res.writeHead(status, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'",
+      "referrer-policy": "no-referrer",
+    });
+    res.end(`<!doctype html><meta charset="utf-8"><title>appOS</title><p>${escapeHtml(text)}</p>`);
+  };
+  const server = createServer((req, res) => {
+    const u = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (req.method !== "GET" || u.pathname !== "/callback") return page(res, 404, "Not found.");
+    const q = u.searchParams;
+    if (!sameSecret(q.get("state"), state)) return page(res, 400, "This isn't the sign-in git is waiting for.");
+    if (q.get("iss") !== issuer) {
+      settle.reject(new GitError(`The sign-in came back from ${q.get("iss") ?? "a server that didn't say"}, not ${issuer}.`));
+      return page(res, 400, "This sign-in came back from the wrong server. git won't use it.");
+    }
+    const error = q.get("error");
+    if (error || !q.get("code")) {
+      const why = q.get("error_description") || error || "no code";
+      settle.reject(new GitError(`appOS didn't sign git in: ${why}`));
+      return page(res, 200, `git isn't signed in: ${why}`);
+    }
+    settle.resolve(q.get("code"));
+    page(res, 200, "git is signed in. You can close this tab.");
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const timer = setTimeout(() => settle.reject(new GitError(`No answer from appOS's page in ${GIT_CONSENT_MS / 60_000} minutes.`)), GIT_CONSENT_MS);
+      resolve({
+        port: server.address().port,
+        code,
+        close() {
+          clearTimeout(timer);
+          server.close();
+          server.closeAllConnections();
+        },
+      });
+    });
+  });
+}
+
+/** Whether a browser can open here: not over SSH, not on a Linux without a display, not when told not to. */
+function canOpenBrowser() {
+  if (process.env.APPOS_NO_BROWSER || process.env.SSH_CONNECTION || process.env.SSH_TTY) return false;
+  return process.platform !== "linux" || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+}
+
+/** Signs in to one file: the person allows git on appOS's page, then the code becomes tokens. */
+async function gitSignIn(target, as) {
+  const client = await gitClient(as);
+  const verifier = b64url(crypto.randomBytes(32));
+  const state = b64url(crypto.randomBytes(24));
+  const back = await loopback(state, as.issuer);
+  try {
+    const redirect = `http://127.0.0.1:${back.port}/callback`;
+    const url = new URL(as.authorization_endpoint);
+    const query = {
+      response_type: "code",
+      client_id: client.client_id,
+      redirect_uri: redirect,
+      code_challenge: b64url(crypto.createHash("sha256").update(verifier).digest()),
+      code_challenge_method: "S256",
+      resource: target.resource,
+      state,
+    };
+    for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+    console.error(`appOS: allow git to use ${target.resource} on this page:\n\n  ${url.href}\n`);
+    if (canOpenBrowser()) openInBrowser(url.href);
+    const code = await back.code;
+    const t = await gitTokenRequest(as, { grant_type: "authorization_code", code, client_id: client.client_id, redirect_uri: redirect, code_verifier: verifier, resource: target.resource });
+    if (!t.ok) throw new GitError(`appOS didn't sign git in: ${t.description || t.error}`);
+    markUsed(client, as.issuer);
+    return entryFrom(target, as, client.client_id, t.body);
+  } finally {
+    back.close();
+  }
+}
+
+/** get: a token for the repository, from the cache or signed in for; nothing when it isn't appOS's. */
+async function gitGet(cred) {
+  const target = gitTarget(cred);
+  if (!target) return;
+  let entry = readEntry(target);
+  if (!fresh(entry)) {
+    entry = await gitSignIn(target, await gitAuthServer(target.origin));
+    writeEntry(target, entry);
+  }
+  process.stdout.write(`username=${GIT_USERNAME}\npassword=${entry.access_token}\npassword_expiry_utc=${Math.floor(entry.expires_at / 1000)}\n`);
+}
+
+/**
+ * erase: git's answer to a 401 with the token it was given. The token this helper gave goes, with its refresh token,
+ * and appOS is told (RFC 7009), so the file's Share sheet doesn't list an agent nobody holds. A token this helper
+ * didn't give (another helper's, or one it has since replaced) leaves its tokens alone. Without a password (git
+ * credential reject by hand), everything for the repository goes.
+ */
+async function gitErase(cred) {
+  const target = gitTarget(cred);
+  if (!target) return;
+  const e = readEntry(target);
+  if (!e || (cred.password !== undefined && cred.password !== e.access_token)) return;
+  rmSync(target.file, { force: true });
+  if (!e.refresh_token) return;
+  try {
+    const as = await gitAuthServer(target.origin);
+    if (as.revocation_endpoint) {
+      await gitFetch(as.revocation_endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token: e.refresh_token, client_id: e.client_id }).toString(),
+      });
+    }
+  } catch {
+    // The tokens are gone here; appOS ends an unused grant in 30 days.
+  }
+}
+
+async function gitCredential(action) {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const cred = parseCredential(Buffer.concat(chunks).toString("utf8"));
+  try {
+    if (action === "get") await gitGet(cred);
+    else if (action === "erase") await gitErase(cred);
+    // store: git hands over what worked; the tokens are kept already. Any other action is a newer git's, ignored.
+  } catch (e) {
+    console.error(`appOS: ${e instanceof GitError ? e.message : `the git credential helper failed: ${e?.message ?? e}`}`);
+    process.exit(1);
+  }
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 if (cmd === "--version" || cmd === "version") {
   console.log(CLI_VERSION);
@@ -1073,4 +1421,5 @@ else if (cmd === "prune" && opts._.length === 1) prune(opts._[0], opts);
 else if (cmd === "keygen" && opts._.length <= 1) keygen(opts._[0], opts);
 else if (cmd === "origin" && opts._.length === 1) origin(opts._[0], opts);
 else if (cmd === "secrets" && opts._.length === 1) await secrets(opts._[0], opts);
+else if (cmd === "git-credential" && opts._.length === 1) await gitCredential(opts._[0]);
 else usage();

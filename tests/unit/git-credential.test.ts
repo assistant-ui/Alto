@@ -1,0 +1,240 @@
+// `appos git-credential`, git's credential helper for files' repositories (docs/oauth.md, "git"), against a mock
+// appOS OAuth server: the sign-in (PKCE, loopback redirect, state and iss), the cache (0600), erase, and the URLs it
+// never sends a token to. tests/cloud/git-credential.spec.ts runs it with real git against
+// the real server.
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+const CLI = resolve(import.meta.dirname, "../../scripts/appos.mjs");
+const b64url = (b: Buffer) => b.toString("base64url");
+
+/** The mock appOS: its OAuth endpoints, and what it was asked. */
+const as = {
+  issuer: "",
+  registrations: [] as Record<string, unknown>[],
+  authorizations: [] as URLSearchParams[],
+  codes: new Map<string, { challenge: string; redirect: string; client: string; resource: string }>(),
+  refresh: new Map<string, { client: string; resource: string }>(),
+  tokens: 0,
+  revoked: [] as string[],
+};
+let server: Server;
+let home: string;
+
+function issue(client: string, resource: string) {
+  const n = ++as.tokens;
+  const refresh = `rt.${n}.${Math.random().toString(36).slice(2)}`;
+  as.refresh.set(refresh, { client, resource });
+  return { access_token: `at.${n}.${Math.random().toString(36).slice(2)}`, token_type: "Bearer", expires_in: 3600, refresh_token: refresh };
+}
+
+beforeAll(async () => {
+  server = createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    const json = (status: number, v: unknown) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(v));
+    };
+    const url = new URL(req.url!, as.issuer);
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      return json(200, {
+        issuer: as.issuer,
+        authorization_endpoint: `${as.issuer}/oauth/authorize`,
+        token_endpoint: `${as.issuer}/oauth/token`,
+        registration_endpoint: `${as.issuer}/oauth/register`,
+        revocation_endpoint: `${as.issuer}/oauth/revoke`,
+        code_challenge_methods_supported: ["S256"],
+      });
+    }
+    if (url.pathname === "/oauth/register") {
+      as.registrations.push(JSON.parse(body));
+      return json(201, { client_id: `dcr_${as.registrations.length}` });
+    }
+    const f = new URLSearchParams(body);
+    if (url.pathname === "/oauth/token" && f.get("grant_type") === "authorization_code") {
+      const c = as.codes.get(f.get("code")!);
+      as.codes.delete(f.get("code")!);
+      const verified = c && b64url(createHash("sha256").update(f.get("code_verifier") ?? "").digest()) === c.challenge;
+      if (!c || !verified || c.redirect !== f.get("redirect_uri") || c.client !== f.get("client_id") || c.resource !== f.get("resource")) {
+        return json(400, { error: "invalid_grant", error_description: "bad code" });
+      }
+      return json(200, issue(c.client, c.resource));
+    }
+    if (url.pathname === "/oauth/revoke") {
+      as.revoked.push(f.get("token")!);
+      as.refresh.delete(f.get("token")!);
+      res.writeHead(200).end();
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  as.issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(() => server.close());
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "appos-git-"));
+});
+
+const host = () => new URL(as.issuer).host;
+const REPO = "ada/Work stuff/engine.git";
+const RESOURCE = () => `${as.issuer}/ada/Work%20stuff/engine.git`;
+
+/** Runs the helper as git does: attributes on stdin, then a blank line. */
+function helper(action: string, input: Record<string, string>, env: Record<string, string> = {}) {
+  const child = spawn(process.execPath, [CLI, "git-credential", action], {
+    env: { PATH: process.env.PATH, HOME: home, APPOS_NO_BROWSER: "1", ...env },
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (d) => (stdout += d));
+  child.stderr.on("data", (d) => (stderr += d));
+  child.stdin.end(`${Object.entries(input).map(([k, v]) => `${k}=${v}\n`).join("")}\n`);
+  const done = new Promise<{ code: number | null; stdout: string; stderr: string; out: Record<string, string> }>((r) =>
+    child.on("close", (code) => r({ code, stdout, stderr, out: Object.fromEntries(stdout.trim().split("\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])) })),
+  );
+  /** The consent page's URL, once the helper prints it. */
+  const page = async () => {
+    for (let i = 0; i < 200; i++) {
+      const m = /(http:\/\/\S+\/oauth\/authorize\?\S+)/.exec(stderr);
+      if (m) return new URL(m[1]!);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`no consent URL: ${stderr}`);
+  };
+  return { done, page };
+}
+
+/** The person allows it: the mock remembers a code for the request, and the browser lands on the redirect URI. */
+async function allow(page: URL, extra: Record<string, string> = {}) {
+  const q = page.searchParams;
+  as.authorizations.push(q);
+  const code = `ac.${Math.random().toString(36).slice(2)}`;
+  as.codes.set(code, { challenge: q.get("code_challenge")!, redirect: q.get("redirect_uri")!, client: q.get("client_id")!, resource: q.get("resource")! });
+  const back = new URL(q.get("redirect_uri")!);
+  for (const [k, v] of Object.entries({ code, state: q.get("state")!, iss: as.issuer, ...extra })) back.searchParams.set(k, v);
+  return fetch(back);
+}
+
+async function signIn(path = REPO) {
+  const run = helper("get", { protocol: "http", host: host(), path });
+  const res = await allow(await run.page());
+  expect(res.status).toBe(200);
+  return run.done;
+}
+
+const cacheFiles = () => readdirSync(join(home, ".config/appos/git")).filter((f) => f !== "clients.json");
+const cacheEntry = () => JSON.parse(readFileSync(join(home, ".config/appos/git", cacheFiles()[0]!), "utf8"));
+
+describe("get", () => {
+  it("signs in to the one file: PKCE S256, a loopback redirect, the repository as resource; git gets the token as the password", async () => {
+    const got = await signIn();
+    expect(got.code).toBe(0);
+    expect(got.out.username).toBe("appos");
+    expect(got.out.password).toMatch(/^at\./);
+    expect(Number(got.out.password_expiry_utc)).toBeGreaterThan(Date.now() / 1000 + 3500);
+    const q = as.authorizations.at(-1)!;
+    expect(Object.fromEntries(q)).toMatchObject({ response_type: "code", code_challenge_method: "S256", resource: RESOURCE(), client_id: `dcr_${as.registrations.length}` });
+    expect(q.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    // It registered itself as git: native, loopback, public.
+    expect(as.registrations.at(-1)).toMatchObject({ appos_via: "git", application_type: "native", redirect_uris: ["http://127.0.0.1/callback"], token_endpoint_auth_method: "none" });
+    expect(as.registrations.at(-1)!.client_name).toMatch(/^git/);
+    // Tokens are its own to read, and never printed.
+    const dir = join(home, ".config/appos/git");
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    for (const f of readdirSync(dir)) expect(statSync(join(dir, f)).mode & 0o777, f).toBe(0o600);
+    expect(got.stderr).not.toContain(got.out.password);
+    expect(got.stderr).not.toContain(cacheEntry().refresh_token);
+    expect(cacheEntry()).toMatchObject({ resource: RESOURCE(), issuer: as.issuer, access_token: got.out.password });
+  });
+
+  it("answers from its cache, registers once per appOS, and keeps one file's tokens apart from another's", async () => {
+    const first = await signIn();
+    const registered = as.registrations.length;
+    const tokens = as.tokens;
+    const again = await helper("get", { protocol: "http", host: host(), path: REPO }).done;
+    expect(again.out.password).toBe(first.out.password);
+    expect(as.tokens).toBe(tokens);
+    const other = await signIn("ada/other.git");
+    expect(other.out.password).not.toBe(first.out.password);
+    expect(as.registrations.length).toBe(registered);
+    expect(cacheFiles()).toHaveLength(2);
+  });
+
+});
+
+describe("the redirect", () => {
+  it("ignores a request without the sign-in's state, and refuses another issuer", async () => {
+    const run = helper("get", { protocol: "http", host: host(), path: REPO });
+    const page = await run.page();
+    const stray = new URL(page.searchParams.get("redirect_uri")!);
+    stray.search = new URLSearchParams({ code: "ac.x", state: "guess", iss: as.issuer }).toString();
+    expect((await fetch(stray)).status).toBe(400);
+    expect((await allow(page, { iss: "http://127.0.0.1:1" })).status).toBe(400);
+    const got = await run.done;
+    expect(got.code).toBe(1);
+    expect(got.stdout).toBe("");
+    expect(got.stderr).toContain("came back from http://127.0.0.1:1");
+  });
+
+  it("the person's Deny ends it, and nothing is kept", async () => {
+    const run = helper("get", { protocol: "http", host: host(), path: REPO });
+    const page = await run.page();
+    const back = new URL(page.searchParams.get("redirect_uri")!);
+    back.search = new URLSearchParams({ error: "access_denied", error_description: "The person declined.", state: page.searchParams.get("state")!, iss: as.issuer }).toString();
+    expect((await fetch(back)).status).toBe(200);
+    const got = await run.done;
+    expect(got.code).toBe(1);
+    expect(got.stdout).toBe("");
+    expect(got.stderr).toContain("The person declined.");
+    expect(cacheFiles()).toEqual([]);
+  });
+});
+
+describe("erase", () => {
+  it("drops the token git was refused and tells appOS; another helper's token, or a replaced one, leaves it alone", async () => {
+    const got = await signIn();
+    const e = cacheEntry();
+    await helper("erase", { protocol: "http", host: host(), path: REPO, username: "appos", password: "someone-elses" }).done;
+    expect(cacheEntry().access_token).toBe(e.access_token);
+    await helper("erase", { protocol: "http", host: host(), path: REPO, username: "appos", password: got.out.password }).done;
+    expect(cacheFiles()).toEqual([]);
+    expect(as.revoked).toContain(e.refresh_token);
+  });
+
+  it("without a password (git credential reject), everything for the repository goes", async () => {
+    await signIn();
+    const e = cacheEntry();
+    await helper("erase", { protocol: "http", host: host(), path: REPO }).done;
+    expect(cacheFiles()).toEqual([]);
+    expect(as.revoked).toContain(e.refresh_token);
+  });
+});
+
+describe("what it never signs in to", () => {
+  it("plain http to another machine, another protocol, or a URL with no repository path: no token", async () => {
+    const tokens = as.tokens;
+    const plain = await helper("get", { protocol: "http", host: "appos.example", path: REPO }).done;
+    expect(plain.stdout).toBe("");
+    expect(plain.stderr).toContain("not signing in to appos.example over plain http");
+    expect((await helper("get", { protocol: "ftp", host: host(), path: REPO }).done).stdout).toBe("");
+    expect((await helper("get", { protocol: "http", host: host(), path: "ada" }).done).stdout).toBe("");
+    const nopath = await helper("get", { protocol: "https", host: "appos.example" }).done;
+    expect(nopath.stdout).toBe("");
+    expect(nopath.stderr).toContain("credential.https://appos.example.useHttpPath true");
+    expect(as.tokens).toBe(tokens);
+  });
+
+  it("store keeps nothing of what git hands over", async () => {
+    const got = await helper("store", { protocol: "https", host: "appos.example", path: REPO, username: "x", password: "csg_secret" }).done;
+    expect(got.code).toBe(0);
+    expect(() => readdirSync(join(home, ".config/appos/git"))).toThrow();
+  });
+});
