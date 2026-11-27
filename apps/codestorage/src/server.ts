@@ -4,9 +4,12 @@
 // Requests through appOS carry at most 1 MB, so larger files and bundles go
 // up in parts. The same methods as a Repo on this device (git.ts).
 import { CloudError, type LiveWorker } from "appos-client";
+import { frameFiles, runs } from "./batch";
 import { MovedError, type Activity, type Author, type Changes, type Commit, type CommitInfo, type Entry, type FileChange, type LanguageBytes } from "./git";
 
 const PART = 900 * 1024;
+/** Upload requests in flight at once. */
+const UPLOADS_AT_ONCE = 4;
 
 export interface Refs {
   head: string;
@@ -148,13 +151,33 @@ export class ServerRepo {
     return (await this.upload<{ oid: string }>(data, "blob")).oid;
   }
 
+  /** Small files' bytes as blobs on the server, many to a request: their ids. */
+  private async blobs(data: Uint8Array[]): Promise<string[]> {
+    const res = await this.res("/blobs/batch", { method: "POST", body: frameFiles(data) as Uint8Array<ArrayBuffer> });
+    // A server from before batches answers 404: one request each.
+    if (res.status === 404) return Promise.all(data.map((d) => this.blob(d)));
+    return ((await res.json()) as { oids: string[] }).oids;
+  }
+
   /** Uploads the changed files, then commits them on the head this tab saw (a branch that moved since: MovedError). */
   async commit({ branch, message, author, changes }: { branch: string; message: string; author: Author; changes: Changes }): Promise<string> {
     const expect = (await this.head(branch)) ?? null;
     const files: Record<string, string | null> = {};
+    const small: { path: string; data: Uint8Array; byteLength: number }[] = [];
     for (const [path, data] of changes) {
-      files[path] = data === null ? null : data instanceof Uint8Array ? await this.blob(data) : data.oid;
+      if (data === null || !(data instanceof Uint8Array)) files[path] = data?.oid ?? null;
+      else if (data.byteLength + 4 > PART) files[path] = await this.blob(data);
+      else small.push({ path, data, byteLength: data.byteLength });
     }
+    // A few requests at a time.
+    const queue = runs(small, PART);
+    const send = async (): Promise<void> => {
+      for (let run = queue.shift(); run; run = queue.shift()) {
+        const oids = await this.blobs(run.map((f) => f.data));
+        run.forEach((f, i) => (files[f.path] = oids[i]));
+      }
+    };
+    await Promise.all(Array.from({ length: UPLOADS_AT_ONCE }, send));
     const { oid } = await this.post<{ oid: string }>("/commit", { branch, expect, message, author, changes: files });
     this.reset();
     return oid;

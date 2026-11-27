@@ -4,6 +4,12 @@
 // most 2 MB), so a pushed pack of up to 100 MB fits. Directories aren't
 // stored: a file's parents exist while it does. Writes go straight to SQLite;
 // the sync methods let a caller read and update refs in one transaction.
+//
+// Which files there are (and their sizes) is also kept in memory, read once:
+// isomorphic-git asks whether paths exist far more often than it reads them
+// (every call stats the git folder, every object read looks for a loose
+// object and lists the packs), and asking SQLite each time made every call
+// cost as much as the repository has files.
 
 /** The slice of a Durable Object's SQLite this needs. */
 export interface Sql {
@@ -32,10 +38,60 @@ function stats(type: "file" | "dir", size: number) {
   };
 }
 
+/** Every file's size by path, and each folder's children with how many files are under each. */
+class Index {
+  files = new Map<string, number>();
+  dirs = new Map<string, Map<string, number>>();
+
+  /** Counts `path` into its folders (`by` 1) or out of them (-1). */
+  link(path: string, by: 1 | -1) {
+    let child = path;
+    while (child !== "/") {
+      const i = child.lastIndexOf("/");
+      const dir = child.slice(0, i) || "/";
+      const name = child.slice(i + 1);
+      let kids = this.dirs.get(dir);
+      if (!kids) this.dirs.set(dir, (kids = new Map()));
+      const n = (kids.get(name) ?? 0) + by;
+      if (n > 0) kids.set(name, n);
+      else kids.delete(name);
+      if (!kids.size) this.dirs.delete(dir);
+      child = dir;
+    }
+  }
+
+  set(path: string, size: number) {
+    if (!this.files.has(path)) this.link(path, 1);
+    this.files.set(path, size);
+  }
+
+  delete(path: string): boolean {
+    if (!this.files.delete(path)) return false;
+    this.link(path, -1);
+    return true;
+  }
+}
+
 export class SqlFs {
+  #index?: Index;
+
   constructor(private sql: Sql) {
     sql.exec(`CREATE TABLE IF NOT EXISTS git_files (path TEXT PRIMARY KEY, size INTEGER NOT NULL, parts INTEGER NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS git_parts (path TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (path, idx))`);
+  }
+
+  private get index(): Index {
+    if (!this.#index) {
+      const index = new Index();
+      for (const r of this.sql.exec(`SELECT path, size FROM git_files`).toArray()) index.set(r.path as string, Number(r.size));
+      this.#index = index;
+    }
+    return this.#index;
+  }
+
+  /** Reads the list of files again from SQLite (after a transaction that rolled back). */
+  forget() {
+    this.#index = undefined;
   }
 
   /** Nothing waits: every write is in SQLite already. */
@@ -43,11 +99,13 @@ export class SqlFs {
 
   readSync(p: string): Uint8Array | undefined {
     const path = clean(p);
-    const row = this.sql.exec(`SELECT size FROM git_files WHERE path = ?`, path).toArray()[0];
-    if (!row) return undefined;
-    const out = new Uint8Array(Number(row.size));
+    const size = this.index.files.get(path);
+    if (size === undefined) return undefined;
+    const rows = this.sql.exec(`SELECT data FROM git_parts WHERE path = ? ORDER BY idx`, path).toArray();
+    if (rows.length === 1) return new Uint8Array(rows[0].data as ArrayBuffer);
+    const out = new Uint8Array(size);
     let at = 0;
-    for (const r of this.sql.exec(`SELECT data FROM git_parts WHERE path = ? ORDER BY idx`, path).toArray()) {
+    for (const r of rows) {
       const part = new Uint8Array(r.data as ArrayBuffer);
       out.set(part, at);
       at += part.byteLength;
@@ -58,40 +116,45 @@ export class SqlFs {
   writeSync(p: string, data: Uint8Array | string) {
     const path = clean(p);
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-    this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
+    const index = this.index;
+    if (index.files.has(path)) this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
     let idx = 0;
     for (let at = 0; at < bytes.byteLength || idx === 0; at += PART, idx++) {
       this.sql.exec(`INSERT INTO git_parts (path, idx, data) VALUES (?, ?, ?)`, path, idx, bytes.slice(at, at + PART));
     }
     this.sql.exec(`INSERT OR REPLACE INTO git_files (path, size, parts) VALUES (?, ?, ?)`, path, bytes.byteLength, idx);
+    index.set(path, bytes.byteLength);
   }
 
   deleteSync(p: string): boolean {
     const path = clean(p);
-    const had = this.sql.exec(`SELECT 1 FROM git_files WHERE path = ?`, path).toArray().length > 0;
+    if (!this.index.delete(path)) return false;
     this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
     this.sql.exec(`DELETE FROM git_files WHERE path = ?`, path);
-    return had;
+    return true;
   }
 
   /** The names directly in a folder; undefined when nothing is under it. */
   private children(path: string): string[] | undefined {
-    const prefix = path === "/" ? "/" : `${path}/`;
-    // Every path under the prefix sorts between it and the prefix with its last "/" raised by one.
-    const rows = this.sql.exec(`SELECT path FROM git_files WHERE path > ? AND path < ?`, prefix, `${prefix.slice(0, -1)}0`).toArray();
-    if (!rows.length) return undefined;
-    return [...new Set(rows.map((r) => (r.path as string).slice(prefix.length).split("/")[0]))];
+    const kids = this.index.dirs.get(path);
+    return kids ? [...kids.keys()] : undefined;
+  }
+
+  private isDir(path: string) {
+    return path === "/" || this.index.dirs.has(path);
   }
 
   /** Bytes the repository takes. */
   get size(): number {
-    return Number(this.sql.exec(`SELECT COALESCE(SUM(size), 0) AS n FROM git_files`).toArray()[0]?.n ?? 0);
+    let n = 0;
+    for (const s of this.index.files.values()) n += s;
+    return n;
   }
 
   promises = {
     readFile: async (p: string, opts?: unknown) => {
       const data = this.readSync(p);
-      if (!data) throw fail(this.children(clean(p)) ? "EISDIR" : "ENOENT", clean(p));
+      if (!data) throw fail(this.isDir(clean(p)) ? "EISDIR" : "ENOENT", clean(p));
       return utf8(opts) ? new TextDecoder().decode(data) : data;
     },
     writeFile: async (p: string, data: Uint8Array | string) => {
@@ -103,7 +166,7 @@ export class SqlFs {
     },
     readdir: async (p: string) => {
       const path = clean(p);
-      if (this.readSync(path)) throw fail("ENOTDIR", path);
+      if (this.index.files.has(path)) throw fail("ENOTDIR", path);
       const names = this.children(path);
       if (!names) throw fail("ENOENT", path);
       return names;
@@ -115,9 +178,9 @@ export class SqlFs {
     },
     stat: async (p: string) => {
       const path = clean(p);
-      const row = this.sql.exec(`SELECT size FROM git_files WHERE path = ?`, path).toArray()[0];
-      if (row) return stats("file", Number(row.size));
-      if (path === "/" || this.children(path)) return stats("dir", 0);
+      const size = this.index.files.get(path);
+      if (size !== undefined) return stats("file", size);
+      if (this.isDir(path)) return stats("dir", 0);
       throw fail("ENOENT", path);
     },
     lstat: async (p: string) => this.promises.stat(p),

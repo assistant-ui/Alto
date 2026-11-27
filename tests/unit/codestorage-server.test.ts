@@ -5,6 +5,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { concat, pkt, readLines, sideband, validRef, FLUSH, DELIM } from "../../apps/codestorage/backend/smart-http";
+import { sqlAnswers } from "../../apps/codestorage/backend/answers";
+import { frameFiles, runs, unframeFiles } from "../../apps/codestorage/src/batch";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
 import { RepoFs } from "../../apps/codestorage/src/fs";
 import { GITDIR, MovedError, Repo, type Changes } from "../../apps/codestorage/src/git";
@@ -65,6 +67,53 @@ describe("SqlFs", () => {
     expect(await repo.typeOf("0".repeat(40))).toBeUndefined();
   });
 
+  it("knows which files it has without asking SQLite each time, and asks again after a rollback", async () => {
+    const db = sqlite();
+    let statements = 0;
+    const fs = new SqlFs({ exec: (q, ...b) => (statements++, db.exec(q, ...b)) });
+    for (let i = 0; i < 50; i++) await fs.promises.writeFile(`/git/refs/tags/v${i}`, "x\n");
+    statements = 0;
+    // What isomorphic-git asks on every call: the git folder, a loose object that isn't there, the packs.
+    expect((await fs.promises.stat("/git")).isDirectory()).toBe(true);
+    await expect(fs.promises.readFile("/git/objects/ab/cdef")).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.promises.readdir("/git/objects/pack")).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await fs.promises.readdir("/git/refs/tags")).length).toBe(50);
+    expect(statements).toBe(0);
+    // SQLite changed under it, as a transaction that rolled back leaves it: forget() reads the files again.
+    db.exec(`DELETE FROM git_files WHERE path = ?`, "/git/refs/tags/v0");
+    fs.forget();
+    expect((await fs.promises.readdir("/git/refs/tags")).length).toBe(49);
+  });
+
+  it("keeps its answers about commits across restarts, and works a new commit's out from an earlier one's", async () => {
+    const db = sqlite();
+    let reads = 0;
+    const sql: Sql = { exec: (q, ...b) => (q.includes("git_parts") && reads++, db.exec(q, ...b)) };
+    const answers = sqlAnswers(sql);
+    const repo = await Repo.open(new SqlFs(sql), answers);
+    const grace = { name: "Grace", email: "grace@example.com" };
+    const at = (i: number) => Date.UTC(2026, 10, 1 + i);
+    const c1 = await repo.commit({ branch: "main", message: "one", author: ada, changes: changes({ "README.md": "1", "src/a.ts": "a", "src/b.ts": "b", "lib/x.ts": "x" }), now: at(1) });
+    const c2 = await repo.commit({ branch: "main", message: "two", author: grace, changes: changes({ "src/a.ts": "a2" }), now: at(2) });
+    for (const dir of ["", "src", "lib"]) await repo.lastCommits(c2, dir);
+    await repo.activity(c2);
+    // On top: a file deleted, a folder gone and back, a new name for a person, a commit on an older day.
+    const c3 = await repo.commit({ branch: "main", message: "three", author: { ...grace, name: "Grace H." }, changes: changes({ "src/b.ts": null, "lib/x.ts": null }), now: at(3) });
+    const c4 = await repo.commit({ branch: "main", message: "four", author: ada, changes: changes({ "lib/y.ts": "y", "README.md": "4" }), now: at(0) });
+    const walked = await Repo.open(new SqlFs(sql));
+    for (const dir of ["", "src", "lib"]) expect(await repo.lastCommits(c4, dir), dir).toEqual(await walked.lastCommits(c4, dir));
+    expect(await repo.activity(c4)).toEqual(await walked.activity(c4));
+    expect((await repo.activity(c4)).contributors.map((p) => [p.name, p.commits])).toEqual([["Grace H.", 2], ["Ada", 2]]);
+    expect(Object.keys(await repo.lastCommits(c4, "src"))).toEqual(["a.ts"]);
+    expect((await repo.lastCommits(c3, "lib"))).toEqual({});
+    // Started again: the answers come from SQLite, with no object read.
+    const again = await Repo.open(new SqlFs(sql), answers);
+    reads = 0;
+    expect(await again.activity(c4)).toEqual(await walked.activity(c4));
+    expect(await again.lastCommits(c4, "src")).toEqual(await walked.lastCommits(c4, "src"));
+    expect(reads).toBe(0);
+  });
+
   it("takes in a pack from another repository, and a fetch sends only what the other side lacks", async () => {
     const src = await Repo.open(new RepoFs(async () => {}));
     const c1 = await src.commit({ branch: "main", message: "one", author: ada, changes: changes({ "keep.txt": "same\n", "edit.txt": "v1\n" }) });
@@ -83,6 +132,15 @@ describe("SqlFs", () => {
     expect(dec(await dst.read(c2, "edit.txt"))).toBe("v2\n");
     expect((await dst.readCommit(c2)).commit.parent).toEqual([c1]);
     expect((await dst.fs.promises.readdir(`${GITDIR}/objects/pack`)).length).toBe(2);
+  });
+});
+
+describe("small files many to a request", () => {
+  it("frame files by length, in runs that fit a request, and read them back", () => {
+    const files = [enc("a"), new Uint8Array(0), enc("ccc"), new Uint8Array(20), enc("dd")];
+    expect(runs(files, 12).map((r) => r.map((f) => f.byteLength))).toEqual([[1, 0], [3], [20], [2]]);
+    expect(unframeFiles(frameFiles(files)).map((f) => dec(f))).toEqual(files.map((f) => dec(f)));
+    expect(() => unframeFiles(frameFiles([enc("abc")]).subarray(0, 6))).toThrow("cut short");
   });
 });
 

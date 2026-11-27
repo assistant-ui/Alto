@@ -60,6 +60,9 @@ export interface FileChange {
 
 export type Commit = ReadCommitResult;
 
+/** A commit as a list sends it: without its raw text or signature, which the pages don't show (two thirds of the bytes). */
+export const leanCommit = (c: Commit): Commit => ({ oid: c.oid, commit: { ...c.commit, gpgsig: undefined }, payload: "" });
+
 /** A commit as a list shows it: its first line, who, and when (author time, ms). */
 export interface CommitInfo {
   oid: string;
@@ -101,6 +104,18 @@ export const ACTIVITY_MAX = 10_000;
 const PATH_WALK_MAX = 2000;
 /** How many files the language bar reads at most. */
 const LANGUAGE_FILES_MAX = 5000;
+/** How many commits back an answer about a commit builds on an earlier commit's answer, instead of walking the history. */
+const SINCE_MAX = 200;
+
+/**
+ * Where a repository keeps its answers about commits (rows' last commits, activity, languages) across restarts: the
+ * server's SQLite, so a LiveWorker that starts again doesn't walk the history again. A commit never changes, so an
+ * answer never goes stale.
+ */
+export interface Answers {
+  get(key: string): unknown;
+  put(key: string, value: unknown): void;
+}
 
 /** A folder of one commit's tree: its own tree id and each entry's mode and id, by name. */
 interface FolderAt {
@@ -116,6 +131,8 @@ const infoOf = (c: Commit): CommitInfo => ({
   email: c.commit.author.email,
   time: c.commit.author.timestamp * 1000,
 });
+/** One person across their commits: by email, else by name. */
+const personKey = (a: { name: string; email: string }) => a.email.trim().toLowerCase() || a.name;
 const splitPath = (path: string) => {
   const i = path.lastIndexOf("/");
   return [i < 0 ? "" : path.slice(0, i), path.slice(i + 1)] as const;
@@ -139,11 +156,14 @@ export class Repo<F extends GitFs = GitFs> {
   /** Answers about one commit (rows' last commits, activity, languages): a commit never changes, so they keep. */
   private memo = new Map<string, Promise<unknown>>();
 
-  private constructor(readonly fs: F) {}
+  private constructor(
+    readonly fs: F,
+    private answers?: Answers,
+  ) {}
 
-  /** The repository in `fs`, made (empty, on `main`) when there is none yet. */
-  static async open<F extends GitFs>(fs: F): Promise<Repo<F>> {
-    const repo = new Repo(fs);
+  /** The repository in `fs`, made (empty, on `main`) when there is none yet; `answers` keeps what it works out. */
+  static async open<F extends GitFs>(fs: F, answers?: Answers): Promise<Repo<F>> {
+    const repo = new Repo(fs, answers);
     if (!(await fs.promises.stat(`${GITDIR}/HEAD`).catch(() => undefined))) {
       await git.init({ fs, gitdir: GITDIR, bare: true, defaultBranch: DEFAULT_BRANCH });
       await fs.flush();
@@ -198,7 +218,7 @@ export class Repo<F extends GitFs = GitFs> {
         const parents = await Promise.all(c.commit.parent.map(async (p) => (await folder(p))?.entries.get(name)));
         if (mine === undefined && parents.every((p) => p === undefined)) continue;
         if (parents.some((p) => p === mine)) continue;
-        out.push(c);
+        out.push(leanCommit(c));
       }
       return out;
     });
@@ -210,8 +230,21 @@ export class Repo<F extends GitFs = GitFs> {
    * reach have none.
    */
   lastCommits(commit: string, dir = ""): Promise<Record<string, CommitInfo>> {
-    return this.remember(`last:${commit}:${dir}`, async () => {
+    const key = (oid: string) => `last:${oid}:${dir}`;
+    return this.remember(key(commit), async () => {
       const folder = this.folders(dir);
+      // From an earlier commit's answer: what each newer commit changed in the folder, oldest first, the newest winning.
+      const since = await this.since<Record<string, CommitInfo>>(commit, key);
+      if (since) {
+        const out = { ...since.base };
+        let before = await folder(since.after[0].commit.parent[0]);
+        for (const c of since.after) {
+          const mine = await folder(c.oid);
+          if (mine && mine.oid !== before?.oid) for (const [name, e] of mine.entries) if (before?.entries.get(name) !== e) out[name] = infoOf(c);
+          before = mine;
+        }
+        return Object.fromEntries(Object.entries(out).filter(([name]) => before?.entries.has(name)));
+      }
       const left = new Set((await folder(commit))?.entries.keys());
       const out: Record<string, CommitInfo> = {};
       for await (const c of this.walk(commit, PATH_WALK_MAX)) {
@@ -234,29 +267,44 @@ export class Repo<F extends GitFs = GitFs> {
 
   /** How many commits lead to `commit`, by whom, and on which days. */
   activity(commit: string): Promise<Activity> {
-    return this.remember(`activity:${commit}`, async () => {
+    const key = (oid: string) => `activity:${oid}`;
+    return this.remember(key(commit), async () => {
       const people = new Map<string, Contributor>();
       const days = new Map<number, number>();
       let commits = 0;
       let more = false;
-      for await (const c of this.walk(commit, ACTIVITY_MAX + 1)) {
-        if (commits === ACTIVITY_MAX) {
-          more = true;
-          break;
-        }
+      const count = (c: Commit, newer: boolean) => {
         commits++;
         const a = c.commit.author;
         const t = a.timestamp * 1000;
-        const key = a.email.trim().toLowerCase() || a.name;
-        const p = people.get(key);
-        // Newest first, so a person keeps the name they use now.
+        const id = personKey(a);
+        const p = people.get(id);
         if (p) {
           p.commits++;
           p.first = Math.min(p.first, t);
           p.last = Math.max(p.last, t);
-        } else people.set(key, { name: a.name, email: a.email, commits: 1, first: t, last: t });
+          // A person keeps the name they use now.
+          if (newer) Object.assign(p, { name: a.name, email: a.email });
+        } else people.set(id, { name: a.name, email: a.email, commits: 1, first: t, last: t });
         const day = Math.floor(a.timestamp / 86400);
         days.set(day, (days.get(day) ?? 0) + 1);
+      };
+      // An earlier commit's counts plus the commits since, when they all fit.
+      const since = await this.since<Activity>(commit, key);
+      if (since && !since.base.more && since.base.commits + since.after.length <= ACTIVITY_MAX) {
+        commits = since.base.commits;
+        for (const p of since.base.contributors) people.set(personKey(p), { ...p });
+        for (const [day, n] of since.base.days) days.set(day, n);
+        for (const c of since.after) count(c, true);
+      } else {
+        // Newest first.
+        for await (const c of this.walk(commit, ACTIVITY_MAX + 1)) {
+          if (commits === ACTIVITY_MAX) {
+            more = true;
+            break;
+          }
+          count(c, false);
+        }
       }
       return {
         commits,
@@ -351,10 +399,42 @@ export class Repo<F extends GitFs = GitFs> {
     };
   }
 
+  /** An answer already worked out (in memory, being worked out, or kept), without working it out. */
+  private async known<T>(key: string): Promise<T | undefined> {
+    const got = this.memo.get(key) as Promise<T> | undefined;
+    if (got) return got.catch(() => undefined);
+    return this.answers?.get(key) as T | undefined;
+  }
+
+  /**
+   * The newest ancestor of `commit` with an answer already worked out (`key` names it), reached through commits of one
+   * parent each, at most SINCE_MAX back; and the commits after it, oldest first. None past a merge or the first commit.
+   */
+  private async since<T>(commit: string, key: (oid: string) => string): Promise<{ base: T; after: Commit[] } | undefined> {
+    const after: Commit[] = [];
+    let at = commit;
+    for (let i = 0; i < SINCE_MAX; i++) {
+      const c = await this.readCommit(at).catch(() => undefined);
+      if (c?.commit.parent.length !== 1) return undefined;
+      after.unshift(c);
+      at = c.commit.parent[0];
+      const base = await this.known<T>(key(at));
+      if (base !== undefined) return { base, after };
+    }
+    return undefined;
+  }
+
   private remember<T>(key: string, make: () => Promise<T>): Promise<T> {
     let got = this.memo.get(key) as Promise<T> | undefined;
     if (!got) {
-      got = make();
+      const kept = this.answers?.get(key) as T | undefined;
+      got =
+        kept !== undefined
+          ? Promise.resolve(kept)
+          : make().then((v) => {
+              this.answers?.put(key, v);
+              return v;
+            });
       got.catch(() => this.memo.delete(key));
       this.memo.set(key, got);
       if (this.memo.size > 64) this.memo.delete(this.memo.keys().next().value!);

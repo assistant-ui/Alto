@@ -38,6 +38,7 @@
     "lightbox:publish": "node scripts/app-publish.mjs lightbox",
     "codestorage:dev": "vite -c apps/codestorage/vite.config.ts",
     "codestorage:publish": "node scripts/app-publish.mjs codestorage",
+    "codestorage:bench": "node apps/codestorage/bench/run.mjs",
     "harvest:dev": "vite -c apps/harvest/vite.config.ts",
     "harvest:publish": "node scripts/app-publish.mjs harvest",
     "test:cloud": "playwright test -c playwright.cloud.config.ts",

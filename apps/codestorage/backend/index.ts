@@ -11,7 +11,8 @@
 //       address, appOS answers every refusal as it answers an address that
 //       names nothing, so a viewer's push is refused in git's own words.
 //   /api/…  the app's own calls, signed in only (the platform names the user):
-//       refs, log, trees, files, commits, branches, uploads, bundles, the name
+//       refs, log, trees, files, commits, branches, uploads (small files many
+//       to a request), bundles, the name
 //       and description, each row's last commit, activity, languages, and each
 //       member's git tokens.
 //
@@ -19,7 +20,9 @@
 // revoked or when their person loses access to the file.
 import "../src/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { MovedError, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
+import { leanCommit, MovedError, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
+import { unframeFiles } from "../src/batch";
+import { sqlAnswers } from "./answers";
 import { advertise, receivePack, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
 
@@ -83,7 +86,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   #git(): Promise<GitRepo<SqlFs>> {
-    return (this.#repo ??= GitRepo.open(this.#fs));
+    return (this.#repo ??= GitRepo.open(this.#fs, sqlAnswers(this.ctx.storage.sql)));
   }
 
   #rows(query: string, ...bindings: unknown[]) {
@@ -92,7 +95,16 @@ export class Repo extends DurableObject<Env> {
 
   #server(repo: GitRepo<SqlFs>) {
     const storage = this.ctx.storage as unknown as { transactionSync<T>(fn: () => T): T };
-    return { repo, fs: this.#fs, transaction: <T>(fn: () => T) => storage.transactionSync(fn) };
+    const transaction = <T>(fn: () => T): T => {
+      try {
+        return storage.transactionSync(fn);
+      } catch (e) {
+        // Rolled back: the files SqlFs keeps in mind may not be the ones in SQLite.
+        this.#fs.forget();
+        throw e;
+      }
+    };
+    return { repo, fs: this.#fs, transaction };
   }
 
   /** The file's name, as Home, the picker and the Files app show it. */
@@ -182,7 +194,7 @@ export class Repo extends DurableObject<Env> {
       }
       return json({ head: await repo.defaultBranch(), branches, name: this.title() ?? null, description: await repo.description(), role: caller.roles[0] });
     }
-    if (method === "GET" && path === "/log") return json(await repo.log(q("branch"), Math.min(Number(q("depth")) || 300, 1000), q("path") || undefined));
+    if (method === "GET" && path === "/log") return json((await repo.log(q("branch"), Math.min(Number(q("depth")) || 300, 1000), q("path") || undefined)).map(leanCommit));
     // What the repository's pages show about one commit: each row's last commit, who made the history, the languages.
     if (method === "GET" && path === "/last") return json(OID.test(q("commit")) ? await repo.lastCommits(q("commit"), q("dir")) : {});
     if (method === "GET" && path === "/activity" && OID.test(q("commit"))) return json(await repo.activity(q("commit")));
@@ -221,6 +233,11 @@ export class Repo extends DurableObject<Env> {
     const denied = needWrite();
     if (denied) return denied;
     if (method === "POST" && path === "/blobs") return json({ oid: await repo.writeBlob(await bodyOf(request)) });
+    if (method === "POST" && path === "/blobs/batch") {
+      const oids: string[] = [];
+      for (const file of unframeFiles(await bodyOf(request))) oids.push(await repo.writeBlob(file));
+      return json({ oids });
+    }
     if (method === "POST" && parts[0] === "upload" && parts.length === 3) return this.#upload(request, repo, parts[1], parts[2]);
     if (method === "POST" && path === "/commit") {
       const body = (await request.json()) as { branch?: unknown; expect?: unknown; message?: unknown; author?: Author; changes?: Record<string, unknown> };
