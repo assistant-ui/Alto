@@ -654,12 +654,6 @@ function parsePermissions(v) {
 * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
 * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
 */
-/** appos.cli: a path inside the bundle to a .tgz, without dot segments; undefined for anything else. */
-function parseCli(v) {
-	const path = typeof v === "string" ? v.replace(/^\/+/, "") : void 0;
-	return path && CLI_PATH.test(path) && !path.split("/").includes("..") ? path : void 0;
-}
-var CLI_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.tgz$/;
 /** appos.extension: 1 to 16 lowercase letters or digits, no dot. */
 var EXTENSION_RE = /^[a-z0-9]{1,16}$/;
 var BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"];
@@ -811,7 +805,6 @@ function readManifest(wbn) {
 		if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
 		if (m.appos && typeof m.appos === "object" && typeof m.appos.extension === "string" && EXTENSION_RE.test(m.appos.extension)) out.extension = m.appos.extension;
 		if (m.appos && typeof m.appos === "object" && m.appos.placement === "server") out.placement = "server";
-		if (m.appos && typeof m.appos === "object" && parseCli(m.appos.cli)) out.cli = parseCli(m.appos.cli);
 		if (m.appos && typeof m.appos === "object") {
 			const permissions = parsePermissions(m.appos.permissions);
 			if (permissions) out.permissions = permissions;

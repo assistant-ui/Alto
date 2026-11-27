@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -168,31 +168,6 @@ describe("appos publish", () => {
     manifest("1.0-beta");
     await expect(cli("publish", "up", "--key", "up.key", "--out", "site", "--no-build")).rejects.toThrow(/must be like 1\.2\.3/);
     await expect(cli("publish", "up", "--key", "up.key", "--no-build")).rejects.toThrow(/--out/);
-  });
-
-  it("checks appos.cli: a CLI package in the build, or the publish stops (docs/cli.md)", async () => {
-    const app = join(dir, "withcli");
-    mkdirSync(join(app, "pkg/package"), { recursive: true });
-    writeFileSync(join(app, "index.html"), '<!doctype html><link rel="manifest" href="manifest.webmanifest"><title>C</title>');
-    const manifest = (cli: unknown, build: number) =>
-      writeFileSync(join(app, "manifest.webmanifest"), JSON.stringify({ name: "Withcli", version: `0.0.${build}`, appos: { build, extension: "wc", cli } }));
-    const tarball = (pkg: object) => {
-      writeFileSync(join(app, "pkg/package/package.json"), JSON.stringify(pkg));
-      execFileSync("tar", ["-czf", join(app, "cli.tgz"), "-C", join(app, "pkg"), "package"], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
-    };
-    await cli("keygen", "wc.key");
-    const pub = () => cli("publish", "withcli", "--key", "wc.key", "--out", "wcsite", "--no-build");
-    manifest("missing.tgz", 1);
-    await expect(pub()).rejects.toThrow(/missing\.tgz isn't in the build/);
-    manifest("../cli.tgz", 1);
-    await expect(pub()).rejects.toThrow(/must name a \.tgz in the build/);
-    tarball({ name: "wc", version: "1.0.0" });
-    manifest("cli.tgz", 1);
-    await expect(pub()).rejects.toThrow(/a name, a version \(1\.2\.3\) and a bin/);
-    tarball({ name: "wc", version: "1.0.0", bin: { wc: "bin/wc.js" } });
-    expect((await pub()).stdout).toContain("CLI: wc 1.0.0 (wc)");
-    const signed = parseSignedBundle(new Uint8Array(readFileSync(join(dir, "wcsite/withcli-0.0.1-1.swbn"))));
-    expect(readManifest(signed.bundle)).toMatchObject({ cli: "cli.tgz", extension: "wc" });
   });
 
   it("publishes builds to channel feeds and promotes them without re-signing", async () => {

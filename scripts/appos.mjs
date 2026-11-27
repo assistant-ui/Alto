@@ -38,7 +38,6 @@ import { createServer } from "node:http";
 import { homedir, hostname } from "node:os";
 import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { gunzipSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** This CLI's version (appOS's own, as in package.json). */
@@ -457,7 +456,6 @@ async function load(target, opts) {
   const root = appRoot(path);
   return {
     path,
-    root,
     bytes: await pack(root, opts),
     slot: slotFor(path, root),
     declared: manifestDid(root),
@@ -556,9 +554,8 @@ async function publish(target, opts) {
   if (!existsSync(resolve(base, target)) || !statSync(resolve(base, target)).isDirectory()) {
     die("appos publish takes an app folder.");
   }
-  const { bytes, declared, manifest, slot, root } = await load(target, opts);
+  const { bytes, declared, manifest, slot } = await load(target, opts);
   if (!manifest) die("The app has no web app manifest; publish needs its \"version\" and appos.build.");
-  if (manifest.json.appos?.cli !== undefined) checkCli(manifest, root);
   const version = manifest.json.version;
   const rawBuild = manifest.json.appos?.build;
   const build = rawBuild === undefined ? undefined : rawBuild;
@@ -637,47 +634,6 @@ async function publish(target, opts) {
   if (typeof feedUrl === "string") {
     console.log(`Upload ${relative(process.cwd(), outDir) || outDir}/ so that ${feedUrl} is its ${basename(listFile)}.`);
   }
-}
-
-/**
- * appos.cli (docs/cli.md): an npm package tarball in the build, at most 4 MB, with one top folder holding a
- * package.json that has a name, a version and a bin. appOS serves it at the app's files' addresses; a publish that
- * ships anything else stops here.
- */
-function checkCli(manifest, root) {
-  const cli = manifest.json.appos.cli;
-  const where = `${manifest.file}: appos.cli`;
-  if (typeof cli !== "string" || !/^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.tgz$/.test(cli.replace(/^\/+/, "")) || cli.split("/").includes("..")) {
-    die(`${where} must name a .tgz in the build, like "cli.tgz".`);
-  }
-  const file = join(root, cli.replace(/^\/+/, ""));
-  if (!existsSync(file)) die(`${where}: ${cli} isn't in the build.`);
-  const tgz = readFileSync(file);
-  if (tgz.length > 4 * 1024 * 1024) die(`${where}: ${cli} is over 4 MB.`);
-  let tar;
-  try {
-    tar = gunzipSync(tgz, { maxOutputLength: 32 * 1024 * 1024 });
-  } catch {
-    die(`${where}: ${cli} isn't a gzipped npm package (npm pack makes one).`);
-  }
-  let pkg;
-  for (let at = 0; at + 512 <= tar.length && tar[at] !== 0; ) {
-    const field = (from, to) => tar.subarray(from, to).toString("utf8").replace(/\0.*$/s, "");
-    const size = parseInt(field(at + 124, at + 136).trim() || "0", 8);
-    if (!Number.isFinite(size)) break;
-    if (/^(\.\/)?[^/]+\/package\.json$/.test(field(at, at + 100)) && "0\0".includes(String.fromCharCode(tar[at + 156]))) {
-      try {
-        pkg = JSON.parse(tar.subarray(at + 512, at + 512 + size).toString("utf8"));
-      } catch {}
-      break;
-    }
-    at += 512 + Math.ceil(size / 512) * 512;
-  }
-  const bin = typeof pkg?.bin === "string" ? [pkg.bin] : Object.keys(pkg?.bin ?? {});
-  if (typeof pkg?.name !== "string" || typeof pkg?.version !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(pkg.version) || !bin.length) {
-    die(`${where}: ${cli} has no package.json with a name, a version (1.2.3) and a bin in its top folder.`);
-  }
-  console.log(`CLI: ${pkg.name} ${pkg.version} (${typeof pkg.bin === "string" ? pkg.name.replace(/^@[^/]+\//, "") : bin.join(", ")}), served at the app's files' addresses + /cli.tgz`);
 }
 
 function keepCount(value) {

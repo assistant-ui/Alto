@@ -99,9 +99,6 @@ WebSockets from a facet. `wrangler dev` runs all of it locally (wrangler
   which serves the calling user's own key within their limit for the app.
   A Next.js app's route handlers build into one (docs/nextjs.md). An app
   may declare `server`, `actors`, or both.
-- `cli: "cli.tgz"`: an npm package tarball in the build, the app's CLI.
-  appOS serves it at each of the app's files' addresses, the address baked
-  in: `npm i -g <file address>/cli.tgz` (docs/cli.md).
 
 ## Deploying
 
@@ -420,6 +417,34 @@ nothing.
   revoke, delete), tests/cloud/open-web-ui.spec.ts (the prompt, App info's Close), tests/unit/address.test.ts (the
   address parser), tests/unit/runtime-web.test.ts (nobody, never the owner).
 
+### Signed URLs
+
+The third way a plain URL reaches a backend, for a program that can't sign in, one path at a time (2026-11-27, Simon:
+"can we let appOS apps create signed temp tokens, e.g. npm i https://appos/folder/file.xzy/cli?xxx and that should
+pass the appOS auth without perms/login?"). The first use is a CLI's install (docs/cli.md).
+
+- **`await env.appos.signUrl(path, { ttlSeconds })`** answers `<file address><path>?appos-sig=<expiry>.<mac>`: 15
+  minutes unless asked, 1 to 3600 seconds when asked. `path` is one or more URL segments under the file (`/cli.tgz`):
+  none empty, `.`, `..` or `/` when decoded, the first never the platform's (`_…`). Undefined while the file has no
+  address. `await env.appos.address()` is the address alone.
+- **The edge** (AppEntry `#signed`) lets a request through only when all of these hold: GET or HEAD; no
+  `Authorization`, no WebSocket, and `appos-sig` the query's one parameter; the address reaches a cloud file now; and
+  the signature verifies for that file's app and LiveWorker id, this very path under it and an expiry that is still
+  ahead, and at most an hour away. Anything else gets the address's one answer for nothing ("At a file's address" in
+  docs/oauth.md), so a probe learns nothing.
+- **The signature:** HMAC-SHA256 with the deployment's own secret (KeyStore `urlSecret`, 32 random bytes made on first
+  use, never sent anywhere), over `appos-signed-url/v1`, the app's DID, the LiveWorker id, the path and the expiry.
+  WebCrypto's verify compares in constant time, and a MAC has one spelling. A rename, a move or a new owner's handle
+  takes the file away from the URL's address, so the URL then names nothing. A file in Trash names nothing either.
+- **What the app gets:** its class's `fetch()` at that path, without the query. Headers are the client's own, minus
+  `Authorization`, cookies and every `x-appos-*`. `caller()` is `{ roles: [], signed: true, signer }`, the signer being
+  the file's owner, and `identity` is nobody. The answer goes back without `Set-Cookie` or `x-appos-*`, with
+  `Cache-Control: no-store`, `nosniff` and the sandbox policy. Each LiveWorker takes at most 600 such requests a minute.
+- Anyone holding the URL can GET that path until it expires, so an app signs only what it would hand that person
+  anyway (an install package), for as short a time as it can.
+- Tests: tests/unit/signed-url.test.ts (paths, lifetimes, signatures), tests/cloud/signed-url.spec.ts (the edge: GET
+  and HEAD as nobody, every refusal the same as nothing, expiry, rename).
+
 ## No fetch path to a backend
 
 Decision 18: private origins are never reachable through plain `fetch`. A
@@ -427,8 +452,9 @@ URL can come from anywhere (a link, a chat message, another site, a
 redirect), so if a URL could name the backend, code that fetches URLs could
 be turned into calls to it.
 
-- **Exceptions:** a LiveWorker's webhook URL ("Webhooks") and a file its owner opened to the web ("Open to the
-  web"), each opt-in per LiveWorker and carrying no identity.
+- **Exceptions:** a LiveWorker's webhook URL ("Webhooks"), a file its owner opened to the web ("Open to the
+  web") and a URL a LiveWorker signed ("Signed URLs"), each the LiveWorker's or its owner's choice and carrying no
+  identity.
 - **Frontends:** the backend has no URL. `backend.fetch(path, init)` and
   `backend.connect(path, protocols)` in `appos-client` post to a
   MessagePort the frame hands the shell (`appos:backend`). The shell
@@ -624,8 +650,6 @@ https://appos.assistant-ui.workers.dev/simon/Work/Q4%20plan.board
   user) and the caller's `handle`; the Files app's Copy link copies it.
 - **Git at an address:** a file open to the web takes git's smart HTTP at its address plus `.git`
   (`…/simon/Work/Q4%20plan.git`), for its owner's and members' tokens ("Open to the web").
-- **A CLI at an address:** an app that ships one (`appos.cli`) has it at `<address>/cli.tgz` and `<address>/cli.json`,
-  public and picked by the address's extension alone, with the address baked in (docs/cli.md).
 
 ## Handles
 

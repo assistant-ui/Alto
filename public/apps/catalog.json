@@ -79,8 +79,7 @@
       "icon": "board/did-web/icon.svg",
       "publisher": "assistant-ui",
       "feed": "board/did-web/updates.json",
-      "bundle": "board/did-web/board.swbn",
-      "extension": "board"
+      "bundle": "board/did-web/board.swbn"
     },
     {
       "id": "did:web:appos.assistant-ui.workers.dev:apps:harvest",

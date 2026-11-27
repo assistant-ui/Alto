@@ -12,7 +12,6 @@
 import { useEffect, useState } from "react";
 import { useAccount } from "./cloud";
 import { parseDid } from "./swbn/identity";
-import { EXTENSION_RE } from "./swbn/manifest";
 
 export const CATALOG_URL = "/apps/catalog.json";
 
@@ -29,11 +28,6 @@ export interface CatalogApp {
   feed?: string;
   /** The newest signed bundle (.swbn), absolute. */
   bundle: string;
-  /**
-   * Its manifest's appos.extension, for an app whose CLI is served at its files' addresses: the address's extension
-   * picks the app there (dashboard/cli.ts, docs/cli.md).
-   */
-  extension?: string;
 }
 
 const MAX_APPS = 200;
@@ -71,7 +65,6 @@ export function parseCatalog(json: unknown, base: string): CatalogApp[] {
     seen.add(id);
     const icon = url(e.icon, base);
     const feed = url(e.feed, base);
-    const extension = typeof e.extension === "string" && EXTENSION_RE.test(e.extension) ? e.extension : undefined;
     out.push({
       id,
       name,
@@ -80,7 +73,6 @@ export function parseCatalog(json: unknown, base: string): CatalogApp[] {
       publisher: str(e.publisher, 100) ?? id,
       ...(feed ? { feed } : {}),
       bundle,
-      ...(extension ? { extension } : {}),
     });
   }
   return out;

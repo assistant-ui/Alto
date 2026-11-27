@@ -79,11 +79,6 @@ export interface ManifestInfo {
    * the New dialog warns before one goes on a device. Absent: no preference.
    */
   placement?: "server";
-  /**
-   * appos.cli: the app's CLI, an npm package tarball inside the bundle ("cli.tgz"), which appOS serves at its files'
-   * addresses (docs/cli.md).
-   */
-  cli?: string;
   /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
   permissions?: FramePermission[];
   /** appos.actors as the code to run (module and classes), when well formed. */
@@ -121,13 +116,6 @@ export function parsePermissions(v: unknown): FramePermission[] | undefined {
  * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
  * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
  */
-/** appos.cli: a path inside the bundle to a .tgz, without dot segments; undefined for anything else. */
-export function parseCli(v: unknown): string | undefined {
-  const path = typeof v === "string" ? v.replace(/^\/+/, "") : undefined;
-  return path && CLI_PATH.test(path) && !path.split("/").includes("..") ? path : undefined;
-}
-const CLI_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.tgz$/;
-
 /** appos.extension: 1 to 16 lowercase letters or digits, no dot. */
 export const EXTENSION_RE = /^[a-z0-9]{1,16}$/;
 
@@ -309,7 +297,6 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
     if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
     if (m.appos && typeof m.appos === "object" && typeof m.appos.extension === "string" && EXTENSION_RE.test(m.appos.extension)) out.extension = m.appos.extension;
     if (m.appos && typeof m.appos === "object" && m.appos.placement === "server") out.placement = "server";
-    if (m.appos && typeof m.appos === "object" && parseCli(m.appos.cli)) out.cli = parseCli(m.appos.cli);
     if (m.appos && typeof m.appos === "object") {
       const permissions = parsePermissions(m.appos.permissions);
       if (permissions) out.permissions = permissions;

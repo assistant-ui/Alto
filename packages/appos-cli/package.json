@@ -1,0 +1,11 @@
+{
+  "name": "appos-cli",
+  "private": true,
+  "version": "0.0.1",
+  "description": "An app's own CLI at its files' addresses: the generic client, its npm package, and POST /cli's streamed answer (docs/cli.md)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client.mjs": "./src/client.mjs"
+  }
+}

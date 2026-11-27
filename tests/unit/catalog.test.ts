@@ -77,14 +77,6 @@ describe("public/apps/catalog.json", () => {
       const newest = pickUpdate(feed, undefined)!;
       expect(readFileSync(local(app.bundle)).equals(readFileSync(local(newest.src)))).toBe(true);
       expect(app.description.length).toBeGreaterThan(0);
-      // An extension picks the app whose CLI an address serves (docs/cli.md): it is the bundle's own.
-      if (app.extension) expect(manifest.extension).toBe(app.extension);
     });
   }
-
-  it("names an extension at most once", () => {
-    const named = apps.flatMap((a) => (a.extension ? [a.extension] : []));
-    expect(new Set(named).size).toBe(named.length);
-    expect(apps.find((a) => a.name === "Board")?.extension).toBe("board");
-  });
 });
