@@ -70,7 +70,7 @@ const gone = () => new CloudError("no-file", "That file is gone.");
 export interface FilesOps {
   erase: Eraser;
   /** Opens the shell's Share sheet on a cloud file of an app on this device. */
-  share(appId: string, liveWorker: string): void;
+  share(appId: string, liveWorker: string, title: string): void;
   /** Opens a live file in its app's tab. */
   open(liveFile: string): void;
 }
@@ -163,7 +163,7 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     }
     case "share": {
       if (f.host !== CLOUD || !f.liveWorker || f.workspace || f.install) throw new CloudError("unsupported", "Only files in the appOS cloud are shared with people yet.");
-      ops.share(f.app.id, f.liveWorker);
+      ops.share(f.app.id, f.liveWorker, f.title);
       return {};
     }
   }

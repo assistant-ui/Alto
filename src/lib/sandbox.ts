@@ -137,7 +137,7 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
       if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app changes other apps' files.");
       return filesChange(did, msg, {
         erase: eraseAppData,
-        share: (appId, liveWorker) => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId, liveWorker } })),
+        share: (appId, liveWorker, title) => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId, liveWorker, title } })),
         open: (id) => window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })),
       });
     }

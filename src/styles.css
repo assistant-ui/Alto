@@ -714,66 +714,333 @@ a.ghost:hover {
   gap: 8px;
 }
 
-/* The Share sheet (src/components/ShareSheet.tsx). */
-.share-sheet h3 {
-  margin: 18px 0 6px;
-  font-size: 13px;
-  color: var(--muted);
+/* The Share sheet (src/components/ShareSheet.tsx), like the New and Open dialogs: the file's name, invite, the
+   people with their roles, who the link lets in, then Done. Its menus open inside it. Classes are sharing-*:
+   share-* belongs to the canvas's live share sheet (src/share/share.css). */
+.sharing-sheet {
+  width: min(500px, calc(100vw - 32px));
+}
+
+.sharing-sheet[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sharing-sheet h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
   font-weight: 600;
 }
 
-.share-list {
+.sharing-sheet h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.sharing-quiet {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sharing-invite-block {
+  display: grid;
+  gap: 6px;
+}
+
+.app-info form.sharing-invite {
+  display: flex;
+  align-items: center;
+  justify-content: stretch;
+  gap: 8px;
+}
+
+.sharing-field {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  padding-right: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.sharing-field:focus-within {
+  border-color: var(--muted);
+}
+
+.sharing-field.invalid {
+  border-color: var(--danger);
+}
+
+.sharing-field input {
+  flex: 1;
+  height: 100%;
+  padding: 0 0 0 11px;
+  border: none;
+  background: none;
+}
+
+.sharing-field input:focus-visible {
+  outline: none;
+}
+
+.sharing-invite-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+/* Invite and Copy link: plain, so Done stays the one primary action. */
+button.sharing-secondary {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+button.sharing-secondary:hover:not(:disabled) {
+  background: var(--subtle);
+}
+
+.sharing-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sharing-people {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 14px;
+  display: grid;
+  gap: 2px;
+  max-height: min(264px, 36dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.share-list li {
+.sharing-people li,
+.sharing-link {
+  min-height: 44px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  min-width: 0;
 }
 
-.share-who {
+.sharing-sheet .avatar {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.sharing-who {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.35;
+}
+
+.sharing-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sharing-who small {
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
-.share-who small {
-  display: block;
+/* A role as text (the owner's, or every role when you're not the owner), level with a role menu's label. */
+.sharing-role {
+  flex: none;
+  font-size: 13px;
   color: var(--muted);
-  font-size: 12px;
 }
 
-.share-role {
-  color: var(--muted);
+/* A menu button's right padding, 1px border, chevron and gap. */
+.sharing-sheet.owner .sharing-role {
+  padding-right: 23px;
+}
+
+/* A menu's button: its value and a chevron. */
+button.ghost.sharing-pick {
+  flex: none;
+  height: 28px;
+  gap: 4px;
+  padding: 0 4px 0 8px;
   font-size: 13px;
 }
 
-.share-empty {
+button.ghost.sharing-pick[aria-expanded="true"] {
+  color: var(--fg);
+  background: var(--subtle);
+}
+
+button.ghost.sharing-pick:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+
+.sharing-field button.ghost.sharing-pick {
+  height: 26px;
+}
+
+/* Link access reads as the row's title, like a person's name. */
+button.ghost.sharing-access {
+  max-width: 100%;
+  height: 24px;
+  /* Its label level with the hint under it (6px padding and the 1px border). */
+  margin-left: -7px;
+  padding: 0 4px 0 6px;
+  font-size: 14px;
+  color: var(--fg);
+}
+
+.sharing-pick-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sharing-link-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--subtle);
   color: var(--muted);
 }
 
-.share-invite {
-  display: flex;
-  gap: 6px;
-  margin-top: 10px;
+button.sharing-copy {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 13px;
 }
 
-.share-invite input {
+input.sharing-manual {
+  width: 100%;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sharing-glyph {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sharing-glyph.chevron {
+  width: 14px;
+  height: 14px;
+  opacity: 0.8;
+}
+
+/* Hidden until it's placed beside its button (ShareSheet's MenuPopup). */
+.sharing-menu {
+  min-width: 140px;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+}
+
+.sharing-menu[data-placed] {
+  visibility: visible;
+}
+
+.sharing-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 0 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.sharing-check {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.sharing-check .sharing-glyph {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+}
+
+.app-info form.sharing-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 0;
+}
+
+.sharing-status {
   flex: 1;
   min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
 }
 
-.share-new {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+.sharing-status.error {
+  color: var(--danger);
+}
+
+.sharing-foot button {
+  flex: none;
+  height: 32px;
+  padding: 0 16px;
+}
+
+/* A phone: Copy link goes under the link's text, which keeps the width. */
+@media (max-width: 480px) {
+  .sharing-link {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .sharing-link .sharing-who {
+    flex-basis: calc(100% - 44px);
+  }
+
+  button.sharing-copy {
+    margin-left: 44px;
+  }
 }
 
 .app-info-actions button:first-child {

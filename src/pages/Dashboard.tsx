@@ -294,7 +294,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
         ...(f.workspace && f.liveFile ? [{ label: "Separate", run: () => void runSeparate(f) }] : []),
         // A file in the cloud: the shell's Share sheet, the same for every app.
         ...(f.liveWorker && f.host === CLOUD && !f.workspace && !f.install
-          ? [{ label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, liveWorker: f.liveWorker } })) }]
+          ? [{ label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, liveWorker: f.liveWorker, title: f.title } })) }]
           : []),
         { separator: !f.install, label: remove ? "Remove from Home" : "Delete…", danger: !remove, run: () => void confirmDelete(f) },
       ],

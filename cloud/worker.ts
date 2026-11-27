@@ -945,6 +945,15 @@ export class Directory extends DurableObject<Env> {
   userOf(handle: string): string | null {
     return this.#dir.userOf(handle);
   }
+  /** The handles of those of `users` who have one: the Share sheet shows each person's. */
+  handlesOf(users: string[]): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const u of users.slice(0, 500)) {
+      const h = this.#dir.handleOf(u);
+      if (h) out[u] = h;
+    }
+    return out;
+  }
   set(user: string, handle: unknown): { handle?: string; error?: { code: string; message: string; status: number } } {
     try {
       return { handle: this.#dir.set(user, handle, Date.now()) };
@@ -1236,9 +1245,15 @@ export class AppRunner extends DurableObject<Env> {
         return this.#membersCall(request, meta, user, isOwner);
       case "_links":
         return this.#linksCall(request, user, isOwner);
-      case "_people":
+      case "_people": {
         if (request.method !== "GET") return fail("method", "GET.", 405);
-        return json({ people: await this.#people() });
+        // With each one's handle, read fresh each time since handles change (the Share sheet shows it).
+        const people = await this.#people();
+        const handles: Record<string, string> = await this.ctx.exports.Directory.getByName("all")
+          .handlesOf(people.map((p) => p.id))
+          .catch(() => ({}));
+        return json({ people: people.map((p) => (handles[p.id] ? { ...p, handle: handles[p.id] } : p)) });
+      }
       case "_profiles":
         if (request.method !== "GET") return fail("method", "GET.", 405);
         return json({ profiles: await this.#profiles() });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 
-/** A person's picture, or their initial when there is none or it fails to load. */
-export function Avatar({ label, image, small = false }: { label: string; image?: string | null; small?: boolean }) {
+/** A person's picture, or their initial (or `text`, such as two initials) when there is none or it fails to load. */
+export function Avatar({ label, image, small = false, text }: { label: string; image?: string | null; small?: boolean; text?: string }) {
   const [failed, setFailed] = useState<string | null>(null);
   const src = image && failed !== image ? image : null;
   return (
@@ -10,7 +10,7 @@ export function Avatar({ label, image, small = false }: { label: string; image?:
         // Google's avatars refuse requests that carry a referrer.
         <img src={src} alt="" referrerPolicy="no-referrer" onError={() => setFailed(src)} />
       ) : (
-        (label.slice(0, 1) || "?").toUpperCase()
+        (text ?? (label.slice(0, 1) || "?")).toUpperCase()
       )}
     </span>
   );

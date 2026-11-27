@@ -77,8 +77,8 @@ export function Layout() {
     // The shell's "Set up AI" prompt, or an app's appos.openSettings().
     const settings = () => navigate("/settings");
     window.addEventListener(OPEN_SETTINGS, settings);
-    // Home's "Share…" or an app's appos.openShare(id).
-    const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string }>).detail);
+    // Home's or the Files app's "Share…" (with the file's title), or an app's appos.openShare(id).
+    const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
     window.addEventListener(OPEN_SHARE, share);
     return () => {
       window.removeEventListener(OPEN_LIVE_FILE, open);
@@ -86,7 +86,7 @@ export function Layout() {
       window.removeEventListener(OPEN_SHARE, share);
     };
   }, [navigate]);
-  const [share, setShare] = useState<{ appId: string; liveWorker: string } | null>(null);
+  const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
   return (
     <div className="shell">
       {/* The canvas is full-window: its launcher (Cmd+K) is Home there. */}
@@ -114,7 +114,7 @@ export function Layout() {
       <VoiceNotice />
       <FilePicker />
       <AgentBridge />
-      {share && <ShareSheet key={share.liveWorker} appId={share.appId} liveWorker={share.liveWorker} onClose={() => setShare(null)} />}
+      {share && <ShareSheet key={share.liveWorker} appId={share.appId} liveWorker={share.liveWorker} title={share.title} onClose={() => setShare(null)} />}
     </div>
   );
 }

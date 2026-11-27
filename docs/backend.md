@@ -457,7 +457,8 @@ be turned into calls to it.
   owner revokes a person; the link they joined by is revoked too, and when
   it was still live a new one with its settings is made and returned as
   `rotated: { id, key, role }`. `DELETE { user: <self> }` by anyone else
-  leaves. `_people` (any member) answers `people()`.
+  leaves. `_people` (any member) answers `people()`, each with their `handle`
+  when they have one.
 - `_invite?role=`: the app's own share sheet. It answers the role's standing
   link: the key a file had before links (one per role, now a link with no
   expiry, working until revoked or rotated), or, when none is live, a new
