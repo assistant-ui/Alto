@@ -54,7 +54,7 @@ dashboard (https://appos.assistant-ui.workers.dev)
 
 | Choice | Why |
 |---|---|
-| No URL reaches a backend: apps get a handle (`backend.fetch`, `backend.connect`), a MessagePort to the shell | Private services must not share a namespace with public URLs (decision 18, Kenton's lesson from Workers). Code that fetches a URL from a link, a message or another site can't hit the app's backend, because no URL does. Until 2026-11-16 backends sat at `/__appos/cloud/*` on the app's origin; that path now answers 404 `no-fetch-path`. Two exceptions, each opt-in per LiveWorker: its own webhook URL, which it must ask for ("Webhooks"), and a file its owner opened to the web through appOS's prompt ("Open to the web"). |
+| No URL reaches a backend: apps get a handle (`backend.fetch`, `backend.connect`), a MessagePort to the shell | Private services must not share a namespace with public URLs (decision 18, Kenton's lesson from Workers). Code that fetches a URL from a link, a message or another site can't hit the app's backend, because no URL does. Until 2026-11-16 backends sat at `/__appos/cloud/*` on the app's origin; that path now answers 404 `no-fetch-path`. Three exceptions, each opt-in per LiveWorker: its own webhook URL, which it must ask for ("Webhooks"), a file its owner opened to the web through appOS's prompt ("Open to the web"), and a URL it signed for one path ("Signed URLs"). |
 | The shell holds app tokens and sends handle requests from its own page | The frame never sees a token, so its own code can't build a backend request outside the handle either. The shell knows which frame asked (the port came from the frame it opened) and which build it runs, so the version headers are the shell's, not the frame's. |
 | Separate entrypoints for handle requests and the dashboard | Handle requests can't mint tokens or upload bundles. Dashboard requests can't reach instances. |
 | Bundles in Durable Object SQLite (1 MB chunks, 32 MB cap), not R2 | The store is consistent per app, and the code sits next to the records that say it was verified. (R2 holds LiveWorkers' blobs, not bundles.) |
@@ -156,6 +156,7 @@ export class Notes extends DurableObject {
 | `profiles()` | The owner and members to show: `[{ id, role, name?, image? }]` ("Profiles" below). |
 | `people()` | `profiles()` plus everyone who held a role here once, with `role: null`: names for past authors. A host that keeps no such list answers `profiles()`. |
 | `webhookUrl()` | A public URL that delivers a POST to `onWebhook(request)` ("Webhooks" below). |
+| `signUrl(path, { ttlSeconds }?)` | A URL of `path` under the file's address that GET and HEAD reach with no sign-in until it expires (15 minutes unless asked, an hour at most), as nobody: `caller()` `{ roles: [], signed: true, signer }` ("Signed URLs" below). Undefined while the file has no address. |
 | `blobs` | The LiveWorker's files: `put(key, bytes, { type?, append? })`, `get(key)` (a stream), `head`, `delete`, `list`. 1 MB a put, 1 GB a blob, 1 GB a LiveWorker. In the cloud they live in R2 (`appos-blobs`), each LiveWorker under a prefix of its own. docs/host-contract.md, "Blobs". |
 | `host` | `call(name, payload)`: a service of the host this LiveWorker runs on, by name, JSON in and out. Undefined where the host offers none (the cloud offers none): check for it, and keep working without it. |
 
@@ -417,6 +418,41 @@ nothing.
   revoke, delete), tests/cloud/open-web-ui.spec.ts (the prompt, App info's Close), tests/unit/address.test.ts (the
   address parser), tests/unit/runtime-web.test.ts (nobody, never the owner).
 
+### Signed URLs
+
+A URL a LiveWorker signs lets one path under its file's address through, with no sign-in, until it expires: for a
+program that can't sign in, such as `npm i '<signed URL>'` or a one-time `curl -O`. Browsers never use it: a page
+load at an address opens the file in appOS.
+
+- **`await env.appos.signUrl(path, { ttlSeconds })`** answers `<file address><path>?appos-sig=<expiry>.<mac>`: 15
+  minutes unless asked, 1 to 3600 seconds when asked. `path` is one or more segments under the file (`/pkg.tgz`),
+  written encoded or not; it is signed in one spelling (each segment decoded and encoded again), and the URL carries
+  that spelling. Refused (it throws): an empty segment (`//`, a trailing `/`), `.` or `..` however spelled, a `/`,
+  `\` or control character once decoded, `?` or `#`, and a first segment that is the platform's (`_…`). Undefined
+  while the file has no address.
+- **The edge** (AppEntry `#signed`) lets a request through only when all of these hold: GET or HEAD; no
+  `Authorization`, no WebSocket, and `appos-sig` the query's one parameter; the address reaches a cloud file now; and
+  the signature verifies for this deployment's origin, that file's app and LiveWorker id, the path under it in its
+  one spelling, and an expiry that is still ahead and at most an hour away (checked here, whatever was signed).
+  Anything else gets the address's one answer for nothing ("At a file's address" in docs/oauth.md), so a probe
+  learns nothing.
+- **The signature:** HMAC-SHA256 with the deployment's own secret (KeyStore `urlSecret`, 32 random bytes made on first
+  use, never sent anywhere), over `appos-signed-url/v1`, the origin, the app's DID, the LiveWorker id, the path and
+  the expiry. WebCrypto's verify compares in constant time, and a MAC has one spelling. It fits no other deployment,
+  app, file or path. A rename, a move or a new owner's handle takes the file away from the URL's address, so the URL
+  then names nothing. A file in Trash names nothing either.
+- **What the app gets:** its class's `fetch()` at the path in its one spelling, without the query. Headers are the
+  client's own, minus `Authorization`, cookies and every `x-appos-*`. Nobody signed in: `caller()` is
+  `{ roles: [], signed: true, signer }` (the file's owner, in whose name the LiveWorker signed), `identity.user` is
+  undefined and `passport.validate` answers `null`. The answer goes back without `Set-Cookie` or `x-appos-*`, with
+  `Cache-Control: no-store`, `nosniff` and the sandbox policy; the app's 401 and 404 become the answer for nothing.
+  Each LiveWorker takes at most 600 such requests a minute.
+- Anyone holding the URL can GET that path until it expires, so an app signs only what it would hand that person
+  anyway, for as short a time as it can.
+- Tests: tests/unit/signed-url.test.ts (paths, lifetimes, signatures), tests/unit/runtime-web.test.ts (nobody, never
+  the owner), tests/cloud/signed-url.spec.ts (the edge: GET and HEAD as nobody, one spelling, every refusal the same
+  as nothing, expiry, rename).
+
 ## No fetch path to a backend
 
 Decision 18: private origins are never reachable through plain `fetch`. A
@@ -424,8 +460,9 @@ URL can come from anywhere (a link, a chat message, another site, a
 redirect), so if a URL could name the backend, code that fetches URLs could
 be turned into calls to it.
 
-- **Exceptions:** a LiveWorker's webhook URL ("Webhooks") and a file its owner opened to the web ("Open to the
-  web"), each opt-in per LiveWorker and carrying no identity.
+- **Exceptions:** a LiveWorker's webhook URL ("Webhooks"), a file its owner opened to the web ("Open to the
+  web") and a URL a LiveWorker signed ("Signed URLs"), each the LiveWorker's or its owner's choice and carrying no
+  identity.
 - **Frontends:** the backend has no URL. `backend.fetch(path, init)` and
   `backend.connect(path, protocols)` in `appos-client` post to a
   MessagePort the frame hands the shell (`appos:backend`). The shell

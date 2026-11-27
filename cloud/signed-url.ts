@@ -1,0 +1,104 @@
+// Signed URLs (docs/backend.md, "Signed URLs"): an app's LiveWorker asks for a URL of one path under its own file's
+// address (env.appos.signUrl), and the edge lets GET and HEAD of exactly that path through until it expires, with no
+// sign-in: for a program that can't sign in, such as `npm i '<signed URL of <address>/pkg.tgz>'`.
+// Pure: the HMAC and the rules. The key is the deployment's own (KeyStore urlSecret), and the signed message names
+// the deployment's origin, the file (its app and LiveWorker id), the path inside it and the expiry, so a signature fits
+// that one URL alone.
+
+/** The query parameter: `appos-sig=<expiry, epoch seconds>.<HMAC-SHA256, base64url>`. */
+export const SIG_PARAM = "appos-sig";
+/** A URL's lifetime when the app names none, and the most it may ask for. */
+export const SIGNED_URL_DEFAULT_S = 15 * 60;
+export const SIGNED_URL_MAX_S = 60 * 60;
+/** How far a signature's expiry may be past the longest lifetime when it is checked: clocks differ a little. */
+const SKEW_S = 60;
+
+const enc = new TextEncoder();
+const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function fromB64url(s: string): Uint8Array | undefined {
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) return undefined;
+  try {
+    return Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  } catch {
+    return undefined;
+  }
+}
+
+/** An HMAC key from the deployment's secret bytes. */
+export function importUrlKey(secret: Uint8Array): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", secret as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+}
+
+/** A segment in its one spelling: percent-encoded (uppercase hex) but for the characters a path segment takes as is. */
+const encodeSegment = (s: string) => encodeURIComponent(s).replace(/%(24|26|2B|2C|3A|3B|3D|40)/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+
+/**
+ * A path inside a file in its one spelling, as it is signed, checked and handed to the app: each segment decoded and
+ * encoded again (so `/a%2Eb`, `/a%2eb` and `/a.b` are the same path), or undefined for anything that isn't one or
+ * more segments under the file: an empty segment (`//`, a trailing `/`), `.` or `..` however spelled, a `/`, `\` or
+ * control character once decoded, a `?` or `#`, a malformed escape, a first segment that is the platform's (`_…`), or
+ * more than 512 characters.
+ */
+export function canonicalPath(path: unknown): string | undefined {
+  if (typeof path !== "string" || !path.startsWith("/") || path.length < 2 || path.length > 512 || /[?#]/.test(path)) return undefined;
+  const segments: string[] = [];
+  for (const raw of path.slice(1).split("/")) {
+    let s: string;
+    try {
+      s = decodeURIComponent(raw);
+    } catch {
+      return undefined;
+    }
+    if (s === "" || s === "." || s === ".." || /[/\\\u0000-\u001f\u007f]/.test(s)) return undefined;
+    try {
+      segments.push(encodeSegment(s));
+    } catch {
+      return undefined; // a lone surrogate
+    }
+  }
+  const clean = `/${segments.join("/")}`;
+  return segments[0]!.startsWith("_") || clean.length > 512 ? undefined : clean;
+}
+
+/** What the signature covers: the deployment, the file, the path inside it and the expiry, under a name of its own. */
+const message = (origin: string, app: string, liveWorker: string, path: string, exp: number) =>
+  enc.encode(`appos-signed-url/v1\n${origin}\n${app}\n${liveWorker}\n${path}\n${exp}`);
+
+/** Where a signature is good: the deployment's origin, the file's app and LiveWorker id, and a canonical path. */
+export interface SignedTarget {
+  origin: string;
+  app: string;
+  liveWorker: string;
+  path: string;
+}
+
+/** The `appos-sig` value for one path of one file, good until `exp` (epoch seconds). */
+export async function signPath(key: CryptoKey, t: SignedTarget, exp: number): Promise<string> {
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, message(t.origin, t.app, t.liveWorker, t.path, exp) as BufferSource));
+  return `${exp}.${b64url(mac)}`;
+}
+
+/** The expiry a signature names, and its MAC, or undefined for a value that isn't one. */
+export function parseSig(value: string): { exp: number; mac: Uint8Array } | undefined {
+  const m = /^([1-9][0-9]{0,11})\.([A-Za-z0-9_-]{43})$/.exec(value);
+  const mac = m ? fromB64url(m[2]!) : undefined;
+  // One spelling per MAC: unused low bits set in the last character are another spelling of the same bytes.
+  return m && mac?.length === 32 && b64url(mac) === m[2] ? { exp: Number(m[1]), mac } : undefined;
+}
+
+/**
+ * Whether `value` signs this path of this file now: well formed, not expired, not further off than the longest
+ * lifetime (whatever was signed), and the HMAC verifies (WebCrypto's verify, which compares in constant time).
+ */
+export async function checkSig(key: CryptoKey, value: string, t: SignedTarget, now = Date.now()): Promise<boolean> {
+  const sig = parseSig(value);
+  if (!sig || sig.exp * 1000 <= now || sig.exp * 1000 > now + (SIGNED_URL_MAX_S + SKEW_S) * 1000) return false;
+  return crypto.subtle.verify("HMAC", key, sig.mac as BufferSource, message(t.origin, t.app, t.liveWorker, t.path, sig.exp) as BufferSource);
+}
+
+/** The lifetime an app asked for, in seconds: the default when it names none; undefined when it is out of range. */
+export function signedUrlLifetime(options: unknown): number | undefined {
+  const ttl = (options as { ttlSeconds?: unknown } | null | undefined)?.ttlSeconds;
+  if (ttl === undefined) return SIGNED_URL_DEFAULT_S;
+  return typeof ttl === "number" && Number.isInteger(ttl) && ttl >= 1 && ttl <= SIGNED_URL_MAX_S ? ttl : undefined;
+}
