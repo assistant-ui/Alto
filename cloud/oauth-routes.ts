@@ -48,8 +48,10 @@ export interface OAuthDeps {
   origin: string;
   exports: any;
   keys(): Promise<{ signing: SigningKey; verifying: VerifyingKey }>;
-  /** GETs a public https URL (no redirects, capped at `max` bytes). */
+  /** GETs a public https URL (no redirects, capped at `max` bytes), as anyone on the internet would: never an internal path. */
   fetchDoc(url: string, max: number): Promise<{ bytes: Uint8Array; cacheControl: string | null }>;
+  /** Whether a host is appOS's own (the shell's, the store's, apps'): never a client's metadata document. */
+  ownHost(host: string): boolean;
   /** The signed-in person, from the request's accounts token. */
   person(): Promise<{ sub: string; name?: string; handle?: string } | undefined>;
   log(event: string, fields: Record<string, unknown>): void;
@@ -116,8 +118,8 @@ export async function oauthRoute(request: Request, path: string, deps: OAuthDeps
       if (e instanceof OAuthError) return oauthError(e.error, e.message);
       throw e;
     }
-    const ip = request.headers.get("x-appos-client-ip") ?? "unknown";
-    if (!(await exports.OAuthClients.getByName("all").register(info, ip))) return oauthError("too_many_requests", "Too many registrations from here; try again in an hour.", 429);
+    const ip = ipKey(request.headers.get("x-appos-client-ip") ?? "unknown");
+    if (!(await exports.OAuthClients.getByName("dcr").register(info, ip))) return oauthError("too_many_requests", "Too many registrations from here; try again in an hour.", 429);
     deps.log("oauth-register", { via: info.appos_via ?? null });
     return ok(
       {
@@ -154,6 +156,16 @@ export async function oauthRoute(request: Request, path: string, deps: OAuthDeps
   return null;
 }
 
+/** Whom a rate limit counts: an IPv4 address, or an IPv6 address's /64 (one host's whole range). */
+export function ipKey(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const full = ip.includes("::") ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
+  return `${full.slice(0, 4).map((g) => (g || "0").toLowerCase().replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
 function withCors(res: Response, cors: Record<string, string>) {
   for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
   return res;
@@ -163,8 +175,10 @@ function withCors(res: Response, cors: Record<string, string>) {
 async function clientOf(id: unknown, deps: OAuthDeps): Promise<ClientInfo> {
   if (typeof id !== "string" || !id) throw new OAuthError("invalid_client", "client_id is missing.");
   const doc = clientDocUrl(id);
-  const store = deps.exports.OAuthClients.getByName("all");
   if (doc) {
+    // appOS's own origins never publish a client: anyone who can put a file there would borrow appOS's name.
+    if (deps.ownHost(doc.hostname)) throw new OAuthError("invalid_client", "A client's metadata document can't be on appOS's own hosts.");
+    const store = deps.exports.OAuthClients.getByName("cimd");
     const known: ClientInfo | null = await store.document(id);
     if (known) return known;
     let fetched: { bytes: Uint8Array; cacheControl: string | null };
@@ -184,7 +198,7 @@ async function clientOf(id: unknown, deps: OAuthDeps): Promise<ClientInfo> {
     return info;
   }
   if (id.startsWith("dcr_")) {
-    const info: ClientInfo | null = await store.registered(id);
+    const info: ClientInfo | null = await deps.exports.OAuthClients.getByName("dcr").registered(id);
     if (info) return info;
   }
   throw new OAuthError("invalid_client", "appOS doesn't know this client: its client_id is neither an https URL of its metadata document nor one appOS registered.");
@@ -215,8 +229,10 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
     return pageError("invalid_request", `${client.client_name} asked to send you back to an address it didn't register. appOS won't send you there.`);
   }
   const state = q.get("state") ?? undefined;
+  // A client that registered itself is nobody appOS can vouch for: its redirect URI gets a code once the person allows
+  // it, never an error the page would send them to without asking (RFC 9700 §4.11.2).
   const back = (error: string, message: string) =>
-    pageError(error, message, 400, { redirect: redirectWith(redirect, { error, error_description: message, state }, origin), client: { name: client.client_name } });
+    pageError(error, message, 400, client.kind === "cimd" ? { redirect: redirectWith(redirect, { error, error_description: message, state }, origin), client: { name: client.client_name } } : {});
   if (q.get("response_type") !== "code") return back("unsupported_response_type", 'appOS answers response_type "code" only.');
   if (q.get("code_challenge_method") !== "S256" || !isChallenge(q.get("code_challenge"))) {
     return back("invalid_request", "appOS needs PKCE: a code_challenge with code_challenge_method S256.");
@@ -257,7 +273,7 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
       id: client.client_id,
       name: client.client_name,
       kind: client.kind,
-      ...(client.kind === "cimd" ? { host: new URL(client.client_id).host } : {}),
+      ...(client.kind === "cimd" ? { host: new URL(client.client_id).host, url: client.client_id } : {}),
       ...(client.client_uri ? { uri: client.client_uri } : {}),
       redirectHost: ru.host,
       localhost: isLoopback(ru),
@@ -285,6 +301,8 @@ async function decide(body: Record<string, unknown> | null, user: string, deps: 
   const state = typeof r.st === "string" ? r.st : undefined;
   if (!body.allow) {
     deps.log("oauth-denied", { kind: str("ckind") });
+    // A self-registered client's redirect URI is unverified: Deny ends here (RFC 9700 §4.11.2).
+    if (str("ckind") === "dcr") return ok({ denied: true });
     return ok({ redirect: redirectWith(str("ru"), { error: "access_denied", error_description: "The person declined.", state }, origin) });
   }
   const runner = runnerOf(exports, str("app"), str("lw"));
@@ -335,7 +353,6 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
       redirect: f.get("redirect_uri") ?? undefined,
       verifier: f.get("code_verifier") ?? undefined,
       ...(resource ? { resource } : {}),
-      refresh: true,
     });
   } else if (grantType === "refresh_token") {
     secret = parseSecret(f.get("refresh_token"), "rt");
@@ -369,18 +386,22 @@ async function revoke(request: Request, deps: OAuthDeps): Promise<Response> {
   const raw = f.get("token") ?? "";
   const client = f.get("client_id") ?? "";
   if (!client) return oauthError("invalid_client", "client_id is missing.");
-  let target: { app: string; id: string; grant: string } | undefined = parseSecret(raw, "rt");
-  if (!target && peekTokenType(raw) === FILE_TOKEN_TYPE) {
+  // The token itself is the proof: a refresh token's secret, checked against the grant's hashes, or an access token
+  // whose signature checks out. A grant id alone revokes nothing.
+  let target: { app: string; id: string; grant: string; proof: { secret: string } | { verified: true } } | undefined;
+  const rt = parseSecret(raw, "rt");
+  if (rt) target = { app: rt.app, id: rt.id, grant: rt.grant, proof: { secret: rt.secret } };
+  else if (peekTokenType(raw) === FILE_TOKEN_TYPE) {
     try {
       const c = await verifyFileToken(raw, [(await deps.keys()).verifying], OAUTH.accessS);
       // Only this deployment's own.
-      if (c.iss === deps.origin) target = { app: c.app, id: c.lw, grant: c.gid };
+      if (c.iss === deps.origin) target = { app: c.app, id: c.lw, grant: c.gid, proof: { verified: true } };
     } catch (e) {
       if (!(e instanceof TokenError)) throw e;
     }
   }
   const runner = target && runnerOf(deps.exports, target.app, target.id);
-  if (target && runner && (await runner.stub.platformAgentRevoke(target.grant, client))) deps.log("oauth-revoke", {});
+  if (target && runner && (await runner.stub.platformAgentRevoke(target.grant, client, target.proof))) deps.log("oauth-revoke", {});
   return new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
 }
 

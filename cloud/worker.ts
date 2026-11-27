@@ -292,14 +292,18 @@ async function getPublic(env: Env, raw: string, max: number, timeoutMs: number):
   return (await getPublicWith(env, raw, max, timeoutMs)).bytes;
 }
 
-/** getPublic, with the answer's Cache-Control (an OAuth client's metadata document is kept as long as it says). */
-async function getPublicWith(env: Env, raw: string, max: number, timeoutMs: number): Promise<{ bytes: Uint8Array; cacheControl: string | null }> {
+/**
+ * getPublic, with the answer's Cache-Control (an OAuth client's metadata document is kept as long as it says).
+ * `internal`: the dashboard's store-only folders are read through its entrypoint; without it (a client's document),
+ * every URL is fetched as anyone on the internet would.
+ */
+async function getPublicWith(env: Env, raw: string, max: number, timeoutMs: number, internal = true): Promise<{ bytes: Uint8Array; cacheControl: string | null }> {
   const url = checkUpdateUrl(raw);
   if (typeof url === "string") throw new Error(url);
   const init: RequestInit = { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
   // The dashboard's store-only folders: through its internal entrypoint, never a public request.
   const res =
-    env.STORE_FILES && url.origin === env.APPOS_STORE_ORIGIN && isStorePath(url.pathname)
+    internal && env.STORE_FILES && url.origin === env.APPOS_STORE_ORIGIN && isStorePath(url.pathname)
       ? await env.STORE_FILES.fetch(new Request(url.href, init))
       : await publicFetch(env)(url.href, init);
   if (res.status >= 300 && res.status < 400) throw new Error(`${url.href} redirects; redirects are not followed`);
@@ -2539,7 +2543,7 @@ export class AppRunner extends DurableObject<Env> {
     redirect: string;
     challenge: string;
   }): Promise<{ grant: string; secret: string; role: Role } | AgentRefusal> {
-    if (!this.#agentFile(input.app, input.className)) return { error: "invalid_target", description: "This file is gone." };
+    if (!this.#agentFile(input.app, input.className)) return { error: "access_denied", description: "You don't have access to this file." };
     const role = this.#roleNow(input.user);
     if (!role) return { error: "access_denied", description: "You don't have access to this file." };
     const { app: _a, className: _c, ...rest } = input;
@@ -2548,25 +2552,13 @@ export class AppRunner extends DurableObject<Env> {
     return { ...made, role };
   }
 
-  /** The token endpoint's authorization_code grant, against this file's grant. */
-  async platformAgentRedeem(input: { app: string; className: string; grant: string; secret: string; client: string; redirect: unknown; verifier: unknown; resource?: string; refresh: boolean }): Promise<{ user: string; role: Role; via: OAuthVia; resource: string; refresh?: string } | AgentRefusal> {
-    if (!this.#agentFile(input.app, input.className)) return { error: "invalid_grant", description: "This file is gone." };
-    const agents = this.#agents();
-    const user = agents.get(input.grant)?.user;
-    const r = await agents.redeem({ ...input, role: user ? this.#roleNow(user) : null });
-    if (isRefusal(r)) {
-      if (r.revoked) this.#agentGone(r.revoked);
-      return { error: r.error, description: r.description };
-    }
-    return { user: r.grant.user, role: r.role, via: r.grant.via, resource: r.grant.resource, ...(r.refresh ? { refresh: r.refresh } : {}) };
-  }
-
-  /** The token endpoint's refresh_token grant, against this file's grant. */
-  async platformAgentRefresh(input: { app: string; className: string; grant: string; secret: string; client: string; resource?: string }): Promise<{ user: string; role: Role; via: OAuthVia; resource: string; refresh: string } | AgentRefusal> {
-    if (!this.#agentFile(input.app, input.className)) return { error: "invalid_grant", description: "This file is gone." };
-    const agents = this.#agents();
-    const user = agents.get(input.grant)?.user;
-    const r = await agents.refresh({ ...input, role: user ? this.#roleNow(user) : null });
+  /**
+   * The token endpoint's authorization_code grant, against this file's grant. A file that is gone answers as a code
+   * that isn't valid: nobody learns from it whether a file is there.
+   */
+  async platformAgentRedeem(input: { app: string; className: string; grant: string; secret: string; client: string; redirect: unknown; verifier: unknown; resource?: string }): Promise<{ user: string; role: Role; via: OAuthVia; resource: string; refresh: string } | AgentRefusal> {
+    if (!this.#agentFile(input.app, input.className)) return { error: "invalid_grant", description: "This authorization code is not valid." };
+    const r = await this.#agents().redeem({ ...input, roleOf: (u) => this.#roleNow(u) });
     if (isRefusal(r)) {
       if (r.revoked) this.#agentGone(r.revoked);
       return { error: r.error, description: r.description };
@@ -2574,11 +2566,25 @@ export class AppRunner extends DurableObject<Env> {
     return { user: r.grant.user, role: r.role, via: r.grant.via, resource: r.grant.resource, refresh: r.refresh };
   }
 
-  /** Revokes a grant for its client (RFC 7009): only one issued to `client`. True when one went. */
-  platformAgentRevoke(grant: string, client: string): boolean {
-    const g = this.#agents().get(grant);
-    if (!g || g.client !== client) return false;
-    this.#agents().revoke(grant);
+  /** The token endpoint's refresh_token grant, against this file's grant; a file that is gone as a token that isn't valid. */
+  async platformAgentRefresh(input: { app: string; className: string; grant: string; secret: string; client: string; resource?: string }): Promise<{ user: string; role: Role; via: OAuthVia; resource: string; refresh: string } | AgentRefusal> {
+    if (!this.#agentFile(input.app, input.className)) return { error: "invalid_grant", description: "This refresh token is not valid." };
+    const r = await this.#agents().refresh({ ...input, roleOf: (u) => this.#roleNow(u) });
+    if (isRefusal(r)) {
+      if (r.revoked) this.#agentGone(r.revoked);
+      return { error: r.error, description: r.description };
+    }
+    return { user: r.grant.user, role: r.role, via: r.grant.via, resource: r.grant.resource, refresh: r.refresh };
+  }
+
+  /**
+   * Revokes a grant for its client (RFC 7009), with one of its tokens as proof: a refresh token's secret (current or
+   * rotated out, checked against the hashes), or `verified` for an access token whose signature ShellEntry checked.
+   * True when one went.
+   */
+  async platformAgentRevoke(grant: string, client: string, proof: { secret: string } | { verified: true }): Promise<boolean> {
+    const g = await this.#agents().revokeWith(grant, client, proof);
+    if (!g) return false;
     this.#agentGone(g);
     return true;
   }
@@ -3123,7 +3129,17 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       origin: shellOrigins(this.env)[0] ?? "",
       exports: this.ctx.exports,
       keys: () => platformKeys(this.ctx.exports),
-      fetchDoc: (u, max) => getPublicWith(this.env, u, max, 5000),
+      fetchDoc: (u, max) => getPublicWith(this.env, u, max, 5000, false),
+      ownHost: (h) => {
+        const hostOf = (o: string | undefined) => {
+          try {
+            return o ? new URL(o).hostname : "";
+          } catch {
+            return "";
+          }
+        };
+        return isPlatformHost(h) || shellOrigins(this.env).some((o) => hostOf(o) === h) || hostOf(this.env.APPOS_STORE_ORIGIN) === h;
+      },
       person: async () => {
         const p = await this.#person(request);
         if (!p) return undefined;

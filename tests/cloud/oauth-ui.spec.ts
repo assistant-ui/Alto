@@ -37,7 +37,8 @@ test("Allow: the page says who wants what in which file, then sends the person b
   const card = page.locator(".consent-card");
   await expect(card.getByRole("heading", { name: "Allow Claude Code?" })).toBeVisible();
   await expect(card).toContainText(`Claude Code wants to act as you in ${name}: use its tools and receive its events.`);
-  await expect(card).toContainText(new URL(client_id).host);
+  // The whole metadata document's URL: a shared host (a gist, *.workers.dev) says nothing about who published it.
+  await expect(card).toContainText(client_id);
   await expect(card).toContainText("127.0.0.1:43210");
   await expect(card.getByRole("note")).toContainText("runs on your computer");
   if (shots) {

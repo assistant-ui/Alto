@@ -7,7 +7,12 @@ declare module "cloudflare:workers" {
     readonly databaseSize: number;
   }
   export interface DurableObjectStorage {
-    kv: { get<T = unknown>(key: string): T | undefined; put(key: string, value: unknown): void; delete(key: string): boolean };
+    kv: {
+      get<T = unknown>(key: string): T | undefined;
+      put(key: string, value: unknown): void;
+      delete(key: string): boolean;
+      list<T = unknown>(options?: { prefix?: string; start?: string; end?: string; limit?: number; reverse?: boolean }): Iterable<[string, T]>;
+    };
     sql: SqlStorage;
     setAlarm(at: number): Promise<void>;
     deleteAlarm(): Promise<void>;

@@ -2,6 +2,7 @@
 // metadata and redirect URIs, PKCE, resources, codes and refresh tokens, and a file's grants over a Map.
 import { describe, expect, it } from "vitest";
 import { AgentGrants, isRefusal } from "../../cloud/agents";
+import { ipKey } from "../../cloud/oauth-routes";
 import {
   OAUTH,
   capRole,
@@ -229,15 +230,23 @@ describe("tokens", () => {
 describe("a file's grants", () => {
   const store = () => {
     const m = new Map<string, unknown>();
-    return { get: <T>(k: string) => m.get(k) as T | undefined, put: (k: string, v: unknown) => void m.set(k, structuredClone(v)) };
+    return {
+      m,
+      get: <T>(k: string) => structuredClone(m.get(k)) as T | undefined,
+      put: (k: string, v: unknown) => void m.set(k, structuredClone(v)),
+      delete: (k: string) => m.delete(k),
+      list: <T>({ prefix }: { prefix: string }) => [...m].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)] as [string, T]),
+    };
   };
   const verifier = "v".repeat(50);
   const base = { user: "ada", client: "https://agent.example/client.json", name: "Agent", kind: "cimd" as const, via: "mcp" as const, role: "editor" as const, resource: `${ORIGIN}/ada/Notes`, redirect: "http://127.0.0.1:3000/cb" };
+  const editor = () => "editor" as const;
 
   async function consented(now = { t: 1_000_000 }) {
-    const grants = new AgentGrants(store(), () => now.t);
+    const kv = store();
+    const grants = new AgentGrants(kv, () => now.t);
     const made = await grants.consent({ ...base, challenge: await sha256B64(verifier) });
-    return { grants, made, now };
+    return { grants, made, now, kv };
   }
   const redeemInput = (made: { grant: string; secret: string }, extra: Record<string, unknown> = {}) => ({
     grant: made.grant,
@@ -245,15 +254,25 @@ describe("a file's grants", () => {
     client: base.client,
     redirect: base.redirect,
     verifier,
-    refresh: true,
-    role: "editor" as const,
+    roleOf: editor as (u: string) => "editor" | "viewer" | "owner" | null,
     ...extra,
+  });
+  async function redeemed() {
+    const c = await consented();
+    const r = await c.grants.redeem(redeemInput(c.made));
+    if (isRefusal(r)) throw new Error(r.description);
+    return { ...c, refresh: r.refresh };
+  }
+
+  it("keeps one key per grant", async () => {
+    const { kv, made } = await consented();
+    expect([...kv.m.keys()]).toEqual([`agent:${made.grant}`]);
   });
 
   it("redeems a code once, with the verifier, at the redirect URI, for its client; tokens carry the capped role", async () => {
     const { grants, made } = await consented();
     expect(grants.list()).toEqual([]);
-    const r = await grants.redeem({ ...redeemInput(made), role: "viewer" });
+    const r = await grants.redeem({ ...redeemInput(made), roleOf: () => "viewer" });
     expect(isRefusal(r)).toBe(false);
     if (isRefusal(r)) return;
     expect(r.role).toBe("viewer");
@@ -282,42 +301,68 @@ describe("a file's grants", () => {
 
   it("a code presented a second time revokes its grant, and so the token it gave", async () => {
     const { grants, made } = await consented();
-    const first = await grants.redeem(redeemInput(made));
-    expect(isRefusal(first)).toBe(false);
-    expect(grants.check(made.grant, "ada", base.client)).toBeDefined();
+    expect(isRefusal(await grants.redeem(redeemInput(made)))).toBe(false);
+    expect(grants.check(made.grant, "ada", base.client, base.resource)).toBeDefined();
     const again = await grants.redeem(redeemInput(made));
     expect(isRefusal(again) && again.revoked?.id).toBe(made.grant);
-    expect(grants.check(made.grant, "ada", base.client)).toBeUndefined();
+    expect(grants.check(made.grant, "ada", base.client, base.resource)).toBeUndefined();
   });
 
-  it("refreshes by rotation; an old refresh token presented again revokes the grant", async () => {
-    const { grants, made } = await consented();
-    const r = await grants.redeem(redeemInput(made));
-    if (isRefusal(r)) throw new Error(r.description);
-    const next = await grants.refresh({ grant: made.grant, secret: r.refresh!, client: base.client, role: "editor" });
-    if (isRefusal(next)) throw new Error(next.description);
-    expect(next.refresh).not.toBe(r.refresh);
-    expect(isRefusal(await grants.refresh({ grant: made.grant, secret: next.refresh, client: "https://evil.example/c.json", role: "editor" }))).toBe(true);
-    const replay = await grants.refresh({ grant: made.grant, secret: r.refresh!, client: base.client, role: "editor" });
+  it("refresh rotates; any refresh token rotated out, however long ago, revokes the grant when replayed", async () => {
+    const { grants, made, refresh } = await redeemed();
+    const first = refresh;
+    let current = refresh;
+    // Past the 8 the first version remembered.
+    for (let i = 0; i < 12; i++) {
+      const next = await grants.refresh({ grant: made.grant, secret: current, client: base.client, roleOf: editor });
+      if (isRefusal(next)) throw new Error(next.description);
+      expect(next.refresh).not.toBe(current);
+      current = next.refresh;
+    }
+    expect(isRefusal(await grants.refresh({ grant: made.grant, secret: current, client: "https://evil.example/c.json", roleOf: editor }))).toBe(true);
+    const replay = await grants.refresh({ grant: made.grant, secret: first, client: base.client, roleOf: editor });
     expect(isRefusal(replay) && replay.revoked?.id).toBe(made.grant);
-    expect(isRefusal(await grants.refresh({ grant: made.grant, secret: next.refresh, client: base.client, role: "editor" }))).toBe(true);
+    expect(isRefusal(await grants.refresh({ grant: made.grant, secret: current, client: base.client, roleOf: editor }))).toBe(true);
+  });
+
+  it("a made-up refresh token revokes nothing", async () => {
+    const { grants, made, refresh } = await redeemed();
+    expect(isRefusal(await grants.refresh({ grant: made.grant, secret: "z".repeat(43), client: base.client, roleOf: editor }))).toBe(true);
+    expect(grants.get(made.grant)).toBeDefined();
+    expect(isRefusal(await grants.refresh({ grant: made.grant, secret: refresh, client: base.client, roleOf: editor }))).toBe(false);
+  });
+
+  it("revocation needs a token of the grant: a made-up secret or another client revokes nothing (RFC 7009)", async () => {
+    const { grants, made, refresh } = await redeemed();
+    expect(await grants.revokeWith(made.grant, base.client, { secret: "z".repeat(43) })).toBeUndefined();
+    expect(await grants.revokeWith(made.grant, "https://evil.example/c.json", { secret: refresh })).toBeUndefined();
+    expect(grants.get(made.grant)).toBeDefined();
+    // A rotated-out refresh token is still its own: it may end it.
+    const next = await grants.refresh({ grant: made.grant, secret: refresh, client: base.client, roleOf: editor });
+    if (isRefusal(next)) throw new Error(next.description);
+    expect((await grants.revokeWith(made.grant, base.client, { secret: refresh }))?.id).toBe(made.grant);
+    expect(grants.get(made.grant)).toBeUndefined();
+    // An access token whose signature was checked, for its client.
+    const other = await redeemed();
+    expect((await other.grants.revokeWith(other.made.grant, base.client, { verified: true }))?.id).toBe(other.made.grant);
   });
 
   it("someone with no role left gets nothing, and their grant goes", async () => {
     const { grants, made } = await consented();
-    const r = await grants.redeem({ ...redeemInput(made), role: null });
+    const r = await grants.redeem({ ...redeemInput(made), roleOf: () => null });
     expect(isRefusal(r) && r.revoked?.id).toBe(made.grant);
   });
 
-  it("check: only the grant's person and client, and only once redeemed; revoke ends it", async () => {
+  it("check: only the grant's person, client and resource, and only once redeemed and while it lives; revoke ends it", async () => {
     const { grants, made } = await consented();
-    expect(grants.check(made.grant, "ada", base.client)).toBeUndefined();
+    expect(grants.check(made.grant, "ada", base.client, base.resource)).toBeUndefined();
     await grants.redeem(redeemInput(made));
-    expect(grants.check(made.grant, "bob", base.client)).toBeUndefined();
-    expect(grants.check(made.grant, "ada", "https://evil.example/c.json")).toBeUndefined();
-    expect(grants.check(made.grant, "ada", base.client)?.id).toBe(made.grant);
+    expect(grants.check(made.grant, "bob", base.client, base.resource)).toBeUndefined();
+    expect(grants.check(made.grant, "ada", "https://evil.example/c.json", base.resource)).toBeUndefined();
+    expect(grants.check(made.grant, "ada", base.client, `${ORIGIN}/ada/Other`)).toBeUndefined();
+    expect(grants.check(made.grant, "ada", base.client, base.resource)?.id).toBe(made.grant);
     expect(grants.revoke(made.grant)?.id).toBe(made.grant);
-    expect(grants.check(made.grant, "ada", base.client)).toBeUndefined();
+    expect(grants.check(made.grant, "ada", base.client, base.resource)).toBeUndefined();
     expect(grants.list()).toEqual([]);
   });
 
@@ -334,11 +379,20 @@ describe("a file's grants", () => {
     const live = grants.list().map((g) => g.id);
     expect(live.length).toBe(OAUTH.grantsPerUser);
     expect(live).not.toContain(ids[0]);
-    // A consent never redeemed is gone once its code expires and someone consents again.
     const stale = await grants.consent({ ...base, user: "bob", challenge: await sha256B64(verifier) });
     now.t += (OAUTH.codeS + 1) * 1000;
     await grants.consent({ ...base, user: "bob", challenge: await sha256B64(verifier) });
     expect(grants.get(stale.grant)).toBeUndefined();
     expect(grants.revokeUser("ada").length).toBe(OAUTH.grantsPerUser);
+  });
+});
+
+describe("rate limits", () => {
+  it("count an IPv6 address by its /64, an IPv4 address as itself", () => {
+    expect(ipKey("203.0.113.7")).toBe("203.0.113.7");
+    expect(ipKey("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2::/64");
+    expect(ipKey("2001:db8:1:2::9")).toBe("2001:db8:1:2::/64");
+    expect(ipKey("2001:0db8:0001:0002:ffff::1")).toBe("2001:db8:1:2::/64");
+    expect(ipKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
   });
 });

@@ -20,6 +20,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath } from "./store";
 import { renewOnce, type RenewalStore } from "./renewal";
 import { parseGitAddress } from "../src/lib/address";
+import { ipKey } from "../cloud/oauth-routes";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -38,6 +39,8 @@ interface Env {
   /** Tests: the local sandbox's app origins for the CSP (http://*.localhost:10072). */
   APPOS_APPS_SRC?: string;
   /** Organization slugs whose members see the App Store, comma separated (default: assistant-ui). */
+  /** Dynamic client registrations (POST /oauth/register) per client IP (an IPv6 /64) per minute, before the cloud. */
+  REGISTER_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 
 const isFilesPath = (p: string) => p === "/api/cloud/files" || p.startsWith("/api/cloud/files/");
@@ -405,7 +408,12 @@ async function oauth(request: Request, env: Env): Promise<Response> {
     if (v) headers.set(name, v);
   }
   const testIp = env.AUI_ENV === "test" ? request.headers.get("x-test-client-ip") : null;
-  headers.set("x-appos-client-ip", testIp ?? request.headers.get("cf-connecting-ip") ?? "unknown");
+  const ip = testIp ?? request.headers.get("cf-connecting-ip") ?? "unknown";
+  headers.set("x-appos-client-ip", ip);
+  // Registration takes no sign-in: counted here, per address (an IPv6 /64), before it reaches the cloud's one store.
+  if (url.pathname === "/oauth/register" && env.REGISTER_LIMIT && !(await env.REGISTER_LIMIT.limit({ key: ipKey(ip) })).success) {
+    return Response.json({ error: "too_many_requests", error_description: "Too many registrations from here; try again in a minute." }, { status: 429, headers: { ...cors, "Retry-After": "60", "Cache-Control": "no-store" } });
+  }
   const write = !["GET", "HEAD"].includes(request.method);
   const res = await env.CLOUD.fetch(new Request(new URL(target, url.origin), { method: request.method, headers, body: write ? request.body : undefined }));
   const out = new Response(res.body, res);
