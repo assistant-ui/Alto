@@ -11,7 +11,9 @@
 // pushed as they are, each timed, with pack:<file>,<file>… (git pack-objects
 // of a real history's 11 MB, or a crafted one). And a real history pushed by
 // stock git in parts, then cloned and fetched, and the app's first pages:
-// history:<repository>[:<pushes>].
+// history:<repository>[:<pushes>]. And pushes at once, each to a repository
+// of its own, as heavy work waits its turn (backend/gate.ts):
+// at-once:<pushes>:<MB>.
 import { expect, test } from "@playwright/test";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -279,15 +281,55 @@ async function history(src: string, most: number) {
   console.log(["| step | time | runtime memory rose |", "|---|---:|---:|", ...rows].join("\n"));
 }
 
+/**
+ * `n` pushes by stock git at once, each of one random file of `size` MB to a repository of its own (each LiveWorker up
+ * already): each one's time and what git said, and how far the runtime's memory rose while they ran.
+ */
+async function atOnce(n: number, size: number) {
+  const pushes = await Promise.all(
+    Array.from({ length: n }, async (_, i) => {
+      const url = await setUp();
+      const a = join(dir, `n${i}-${uniq()}`);
+      git(dir, "init", "-q", a);
+      writeFileSync(join(a, "README.md"), "# Demo\n");
+      git(a, "add", ".");
+      git(a, "commit", "-qm", "First");
+      git(a, "push", "-q", url, "main");
+      writeFileSync(join(a, "file.bin"), randomBytes(size * MB));
+      git(a, "add", ".");
+      git(a, "commit", "-qm", `${size} MB`);
+      return { url, a };
+    }),
+  );
+  const t = performance.now();
+  const { result, rise } = await peakDuring(() =>
+    Promise.all(
+      pushes.map(async ({ url, a }) => {
+        const r = await promisify(execFile)("git", ["-c", "credential.helper=", "push", url, "main"], { cwd: a, env: GIT_ENV }).then(
+          (o) => ({ ok: true, said: o.stderr }),
+          (e: { stderr?: string }) => ({ ok: false, said: e.stderr ?? String(e) }),
+        );
+        return { ...r, ms: Math.round(performance.now() - t) };
+      }),
+    ),
+  );
+  for (const r of result) console.log(`push: ${r.ms} ms, ${r.ok ? "ok" : `refused: ${JSON.stringify(r.said.trim().split("\n").slice(-3).join(" / "))}`}`);
+  console.log(`${n} pushes of ${size} MB at once: ${Math.round(performance.now() - t)} ms in all, runtime memory rose ${(rise / MB).toFixed(1)} MB`);
+}
+
 test("by hand: the runtime's peak memory for the bomb, for a push of one file of N MB, or for packs as they are", async () => {
-  // APPOS_PACK_MEMORY=bomb, <random|zeros>:<MB>, pack:<file>,<file>… or history:<repository>[:<pushes>]; one per run,
-  // so each starts from a runtime of its own.
+  // APPOS_PACK_MEMORY=bomb, <random|zeros>:<MB>, pack:<file>,<file>…, history:<repository>[:<pushes>] or
+  // at-once:<pushes>:<MB>; one per run, so each starts from a runtime of its own.
   const what = process.env.APPOS_PACK_MEMORY;
   test.skip(!what, "Set APPOS_PACK_MEMORY to measure.");
   test.setTimeout(30 * 60_000);
   if (what!.startsWith("history:")) {
     const [, src, most] = what!.split(":");
     return history(src, Number(most) || Infinity);
+  }
+  if (what!.startsWith("at-once:")) {
+    const [, n, size] = what!.split(":").map(Number);
+    return atOnce(n, size);
   }
   const url = await setUp();
   // A first push, so the LiveWorker and its SQLite are up before the one measured.

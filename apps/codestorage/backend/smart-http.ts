@@ -104,6 +104,45 @@ export async function advertise(s: Server, service: "upload-pack" | "receive-pac
   return new Response(concat([pkt("# service=git-receive-pack\n"), FLUSH, ...lines, FLUSH]) as BodyInit, { headers });
 }
 
+/** Whether a POST git-upload-pack asks for a pack (protocol v2's fetch), not only refs. */
+export function asksForPack(body: Uint8Array): boolean {
+  try {
+    return readLines(body).lines.some((l) => l.kind === "data" && l.text === "command=fetch");
+  } catch {
+    return false;
+  }
+}
+
+/** POST git-upload-pack refused with a message: git stops and prints "remote error: <message>". */
+export function refuseFetch(message: string): Response {
+  return result("upload-pack", [pkt(`ERR ${message}\n`), FLUSH]);
+}
+
+/** Whether `head`, the start of a POST git-receive-pack, holds all its commands (they end at a flush). */
+export function hasCommands(head: Uint8Array): boolean {
+  try {
+    return readLines(head).lines.at(-1)?.kind === "flush";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * POST git-receive-pack refused before its pack is read, from its commands (`head`, its body's start): git's report
+ * with `message` as the unpack line and `reason` for each ref ("! [remote rejected] main -> main (<reason>)"), on
+ * side-band if the push asked for it.
+ */
+export function refusePush(head: Uint8Array, message: string, reason: string): Response {
+  let lines: Line[] = [];
+  try {
+    if (hasCommands(head)) lines = readLines(head).lines;
+  } catch {}
+  const caps = lines.flatMap((l) => (l.kind === "data" && l.text.includes("\0") ? l.text.split("\0")[1].trim().split(" ") : []));
+  const refs = lines.flatMap((l) => (l.kind === "data" ? /^[0-9a-f]{40} [0-9a-f]{40} ([^\0]+)/.exec(l.text)?.slice(1) ?? [] : []));
+  const report = [pkt(`unpack ${message}\n`), ...refs.map((ref) => pkt(`ng ${ref} ${reason}\n`)), FLUSH];
+  return result("receive-pack", caps.includes("side-band-64k") ? [...sideband(concat(report), 1), FLUSH] : report);
+}
+
 /** POST git-upload-pack, protocol v2: ls-refs or fetch. */
 export async function uploadPack(s: Server, body: Uint8Array): Promise<Response> {
   const { lines } = readLines(body);

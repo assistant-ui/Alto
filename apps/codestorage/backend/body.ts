@@ -45,6 +45,29 @@ export class BodyTooLarge extends Error {
 export class BadGzip extends Error {}
 
 /**
+ * The start of a body as it came (not gunzipped), up to where `enough` says it has what it needs or `max` bytes; the
+ * rest is left unread. For an answer that needs only the start (a push's commands, before its pack).
+ */
+export async function readHead(request: Request, max: number, enough: (head: Uint8Array) => boolean): Promise<Uint8Array> {
+  if (!request.body) return new Uint8Array();
+  const reader = request.body.getReader();
+  let head = new Uint8Array();
+  try {
+    while (head.byteLength < max && !enough(head)) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const more = new Uint8Array(Math.min(max, head.byteLength + value.byteLength));
+      more.set(head);
+      more.set(value.subarray(0, more.byteLength - head.byteLength), head.byteLength);
+      head = more;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return head;
+}
+
+/**
  * The body's bytes (gunzipped when it says `Content-Encoding: gzip`), at most `max` of them; BodyTooLarge past that,
  * BadGzip for gzip it can't take. A declared length past `max` is refused before any of it is read. Otherwise the
  * parts are kept as they come (a slow sender holds only what it has sent) and joined at the end.

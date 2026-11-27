@@ -18,13 +18,19 @@
 //
 // Tokens are stored as SHA-256 hashes, shown once, and stop working when
 // revoked or when their person loses access to the file.
+//
+// Heavy work (a push's pack, a fetch's, a bundle in or out, an upload made a
+// file) takes its turn at the isolate's gate (gate.ts), one at a time across
+// every repository the isolate runs; one whose turn doesn't come soon is told
+// the server is busy.
 import "../src/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
-import { BadGzip, BodyTooLarge, GIT_PUSH_MAX, readBody } from "./body";
-import { advertise, receivePack, refuseService, uploadPack } from "./smart-http";
+import { BadGzip, BodyTooLarge, GIT_PUSH_MAX, readBody, readHead } from "./body";
+import { BUSY, heavy } from "./gate";
+import { advertise, asksForPack, hasCommands, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
 
 type Role = "owner" | "editor" | "viewer";
@@ -63,8 +69,23 @@ const GIT_FETCH_MAX = 8 * 1024 * 1024;
 /** The app's own calls (a file, a batch of small files): the shell carries 1 MB; this is what that may gunzip to. */
 const CALL_MAX = 8 * 1024 * 1024;
 
+/** The most of a push's body read to answer it busy: its commands, a few kilobytes. */
+const PUSH_HEAD_MAX = 64 * 1024;
+
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const error = (status: number, code: string, message: string) => json({ error: code, message }, status);
+const busy = () => Response.json({ error: "busy", message: BUSY }, { status: 503, headers: { "cache-control": "no-store", "retry-after": "5" } });
+
+/** `work` in its turn at the isolate's gate for heavy work (gate.ts); `refused` if its turn doesn't come. */
+async function heavily(work: () => Promise<Response>, refused: () => Response | Promise<Response> = busy): Promise<Response> {
+  const release = await heavy.enter();
+  if (!release) return refused();
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
 const bytes = (data: Uint8Array) => new Response(data as BodyInit, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const sha256 = async (text: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
@@ -198,15 +219,29 @@ export class Repo extends DurableObject<Env> {
     if (refused instanceof Response) return refused;
     // Capped as it is read, gunzipped or not: a push at the limit the app declares for git (manifest.json,
     // appos.openWeb.maxBody), a fetch's negotiation far below it.
-    let body: Uint8Array;
-    try {
-      body = await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX);
-    } catch (e) {
-      if (e instanceof BodyTooLarge || e instanceof BadGzip) return new Response(`${e.message}\n`, { status: e instanceof BadGzip ? 400 : 413, headers: { "content-type": "text/plain" } });
-      throw e;
+    const read = async (): Promise<Uint8Array | Response> => {
+      try {
+        return await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX);
+      } catch (e) {
+        if (e instanceof BodyTooLarge || e instanceof BadGzip) return new Response(`${e.message}\n`, { status: e instanceof BadGzip ? 400 : 413, headers: { "content-type": "text/plain" } });
+        throw e;
+      }
+    };
+    // A push takes its turn at the gate before its body is read; refused, its commands are read for git's report.
+    if (push) {
+      return heavily(
+        async () => {
+          const body = await read();
+          return body instanceof Response ? body : receivePack(this.#server(await this.#git()), body);
+        },
+        async () => refusePush(await readHead(request, PUSH_HEAD_MAX, hasCommands), BUSY, "busy"),
+      );
     }
-    const server = this.#server(await this.#git());
-    return push ? receivePack(server, body) : uploadPack(server, body);
+    // A fetch's negotiation is a few kilobytes: read first, then a fetch of a pack takes its turn, refs don't.
+    const body = await read();
+    if (body instanceof Response) return body;
+    const answer = async () => uploadPack(this.#server(await this.#git()), body);
+    return asksForPack(body) ? heavily(answer, () => refuseFetch(BUSY)) : answer();
   }
 
   // --- The app's calls
@@ -241,8 +276,10 @@ export class Repo extends DurableObject<Env> {
     }
     if (method === "GET" && parts[0] === "blob" && OID.test(parts[1] ?? "")) return bytes(await repo.readBlob(parts[1]));
     if (method === "GET" && path === "/bundle") {
-      const bundle = await repo.exportBundle();
-      return bundle ? bytes(bundle) : new Response(null, { status: 204 });
+      return heavily(async () => {
+        const bundle = await repo.exportBundle();
+        return bundle ? bytes(bundle) : new Response(null, { status: 204 });
+      });
     }
     if (path === "/name") {
       if (method === "GET") return json({ name: this.title() ?? null });
@@ -341,22 +378,25 @@ export class Repo extends DurableObject<Env> {
       drop();
       return error(413, "too-big", `A bundle is at most ${GIT_PUSH_MAX / MB} MB here, as a push is. Clone it and push its history with git, a part at a time.`);
     }
-    const rows = this.#rows(`SELECT n, data FROM uploads WHERE id = ? ORDER BY n`, id);
-    // Parts 0 to the last, each there: one dropped (or never sent) would make another file than the one sent.
-    if (!rows.length || rows.some((r, i) => Number(r.n) !== i)) {
+    // Joined and taken in at the gate for heavy work; refused its turn, the parts stay for the next try.
+    return heavily(async () => {
+      const rows = this.#rows(`SELECT n, data FROM uploads WHERE id = ? ORDER BY n`, id);
+      // Parts 0 to the last, each there: one dropped (or never sent) would make another file than the one sent.
+      if (!rows.length || rows.some((r, i) => Number(r.n) !== i)) {
+        drop();
+        return error(400, "missing-parts", `This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once): send it again.`);
+      }
+      const whole = new Uint8Array(rows.reduce((n, r) => n + (r.data as ArrayBuffer).byteLength, 0));
+      let at = 0;
+      for (const r of rows) {
+        whole.set(new Uint8Array(r.data as ArrayBuffer), at);
+        at += (r.data as ArrayBuffer).byteLength;
+      }
       drop();
-      return error(400, "missing-parts", `This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once): send it again.`);
-    }
-    const whole = new Uint8Array(rows.reduce((n, r) => n + (r.data as ArrayBuffer).byteLength, 0));
-    let at = 0;
-    for (const r of rows) {
-      whole.set(new Uint8Array(r.data as ArrayBuffer), at);
-      at += (r.data as ArrayBuffer).byteLength;
-    }
-    drop();
-    if (step === "blob") return json({ oid: await repo.writeBlob(whole) });
-    await repo.importBundle(whole);
-    return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
+      if (step === "blob") return json({ oid: await repo.writeBlob(whole) });
+      await repo.importBundle(whole);
+      return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
+    });
   }
 
   /** The bytes of an upload's parts so far. */
