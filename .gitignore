@@ -14,3 +14,4 @@ apps/docs/content/*notes/
 !packages/appos-host/dist/
 .next
 next-env.d.ts
+wrangler-cloud
