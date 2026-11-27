@@ -322,6 +322,12 @@ Rules:
 - The CLI is its user: same roles, same limits. Nothing marks a request as
   "an agent" for the platform; an app may read its own headers for that.
 
+### Agents (OAuth)
+
+MCP clients, CLIs and git sign in to one file at a time through appOS's own OAuth server. The person consents on
+appOS's page, and the token works only for that file. Endpoints, clients, tokens and grants: docs/oauth.md. A grant
+lives on the file's runner, next to its roles, so revoking it or losing your role ends it from the next request on.
+
 ### Webhooks
 
 The one way a plain URL reaches a backend, for services that can only call

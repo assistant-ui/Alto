@@ -1,0 +1,84 @@
+# appOS as the OAuth server for agents
+
+MCP clients, CLIs and git act as a person in one file. appOS (the dashboard) is their OAuth 2.1 authorization
+server; each file's address is the protected resource. The person consents per file, on appOS's own page, and sees
+and revokes each agent in that file's Share sheet. App code never sees a token: the platform checks it and stamps
+the request as it stamps the shell's (`x-appos-user`, `-roles`, `-via`; `env.appos.caller()`, `env.appos.passport`).
+
+Card: AUI-408 (Simon approved the design on 2026-11-26). Code: `cloud/oauth.ts` (pure rules), `cloud/agents.ts`
+(a file's grants), `cloud/oauth-routes.ts` (the endpoints), `cloud/oauth-clients.ts` (registrations and client
+documents), `src/pages/Authorize.tsx` (the consent page). Tests: `tests/unit/oauth.test.ts`,
+`tests/cloud/oauth.spec.ts`, `tests/cloud/oauth-ui.spec.ts`.
+
+## Endpoints
+
+The issuer is the dashboard's origin (the first of `APPOS_SHELL_ORIGINS`): `https://appos.assistant-ui.workers.dev`.
+
+| | |
+|---|---|
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: `code` only, PKCE `S256` only, `authorization_response_iss_parameter_supported`, `client_id_metadata_document_supported`, `token_endpoint_auth_methods_supported: ["none"]` |
+| `GET /.well-known/oauth-protected-resource/<handle>/<path>` | RFC 9728 metadata for the resource `<origin>/<handle>/<path>`: `{ resource, authorization_servers: [<origin>], bearer_methods_supported: ["header"] }`. The same for every address, file or not ("Resources" below). The origin's own `/.well-known/oauth-protected-resource` (no path) is unchanged: it names accounts, for the device-login CLI path. |
+| `GET /oauth/authorize` | The consent page (the SPA). Query: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge` + `code_challenge_method=S256`, `resource`, `state`. |
+| `POST /oauth/token` | Form. `grant_type=authorization_code` (`code`, `client_id`, `redirect_uri`, `code_verifier`, `resource`?) or `refresh_token` (`refresh_token`, `client_id`, `resource`?). Answers `{ access_token, token_type: "Bearer", expires_in: 3600, refresh_token }`. |
+| `POST /oauth/register` | RFC 7591, JSON. Public clients only. 20 an hour per client IP. A registration no consent page used is dropped after a day. |
+| `POST /oauth/revoke` | RFC 7009, form: `token` (a refresh token or an access token) and `client_id`. Ends the grant. Always 200. |
+
+The token, registration and revocation endpoints and both metadata documents take no cookie and no session, and
+answer CORS for any origin. The consent page's own calls are `POST /api/cloud/oauth/request { query }` and
+`POST /api/cloud/oauth/decide { request, allow }`, same-origin with the person's session.
+
+## Clients
+
+- **Client ID Metadata Documents first.** A `client_id` that is an https URL (port 443, a public host, a path, no
+  query, fragment, credentials or dot segments) is fetched once per cache lifetime: at most 16 KB, 5 s, no
+  redirects, through the cloud's public fetch (no private or special-use hosts). Its `client_id` must be its own
+  URL. Kept as its `Cache-Control: max-age` says, between 5 minutes and a day.
+- **Dynamic registration** is the fallback (`client_id` `dcr_…`). The consent page says such a client registered
+  itself and appOS can't check its name.
+- **Public clients only:** `token_endpoint_auth_method` `none` (absent means none). PKCE is the proof.
+- **Redirect URIs** are https, or http on `localhost`, `127.0.0.1` or `[::1]`, and match exactly. A native client's
+  loopback URI matches at any port (RFC 8252 §7.3). A client is native when its `application_type` is `"native"`,
+  or when it gives none and returns only to loopback. An unknown client or a redirect URI it didn't register is
+  refused on the page and never redirected to (RFC 6749 §4.1.2.1). Every other error goes back to the client with
+  `iss` (RFC 9207).
+- **`appos_via`** (`"mcp"`, `"cli"` or `"git"`) is appOS's extension in the client's metadata: how its requests
+  reach the app (`x-appos-via`). Without it, a resource under `….git` is `git` and anything else is `mcp`.
+
+## Resources
+
+A resource is a file's address, or a URL under it: `<origin>/<handle>/<folders>/<name>[/<path inside>]`, for
+example `…/simon/Work/Q4%20plan/mcp` or `…/simon/engine.git`. Segments are compared decoded and segment by segment,
+ignoring case (as the Drive does). A token for `…/notes` works at `…/notes/mcp` and never at `…/notes-2`. One
+trailing slash is dropped. Queries, fragments, empty segments and dot segments are refused.
+
+The 401 and the resource metadata reflect the URL that was asked for and never look up the file. A file's
+existence is for people who may know it, after they sign in. On the consent page, a resource that names nothing
+and one that isn't shared with you get the same refusal (`invalid_target`).
+
+## Tokens and grants
+
+- **Each consent is one grant on the file.** It is kept on the file itself (its AppRunner's `agents` record), next
+  to who holds a role there: the person, the client, the name shown, `via`, the role they held, the resource, and
+  the authorization code or refresh token as SHA-256 hashes. A person keeps at most 20 grants on a file, and the
+  least recently used goes first.
+- **Codes** last 60 s and work once. A second redemption revokes the grant, along with every token it gave.
+- **Access tokens** are platform JWTs: EdDSA with the platform key that signs app tokens, but of type
+  `appos-file+jwt`, so neither passes as the other. Claims: `iss` (the issuer), `sub`, `aud` (the resource),
+  `client_id`, `via`, `role`, `app` and `lw` (the file's DID and LiveWorker id), `gid` (the grant), `iat`, `exp`
+  (an hour), `jti`. `role` is the person's role when it was issued, capped by the grant. Each request caps it again.
+- **Refresh tokens** last 30 days and rotate on each use. A rotated-out one presented again revokes the grant
+  (OAuth 2.1 §4.3.1). Codes and refresh tokens look like `ac.<file>.<grant>.<secret>` and `rt.<file>.<grant>.<secret>`.
+  The `<file>` part tells the token endpoint whose runner holds the grant. They are opaque to clients.
+- **Losing access ends it.** A person who leaves or is removed loses their agents' grants. Redeeming or refreshing
+  for someone with no role left is refused and revokes the grant. A lowered role caps the next token. A file in Trash
+  refuses all of it.
+
+## For the git credential helper and the CLI (the next builder)
+
+- `git-credential-appos` asks for a token for the repository's address as `resource`, for example
+  `https://appos.assistant-ui.workers.dev/simon/engine.git`. It registers through a client metadata document with
+  `"appos_via": "git"` and a loopback redirect URI. It hands git the access token as the password (git sends Basic).
+  The edge reads a Basic password that is an appOS file token as that token. It refreshes with the refresh token
+  before the hour is up.
+- The device-login CLI path folded into OAuth: the same endpoints with `"appos_via": "cli"`.
+- Neither needs anything new in the server. Both are clients of the endpoints above.

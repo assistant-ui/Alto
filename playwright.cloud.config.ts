@@ -65,10 +65,10 @@ export default defineConfig({
   fullyParallel: true,
   use: { baseURL: dashboard, ...devices["Desktop Chrome"] },
   projects: [
-    { name: "api", testMatch: /(api|platform|share|livefile|live-workers|acl|upgrades|open-web|codestorage-git|drive|auth)\.spec\.ts$/ },
-    { name: "e2e", testMatch: /(draw|path-ui|next|share-ui|share-sheet-ui|store-ui|markdown-link|accounts-ui|home-ui|delete-ui|host-files-ui|signout-ui|renewal-ui|open-web-ui|codestorage-ui)\.spec\.ts$/ },
+    { name: "api", testMatch: /(api|platform|share|livefile|live-workers|acl|upgrades|open-web|codestorage-git|drive|auth|oauth)\.spec\.ts$/ },
+    { name: "e2e", testMatch: /(draw|path-ui|next|share-ui|share-sheet-ui|store-ui|markdown-link|accounts-ui|home-ui|delete-ui|host-files-ui|signout-ui|renewal-ui|open-web-ui|codestorage-ui|oauth-ui)\.spec\.ts$/ },
     // Home on a phone: long press for a file's menu, files whose app isn't here (WebKit, iPhone screen and touch).
-    { name: "phone", testMatch: /(delete-ui|host-files-ui)\.spec\.ts$/, use: { ...devices["iPhone 15"] } },
+    { name: "phone", testMatch: /(delete-ui|host-files-ui|oauth-ui)\.spec\.ts$/, use: { ...devices["iPhone 15"] } },
     // By hand, after a deploy: APPOS_LIVE=1 … --project live (skips otherwise).
     { name: "live", testMatch: /live\.spec\.ts$/ },
   ],

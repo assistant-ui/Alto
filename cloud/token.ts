@@ -165,3 +165,98 @@ export async function importSigningKey(kid: string, jwk: JsonWebKey): Promise<Si
 export async function importVerifyingKey(kid: string, jwk: JsonWebKey): Promise<VerifyingKey> {
   return { kid, publicKey: await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]) };
 }
+
+// --- Other tokens the platform key signs: each its own `typ`, so none passes as another.
+
+/** A file token (docs/oauth.md): an agent's access to one file, for its person, through the grant they consented to. */
+export const FILE_TOKEN_TYPE = "appos-file+jwt";
+/** An authorization request the consent page holds while its person decides (cloud/oauth.ts). */
+export const AUTHZ_REQUEST_TYPE = "appos-authz+jwt";
+
+export interface FileTokenClaims {
+  /** The issuer: the dashboard's origin. */
+  iss: string;
+  sub: string;
+  /** The resource the client named: the file's address, or a URL under it. */
+  aud: string;
+  client_id: string;
+  via: "mcp" | "cli" | "git";
+  /** The role it was issued with: the person's role then, capped by their grant. Each request caps it again. */
+  role: "owner" | "editor" | "viewer";
+  /** The file: its app's DID and its LiveWorker id. */
+  app: string;
+  lw: string;
+  /** The grant it came from; revoking that ends it. */
+  gid: string;
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
+/** Signs `payload` (with iat, exp = iat + lifetimeS and a jti added) as a JWT of type `typ` with the platform key. */
+export async function signPlatformJwt<T extends object>(
+  key: SigningKey,
+  typ: string,
+  payload: T,
+  lifetimeS: number,
+  now = Date.now(),
+): Promise<{ token: string; claims: T & { iat: number; exp: number; jti: string } }> {
+  const iat = Math.floor(now / 1000);
+  const claims = { ...payload, iat, exp: iat + lifetimeS, jti: toBase64Url(crypto.getRandomValues(new Uint8Array(12))) };
+  const input = `${json({ alg: "EdDSA", typ, kid: key.kid })}.${json(claims)}`;
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key.privateKey, enc.encode(input)));
+  return { token: `${input}.${toBase64Url(sig)}`, claims };
+}
+
+/** The type a token says it is in its header, without verifying anything; undefined for anything not a JWT. */
+export function peekTokenType(token: string): string | undefined {
+  const parts = token.split(".");
+  if (parts.length !== 3 || token.length > 4096) return undefined;
+  const header = parseJson(parts[0]) as { typ?: unknown } | undefined;
+  return typeof header?.typ === "string" ? header.typ : undefined;
+}
+
+/**
+ * Verifies a platform JWT of type `typ`: signature, a known key, iat and exp (with the skew), and a lifetime of at most
+ * `maxLifetimeS`. Answers its claims; the caller checks what they say.
+ */
+export async function verifyPlatformJwt(
+  token: string,
+  keys: VerifyingKey[],
+  typ: string,
+  maxLifetimeS: number,
+  now = Date.now(),
+): Promise<Record<string, unknown> & { iat: number; exp: number }> {
+  const parts = token.split(".");
+  if (parts.length !== 3 || token.length > 4096) throw new TokenError("malformed token");
+  const header = parseJson(parts[0]) as { alg?: unknown; typ?: unknown; kid?: unknown } | undefined;
+  if (!header || header.alg !== "EdDSA" || header.typ !== typ) throw new TokenError("wrong token type");
+  const key = keys.find((k) => k.kid === header.kid);
+  if (!key) throw new TokenError("unknown signing key");
+  let sig: Uint8Array;
+  try {
+    sig = fromBase64(parts[2]);
+  } catch {
+    throw new TokenError("malformed signature");
+  }
+  const ok = await crypto.subtle.verify({ name: "Ed25519" }, key.publicKey, sig as BufferSource, enc.encode(`${parts[0]}.${parts[1]}`));
+  if (!ok) throw new TokenError("bad signature");
+  const c = parseJson(parts[1]) as (Record<string, unknown> & { iat?: unknown; exp?: unknown }) | undefined;
+  if (!c || typeof c !== "object" || Array.isArray(c)) throw new TokenError("missing claims");
+  if (typeof c.exp !== "number" || typeof c.iat !== "number") throw new TokenError("missing lifetime");
+  const t = Math.floor(now / 1000);
+  if (c.exp + SKEW_S < t) throw new TokenError("token expired");
+  if (c.iat - SKEW_S > t) throw new TokenError("token from the future");
+  if (c.exp - c.iat > maxLifetimeS) throw new TokenError("token lives too long");
+  return c as Record<string, unknown> & { iat: number; exp: number };
+}
+
+/** A file token's claims, verified, with every field the right shape; throws TokenError otherwise. */
+export async function verifyFileToken(token: string, keys: VerifyingKey[], maxLifetimeS: number, now = Date.now()): Promise<FileTokenClaims> {
+  const c = await verifyPlatformJwt(token, keys, FILE_TOKEN_TYPE, maxLifetimeS, now);
+  const str = (k: string) => typeof c[k] === "string" && (c[k] as string).length > 0;
+  if (!["iss", "sub", "aud", "client_id", "app", "lw", "gid", "jti"].every(str)) throw new TokenError("missing claims");
+  if (c.via !== "mcp" && c.via !== "cli" && c.via !== "git") throw new TokenError("unknown token kind");
+  if (c.role !== "owner" && c.role !== "editor" && c.role !== "viewer") throw new TokenError("unknown role");
+  return c as unknown as FileTokenClaims;
+}

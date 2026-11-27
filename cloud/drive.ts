@@ -310,6 +310,31 @@ export class Tree {
   }
 
   /**
+   * The file a URL path reaches, and what is under it: folders' names lead to the first segment that names a file
+   * (as it is, or without its extension), and the segments after it are a path inside that file ("…/plan/mcp",
+   * "…/plan.git/info/refs"). Files and folders share a folder's names, so there is one answer. Undefined when the
+   * path names no file before it ends, or a folder at its end.
+   */
+  locate(segments: string[]): { app: string; id: string; name: string; at: number; rest: string[] } | undefined {
+    let folder = ROOT;
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i]!;
+      const sub = this.sql.exec(`SELECT id, name FROM folders WHERE parent = ?`, folder).toArray().find((x) => key(x.name as string) === key(seg));
+      if (sub) {
+        folder = sub.id as string;
+        continue;
+      }
+      const here = this.sql.exec(`SELECT app, id, name FROM files WHERE folder = ? AND trashed IS NULL`, folder).toArray();
+      const find = (name: string) => here.find((x) => key(x.name as string) === key(name));
+      const dot = seg.lastIndexOf(".");
+      const r = find(seg) ?? (dot > 0 ? find(seg.slice(0, dot)) : undefined);
+      if (!r) return undefined;
+      return { app: r.app as string, id: r.id as string, name: r.name as string, at: i, rest: segments.slice(i + 1) };
+    }
+    return undefined;
+  }
+
+  /**
    * The names the migration gives files this Drive doesn't know yet, at the top: the oldest of each name keeps
    * it, the rest take " (2)", " (3)", … after the names already here. Files in Trash keep their base (Trash
    * holds no names; restoring dedupes). Nothing is written unless `write`.

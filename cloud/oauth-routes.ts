@@ -1,0 +1,387 @@
+// appOS's OAuth endpoints (docs/oauth.md), as ShellEntry serves them under /api/cloud/oauth/*. The dashboard maps
+// the public ones from their RFC paths, with no session and no cookie:
+//   GET  /.well-known/oauth-authorization-server      → /oauth/metadata       RFC 8414
+//   GET  /.well-known/oauth-protected-resource/<path> → /oauth/resource?path=  RFC 9728, for any address
+//   POST /oauth/register                              → /oauth/register       RFC 7591 (Client ID Metadata Documents first)
+//   POST /oauth/token                                 → /oauth/token          authorization_code (PKCE S256), refresh_token
+//   POST /oauth/revoke                                → /oauth/revoke         RFC 7009
+// and the consent page (/oauth/authorize, the SPA's src/pages/Authorize.tsx) calls, as the signed-in person:
+//   POST /api/cloud/oauth/request { query }            checks the authorization request; what the page shows
+//   POST /api/cloud/oauth/decide { request, allow }     where the page sends the person back
+import { liveWorkerId, parseLiveWorkerId, type Role } from "../src/lib/live-workers/model";
+import {
+  OAUTH,
+  OAuthError,
+  clientDocTtl,
+  clientDocUrl,
+  clientFrom,
+  formatSecret,
+  isChallenge,
+  isLoopback,
+  newSecret,
+  parseResource,
+  parseResourcePath,
+  parseSecret,
+  redirectMatches,
+  redirectWith,
+  resourceMetadata,
+  serverMetadata,
+  viaFor,
+  type ClientInfo,
+  type Via,
+} from "./oauth";
+import { instanceName } from "./routing";
+import {
+  AUTHZ_REQUEST_TYPE,
+  FILE_TOKEN_TYPE,
+  TokenError,
+  peekTokenType,
+  signPlatformJwt,
+  verifyFileToken,
+  verifyPlatformJwt,
+  type SigningKey,
+  type VerifyingKey,
+} from "./token";
+
+export interface OAuthDeps {
+  /** The issuer: the dashboard's origin (the first shell origin). */
+  origin: string;
+  exports: any;
+  keys(): Promise<{ signing: SigningKey; verifying: VerifyingKey }>;
+  /** GETs a public https URL (no redirects, capped at `max` bytes). */
+  fetchDoc(url: string, max: number): Promise<{ bytes: Uint8Array; cacheControl: string | null }>;
+  /** The signed-in person, from the request's accounts token. */
+  person(): Promise<{ sub: string; name?: string; handle?: string } | undefined>;
+  log(event: string, fields: Record<string, unknown>): void;
+}
+
+const HEADERS = { "Content-Type": "application/json", "Cache-Control": "no-store", Pragma: "no-cache", "X-Content-Type-Options": "nosniff" };
+const ok = (body: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { ...HEADERS, ...extra } });
+const oauthError = (error: string, description: string, status = 400) => ok({ error, error_description: description }, status);
+/** The consent page's API answers in the cloud's own { error, message } shape. */
+const pageError = (error: string, message: string, status = 400, extra: Record<string, unknown> = {}) => ok({ error, message, ...extra }, status);
+
+/** The file a request names, as a token's claims or a grant's: its app and LiveWorker id. */
+function runnerOf(exports: any, app: string, id: string) {
+  const ref = parseLiveWorkerId(id);
+  if (!ref || ref.host !== "cloud") return undefined;
+  return { stub: exports.AppRunner.getByName(instanceName(app, { kind: "actor", className: ref.name, name: ref.key, path: "/" })), className: ref.name };
+}
+
+async function readText(request: Request, max: number): Promise<string | undefined> {
+  if (Number(request.headers.get("content-length")) > max) return undefined;
+  const text = await request.text();
+  return text.length > max ? undefined : text;
+}
+
+/** A form body (application/x-www-form-urlencoded) with no parameter twice; undefined otherwise. */
+async function form(request: Request): Promise<URLSearchParams | undefined> {
+  if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded")) return undefined;
+  const text = await readText(request, 16 * 1024);
+  if (text === undefined) return undefined;
+  const params = new URLSearchParams(text);
+  const keys = [...params.keys()];
+  return new Set(keys).size === keys.length ? params : undefined;
+}
+
+export async function oauthRoute(request: Request, path: string, deps: OAuthDeps): Promise<Response | null> {
+  if (!path.startsWith("/oauth/")) return null;
+  const { origin, exports } = deps;
+  const url = new URL(request.url);
+  const cors = { "Access-Control-Allow-Origin": "*" };
+
+  if (path === "/oauth/metadata" && request.method === "GET") {
+    return ok(serverMetadata(origin), 200, { ...cors, "Cache-Control": "public, max-age=300" });
+  }
+  if (path === "/oauth/resource" && request.method === "GET") {
+    // Any address gets its metadata: whether a file is there is for someone who may know, after sign-in.
+    const p = url.searchParams.get("path") ?? "";
+    if (!parseResourcePath(p, origin)) return oauthError("invalid_target", "Not a file's address.", 404);
+    return ok(resourceMetadata(origin, `${origin}${p}`), 200, { ...cors, "Cache-Control": "public, max-age=300" });
+  }
+  if (path === "/oauth/register") {
+    if (request.method !== "POST") return oauthError("invalid_request", "POST client metadata as JSON.", 405);
+    const text = await readText(request, 16 * 1024);
+    let meta: unknown;
+    try {
+      meta = text === undefined ? undefined : JSON.parse(text);
+    } catch {
+      meta = undefined;
+    }
+    if (meta === undefined) return oauthError("invalid_client_metadata", "Send client metadata as JSON, under 16 KB.");
+    let info: ClientInfo;
+    try {
+      info = clientFrom(meta, "dcr", `dcr_${newSecret().slice(0, 22)}`);
+    } catch (e) {
+      if (e instanceof OAuthError) return oauthError(e.error, e.message);
+      throw e;
+    }
+    const ip = request.headers.get("x-appos-client-ip") ?? "unknown";
+    if (!(await exports.OAuthClients.getByName("all").register(info, ip))) return oauthError("too_many_requests", "Too many registrations from here; try again in an hour.", 429);
+    deps.log("oauth-register", { via: info.appos_via ?? null });
+    return ok(
+      {
+        client_id: info.client_id,
+        client_id_issued_at: Math.floor(Date.now() / 1000),
+        client_name: info.client_name,
+        redirect_uris: info.redirect_uris,
+        grant_types: info.grant_types,
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+        ...(info.client_uri ? { client_uri: info.client_uri } : {}),
+        ...(info.logo_uri ? { logo_uri: info.logo_uri } : {}),
+        ...(info.appos_via ? { appos_via: info.appos_via } : {}),
+      },
+      201,
+      cors,
+    );
+  }
+  if (path === "/oauth/token") {
+    if (request.method !== "POST") return oauthError("invalid_request", "POST a form.", 405);
+    return withCors(await token(request, deps), cors);
+  }
+  if (path === "/oauth/revoke") {
+    if (request.method !== "POST") return oauthError("invalid_request", "POST a form.", 405);
+    return withCors(await revoke(request, deps), cors);
+  }
+  if (path === "/oauth/request" || path === "/oauth/decide") {
+    if (request.method !== "POST") return pageError("method", "POST.", 405);
+    const person = await deps.person();
+    if (!person) return pageError("signed-out", "Sign in to appOS first.", 401);
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    return path === "/oauth/request" ? authorizeRequest(body, person, deps) : decide(body, person.sub, deps);
+  }
+  return null;
+}
+
+function withCors(res: Response, cors: Record<string, string>) {
+  for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+  return res;
+}
+
+/** The client a client_id names: its metadata document (fetched, or remembered), or a registration here. */
+async function clientOf(id: unknown, deps: OAuthDeps): Promise<ClientInfo> {
+  if (typeof id !== "string" || !id) throw new OAuthError("invalid_client", "client_id is missing.");
+  const doc = clientDocUrl(id);
+  const store = deps.exports.OAuthClients.getByName("all");
+  if (doc) {
+    const known: ClientInfo | null = await store.document(id);
+    if (known) return known;
+    let fetched: { bytes: Uint8Array; cacheControl: string | null };
+    try {
+      fetched = await deps.fetchDoc(id, OAUTH.clientDocBytes);
+    } catch (e) {
+      throw new OAuthError("invalid_client", `appOS couldn't read this client's metadata document (${e instanceof Error ? e.message : String(e)}).`);
+    }
+    let meta: unknown;
+    try {
+      meta = JSON.parse(new TextDecoder().decode(fetched.bytes));
+    } catch {
+      throw new OAuthError("invalid_client", "This client's metadata document is not JSON.");
+    }
+    const info = clientFrom(meta, "cimd", id);
+    await store.remember(id, info, clientDocTtl(fetched.cacheControl));
+    return info;
+  }
+  if (id.startsWith("dcr_")) {
+    const info: ClientInfo | null = await store.registered(id);
+    if (info) return info;
+  }
+  throw new OAuthError("invalid_client", "appOS doesn't know this client: its client_id is neither an https URL of its metadata document nor one appOS registered.");
+}
+
+/**
+ * The authorization request, checked for the consent page. Errors about the client or its redirect URI are shown on
+ * the page and never sent anywhere (RFC 6749 §4.1.2.1); any other carries `redirect`, the client's redirect URI with
+ * the error, for the page's "Back" button.
+ */
+async function authorizeRequest(body: Record<string, unknown> | null, person: { sub: string; name?: string; handle?: string }, deps: OAuthDeps): Promise<Response> {
+  const { origin, exports } = deps;
+  const query = typeof body?.query === "string" ? body.query.replace(/^\?/, "") : "";
+  if (query.length > 8192) return pageError("invalid_request", "This authorization request is too long.");
+  const q = new URLSearchParams(query);
+  const keys = [...q.keys()];
+  if (new Set(keys).size !== keys.length) return pageError("invalid_request", "This authorization request names a parameter twice.");
+  let client: ClientInfo;
+  try {
+    client = await clientOf(q.get("client_id"), deps);
+  } catch (e) {
+    if (e instanceof OAuthError) return pageError(e.error, e.message);
+    throw e;
+  }
+  const given = q.get("redirect_uri");
+  const redirect = given ?? (client.redirect_uris.length === 1 ? client.redirect_uris[0] : undefined);
+  if (!redirect || !redirectMatches(client.redirect_uris, redirect, client.native)) {
+    return pageError("invalid_request", `${client.client_name} asked to send you back to an address it didn't register. appOS won't send you there.`);
+  }
+  const state = q.get("state") ?? undefined;
+  const back = (error: string, message: string) =>
+    pageError(error, message, 400, { redirect: redirectWith(redirect, { error, error_description: message, state }, origin), client: { name: client.client_name } });
+  if (q.get("response_type") !== "code") return back("unsupported_response_type", 'appOS answers response_type "code" only.');
+  if (q.get("code_challenge_method") !== "S256" || !isChallenge(q.get("code_challenge"))) {
+    return back("invalid_request", "appOS needs PKCE: a code_challenge with code_challenge_method S256.");
+  }
+  const resource = parseResource(q.get("resource"), origin);
+  if (!resource) return back("invalid_target", "Name the file as resource: its address on appOS (https://…/<handle>/<folders>/<name>), or a URL under it.");
+  const none = () => back("invalid_target", `Nothing at ${resource.url} is shared with you.`);
+  const owner: string | null = await exports.Directory.getByName("all").userOf(resource.handle);
+  const hit: { app: string; id: string; name: string; rest: string[] } | null = owner ? await exports.Drive.getByName(owner).locate(resource.segments) : null;
+  const ref = hit ? parseLiveWorkerId(hit.id) : undefined;
+  if (!hit || !ref || ref.host !== "cloud" || hit.rest[0]?.startsWith("_")) return none();
+  const role: Role | null = await exports.AppStore.getByName(hit.app).roleOf(ref.name, ref.key, person.sub);
+  if (!role) return none();
+  const via = viaFor(resource, client.appos_via);
+  const { signing } = await deps.keys();
+  const { token: request } = await signPlatformJwt(
+    signing,
+    AUTHZ_REQUEST_TYPE,
+    {
+      sub: person.sub,
+      cid: client.client_id,
+      cname: client.client_name,
+      ckind: client.kind,
+      ru: redirect,
+      cc: q.get("code_challenge")!,
+      ...(state !== undefined ? { st: state } : {}),
+      res: resource.url,
+      app: hit.app,
+      lw: hit.id,
+      via,
+    },
+    OAUTH.requestS,
+  );
+  const ru = new URL(redirect);
+  return ok({
+    request,
+    client: {
+      id: client.client_id,
+      name: client.client_name,
+      kind: client.kind,
+      ...(client.kind === "cimd" ? { host: new URL(client.client_id).host } : {}),
+      ...(client.client_uri ? { uri: client.client_uri } : {}),
+      redirectHost: ru.host,
+      localhost: isLoopback(ru),
+    },
+    file: { name: hit.name, app: hit.app, owner: resource.handle, path: resource.url },
+    role,
+    via,
+    user: { ...(person.handle ? { handle: person.handle } : {}), ...(person.name ? { name: person.name } : {}) },
+  });
+}
+
+/** The person's answer on the consent page: where to send them back, with a code or access_denied (and iss). */
+async function decide(body: Record<string, unknown> | null, user: string, deps: OAuthDeps): Promise<Response> {
+  const { origin, exports } = deps;
+  if (typeof body?.request !== "string" || typeof body.allow !== "boolean") return pageError("invalid_request", "Send { request, allow }.");
+  const { verifying } = await deps.keys();
+  let r: Record<string, unknown>;
+  try {
+    r = await verifyPlatformJwt(body.request, [verifying], AUTHZ_REQUEST_TYPE, OAUTH.requestS);
+  } catch {
+    return pageError("expired", "This authorization request has expired. Start again from the app that asked.");
+  }
+  if (r.sub !== user) return pageError("forbidden", "This authorization request is someone else's.", 403);
+  const str = (k: string) => (typeof r[k] === "string" ? (r[k] as string) : "");
+  const state = typeof r.st === "string" ? r.st : undefined;
+  if (!body.allow) {
+    deps.log("oauth-denied", { kind: str("ckind") });
+    return ok({ redirect: redirectWith(str("ru"), { error: "access_denied", error_description: "The person declined.", state }, origin) });
+  }
+  const runner = runnerOf(exports, str("app"), str("lw"));
+  if (!runner) return pageError("invalid_request", "This authorization request names no file.");
+  const made: { grant: string; secret: string } | { error: string; description: string } = await runner.stub.platformAgentConsent({
+    app: str("app"),
+    className: runner.className,
+    user,
+    client: str("cid"),
+    name: str("cname"),
+    kind: str("ckind") === "dcr" ? "dcr" : "cimd",
+    via: str("via") as Via,
+    resource: str("res"),
+    redirect: str("ru"),
+    challenge: str("cc"),
+  });
+  if ("error" in made) return ok({ redirect: redirectWith(str("ru"), { error: made.error, error_description: made.description, state }, origin) });
+  const code = formatSecret({ kind: "ac", app: str("app"), id: str("lw"), grant: made.grant, secret: made.secret });
+  return ok({ redirect: redirectWith(str("ru"), { code, state }, origin) });
+}
+
+/** POST /oauth/token: authorization_code (PKCE S256) and refresh_token, for public clients. */
+async function token(request: Request, deps: OAuthDeps): Promise<Response> {
+  const { origin, exports } = deps;
+  const f = await form(request);
+  if (!f) return oauthError("invalid_request", "Send a form (application/x-www-form-urlencoded), each parameter once.");
+  const client = f.get("client_id");
+  if (!client) return oauthError("invalid_client", "client_id is missing.");
+  let resource: string | undefined;
+  if (f.has("resource")) {
+    const r = parseResource(f.get("resource"), origin);
+    if (!r) return oauthError("invalid_target", "resource is not a file's address on this appOS.");
+    resource = r.url;
+  }
+  const grantType = f.get("grant_type");
+  let secret;
+  let answer: { user: string; role: Role; via: Via; resource: string; refresh?: string } | { error: string; description: string };
+  if (grantType === "authorization_code") {
+    secret = parseSecret(f.get("code"), "ac");
+    const runner = secret && runnerOf(exports, secret.app, secret.id);
+    if (!secret || !runner) return oauthError("invalid_grant", "This authorization code is not valid.");
+    answer = await runner.stub.platformAgentRedeem({
+      app: secret.app,
+      className: runner.className,
+      grant: secret.grant,
+      secret: secret.secret,
+      client,
+      redirect: f.get("redirect_uri") ?? undefined,
+      verifier: f.get("code_verifier") ?? undefined,
+      ...(resource ? { resource } : {}),
+      refresh: true,
+    });
+  } else if (grantType === "refresh_token") {
+    secret = parseSecret(f.get("refresh_token"), "rt");
+    const runner = secret && runnerOf(exports, secret.app, secret.id);
+    if (!secret || !runner) return oauthError("invalid_grant", "This refresh token is not valid.");
+    answer = await runner.stub.platformAgentRefresh({ app: secret.app, className: runner.className, grant: secret.grant, secret: secret.secret, client, ...(resource ? { resource } : {}) });
+  } else {
+    return oauthError("unsupported_grant_type", "appOS takes authorization_code and refresh_token.");
+  }
+  if ("error" in answer) return oauthError(answer.error, answer.description);
+  const { signing } = await deps.keys();
+  const { token: access } = await signPlatformJwt(
+    signing,
+    FILE_TOKEN_TYPE,
+    { iss: origin, sub: answer.user, aud: answer.resource, client_id: client, via: answer.via, role: answer.role, app: secret.app, lw: secret.id, gid: secret.grant },
+    OAUTH.accessS,
+  );
+  deps.log("oauth-token", { grant: grantType, via: answer.via });
+  return ok({
+    access_token: access,
+    token_type: "Bearer",
+    expires_in: OAUTH.accessS,
+    ...(answer.refresh ? { refresh_token: formatSecret({ kind: "rt", app: secret.app, id: secret.id, grant: secret.grant, secret: answer.refresh }) } : {}),
+  });
+}
+
+/** POST /oauth/revoke (RFC 7009): a refresh token or a file token ends its grant. 200 whatever it was. */
+async function revoke(request: Request, deps: OAuthDeps): Promise<Response> {
+  const f = await form(request);
+  if (!f) return oauthError("invalid_request", "Send a form (application/x-www-form-urlencoded), each parameter once.");
+  const raw = f.get("token") ?? "";
+  const client = f.get("client_id") ?? "";
+  if (!client) return oauthError("invalid_client", "client_id is missing.");
+  let target: { app: string; id: string; grant: string } | undefined = parseSecret(raw, "rt");
+  if (!target && peekTokenType(raw) === FILE_TOKEN_TYPE) {
+    try {
+      const c = await verifyFileToken(raw, [(await deps.keys()).verifying], OAUTH.accessS);
+      // Only this deployment's own.
+      if (c.iss === deps.origin) target = { app: c.app, id: c.lw, grant: c.gid };
+    } catch (e) {
+      if (!(e instanceof TokenError)) throw e;
+    }
+  }
+  const runner = target && runnerOf(deps.exports, target.app, target.id);
+  if (target && runner && (await runner.stub.platformAgentRevoke(target.grant, client))) deps.log("oauth-revoke", {});
+  return new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
+}
+
+export { liveWorkerId };

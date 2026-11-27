@@ -377,6 +377,42 @@ async function secrets(request: Request, env: Env): Promise<Response> {
   return env.CLOUD.fetch(new Request(request.url, { method: "POST", headers, body: request.body }));
 }
 
+/** appOS's OAuth endpoints for agents (cloud/oauth-routes.ts, docs/oauth.md), from their public paths. */
+const OAUTH_PUBLIC: Record<string, string> = {
+  "/.well-known/oauth-authorization-server": "/api/cloud/oauth/metadata",
+  "/oauth/token": "/api/cloud/oauth/token",
+  "/oauth/register": "/api/cloud/oauth/register",
+  "/oauth/revoke": "/api/cloud/oauth/revoke",
+};
+const RESOURCE_METADATA = "/.well-known/oauth-protected-resource/";
+
+/**
+ * appOS as an OAuth server: its metadata, a resource's metadata (RFC 9728, the well-known path before an address),
+ * and the token, registration and revocation endpoints. No session and no cookie ever go along: an agent's
+ * credentials are its own (PKCE, its refresh token). Any origin may call them (CORS), as a public client's page would.
+ */
+async function oauth(request: Request, env: Env): Promise<Response> {
+  if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
+  const url = new URL(request.url);
+  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "content-type, mcp-protocol-version", "Access-Control-Max-Age": "600" };
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const target = url.pathname.startsWith(RESOURCE_METADATA)
+    ? `/api/cloud/oauth/resource?path=${encodeURIComponent(url.pathname.slice(RESOURCE_METADATA.length - 1))}`
+    : OAUTH_PUBLIC[url.pathname]!;
+  const headers = new Headers();
+  for (const name of ["content-type", "content-length"]) {
+    const v = request.headers.get(name);
+    if (v) headers.set(name, v);
+  }
+  const testIp = env.AUI_ENV === "test" ? request.headers.get("x-test-client-ip") : null;
+  headers.set("x-appos-client-ip", testIp ?? request.headers.get("cf-connecting-ip") ?? "unknown");
+  const write = !["GET", "HEAD"].includes(request.method);
+  const res = await env.CLOUD.fetch(new Request(new URL(target, url.origin), { method: request.method, headers, body: write ? request.body : undefined }));
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+  return out;
+}
+
 /**
  * This shell as an OAuth client of hosts (src/lib/live-workers/host-client.ts): its client metadata document,
  * whose URL is its client_id. Hosts fetch it to learn its name and where they may send the user back.
@@ -449,6 +485,8 @@ export default {
       res = await cloud(request, env, ctx);
     } else if (pathname.startsWith("/api/")) {
       res = new Response("Not found\n", { status: 404 });
+    } else if (Object.hasOwn(OAUTH_PUBLIC, pathname) || (pathname.startsWith(RESOURCE_METADATA) && pathname.length > RESOURCE_METADATA.length)) {
+      res = signInReady(env) ? await oauth(request, env) : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
     } else if (pathname === "/.well-known/oauth-protected-resource") {
       // Protected resource metadata (RFC 9728): who signs people in for this origin's APIs. A CLI given a URL here
       // (a LiveWorker's CLI URL) reads the issuer from it, as it takes a personal host, which names none, for its own.

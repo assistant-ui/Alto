@@ -11,6 +11,7 @@ import { Settings } from "./pages/Settings";
 import { Accounts } from "./pages/Accounts";
 import { ShareOpen } from "./pages/ShareOpen";
 import { ShareViewer } from "./share/Viewer";
+import { Authorize } from "./pages/Authorize";
 import { startUpdateChecks } from "./lib/updates";
 import { startPwa } from "./lib/pwa";
 import { pinViewport } from "./lib/viewport";
@@ -34,6 +35,8 @@ createRoot(document.getElementById("root")!).render(
       <Routes>
         {/* A shared canvas frame, in any browser: no shell around it. */}
         <Route path="share/:id" element={<ShareViewer />} />
+        {/* appOS's consent page for agents (docs/oauth.md): no shell around it either. */}
+        <Route path="oauth/authorize" element={<Authorize />} />
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
           <Route path="apps/:id" element={<AppRoute />} />
