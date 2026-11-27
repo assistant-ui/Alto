@@ -489,9 +489,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
                       onFocus={(e) => e.currentTarget.select()}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") (e.preventDefault(), void makeFolder(e.currentTarget.value));
-                        if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), setMaking(false));
+                        if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), (e.currentTarget.dataset.dropped = "1"), setMaking(false));
                       }}
-                      onBlur={(e) => !closing.current && void makeFolder(e.currentTarget.value)}
+                      // Leaving it makes the folder, unless Esc dropped it or Cancel is closing the dialog.
+                      onBlur={(e) => !closing.current && !e.currentTarget.dataset.dropped && void makeFolder(e.currentTarget.value)}
                     />
                   </div>
                 </li>

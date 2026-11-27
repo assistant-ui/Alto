@@ -443,6 +443,8 @@ test("the shell's New: a folder or a new one, by keyboard too; the next dialog s
     files: { id: string; title?: string; folder?: string }[];
     folders: { id: string; name: string; parent: string }[];
   };
+  // Only Drafts: the row Esc dropped made nothing.
+  expect(listed.folders.map((f) => f.name).sort()).toEqual(["Drafts", "Work"]);
   const drafts = listed.folders.find((f) => f.name === "Drafts");
   expect(drafts?.parent).toBe(work.id);
   expect(listed.files.find((f) => f.id === made.actor)).toMatchObject({ title: "Plan", folder: drafts!.id });
