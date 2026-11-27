@@ -128,7 +128,7 @@ async function bombPack(declared: number, n: number): Promise<Uint8Array> {
   return concat([body, new Uint8Array(await crypto.subtle.digest("SHA-1", body))]);
 }
 
-/** POSTs a pack to git-receive-pack (as git does, without side-band) to set `ref` from `old` to `oid`; git's report. */
+/** POSTs a pack to git-receive-pack, as git does (without side-band), to move main from `old` to `oid`; the report. */
 async function receivePack(url: string, old: string, oid: string, pack: Uint8Array): Promise<string> {
   const target = new URL(url);
   const auth = `Basic ${btoa(`${decodeURIComponent(target.username)}:${decodeURIComponent(target.password)}`)}`;
