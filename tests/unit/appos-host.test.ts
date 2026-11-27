@@ -289,4 +289,21 @@ describe("pack", () => {
     expect(bundle.urls.sort()).toEqual(["/", "/assets/app.js", "/index.html"]);
     expect(bundle.getResponse("/assets/app.js").headers["content-type"]).toMatch(/javascript/);
   });
+
+  it("leaves out the declarations a library build (aui-build) writes beside its JavaScript", async () => {
+    const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { Bundle } = await import("wbn");
+    const { pack } = await import("../../packages/appos-host/src/pack");
+    const dir = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    mkdirSync(join(dir, "lib"));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
+    writeFileSync(join(dir, "lib", "index.js"), "export const x = 1;");
+    writeFileSync(join(dir, "lib", "index.d.ts"), "export declare const x = 1;");
+    writeFileSync(join(dir, "lib", "index.d.ts.map"), "{}");
+    writeFileSync(join(dir, "lib", "node.d.cts"), "export {};");
+    const r = await pack({ dir, out: join(dir, "out", "app.wbn") });
+    expect(new Bundle(readFileSync(r.out)).urls.sort()).toEqual(["/", "/index.html", "/lib/index.js"]);
+  });
 });

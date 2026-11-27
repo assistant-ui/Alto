@@ -50,14 +50,19 @@ function normalizePath(input) {
 	return path;
 }
 /**
+* TypeScript declarations and their maps, which a library build (aui-build)
+* writes beside its JavaScript. An app has no use for them, so a pack skips them.
+*/
+var DECLARATION = /\.d\.[cm]?ts(\.map)?$/;
+/**
 * Builds a .wbn. `/index.html` is also served at `/`, the primary URL, and
-* `/a/index.html` at `/a`.
+* `/a/index.html` at `/a`. Declaration files (.d.ts, .d.ts.map) stay out.
 */
 function packFiles(files) {
-	const sorted = [...files].map((f) => ({
+	const sorted = files.map((f) => ({
 		...f,
 		path: normalizePath(f.path)
-	})).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+	})).filter((f) => !DECLARATION.test(f.path)).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 	if (!sorted.find((f) => f.path === "/index.html")) throw new Error("An app needs an index.html at its root");
 	const builder = new BundleBuilder("b2");
 	for (const file of sorted) {

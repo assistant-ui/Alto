@@ -3,39 +3,61 @@
 // is the app's manifest.json with the version, build, feed and DID that
 // scripts/app-publish.mjs (or a test) sets in APPOS_<APP>_VERSION, _BUILD,
 // _UPDATE and _DID (and _OUT, another folder than dist/ for a test's own
-// build). `backend`: an entry built after the UI into dist/backend.js,
-// one ES module with its dependencies inside, as an appOS LiveWorker module must
-// be (only cloudflare:* and node:* imports stay out). An app whose package.json
-// depends on @assistant-ui/tap has its backend's "react" read as tap's
-// react-shim (tapReactShim).
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+// build). `backend`: the app's LiveWorker, built after the UI into
+// dist/backend.js, one ES module with its dependencies inside, as an appOS
+// LiveWorker module must be (only cloudflare:* and node:* imports stay out).
+// Either an entry file, bundled as it is, or a package folder (its own
+// package.json, tsconfig.json and src/, as apps/harvest/backend), which
+// aui-build from @assistant-ui/x-buildutils (its devDependency) builds first,
+// so a backend on @assistant-ui/tap gets the rules tap's own packages are
+// built with ("react" read as tap's react-shim). Its dist/index.js is then
+// bundled; the declarations aui-build writes beside it never reach the app.
+import { spawnSync } from "node:child_process";
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { build, defineConfig, type Plugin } from "vite";
 
 /**
- * The rule @assistant-ui/x-buildutils (aui-build) applies to a package that depends on @assistant-ui/tap: its own
- * bare "react" and "react/compiler-runtime" imports go to tap's react-shim, so a hook inside a tap resource runs as
- * tap's (and as React's anywhere else). aui-build does it with output paths on an unbundled library build, every
- * package left external; a LiveWorker is one bundled module, so here it is a resolver. Only for code under `dir`
- * outside node_modules: the shim itself imports react.
+ * Builds the backend package at `dir` with aui-build and returns the folder it built in; the caller removes it.
+ * aui-build writes dist/ in the folder it runs in and empties it first, so it runs in a fresh copy of the package
+ * inside `dir` (where its imports and tsconfig's `extends` resolve as they do for the package): two builds at once,
+ * as the cloud suites start, never share one dist/.
  */
-export function tapReactShim(dir: string): Plugin {
-  return {
-    name: "tap-react-shim",
-    enforce: "pre",
-    resolveId(source, importer, options) {
-      if (source !== "react" && source !== "react/compiler-runtime") return null;
-      if (!importer?.startsWith(`${dir}/`) || importer.includes("/node_modules/")) return null;
-      return this.resolve(`@assistant-ui/tap/react-shim${source.slice("react".length)}`, importer, { ...options, skipSelf: true });
-    },
-  };
+function auiBuild(dir: string) {
+  const work = mkdtempSync(join(dir, ".aui-build-"));
+  try {
+    cpSync(join(dir, "src"), join(work, "src"), { recursive: true });
+    copyFileSync(join(dir, "package.json"), join(work, "package.json"));
+    writeFileSync(join(work, "tsconfig.json"), JSON.stringify({ extends: "../tsconfig.json", include: ["src"] }));
+    const run = spawnSync(join(dir, "node_modules/.bin/aui-build"), { cwd: work, encoding: "utf8" });
+    if (run.status !== 0) throw new Error(`aui-build failed for ${dir}:\n${run.error ?? ""}${run.stdout}${run.stderr}`);
+    return work;
+  } catch (error) {
+    rmSync(work, { recursive: true, force: true });
+    throw error;
+  }
 }
 
-function dependsOnTap(root: string) {
-  const file = resolve(root, "package.json");
-  if (!existsSync(file)) return false;
-  const pkg = JSON.parse(readFileSync(file, "utf8"));
-  return Boolean(pkg.dependencies?.["@assistant-ui/tap"] || pkg.peerDependencies?.["@assistant-ui/tap"]);
+/**
+ * Reads the modules aui-build wrote in `work` as the package's own dist/ (`dir`/dist), so backend.js is the same in
+ * every build: its comments name each module's path. Their packages resolve from where the modules really are.
+ */
+function builtAt(dir: string, work: string): Plugin {
+  const dist = join(dir, "dist");
+  const real = (id: string) => join(work, relative(dir, id));
+  return {
+    name: "aui-build-dist",
+    enforce: "pre",
+    resolveId(source, importer, options) {
+      if (source.startsWith(`${dist}/`)) return source;
+      if (!importer?.startsWith(`${dist}/`)) return null;
+      if (source.startsWith(".")) return join(dirname(importer), source);
+      return this.resolve(source, real(importer), { ...options, skipSelf: true });
+    },
+    load(id) {
+      return id.startsWith(`${dist}/`) ? readFileSync(real(id), "utf8") : null;
+    },
+  };
 }
 
 export function staticApp(root: string, name: string, port: number, { backend }: { backend?: string } = {}) {
@@ -67,27 +89,33 @@ export function staticApp(root: string, name: string, port: number, { backend }:
     };
   }
 
-  function backendModule(entry: string): Plugin {
+  function backendModule(backend: string): Plugin {
     return {
       name: `${name}-backend`,
       apply: "build",
       async closeBundle() {
-        await build({
-          configFile: false,
-          logLevel: "warn",
-          root,
-          plugins: dependsOnTap(root) ? [tapReactShim(root)] : [],
-          define: { "process.env.NODE_ENV": JSON.stringify("production") },
-          build: {
-            outDir,
-            emptyOutDir: false,
-            target: "es2022",
-            minify: true,
-            copyPublicDir: false,
-            lib: { entry: resolve(root, entry), formats: ["es"], fileName: () => "backend.js" },
-            rollupOptions: { external: [/^cloudflare:/, /^node:/] },
-          },
-        });
+        const path = resolve(root, backend);
+        const work = statSync(path).isDirectory() ? auiBuild(path) : undefined;
+        try {
+          await build({
+            configFile: false,
+            logLevel: "warn",
+            root,
+            plugins: work ? [builtAt(path, work)] : [],
+            define: { "process.env.NODE_ENV": JSON.stringify("production") },
+            build: {
+              outDir,
+              emptyOutDir: false,
+              target: "es2022",
+              minify: true,
+              copyPublicDir: false,
+              lib: { entry: work ? join(path, "dist/index.js") : path, formats: ["es"], fileName: () => "backend.js" },
+              rollupOptions: { external: [/^cloudflare:/, /^node:/] },
+            },
+          });
+        } finally {
+          if (work) rmSync(work, { recursive: true, force: true });
+        }
       },
     };
   }

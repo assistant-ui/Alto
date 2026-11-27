@@ -1,4 +1,4 @@
-// Harvest's MCP server (apps/harvest/backend/mcp.ts) on the local cloud stack: the real backend, a Harvest file at its
+// Harvest's MCP server (apps/harvest/backend/src/mcp.ts) on the local cloud stack: the real backend, a Harvest file at its
 // address, and the MCP TypeScript SDK v2's client signed in to it through appOS's OAuth (docs/oauth.md; the person
 // consents through the consent page's API, headlessly). The agent lists the tools, waits for `posted` while an item
 // arrives through the file's webhook URL (the CLI's door), posts, lists with whole texts, and marks. A viewer's agent

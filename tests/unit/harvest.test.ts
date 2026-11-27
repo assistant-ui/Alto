@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
-import { ANSWER_CHARS, Items, PREVIEW_CHARS, parsePost, type Item, type Listed, type Page } from "../../apps/harvest/backend/items";
+import { ANSWER_CHARS, Items, PREVIEW_CHARS, parsePost, type Item, type Listed, type Page } from "../../apps/harvest/backend/src/items";
 import { keysFromDidDocument, updateFeedsFromDidDocument } from "../../src/lib/swbn/identity";
 import { parseSignedBundle, verifySignatures } from "../../src/lib/swbn/integrity";
 import { readManifest } from "../../src/lib/swbn/manifest";
@@ -22,7 +22,7 @@ vi.mock("cloudflare:workers", () => ({
     ) {}
   },
 }));
-const { Harvest } = await import("../../apps/harvest/backend/index");
+const { Harvest } = await import("../../apps/harvest/backend/src/index");
 
 /** A Durable Object's SQL over node:sqlite. */
 function memorySql() {
