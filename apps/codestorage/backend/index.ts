@@ -28,8 +28,8 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
-import { BadGzip, BodyTooLarge, GIT_PUSH_MAX, readBody, readHead } from "./body";
-import { BUSY, heavy } from "./gate";
+import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, readBody, readHead } from "./body";
+import { BUSY, HEAVY, heavy, pushes } from "./gate";
 import { advertise, asksForPack, hasCommands, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
 
@@ -76,9 +76,9 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
 const error = (status: number, code: string, message: string) => json({ error: code, message }, status);
 const busy = () => Response.json({ error: "busy", message: BUSY }, { status: 503, headers: { "cache-control": "no-store", "retry-after": "5" } });
 
-/** `work` in its turn at the isolate's gate for heavy work (gate.ts); `refused` if its turn doesn't come. */
-async function heavily(work: () => Promise<Response>, refused: () => Response | Promise<Response> = busy): Promise<Response> {
-  const release = await heavy.enter();
+/** `user`'s `work` in its turn at the isolate's gate for heavy work (gate.ts); `refused` if its turn doesn't come. */
+async function heavily(user: string, work: () => Promise<Response>, refused: () => Response | Promise<Response> = busy): Promise<Response> {
+  const release = await heavy.enter(user);
   if (!release) return refused();
   try {
     return await work();
@@ -179,10 +179,11 @@ export class Repo extends DurableObject<Env> {
 
   // --- Git
 
-  /** Who may use git here: a signed-in caller as themselves, else a token's person while they still have a role. */
-  async #gitAccess(request: Request, write: boolean): Promise<Response | Role | undefined> {
+  /** Who may use git here, and as whom: a signed-in caller as themselves, else a token's person while they still have a role. */
+  async #gitAccess(request: Request, write: boolean): Promise<Response | { role: Role | undefined; user: string }> {
     const caller = this.env.appos.caller();
     let role: Role | undefined = caller?.user ? caller.roles[0] : undefined;
+    let user = caller?.user ?? "";
     if (!caller?.user) {
       const token = basicPassword(request.headers.get("authorization"));
       const row = token?.startsWith(TOKEN_PREFIX) ? this.#rows(`SELECT id, user FROM tokens WHERE hash = ?`, await sha256(token))[0] : undefined;
@@ -193,13 +194,13 @@ export class Repo extends DurableObject<Env> {
         });
       }
       const m = await this.env.appos.members();
-      const user = row.user as string;
+      user = row.user as string;
       role = user === m.owner ? "owner" : m.roles[user];
       if (!role) return new Response("This token's person no longer has access to this repository.\n", { status: 403 });
       this.#rows(`UPDATE tokens SET used = ? WHERE id = ?`, Date.now(), row.id);
     }
     if (write && role !== "owner" && role !== "editor") return new Response(`${CANT_PUSH}\n`, { status: 403 });
-    return role;
+    return { role, user };
   }
 
   async #gitRoute(request: Request, url: URL, path: string): Promise<Response> {
@@ -210,38 +211,45 @@ export class Repo extends DurableObject<Env> {
       const access = await this.#gitAccess(request, false);
       if (access instanceof Response) return access;
       // A viewer's push stops here, with git's "remote error: …" (a 403 reads as a wrong token at an address).
-      if (service === "git-receive-pack" && access !== "owner" && access !== "editor") return refuseService("receive-pack", CANT_PUSH);
+      if (service === "git-receive-pack" && access.role !== "owner" && access.role !== "editor") return refuseService("receive-pack", CANT_PUSH);
       return advertise(this.#server(await this.#git()), service === "git-upload-pack" ? "upload-pack" : "receive-pack", request.headers.get("git-protocol") ?? "");
     }
     if (request.method !== "POST") return new Response("POST.\n", { status: 405 });
     const push = path === "/git-receive-pack";
-    const refused = await this.#gitAccess(request, push);
-    if (refused instanceof Response) return refused;
+    const access = await this.#gitAccess(request, push);
+    if (access instanceof Response) return access;
+    const { user } = access;
+    const deadline = { totalMs: HEAVY.bodyMs, idleMs: HEAVY.idleMs };
     // Capped as it is read, gunzipped or not: a push at the limit the app declares for git (manifest.json,
-    // appos.openWeb.maxBody), a fetch's negotiation far below it.
+    // appos.openWeb.maxBody), a fetch's negotiation far below it; and never slower than `deadline`.
     const read = async (): Promise<Uint8Array | Response> => {
       try {
-        return await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX);
+        return await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX, deadline);
       } catch (e) {
+        if (e instanceof BodyTooSlow) return push ? refusePush(e.head, `${e.message.replace(/^This request's body/, "the push")} Push again.`, "too slow") : refuseFetch(e.message);
         if (e instanceof BodyTooLarge || e instanceof BadGzip) return new Response(`${e.message}\n`, { status: e instanceof BadGzip ? 400 : 413, headers: { "content-type": "text/plain" } });
         throw e;
       }
     };
-    // A push takes its turn at the gate before its body is read; refused, its commands are read for git's report.
+    // A push takes a place for pushes in hand, then its body is read, then it takes its turn at the gate for the work.
+    // Refused either, its commands are read (within seconds) for git's report.
     if (push) {
-      return heavily(
-        async () => {
-          const body = await read();
-          return body instanceof Response ? body : receivePack(this.#server(await this.#git()), body);
-        },
-        async () => refusePush(await readHead(request, PUSH_HEAD_MAX, hasCommands), BUSY, "busy"),
-      );
+      const refuse = async () => refusePush(await readHead(request, PUSH_HEAD_MAX, hasCommands, { totalMs: 5_000, idleMs: 5_000 }), BUSY, "busy");
+      const place = await pushes.take(user);
+      if (!place) return refuse();
+      try {
+        const body = await read();
+        if (body instanceof Response) return body;
+        return await heavily(user, async () => receivePack(this.#server(await this.#git()), body), () => refusePush(body, BUSY, "busy"));
+      } finally {
+        place();
+      }
     }
     // A fetch's negotiation is a few kilobytes: read first, then a fetch of a pack takes its turn, refs don't.
     const body = await read();
     if (body instanceof Response) return body;
     const answer = async () => uploadPack(this.#server(await this.#git()), body);
-    return asksForPack(body) ? heavily(answer, () => refuseFetch(BUSY)) : answer();
+    return asksForPack(body) ? heavily(user, answer, () => refuseFetch(BUSY)) : answer();
   }
 
   // --- The app's calls
@@ -276,7 +284,7 @@ export class Repo extends DurableObject<Env> {
     }
     if (method === "GET" && parts[0] === "blob" && OID.test(parts[1] ?? "")) return bytes(await repo.readBlob(parts[1]));
     if (method === "GET" && path === "/bundle") {
-      return heavily(async () => {
+      return heavily(caller.user, async () => {
         const bundle = await repo.exportBundle();
         return bundle ? bytes(bundle) : new Response(null, { status: 204 });
       });
@@ -308,7 +316,7 @@ export class Repo extends DurableObject<Env> {
       for (const file of unframeFiles(await readBody(request, CALL_MAX))) oids.push(await repo.writeBlob(file));
       return json({ oids });
     }
-    if (method === "POST" && parts[0] === "upload" && parts.length === 3) return this.#upload(request, repo, parts[1], parts[2]);
+    if (method === "POST" && parts[0] === "upload" && parts.length === 3) return this.#upload(request, repo, parts[1], parts[2], caller.user);
     if (method === "POST" && path === "/commit") {
       const body = (await request.json()) as { branch?: unknown; expect?: unknown; message?: unknown; author?: Author; changes?: Record<string, unknown> };
       if (typeof body.branch !== "string" || typeof body.message !== "string" || !body.author?.name || !body.author.email || !body.changes) {
@@ -349,7 +357,7 @@ export class Repo extends DurableObject<Env> {
    * GIT_PUSH_MAX, else refused with nothing written). A refused upload's parts go; so do those of uploads past
    * UPLOADS_OPEN and UPLOAD_TTL, and one whose parts aren't all there is refused.
    */
-  async #upload(request: Request, repo: GitRepo<SqlFs>, id: string, step: string): Promise<Response> {
+  async #upload(request: Request, repo: GitRepo<SqlFs>, id: string, step: string, user: string): Promise<Response> {
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return error(400, "bad-request", "Bad upload id.");
     const drop = () => this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
     if (/^\d+$/.test(step)) {
@@ -379,7 +387,7 @@ export class Repo extends DurableObject<Env> {
       return error(413, "too-big", `A bundle is at most ${GIT_PUSH_MAX / MB} MB here, as a push is. Clone it and push its history with git, a part at a time.`);
     }
     // Joined and taken in at the gate for heavy work; refused its turn, the parts stay for the next try.
-    return heavily(async () => {
+    return heavily(user, async () => {
       const rows = this.#rows(`SELECT n, data FROM uploads WHERE id = ? ORDER BY n`, id);
       // Parts 0 to the last, each there: one dropped (or never sent) would make another file than the one sent.
       if (!rows.length || rows.some((r, i) => Number(r.n) !== i)) {
