@@ -80,7 +80,7 @@ Two exceptions, both opt-in: a LiveWorker's webhook URL ([LiveWorkers](08-live-w
 Some apps serve programs that can't sign in to appOS, such as `git`. Such an app can ask for one of its files to take git's requests from anywhere, at the file's address.
 
 ```json
-{ "appos": { "actors": { "Repo": { "main": "backend.js" } }, "openWeb": { "maxBody": 104857600 } } }
+{ "appos": { "actors": { "Repo": { "main": "backend.js" } }, "openWeb": { "maxBody": 12582912 } } }
 ```
 
 ```js

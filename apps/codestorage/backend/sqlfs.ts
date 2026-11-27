@@ -1,9 +1,10 @@
 // The repository's files (HEAD, config, refs/, objects/, packs) in the
 // LiveWorker's own SQLite, as isomorphic-git reads and writes them. Each file
 // is one row plus its bytes in parts of at most 1 MB (a SQLite value holds at
-// most 2 MB), so a pushed pack of up to 100 MB fits. Directories aren't
-// stored: a file's parents exist while it does. Writes go straight to SQLite;
-// the sync methods let a caller read and update refs in one transaction.
+// most 2 MB), so a pack can be larger than one value (a push brings at most
+// 12 MB, GIT_PUSH_MAX in body.ts). Directories aren't stored: a file's parents
+// exist while it does. Writes go straight to SQLite; the sync methods let a
+// caller read and update refs in one transaction.
 //
 // Which files there are (and their sizes) is also kept in memory, read once:
 // isomorphic-git asks whether paths exist far more often than it reads them

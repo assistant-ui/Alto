@@ -7,6 +7,13 @@
 // it is given all at once, before a reader sees any of it, and the platform hands most bodies to the app as one 1 MB
 // part (a gigabyte of zeros, in one go). 1 KB of gzip gunzips to at most about 1 MB (deflate's best is about 1032 to
 // 1), so the cap is checked at least once a megabyte.
+//
+// Gzip that gunzips to nothing costs CPU instead. fflate holds a gzip header until it is whole, joining and rescanning
+// it on every kilobyte, so a header that never ends costs time with the square of its length (12 MB of one: 76 s) and
+// never reaches the cap. So the gunzip may take at most 128 KB without giving a byte back (valid gzip's longest such
+// stretch is a stored block, at most 64 KB), and a body is one gzip member: one header, not a header per member, each
+// just under the limit. And gzip must end with the length its trailer gives, so a body that stops short is refused,
+// not read as empty.
 import { Gunzip } from "fflate";
 
 /**
@@ -21,17 +28,26 @@ export const GIT_PUSH_MAX = 12 * 1024 * 1024;
 /** How much gzip goes to the gunzip at a time. */
 const GZIP_STEP = 1024;
 
-/** The body passed its cap. */
+/** The most gzip the gunzip may take without giving a byte back. */
+const GZIP_IDLE_MAX = 128 * 1024;
+
+/** The body passed its cap, or its gzip ran past GZIP_IDLE_MAX without gunzipping to anything. */
 export class BodyTooLarge extends Error {
-  constructor(readonly max: number) {
-    super(`Request bodies here are at most ${max} bytes.`);
+  constructor(
+    readonly max: number,
+    message = `Request bodies here are at most ${max} bytes.`,
+  ) {
+    super(message);
   }
 }
 
+/** The body says gzip and isn't, stops short, or is more than one gzip member. */
+export class BadGzip extends Error {}
+
 /**
- * The body's bytes (gunzipped when it says `Content-Encoding: gzip`), at most `max` of them; BodyTooLarge past that.
- * A declared length past `max` is refused before any of it is read. Otherwise the parts are kept as they come (a slow
- * sender holds only what it has sent) and joined at the end.
+ * The body's bytes (gunzipped when it says `Content-Encoding: gzip`), at most `max` of them; BodyTooLarge past that,
+ * BadGzip for gzip it can't take. A declared length past `max` is refused before any of it is read. Otherwise the
+ * parts are kept as they come (a slow sender holds only what it has sent) and joined at the end.
  */
 export async function readBody(request: Request, max: number): Promise<Uint8Array> {
   if (!request.body) return new Uint8Array();
@@ -43,7 +59,10 @@ export async function readBody(request: Request, max: number): Promise<Uint8Arra
   const parts: Uint8Array[] = [];
   let size = 0;
   let over = false;
+  /** Gzip fed since the gunzip last gave a byte back. */
+  let idle = 0;
   const keep = (part: Uint8Array) => {
+    if (part.byteLength) idle = 0;
     if (over || size + part.byteLength > max) over = true;
     else if (part.byteLength) {
       parts.push(part);
@@ -51,15 +70,40 @@ export async function readBody(request: Request, max: number): Promise<Uint8Arra
     }
   };
   const gunzip = gzip ? new Gunzip(keep) : undefined;
+  if (gunzip) {
+    gunzip.onmember = () => {
+      throw new BadGzip("The body is more than one gzip member; send one.");
+    };
+  }
   const reader = request.body.getReader();
-  /** Gunzips `bytes` a step at a time, stopping at the step that passes `max`. */
+  let fed = 0;
+  /** The last 4 bytes of gzip: its trailer's length of what it gunzips to. */
+  const tail = new Uint8Array(4);
+  /** Gunzips `bytes` a step at a time, stopping at the step that passes `max` or GZIP_IDLE_MAX. */
   const gunzipped = (bytes: Uint8Array, final = false) => {
+    const n = bytes.byteLength;
+    fed += n;
+    if (n >= 4) tail.set(bytes.subarray(n - 4));
+    else if (n) {
+      tail.copyWithin(0, n);
+      tail.set(bytes, 4 - n);
+    }
     try {
-      for (let at = 0; at < bytes.byteLength && !over; at += GZIP_STEP) gunzip!.push(bytes.subarray(at, at + GZIP_STEP));
+      for (let at = 0; at < bytes.byteLength && !over; at += GZIP_STEP) {
+        const step = bytes.subarray(at, at + GZIP_STEP);
+        idle += step.byteLength;
+        gunzip!.push(step);
+        if (idle > GZIP_IDLE_MAX) throw new BodyTooLarge(max, `The body's gzip ran past ${GZIP_IDLE_MAX} bytes without gunzipping to anything.`);
+      }
       if (final && !over) gunzip!.push(new Uint8Array(), true);
     } catch (e) {
+      if (e instanceof BodyTooLarge || e instanceof BadGzip) throw e;
       // fflate's own words: "invalid gzip data", "unexpected EOF".
-      throw new Error(`The body isn't valid gzip: ${e instanceof Error ? e.message : String(e)}.`);
+      throw new BadGzip(`The body isn't valid gzip: ${e instanceof Error ? e.message : String(e)}.`);
+    }
+    // fflate takes gzip that stops at a block's end, or inside its header, as finished.
+    if (final && !over && fed && new DataView(tail.buffer).getUint32(0, true) !== size) {
+      throw new BadGzip("The body isn't valid gzip: it stops short, or its trailer doesn't match what it holds.");
     }
   };
   try {

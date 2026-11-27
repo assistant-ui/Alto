@@ -23,7 +23,7 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
-import { BodyTooLarge, GIT_PUSH_MAX, readBody } from "./body";
+import { BadGzip, BodyTooLarge, GIT_PUSH_MAX, readBody } from "./body";
 import { advertise, receivePack, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
 
@@ -177,7 +177,7 @@ export class Repo extends DurableObject<Env> {
     try {
       body = await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX);
     } catch (e) {
-      if (e instanceof BodyTooLarge) return new Response(`${e.message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
+      if (e instanceof BodyTooLarge || e instanceof BadGzip) return new Response(`${e.message}\n`, { status: e instanceof BadGzip ? 400 : 413, headers: { "content-type": "text/plain" } });
       throw e;
     }
     const server = this.#server(await this.#git());
