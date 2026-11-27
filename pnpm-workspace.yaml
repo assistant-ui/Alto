@@ -13,3 +13,5 @@ allowBuilds:
   workerd: false
 minimumReleaseAgeExclude:
   - aui-auth@0.2.3
+  - statewire@0.31.0
+  - toolport@0.2.0

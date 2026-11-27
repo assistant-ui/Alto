@@ -7,8 +7,8 @@
   "dependencies": {
     "@assistant-ui/tap": "0.9.24",
     "@modelcontextprotocol/server": "2.4.0",
-    "statewire": "file:vendor/statewire-0.31.0-eec0bd2.tgz",
-    "toolport": "file:vendor/toolport-0.2.0-eec0bd2.tgz"
+    "statewire": "0.31.0",
+    "toolport": "0.2.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0"

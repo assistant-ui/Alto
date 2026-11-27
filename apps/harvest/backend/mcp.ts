@@ -18,9 +18,6 @@
 // caller. Its state is empty: the items live in the file's SQLite (items.ts) and the page reads them over REST.
 // Events live in memory, so after the LiveWorker restarts an older cursor answers `truncated` (list with `since`
 // covers the gap).
-//
-// TODO(AUI-420): statewire 0.31.0 and toolport 0.2.0 are tarballs packed from harness-sdk eec0bd2 (apps/harvest/vendor).
-// Switch apps/harvest/package.json to the published versions once they are on npm, and delete the folder.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "@assistant-ui/tap/react-shim";
 import { StatewireReject, statewire, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
