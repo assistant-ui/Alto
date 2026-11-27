@@ -1,14 +1,16 @@
 // CodeStorage v2 (apps/codestorage/backend): each repository file's LiveWorker
 // is its git server. Stock git clones, pushes, pulls, fetches and deletes
-// branches against the local cloud stack, once the owner opened the file to
-// the web, with a token the repository gave out. No token, a wrong one,
-// another repository's or a person who lost access: refused.
+// branches against the local cloud stack at the file's address plus .git
+// (/<handle>/<folders>/<name>.git), once the owner opened the file to the web,
+// with a token the repository gave out. No token, a wrong one, another
+// repository's or a person who lost access: refused, as an address that names
+// nothing is.
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { makeApp, newSigner } from "./apps";
+import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Cli, Frame, Shell } from "./client";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -47,17 +49,28 @@ const gitFails = (cwd: string, ...args: string[]) => {
 };
 const withToken = (url: string, token: string) => url.replace("http://", `http://git:${token}@`);
 
-/** A CodeStorage app (the real backend), a repository owned by `sub`, open to the web, with a token. */
+/** A CodeStorage app (the real backend), a repository "Demo repo" owned by `sub`, open to the web, with a token. */
 async function setUp(sub = `ada-${uniq()}`) {
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: 100 * 1024 * 1024 } } });
-  const owner = await Frame.open(await Shell.as(sub), app, "1.0.0");
-  const repo = await owner.liveWorker("Repo");
+  const shell = await Shell.as(sub);
+  const owner = await Frame.open(shell, app, "1.0.0");
+  const repo = `/actor/${(await owner.json("/actors/Repo?name=Demo%20repo", { method: "POST" })).body.id as string}`;
   expect((await owner.json(`${repo}/api/refs`)).body).toMatchObject({ head: "main", branches: {}, role: "owner" });
+  // The owner's handle, claimed as Home does: the address starts with it.
+  await shell.fetch("/api/cloud/actors");
   const opened = await owner.json(`${repo}/_openweb`, post({ open: true }));
   expect(opened.status).toBe(200);
+  // The clone URL is the file's address plus .git.
+  expect(opened.body.openWeb.url).toBe(`${DASHBOARD}/${sub}/Demo%20repo.git`);
   const made = await owner.json(`${repo}/api/tokens`, post({ name: "laptop" }));
   expect(made.status).toBe(201);
-  return { app, owner, repo, url: `${opened.body.openWeb.url}/demo.git`, token: made.body.token as string, sub };
+  return { app, owner, repo, url: opened.body.openWeb.url as string, token: made.body.token as string, sub };
+}
+
+/** What git gets from an address that names nothing: the answer to every refusal. */
+async function nothing(url: string, init: RequestInit = {}) {
+  const res = await fetch(url, init);
+  return { status: res.status, auth: res.headers.get("www-authenticate"), body: await res.text() };
 }
 
 test("stock git: clone an empty repository, push, clone again, pull, fetch, branches, tags, force", async () => {
@@ -152,17 +165,21 @@ test("no token, a wrong one, another repository's, a viewer pushing, a person wh
   git(a, "commit", "-qm", "x");
   git(a, "push", "-q", withToken(url, token), "main");
 
-  // No credentials: 401 with a Basic challenge, so git asks for them.
-  const bare = await fetch(`${url}/info/refs?service=git-upload-pack`, { headers: { "git-protocol": "version=2" } });
-  expect(bare.status).toBe(401);
-  expect(bare.headers.get("www-authenticate")).toContain("Basic");
+  // No credentials: 401 with a Basic challenge, so git asks for them; just what an address that names nothing says.
+  const refs = "/info/refs?service=git-upload-pack";
+  const none = await nothing(`${DASHBOARD}/nobody-${uniq()}/demo.git${refs}`);
+  expect(none.status).toBe(401);
+  expect(none.auth).toContain("Basic");
+  expect(await nothing(`${url}${refs}`, { headers: { "git-protocol": "version=2" } })).toEqual(none);
   expect(gitFails(dir, "ls-remote", url)).toMatch(/Authentication failed|could not read Username|terminal prompts disabled/);
   expect(gitFails(dir, "ls-remote", withToken(url, "csg_wrong"))).toMatch(/Authentication failed|401/);
 
-  // Bob's token for his own repository doesn't open Ada's.
+  // Bob's token for his own repository doesn't open Ada's: he gets what an unknown address gives.
   const bob = `bob-${uniq()}`;
   const bobs = await setUp(bob);
   expect(gitFails(dir, "ls-remote", withToken(url, bobs.token))).toMatch(/Authentication failed|401/);
+  const basic = (t: string) => ({ headers: { authorization: `Basic ${btoa(`git:${t}`)}`, "git-protocol": "version=2" } });
+  expect(await nothing(`${url}${refs}`, basic(bobs.token))).toEqual(none);
 
   // As a viewer of Ada's, his token from Ada's repository fetches but doesn't push.
   expect((await owner.json(`${repo}/_members`, post({ user: bob, role: "viewer" }))).status).toBe(200);
@@ -174,28 +191,29 @@ test("no token, a wrong one, another repository's, a viewer pushing, a person wh
   writeFileSync(join(b, "y"), "y\n");
   git(b, "add", ".");
   git(b, "commit", "-qm", "y");
-  expect(gitFails(b, "push", "origin", "main")).toMatch(/403/);
+  // In git's own words, not as a wrong token.
+  expect(gitFails(b, "push", "origin", "main")).toContain("remote error: You can fetch from this repository, not push to it.");
   // Bob sees only his own tokens.
   expect(((await bobFrame.json(`${repo}/api/tokens`)).body as { name: string }[]).map((t) => t.name)).toEqual(["bob"]);
 
-  // Removed from the file, his token stops working.
+  // Removed from the file, his token stops working: nothing there for him.
   expect((await owner.fetch(`${repo}/_members`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ user: bob }) })).status).toBe(200);
-  expect(gitFails(dir, "ls-remote", withToken(url, bobToken))).toMatch(/403/);
+  expect(gitFails(dir, "ls-remote", withToken(url, bobToken))).toMatch(/Authentication failed|401/);
+  expect(await nothing(`${url}${refs}`, basic(bobToken))).toEqual(none);
 
   // A revoked token stops at once.
   const list = (await owner.json(`${repo}/api/tokens`)).body as { id: string }[];
   expect((await owner.fetch(`${repo}/api/tokens/${list[0].id}`, { method: "DELETE" })).status).toBe(200);
   expect(gitFails(dir, "ls-remote", withToken(url, token))).toMatch(/Authentication failed|401/);
 
-  // Closed to the web: the platform's 401, whatever the token.
+  // Closed to the web: nothing there, whatever the token.
   const fresh = (await owner.json(`${repo}/api/tokens`, post({}))).body.token as string;
   expect((await owner.json(`${repo}/_openweb`, post({ open: false }))).body.openWeb).toBeNull();
-  const closed = await fetch(`${url}/info/refs?service=git-upload-pack`, { headers: { authorization: `Basic ${btoa(`git:${fresh}`)}`, "git-protocol": "version=2" } });
-  expect(closed.status).toBe(401);
-  expect((await closed.json()).error).toBe("signed-out");
-  // The app's own API isn't on the open web, even open and with a token.
+  expect(await nothing(`${url}${refs}`, basic(fresh))).toEqual(none);
+  // The app's own API isn't on the open web, even open and with a token: only git's routes are.
   await owner.json(`${repo}/_openweb`, post({ open: true }));
-  expect((await fetch(`${url.replace(/\/demo\.git$/, "")}/api/refs`, { headers: { authorization: `Basic ${btoa(`git:${fresh}`)}` } })).status).toBe(404);
+  expect((await fetch(`${url}/api/refs`, basic(fresh))).headers.get("content-type")).toContain("text/html");
+  expect((await fetch(`${url.replace(/\.git$/, "")}/api/refs`, basic(fresh))).headers.get("content-type")).toContain("text/html");
 });
 
 test("the app's own calls: commit uploaded files with compare-and-swap, read them, bundles in and out", async () => {

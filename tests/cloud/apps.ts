@@ -44,14 +44,15 @@ export class Probe extends DurableObject {
     // Answers without reading the body, as Statewire's /frames does for a stale lease.
     if (url.pathname === "/early") return new Response("early", { status: 423 });
     if (url.pathname === "/length") return Response.json({ bytes: (await request.arrayBuffer()).byteLength, length: request.headers.get("content-length") });
-    if (url.pathname === "/echo") {
-      // What a request from the open web (or anyone) brings: its body's size, Authorization, any x-appos-* header, and
-      // who the platform says it is. Answers with headers the platform must not pass on.
+    if (url.pathname === "/echo" || url.pathname === "/info/refs" || url.pathname === "/git-upload-pack" || url.pathname === "/git-receive-pack") {
+      // What a request from the open web (git at a file's address) or anyone brings: its path, body's size,
+      // Authorization, any x-appos-* header, and who the platform says it is. Answers with headers the platform must
+      // not pass on, and with ?status= when asked (an app's refusal).
       const bytes = request.method === "GET" ? 0 : (await request.arrayBuffer()).byteLength;
       const id = this.env.appos.identity;
       return Response.json(
-        { method: request.method, bytes, auth: request.headers.get("authorization"), cookie: request.headers.get("cookie"), appos: [...request.headers.keys()].filter((k) => k.startsWith("x-appos-")), caller: this.env.appos.caller() ?? null, identity: { user: id.user ?? null, roles: id.roles } },
-        { headers: { "set-cookie": "s=1", "x-appos-leak": "1", "x-app": "kept" } },
+        { path: url.pathname, method: request.method, bytes, auth: request.headers.get("authorization"), cookie: request.headers.get("cookie"), appos: [...request.headers.keys()].filter((k) => k.startsWith("x-appos-")), caller: this.env.appos.caller() ?? null, identity: { user: id.user ?? null, roles: id.roles } },
+        { status: Number(url.searchParams.get("status")) || 200, headers: { "set-cookie": "s=1", "x-appos-leak": "1", "x-app": "kept" } },
       );
     }
     if (request.method === "POST") {

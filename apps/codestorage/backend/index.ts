@@ -2,11 +2,14 @@
 // repository, held in this LiveWorker's own SQLite (sqlfs.ts), and this
 // class's fetch() is its git server.
 //
-//   <file's address>/[<name>.git/]info/refs, git-upload-pack, git-receive-pack
+//   /info/refs, /git-upload-pack, /git-receive-pack
 //       stock git: clone, fetch, pull, push (smart-http.ts). From the open web
-//       (its owner opened the file: appos.requestOpenWeb()) with a token this
-//       repository gave out, as the HTTP password; from appOS (a CLI's token)
-//       as its signed-in user. Owners and editors push; viewers fetch.
+//       at the file's address plus .git (its owner opened the file:
+//       appos.requestOpenWeb()), with a token this repository gave out as the
+//       HTTP password; from a CLI at its CLI URL (…/[<name>.git/]info/refs)
+//       as its signed-in user. Owners and editors push; viewers fetch. At an
+//       address, appOS answers every refusal as it answers an address that
+//       names nothing, so a viewer's push is refused in git's own words.
 //   /api/…  the app's own calls, signed in only (the platform names the user):
 //       refs, log, trees, files, commits, branches, uploads, bundles, the name
 //       and description, each row's last commit, activity, languages, and each
@@ -17,7 +20,7 @@
 import "../src/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { MovedError, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
-import { advertise, receivePack, uploadPack } from "./smart-http";
+import { advertise, receivePack, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
 
 type Role = "owner" | "editor" | "viewer";
@@ -34,6 +37,7 @@ interface Env {
 }
 
 const TOKEN_PREFIX = "csg_";
+const CANT_PUSH = "You can fetch from this repository, not push to it.";
 const UPLOAD_PART = 1024 * 1024;
 const UPLOAD_MAX = 100 * 1024 * 1024;
 
@@ -118,7 +122,7 @@ export class Repo extends DurableObject<Env> {
   // --- Git
 
   /** Who may use git here: a signed-in caller as themselves, else a token's person while they still have a role. */
-  async #gitAccess(request: Request, write: boolean): Promise<Response | undefined> {
+  async #gitAccess(request: Request, write: boolean): Promise<Response | Role | undefined> {
     const caller = this.env.appos.caller();
     let role: Role | undefined = caller?.user ? caller.roles[0] : undefined;
     if (!caller?.user) {
@@ -136,8 +140,8 @@ export class Repo extends DurableObject<Env> {
       if (!role) return new Response("This token's person no longer has access to this repository.\n", { status: 403 });
       this.#rows(`UPDATE tokens SET used = ? WHERE id = ?`, Date.now(), row.id);
     }
-    if (write && role !== "owner" && role !== "editor") return new Response("You can fetch from this repository, not push to it.\n", { status: 403 });
-    return undefined;
+    if (write && role !== "owner" && role !== "editor") return new Response(`${CANT_PUSH}\n`, { status: 403 });
+    return role;
   }
 
   async #gitRoute(request: Request, url: URL, path: string): Promise<Response> {
@@ -145,14 +149,16 @@ export class Repo extends DurableObject<Env> {
       const service = url.searchParams.get("service");
       if (request.method !== "GET") return new Response("GET.\n", { status: 405 });
       if (service !== "git-upload-pack" && service !== "git-receive-pack") return new Response("This server speaks git's smart HTTP only.\n", { status: 404 });
-      const refused = await this.#gitAccess(request, service === "git-receive-pack");
-      if (refused) return refused;
+      const access = await this.#gitAccess(request, false);
+      if (access instanceof Response) return access;
+      // A viewer's push stops here, with git's "remote error: …" (a 403 reads as a wrong token at an address).
+      if (service === "git-receive-pack" && access !== "owner" && access !== "editor") return refuseService("receive-pack", CANT_PUSH);
       return advertise(this.#server(await this.#git()), service === "git-upload-pack" ? "upload-pack" : "receive-pack", request.headers.get("git-protocol") ?? "");
     }
     if (request.method !== "POST") return new Response("POST.\n", { status: 405 });
     const push = path === "/git-receive-pack";
     const refused = await this.#gitAccess(request, push);
-    if (refused) return refused;
+    if (refused instanceof Response) return refused;
     const server = this.#server(await this.#git());
     const body = await bodyOf(request);
     return push ? receivePack(server, body) : uploadPack(server, body);

@@ -75,7 +75,7 @@ Two exceptions, both opt-in: a LiveWorker's webhook URL ([LiveWorkers](08-live-w
 
 ## Open a file to the web
 
-Some apps serve programs that can't sign in to appOS: `git`, a feed reader, a webhook sender that also reads. Such an app can ask for one of its files to take requests from anywhere.
+Some apps serve programs that can't sign in to appOS, such as `git`. Such an app can ask for one of its files to take git's requests from anywhere, at the file's address.
 
 ```json
 { "appos": { "actors": { "Repo": { "main": "backend.js" } }, "openWeb": { "maxBody": 104857600 } } }
@@ -87,11 +87,12 @@ const { open, url } = await appos.requestOpenWeb(); // for the file this frame r
 
 - `appos.openWeb` says the app may ask. Declaring it opens nothing. `maxBody` is the largest request body, in bytes: 1 MB unless set, 100 MB at most.
 - `appos.requestOpenWeb()` makes appOS ask the file's owner: "Allow connections from the open web to <file>?" The app never sets it. Only the owner opens a file, one file at a time. Already open, it answers at once.
-- Open, the file's address is `url` (its LiveWorker's CLI URL, `…/api/cloud/cli/app/<DID>/actor/<id>`). Any request there without an appOS sign-in reaches the LiveWorker's `fetch()` at the path under it.
+- Open, `url` is the file's address plus `.git` (`https://appos.assistant-ui.workers.dev/simon/new-repository.git`). Git's smart HTTP there (`<url>/info/refs`, `<url>/git-upload-pack`, `<url>/git-receive-pack`) reaches the LiveWorker's `fetch()` at that route, without an appOS sign-in. Rename or move the file and `url` changes with its address.
+- **Nothing to see for anyone else.** An address that names nothing and every refusal at one that does get the same 401 with a Basic challenge: a file not opened, no token, a wrong one, any 4xx your `fetch()` answers. Refuse a member in your protocol's own words with a 200 (git's `ERR` line) so they see why.
 - **No one the platform vouches for.** `env.appos.caller()` is `{ roles: [], web: true }` and `identity.user` is undefined. `Authorization` arrives untouched. The app decides who gets in, for example with access tokens it gives its members and checks against `env.appos.members()`.
-- Never from a page: a request with an `Origin`, fetch metadata or a cookie is refused. Platform paths (`_rpc`, `_members`, …) aren't on the open web. At most 600 requests a minute per file.
+- Never from a page: a request with an `Origin`, fetch metadata or a cookie is refused, and so is an appOS token (a CLI calls its file's CLI URL instead). Only git's three routes are on the open web. At most 600 requests a minute per file.
 - The owner sees it in App info and the Files app, and closes it there. `_info` (`liveWorker.info()`) answers `openWeb: { url, since }` while it is open.
-- Closed, or deleted, or a build without `appos.openWeb`: every request without a sign-in gets the same 401 as always.
+- Closed, or deleted, or a build without `appos.openWeb`: the same 401 as an address that names nothing. Files on other hosts have no address and can't be opened to the web yet.
 
 ## Share
 

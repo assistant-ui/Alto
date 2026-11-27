@@ -15,7 +15,8 @@
 //   /v1/server/<rest>                  the app's appos.server module (its server Worker), as /<rest>
 // <rest> is one of the platform's own calls (_members, _profiles, _people, _links, _invite, _join, _rpc,
 // _info, _upgrade; the shell's _delete, _restore, _purge, _openweb) or anything else, which goes to the app's fetch() as /<rest>.
-//   /v1/open/<DID>/actor/<id>/<rest>   the same LiveWorker from the open web: no token, only if its owner opened it
+//   /v1/at/<handle>/<folders>/<name>.git/<git's route>  git at a file's address, from the open web: no token, only if
+//                                      its owner opened it (src/lib/address.ts)
 import { labelForId } from "../src/lib/swbn/identity";
 import { parseLiveWorkerId } from "../src/lib/live-workers/model";
 /** appOS's own hosts: backends never fetch these by URL, even when listed. */

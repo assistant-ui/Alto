@@ -57,7 +57,8 @@ async function rename(app: ReturnType<typeof appFrame>, page: Page, name: string
 test("on the server: commit in the browser, make it clonable, a token; stock git clones and pushes; revoked, refused", async ({ page }) => {
   test.setTimeout(180_000);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await signInToCloud(page, `ada-${uniq()}`);
+  const me = `ada-${uniq()}`;
+  await signInToCloud(page, me);
   await dropFile(page, "codestorage.swbn", bundle);
   await expect(page.getByText("Added CodeStorage")).toBeVisible();
   await clickApp(page, "CodeStorage");
@@ -75,8 +76,9 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
   const prompt = page.getByRole("dialog", { name: "Allow connections from the open web to Engine?" });
   await expect(prompt).toBeVisible();
   await prompt.getByRole("button", { name: "Allow", exact: true }).click();
+  // The file's address plus .git.
   const url = (await app.getByLabel("Clone URL").textContent())!;
-  expect(url).toMatch(/\/api\/cloud\/cli\/app\/[^/]+\/actor\/cloud-Repo-[A-Za-z0-9_-]+\/engine\.git$/);
+  expect(url).toBe(`http://localhost:10071/${me}/Engine.git`);
   await app.getByRole("textbox", { name: "Token name" }).fill("laptop");
   await app.getByRole("button", { name: "Create token" }).click();
   const token = (await app.getByLabel("New token").textContent())!;
@@ -107,6 +109,12 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
   await appFrame(page).getByRole("button", { name: "Revoke?" }).click();
   await expect(appFrame(page).getByText("No tokens yet.")).toBeVisible();
   expect(() => git(work, "ls-remote", "origin")).toThrow();
+
+  // Renamed: the address follows it, a space and all, and the command names git's folder.
+  await rename(appFrame(page), page, "Engine room");
+  const moved = `http://localhost:10071/${me}/Engine%20room.git`;
+  await expect(appFrame(page).getByLabel("Clone URL")).toHaveText(moved);
+  await expect(appFrame(page).locator(".clone")).toContainText(`git clone ${moved} engine-room`);
 });
 
 test("a repository from before, on this device, moves to the server with its history", async ({ page }) => {

@@ -82,14 +82,17 @@ export interface Server {
 const result = (service: string, parts: Uint8Array[]) =>
   new Response(concat(parts) as BodyInit, { headers: { "content-type": `application/x-git-${service}-result`, "cache-control": "no-cache" } });
 
+/** GET info/refs?service=… refused with a message: git stops and prints "remote error: <message>". */
+export function refuseService(service: "upload-pack" | "receive-pack", message: string): Response {
+  const headers = { "content-type": `application/x-git-${service}-advertisement`, "cache-control": "no-cache" };
+  return new Response(concat([pkt(`# service=git-${service}\n`), FLUSH, pkt(`ERR ${message}\n`), FLUSH]) as BodyInit, { headers });
+}
+
 /** GET info/refs?service=…: the advertisement (protocol v2's capabilities for upload-pack). */
 export async function advertise(s: Server, service: "upload-pack" | "receive-pack", gitProtocol: string): Promise<Response> {
   const headers = { "content-type": `application/x-git-${service}-advertisement`, "cache-control": "no-cache" };
   if (service === "upload-pack") {
-    if (!/(^|:)version=2(:|$)/.test(gitProtocol)) {
-      const msg = "ERR This server speaks git protocol v2: use git 2.26 or newer, or git -c protocol.version=2.\n";
-      return new Response(concat([pkt("# service=git-upload-pack\n"), FLUSH, pkt(msg), FLUSH]) as BodyInit, { headers });
-    }
+    if (!/(^|:)version=2(:|$)/.test(gitProtocol)) return refuseService("upload-pack", "This server speaks git protocol v2: use git 2.26 or newer, or git -c protocol.version=2.");
     const caps = ["version 2", AGENT, "ls-refs=unborn", "fetch", "server-option", "object-format=sha1"];
     return new Response(concat([...caps.map((c) => pkt(`${c}\n`)), FLUSH]) as BodyInit, { headers });
   }

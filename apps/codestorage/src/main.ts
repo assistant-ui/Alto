@@ -59,8 +59,10 @@ let local: Repo<RepoFs> | undefined;
 /** The repository on the server: the file's LiveWorker. */
 let server: ServerRepo | undefined;
 let worker: LiveWorker | undefined;
-/** The file is open to the web: git reaches it at this address. */
-let openWeb: { url: string; since: number } | null = null;
+/** The file is open to the web: git reaches it at its address plus .git (`url`; none while the file has no address). */
+let openWeb: { url?: string; since: number } | null = null;
+/** The file is on a host other than the appOS cloud: no address and no open web there yet. */
+let otherHost = false;
 /** A token just made, shown once. */
 let freshToken: string | undefined;
 let meta: RepoMeta;
@@ -388,10 +390,21 @@ async function copy(text: string, what: string) {
 
 // --- Header
 
-function nameFile() {
+function nameFile(): Promise<void> {
   nameButton.textContent = meta.name;
   document.title = meta.name;
-  void appos.setTitle(meta.name).catch(() => {});
+  return appos.setTitle(meta.name).catch(() => {});
+}
+
+/** The clone address again: renaming or moving the file changes it. */
+async function readOpenWeb() {
+  const info = worker && !otherHost ? await worker.info().catch(() => null) : null;
+  if (info) openWeb = info.openWeb ?? null;
+  if (openWeb && !openWeb.url) {
+    // Open but no address yet (no handle until Home claims one): asking again claims the caller's, with no prompt.
+    const again = await appos.requestOpenWeb().catch(() => null);
+    if (again?.url) openWeb = { ...openWeb, url: again.url };
+  }
 }
 
 async function rename(name: string) {
@@ -401,7 +414,9 @@ async function rename(name: string) {
   if (server) await server.setName(next);
   meta = { ...meta, name: next };
   await putMeta(meta);
-  nameFile();
+  // The file's name is in its address: the clone URL follows it.
+  await nameFile();
+  if (openWeb) await readOpenWeb();
   await render();
 }
 
@@ -626,8 +641,29 @@ function addMenu(dir: string): Kid {
   );
 }
 
-const slug = () => meta.name.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "repository";
-const cloneUrl = () => openWeb && `${openWeb.url}/${slug()}.git`;
+const slugOf = (name: string) => name.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "repository";
+/** The file's address plus .git (the platform's; its name and folders percent-encoded). */
+const cloneUrl = () => openWeb?.url;
+
+/** `git clone <url>`, naming the folder when git would keep a name's %20s in it. */
+function cloneCommand(url: string) {
+  const last = url.slice(url.lastIndexOf("/") + 1).replace(/\.git$/, "");
+  if (!last.includes("%")) return `git clone ${url}`;
+  let name = last;
+  try {
+    name = decodeURIComponent(last);
+  } catch {
+    /* as it is */
+  }
+  return `git clone ${url} ${slugOf(name)}`;
+}
+
+/** Why there is no clone URL, when the repository is on the server. */
+function noCloneUrl(): string {
+  if (otherHost) return "Git reaches repositories in the appOS cloud by their address. This one is on another host, which has no addresses yet.";
+  if (openWeb) return "It gets its address when its owner next opens appOS Home.";
+  return "Not open to git from the web yet.";
+}
 
 function cloneMenu(): HTMLElement {
   const url = cloneUrl();
@@ -644,9 +680,9 @@ function cloneMenu(): HTMLElement {
             el("input", { readOnly: true, value: url, ariaLabel: "Clone address", spellcheck: false, onfocus: (e: FocusEvent) => (e.target as HTMLInputElement).select() }),
             iconButton("copy", "Copy the clone address", () => void copy(url, "clone address")),
           )
-        : el("p", { className: "muted small" }, server ? "Not open to git from the web yet." : "This repository is only on this device."),
+        : el("p", { className: "muted small" }, server ? noCloneUrl() : "This repository is only on this device."),
       url && el("p", { className: "muted small" }, "Git asks for a password: use a git access token."),
-      button(server ? "Clone settings and tokens" : "Move it to the server to clone it", (e) => (close(e), void go(() => (view = "clone"))), { className: "link menu-link" }),
+      !otherHost && button(server ? "Clone settings and tokens" : "Move it to the server to clone it", (e) => (close(e), void go(() => (view = "clone"))), { className: "link menu-link" }),
       el("hr"),
       button([icon("download"), "Download bundle"], (e) => (close(e), void downloadBundle()), { title: "Every branch as a git bundle: git clone it anywhere" }),
     ],
@@ -1614,7 +1650,7 @@ async function makeClonable() {
   try {
     const answer = await appos.requestOpenWeb();
     if (!answer.open) return say("It stays closed to git from the web.");
-    openWeb = { url: answer.url!, since: Date.now() };
+    openWeb = { ...(answer.url ? { url: answer.url } : {}), since: Date.now() };
     await render();
   } catch (e) {
     fail(e);
@@ -1622,6 +1658,19 @@ async function makeClonable() {
 }
 
 async function cloneView(): Promise<HTMLElement> {
+  if (otherHost) {
+    return el(
+      "section",
+      { className: "page narrow clone" },
+      el("h2", { className: "page-title" }, "Clone with git"),
+      el(
+        "div",
+        { className: "box box-body" },
+        el("p", {}, noCloneUrl()),
+        el("p", { className: "hint" }, "Download it as a git bundle (Code → Clone → Download bundle) and ", el("code", {}, "git clone"), " the file."),
+      ),
+    );
+  }
   if (!server) {
     return el(
       "section",
@@ -1636,8 +1685,7 @@ async function cloneView(): Promise<HTMLElement> {
       ),
     );
   }
-  const refs = await server.refs();
-  const tokens = await server.tokens().catch(() => [] as GitToken[]);
+  const [refs, tokens] = await Promise.all([server.refs(), server.tokens().catch(() => [] as GitToken[]), readOpenWeb()]);
   const url = cloneUrl();
   const input = el("input", { placeholder: "Name it, like laptop", ariaLabel: "Token name", maxLength: 60 });
   const form = el(
@@ -1666,12 +1714,12 @@ async function cloneView(): Promise<HTMLElement> {
       { className: "box box-body" },
       url
         ? el("div", { className: "clone-url" }, el("code", { ariaLabel: "Clone URL" }, url), button([icon("copy"), "Copy"], () => void copy(url, "clone URL")))
-        : el("p", {}, "Only you and the people you share it with in appOS reach this repository. To clone and push it with git from any computer, open it to the web."),
-      url
-        ? el("p", { className: "hint" }, el("code", {}, `git clone ${url}`), " asks for a password: give it a token from below. Any user name works.")
-        : refs.role === "owner"
-          ? el("div", { className: "actions" }, button("Make clonable", () => void makeClonable(), { className: "primary" }))
-          : el("p", { className: "hint" }, "Ask its owner to make it clonable."),
+        : openWeb
+          ? el("p", {}, noCloneUrl())
+          : el("p", {}, "Only you and the people you share it with in appOS reach this repository. To clone and push it with git from any computer, open it to the web."),
+      url && el("p", { className: "hint" }, el("code", {}, cloneCommand(url)), " asks for a password: give it a token from below. Any user name works."),
+      url && el("p", { className: "hint" }, "It is the file's address. Rename or move the file and it changes: then run ", el("code", {}, "git remote set-url origin <new URL>"), " in your clones."),
+      !url && !openWeb && (refs.role === "owner" ? el("div", { className: "actions" }, button("Make clonable", () => void makeClonable(), { className: "primary" })) : el("p", { className: "hint" }, "Ask its owner to make it clonable.")),
     ),
     el("h3", {}, "Git access tokens"),
     el("p", { className: "hint" }, `Yours, for this repository. A token can ${refs.role === "viewer" ? "fetch" : "fetch and push"} until you revoke it or lose access to the file.`),
@@ -1725,7 +1773,8 @@ async function start() {
     worker = await appos.liveWorkers.open(file.actor);
     server = new ServerRepo(worker);
     repo = server;
-    openWeb = (await worker.info()).openWeb ?? null;
+    otherHost = !file.actor.startsWith("cloud-");
+    await readOpenWeb();
     const refs = await server.refs();
     canWrite = refs.role !== "viewer";
     if (refs.name) meta = { ...meta, name: refs.name };

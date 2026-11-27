@@ -19,6 +19,7 @@ import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath } from "./store";
 import { renewOnce, type RenewalStore } from "./renewal";
+import { parseGitAddress } from "../src/lib/address";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -238,9 +239,8 @@ async function hook(request: Request, env: Env): Promise<Response> {
  *     /api/cloud/app/v1/<rest> with that app token as the bearer. So one URL
  *     names a LiveWorker for a CLI: …/cli/app/<DID>/actor/<id>, and its routes
  *     sit under it. The DID in the path only says which token to ask for;
- *     the token decides which app is reached. Without a bearer it is the open
- *     web (docs/backend.md, "Open to the web"): /v1/open/<DID>/<rest>, which
- *     reaches only a LiveWorker its owner opened, with no x-appos-* a client sent.
+ *     the token decides which app is reached. Without a bearer: 401. The open
+ *     web reaches a file at its address instead (gitAddress).
  */
 async function cli(request: Request, env: Env): Promise<Response> {
   const noStore = { "Cache-Control": "no-store" };
@@ -254,12 +254,7 @@ async function cli(request: Request, env: Env): Promise<Response> {
   const app = /^\/api\/cloud\/cli\/app\/([^/]+)\/(.+)$/.exec(url.pathname);
   if (app) {
     if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
-    if (!auth?.startsWith("Bearer ")) {
-      const target = new URL(`/v1/open/${app[1]}/${app[2]}${url.search}`, "https://appos-cloud.internal");
-      const headers = new Headers();
-      for (const [k, v] of h) if (!k.toLowerCase().startsWith("x-appos-")) headers.set(k, v);
-      return env.CLOUD_APP.fetch(new Request(target, { method: request.method, headers, body: write ? request.body : undefined, redirect: "manual" }));
-    }
+    if (!auth?.startsWith("Bearer ")) return Response.json({ error: "signed-out", message: "Send the app token as a bearer." }, { status: 401, headers: noStore });
     const target = new URL(`/v1/${app[2]}${url.search}`, "https://appos-cloud.internal");
     return env.CLOUD_APP.fetch(new Request(target, { method: request.method, headers: new Headers(h), body: write ? request.body : undefined, redirect: "manual" }));
   }
@@ -284,6 +279,27 @@ async function cli(request: Request, env: Env): Promise<Response> {
     if (v) headers.set(name, v);
   }
   return env.CLOUD.fetch(new Request(url, { method: "POST", headers, body: request.body }));
+}
+
+/**
+ * Git at a file's address (docs/backend.md, "Open to the web"): /<handle>/<folders>/<name>.git/info/refs,
+ * git-upload-pack and git-receive-pack (src/lib/address.ts), to the cloud's AppEntry as /v1/at/<that path>. It
+ * resolves the address and reaches the file only if its owner opened it to the web; the app checks the token git
+ * sends as its password. No session and no cookie go along, and never from a page: an Origin, fetch metadata or a
+ * cookie refuses it before the address is looked at.
+ */
+async function gitAddress(request: Request, env: Env): Promise<Response> {
+  if (!env.CLOUD_APP) return Response.json({ error: "no-cloud" }, { status: 404 });
+  const h = request.headers;
+  if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null) {
+    return Response.json({ error: "browser", message: "Git reaches this address; browsers open the file without .git." }, { status: 403, headers: { "Cache-Control": "no-store" } });
+  }
+  const url = new URL(request.url);
+  const headers = new Headers();
+  for (const [k, v] of h) if (!k.toLowerCase().startsWith("x-appos-")) headers.set(k, v);
+  const write = !["GET", "HEAD"].includes(request.method);
+  const target = new URL(`/v1/at${url.pathname}${url.search}`, "https://appos-cloud.internal");
+  return env.CLOUD_APP.fetch(new Request(target, { method: request.method, headers, body: write ? request.body : undefined, redirect: "manual" }));
 }
 
 /**
@@ -446,6 +462,8 @@ export default {
       res = signInReady(env)
         ? await storeFile(request, env, ctx)
         : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+    } else if (parseGitAddress(pathname)) {
+      res = await gitAddress(request, env);
     } else if (pathname.startsWith("/__appos/")) {
       res = new Response("Not found: this is a hosted build without the dev server.\n", {
         status: 404,

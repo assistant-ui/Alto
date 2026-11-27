@@ -343,9 +343,11 @@ reaches only `onWebhook`.
 
 The second way a plain URL reaches a backend (2026-11-26, Simon: "one manifest field, git server in the actor's
 fetch()", and "per actor … a permissions prompt where the app can ask to allow connections from the open web"). It
-is for programs that can't sign in to appOS, such as `git` cloning a CodeStorage repository. Like webhooks, it
-narrows decision 18 instead of dropping it: no URL reaches a LiveWorker its owner didn't open, and what reaches it
-carries no identity.
+is for programs that can't sign in to appOS: `git` cloning a CodeStorage repository, at the file's address plus
+`.git` (Simon, 2026-11-26, of the CLI URL it replaced: "this looks very long! it should just be the file path").
+Like webhooks, it narrows decision 18 instead of dropping it: no URL reaches a LiveWorker its owner didn't open,
+what reaches it carries no identity, and an address answers nobody without access differently from one that names
+nothing.
 
 - **Manifest:** `"appos": { "openWeb": { "maxBody": <bytes> } }` (or `true`, `{}`: 1 MB). The app may ask; declaring
   it opens nothing. `maxBody` is capped at 100 MB (the Workers runtime's own request limit). Only apps with
@@ -358,14 +360,29 @@ carries no identity.
   their file to the internet), and never reachable from a frame (the shell's relay refuses it, like `_delete`).
   `_openweb` needs a build that declares `appos.openWeb`. The AppStore's listing carries `openWeb: true` so App info
   and the Files app (`appos.files.all()`, `appos.files.closeOpenWeb(key)`) show it and close it. Default: closed.
-- **The route:** the LiveWorker's CLI URL, `<dashboard>/api/cloud/cli/app/<DID>/actor/<id>/<rest>`. With a bearer
-  it is the CLI path, unchanged. Without one, the dashboard drops every `x-appos-*` header the client sent and sends
-  it to AppEntry as `/v1/open/<DID>/actor/<id>/<rest>` (the DID rides in the path, since no token names the app).
-  AppEntry refuses any request with an `Origin`, `Sec-Fetch-Site`, `Cookie` or `Upgrade`, and any platform call
-  (`_rpc`, `_members`, …): the same 401 `signed-out` every unsigned request got before. So does the runner for a
-  LiveWorker that is unknown, deleted, never ran, not opened, or whose running build doesn't declare `appos.openWeb`.
-- **What the app gets:** its class's `fetch()` at `/<rest>`, with the request's own headers (`Authorization`
-  untouched) and no `x-appos-user`, `x-appos-roles` or `x-appos-via`. The platform strips every `x-appos-*` a client
+- **The route:** git's smart HTTP at the file's address ("File paths") plus `.git`:
+  `<dashboard>/<handle>/<folders>/<name>.git/info/refs`, `…/git-upload-pack` and `…/git-receive-pack`
+  (`parseGitAddress`, src/lib/address.ts). `.git` comes off the last segment only; the resolver then tries the name
+  as it is and without its display extension, as for any address, so `…/plan.repo.git` names `plan` too, and a file
+  named `old.git` is at `…/old.git.git`. Any other path at an address is the shell's page, as before. The dashboard
+  refuses a request with an `Origin`, `Sec-Fetch-Site` or `Cookie` (403 `browser`), drops every `x-appos-*` header the
+  client sent and sends it to AppEntry as `/v1/at/<the path>`. AppEntry resolves the address without a user (the
+  owner's handle in the Directory, the path in their Drive) and calls that LiveWorker's runner.
+- **One answer for nothing.** An address that names nothing (no such handle or file, a folder, a file in Trash, on
+  another host) and every refusal of one that does get the same 401 with `WWW-Authenticate: Basic realm="appOS"`, so
+  git asks for a token and nobody learns a file is there: a file not opened, a build without `appos.openWeb`, a
+  bearer token (a platform token never reaches an app; a CLI has its LiveWorker's CLI URL), the rate limit, the body
+  limit, and any 4xx the app answers (no token, a wrong one, someone without a role). The app's 2xx, 3xx and 5xx
+  pass. An app that refuses a member in its own words answers 200 in its protocol (CodeStorage: git's `ERR` line for
+  a viewer's push).
+- **The CLI URL** (`<dashboard>/api/cloud/cli/app/<DID>/actor/<id>/<rest>`) is the CLI path only. Without a bearer it
+  is 401 `signed-out`, as before the open web.
+- **`url`** (`_info`'s `openWeb`, `appos.requestOpenWeb()`) is the file's address plus `.git`, read when asked: it
+  follows renames, moves and the owner's handle, and the old one names nothing (no redirects, as for addresses).
+  There is none while the file has no address: its owner has no handle yet (the shell's `requestOpenWeb` claims the
+  caller's first, as Home does) or it isn't in their Drive. Files on other hosts have no address and no open web yet.
+- **What the app gets:** its class's `fetch()` at git's route (`/info/refs`, …), with the request's own headers
+  (`Authorization` untouched) and no `x-appos-user`, `x-appos-roles` or `x-appos-via`. The platform strips every `x-appos-*` a client
   sent on every path, so no identity header always means nobody the platform vouches for: the runtime runs it with
   `caller()` `{ roles: [], web: true }` and `identity.user` undefined (never the owner, as outside a request). The
   app checks who it is, for example tokens it gave its members, checked against `env.appos.members()`.
@@ -374,12 +391,14 @@ carries no identity.
   supervisor's one retry never needs it again. Writes count against the storage quota (507).
 - **Answers** stream back with the app's status and headers, minus `Set-Cookie` and `x-appos-*`, with
   `Cache-Control: no-store` and `nosniff`.
-- **Limits:** 600 requests a minute per LiveWorker (429). No WebSockets.
+- **Limits:** 600 requests a minute per LiveWorker (the 429 is the 401 above at an address). No WebSockets. Anyone who
+  guesses an address can spend that minute's budget, since the count comes before the app's check.
 - Closing it (App info, Files) takes effect on the next request; a build without `appos.openWeb` closes the route
   while it runs (the grant stays). Trash closes it too.
-- Tests: tests/cloud/open-web.spec.ts (closed by default, undeclared refused, owner only and no CLI, headers,
-  browser refused, body limit, revoke, delete), tests/cloud/open-web-ui.spec.ts (the prompt, App info's Close),
-  tests/unit/runtime-web.test.ts (nobody, never the owner).
+- Tests: tests/cloud/open-web.spec.ts (closed by default, undeclared refused, owner only and no CLI, headers, one
+  answer for nothing, bearer and browser refused, git's routes only, rename, move and handle change, body limit,
+  revoke, delete), tests/cloud/open-web-ui.spec.ts (the prompt, App info's Close), tests/unit/address.test.ts (the
+  address parser), tests/unit/runtime-web.test.ts (nobody, never the owner).
 
 ## No fetch path to a backend
 
@@ -577,6 +596,8 @@ https://appos.assistant-ui.workers.dev/simon/Work/Q4%20plan.board
 - **Paths are addresses, not ids.** Renaming or moving a file changes its address; the old one names nothing (no
   redirects in v1). `GET /api/cloud/actors` carries each file's `path` (its owner's, also for files shared with the
   user) and the caller's `handle`; the Files app's Copy link copies it.
+- **Git at an address:** a file open to the web takes git's smart HTTP at its address plus `.git`
+  (`…/simon/Work/Q4%20plan.git`), for its owner's and members' tokens ("Open to the web").
 
 ## Handles
 

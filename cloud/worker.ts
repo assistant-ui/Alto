@@ -91,6 +91,7 @@ import { NO_KEY_MESSAGE, costMicros, overLimitMessage } from "../src/lib/ai-spen
 import { SecretsError, verifySecrets } from "./secrets";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
 import { Directory as HandleDirectory, HandleError, cleanHandle } from "./handles";
+import { addressPath, parseGitAddress } from "../src/lib/address";
 import {
   TOKEN_LIFETIME_S,
   TokenError,
@@ -213,6 +214,16 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
 
 /** What every request without the platform's sign-in gets, unless it reaches a file its owner opened to the web. */
 const signedOut = () => fail("signed-out", "Sign in to appOS to use this app's cloud.", 401);
+
+/**
+ * Git at a file's address, refused (AppEntry #gitAtAddress): the one answer for an address that names nothing and
+ * for every refusal of one that does, so nobody learns a file is there. A Basic challenge, so git asks for a token.
+ */
+const nothingAtAddress = () =>
+  new Response("Nothing here, or not for you. Git asks for a password: give it an access token from the file's app.\n", {
+    status: 401,
+    headers: { "WWW-Authenticate": 'Basic realm="appOS", charset="UTF-8"', "Content-Type": "text/plain; charset=utf-8", ...NO_STORE },
+  });
 
 function fail(error: string, message: string, status: number, extra: Record<string, unknown> = {}): Response {
   return json({ error, message, ...extra }, status);
@@ -1079,7 +1090,7 @@ export interface Call {
   profile?: Profile;
   /** "cli": the token was minted for a CLI (no bundle of its own; the running build serves it). */
   via?: "cli";
-  /** A request from the open web: no user, no token (AppEntry #openWeb; docs/backend.md, "Open to the web"). */
+  /** A request from the open web: no user, no token (AppEntry #gitAtAddress; docs/backend.md, "Open to the web"). */
   open?: true;
 }
 
@@ -1234,7 +1245,7 @@ export class AppRunner extends DurableObject<Env> {
       case "_invite":
         return this.#invite(request, roles, user);
       case "_info":
-        return json(this.#info(meta, user));
+        return json(await this.#info(meta, user));
       case "_openweb":
         return this.#openWebCall(request, meta, call, isOwner);
       case "_upgrade":
@@ -1349,7 +1360,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#facetHash = undefined;
   }
 
-  #info(meta: Meta, user: string) {
+  async #info(meta: Meta, user: string) {
     const running = this.#running();
     const pending = this.#pending();
     const isOwner = meta.owner === user;
@@ -1362,7 +1373,7 @@ export class AppRunner extends DurableObject<Env> {
       roles: rolesOf(g, user),
       grants: isOwner ? g.grants : undefined,
       // Open to the web: its address, for the app to show its members.
-      openWeb: this.#openWebState(meta),
+      openWeb: await this.#openWebState(meta),
       running: running && { version: running.version, build: running.build, hash: running.bundleHash },
       pending: pending && {
         version: pending.version,
@@ -1614,7 +1625,7 @@ export class AppRunner extends DurableObject<Env> {
 
   async #upgradeCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
     const pending = this.#pending();
-    if (request.method === "GET") return json(this.#info(meta, meta.owner).pending ?? null);
+    if (request.method === "GET") return json((await this.#info(meta, meta.owner)).pending ?? null);
     if (request.method !== "POST") return fail("method", "GET or POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the live file's owner can approve updates.", 403);
     if (!pending) return fail("none", "No update is waiting.", 404);
@@ -2289,12 +2300,24 @@ export class AppRunner extends DurableObject<Env> {
     return this.#kv.get<{ at: number; by: string }>("open-web");
   }
 
-  /** Where the open web reaches this LiveWorker: its CLI URL (docs/backend.md, "CLI sign-in"), without a token. */
-  #openWebState(meta: Meta): { url: string; since: number } | null {
+  /**
+   * Where the open web reaches this LiveWorker: git at its file's address plus ".git" (AppEntry #gitAtAddress). No
+   * url while the file has no address: its owner has no handle yet (claimed on their next Home visit) or it isn't
+   * in their files. The address changes when the file is renamed or moved, or its owner's handle changes.
+   */
+  async #openWebState(meta: Meta): Promise<{ url?: string; since: number } | null> {
     const grant = this.#openWebGrant();
     if (!grant) return null;
     const id = liveWorkerId({ host: "cloud", name: meta.className, key: meta.name });
-    return { url: `${shellOrigins(this.env)[0] ?? ""}/api/cloud/cli/app/${encodeURIComponent(meta.app)}/actor/${id}`, since: grant.at };
+    const [handle, named]: [string | null, ({ path?: string[] } | null)[]] = await Promise.all([
+      this.ctx.exports.Directory.getByName("all").handleOf(meta.owner),
+      this.#drive(meta)
+        .names([{ app: meta.app, id }])
+        .catch(() => [null]),
+    ]);
+    const path = named[0]?.path;
+    const url = handle && path ? `${shellOrigins(this.env)[0] ?? ""}${addressPath(handle, path)}.git` : undefined;
+    return { ...(url ? { url } : {}), since: grant.at };
   }
 
   /**
@@ -2314,11 +2337,11 @@ export class AppRunner extends DurableObject<Env> {
     } else this.#kv.delete("open-web");
     await this.#store(meta.app).setOpenWeb(meta.className, meta.name, body.open).catch(() => {});
     log("open-web", { app: meta.app, class: meta.className, open: body.open });
-    return json({ openWeb: this.#openWebState(meta) });
+    return json({ openWeb: await this.#openWebState(meta) });
   }
 
   /**
-   * A request from the open web (AppEntry #openWeb: no platform sign-in). It reaches the app's fetch() only when the
+   * A request from the open web (AppEntry #gitAtAddress: no platform sign-in). It reaches the app's fetch() only when the
    * owner opened this file and the running build declares appos.openWeb; anything else gets the same 401 as before.
    * It carries no identity header, so the app sees nobody the platform vouches for (runtime.ts: caller() is
    * { roles: [], web: true }), and Authorization arrives untouched for the app to check. The body streams through
@@ -2499,8 +2522,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const url = new URL(request.url);
     if (!url.pathname.startsWith(API_PREFIX)) return fail("not-found", "Not found", 404);
     if (url.pathname === `${API_PREFIX}health`) return json({ ok: true });
+    if (url.pathname.startsWith(`${API_PREFIX}at/`)) return this.#gitAtAddress(request, url);
     const token = bearerOf(request);
-    if (!token) return this.#openWeb(request, url);
+    if (!token) return signedOut();
     const { verifying } = await platformKeys(this.ctx.exports);
     let claims;
     try {
@@ -2604,26 +2628,26 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * A request with no platform token: the open web (docs/backend.md, "Open to the web"). The dashboard sends a
-   * LiveWorker's CLI URL here as /v1/open/<DID>/actor/<id>/<rest> when it carries no bearer, since no token names the
-   * app. It reaches that LiveWorker's fetch() only if its owner opened it (AppRunner #openWebRequest); everything else
-   * gets the 401 every unsigned request got before. Never from a page: an Origin, fetch metadata or a cookie refuses it
-   * the same way. Nothing a client sent as x-appos-* goes on; Authorization does, for the app to check.
+   * Git at a file's address, from the open web (docs/backend.md, "Open to the web"): the dashboard sends
+   * /<handle>/<folders>/<name>.git/<git's route> here as /v1/at/<that path>. The address names a file as it does
+   * for /api/cloud/path, without a user (none signs in here), and the request reaches that file's fetch() at the
+   * route only if its owner opened it (AppRunner #openWebRequest), with Authorization untouched for the app to
+   * check. An address that names nothing, and every refusal of one that does (the platform's or the app's), is the
+   * same 401, so nobody learns a file is there. Never from a page, never with a platform token: a bearer would
+   * reach the app, and a CLI has its LiveWorker's CLI URL for that. Nothing a client sent as x-appos-* goes on.
    */
-  async #openWeb(request: Request, url: URL): Promise<Response> {
+  async #gitAtAddress(request: Request, url: URL): Promise<Response> {
     const h = request.headers;
-    if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null || h.get("upgrade") !== null) return signedOut();
-    const m = /^\/v1\/open\/([^/]+)\/(actor\/.+)$/.exec(url.pathname);
-    if (!m) return signedOut();
-    let did: string;
-    try {
-      did = decodeURIComponent(m[1]);
-    } catch {
-      return signedOut();
-    }
-    const target = parseTarget(`${API_PREFIX}${m[2]}`);
-    if (!parseDid(did) || !target || target.kind !== "actor" || target.call !== undefined) return signedOut();
-    const call: Call = { app: did, label: "", user: "", target, client: {}, open: true };
+    if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null || h.get("upgrade") !== null) return nothingAtAddress();
+    if (/^bearer\s/i.test(h.get("authorization") ?? "")) return nothingAtAddress();
+    const address = parseGitAddress(url.pathname.slice(`${API_PREFIX}at`.length));
+    if (!address || address.segments.length === 0) return nothingAtAddress();
+    const owner: string | null = await this.ctx.exports.Directory.getByName("all").userOf(address.handle);
+    const hit: { app: string; id: string } | null = owner ? await this.ctx.exports.Drive.getByName(owner).resolve(address.segments) : null;
+    const ref = hit ? parseLiveWorkerId(hit.id) : undefined;
+    if (!hit || !ref || ref.host !== "cloud" || !parseDid(hit.app)) return nothingAtAddress();
+    const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path: address.route };
+    const call: Call = { app: hit.app, label: "", user: "", target, client: {}, open: true };
     const headers = new Headers();
     for (const [k, v] of h) {
       const name = k.toLowerCase();
@@ -2632,9 +2656,14 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }
     headers.set("x-appos-call", JSON.stringify(call));
     const write = request.method !== "GET" && request.method !== "HEAD";
-    const res: Response = await this.ctx.exports.AppRunner.getByName(instanceName(did, target)).fetch(
+    const res: Response = await this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)).fetch(
       new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
     );
+    // Not open, the rate limit, the body limit, no token, a wrong one, someone without a role: one answer.
+    if (res.status >= 400 && res.status < 500) {
+      await res.body?.cancel().catch(() => {});
+      return nothingAtAddress();
+    }
     const out = new Response(res.body, res);
     out.headers.set("Cache-Control", "no-store");
     out.headers.set("X-Content-Type-Options", "nosniff");
@@ -2998,7 +3027,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         return out;
       };
       const named = new Map<string, { name: string; folder?: string; path?: string }>();
-      const pathOf = (h: string | null, segments: string[] | undefined) => (h && segments ? `/${[h, ...segments].map(encodeURIComponent).join("/")}` : undefined);
+      const pathOf = (h: string | null, segments: string[] | undefined) => (h && segments ? addressPath(h, segments) : undefined);
       for (const d of mine.files) if (d.trashed === undefined) named.set(`${d.app} ${d.id}`, { name: d.name, folder: d.folder, path: pathOf(handle, pathIn(d)) });
       const others = [...new Set(files.map((f) => f.owner).filter((o) => o !== user))];
       await Promise.all(

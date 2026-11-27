@@ -39,7 +39,8 @@ test("appOS asks the owner to open a file to the web; Don't allow keeps it close
   let id = "";
   await expect.poll(async () => ((id = ((await mine.json("/actors")).body.actors as { id: string }[])[0]?.id ?? ""), id)).not.toBe("");
   expect((await mine.json(`/actor/${id}/claims`)).status).toBe(200);
-  const url = (u: string) => `${u}/echo`;
+  // Git's first request at the file's address plus .git (the probe answers git's routes).
+  const url = (u: string) => `${u}/info/refs?service=git-upload-pack`;
 
   // Don't allow: closed, and the app hears no.
   let reply = askOpenWeb(page, "ask-1");
@@ -56,7 +57,7 @@ test("appOS asks the owner to open a file to the web; Don't allow keeps it close
   await prompt.getByRole("button", { name: "Allow", exact: true }).click();
   const answer = (await reply) as { open: boolean; url: string };
   expect(answer.open).toBe(true);
-  expect(answer.url).toMatch(/\/api\/cloud\/cli\/app\/[^/]+\/actor\/cloud-Probe-/);
+  expect(answer.url).toMatch(new RegExp(`^http://localhost:10071/${me}/[^/]+\\.git$`));
   expect((await fetch(url(answer.url))).status).toBe(200);
   // Asked again while open: no prompt, the same address.
   expect(await askOpenWeb(page, "ask-3")).toMatchObject({ open: true, url: answer.url });

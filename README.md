@@ -253,17 +253,25 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
 
 - **Git from anywhere:** once the file's owner opens it to the web
   (`appos.openWeb`, appOS's own prompt, docs/backend.md "Open to the web"),
-  stock git reaches `fetch()` at the file's address:
-  `git clone https://appos.assistant-ui.workers.dev/api/cloud/cli/app/<DID>/actor/cloud-Repo-<key>/<name>.git`.
+  stock git reaches `fetch()` at the file's address plus `.git`:
+  `git clone https://appos.assistant-ui.workers.dev/simon/new-repository.git`
+  (folders and spaces percent-encoded: `…/simon/My%20Work/Engine%20room.git`;
+  the Clone page adds a folder name to `git clone` when the name has spaces).
+  Rename or move the file and the URL changes: `git remote set-url origin <new>`.
+  Files on other hosts have no address, so no clone URL yet: Download bundle.
   Fetch and clone speak protocol v2 (git 2.26+, or `-c protocol.version=2`);
   push is receive-pack, its pack stored as it came, refs moved by
   compare-and-swap in one transaction (`backend/smart-http.ts`).
 - **Auth:** git access tokens each member makes in the app (Clone → Git
   access tokens), per repository, stored hashed and shown once, given as the
-  HTTP password (any user name). Owners and editors push; viewers fetch. A
-  token stops when revoked or when its person loses access to the file. No
-  token: 401 with a Basic challenge. The app's own calls (`/api/…`) are on
-  the signed-in path only.
+  HTTP password (any user name). Owners and editors push; viewers fetch (a
+  viewer's push gets git's "remote error: You can fetch from this repository,
+  not push to it."). A token stops when revoked or when its person loses
+  access to the file. No token, a wrong one, or no access: the same 401 with
+  a Basic challenge as an address that names nothing. A CLI signed in by
+  device login uses git at the file's CLI URL with its app token
+  (`http.extraHeader`). The app's own calls (`/api/…`) are on the signed-in
+  path only.
 - **The app** reads and writes the server's repository (`src/server.ts`), laid
   out like a code host's repository pages. Code: the home page with the
   branch picker, the latest commit, each file and folder with the commit that

@@ -1,18 +1,18 @@
 // Open to the web (docs/backend.md, "Open to the web"): a file of an app whose
-// manifest declares appos.openWeb can take requests from the open web at its
-// LiveWorker's URL, once the file's owner says so in appOS's own prompt
+// manifest declares appos.openWeb can take git's requests from the open web at
+// its address plus .git, once the file's owner says so in appOS's own prompt
 // ("Allow connections from the open web to <file>?"). The app only asks
 // (appos.requestOpenWeb()); the grant lives on the LiveWorker in the cloud,
 // and App info and the Files app show it and close it. Closed by default.
 import type { InstalledApp } from "./apps";
 import { backendApp, shareCall } from "./backend";
-import { CloudError } from "./cloud";
+import { CloudError, myHandle } from "./cloud";
 import { innerBundle } from "./swbn/integrity";
 import { readManifest } from "./swbn/manifest";
 
-/** An open file's address and since when it is open. */
+/** Since when a file is open, and its address plus .git (none while it has no address). */
 export interface OpenWebState {
-  url: string;
+  url?: string;
   since: number;
 }
 
@@ -70,8 +70,10 @@ export function requestOpenWeb(app: InstalledApp, liveWorker: string, fileName: 
   const inflight = pending.get(key);
   if (inflight) return inflight;
   const p = (async () => {
+    // The url is the file's address, which starts with its owner's handle: claimed here if Home hasn't yet.
+    await myHandle().catch(() => null);
     const info = await shareCall<{ isOwner: boolean; openWeb?: OpenWebState | null }>(backendApp(app), liveWorker, "_info");
-    if (info.openWeb) return { open: true, url: info.openWeb.url };
+    if (info.openWeb) return { open: true, ...(info.openWeb.url ? { url: info.openWeb.url } : {}) };
     if (!info.isOwner) throw new CloudError("forbidden", "Only the file's owner can open it to the web.");
     const allow = await new Promise<boolean>((resolve) => {
       queue.push({ id: ++seq, appName: app.name, icon: app.icon, appKey: app.key, fileName, answer: resolve });
@@ -79,7 +81,7 @@ export function requestOpenWeb(app: InstalledApp, liveWorker: string, fileName: 
     });
     if (!allow) return { open: false };
     const state = await setOpenWeb(app, liveWorker, true);
-    return state ? { open: true, url: state.url } : { open: false };
+    return state ? { open: true, ...(state.url ? { url: state.url } : {}) } : { open: false };
   })().finally(() => pending.delete(key));
   pending.set(key, p);
   return p;
