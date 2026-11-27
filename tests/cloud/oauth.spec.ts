@@ -287,14 +287,16 @@ test.describe("dynamic registration (RFC 7591)", () => {
     expect(await denied.json()).toEqual({ denied: true });
   });
 
-  test("refuses confidential clients, bad redirect URIs, and more than 20 an hour from one place", async () => {
+  test("refuses confidential clients, bad redirect URIs, and more than 20 from one place", async () => {
+    const register = (ip: string, body: unknown) => fetch(`${DASHBOARD}/oauth/register`, { method: "POST", headers: { "content-type": "application/json", "x-test-client-ip": ip }, body: JSON.stringify(body) });
+    const bad = `ip-${uniq()}`;
+    expect((await (await register(bad, { redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_basic" })).json()).error).toBe("invalid_client_metadata");
+    expect((await (await register(bad, { redirect_uris: ["http://evil.example/cb"] })).json()).error).toBe("invalid_redirect_uri");
+    expect((await (await register(bad, { redirect_uris: [] })).json()).error).toBe("invalid_redirect_uri");
+    // Every attempt counts at the dashboard (20 a minute), and every registration in the cloud (20 an hour).
     const ip = `ip-${uniq()}`;
-    const register = (body: unknown) => fetch(`${DASHBOARD}/oauth/register`, { method: "POST", headers: { "content-type": "application/json", "x-test-client-ip": ip }, body: JSON.stringify(body) });
-    expect((await (await register({ redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_basic" })).json()).error).toBe("invalid_client_metadata");
-    expect((await (await register({ redirect_uris: ["http://evil.example/cb"] })).json()).error).toBe("invalid_redirect_uri");
-    expect((await (await register({ redirect_uris: [] })).json()).error).toBe("invalid_redirect_uri");
-    for (let i = 0; i < 20; i++) expect((await register({ redirect_uris: [REDIRECT] })).status).toBe(201);
-    expect((await register({ redirect_uris: [REDIRECT] })).status).toBe(429);
+    for (let i = 0; i < 20; i++) expect((await register(ip, { redirect_uris: [REDIRECT] })).status).toBe(201);
+    expect((await register(ip, { redirect_uris: [REDIRECT] })).status).toBe(429);
   });
 
   test("an IPv6 address counts as its /64", async () => {
