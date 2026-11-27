@@ -183,7 +183,7 @@ test("Repositories: yours, and the ones opened lately, from appOS (appos.files.l
   const repos = () => app.locator(".repo-title").getByRole("button", { name: "Repositories" }).click();
   await repos();
   await expect(app.getByRole("list", { name: "Your repositories" }).getByRole("listitem")).toHaveCount(1);
-  await app.getByRole("button", { name: "New repository" }).first().click();
+  await app.getByRole("toolbar", { name: "Repositories" }).getByRole("button", { name: "New repository" }).click();
   const dialog = page.getByRole("dialog", { name: "New CodeStorage file" });
   await dialog.getByRole("button", { name: "New folder" }).click();
   await dialog.getByRole("textbox", { name: "New folder name" }).fill("Work");
@@ -231,7 +231,7 @@ test("a repository made through New keeps the name typed there", async ({ page }
   const repos = () => app.locator(".repo-title").getByRole("button", { name: "Repositories" }).click();
   await repos();
   await expect(app.getByRole("list", { name: "Your repositories" }).getByRole("listitem")).toHaveCount(1);
-  await app.getByRole("button", { name: "New repository" }).first().click();
+  await app.getByRole("toolbar", { name: "Repositories" }).getByRole("button", { name: "New repository" }).click();
   const dialog = page.getByRole("dialog", { name: "New CodeStorage file" });
   await dialog.getByRole("textbox", { name: "Name" }).fill("Gearbox");
   await dialog.getByRole("button", { name: "Create" }).click();

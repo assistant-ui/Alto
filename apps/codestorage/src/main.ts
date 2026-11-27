@@ -1459,7 +1459,14 @@ function repoRow(f: AppFile, kind: "changed" | "opened"): HTMLElement {
 
 /** Your repositories (every one you own or that is shared with you) and the ones opened here lately. */
 async function reposView(): Promise<HTMLElement> {
-  const head = toolbar(el("h2", { className: "page-title" }, "Repositories"), grow(), button([icon("plus"), "New repository"], () => void newRepo(), { className: "primary" }));
+  // Its own toolbar: a repository may be named "New repository" too, as every new one is at first.
+  const head = el(
+    "div",
+    { className: "toolbar", role: "toolbar", ariaLabel: "Repositories" },
+    el("h2", { className: "page-title" }, "Repositories"),
+    grow(),
+    button([icon("plus"), "New repository"], () => void newRepo(), { className: "primary" }),
+  );
   let all: AppFile[];
   let recent: AppFile[];
   try {
