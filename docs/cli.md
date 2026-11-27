@@ -45,7 +45,10 @@ Card: AUI-437. Code: `dashboard/cli.ts` (serving), `src/lib/npm-tarball.ts` (rea
   manager that installed it (npm, pnpm or bun, from its install path), in the background.
 - **The Board:** its build packs `packages/cli` as `cli.tgz` (version `<cli version>-<stamp>`, so it changes only when
   the CLI's code does) and its manifest declares it. Installed this way, the board CLI attaches its file's board on
-  first use and `board update` reinstalls it now.
+  first use: at a terminal it signs in there and then, elsewhere (a hook, an agent's shell) `board login` does it.
+  `board update` reinstalls it now. `board attach <address>` keeps its device login for now (AUI-432), which also
+  brings the person's workspace; a file token can't list it yet. Code: assistant-ui/board `packages/cli/src/served.ts`,
+  `src/file-auth.ts`, `scripts/pack.mjs`.
 
 ## Phase 2 (spec; built after the Board's MCP server, AUI-405)
 
