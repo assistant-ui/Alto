@@ -34,6 +34,7 @@ import {
   signedInTo,
   trashFiles,
   type HomeFile,
+  type HostName,
   type TrashFile,
 } from "../lib/files";
 import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppWithFiles, separateWorkspace, type LiveFile } from "../lib/live-files";
@@ -103,6 +104,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
   const [liveWorkers, setLiveWorkers] = useState<Map<string, LiveWorkerEntry[]>>(new Map());
   const [trash, setTrash] = useState<Map<string, TrashEntry[]>>(new Map());
   const [others, setOthers] = useState<HostFile[]>([]);
+  const [named, setNamed] = useState<Map<string, HostName>>(new Map());
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   /** A file's delete that its host refused: shown under its row, which stays. */
   const [rowError, setRowError] = useState<{ key: string; message: string } | null>(null);
@@ -172,6 +174,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
         setLiveWorkers(m.actors);
         setTrash(m.trash);
         setOthers(m.others);
+        setNamed(m.named);
       }, () => {});
     };
     refresh();
@@ -186,8 +189,8 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
 
   const trashed = useMemo(() => trashFiles([...(apps?.values() ?? [])], trash), [apps, trash]);
   const files = useMemo(
-    () => homeFiles([...(apps?.values() ?? [])], liveFiles, liveWorkers, new Set([...hidden, ...trashed.map((t) => t.key)]), others),
-    [apps, liveFiles, liveWorkers, hidden, trashed, others],
+    () => homeFiles([...(apps?.values() ?? [])], liveFiles, liveWorkers, new Set([...hidden, ...trashed.map((t) => t.key)]), others, named),
+    [apps, liveFiles, liveWorkers, hidden, trashed, others, named],
   );
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));

@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { activeTab, appFrame, dropFile, homeIcon, iconlessBundle, installByDrop, openApps, sideBar, sideFrame } from "./helpers";
 
-// The Files app (apps/files, 01-spec/01-app-files.md "The Files app"): every
-// app's files by host, then by app, and Open in <app>. Only the Files app's
-// DID may list them; dev builds let a test copy (a did:key) pass as it.
+// The Files app (apps/files, 01-spec/01-app-files.md "The Files app"): the
+// hosts, then a host's folders and files; open, rename, delete. Only the Files
+// app's DID may list them; dev builds let a test copy (a did:key) pass as it.
 const repo = resolve(import.meta.dirname, "../..");
 let dir: string;
 let did: string;
@@ -46,22 +46,57 @@ async function setUp(page: Page, { trusted }: { trusted: boolean }) {
   await expect(activeTab(page)).toContainText("Files");
 }
 
-test("lists every app's files by host, then app; Open in <app> opens the file there", async ({ page }) => {
+test("shows the hosts, then a host's files; rename, delete, and double-click opens a file in its app", async ({ page }) => {
   await setUp(page, { trusted: true });
   const files = appFrame(page);
-  const device = files.getByRole("region", { name: "This device" });
-  await expect(device.getByRole("heading", { level: 2 })).toContainText("2 files");
-  await expect(device.getByRole("list", { name: "Todo files on This device" }).getByRole("listitem")).toHaveCount(1);
-  await expect(device.getByRole("list", { name: "Notes files on This device" }).getByRole("listitem")).toHaveCount(1);
+  const pane = files.getByRole("listbox", { name: "Hosts" });
   // Every host shows, files or not. Its own file isn't a user's file.
-  await expect(files.getByRole("region", { name: "appOS cloud" })).toContainText("No files here.");
-  await expect(device.getByRole("list", { name: /^Files files/ })).toHaveCount(0);
+  await expect(pane.getByRole("option", { name: /This device/ })).toContainText("2 files");
+  await expect(pane.getByRole("option", { name: /appOS cloud/ })).toContainText("0 files");
+  await expect(files.getByRole("navigation", { name: "Where you are" })).toHaveText("Files");
+
+  // Double-click a host: its files, by name, with a crumb back.
+  await pane.getByRole("option", { name: /This device/ }).dblclick();
+  const here = files.getByRole("listbox", { name: "Files" });
+  await expect(here.getByRole("option")).toHaveCount(2);
+  await expect(here.getByRole("option").nth(0)).toContainText("Notes");
+  await expect(here.getByRole("option").nth(1)).toContainText("Todo");
+  await expect(files.getByRole("navigation", { name: "Where you are" })).toHaveText("Files›This device");
+  // This device keeps no folders or Trash yet.
+  await expect(files.getByRole("button", { name: "New folder" })).toHaveCount(0);
+
+  // Rename: a taken name is refused, a free one sticks.
+  await here.getByRole("button", { name: "More for Notes" }).click();
+  await files.getByRole("menuitem", { name: "Rename…" }).click();
+  await files.getByRole("textbox", { name: "Name" }).fill("todo");
+  await files.getByRole("button", { name: "Rename" }).click();
+  await expect(files.getByRole("status")).toContainText('already "todo"');
+  await here.getByRole("button", { name: "More for Notes" }).click();
+  await files.getByRole("menuitem", { name: "Rename…" }).click();
+  await files.getByRole("textbox", { name: "Name" }).fill("Groceries");
+  await files.getByRole("button", { name: "Rename" }).click();
+  await expect(here.getByRole("option").nth(0)).toContainText("Groceries");
+
+  // List view: kind, size and opened columns.
+  await files.getByRole("button", { name: "List" }).click();
+  await expect(files.locator(".pane.list")).toBeVisible();
 
   // On a wide screen the file opens beside Files, in the side window.
-  await device.getByRole("button", { name: "Open in Todo" }).click();
+  await here.getByRole("option", { name: /Todo/ }).dblclick();
   await expect(sideBar(page)).toContainText("Todo");
   await expect(sideFrame(page).getByRole("button", { name: "Add" })).toBeVisible();
   await expect(activeTab(page)).toContainText("Files");
+
+  // Delete: one confirm, Cancel first; then it's gone from this device.
+  await here.getByRole("button", { name: "More for Groceries" }).click();
+  await files.getByRole("menuitem", { name: "Delete…" }).click();
+  await expect(files.getByRole("heading", { name: "Delete Groceries?" })).toBeVisible();
+  await files.getByRole("button", { name: "Delete" }).click();
+  await expect(here.getByRole("option")).toHaveCount(1);
+
+  // The crumb goes back to the hosts.
+  await files.getByRole("button", { name: "Files", exact: true }).click();
+  await expect(files.getByRole("listbox", { name: "Hosts" }).getByRole("option", { name: /This device/ })).toContainText("1 file");
 });
 
 test("another app (any other DID) can't list files", async ({ page }) => {

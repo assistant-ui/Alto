@@ -1114,6 +1114,99 @@ var appos = {
 		/** The Files app only: closes a file all() listed as openWeb to the web. */
 		closeOpenWeb(key) {
 			return ask("appos:files-close-open-web", { key }, 6e4);
+		},
+		/**
+		* The Files app only: renames a file. Names are unique in a folder by name alone; a taken one rejects with
+		* CloudError "name-taken". Resolves to the name it has now.
+		*/
+		async rename(key, name) {
+			return (await ask("appos:files-do", {
+				op: "rename",
+				key,
+				name
+			}, 6e4)).title;
+		},
+		/** The Files app only: moves a file into a folder on its host ("" for the top). */
+		async move(key, folder) {
+			await ask("appos:files-do", {
+				op: "move",
+				key,
+				folder
+			}, 6e4);
+		},
+		/**
+		* The Files app only: deletes a file. Its owner's goes to Trash where its host has one ("trash") and for good
+		* elsewhere ("delete"); anyone else's leaves their view on this device ("remove") and stays for its owner.
+		*/
+		async delete(key) {
+			return (await ask("appos:files-do", {
+				op: "delete",
+				key
+			}, 6e4)).kind;
+		},
+		/** The Files app only: opens the shell's Share sheet on a file (its people, roles and links). */
+		async share(key) {
+			await ask("appos:files-do", {
+				op: "share",
+				key
+			}, 6e4);
+		},
+		/** The Files app only: the files in Trash, newest first. */
+		async trash() {
+			return (await ask("appos:files-do", { op: "trash" }, 6e4)).files;
+		},
+		/** The Files app only: back from Trash, in its folder (or at the top), its name suffixed if it was taken. */
+		async restore(key) {
+			await ask("appos:files-do", {
+				op: "restore",
+				key
+			}, 6e4);
+		},
+		/** The Files app only: deletes a file in Trash for good, for everyone. */
+		async purge(key) {
+			await ask("appos:files-do", {
+				op: "purge",
+				key
+			}, 6e4);
+		},
+		/** The Files app only: deletes every file in Trash for good. */
+		async emptyTrash() {
+			await ask("appos:files-do", { op: "empty" }, 3e5);
+		},
+		/** The Files app only: a host's folders. Folders only organize; sharing is per file. */
+		folders: {
+			async create(host, name, parent = "") {
+				return (await ask("appos:files-do", {
+					op: "mkdir",
+					host,
+					name,
+					parent
+				}, 6e4)).folder;
+			},
+			async rename(host, id, name) {
+				return (await ask("appos:files-do", {
+					op: "folder",
+					host,
+					id,
+					name
+				}, 6e4)).folder;
+			},
+			async move(host, id, parent) {
+				return (await ask("appos:files-do", {
+					op: "folder",
+					host,
+					id,
+					parent
+				}, 6e4)).folder;
+			},
+			/** An empty folder only (CloudError "not-empty" otherwise). */
+			async delete(host, id) {
+				await ask("appos:files-do", {
+					op: "rmdir",
+					host,
+					id
+				}, 6e4);
+			}
 		}
 	},
 	/** Makes a new file of this app (a LiveWorker when it has them) and opens it in its own tab. */

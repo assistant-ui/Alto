@@ -19,6 +19,8 @@ import { readManifest } from "./swbn/manifest";
 /** What the bridge needs to know about the app on the other end. */
 export interface BackendApp {
   did: string;
+  /** The app's name (a new cloud file is named after it). */
+  name?: string;
   version?: string;
   build?: number;
   bundle: ArrayBuffer;
@@ -128,8 +130,9 @@ function cloudSide(app: BackendApp): CloudSide {
 }
 
 /** The app as the backend handle sees it. */
-export const backendApp = (app: { bundleId: string; version?: string; build?: number; bundle: ArrayBuffer }): BackendApp => ({
+export const backendApp = (app: { bundleId: string; name?: string; version?: string; build?: number; bundle: ArrayBuffer }): BackendApp => ({
   did: app.bundleId,
+  ...(app.name ? { name: app.name } : {}),
   version: app.version,
   build: app.build,
   bundle: app.bundle,

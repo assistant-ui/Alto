@@ -22,6 +22,12 @@ export interface LiveWorkerEntry {
   size?: number;
   /** Its owner opened it to the web (docs/backend.md, "Open to the web"). */
   openWeb?: true;
+  /** Someone besides its owner holds a role in it (or it is someone else's, shared with the user). */
+  shared?: true;
+  /** Its name on its host (the owner's Drive in the cloud; docs/backend.md, "Files and folders"). */
+  title?: string;
+  /** The folder it is in there, by id; at the top when absent. */
+  folder?: string;
 }
 
 /**
@@ -54,6 +60,8 @@ export interface LiveWorkerHostRequest {
 /** The app on the other end of the handle. */
 export interface HostedApp {
   did: string;
+  /** Its name: what a new file of it is called until someone renames it. */
+  name?: string;
   /** Its signed bundle (.swbn), for hosts that run its LiveWorker code from it. */
   bundle?: ArrayBuffer;
 }
@@ -196,7 +204,9 @@ export async function createLiveWorker(
     }
     return json({ id, name, role: "owner", host: host.id, ...mark, url: await cloud.link(id) }, 201);
   }
-  const res = await cloud.fetch(`/actors/${name}${home ? "?home" : ""}`, { method: "POST", headers, signal });
+  // ?name=: what the new file is called (the app's name, then " (2)", …) until someone renames it.
+  const q = [home ? "home" : "", app.name ? `name=${encodeURIComponent(app.name)}` : ""].filter(Boolean).join("&");
+  const res = await cloud.fetch(`/actors/${name}${q ? `?${q}` : ""}`, { method: "POST", headers, signal });
   if (!res.ok) return res;
   const made = (await res.json()) as { id: string; name: string; role: Role };
   return json({ ...made, host: CLOUD, ...mark, url: await cloud.link(made.id) }, res.status);

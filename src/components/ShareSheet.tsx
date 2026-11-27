@@ -1,11 +1,12 @@
-// The Share sheet: one for every app's cloud files (Home's file menu, or the
-// app's appos.openShare(id)). Everyone on the file sees who is on it; its
-// owner also removes people and makes, copies and revokes links. The cloud
-// enforces all of it (cloud/acl.ts); this only shows it.
+// The Share sheet: one for every app's cloud files (Home's file menu, the Files
+// app's Share, or the app's appos.openShare(id)). Everyone on the file sees who
+// is on it; its owner also invites people by handle or appOS ID, removes them,
+// and makes, copies and revokes links. Sharing is per file: there are no shared
+// folders. The cloud enforces all of it (cloud/acl.ts); this only shows it.
 import { useCallback, useEffect, useState } from "react";
 import { getApp } from "../lib/apps";
 import { backendApp, shareCall } from "../lib/backend";
-import { bundleHash, shareLink } from "../lib/cloud";
+import { bundleHash, personByHandle, shareLink } from "../lib/cloud";
 import { useSheet } from "./HomeSheets";
 
 type Role = "owner" | "editor" | "viewer";
@@ -142,6 +143,38 @@ export function ShareSheet({ appId, liveWorker, onClose }: { appId: string; live
               );
             })}
           </ul>
+          {state.isOwner && (
+            <form
+              className="share-invite"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                const data = new FormData(form);
+                const who = String(data.get("who") ?? "").trim();
+                const role = data.get("role") === "viewer" ? "viewer" : "editor";
+                if (!who) return;
+                void act(async (b) => {
+                  // A handle (@ada), else an appOS ID as Accounts shows it (ids have a "_", handles never do).
+                  const person = await personByHandle(who).catch((err: unknown) => {
+                    if (!/^[A-Za-z0-9-]*_[A-Za-z0-9_-]+$/.test(who)) throw err;
+                    return { id: who, handle: undefined as string | undefined, name: undefined as string | undefined };
+                  });
+                  await shareCall(b, liveWorker, "_members", "POST", { user: person.id, role });
+                  form.reset();
+                  return `${person.name ?? (person.handle ? `@${person.handle}` : person.id)} can ${role === "editor" ? "edit" : "view"} it now.`;
+                })();
+              }}
+            >
+              <input name="who" aria-label="Invite by handle or appOS ID" placeholder="@handle or appOS ID" autoComplete="off" spellCheck={false} disabled={busy} />
+              <select name="role" aria-label="Role" defaultValue="editor" disabled={busy}>
+                <option value="editor">Editor</option>
+                <option value="viewer">Viewer</option>
+              </select>
+              <button type="submit" disabled={busy}>
+                Invite
+              </button>
+            </form>
+          )}
           {state.isOwner ? (
             <>
               <h3>Links</h3>

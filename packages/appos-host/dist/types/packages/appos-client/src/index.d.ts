@@ -36,14 +36,44 @@ export interface IndexedFile {
     install?: true;
     /** Open to the web (appos.requestOpenWeb()); the Files app closes it with appos.files.closeOpenWeb(key). */
     openWeb?: true;
+    /** The user's role in it, when its host says. The owner renames, moves, shares and deletes it. */
+    role?: "owner" | "editor" | "viewer";
+    /** The folder it is in on its host, by id; at the top when absent. */
+    folder?: string;
 }
-/** appos.files.all(): every host (this device first) and every file. */
+/** A folder on a host (appos.files.all()). `parent` is "" at the top. */
+export interface IndexedFolder {
+    id: string;
+    host: string;
+    name: string;
+    parent: string;
+}
+/**
+ * appos.files.all(): every host (this device first), every file and the hosts' folders. A host with `folders`
+ * keeps folders and names; one with `trash` moves a deleted file to Trash.
+ */
 export interface FileIndex {
     hosts: {
         id: string;
         label: string;
+        folders?: true;
+        trash?: true;
     }[];
     files: IndexedFile[];
+    folders: IndexedFolder[];
+}
+/** A file in Trash (appos.files.trash()): deleted for good at `purgeAt`. */
+export interface TrashedFile {
+    key: string;
+    title: string;
+    app: {
+        did: string;
+        name: string;
+        icon?: string;
+    };
+    host: string;
+    deleted: number;
+    purgeAt: number;
 }
 export interface LiveFile {
     id: string;
@@ -421,6 +451,36 @@ export declare const appos: {
         openInApp(key: string): Promise<void>;
         /** The Files app only: closes a file all() listed as openWeb to the web. */
         closeOpenWeb(key: string): Promise<void>;
+        /**
+         * The Files app only: renames a file. Names are unique in a folder by name alone; a taken one rejects with
+         * CloudError "name-taken". Resolves to the name it has now.
+         */
+        rename(key: string, name: string): Promise<string>;
+        /** The Files app only: moves a file into a folder on its host ("" for the top). */
+        move(key: string, folder: string): Promise<void>;
+        /**
+         * The Files app only: deletes a file. Its owner's goes to Trash where its host has one ("trash") and for good
+         * elsewhere ("delete"); anyone else's leaves their view on this device ("remove") and stays for its owner.
+         */
+        delete(key: string): Promise<"trash" | "delete" | "remove">;
+        /** The Files app only: opens the shell's Share sheet on a file (its people, roles and links). */
+        share(key: string): Promise<void>;
+        /** The Files app only: the files in Trash, newest first. */
+        trash(): Promise<TrashedFile[]>;
+        /** The Files app only: back from Trash, in its folder (or at the top), its name suffixed if it was taken. */
+        restore(key: string): Promise<void>;
+        /** The Files app only: deletes a file in Trash for good, for everyone. */
+        purge(key: string): Promise<void>;
+        /** The Files app only: deletes every file in Trash for good. */
+        emptyTrash(): Promise<void>;
+        /** The Files app only: a host's folders. Folders only organize; sharing is per file. */
+        folders: {
+            create(host: string, name: string, parent?: string): Promise<IndexedFolder>;
+            rename(host: string, id: string, name: string): Promise<IndexedFolder>;
+            move(host: string, id: string, parent: string): Promise<IndexedFolder>;
+            /** An empty folder only (CloudError "not-empty" otherwise). */
+            delete(host: string, id: string): Promise<void>;
+        };
     };
     /** Makes a new file of this app (a LiveWorker when it has them) and opens it in its own tab. */
     newLiveFile(): Promise<{

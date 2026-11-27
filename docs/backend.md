@@ -430,6 +430,8 @@ be turned into calls to it.
   role at once and records the link; a revoked link answers `bad-key`, an
   expired one `link-expired`. People who joined by a revoked link keep
   their role.
+- Invite: the Share sheet (Home, the Files app, `appos.openShare`) takes a handle or an appOS ID ("Handles") and
+  grants with `_members`. Sharing is per file; there are no shared folders.
 - `_members`: `GET` gives `{ owner, members, roles, rev }`, and the owner
   also `via` (each person's link id, `direct`, or null for a grant from
   before links were recorded). `DELETE { user }` by the
@@ -518,9 +520,56 @@ LiveWorker's `size` (bytes, as its runner last measured it, in AppStore's
   app's last erases the origin's storage (boot page `appos:erase`: local
   and session storage, IndexedDB, caches, OPFS, cookies, and the sandbox's
   copy of the bundle). One of several is reported to the app at its next
-  launch (`appos.onLiveFileRemoved`). A cloud live file leaves the device; the
-  LiveWorker and its data stay for its members (LiveWorkers aren't deleted yet).
+  launch (`appos.onLiveFileRemoved`). A cloud LiveWorker its owner deletes goes
+  to Trash (`_delete`; 30 days, then for good); anyone else's leaves only
+  their view on this device, and stays for its owner and members.
 - **Remove** (an app, in Apps): its live files, their data and its code.
+
+## Files and folders
+
+A file's name and folder belong to its host, next to its other records, not to a device. In the cloud each person has
+a **Drive** (`cloud/drive.ts`, one Durable Object per person): their folders `{ id, name, parent }` and, for each
+file they own, `{ app, id, name, folder, named? }`. The app's AppStore stays the truth for which files exist, who
+holds a role and what is in Trash; the Drive only names and places them. (Simon, 2026-11-26: "make the files in
+appOS the actual files", "file names are unique", folders for organizing, sharing per file.)
+
+- **Names** are unique within a folder by name alone, like a filesystem's: no extension or type counts, case
+  doesn't count, and files and folders share a folder's names. A name is one line, at most 120 characters, without
+  `/` or `\`.
+- **New files** take the first free of "<app name>", "<app name> (2)", … at the top (`POST /actors/<Class>?name=`,
+  which the shell sends with the app's name; the class name without it). Making a file never fails on its name.
+- **Rename and move** onto a taken name answer 409 `name-taken`. A folder can't move into itself (`bad-move`), and
+  only an empty one is deleted (`not-empty`): no file goes with a folder.
+- **An app's title** (`appos.setTitle`) renames its file, to the next free name, until a person renames it; then
+  the person's name sticks (`named`).
+- **Trash** frees a name. Restoring takes the name back, or the next free one, in its folder, or at the top when the
+  folder is gone. Delete now (`_purge`) and the 30-day purge forget it.
+- **Someone else's file**, shared with you, shows its owner's name at your top level. Its folder is the owner's.
+- **Routes** (ShellEntry, the signed-in page; `/api/cloud/cli/drive…` takes a CLI's device login the same way):
+
+  | | |
+  |---|---|
+  | `GET /api/cloud/actors` | every app's files (as before), each with `title` (its name), `folder` and `shared` (someone besides the owner is in it), and `folders` |
+  | `GET /api/cloud/drive` | the Drive itself: `{ folders, files }` |
+  | `POST /api/cloud/drive` | `{ op: "rename", app, id, name, auto? }`, `{ op: "move", app, id, folder }`, `{ op: "mkdir", name, parent? }`, `{ op: "folder", id, name?, parent? }`, `{ op: "rmdir", id }` |
+  | `POST /api/cloud/drive/migrate` | `{ dry?, names? }`: names the files a person owned before the Drive (the oldest of a name keeps it; the rest get " (2)", " (3)"), dry unless `dry: false`; `names` gives each app's name by DID |
+
+- **Other hosts and this device** keep no folders yet. The Files app lists their files at the top; this device's
+  names are unique among its files on rename.
+
+## Handles
+
+Each person has a handle in the cloud (`cloud/handles.ts`, one `Directory`): unique, URL-safe (2 to 32 lowercase
+letters, digits or dashes), and changeable. People invite each other by it, and file paths will start with it. The
+id stays what everything is keyed by; a handle only points at it.
+
+- The first `GET /api/cloud/me` claims one from the email's local part ("simon@…" → `simon`, then `simon-2`, …).
+  The auth adapter derives it; the email never gets past it, and none is kept.
+- `PUT /api/cloud/me/handle { handle }` changes it (409 `handle-taken`, `reserved` for the dashboard's own paths,
+  400 `bad-handle`). The old one is free at once. Manage accounts shows it with Change.
+- `GET /api/cloud/people/<handle>` answers `{ id, handle, name?, image? }` (404 `no-person`). The Share sheet's
+  Invite takes a handle or an appOS ID and grants it with `_members`, so `onAccess` hears `granted` as for any
+  grant; a grant also puts the file in the person's files on every device.
 
 ## Shared by link
 

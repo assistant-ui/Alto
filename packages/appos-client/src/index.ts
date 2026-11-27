@@ -137,12 +137,38 @@ export interface IndexedFile {
   install?: true;
   /** Open to the web (appos.requestOpenWeb()); the Files app closes it with appos.files.closeOpenWeb(key). */
   openWeb?: true;
+  /** The user's role in it, when its host says. The owner renames, moves, shares and deletes it. */
+  role?: "owner" | "editor" | "viewer";
+  /** The folder it is in on its host, by id; at the top when absent. */
+  folder?: string;
 }
 
-/** appos.files.all(): every host (this device first) and every file. */
+/** A folder on a host (appos.files.all()). `parent` is "" at the top. */
+export interface IndexedFolder {
+  id: string;
+  host: string;
+  name: string;
+  parent: string;
+}
+
+/**
+ * appos.files.all(): every host (this device first), every file and the hosts' folders. A host with `folders`
+ * keeps folders and names; one with `trash` moves a deleted file to Trash.
+ */
 export interface FileIndex {
-  hosts: { id: string; label: string }[];
+  hosts: { id: string; label: string; folders?: true; trash?: true }[];
   files: IndexedFile[];
+  folders: IndexedFolder[];
+}
+
+/** A file in Trash (appos.files.trash()): deleted for good at `purgeAt`. */
+export interface TrashedFile {
+  key: string;
+  title: string;
+  app: { did: string; name: string; icon?: string };
+  host: string;
+  deleted: number;
+  purgeAt: number;
 }
 
 export interface LiveFile {
@@ -1178,6 +1204,60 @@ export const appos = {
     /** The Files app only: closes a file all() listed as openWeb to the web. */
     closeOpenWeb(key: string): Promise<void> {
       return ask<void>("appos:files-close-open-web", { key }, 60_000);
+    },
+    /**
+     * The Files app only: renames a file. Names are unique in a folder by name alone; a taken one rejects with
+     * CloudError "name-taken". Resolves to the name it has now.
+     */
+    async rename(key: string, name: string): Promise<string> {
+      return (await ask<{ title: string }>("appos:files-do", { op: "rename", key, name }, 60_000)).title;
+    },
+    /** The Files app only: moves a file into a folder on its host ("" for the top). */
+    async move(key: string, folder: string): Promise<void> {
+      await ask("appos:files-do", { op: "move", key, folder }, 60_000);
+    },
+    /**
+     * The Files app only: deletes a file. Its owner's goes to Trash where its host has one ("trash") and for good
+     * elsewhere ("delete"); anyone else's leaves their view on this device ("remove") and stays for its owner.
+     */
+    async delete(key: string): Promise<"trash" | "delete" | "remove"> {
+      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key }, 60_000)).kind;
+    },
+    /** The Files app only: opens the shell's Share sheet on a file (its people, roles and links). */
+    async share(key: string): Promise<void> {
+      await ask("appos:files-do", { op: "share", key }, 60_000);
+    },
+    /** The Files app only: the files in Trash, newest first. */
+    async trash(): Promise<TrashedFile[]> {
+      return (await ask<{ files: TrashedFile[] }>("appos:files-do", { op: "trash" }, 60_000)).files;
+    },
+    /** The Files app only: back from Trash, in its folder (or at the top), its name suffixed if it was taken. */
+    async restore(key: string): Promise<void> {
+      await ask("appos:files-do", { op: "restore", key }, 60_000);
+    },
+    /** The Files app only: deletes a file in Trash for good, for everyone. */
+    async purge(key: string): Promise<void> {
+      await ask("appos:files-do", { op: "purge", key }, 60_000);
+    },
+    /** The Files app only: deletes every file in Trash for good. */
+    async emptyTrash(): Promise<void> {
+      await ask("appos:files-do", { op: "empty" }, 300_000);
+    },
+    /** The Files app only: a host's folders. Folders only organize; sharing is per file. */
+    folders: {
+      async create(host: string, name: string, parent = ""): Promise<IndexedFolder> {
+        return (await ask<{ folder: IndexedFolder }>("appos:files-do", { op: "mkdir", host, name, parent }, 60_000)).folder;
+      },
+      async rename(host: string, id: string, name: string): Promise<IndexedFolder> {
+        return (await ask<{ folder: IndexedFolder }>("appos:files-do", { op: "folder", host, id, name }, 60_000)).folder;
+      },
+      async move(host: string, id: string, parent: string): Promise<IndexedFolder> {
+        return (await ask<{ folder: IndexedFolder }>("appos:files-do", { op: "folder", host, id, parent }, 60_000)).folder;
+      },
+      /** An empty folder only (CloudError "not-empty" otherwise). */
+      async delete(host: string, id: string): Promise<void> {
+        await ask("appos:files-do", { op: "rmdir", host, id }, 60_000);
+      },
     },
   },
   /** Makes a new file of this app (a LiveWorker when it has them) and opens it in its own tab. */

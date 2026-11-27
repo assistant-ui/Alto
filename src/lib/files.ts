@@ -9,7 +9,7 @@ import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
 import { fetchBundle, getApp, installBundle, listApps, type AppSummary, type InstalledApp } from "./apps";
 import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, type TrashEntry } from "./backend";
-import { CloudError, cloudFiles, loadAccount } from "./cloud";
+import { CloudError, cloudTree, loadAccount, type CloudFolder } from "./cloud";
 import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, newLiveFile, type Eraser, type LiveFile } from "./live-files";
 import { innerBundle, isSigned, parseSignedBundle } from "./swbn/integrity";
 import { readManifest } from "./swbn/manifest";
@@ -42,7 +42,14 @@ export interface HomeFile {
   size?: number;
   /** Open to the web: requests from anywhere reach it (docs/backend.md, "Open to the web"). */
   openWeb?: true;
+  /** Someone besides its owner holds a role in it. */
+  shared?: true;
+  /** The folder it is in on its host, by id (at the top when absent; docs/backend.md, "Files and folders"). */
+  folder?: string;
 }
+
+/** What a host says of a file besides its entry: its name there and its folder. */
+export type HostName = Pick<HostFile, "title" | "folder">;
 
 export const hostLabel = (host: FileHost) => (host === DEVICE ? "This device" : host === CLOUD ? "appOS cloud" : host);
 
@@ -59,9 +66,17 @@ export function fileLocation(f: Pick<HomeFile, "host" | "role" | "liveFile" | "w
  * entry per file, most recently opened first. A live file of a LiveWorker is that
  * LiveWorker's file; LiveWorkers no host lists any more still show from their live file.
  * `others`: hosts' files of apps not on this device, shown with the app their
- * host names.
+ * host names. `named`: each file's name and folder as its host keeps them (the
+ * cloud's Drive); a host's name wins over this device's.
  */
-export function homeFiles(apps: AppSummary[], liveFiles: LiveFile[], liveWorkers: Map<string, LiveWorkerEntry[]>, hidden: ReadonlySet<string> = new Set(), others: HostFile[] = []): HomeFile[] {
+export function homeFiles(
+  apps: AppSummary[],
+  liveFiles: LiveFile[],
+  liveWorkers: Map<string, LiveWorkerEntry[]>,
+  hidden: ReadonlySet<string> = new Set(),
+  others: HostFile[] = [],
+  named: ReadonlyMap<string, HostName> = new Map(),
+): HomeFile[] {
   const byId = new Map(apps.map((a) => [a.id, a]));
   const out = new Map<string, HomeFile>();
   const installed = new Set(apps.map((a) => a.bundleId));
@@ -69,7 +84,7 @@ export function homeFiles(apps: AppSummary[], liveFiles: LiveFile[], liveWorkers
     const ref = parseLiveWorkerId(f.id);
     if (!ref || installed.has(f.app.did)) continue;
     const app = { id: "", key: f.app.did, bundleId: f.app.did, name: f.app.name ?? f.name, size: 0, addedAt: 0 } as AppSummary;
-    out.set(f.id, { key: f.id, app, title: app.name, host: ref.host, liveWorker: f.id, role: f.role, ...(f.home ? { home: true as const } : {}), install: f.app });
+    out.set(f.id, { key: f.id, app, title: f.title || app.name, host: ref.host, liveWorker: f.id, role: f.role, ...(f.home ? { home: true as const } : {}), install: f.app, ...placed(f) });
   }
   for (const g of liveFiles) {
     const app = byId.get(g.app);
@@ -89,10 +104,11 @@ export function homeFiles(apps: AppSummary[], liveFiles: LiveFile[], liveWorkers
       const ref = parseLiveWorkerId(e.id);
       if (!ref) continue;
       const had = out.get(e.id);
+      const n = named.get(e.id);
       out.set(e.id, {
         key: e.id,
         app,
-        title: had?.liveFile?.title || app.name,
+        title: n?.title || had?.liveFile?.title || app.name,
         host: ref.host,
         liveWorker: e.id,
         role: e.role,
@@ -100,6 +116,8 @@ export function homeFiles(apps: AppSummary[], liveFiles: LiveFile[], liveWorkers
         ...(e.home ? { home: true as const } : {}),
         ...(typeof e.size === "number" ? { size: e.size } : {}),
         ...(e.openWeb ? { openWeb: true as const } : {}),
+        ...(e.shared ? { shared: true as const } : {}),
+        ...placed(n ?? {}),
       });
     }
   }
@@ -109,18 +127,35 @@ export function homeFiles(apps: AppSummary[], liveFiles: LiveFile[], liveWorkers
   return [...out.values()].filter((f) => !f.liveWorker || (!inWorkspace.has(f.liveWorker) && !hidden.has(f.liveWorker))).sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
 }
 
+const placed = (f: HostName): Pick<HomeFile, "folder"> => (f.folder ? { folder: f.folder } : {});
+
+/** A folder on a host (the cloud's Drive; docs/backend.md, "Files and folders"). */
+export interface HostFolder extends CloudFolder {
+  host: FileHost;
+}
+
 /**
  * Every installed app's LiveWorkers and its cloud Trash, by app id (apps from a
- * URL have none), and `others`: every host's files of apps not on this device.
+ * URL have none), `others`: every host's files of apps not on this device, and
+ * `named` and `folders`: each file's name and folder on its host, and the hosts' folders.
  */
-export async function listAllLiveWorkers(): Promise<{ actors: Map<string, LiveWorkerEntry[]>; trash: Map<string, TrashEntry[]>; others: HostFile[] }> {
+export async function listAllLiveWorkers(): Promise<{
+  actors: Map<string, LiveWorkerEntry[]>;
+  trash: Map<string, TrashEntry[]>;
+  others: HostFile[];
+  named: Map<string, HostName>;
+  folders: HostFolder[];
+}> {
   const apps = await listApps();
   const installed = new Set(apps.map((a) => a.bundleId));
   // A host that doesn't answer (or predates GET /files) lists nothing.
-  const others = Promise.all([
-    loadAccount().then((a) => (a.status === "signed-in" ? cloudFiles() : [])).catch(() => []),
-    ...liveWorkerHosts().map((h) => h.files().catch(() => [])),
-  ]).then((l) => l.flat().filter((f) => !installed.has(f.app.did)));
+  const listed = Promise.all([
+    loadAccount()
+      .then((a) => (a.status === "signed-in" ? cloudTree() : { files: [], folders: [] }))
+      .catch(() => ({ files: [] as HostFile[], folders: [] as CloudFolder[] })),
+    ...liveWorkerHosts().map((h) => h.files().then((files) => ({ files, folders: [] as CloudFolder[] }), () => ({ files: [] as HostFile[], folders: [] as CloudFolder[] }))),
+  ]);
+  const others = listed.then((l) => l.flatMap((x) => x.files).filter((f) => !installed.has(f.app.did)));
   const lists = await Promise.all(
     apps
       .filter((a) => !a.remote)
@@ -130,7 +165,11 @@ export async function listAllLiveWorkers(): Promise<{ actors: Map<string, LiveWo
         return [a.id, b ? await listLiveWorkers(b) : [], b ? await listTrash(b) : []] as const;
       }),
   );
-  return { actors: new Map(lists.map(([id, l]) => [id, l])), trash: new Map(lists.map(([id, , t]) => [id, t])), others: await others };
+  const all = await listed;
+  const named = new Map(all.flatMap((x) => x.files).filter((f) => f.title || f.folder).map((f) => [f.id, { title: f.title, folder: f.folder }]));
+  // The cloud's are the first list; other hosts keep no folders yet.
+  const folders = all[0]!.folders.map((f) => ({ ...f, host: CLOUD }));
+  return { actors: new Map(lists.map(([id, l]) => [id, l])), trash: new Map(lists.map(([id, , t]) => [id, t])), others: await others, named, folders };
 }
 
 /** Gets the app a host named for one of its files: its bundle, or the newest build its update feed lists. */
@@ -328,20 +367,37 @@ export interface IndexedFile {
   install?: true;
   /** Open to the web; the Files app closes it with appos.files.closeOpenWeb(key). */
   openWeb?: true;
+  /** The user's role in it, when its host says (owner: they rename, move, share and delete it). */
+  role?: Role;
+  /** The folder it is in on its host, by id; at the top when absent. */
+  folder?: string;
+}
+
+/** A folder on a host. `parent` is "" at the top. */
+export interface IndexedFolder {
+  id: string;
+  host: FileHost;
+  name: string;
+  parent: string;
 }
 
 export interface FileIndex {
-  /** Every place files can be: this device, the appOS cloud, then each saved host. */
-  hosts: { id: FileHost; label: string }[];
+  /**
+   * Every place files can be: this device, the appOS cloud, then each saved host. `folders`: the host keeps
+   * folders and names (the cloud); `trash`: deleting there moves a file to Trash.
+   */
+  hosts: { id: FileHost; label: string; folders?: true; trash?: true }[];
   files: IndexedFile[];
+  folders: IndexedFolder[];
 }
 
 /** What appos.files.all() answers: every file, read-only, and every host, this device first. */
-export function fileIndex(files: HomeFile[], savedHosts: string[]): FileIndex {
+export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[] = []): FileIndex {
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
-    hosts: ids.map((id) => ({ id, label: hostLabel(id) })),
+    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const } : {}) })),
+    folders: folders.map((f) => ({ id: f.id, host: f.host, name: f.name, parent: f.parent })),
     files: files.map((f) => ({
       key: f.key,
       title: f.title,
@@ -351,17 +407,26 @@ export function fileIndex(files: HomeFile[], savedHosts: string[]): FileIndex {
       location: fileLocation(f),
       ...(f.size !== undefined ? { size: f.size } : {}),
       ...(f.at !== undefined ? { at: f.at } : {}),
-      ...(f.liveFile?.live || (f.role && f.role !== "owner") ? { shared: true as const } : {}),
+      ...(f.liveFile?.live || f.shared || (f.role && f.role !== "owner") ? { shared: true as const } : {}),
       ...(f.workspace ? { workspace: f.workspace.length } : {}),
       ...(f.install ? { install: true as const } : {}),
       ...(f.openWeb ? { openWeb: true as const } : {}),
+      ...(f.role ? { role: f.role } : {}),
+      ...(f.folder ? { folder: f.folder } : {}),
     })),
   };
 }
 
-/** Every file, as Home lists them: this device's live files and every host's LiveWorkers, without Trash and what was removed from Home. */
-export async function loadAllFiles(): Promise<HomeFile[]> {
+/**
+ * Every file, as Home lists them: this device's live files and every host's LiveWorkers, without Trash and what was
+ * removed from Home; with the hosts' folders and Trash.
+ */
+export async function loadFileTree(): Promise<{ files: HomeFile[]; folders: HostFolder[]; trash: TrashFile[] }> {
   const [apps, liveFiles, hidden, all] = await Promise.all([listApps(), listLiveFiles(), hiddenLiveWorkers(), listAllLiveWorkers()]);
-  const trashed = trashFiles(apps, all.trash).map((t) => t.key);
-  return homeFiles(apps, liveFiles, all.actors, new Set([...hidden, ...trashed]), all.others);
+  const trash = trashFiles(apps, all.trash);
+  return { files: homeFiles(apps, liveFiles, all.actors, new Set([...hidden, ...trash.map((t) => t.key)]), all.others, all.named), folders: all.folders, trash };
+}
+
+export async function loadAllFiles(): Promise<HomeFile[]> {
+  return (await loadFileTree()).files;
 }

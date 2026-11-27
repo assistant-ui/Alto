@@ -51,9 +51,10 @@ test("create a LiveWorker in the cloud, open it, and read claims; grants and inv
 
   // list(): every LiveWorker the user owns or holds a role in, with its size once its runner measured it (the Files app shows it).
   const size = expect.any(Number);
-  expect((await alice.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "owner", size }]);
-  expect((await bob.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "viewer", size }]);
-  expect((await dave.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "editor", size }]);
+  // shared: someone besides its owner is in it.
+  expect((await alice.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "owner", size, shared: true }]);
+  expect((await bob.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "viewer", size, shared: true }]);
+  expect((await dave.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "editor", size, shared: true }]);
 
   // Revoke.
   await alice.json(`${base}/_members`, { method: "DELETE", body: JSON.stringify({ user: b }) });
@@ -161,8 +162,9 @@ test("the shell's /api/cloud/actors: the person's LiveWorkers of every app, each
   const src = (app: { did: string; hash: string }) => `/api/cloud/bundles/${encodeURIComponent(app.did)}/${app.hash}`;
   expect(list.files).toEqual(
     expect.arrayContaining([
-      { id: x, name: "Probe", role: "owner", app: { did: one.did, src: src(one) } },
-      { id: y, name: "Probe", role: "owner", app: { did: two.did, src: src(two) } },
+      // Named in the person's files, unique by name alone across apps (cloud/drive.ts).
+      { id: x, name: "Probe", role: "owner", title: "Probe", app: { did: one.did, src: src(one) } },
+      { id: y, name: "Probe", role: "owner", title: "Probe (2)", app: { did: two.did, src: src(two) } },
     ]),
   );
   expect(list.files).toHaveLength(2);

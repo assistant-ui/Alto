@@ -281,10 +281,39 @@ export async function appToken(did: string, fresh = false): Promise<AppToken> {
   }
 }
 
-/** The signed-in person's cloud LiveWorkers of every app, each with its app (src: its newest build here). */
-export async function cloudFiles(): Promise<HostFile[]> {
-  const { files } = await cloudJson<{ files: HostFile[] }>("/actors");
-  return files.map((f) => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } }));
+/** A folder in the person's cloud files (cloud/drive.ts). `parent` is "" at the top. */
+export interface CloudFolder {
+  id: string;
+  name: string;
+  parent: string;
+}
+
+/**
+ * The signed-in person's cloud LiveWorkers of every app, each with its app (src: its newest build here), its name
+ * and folder, and their folders (docs/backend.md, "Files and folders").
+ */
+export async function cloudTree(): Promise<{ files: HostFile[]; folders: CloudFolder[] }> {
+  const { files, folders } = await cloudJson<{ files: HostFile[]; folders?: CloudFolder[] }>("/actors");
+  return { files: files.map((f) => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } })), folders: folders ?? [] };
+}
+
+/** One change to the person's cloud files (cloud/drive.ts): rename, move, mkdir, folder, rmdir. Throws the cloud's refusal. */
+export function driveChange(op: Record<string, unknown>): Promise<{ file?: { name: string; folder: string }; folder?: CloudFolder }> {
+  return cloudJson("/drive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(op) });
+}
+
+/** The person's handle (cloud/handles.ts), claimed the first time; null signed out. */
+export async function myHandle(): Promise<string | null> {
+  return (await cloudJson<{ handle?: string }>("/me")).handle ?? null;
+}
+
+export async function setMyHandle(handle: string): Promise<string> {
+  return (await cloudJson<{ handle: string }>("/me/handle", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ handle }) })).handle;
+}
+
+/** Who a handle names, to invite them: their id and what appOS shows of them. Throws CloudError "no-person". */
+export function personByHandle(handle: string): Promise<{ id: string; handle: string; name?: string; image?: string }> {
+  return cloudJson(`/people/${encodeURIComponent(handle.trim().replace(/^@/, ""))}`);
 }
 
 export async function notifications(): Promise<{ app: string; title: string; body?: string; at: number }[]> {

@@ -17,6 +17,8 @@
 //   AppStore    one per app DID: verified bundles by hash, LiveWorker quotas
 //   KeyStore    one: the platform key that signs app tokens
 //   Inbox       one per user: notifications apps sent them
+//   Drive       one per user: their folders, and the name and folder of each file they own (drive.ts)
+//   Directory   one: handles, each person's unique name here (handles.ts)
 //   AiAccount   one per user: their AI key (encrypted) and each app's spend limit (ai-account.ts)
 //   ShareRoom   one per shared canvas frame: relays the owner's screen to guests (share.ts)
 //   LiveFile    one per live file: no owner, the link is the key; text + live sync (livefile.ts)
@@ -61,6 +63,7 @@ import {
 import {
   GrantError,
   liveWorkerId,
+  parseLiveWorkerId,
   applyGrant,
   grantsFrom,
   isGrantRole,
@@ -86,6 +89,8 @@ import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
 import { isAiKey } from "./ai-keys";
 import { NO_KEY_MESSAGE, costMicros, overLimitMessage } from "../src/lib/ai-spend";
 import { SecretsError, verifySecrets } from "./secrets";
+import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
+import { Directory as HandleDirectory, HandleError, cleanHandle } from "./handles";
 import {
   TOKEN_LIFETIME_S,
   TokenError,
@@ -427,13 +432,14 @@ export class AppStore extends DurableObject<Env> {
   /** Deletes for good every LiveWorker in Trash for 30 days at `now`; how many. */
   async purge(now: number): Promise<number> {
     const did = this.ctx.storage.kv.get<string>("did");
-    const rows = this.ctx.storage.sql.exec(`SELECT class, name, deleted FROM rooms WHERE deleted IS NOT NULL`).toArray();
+    const rows = this.ctx.storage.sql.exec(`SELECT class, name, owner, deleted FROM rooms WHERE deleted IS NOT NULL`).toArray();
     let n = 0;
     for (const r of rows) {
       if (!did || !trashExpired(r.deleted as number, now)) continue;
       const target: InstanceTarget = { kind: "actor", className: r.class as string, name: r.name as string, path: "/" };
       await this.ctx.exports.AppRunner.getByName(instanceName(did, target)).platformPurge();
       this.forget(target.className, target.name);
+      await this.ctx.exports.Drive.getByName(r.owner as string).forget(did, liveWorkerId({ host: "cloud", name: target.className, key: target.name }));
       n++;
     }
     if (n) log("trash-purged", { app: did, n });
@@ -560,24 +566,51 @@ export class AppStore extends DurableObject<Env> {
     this.ctx.storage.sql.exec(`UPDATE rooms SET size = ? WHERE class = ? AND name = ?`, size, className, name);
   }
 
-  /** The LiveWorkers a user owns or holds a role in, newest owned first, with their size once measured. */
-  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true }[] {
+  /**
+   * The LiveWorkers a user owns or holds a role in, newest owned first, with their size once measured. `shared`: an
+   * owned one has someone else in it. `owner`: whose a granted one is (their Drive names it).
+   */
+  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true; shared?: true; owner?: string }[] {
     const sql = this.ctx.storage.sql;
-    const out: { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true }[] = [];
+    const out: ReturnType<AppStore["liveWorkersOf"]> = [];
     const home = this.homeOf(user);
     const size = (r: Record<string, unknown>) => ({ ...(typeof r.size === "number" ? { size: r.size } : {}), ...(r.open_web === 1 ? { openWeb: true as const } : {}) });
-    for (const r of sql.exec(`SELECT class, name, size, open_web FROM rooms WHERE owner = ? AND deleted IS NULL ORDER BY rowid DESC`, user).toArray()) {
+    const owned = sql.exec(
+      `SELECT r.class, r.name, r.size, r.open_web, EXISTS (SELECT 1 FROM grants g WHERE g.class = r.class AND g.name = r.name) AS shared FROM rooms r WHERE r.owner = ? AND r.deleted IS NULL ORDER BY r.rowid DESC`,
+      user,
+    );
+    for (const r of owned.toArray()) {
       const isHome = !!home && home.className === r.class && home.name === r.name;
-      out.push({ id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: "owner", ...(isHome && { home: true as const }), ...size(r) });
+      out.push({
+        id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }),
+        name: r.class as string,
+        role: "owner",
+        ...(isHome && { home: true as const }),
+        ...size(r),
+        ...(r.shared ? { shared: true as const } : {}),
+      });
     }
     const granted = sql.exec(
-      `SELECT g.class, g.name, g.role, r.size, r.open_web FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
+      `SELECT g.class, g.name, g.role, r.owner, r.size, r.open_web FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
       user,
     );
     for (const r of granted.toArray()) {
-      out.push({ id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: r.role as Role, ...size(r) });
+      out.push({ id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: r.role as Role, ...size(r), shared: true, owner: r.owner as string });
     }
     return out;
+  }
+
+  /** Every LiveWorker a user owns, Trash too, oldest first: what the Drive migration names. */
+  ownedBy(user: string): { id: string; title?: string; deleted?: number; order: number }[] {
+    return this.ctx.storage.sql
+      .exec(`SELECT rowid, class, name, title, deleted FROM rooms WHERE owner = ? ORDER BY rowid`, user)
+      .toArray()
+      .map((r) => ({
+        id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }),
+        ...(r.title ? { title: r.title as string } : {}),
+        ...(typeof r.deleted === "number" ? { deleted: r.deleted } : {}),
+        order: r.rowid as number,
+      }));
   }
 
   #write(hash: string, kind: string, bytes: Uint8Array) {
@@ -810,6 +843,86 @@ export class Inbox extends DurableObject<Env> {
   }
   profile(): Profile | null {
     return this.ctx.storage.kv.get<Profile>("profile") ?? null;
+  }
+}
+
+// --- Drive: one person's file tree here (drive.ts). The AppStores stay the truth for which files exist.
+
+export class Drive extends DurableObject<Env> {
+  #tree = new Tree(this.ctx.storage.sql);
+  list() {
+    return this.#tree.list();
+  }
+  /** A file they just made: named after its app (or what its maker asked for), the first free name at the top. */
+  add(app: string, id: string, base: string): DriveFile {
+    return this.#tree.add(app, id, base, Date.now());
+  }
+  names(ids: { app: string; id: string }[]): (DriveFile | null)[] {
+    return ids.map((f) => this.#tree.get(f.app, f.id) ?? null);
+  }
+  trash(app: string, id: string) {
+    this.#tree.trash(app, id, Date.now());
+  }
+  restore(app: string, id: string) {
+    return this.#tree.restore(app, id) ?? null;
+  }
+  forget(app: string, id: string) {
+    this.#tree.forget(app, id);
+  }
+  migrate(files: Unnamed[], write: boolean): Assignment[] {
+    return this.#tree.migrate(files, Date.now(), write);
+  }
+  /** One change a person (or their app) asked for; a DriveError comes back as { error } so it crosses RPC whole. */
+  change(op: DriveOp): { file?: DriveFile; folder?: Folder; error?: { code: string; message: string; status: number } } {
+    try {
+      const t = this.#tree;
+      switch (op.op) {
+        case "rename":
+          return { file: t.rename(op.app, op.id, op.name, { auto: op.auto === true }) };
+        case "move":
+          return { file: t.move(op.app, op.id, op.folder) };
+        case "mkdir":
+          return { folder: t.mkdir(op.name, op.parent, Date.now()) };
+        case "folder":
+          return { folder: t.updateFolder(op.id, { name: op.name, parent: op.parent }) };
+        case "rmdir":
+          t.rmdir(op.id);
+          return {};
+      }
+    } catch (e) {
+      if (e instanceof DriveError) return { error: { code: e.code, message: e.message, status: e.status } };
+      throw e;
+    }
+  }
+}
+
+export type DriveOp =
+  | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean }
+  | { op: "move"; app: string; id: string; folder: string }
+  | { op: "mkdir"; name: unknown; parent: string }
+  | { op: "folder"; id: string; name?: unknown; parent?: string }
+  | { op: "rmdir"; id: string };
+
+// --- Directory: handles (handles.ts). One for the host ("all").
+
+export class Directory extends DurableObject<Env> {
+  #dir = new HandleDirectory(this.ctx.storage.sql);
+  claim(user: string, suggested: string | undefined): string {
+    return this.#dir.claim(user, suggested, Date.now());
+  }
+  handleOf(user: string): string | null {
+    return this.#dir.handleOf(user);
+  }
+  userOf(handle: string): string | null {
+    return this.#dir.userOf(handle);
+  }
+  set(user: string, handle: unknown): { handle?: string; error?: { code: string; message: string; status: number } } {
+    try {
+      return { handle: this.#dir.set(user, handle, Date.now()) };
+    } catch (e) {
+      if (e instanceof HandleError) return { error: { code: e.code, message: e.message, status: e.status } };
+      throw e;
+    }
   }
 }
 
@@ -1165,6 +1278,7 @@ export class AppRunner extends DurableObject<Env> {
       // Its live connections end with it.
       this.#stopFacet();
       await store.trash(meta.app, meta.className, meta.name, meta.owner, title, deleted);
+      await this.#drive(meta).trash(meta.app, this.#id(meta));
       log("actor-trashed", { app: meta.app, class: meta.className });
       return json({ deleted });
     }
@@ -1172,13 +1286,24 @@ export class AppRunner extends DurableObject<Env> {
       const { deleted: _, ...rest } = meta;
       this.#kv.put("meta", rest);
       await store.restore(meta.className, meta.name);
+      const named: DriveFile | null = await this.#drive(meta).restore(meta.app, this.#id(meta));
       // Its schedules waited in Trash (alarm()): the ones due by now run next.
       await this.#schedules.arm();
-      return json({ restored: true });
+      return json({ restored: true, ...(named ? { title: named.name } : {}) });
     }
     await this.platformPurge();
     await store.forget(meta.className, meta.name);
+    await this.#drive(meta).forget(meta.app, this.#id(meta));
     return json({ purged: true });
+  }
+
+  /** Its owner's file tree (drive.ts), which names and places it. */
+  #drive(meta: Meta) {
+    return this.ctx.exports.Drive.getByName(meta.owner);
+  }
+
+  #id(meta: Meta) {
+    return liveWorkerId({ host: "cloud", name: meta.className, key: meta.name });
   }
 
   /** Deletes this LiveWorker and its data for good: Trash after 30 days, or Delete now. */
@@ -1724,6 +1849,8 @@ export class AppRunner extends DurableObject<Env> {
     this.#kv.put("grant-via", vias);
     if ((role !== null || was) && !this.#ever()[user]) this.#kv.put("ever", { ...this.#ever(), [user]: Date.now() });
     await this.#store(meta.app).setGrant(meta.className, meta.name, user, role);
+    // So the file is in their files on every device from now on (ShellEntry GET /actors), opened or not.
+    if (role !== null && !was) await this.ctx.exports.Inbox.getByName(user).noteApp(meta.app);
     const rev = this.#bump();
     const type: AccessType = how.type ?? (role === null ? "revoked" : was ? "role" : "granted");
     if (role === was && type !== "revoked" && type !== "left") return;
@@ -2373,10 +2500,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (target.kind === "whoami") return json({ user: claims.sub, app: claims.aud });
     if (target.kind === "actors") {
       if (request.method !== "GET") return fail("method", "GET.", 405);
-      const liveWorkers = await this.ctx.exports.AppStore.getByName(claims.aud).liveWorkersOf(claims.sub);
+      const liveWorkers: ReturnType<AppStore["liveWorkersOf"]> = await this.ctx.exports.AppStore.getByName(claims.aud).liveWorkersOf(claims.sub);
       // So the user's other devices list them without the app (ShellEntry GET /actors).
       if (liveWorkers.length) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(claims.aud);
-      return json({ actors: liveWorkers });
+      // Whose a shared one is stays the shell's (it names the file from their Drive).
+      return json({ actors: liveWorkers.map(({ owner: _, ...a }) => a) });
     }
     if (target.kind === "trash") {
       // Tests only: the 30-day purge, at a time the test names.
@@ -2430,6 +2558,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       new Request(url, { method: request.method, headers, body: request.body, redirect: "manual" }),
     );
     if (target.kind === "create" && res.ok) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(claims.aud);
+    if (target.kind === "create" && res.status === 201) {
+      // A new file: named after its app (?name=, the shell sends the app's name) at the top of its owner's files.
+      await this.ctx.exports.Drive.getByName(claims.sub).add(claims.aud, liveWorkerId({ host: "cloud", name: instance.className, key: instance.name }), baseName(url.searchParams.get("name"), instance.className));
+    }
     if (target.kind === "create" && url.searchParams.has("home") && res.status === 201) {
       // Two first opens at once: the one marked first is the home file.
       const home = await this.ctx.exports.AppStore.getByName(claims.aud).setHome(claims.sub, instance.className, instance.name);
@@ -2581,18 +2713,51 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   /** The person a verified accounts token names, with the name and avatar it carries. */
-  async #person(request: Request): Promise<({ sub: string } & Profile) | undefined> {
+  async #person(request: Request): Promise<({ sub: string; handle?: string } & Profile) | undefined> {
     const auth = request.headers.get("authorization");
     if (!auth?.startsWith("Bearer ")) return undefined;
     // This host's auth adapter (cloud/auth.ts): assistant-ui accounts.
     // Shared between requests, safely (cloud/auth.ts, sharedVerify): this request is kept alive until its verify is done.
     verifyShared ??= sharedVerify(() => accountsAuth({ issuer: this.env.AUI_ISSUER, audience: this.env.AUI_AUDIENCE }), (error) => log("verify-retry", { error }));
     const p = await verifyShared(auth.slice(7), (promise) => this.ctx.waitUntil(promise));
-    return p ? { sub: p.id, name: p.name, image: p.image } : undefined;
+    return p ? { sub: p.id, name: p.name, image: p.image, handle: p.handle } : undefined;
   }
 
   async #user(request: Request): Promise<string | undefined> {
     return (await this.#person(request))?.sub;
+  }
+
+  /**
+   * The person's file tree (cloud/drive.ts). GET /drive: their folders and files' names. POST /drive { op, … }:
+   * rename, move, mkdir, folder (rename or move one), rmdir. POST /drive/migrate { dry?, names? }: names the files
+   * they owned before the Drive (names: an app's name by DID, else the class), dry by default.
+   */
+  async #drive(request: Request, path: string, user: string): Promise<Response> {
+    const drive = this.ctx.exports.Drive.getByName(user);
+    if (path === "/drive" && request.method === "GET") return json(await drive.list());
+    const body = request.method === "POST" ? ((await request.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    if (path === "/drive" && request.method === "POST") {
+      const op = driveOp(body);
+      if (!op) return fail("bad-request", "Send { op: rename | move | mkdir | folder | rmdir, … }.", 400);
+      const r: ReturnType<Drive["change"]> = await drive.change(op);
+      return r.error ? fail(r.error.code, r.error.message, r.error.status) : json(r);
+    }
+    if (path === "/drive/migrate" && request.method === "POST") {
+      const names = (body?.names && typeof body.names === "object" ? body.names : {}) as Record<string, unknown>;
+      const apps = (await this.ctx.exports.Inbox.getByName(user).apps()) as string[];
+      const files: Unnamed[] = [];
+      for (const did of apps) {
+        const owned: ReturnType<AppStore["ownedBy"]> = await this.ctx.exports.AppStore.getByName(did).ownedBy(user);
+        for (const f of owned) {
+          files.push({ id: f.id, app: did, base: f.title ?? baseName(names[did], parseLiveWorkerId(f.id)!.name), order: f.order, ...(f.deleted !== undefined ? { trashed: f.deleted } : {}) });
+        }
+      }
+      const write = body?.dry === false;
+      const assigned: Assignment[] = await drive.migrate(files, write);
+      log("drive-migrate", { write, n: assigned.length, renamed: assigned.filter((a) => a.name !== a.from).length });
+      return json({ dry: !write, assigned });
+    }
+    return fail("not-found", "Not found", 404);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -2699,8 +2864,33 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const user = person?.sub;
     const shared = await shareRoute(request, path, user, this.ctx.exports);
     if (shared) return shared;
-    if (path === "/me" && request.method === "GET") return json({ user: user ?? null });
+    if (path === "/me" && request.method === "GET") {
+      // Their handle (cloud/handles.ts), claimed from their email's local part the first time.
+      return json({ user: user ?? null, ...(user ? { handle: await this.ctx.exports.Directory.getByName("all").claim(user, person!.handle) } : {}) });
+    }
     if (!user) return fail("signed-out", "Sign in with assistant-ui.", 401);
+    if (path === "/me/handle" && request.method === "PUT") {
+      const body = (await request.json().catch(() => null)) as { handle?: unknown } | null;
+      const r: { handle?: string; error?: { code: string; message: string; status: number } } = await this.ctx.exports.Directory.getByName("all").set(user, body?.handle);
+      return r.error ? fail(r.error.code, r.error.message, r.error.status) : json({ handle: r.handle });
+    }
+    const who = /^\/people\/([^/]+)$/.exec(path);
+    if (who && request.method === "GET") {
+      // Invite by handle: the person it names, with what appOS shows of them. Never an email.
+      let handle: string;
+      try {
+        handle = cleanHandle(decodeURIComponent(who[1]));
+      } catch {
+        return fail("no-person", "No one has that handle.", 404);
+      }
+      const id: string | null = await this.ctx.exports.Directory.getByName("all").userOf(handle);
+      if (!id) return fail("no-person", `No one has the handle @${handle}.`, 404);
+      const profile: Profile | null = await this.ctx.exports.Inbox.getByName(id).profile().catch(() => null);
+      return json({ id, handle, ...(profile?.name ? { name: profile.name } : {}), ...(profile?.image ? { image: profile.image } : {}) });
+    }
+    // The person's file tree (cloud/drive.ts): the page's, or a CLI's on their device login.
+    const drive = path === "/drive" || path.startsWith("/drive/") ? path : path === "/cli/drive" || path.startsWith("/cli/drive/") ? path.slice(4) : undefined;
+    if (drive) return this.#drive(request, drive, user);
     // /token: the shell's, per app. /cli/token: the same for a CLI signed in by
     // device login (the dashboard worker sends it here only without an Origin);
     // its token says via: "cli", which AppEntry refuses from any browser.
@@ -2727,17 +2917,38 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return json({ token, user, app, exp: claims.exp, expiresAt: claims.exp * 1000, lifetime: TOKEN_LIFETIME_S });
     }
     if (path === "/actors" && request.method === "GET") {
-      // The user's LiveWorkers of every app, each with its app: its newest build here, for a device without it.
+      // The user's LiveWorkers of every app, each with its app (its newest build here, for a device without it),
+      // its name and folder (their Drive; a shared one's name is its owner's), and their folders.
       const per = await Promise.all(
         ((await this.ctx.exports.Inbox.getByName(user).apps()) as string[]).map(async (did) => {
           const store = this.ctx.exports.AppStore.getByName(did);
           const [liveWorkers, latest]: [ReturnType<AppStore["liveWorkersOf"]>, Deployed | null] = await Promise.all([store.liveWorkersOf(user), store.latest()]);
           if (!latest) return [];
           const src = `/api/cloud/bundles/${encodeURIComponent(did)}/${latest.bundleHash}`;
-          return liveWorkers.map((a) => ({ ...a, app: { did, src } }));
+          return liveWorkers.map(({ owner, ...a }) => ({ ...a, owner: owner ?? user, app: { did, src } }));
         }),
       );
-      return json({ files: per.flat() });
+      const files = per.flat();
+      const mine: ReturnType<Drive["list"]> = await this.ctx.exports.Drive.getByName(user).list();
+      const named = new Map(mine.files.filter((f) => f.trashed === undefined).map((f) => [`${f.app} ${f.id}`, f]));
+      const others = [...new Set(files.map((f) => f.owner).filter((o) => o !== user))];
+      await Promise.all(
+        others.map(async (o) => {
+          const theirs = files.filter((f) => f.owner === o);
+          const got: (DriveFile | null)[] = await this.ctx.exports.Drive.getByName(o)
+            .names(theirs.map((f) => ({ app: f.app.did, id: f.id })))
+            .catch(() => theirs.map(() => null));
+          // Theirs: the name only; where it sits in their folders is theirs to know.
+          got.forEach((d) => d && named.set(`${d.app} ${d.id}`, { ...d, folder: ROOT }));
+        }),
+      );
+      return json({
+        folders: mine.folders,
+        files: files.map(({ owner, ...f }) => {
+          const d = named.get(`${f.app.did} ${f.id}`);
+          return { ...f, ...(d ? { title: d.name, ...(owner === user && d.folder !== ROOT ? { folder: d.folder } : {}) } : {}) };
+        }),
+      });
     }
     if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
@@ -2749,6 +2960,22 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     return fail("not-found", "Not found", 404);
   }
+}
+
+/** The few ops on a person's Drive, from a page's or a CLI's JSON; undefined for anything else. */
+function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  const op = str(body?.op);
+  const app = str(body?.app);
+  const id = str(body?.id);
+  if ((op === "rename" || op === "move") && app && parseDid(app) && id) {
+    if (op === "rename") return { op, app, id, name: body!.name, ...(body!.auto === true ? { auto: true } : {}) };
+    return { op, app, id, folder: str(body!.folder) ?? ROOT };
+  }
+  if (op === "mkdir") return { op, name: body!.name, parent: str(body!.parent) ?? ROOT };
+  if (op === "folder" && id) return { op, id, ...(body!.name !== undefined ? { name: body!.name } : {}), ...(str(body!.parent) !== undefined ? { parent: str(body!.parent) } : {}) };
+  if (op === "rmdir" && id) return { op, id };
+  return undefined;
 }
 
 /**

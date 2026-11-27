@@ -257,3 +257,5 @@ Still to do there, each against this page and none of it in an app:
 - the auth adapter (`singleUserAuth`, with a page that approves device codes behind the host's own sign-in)
   and the CLI token route and URL;
 - `_members`, `_invite`, `_join`, `_profiles`, Trash (`_restore`, `_purge`).
+- names and folders (docs/backend.md, "Files and folders"): `title` and `folder` on `GET /files`, the host's folders, and
+  rename, move and folder changes with the same rules; until then the Files app lists its files at the top.

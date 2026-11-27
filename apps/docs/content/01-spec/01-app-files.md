@@ -15,13 +15,13 @@ There is no install step. An app is code; its data is in files. Home shows your 
 - **Open** a share link, or a `.swbn` opened with appOS, and it just runs, in a tab. Its file is on Home from then on.
 - **Drag** a `.swbn` onto appOS to get the app. An unsigned `.wbn` works too: it is signed on this device and becomes an app of your own. From a URL: `/?install=<url-of-bundle>` (the URL must allow cross-origin requests).
 - **Delete** a file: right-click it, long-press it on a phone, or press Delete on it. One confirm, Cancel first.
-  - A file you own on a host is deleted there, for everyone who has access. In the appOS cloud it goes to **Trash** for 30 days (Home → Trash: Restore, or Delete now), then for good. On other hosts it goes now.
+  - A file you own on a host is deleted there, for everyone who has access. In the appOS cloud it goes to **Trash** for 30 days (Home → Trash, or Files → the host → Trash: Restore, Delete forever, Empty Trash), then for good. On other hosts it goes now.
   - A file shared with you can't be deleted: **Remove from Home** hides it on this device. Opening it again brings it back.
   - A file on this device goes with its data. A workspace goes alone: its files stay.
   - A home file can be deleted. The app makes a new one the next time it opens.
   - A host that refuses (not the owner, offline) leaves the file, with its error under it. A file on a host the shell isn't signed in to says "Sign in to <host> to delete".
 - Remove an app (in Apps) to delete its files on this device and its code. LiveWorkers stay on their hosts.
-- Later: folders.
+- **Names and folders** belong to the host, like a filesystem's: a name is unique in its folder by name alone (not its app), and a new file takes "Draw", "Draw (2)", …. Folders only organize; sharing is per file, and there are no shared folders. The appOS cloud keeps both; other hosts and this device list files at the top for now ([Cloud backends](04-cloud.md), docs/backend.md "Files and folders").
 
 ### Home files
 
@@ -61,16 +61,27 @@ Opening the same DID again updates the app and keeps its data. A share link `/a/
 
 ## The Files app
 
-Files is an app in the App Store (`apps/files`, `did:web:appos.assistant-ui.workers.dev:apps:files`), not part of the shell. It lists every app's files by host (this device, the appOS cloud, then each saved host, empty ones too), then by app: name, where it is stored, size and when it was opened, with **Open in <app>**.
+Files is an app in the App Store (`apps/files`, `did:web:appos.assistant-ui.workers.dev:apps:files`), not part of the shell. It is a file manager for your hosts: first the hosts (this device, the appOS cloud, then each saved host, empty ones too); double-click one to see its folders and files, as the host keeps them; double-click a folder to go in, a file to open it in its app. Breadcrumbs, icons or a list (kind, size, when opened), sort by name or date.
+
+- **Rename**, **Move to…** (or drag onto a folder or a breadcrumb), **Share…** and **Delete** on a file's menu (right-click, "…", or F2 and Delete). Only the owner renames, moves, shares and trashes a file; for anyone else Delete removes it from their view, and it stays theirs.
+- **New folder**, and rename, move or delete a folder (an empty one), on a host that keeps folders.
+- **Trash** per host (the appOS cloud): Restore, Delete forever, Empty Trash.
+- A people icon marks a file someone besides its owner is in.
 
 ```js
-const { hosts, files } = await appos.files.all(); // the Files app only
-await appos.files.openInApp(files[0].key);        // opens it in its own app, in a tab
+const { hosts, files, folders } = await appos.files.all(); // the Files app only
+await appos.files.openInApp(files[0].key);                 // opens it in its own app, in a tab
+await appos.files.rename(key, "Plan");                     // "name-taken" when the folder has one
+await appos.files.move(key, folders[0].id);                // "" for the top
+await appos.files.delete(key);                             // "trash" | "delete" | "remove"
+await appos.files.share(key);                              // the shell's Share sheet
+const trash = await appos.files.trash();                   // then restore(key), purge(key) or emptyTrash()
+await appos.files.folders.create("cloud", "Work");         // rename, move, delete
 ```
 
-- `appos.files.all()` is read-only: each file's key, title, app (DID, name, icon), host, where it is stored, size, when it was opened, and whether it is shared. Never its data, link keys or tokens. The Files app's own files are left out.
-- `appos.files.openInApp(key)` asks the shell to open the file in its app, as Recent files does. It gives the caller nothing.
-- Only the Files app's DID gets either; every other app gets `forbidden`. There is no prompt and no grant in Settings: the shell gives it by DID, and the DID is a did:web on appOS's own domain, so only appOS's key signs a bundle that passes as it. Dev builds also let one DID set in `localStorage["appos:dev-files-did"]` pass, for tests.
+- `appos.files.all()` is read-only: each file's key, title, app (DID, name, icon), host, folder, where it is stored, size, when it was opened, the user's role, and whether it is shared; each host's folders. Never its data, link keys or tokens. The Files app's own files are left out.
+- `appos.files.openInApp(key)` asks the shell to open the file in its app, as Recent files does. It gives the caller nothing. The other calls change only where a file is and what it's called, through its host, which enforces who may.
+- Only the Files app's DID gets any of these; every other app gets `forbidden`. There is no prompt and no grant in Settings: the shell gives it by DID, and the DID is a did:web on appOS's own domain, so only appOS's key signs a bundle that passes as it. Dev builds also let one DID set in `localStorage["appos:dev-files-did"]` pass, for tests.
 - Why an app, not a built-in: it shows the capability model can carry a system view (a signed DID, a scoped read-only API), and it ships and updates through the store like any app.
 
 ## Apps from a URL

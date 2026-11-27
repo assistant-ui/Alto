@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Avatar } from "../components/Avatar";
 import { CLOUD_NAME, useAccounts, type ShellAccount } from "../lib/accounts";
-import { signIn, signOut } from "../lib/cloud";
+import { myHandle, setMyHandle, signIn, signOut } from "../lib/cloud";
 import { CLOUD } from "../lib/live-workers/model";
 import { addHost, finishAddHost, removeHost, setDefaultHost, type SavedHost } from "../lib/live-workers/saved-hosts";
 
@@ -72,6 +72,7 @@ function AccountRow({ account: a, isDefault }: { account: ShellAccount; isDefaul
           {a.email && <span> · {a.email}</span>}
         </p>
         {isDefault && <p className="account-default">New files go here</p>}
+        {a.host === CLOUD && a.id && <HandleRow />}
         {a.id && (
           <p className="account-id">
             <span className="account-label">appOS ID</span>
@@ -93,6 +94,56 @@ function AccountRow({ account: a, isDefault }: { account: ShellAccount; isDefaul
         </button>
       </span>
     </li>
+  );
+}
+
+/** The person's handle in the appOS cloud: what others invite them by. Change it here. */
+function HandleRow() {
+  const [handle, setHandle] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    myHandle().then(setHandle, () => {});
+  }, []);
+  if (!handle) return null;
+  const save = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const next = String(new FormData(e.currentTarget).get("handle") ?? "");
+    try {
+      setHandle(await setMyHandle(next));
+      setEditing(false);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+  return (
+    <div className="account-id account-handle">
+      <span className="account-label">Handle</span>
+      {editing ? (
+        <form onSubmit={(e) => void save(e)}>
+          <input name="handle" defaultValue={handle} aria-label="Handle" autoFocus maxLength={32} autoComplete="off" spellCheck={false} />
+          <button type="submit" className="ghost">
+            Save
+          </button>
+          <button type="button" className="ghost" onClick={() => (setEditing(false), setError(""))}>
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <>
+          <code data-testid="appos-handle">@{handle}</code>
+          <button type="button" className="ghost" onClick={() => setEditing(true)}>
+            Change
+          </button>
+        </>
+      )}
+      {error && (
+        <span className="accounts-error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
   );
 }
 

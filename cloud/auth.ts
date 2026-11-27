@@ -9,12 +9,15 @@
 import { createVerifier } from "aui-auth/verify";
 import { fromBase64, toBase64Url } from "../src/lib/swbn/keys";
 import { cleanImage, cleanName } from "./token";
+import { handleFrom } from "./handles";
 
 /** A person as a host knows them: an opaque id, and what to show. Never an email. */
 export interface Person {
   id: string;
   name?: string;
   image?: string;
+  /** The handle to claim on their first sign-in (cloud/handles.ts): the email's local part made URL-safe, never the email. */
+  handle?: string;
 }
 
 export interface AuthAdapter {
@@ -34,7 +37,12 @@ export function accountsAuth(config: { issuer: string; audience: string }): Auth
     async verify(token) {
       const p = await verifier.verify(token);
       if (!p || p.kind !== "user" || p.actor) return null;
-      return { id: p.sub, ...(cleanName(p.name) ? { name: cleanName(p.name) } : {}), ...(cleanImage(p.picture) ? { image: cleanImage(p.picture) } : {}) };
+      return {
+        id: p.sub,
+        ...(cleanName(p.name) ? { name: cleanName(p.name) } : {}),
+        ...(cleanImage(p.picture) ? { image: cleanImage(p.picture) } : {}),
+        ...(p.email ? { handle: handleFrom(p.email) } : {}),
+      };
     },
   };
 }

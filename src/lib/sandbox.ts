@@ -4,6 +4,7 @@ import {
   CloudError,
   bundleHash,
   createLiveText,
+  driveChange,
   fetchCloudBundle,
   latestCloudBundle,
   loadAccount,
@@ -14,7 +15,7 @@ import { parseLiveWorkerId } from "./live-workers/model";
 import { getLiveFile, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
 import { newFile } from "./files";
 import { pickFiles } from "./picker";
-import { allFiles, closeOpenWebOf, liveFileToOpen, mayListFiles } from "./files-app";
+import { allFiles, closeOpenWebOf, filesChange, liveFileToOpen, mayListFiles } from "./files-app";
 import { requestOpenWeb } from "./open-web";
 import { MAX_FILE_BYTES, byteLength, liveFileUrl } from "../livefile/protocol";
 import { serveLiveFile } from "../livefile/serve";
@@ -117,6 +118,14 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
       if (typeof msg.key !== "string" || !(await closeOpenWebOf(msg.key))) throw new CloudError("no-file", "That file is gone.");
       return {};
     }
+    case "appos:files-do": {
+      // The Files app only: rename, move, delete, share and Trash, and its hosts' folders (src/lib/files-app.ts).
+      if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app changes other apps' files.");
+      return filesChange(did, msg, {
+        erase: eraseAppData,
+        share: (appId, liveWorker) => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId, liveWorker } })),
+      });
+    }
     case "appos:files-all":
     case "appos:files-open-in": {
       // The Files app only: every file's place, never its data (src/lib/files-app.ts).
@@ -131,6 +140,10 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
       // The app names the file it runs, as a document names itself.
       const title = typeof msg.title === "string" ? msg.title.replace(/\s+/g, " ").trim().slice(0, 120) : "";
       if (liveFile && title) await updateLiveFile(liveFile.id, { title });
+      // A cloud file its user owns: its name in their files too, until they rename it (cloud/drive.ts). Anyone else's: no-file.
+      if (liveFile?.actor && title && parseLiveWorkerId(liveFile.actor)?.host === "cloud") {
+        await driveChange({ op: "rename", auto: true, app: did, id: liveFile.actor, name: title.replace(/[/\\]/g, "-") }).catch(() => {});
+      }
       return {};
     }
     case "appos:share-link": {
@@ -605,6 +618,7 @@ export function launch(
       case "appos:files-open-in":
       case "appos:open-web":
       case "appos:files-close-open-web":
+      case "appos:files-do":
       case "appos:set-title":
       case "appos:share-link":
       case "appos:share-sheet":

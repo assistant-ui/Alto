@@ -1,13 +1,17 @@
 // The Files app (01-spec/01-app-files.md, "The Files app"): a real app from
 // the App Store, and the only one that may list the user's files across
-// apps. It sees where each file is (host, app, title, size, when), never its
-// data, and can ask the shell to open one in its own app. The capability is
-// the shell's to give, by DID: no prompt, no grant in Settings. The DID is a
-// did:web on appOS's own domain, so only appOS's key signs a bundle that
-// passes as it.
+// apps. It sees where each file is (host, folder, app, name, size, when),
+// never its data, and can ask the shell to open one in its own app, rename,
+// move, share or delete it, and keep its host's folders and Trash. The
+// capability is the shell's to give, by DID: no prompt, no grant in Settings.
+// The DID is a did:web on appOS's own domain, so only appOS's key signs a
+// bundle that passes as it.
 import { getApp } from "./apps";
+import { CloudError, driveChange } from "./cloud";
 import { liveWorkerHosts } from "./live-workers/hosts";
-import { fileIndex, loadAllFiles, openHomeFile, type FileIndex } from "./files";
+import { CLOUD, purgeAt } from "./live-workers/model";
+import { DEVICE, deleteFile, deleteKind, fileIndex, loadAllFiles, loadFileTree, openHomeFile, purgeFile, restoreFile, type FileIndex, type HomeFile } from "./files";
+import { updateLiveFile, type Eraser } from "./live-files";
 import { setOpenWeb } from "./open-web";
 
 export const FILES_APP_DID = "did:web:appos.assistant-ui.workers.dev:apps:files";
@@ -26,9 +30,10 @@ export function mayListFiles(did: string): boolean {
   }
 }
 
-/** appos.files.all(): every file on every host, read-only; not the Files app's own (`self`, its DID). */
+/** appos.files.all(): every file on every host and the hosts' folders, read-only; not the Files app's own (`self`, its DID). */
 export async function allFiles(self: string): Promise<FileIndex> {
-  return fileIndex((await loadAllFiles()).filter((f) => f.app.bundleId !== self), liveWorkerHosts().map((h) => h.id));
+  const t = await loadFileTree();
+  return fileIndex(t.files.filter((f) => f.app.bundleId !== self), liveWorkerHosts().map((h) => h.id), t.folders);
 }
 
 /** appos.files.openInApp(key): the live file to open, for a file appos.files.all() listed. */
@@ -44,4 +49,113 @@ export async function closeOpenWebOf(key: string): Promise<boolean> {
   if (!f?.liveWorker || !app) return false;
   await setOpenWeb(app, f.liveWorker, false);
   return true;
+}
+
+/** One file in the Files app's Trash: where it was and when it goes for good. */
+export interface TrashedFile {
+  key: string;
+  title: string;
+  app: { did: string; name: string; icon?: string };
+  host: string;
+  deleted: number;
+  /** When it is deleted for good (30 days after `deleted`). */
+  purgeAt: number;
+}
+
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+const gone = () => new CloudError("no-file", "That file is gone.");
+
+/** What the Files app may do to the files it lists (appos.files.*), given the shell's eraser and Share sheet. */
+export interface FilesOps {
+  erase: Eraser;
+  /** Opens the shell's Share sheet on a cloud file of an app on this device. */
+  share(appId: string, liveWorker: string): void;
+}
+
+/** A cloud file the user owns, which their Drive names and places; or the reason it isn't. */
+function owned(f: HomeFile, what: string): string {
+  if (f.host !== CLOUD || !f.liveWorker || f.workspace) throw new CloudError("unsupported", `Files on ${f.host === DEVICE ? "this device" : f.host} can't be ${what} yet.`);
+  if (f.role !== "owner" || f.install) throw new CloudError("forbidden", `Only its owner can ${what === "moved" ? "move" : "rename"} ${f.title}.`);
+  return f.liveWorker;
+}
+
+/**
+ * appos.files.rename / move / delete / share / trash / restore / purge, and folders (mkdir, folder, rmdir), for the
+ * Files app only. A file is named by the key appos.files.all() gave it. Throws a CloudError the app shows.
+ */
+export async function filesChange(self: string, msg: Record<string, unknown>, ops: FilesOps): Promise<Record<string, unknown>> {
+  const op = str(msg.op);
+  if (op === "trash" || op === "restore" || op === "purge" || op === "empty") {
+    const { trash } = await loadFileTree();
+    if (op === "trash") {
+      const list: TrashedFile[] = trash
+        .filter((t) => t.app.bundleId !== self)
+        .map((t) => ({
+          key: t.key,
+          title: t.title,
+          app: { did: t.app.bundleId, name: t.app.name, ...(t.app.icon ? { icon: t.app.icon } : {}) },
+          host: CLOUD,
+          deleted: t.deleted,
+          purgeAt: purgeAt(t.deleted),
+        }));
+      return { files: list };
+    }
+    if (op === "empty") {
+      // Empty Trash: every file in it, for good.
+      for (const t of trash) if (t.app.bundleId !== self) await purgeFile(t);
+      return {};
+    }
+    const t = trash.find((x) => x.key === msg.key);
+    if (!t) throw gone();
+    await (op === "restore" ? restoreFile(t) : purgeFile(t));
+    return {};
+  }
+  if (op === "mkdir" || op === "folder" || op === "rmdir") {
+    if (msg.host !== CLOUD) throw new CloudError("unsupported", "Only the appOS cloud keeps folders yet.");
+    const r = await driveChange(
+      op === "mkdir"
+        ? { op, name: msg.name, parent: str(msg.parent) ?? "" }
+        : op === "folder"
+          ? { op, id: msg.id, ...(msg.name !== undefined ? { name: msg.name } : {}), ...(str(msg.parent) !== undefined ? { parent: msg.parent } : {}) }
+          : { op, id: msg.id },
+    );
+    return r.folder ? { folder: { ...r.folder, host: CLOUD } } : {};
+  }
+  const f = (await loadAllFiles()).find((x) => x.key === msg.key && x.app.bundleId !== self);
+  if (!f) throw gone();
+  switch (op) {
+    case "rename": {
+      if (!f.liveWorker && f.liveFile && !f.workspace) {
+        // This device keeps no folders: a name unique among its files.
+        const name = str(msg.name)?.replace(/\s+/g, " ").trim().slice(0, 120) ?? "";
+        if (!name || /[/\\]/.test(name)) throw new CloudError("bad-name", 'Give it a name without "/".');
+        const taken = (await loadAllFiles()).some((x) => x.host === DEVICE && x.key !== f.key && x.title.toLowerCase() === name.toLowerCase());
+        if (taken) throw new CloudError("name-taken", `There's already "${name}" on this device.`);
+        await updateLiveFile(f.liveFile.id, { title: name });
+        return { title: name };
+      }
+      const id = owned(f, "renamed");
+      const r = await driveChange({ op, app: f.app.bundleId, id, name: msg.name });
+      // Its tab and Home show the new name too.
+      if (f.liveFile && r.file) await updateLiveFile(f.liveFile.id, { title: r.file.name });
+      return { title: r.file?.name };
+    }
+    case "move": {
+      const id = owned(f, "moved");
+      await driveChange({ op, app: f.app.bundleId, id, folder: str(msg.folder) ?? "" });
+      return {};
+    }
+    case "delete": {
+      // Owner: Trash in the cloud, for good elsewhere; anyone else: off their view here (the file stays).
+      const kind = deleteKind(f);
+      await deleteFile(f, ops.erase);
+      return { kind };
+    }
+    case "share": {
+      if (f.host !== CLOUD || !f.liveWorker || f.workspace || f.install) throw new CloudError("unsupported", "Only files in the appOS cloud are shared with people yet.");
+      ops.share(f.app.id, f.liveWorker);
+      return {};
+    }
+  }
+  throw new CloudError("bad-request", "Not something Files can do.");
 }

@@ -128,6 +128,30 @@ describe("The Files app's index (appos.files.all)", () => {
     expect(json).not.toContain('"liveFile"');
   });
 
+  it("names and places files as their host keeps them, with its folders, roles and who else is in them", () => {
+    const files = homeFiles(
+      [draw],
+      [liveFile({ id: "g1", app: "a2", kind: "cloud", actor: "cloud-Board-c1", title: "Old title on this device", openedAt: 5 })],
+      new Map([["a2", [entry("cloud-Board-c1", { shared: true }), entry("cloud-Board-c2"), entry("cloud-Board-s1", { role: "editor", shared: true })]]]),
+      new Set(),
+      [],
+      new Map([
+        ["cloud-Board-c1", { title: "Plan", folder: "w" }],
+        ["cloud-Board-s1", { title: "Their board" }],
+      ]),
+    );
+    const index = fileIndex(files, [], [{ id: "w", host: "cloud", name: "Work", parent: "" }]);
+    expect(index.hosts.find((h) => h.id === "cloud")).toMatchObject({ folders: true, trash: true });
+    expect(index.hosts.find((h) => h.id === "device")?.folders).toBeUndefined();
+    expect(index.folders).toEqual([{ id: "w", host: "cloud", name: "Work", parent: "" }]);
+    expect(index.files.map((f) => [f.key, f.title, f.folder ?? "", f.role, f.shared ?? false])).toEqual([
+      // The host's name wins over this device's title.
+      ["cloud-Board-c1", "Plan", "w", "owner", true],
+      ["cloud-Board-c2", "Draw", "", "owner", false],
+      ["cloud-Board-s1", "Their board", "", "editor", true],
+    ]);
+  });
+
   it("is the Files app's alone, by its DID", () => {
     expect(mayListFiles(FILES_APP_DID)).toBe(true);
     expect(mayListFiles("did:web:appos.assistant-ui.workers.dev:apps:markdown")).toBe(false);

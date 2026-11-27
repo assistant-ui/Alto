@@ -758,6 +758,17 @@ a.ghost:hover {
   color: var(--muted);
 }
 
+.share-invite {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.share-invite input {
+  flex: 1;
+  min-width: 0;
+}
+
 .share-new {
   display: flex;
   flex-wrap: wrap;
