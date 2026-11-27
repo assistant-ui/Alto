@@ -9,13 +9,18 @@
 //
 // The adapter is thin: @statewire/cloudflare already serves a host from a
 // Durable Object, and an appOS instance is one (a facet). What appOS adds:
-//   - every attach is authorized as the user the cloud verified, so command
-//     handlers read `this.caller.auth.user` (an appOS user id);
+//   - every attach is authorized as the user the platform verified
+//     (env.appos.passport), so command handlers read `this.caller.auth.user`
+//     (an appOS user id);
+//   - an attach from a page is let in only from the shell's own origins
+//     (env.appos.origins); a CLI or an agent sends no Origin;
 //   - only paths under /sw are Statewire's; other paths reach onRequest().
+// A class that mounts statewireHandlers itself passes appOSStatewireOptions(env)
+// for the same two checks.
 // WebSockets work in facets (hibernation included); the client uses SSE
 // (StatewireHttp), because browsers can't put the app token in WebSocket
 // headers and the SSE path carries it in Authorization.
-import { StatewireDurableObject } from "@statewire/cloudflare";
+import { StatewireDurableObject, statewireHandlers } from "@statewire/cloudflare";
 import { getStateHost } from "statewire/host";
 
 /**
@@ -42,7 +47,7 @@ export function durable<S extends object, C>(state: S, commands: C) {
   };
 }
 
-export type StatewireLiveWorkerOptions = Omit<StatewireDurableObject.Options, "authorize">;
+export type StatewireLiveWorkerOptions = Omit<StatewireDurableObject.Options, "authorize" | "allowedOrigins">;
 
 /** What command handlers see as `this.caller.auth`. */
 export interface AppOSAuth {
@@ -51,23 +56,76 @@ export interface AppOSAuth {
   roles: ("owner" | "editor" | "viewer")[];
 }
 
-export function StatewireLiveWorker<Env = unknown>(
-  factory: StatewireDurableObject.TransportFactory<Env>,
-  options: StatewireLiveWorkerOptions = {},
-) {
-  return StatewireDurableObject<Env>(factory, {
-    ...options,
-    // statewire 0.28.3 split authorize's headers: httpHeaders are the request's
-    // own (what the supervisor set), clientHeaders what the client put in its
-    // first frame. Identity is read from httpHeaders only, so a client can
-    // never name a user.
-    authorize: ({ httpHeaders }): AppOSAuth => {
+/** The part of env.appos this package reads. A host's runtime older than RUNTIME_VERSION 13 has neither field. */
+interface AppOSEnv {
+  appos?: {
+    origins?: readonly string[];
+    passport?: { validate(request: Request): Promise<{ sub: string; scopes: string[] } | null> };
+  };
+}
+
+const refused = () => new Response(null, { status: 403 });
+
+/**
+ * Statewire's two checks for an appOS LiveWorker, read from env.appos at each attach:
+ *   - authorize: the user the platform verified (env.appos.passport), as { user, roles }; an attach with none (the
+ *     open web) is refused with 403. Identity is read from httpHeaders only (statewire 0.28.3 split them: those are
+ *     the request's own, what the supervisor set; clientHeaders are the client's first frame), so a client can never
+ *     name a user.
+ *   - allowedOrigins: an attach that carries an Origin must come from one of the shell's (env.appos.origins).
+ */
+export function appOSStatewireOptions(env: unknown): Pick<StatewireDurableObject.Options, "authorize" | "allowedOrigins"> {
+  const appos = () => (env as AppOSEnv | undefined)?.appos;
+  return {
+    authorize: async ({ httpHeaders }): Promise<AppOSAuth> => {
+      const passport = appos()?.passport;
+      if (passport) {
+        let principal: { sub: string; scopes: string[] } | null;
+        try {
+          principal = await passport.validate(new Request("https://appos.invalid/", { headers: httpHeaders }));
+        } catch {
+          throw refused();
+        }
+        if (!principal) throw refused();
+        return { user: principal.sub, roles: principal.scopes as AppOSAuth["roles"] };
+      }
+      // A host whose runtime predates env.appos.passport: the supervisor's headers, read the same way.
       const user = httpHeaders["x-appos-user"] ?? httpHeaders["X-Appos-User"];
-      // The supervisor sets this on every request it forwards; nothing else
-      // reaches an instance.
-      if (!user) throw new Error("appos-statewire: no verified user on this request");
+      if (!user) throw refused();
       const roles = (httpHeaders["x-appos-roles"] ?? httpHeaders["X-Appos-Roles"] ?? "").split(",").filter(Boolean) as AppOSAuth["roles"];
       return { user, roles };
     },
+    // A host that doesn't name its origins (an older runtime) gets the check it had before: the platform strips
+    // cookies, so statewire's default let every attach through there.
+    allowedOrigins: (origin) => {
+      const origins = appos()?.origins;
+      return origins === undefined || origins.includes(origin);
+    },
+  };
+}
+
+export function StatewireLiveWorker<Env = unknown>(
+  factory: StatewireDurableObject.TransportFactory<Env>,
+  options: StatewireLiveWorkerOptions = {},
+): StatewireDurableObject.Class<Env> {
+  const Base = StatewireDurableObject<Env>(factory, options);
+  // The base class builds its handlers with options fixed when the class is made; the checks read this
+  // LiveWorker's own env.appos, so each instance builds them itself.
+  const handlers = new WeakMap<object, StatewireDurableObject.Handlers>();
+  class AppOSLiveWorker extends Base {}
+  Object.defineProperty(AppOSLiveWorker.prototype, "statewire", {
+    configurable: true,
+    get(this: StatewireDurableObject.Instance<Env>) {
+      let h = handlers.get(this);
+      if (!h) {
+        h = statewireHandlers(this.ctx as unknown as StatewireDurableObject.Context, (restored) => factory(restored, this.env), {
+          ...options,
+          ...appOSStatewireOptions(this.env),
+        });
+        handlers.set(this, h);
+      }
+      return h;
+    },
   });
+  return AppOSLiveWorker;
 }

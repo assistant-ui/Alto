@@ -40,6 +40,7 @@ export class Notes extends DurableObject {
 ```
 
 - `env.appos.identity` is `{ app, user, roles }`: the app's DID, the user the cloud verified, and their roles in this LiveWorker (`owner`, `editor` or `viewer`). Apps never handle keys or sign-in tokens.
+- `env.appos.passport` is the same user as a Passport-style auth provider: `await env.appos.passport.validate(request)` answers `{ provider: "appos", sub, scopes, claims: { app, roles, via? } }` (`scopes` are the roles), or `null` when nobody the platform vouches for sent it. `env.appos.origins` lists the shell origins whose pages reach the LiveWorker.
 - `env.appos.schedule(ms, data)` runs `onSchedule(data)` later. `env.appos.notify({ title })` shows a notification in the account menu.
 - Methods are callable from the app. Names starting with `_`, and `fetch`, `alarm`, the `webSocket*` handlers, `onSchedule`, `onUpgrade`, `onWebhook` and `onAccess`, are not.
 
@@ -103,7 +104,7 @@ const { open, url } = await appos.requestOpenWeb(); // for the file this frame r
 
 ## Sync with Statewire
 
-For shared state, use Statewire through `appos-statewire`. The LiveWorker is a Statewire host stored in its SQLite, and the app gets live state and typed commands. The Draw example (`examples/draw`) is built this way.
+For shared state, use Statewire through `appos-statewire`. The LiveWorker is a Statewire host stored in its SQLite, and the app gets live state and typed commands. The Draw example (`examples/draw`) is built this way. Who may attach is already wired: the user `env.appos.passport` names, from a page on one of `env.appos.origins` or from no page at all (a CLI).
 
 ```js
 // backend.js

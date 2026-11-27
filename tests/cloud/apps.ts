@@ -51,7 +51,7 @@ export class Probe extends DurableObject {
       const bytes = request.method === "GET" ? 0 : (await request.arrayBuffer()).byteLength;
       const id = this.env.appos.identity;
       return Response.json(
-        { path: url.pathname, method: request.method, bytes, auth: request.headers.get("authorization"), cookie: request.headers.get("cookie"), appos: [...request.headers.keys()].filter((k) => k.startsWith("x-appos-")), caller: this.env.appos.caller() ?? null, identity: { user: id.user ?? null, roles: id.roles } },
+        { path: url.pathname, method: request.method, bytes, auth: request.headers.get("authorization"), cookie: request.headers.get("cookie"), appos: [...request.headers.keys()].filter((k) => k.startsWith("x-appos-")), caller: this.env.appos.caller() ?? null, identity: { user: id.user ?? null, roles: id.roles }, ...(url.searchParams.has("passport") ? { principal: await this.env.appos.passport.validate(request) } : {}) },
         { status: Number(url.searchParams.get("status")) || 200, headers: { "set-cookie": "s=1", "x-appos-leak": "1", "x-app": "kept" } },
       );
     }
@@ -60,6 +60,8 @@ export class Probe extends DurableObject {
       return new Response("saved");
     }
     if (url.pathname === "/claims") return Response.json(this.env.appos.identity);
+    // env.appos.passport and env.appos.origins, as an app (or appos-statewire) reads them.
+    if (url.pathname === "/passport") return Response.json({ principal: await this.env.appos.passport.validate(request), origins: this.env.appos.origins ?? null });
     if (url.pathname === "/caller") return Response.json(this.env.appos.caller() ?? null);
     if (url.pathname === "/events") return this.events();
     if (url.pathname.startsWith("/blob/")) {

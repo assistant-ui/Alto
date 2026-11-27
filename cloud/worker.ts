@@ -1723,6 +1723,8 @@ export class AppRunner extends DurableObject<Env> {
         owner: meta.owner,
         version: running.version,
         instance: { className: meta.className, name: meta.name, owner: meta.owner },
+        // env.appos.origins: the shell pages whose requests reach this file.
+        origins: shellOrigins(this.env),
       });
       this.#attached = true;
       this.#budget.reset();

@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "12";
+export const RUNTIME_VERSION = "13";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -46,11 +46,43 @@ const attached = (self) => {
   if (ATTACH_FIRST && !self.__apposState.platform) throw new Error(UNATTACHED);
 };
 
+// How a request reached the app, as the supervisor stamps it in x-appos-via.
+const VIAS = new Set(["cli"]);
+
+/**
+ * Who the platform says sent a request: { user, roles, via? } from the x-appos-* headers the supervisor set (it
+ * strips every x-appos-* a client sent), or undefined when it set none (the open web).
+ */
+function stampOf(headers) {
+  const user = headers.get("x-appos-user");
+  if (!user) return undefined;
+  const roles = (headers.get("x-appos-roles") ?? "").split(",").filter(Boolean);
+  const via = headers.get("x-appos-via");
+  return { user, roles, ...(VIAS.has(via) ? { via } : {}) };
+}
+
 function makeAppos(state) {
   const platform = () => {
     if (!state.platform) throw new Error("env.appos is ready once the first request arrives, not in the constructor.");
     return state.platform;
   };
+  const passport = Object.freeze({
+    async validate(request) {
+      const headers = request?.headers;
+      if (!headers || typeof headers.get !== "function") return null;
+      // A webhook delivery carries no user, whatever else it says.
+      if (headers.get("x-appos-webhook") !== null) return null;
+      const stamp = stampOf(headers);
+      if (!stamp) return null;
+      return {
+        provider: "appos",
+        credential: { header: "x-appos-user" },
+        sub: stamp.user,
+        scopes: [...stamp.roles],
+        claims: { app: state.info?.app, roles: [...stamp.roles], ...(stamp.via ? { via: stamp.via } : {}) },
+      };
+    },
+  });
   return Object.freeze({
     /**
      * { app, user, roles }: the app's DID, the verified user this code acts
@@ -87,6 +119,23 @@ function makeAppos(state) {
       if (!c || !c.user) return c;
       return Object.freeze({ ...c, role: c.roles?.[0] });
     },
+    /**
+     * The shell origins whose pages reach this file: a browser's request or WebSocket that gets here carries one of
+     * them as its Origin (a CLI or an agent sends none). For an origin check such as Statewire's allowedOrigins.
+     * Undefined on a host that doesn't say (one older than this field).
+     */
+    get origins() {
+      const o = state.info?.origins;
+      return Array.isArray(o) ? Object.freeze(o.filter((s) => typeof s === "string")) : undefined;
+    },
+    /**
+     * The platform's stamp on a request, as a Passport provider (harness-sdk pinboard/passport): validate(request)
+     * answers { provider: "appos", credential, sub, scopes, claims: { app, roles, via? } }, scopes being the roles,
+     * or null when no verified user stands behind the request (the open web, whose caller() says web: true; a
+     * webhook). It reads the x-appos-* headers the supervisor set, never a token: the platform checked that before
+     * the app ran, and a token never reaches it.
+     */
+    passport,
     /**
      * Runs onSchedule(data) after delayMs (or at a Date). Returns its id.
      * { key }: replaces any pending schedule of this LiveWorker with the same key.
@@ -241,14 +290,12 @@ function wrap(Base, name) {
         const clean = new Request(request, { headers });
         return als.run({ user: undefined, roles: [], webhook: true }, () => this.onWebhook(clean));
       }
-      const user = request.headers.get("x-appos-user") ?? undefined;
-      const roles = (request.headers.get("x-appos-roles") ?? "").split(",").filter(Boolean);
-      const via = request.headers.get("x-appos-via") === "cli" ? "cli" : undefined;
+      const stamp = stampOf(request.headers);
       const handler = super.fetch;
       if (typeof handler !== "function") return new Response("This backend has no fetch handler.", { status: 501 });
       // No x-appos-user (the supervisor strips every x-appos-* a client sent): a request from the open web, to a file
       // its owner opened (docs/backend.md, "Open to the web"). Nobody the platform vouches for: the app checks it.
-      return als.run(user ? { user, roles, ...(via ? { via } : {}) } : { user: undefined, roles: [], web: true }, () => handler.call(this, request));
+      return als.run(stamp ?? { user: undefined, roles: [], web: true }, () => handler.call(this, request));
     }
     async __apposRpc(method, args, caller) {
       attached(this);
@@ -264,7 +311,7 @@ function wrap(Base, name) {
         proto = Object.getPrototypeOf(proto);
       }
       if (!fn) throw new Error("No method " + method + ".");
-      return als.run({ user, roles: Array.isArray(roles) ? roles : [], ...(via === "cli" ? { via } : {}) }, () => fn.apply(this, Array.isArray(args) ? args : []));
+      return als.run({ user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}) }, () => fn.apply(this, Array.isArray(args) ? args : []));
     }
     async __apposScheduled(id, data, info) {
       attached(this);
