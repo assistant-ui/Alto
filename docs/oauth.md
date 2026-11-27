@@ -156,7 +156,7 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
   scope any other helper to its own hosts (`credential.<url>.helper`). The token it might keep lasts an hour and
   carries `password_expiry_utc`.
 - **get:** the repository's resource is git's protocol, host and path, each segment encoded as the cloud encodes it.
-  The helper answers from its cache (a token with more than 5 minutes left), or signs in: appOS's metadata
+  The helper answers from its cache, refreshes a token with less than 5 minutes left, or signs in: appOS's metadata
   (its issuer must be the origin git talks to, and every endpoint must be on it), PKCE S256, a loopback redirect on
   `127.0.0.1` at a free port, `resource` the repository, `appos_via: "git"`. It prints the consent page's URL and
   opens a browser unless there is none (`APPOS_NO_BROWSER`, SSH, Linux without a display). The redirect counts only
@@ -167,19 +167,30 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
   document instead. appOS's own hosts can't publish one, so none is published yet.
 - **Tokens** live in `~/.config/appos/git/` (0700), one file per resource (0600), written whole. Never printed, never
   in a URL, never in the repository's config.
-- **erase** (git's answer to a 401 with the token it was given): the token goes, with its refresh token, and appOS is
-  told (RFC 7009), so the Share sheet doesn't list an agent nobody holds. A password the helper didn't give leaves its
-  tokens alone.
+- **One git at a time:** appOS takes a refresh token once, and a second use ends the grant, so each file's refresh
+  and sign-in run under a lock, `<file>.lock`, made with an exclusive create and holding `<pid> <nonce>`.
+  - A lock whose process is alive is never taken over for being slow. A helper holds one at most about 5:45 (the
+    consent wait and three 15 s requests), and others wait 7 minutes. Only past an hour, when the pid can only be
+    another process's, is a live pid's lock stale. A dead pid's lock is stale at once.
+  - A stale lock is taken over atomically: renamed to a name of the helper's own, confirmed to be the very lock
+    judged stale (pid and nonce), then a new one made with an exclusive create. A live lock moved by mistake is put
+    back with a hard link, which never replaces a lock made since.
+  - The holder checks that the lock still has its nonce right before it spends a refresh token or signs in, and
+    removes it only if so.
+  - A refresh appOS refuses (the grant ended) drops the file only if it still holds the refresh token just spent; if
+    another git has newer tokens there, they stay and are used. Otherwise it signs in again.
+- **erase** (git's answer to a 401 with the token it was given): a token that ran out goes and its refresh token
+  stays. One appOS refused while it was good means the grant is gone, so both go and appOS is told (RFC 7009), and
+  the Share sheet doesn't list an agent nobody holds. A password the helper didn't give leaves its tokens alone.
   Without a password (`git credential reject` by hand), everything for that repository goes. **store** keeps nothing.
 - **Never:** a token for another origin, for plain http except to this machine, or for a URL with no repository path.
 - **Submodules:** each submodule in appOS is its own file, so `git clone --recurse-submodules` (or `git submodule
   update`) asks the person to allow git once for each of them, one page after another.
 - **Not yet:**
-  - refreshing: a token is good for an hour, then git asks the person again;
   - over SSH, the browser that allows it must reach the helper's loopback port (no paste-back);
   - a push over 1 MB: an agent's request body is capped at 1 MB ("At a file's address"), so git gets 413. The open
     web's path streams up to the build's `maxBody`; an agent's doesn't yet.
 - Tests: `tests/unit/git-credential.test.ts` (a mock appOS), `tests/cloud/git-credential.spec.ts` (stock git
-  against the cloud stack: clone, push, fetch, revoke and erase, a non-member, a viewer).
+  against the cloud stack: clone, push, fetch, refresh, revoke and erase, a non-member, a viewer).
 
 The device-login CLI path (docs/backend.md, "CLI sign-in") is unchanged; it is not folded into these endpoints yet.
