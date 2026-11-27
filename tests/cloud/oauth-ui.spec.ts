@@ -69,7 +69,7 @@ test("Deny sends access_denied back; nothing is granted", async ({ page }) => {
   expect(back.searchParams.has("code")).toBe(false);
 });
 
-test("a refusal shows why; Back returns the error to the client; an unknown client is never sent anywhere", async ({ page }, info) => {
+test("a refusal shows why; Back returns the error to the client", async ({ page }, info) => {
   test.setTimeout(90_000);
   const { address } = await setUp(page);
   const client_id = await clientDoc();
@@ -81,8 +81,14 @@ test("a refusal shows why; Back returns the error to the client; an unknown clie
   await card.getByRole("button", { name: "Back to Test Agent" }).click();
   await page.waitForURL((u) => u.origin + u.pathname === REDIRECT);
   expect(new URL(page.url()).searchParams.get("error")).toBe("invalid_request");
+});
 
+test("an unknown client is refused on the page and never sent anywhere", async ({ page }) => {
+  test.setTimeout(90_000);
+  const { address } = await setUp(page);
   await page.goto(`/oauth/authorize${authorizeQuery({ client_id: "https://nobody.example/missing.json", resource: address })}`);
-  await expect(card.getByRole("heading", { name: "Can't allow this" })).toBeVisible({ timeout: 15_000 });
+  const card = page.locator(".consent-card");
+  await expect(card.getByRole("heading", { name: "Can't allow this" })).toBeVisible();
+  await expect(card.getByRole("alert")).toContainText("metadata document");
   await expect(card.getByRole("button", { name: /^Back/ })).toHaveCount(0);
 });

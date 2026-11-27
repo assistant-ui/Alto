@@ -35,8 +35,9 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
 - **Storage.** `this.ctx.storage.sql.exec(query, ...bindings)` (rows through `.toArray()`) and
   `this.ctx.storage.kv` (`get`, `put`, `delete`): real SQLite, the LiveWorker's alone. Writes made in one
   synchronous turn commit together. The host never reads it; the app never sees the host's.
-- **Requests.** `fetch(request)` with the platform's headers: `x-appos-user` (the verified person's id) and
-  `x-appos-roles` (`owner`, `editor` or `viewer`). The host strips anything a client sent under `x-appos-*`,
+- **Requests.** `fetch(request)` with the platform's headers: `x-appos-user` (the verified person's id),
+  `x-appos-roles` (`owner`, `editor` or `viewer`), and for an agent's or a CLI's token `x-appos-via` (`cli`, `mcp`
+  or `git`) and `x-appos-grant` (the agent's grant, which tags its WebSockets so revoking it closes them; docs/oauth.md). The host strips anything a client sent under `x-appos-*`,
   `authorization` and `cookie`. Request bodies up to 1 MB. **Response bodies may stream** (a `ReadableStream`,
   e.g. `text/event-stream`) for as long as the client holds the request; the host passes chunks through as
   they are written and tells the LiveWorker when the client went away (`request.signal`, or the stream's cancel).

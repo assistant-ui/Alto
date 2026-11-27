@@ -23,7 +23,7 @@ export async function clientDoc(extra: Record<string, unknown> = {}, name = "Tes
   return id;
 }
 
-/** An owner's file that has run once, at /<owner>/<name>; `address` is its URL. */
+/** An owner's file that has run once (the probe's /claims; another backend starts on its first call), at /<owner>/<name>; `address` is its URL. */
 export async function ownedFile(appos: Record<string, unknown> = {}, backend?: string) {
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0", appos, ...(backend ? { backend } : {}) });
   const sub = `owner-${uniq()}`;
@@ -32,7 +32,7 @@ export async function ownedFile(appos: Record<string, unknown> = {}, backend?: s
   const name = `File ${uniq()}`;
   const id = (await owner.json(`/actors/Probe?name=${encodeURIComponent(name)}`, { method: "POST" })).body.id as string;
   const liveWorker = `/actor/${id}`;
-  expect((await owner.json(`${liveWorker}/claims`)).status).toBe(200);
+  if (!backend) expect((await owner.json(`${liveWorker}/claims`)).status).toBe(200);
   expect((await (await shell.fetch("/api/cloud/actors")).json()).handle).toBe(sub);
   return { app, sub, shell, owner, id, liveWorker, name, address: `${DASHBOARD}/${sub}/${encodeURIComponent(name)}` };
 }

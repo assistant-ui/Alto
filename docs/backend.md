@@ -160,7 +160,7 @@ export class Notes extends DurableObject {
 | `host` | `call(name, payload)`: a service of the host this LiveWorker runs on, by name, JSON in and out. Undefined where the host offers none (the cloud offers none): check for it, and keep working without it. |
 
 - Requests reach `fetch()` with the platform's `x-appos-user`,
-  `x-appos-roles` and (for a CLI's token) `x-appos-via: cli` headers. The
+  `x-appos-roles` and (for a CLI's or an agent's token) `x-appos-via: cli`, `mcp` or `git` headers. The
   supervisor sets them and strips anything the frame sent.
   `env.appos.passport.validate(request)` reads the same three.
 - `appos-statewire` wires both in: `authorize` is `passport` (an attach
@@ -379,11 +379,13 @@ nothing.
   `<dashboard>/<handle>/<folders>/<name>.git/info/refs`, `…/git-upload-pack` and `…/git-receive-pack`
   (`parseGitAddress`, src/lib/address.ts). `.git` comes off the last segment only; the resolver then tries the name
   as it is and without its display extension, as for any address, so `…/plan.repo.git` names `plan` too, and a file
-  named `old.git` is at `…/old.git.git`. Any other path at an address is the shell's page, as before. The dashboard
+  named `old.git` is at `…/old.git.git`. Any other path at an address is the shell's page for a browser's page load; for anything else it is the agents'
+  edge (docs/oauth.md, "At a file's address"), never anonymous. The dashboard
   refuses a request with an `Origin`, `Sec-Fetch-Site` or `Cookie` (403 `browser`), drops every `x-appos-*` header the
   client sent and sends it to AppEntry as `/v1/at/<the path>`. AppEntry resolves the address without a user (the
   owner's handle in the Directory, the path in their Drive) and calls that LiveWorker's runner.
-- **One answer for nothing.** An address that names nothing (no such handle or file, a folder, a file in Trash, on
+- **One answer for nothing** (since AUI-408 the 401 also carries `Bearer resource_metadata="<the repository's
+  metadata>"`, from the path alone, before the Basic challenge). An address that names nothing (no such handle or file, a folder, a file in Trash, on
   another host) and every refusal of one that does get the same 401 with `WWW-Authenticate: Basic realm="appOS"`, so
   git asks for a token and nobody learns a file is there: a file not opened, a build without `appos.openWeb`, a
   bearer token (a platform token never reaches an app; a CLI has its LiveWorker's CLI URL), the rate limit, the body

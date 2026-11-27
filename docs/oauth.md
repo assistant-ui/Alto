@@ -73,6 +73,39 @@ and one that isn't shared with you get the same refusal (`invalid_target`).
   for someone with no role left is refused and revokes the grant. A lowered role caps the next token. A file in Trash
   refuses all of it.
 
+## At a file's address
+
+The dashboard sends every request at `/<handle>/<folders>/<name>[/<path>]` that isn't a browser's page load (a
+navigation; for a browser without fetch metadata, a GET for HTML with no Authorization) to the cloud's edge
+(AppEntry `#atAddress`). A page load stays the shell's page. Requests with an `Origin`, `Sec-Fetch-Site` or `Cookie`
+are refused (403 `browser`): pages never use tokens here.
+
+- **No appOS token:** `401` with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource<path>"`.
+  At git's routes the resource is the repository (`…/<name>.git`), and `Basic realm="appOS"` follows. The answer is
+  the same whether a file is there or not. The one exception is git's routes at a file its owner opened to the web
+  ("Open to the web" in docs/backend.md): those reach the app anonymously, as before, with the client's own
+  `Authorization` (a Basic login of the app's) untouched. Any other bearer is `invalid_token`.
+- **An appOS file token** (`Authorization: Bearer …`, or as git's Basic password or user) passes only when every one
+  of these holds. If any fails, the answer is the same `401 … error="invalid_token"`:
+  - the signature, type and lifetime check out, and `iss` is this deployment's origin;
+  - `aud` is on that origin, and the request is `aud` or under it, segment by segment;
+  - the path reaches, now, the file the token names (`app` and `lw`). A rename, a delete, or a new file at the old
+    path breaks this;
+  - the file's runner still holds the grant (`gid`) for the token's person and client, and that person still holds a
+    role there;
+  - the path inside the file doesn't start with `_` (the platform's names).
+- **What the app gets:** its class's `fetch()` at the path inside the file, with the query, and the platform's stamp:
+  `x-appos-user`, `x-appos-roles` (the lower of the grant's role, the person's role now and the token's),
+  `x-appos-via` (`mcp`, `cli` or `git`) and `x-appos-grant`. `caller()` and `passport` read the stamp; `caller()`
+  leaves out the grant. `Authorization` and cookies never reach the app. Bodies are capped at 1 MB, as through the
+  shell. SSE streams and WebSockets work.
+- **What comes back:** the app's status and body, without `Set-Cookie` or any `x-appos-*`, with `Cache-Control: no-store`,
+  `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`, since it is served at appOS's own origin.
+- **Revoking** a grant (RFC 7009 now; the Share sheet in the next PR) refuses its tokens from the next request on.
+  It ends the grant's event streams and closes its WebSockets with 4403: the runtime tags each socket with its grant
+  (`appos.grant:<id>`) and closes those (`__apposCloseGrant`). The person's other connections stay. A person who
+  loses their role loses their agents with them.
+
 ## For the git credential helper and the CLI (the next builder)
 
 - `git-credential-appos` asks for a token for the repository's address as `resource`, for example

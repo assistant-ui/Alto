@@ -99,3 +99,45 @@ describe("env.appos.origins", () => {
     expect(new ProbeClass({}, {}).env.appos.origins).toBeUndefined();
   });
 });
+
+describe("an agent's request (docs/oauth.md)", () => {
+  it("says via mcp or git; its grant tags its WebSockets but never reaches caller() or the passport", async () => {
+    const tagged: string[][] = [];
+    const sockets: { tags: string[]; closed?: [number, string] }[] = [];
+    const ctx = {
+      acceptWebSocket: (_ws: unknown, tags?: string[]) => {
+        tagged.push(tags ?? []);
+        sockets.push({ tags: tags ?? [] });
+      },
+      getWebSockets: (tag: string) => sockets.filter((s) => s.tags.includes(tag)).map((s) => ({ close: (code: number, reason: string) => (s.closed = [code, reason]) })),
+    };
+    const app = `export class Agentish {
+      constructor(ctx, env) { this.ctx = ctx; this.env = env; }
+      async fetch(request) {
+        this.ctx.acceptWebSocket({}, ["mine"]);
+        return Response.json({ caller: this.env.appos.caller() ?? null, principal: await this.env.appos.passport.validate(request) });
+      }
+    }`;
+    for (const [name, mod] of Object.entries(backendModules(app, ["Agentish"], { attachFirst: true }))) writeFileSync(join(dir, `agent-${name}`), mod.js.replace('"./app.js"', '"./agent-app.js"'));
+    const { Agentish } = (await import(/* @vite-ignore */ pathToFileURL(join(dir, "agent-appos.js")).href)) as {
+      Agentish: new (ctx: object, env: object) => { fetch(r: Request): Promise<Response>; __apposAttach(p: object, i: object): boolean; __apposCloseGrant(g: unknown): number };
+    };
+    const a = new Agentish(ctx, {});
+    a.__apposAttach({}, INFO);
+    const grant = "G".repeat(16);
+    const out = await (await a.fetch(new Request("https://actor.invalid/mcp", { headers: { "x-appos-user": "ada", "x-appos-roles": "editor", "x-appos-via": "mcp", "x-appos-grant": grant } }))).json();
+    expect(out.caller).toEqual({ user: "ada", roles: ["editor"], role: "editor", via: "mcp" });
+    expect(out.principal.claims).toEqual({ app: "did:key:zApp", roles: ["editor"], via: "mcp" });
+    expect(tagged[0]).toEqual(["mine", "appos.user:ada", `appos.grant:${grant}`]);
+    // The person's page: no grant tag.
+    await a.fetch(new Request("https://actor.invalid/", { headers: { "x-appos-user": "ada", "x-appos-roles": "editor" } }));
+    expect(tagged[1]).toEqual(["mine", "appos.user:ada"]);
+    // A malformed grant is no grant.
+    await a.fetch(new Request("https://actor.invalid/", { headers: { "x-appos-user": "ada", "x-appos-roles": "editor", "x-appos-grant": "x" } }));
+    expect(tagged[2]).toEqual(["mine", "appos.user:ada"]);
+    // Revoking closes only that grant's sockets, with 4403.
+    expect(a.__apposCloseGrant(grant)).toBe(1);
+    expect(sockets.map((s) => s.closed?.[0] ?? null)).toEqual([4403, null, null]);
+    expect(a.__apposCloseGrant("../x")).toBe(0);
+  });
+});
