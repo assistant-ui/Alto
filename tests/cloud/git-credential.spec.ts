@@ -30,6 +30,7 @@ const carol = `carol-${uniq()}`;
 /** Each person's machine: their own HOME (the helper's tokens, git's global config). */
 const homes: Record<string, string> = {};
 let cimd: string;
+const PUSH_LIMIT = 2 * 1024 * 1024;
 
 test.beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "git-credential-"));
@@ -38,7 +39,8 @@ test.beforeAll(async () => {
   const env = { ...process.env, INIT_CWD: repoRoot, APPOS_CODESTORAGE_VERSION: "0.0.0", APPOS_CODESTORAGE_BUILD: "1", APPOS_CODESTORAGE_OUT: built };
   execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/codestorage/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
   backend = readFileSync(join(built, "backend.js"), "utf8");
-  app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend });
+  // CodeStorage declares the body limit its git takes (appos.openWeb.maxBody: 100 MB); 2 MB here, to push past both sides.
+  app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: PUSH_LIMIT } } });
   ownerShell = await Shell.as(ada);
   owner = await Frame.open(ownerShell, app, "1.0.0");
   repo = `/actor/${(await owner.json("/actors/Repo?name=Demo%20repo", { method: "POST" })).body.id as string}`;
@@ -181,6 +183,28 @@ test("a member clones, pushes and fetches a members-only repository after allowi
     [ada, "git", url],
     [bob, "git", url],
   ].sort());
+});
+
+test("a push over 1 MB goes through, up to the limit the app declares for git; past it, git gets 413", async () => {
+  const a = join(dir, `ada-big-${uniq()}`);
+  await quietly(ada, dir, "clone", "-q", url, a);
+  const random = (n: number) => Buffer.from(Array.from({ length: n }, () => Math.floor(Math.random() * 256)));
+  // 1.5 MB that doesn't compress: a pack over the 1 MB every other request keeps, sent chunked as git does past 1 MB.
+  writeFileSync(join(a, "big.bin"), random(1536 * 1024));
+  await quietly(ada, a, "add", ".");
+  await quietly(ada, a, "commit", "-qm", "Big");
+  await quietly(ada, a, "push", "-q");
+  const head = (await quietly(ada, a, "rev-parse", "HEAD")).trim();
+  expect((await owner.json(`${repo}/api/refs`)).body.branches.main).toBe(head);
+  // Past the app's own limit: refused, and nothing moved.
+  writeFileSync(join(a, "bigger.bin"), random(PUSH_LIMIT + 512 * 1024));
+  await quietly(ada, a, "add", ".");
+  await quietly(ada, a, "commit", "-qm", "Bigger");
+  const refused = await git(ada, a, "push", "origin", "main").done;
+  expect(refused.code).not.toBe(0);
+  expect(refused.stderr).toContain("413");
+  expect((await owner.json(`${repo}/api/refs`)).body.branches.main).toBe(head);
+  await quietly(ada, a, "reset", "-q", "--hard", "HEAD~1");
 });
 
 test("a token about to run out is refreshed, without asking", async () => {
