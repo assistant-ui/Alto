@@ -33,7 +33,7 @@ test.beforeAll(() => {
   const built = join(dir, "dist");
   const env = { ...process.env, INIT_CWD: repoRoot, APPOS_CODESTORAGE_VERSION: "0.0.0", APPOS_CODESTORAGE_BUILD: "1", APPOS_CODESTORAGE_OUT: built };
   execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/codestorage/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
-  backend = readFileSync(process.env.APPOS_PACK_BACKEND_TMP ?? join(built, "backend.js"), "utf8");
+  backend = readFileSync(join(built, "backend.js"), "utf8");
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -165,7 +165,7 @@ test("a pushed pack of 255 KB whose blob inflates to 256 MB is refused in git's 
       expect(report).toContain("ng refs/heads/main unpacker error\n");
       least = Math.min(least, rise);
     }
-    // isomorphic-git's indexPack, before: hundreds of MB.
+    // isomorphic-git's indexPack, before: 783 MB for the first (it stored the blob), 266 MB for the second.
     expect(least).toBeLessThan(32 * MB);
   }
 
