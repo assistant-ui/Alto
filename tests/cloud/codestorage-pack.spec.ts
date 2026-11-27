@@ -283,12 +283,26 @@ async function history(src: string, most: number) {
 
 /**
  * `n` pushes by stock git at once, each of one random file of `size` MB to a repository of its own (each LiveWorker up
- * already): each one's time and what git said, and how far the runtime's memory rose while they ran.
+ * already), all of one app, so the same backend runs them: each one's time and what git said, and how far the
+ * runtime's memory rose while they ran.
  */
 async function atOnce(n: number, size: number) {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: 100 * MB } } });
+  const sub = `ada-${uniq()}`;
+  const shell = await Shell.as(sub);
+  const owner = await Frame.open(shell, app, "1.0.0");
+  await shell.fetch("/api/cloud/actors");
+  const urls: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const repo = `/actor/${(await owner.json(`/actors/Repo?name=Repo%20${i}`, { method: "POST" })).body.id as string}`;
+    // Its LiveWorker up first: the build it runs says it's open to the web.
+    expect((await owner.json(`${repo}/api/refs`)).body).toMatchObject({ head: "main", branches: {} });
+    const opened = await owner.json(`${repo}/_openweb`, post({ open: true }));
+    expect(opened.body.openWeb?.url, JSON.stringify(opened.body)).toBe(`${DASHBOARD}/${sub}/Repo%20${i}.git`);
+    urls.push(withToken(opened.body.openWeb.url, (await owner.json(`${repo}/api/tokens`, post({ name: "laptop" }))).body.token as string));
+  }
   const pushes = await Promise.all(
-    Array.from({ length: n }, async (_, i) => {
-      const url = await setUp();
+    urls.map(async (url, i) => {
       const a = join(dir, `n${i}-${uniq()}`);
       git(dir, "init", "-q", a);
       writeFileSync(join(a, "README.md"), "# Demo\n");
