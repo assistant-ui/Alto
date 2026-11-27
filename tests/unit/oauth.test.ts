@@ -379,11 +379,18 @@ describe("a file's grants", () => {
     const live = grants.list().map((g) => g.id);
     expect(live.length).toBe(OAUTH.grantsPerUser);
     expect(live).not.toContain(ids[0]);
+    // The consent that made room says which went, so the runner ends what they have open.
+    now.t += 1000;
+    const next = await grants.consent({ ...base, challenge: await sha256B64(verifier) });
+    expect(next.evicted.map((g) => g.id)).toEqual([live[0]]);
     const stale = await grants.consent({ ...base, user: "bob", challenge: await sha256B64(verifier) });
     now.t += (OAUTH.codeS + 1) * 1000;
-    await grants.consent({ ...base, user: "bob", challenge: await sha256B64(verifier) });
+    const after = await grants.consent({ ...base, user: "bob", challenge: await sha256B64(verifier) });
     expect(grants.get(stale.grant)).toBeUndefined();
-    expect(grants.revokeUser("ada").length).toBe(OAUTH.grantsPerUser);
+    expect(after.evicted.map((g) => g.id)).toContain(stale.grant);
+    // Ada's newest consent made room and was never redeemed, so it ran out too: one fewer than the cap is left.
+    expect(after.evicted.map((g) => g.id)).toContain(next.grant);
+    expect(grants.revokeUser("ada").length).toBe(OAUTH.grantsPerUser - 1);
   });
 });
 

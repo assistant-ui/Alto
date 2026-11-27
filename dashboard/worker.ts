@@ -20,7 +20,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath } from "./store";
 import { renewOnce, type RenewalStore } from "./renewal";
 import { parseGitAddress } from "../src/lib/address";
-import { ipKey } from "../cloud/oauth-routes";
+import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -410,6 +410,8 @@ async function oauth(request: Request, env: Env): Promise<Response> {
   const testIp = env.AUI_ENV === "test" ? request.headers.get("x-test-client-ip") : null;
   const ip = testIp ?? request.headers.get("cf-connecting-ip") ?? "unknown";
   headers.set("x-appos-client-ip", ip);
+  // The cloud serves registration, tokens and revocation only with this (cloud/oauth-routes.ts OAUTH_FRONT).
+  headers.set(OAUTH_FRONT, "1");
   // Registration takes no sign-in: counted here, per address (an IPv6 /64), before it reaches the cloud's one store.
   if (url.pathname === "/oauth/register" && env.REGISTER_LIMIT && !(await env.REGISTER_LIMIT.limit({ key: ipKey(ip) })).success) {
     return Response.json({ error: "too_many_requests", error_description: "Too many registrations from here; try again in a minute." }, { status: 429, headers: { ...cors, "Retry-After": "60", "Cache-Control": "no-store" } });

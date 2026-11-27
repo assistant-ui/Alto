@@ -2547,7 +2547,10 @@ export class AppRunner extends DurableObject<Env> {
     const role = this.#roleNow(input.user);
     if (!role) return { error: "access_denied", description: "You don't have access to this file." };
     const { app: _a, className: _c, ...rest } = input;
-    const made = await this.#agents().consent({ ...rest, role });
+    const { evicted, ...made } = await this.#agents().consent({ ...rest, role });
+    // Grants that made room (a person's oldest past OAUTH.grantsPerUser, or ones that can no longer live) end as a
+    // revoke ends them: what they have open closes too.
+    for (const g of evicted) this.#agentGone(g);
     log("agent-consent", { app: input.app, via: input.via, kind: input.kind });
     return { ...made, role };
   }
