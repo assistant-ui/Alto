@@ -108,9 +108,7 @@ export function useAccount(): Account {
   useEffect(() => {
     const fn = () => bump((n) => n + 1);
     listeners.add(fn);
-    // Once it's known: a read that finished between this render and this effect told no one (the consent page,
-    // outside the shell, has nothing else that renders it again).
-    void loadAccount().then(fn);
+    void loadAccount();
     return () => void listeners.delete(fn);
   }, []);
   return account;
