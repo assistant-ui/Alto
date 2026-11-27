@@ -18,8 +18,11 @@
 // caller. Its state is empty: the items live in the file's SQLite (items.ts) and the page reads them over REST.
 // Events live in memory, so after the LiveWorker restarts an older cursor answers `truncated` (list with `since`
 // covers the gap).
+//
+// Hooks come from "react", which the build and the tests read as tap's react-shim (tapReactShim in
+// apps/static-app.vite.ts), so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
-import { useEffect } from "@assistant-ui/tap/react-shim";
+import { useEffect } from "react";
 import { StatewireReject, statewire, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";

@@ -11,6 +11,8 @@
     "toolport": "0.2.0"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0"
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/react": "19.3.0",
+    "react": "19.3.1"
   }
 }
