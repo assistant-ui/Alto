@@ -1149,8 +1149,12 @@ export interface Call {
   via?: OAuthVia;
   /** A request from the open web: no user, no token (AppEntry #atAddress; docs/backend.md, "Open to the web"). */
   open?: true;
-  /** An agent's file token at the file's address (AppEntry #atAddress, docs/oauth.md): the grant it came from, and its aud. */
-  agent?: { grant: string; client: string; role: Role; resource: string; exp: number };
+  /**
+   * An agent's file token at the file's address (AppEntry #atAddress, docs/oauth.md): the grant it came from, and its
+   * aud. `gitPush`: git's push at the repository (POST …/<name>.git/git-receive-pack), whose body may be as large as
+   * the build declares for git.
+   */
+  agent?: { grant: string; client: string; role: Role; resource: string; exp: number; gitPush?: true };
 }
 
 interface Meta {
@@ -1386,11 +1390,49 @@ export class AppRunner extends DurableObject<Env> {
     // An agent's grant: its WebSockets are tagged with it, so revoking it closes them (runtime.ts).
     if (agent) headers.set("x-appos-grant", agent.id);
     else headers.delete("x-appos-grant");
-    const body = await bodyBytes(request);
-    if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    // An agent's git push (AppEntry #asAgent) streams in up to the limit the build declares for git
+    // (appos.openWeb.maxBody, as the open web's does), whether or not the file is open to the web, but only when its
+    // capped role may write (owner or editor): a viewer's token stays at 1 MB, so it can't stream a large body into an
+    // app that reads the body before it checks the role. Every other body is read whole, up to 1 MB.
+    const writer = roles.some((r) => r === "owner" || r === "editor");
+    const pushLimit = call.agent?.gitPush && writer && request.method === "POST" && target.path === "/git-receive-pack" ? this.#running()?.openWeb?.maxBody : undefined;
+    const tooBig = (limit: number) => fail("too-big", limit === LIMITS.requestBytes ? "Request bodies are capped at 1 MB." : `Pushes to this file are capped at ${limit} bytes.`, 413);
+    let body: BodyInit | null | undefined;
+    let over = false;
+    if (pushLimit && pushLimit > LIMITS.requestBytes) {
+      if (Number(request.headers.get("content-length")) > pushLimit) return tooBig(pushLimit);
+      let seen = 0;
+      body =
+        request.body?.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, ctrl) {
+              seen += chunk.byteLength;
+              if (seen > pushLimit) {
+                over = true;
+                ctrl.error(new Error("The request body is over this file's limit."));
+              } else ctrl.enqueue(chunk);
+            },
+          }),
+        ) ?? null;
+      // A streamed body goes once: attach the facet first, so #withFacet's one retry never needs it again.
+      if (body) await this.#withFacet((facet) => facet.__apposSize());
+    } else {
+      body = await bodyBytes(request);
+      if (body === undefined) return tooBig(LIMITS.requestBytes);
+    }
     const write = request.method !== "GET" && request.method !== "HEAD";
     if (write) await this.#changesFirst();
-    const res: Response = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
+    let res: Response;
+    try {
+      res = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
+    } catch (e) {
+      if (over && pushLimit) return tooBig(pushLimit);
+      throw e;
+    }
+    if (over && pushLimit) {
+      await res.body?.cancel().catch(() => {});
+      return tooBig(pushLimit);
+    }
     if (write) this.#noteChange();
     // An agent's event stream ends when its token does (its WebSockets: docs/oauth.md, "At a file's address").
     return this.#track(agent ? [user, `grant:${agent.id}`] : [user], res, agent && call.agent ? call.agent.exp * 1000 : undefined);
@@ -3013,9 +3055,19 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (hit.rest[0]?.startsWith("_")) return refused();
     const raw = pathname.split("/").slice(2 + hit.at + 1);
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path: `/${raw.join("/")}` };
-    if (Number(request.headers.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    // git's push at the repository itself (…/<name>.git/git-receive-pack): its pack may be far over 1 MB. The runner
+    // takes it up to the limit the build declares for git (appos.openWeb.maxBody). Every other request: 1 MB.
+    const gitPush = request.method === "POST" && parseGitAddress(pathname)?.route === "/git-receive-pack" && hit.rest.length === 1;
+    if (!gitPush && Number(request.headers.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
     // How it came (via) is the grant's to say (AppRunner #handle), not the token's.
-    const call: Call = { app: hit.app, label: "", user: claims.sub, target, client: {}, agent: { grant: claims.gid, client: claims.client_id, role: claims.role, resource: aud.url, exp: claims.exp } };
+    const call: Call = {
+      app: hit.app,
+      label: "",
+      user: claims.sub,
+      target,
+      client: {},
+      agent: { grant: claims.gid, client: claims.client_id, role: claims.role, resource: aud.url, exp: claims.exp, ...(gitPush ? { gitPush: true as const } : {}) },
+    };
     // As the shell's: no credentials, nothing the platform sets.
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));

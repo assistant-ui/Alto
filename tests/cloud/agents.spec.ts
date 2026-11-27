@@ -295,6 +295,69 @@ test.describe("after the second review", () => {
   });
 });
 
+test.describe("an agent's request body", () => {
+  const MB = 1024 * 1024;
+  const fill = (n: number) => new Uint8Array(n).fill(7);
+  /** A body sent chunked, with no Content-Length, as git sends a pack past its postBuffer. */
+  const chunked = (n: number) =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < n; i += 256 * 1024) c.enqueue(fill(Math.min(256 * 1024, n - i)));
+        c.close();
+      },
+    });
+  const send = (url: string, t: string, n: number, stream = false) =>
+    fetch(url, { method: "POST", headers: bearer(t), body: stream ? chunked(n) : fill(n), ...(stream ? { duplex: "half" } : {}) } as RequestInit);
+
+  test("1 MB, except git's push at the repository: up to the limit the build declares for git, sized or chunked", async () => {
+    const limit = 2 * MB;
+    const { shell, address } = await ownedFile({ openWeb: { maxBody: limit } });
+    const file = await connect(shell, address);
+    const repo = await connect(shell, `${address}.git`);
+    const push = `${address}.git/git-receive-pack`;
+    // git's push: past 1 MB, the app gets it whole, with a Content-Length or chunked.
+    for (const stream of [false, true]) {
+      const res = await send(push, repo.access, 1.5 * MB, stream);
+      expect(res.status, `chunked: ${stream}`).toBe(200);
+      expect((await res.json()).bytes).toBe(1.5 * MB);
+    }
+    // Past the build's limit: 413, sized or chunked.
+    for (const stream of [false, true]) expect((await send(push, repo.access, limit + 1, stream)).status, `chunked: ${stream}`).toBe(413);
+    // Everything else stays at 1 MB: git's fetch, the same route without .git, and any other path.
+    expect((await send(`${address}.git/git-upload-pack`, repo.access, 1.5 * MB)).status).toBe(413);
+    expect((await send(`${address}.git/git-upload-pack`, repo.access, 1.5 * MB, true)).status).toBe(413);
+    expect((await send(`${address}/git-receive-pack`, file.access, 1.5 * MB)).status).toBe(413);
+    expect((await send(`${address}/note`, file.access, 1.5 * MB)).status).toBe(413);
+    expect((await send(`${address}/note`, file.access, 1.5 * MB, true)).status).toBe(413);
+    expect(await (await send(`${address}/note`, file.access, 1000)).text()).toBe("saved");
+  });
+
+  test("only a writer's push gets the larger limit: a viewer's token stays at 1 MB, and so does a role lowered since", async () => {
+    const { owner, liveWorker, address } = await ownedFile({ openWeb: { maxBody: 2 * MB } });
+    const push = `${address}.git/git-receive-pack`;
+    const bob = `bob-${uniq()}`;
+    const vic = `vic-${uniq()}`;
+    await owner.json(`${liveWorker}/_members`, post({ user: bob, role: "editor" }));
+    await owner.json(`${liveWorker}/_members`, post({ user: vic, role: "viewer" }));
+    const editor = await connect(await Shell.as(bob), `${address}.git`);
+    const viewer = await connect(await Shell.as(vic), `${address}.git`);
+    expect((await send(push, editor.access, 1.5 * MB)).status).toBe(200);
+    for (const stream of [false, true]) expect((await send(push, viewer.access, 1.5 * MB, stream)).status, `chunked: ${stream}`).toBe(413);
+    expect((await send(push, viewer.access, 1000)).status).toBe(200);
+    // Bob made a viewer: his editor's token is capped at once, and so is its body.
+    await owner.json(`${liveWorker}/_members`, post({ user: bob, role: "viewer" }));
+    for (const stream of [false, true]) expect((await send(push, editor.access, 1.5 * MB, stream)).status, `chunked: ${stream}`).toBe(413);
+  });
+
+  test("a build that declares no limit for git keeps git's push at 1 MB too", async () => {
+    const { shell, address } = await ownedFile();
+    const repo = await connect(shell, `${address}.git`);
+    expect((await send(`${address}.git/git-receive-pack`, repo.access, 1.5 * MB)).status).toBe(413);
+    expect((await send(`${address}.git/git-receive-pack`, repo.access, 1.5 * MB, true)).status).toBe(413);
+    expect((await send(`${address}.git/git-receive-pack`, repo.access, 1000)).status).toBe(200);
+  });
+});
+
 test.describe("the Share sheet's agents (_agents)", () => {
   test("the owner sees and revokes everyone's; a member sees and revokes their own; never a CLI", async () => {
     const { app, sub, shell, owner, liveWorker, address } = await ownedFile();

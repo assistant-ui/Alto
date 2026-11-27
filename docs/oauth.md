@@ -102,7 +102,9 @@ are refused (403 `browser`): pages never use tokens here.
   and the runner's gates refuse any `via`, not just `cli`. A file token is not an app token: the shell's backend path
   and a CLI's URL refuse it. `caller()` and `passport` read the stamp; `caller()`
   leaves out the grant. `Authorization` and cookies never reach the app. Bodies are capped at 1 MB, as through the
-  shell. SSE streams and WebSockets work.
+  shell, except git's push at the repository (`POST …/<name>.git/git-receive-pack`): its pack streams to the app up to
+  the limit the build declares for git, `appos.openWeb.maxBody` (CodeStorage: 100 MB), whether or not the file is open
+  to the web, and is 413 past it. A build that declares none keeps 1 MB. SSE streams and WebSockets work.
 - **What comes back:** the app's status and body, without `Set-Cookie` or any `x-appos-*`, with `Cache-Control: no-store`,
   `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`, since it is served at appOS's own origin. The
   dashboard keeps that policy on every answer from an address and never puts the shell page's policy in its place.
@@ -186,11 +188,8 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
 - **Never:** a token for another origin, for plain http except to this machine, or for a URL with no repository path.
 - **Submodules:** each submodule in appOS is its own file, so `git clone --recurse-submodules` (or `git submodule
   update`) asks the person to allow git once for each of them, one page after another.
-- **Not yet:**
-  - over SSH, the browser that allows it must reach the helper's loopback port (no paste-back);
-  - a push over 1 MB: an agent's request body is capped at 1 MB ("At a file's address"), so git gets 413. The open
-    web's path streams up to the build's `maxBody`; an agent's doesn't yet.
+- **Not yet:** over SSH, the browser that allows it must reach the helper's loopback port (no paste-back).
 - Tests: `tests/unit/git-credential.test.ts` (a mock appOS), `tests/cloud/git-credential.spec.ts` (stock git
-  against the cloud stack: clone, push, fetch, refresh, revoke and erase, a non-member, a viewer).
+  against the cloud stack: clone, push, fetch, a push over 1 MB, refresh, revoke and erase, a non-member, a viewer).
 
 The device-login CLI path (docs/backend.md, "CLI sign-in") is unchanged; it is not folded into these endpoints yet.
