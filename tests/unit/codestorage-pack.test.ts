@@ -208,7 +208,7 @@ describe("a pack it refuses, having stored nothing", () => {
     // Up to the cap is fine.
     const ok = await packOf([[header(BLOB, 2 * MB), zeros(2 * MB)]]);
     expect((await indexPack(ok, { max: 2 * MB, external: none })).oids).toHaveLength(1);
-    await expect(indexPack(ok, { max: 2 * MB - 1, external: none })).rejects.toThrow("a blob of 2 MB is over the 2 MB limit");
+    await expect(indexPack(ok, { max: 2 * MB - 1, external: none })).rejects.toThrow("a blob of 2 MB is over the 1.9 MB limit");
   });
 
   it("an object whose header lies: refused as it inflates past what the header gives, not after", async () => {

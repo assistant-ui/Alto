@@ -24,9 +24,10 @@ const OFS_DELTA = 6;
 const REF_DELTA = 7;
 const enc = new TextEncoder();
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-const mb = (n: number) => `${+(n / 1024 / 1024).toFixed(1)} MB`;
+// Sizes in MB to a tenth: an object's rounded up, the limit's down, so one over it never reads as the same.
+const mb = (n: number, round: (x: number) => number) => `${round((n / 1024 / 1024) * 10) / 10} MB`;
 const bad = (why: string) => new PackError(`bad pack: ${why}`);
-const tooBig = (what: string, size: number, max: number) => new PackError(`${what} of ${mb(size)} is over the ${mb(max)} limit for one object`);
+const tooBig = (what: string, size: number, max: number) => new PackError(`${what} of ${mb(size, Math.ceil)} is over the ${mb(max, Math.floor)} limit for one object`);
 
 interface Entry {
   /** Where its header starts in the pack, and where its zlib data does. */

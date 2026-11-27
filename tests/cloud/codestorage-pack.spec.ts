@@ -1,0 +1,215 @@
+// CodeStorage's push takes in packs with each object capped (OBJECT_MAX,
+// apps/codestorage/src/git.ts), against the local cloud stack: a 255 KB pack
+// whose one blob inflates to 256 MB is refused in git's own words, nothing is
+// stored, no ref moves, and the runtime's memory stays flat while it does,
+// whether the blob's header tells its size or lies about it.
+//
+// How the cap was picked, by hand: APPOS_PACK_MEMORY=1 pnpm test:cloud
+// codestorage-pack prints the runtime's peak memory for a push of one file of
+// N MB by stock git, for a few N.
+import { expect, test } from "@playwright/test";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { Zlib } from "fflate";
+import { DASHBOARD, makeApp, newSigner } from "./apps";
+import { Frame, Shell } from "./client";
+import { ports } from "./ports";
+
+const MB = 1024 * 1024;
+const repoRoot = resolve(import.meta.dirname, "../..");
+test.describe.configure({ mode: "serial" });
+const uniq = () => Math.random().toString(36).slice(2, 10);
+const post = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+let dir: string;
+let backend: string;
+
+test.beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "codestorage-pack-"));
+  const built = join(dir, "dist");
+  const env = { ...process.env, INIT_CWD: repoRoot, APPOS_CODESTORAGE_VERSION: "0.0.0", APPOS_CODESTORAGE_BUILD: "1", APPOS_CODESTORAGE_OUT: built };
+  execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/codestorage/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
+  backend = readFileSync(process.env.APPOS_PACK_BACKEND_TMP ?? join(built, "backend.js"), "utf8");
+});
+test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_AUTHOR_NAME: "Ada",
+  GIT_AUTHOR_EMAIL: "ada@example.com",
+  GIT_COMMITTER_NAME: "Ada",
+  GIT_COMMITTER_EMAIL: "ada@example.com",
+};
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "credential.helper=", "-c", "init.defaultBranch=main", ...args], { cwd, env: GIT_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const withToken = (url: string, token: string) => url.replace("http://", `http://git:${token}@`);
+
+/** A CodeStorage repository owned by a new person, open to the web, with a git token; its clone URL with the token. */
+async function setUp(): Promise<string> {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: 100 * MB } } });
+  const sub = `ada-${uniq()}`;
+  const shell = await Shell.as(sub);
+  const owner = await Frame.open(shell, app, "1.0.0");
+  const repo = `/actor/${(await owner.json("/actors/Repo?name=Demo%20repo", { method: "POST" })).body.id as string}`;
+  expect((await owner.json(`${repo}/api/refs`)).body).toMatchObject({ head: "main", branches: {} });
+  // The owner's handle, claimed as Home does: the address starts with it.
+  await shell.fetch("/api/cloud/actors");
+  const opened = await owner.json(`${repo}/_openweb`, post({ open: true }));
+  expect(opened.body.openWeb?.url, JSON.stringify(opened.body)).toBe(`${DASHBOARD}/${sub}/Demo%20repo.git`);
+  const token = (await owner.json(`${repo}/api/tokens`, post({ name: "laptop" }))).body.token as string;
+  return withToken(opened.body.openWeb.url, token);
+}
+
+// --- The runtime's memory
+
+/**
+ * The workerd that runs the cloud stack's workers, and so CodeStorage's LiveWorkers: the wrangler on this run's sandbox
+ * port starts two, a proxy on that port and the runtime beside it.
+ */
+function runtime(): number {
+  const rows = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
+    .split("\n")
+    .flatMap((l) => {
+      const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l);
+      return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] }] : [];
+    });
+  const proxy = rows.find((r) => r.command.includes("workerd serve") && r.command.includes(`--socket-addr=entry=127.0.0.1:${ports.sandbox} `));
+  const runtimes = rows.filter((r) => r.ppid === proxy?.ppid && r.pid !== proxy.pid && r.command.includes("workerd serve"));
+  expect(runtimes, "the cloud stack's runtime workerd").toHaveLength(1);
+  return runtimes[0].pid;
+}
+const rss = async (pid: number) => Number((await promisify(execFile)("ps", ["-o", "rss=", "-p", String(pid)])).stdout.trim()) * 1024;
+
+/** `work` done while the runtime's resident memory is sampled: its result, and how far the memory rose above where it was. */
+async function peakDuring<T>(work: () => Promise<T>): Promise<{ result: T; rise: number }> {
+  const pid = runtime();
+  const before = await rss(pid);
+  let peak = before;
+  let done = false;
+  const sampling = (async () => {
+    while (!done) peak = Math.max(peak, await rss(pid));
+  })();
+  try {
+    const result = await work();
+    return { result, rise: Math.max(peak, await rss(pid)) - before };
+  } finally {
+    done = true;
+    await sampling;
+  }
+}
+
+// --- Packs by hand
+
+const concat = (parts: Uint8Array[]) => new Uint8Array(Buffer.concat(parts));
+const pkt = (s: string) => `${(Buffer.byteLength(s) + 4).toString(16).padStart(4, "0")}${s}`;
+
+/** A pack of one blob whose header says `declared` bytes, its data `n` zero bytes (zlib, a megabyte at a time). */
+async function bombPack(declared: number, n: number): Promise<Uint8Array> {
+  const parts: Uint8Array[] = [];
+  const z = new Zlib({ level: 9 }, (d) => parts.push(d));
+  const zero = new Uint8Array(MB);
+  for (let left = n; left > 0; left -= MB) z.push(zero.subarray(0, Math.min(MB, left)), left <= MB);
+  const header = [0x30 | (declared % 16)];
+  for (let rest = Math.floor(declared / 16); rest; rest = Math.floor(rest / 128)) {
+    header[header.length - 1] |= 0x80;
+    header.push(rest % 128);
+  }
+  const head = Buffer.alloc(12);
+  head.write("PACK");
+  head.writeUInt32BE(2, 4);
+  head.writeUInt32BE(1, 8);
+  const body = concat([head, new Uint8Array(header), ...parts]);
+  return concat([body, new Uint8Array(await crypto.subtle.digest("SHA-1", body))]);
+}
+
+/** POSTs a pack to git-receive-pack (as git does, without side-band) to set `ref` from `old` to `oid`; git's report. */
+async function receivePack(url: string, old: string, oid: string, pack: Uint8Array): Promise<string> {
+  const target = new URL(url);
+  const auth = `Basic ${btoa(`${decodeURIComponent(target.username)}:${decodeURIComponent(target.password)}`)}`;
+  target.username = target.password = "";
+  const body = concat([Buffer.from(`${pkt(`${old} ${oid} refs/heads/main\0report-status\n`)}0000`), pack]);
+  const res = await fetch(`${target}/git-receive-pack`, { method: "POST", headers: { authorization: auth, "content-type": "application/x-git-receive-pack-request" }, body });
+  expect(res.status).toBe(200);
+  return res.text();
+}
+
+test("a pushed pack of 255 KB whose blob inflates to 256 MB is refused in git's words, storing nothing, with memory flat", async () => {
+  const url = await setUp();
+  const a = join(dir, `a-${uniq()}`);
+  git(dir, "init", "-q", a);
+  writeFileSync(join(a, "README.md"), "# Demo\n");
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "First");
+  git(a, "push", "-q", url, "main");
+  const head = git(a, "rev-parse", "HEAD").trim();
+
+  // Its header tells the truth (refused before any of it is inflated), or says 100 bytes (refused as it inflates past).
+  for (const [declared, why] of [
+    [256 * MB, "a blob of 256 MB is over the 16 MB limit for one object"],
+    [100, "bad pack: an object inflates past the size its header gives"],
+  ] as const) {
+    const bomb = await bombPack(declared, 256 * MB);
+    expect(bomb.byteLength).toBeLessThan(270 * 1024);
+    // The runtime is shared with the suite's other tests: the least of up to three pushes is this one's.
+    let least = Infinity;
+    for (let i = 0; i < 3 && least >= 32 * MB; i++) {
+      const { result: report, rise } = await peakDuring(() => receivePack(url, head, "1".repeat(40), bomb));
+      console.log(`bomb, header ${declared} bytes: runtime memory rose ${(rise / MB).toFixed(1)} MB`);
+      expect(report).toContain(`unpack ${why}\n`);
+      expect(report).toContain("ng refs/heads/main unpacker error\n");
+      least = Math.min(least, rise);
+    }
+    // isomorphic-git's indexPack, before: hundreds of MB.
+    expect(least).toBeLessThan(32 * MB);
+  }
+
+  // Stock git says why: a file just over the cap.
+  writeFileSync(join(a, "big.bin"), new Uint8Array(16 * MB + 1));
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "Big");
+  const push = spawnSync("git", ["-c", "credential.helper=", "push", url, "main"], { cwd: a, env: GIT_ENV, encoding: "utf8" });
+  expect(push.status).not.toBe(0);
+  expect(push.stderr).toContain("remote unpack failed: a blob of 16.1 MB is over the 16 MB limit for one object");
+
+  // Nothing moved, and the repository works as before.
+  expect(git(a, "ls-remote", url, "refs/heads/main").split("\t")[0]).toBe(head);
+  const b = join(dir, `b-${uniq()}`);
+  git(dir, "clone", "-q", url, b);
+  expect(git(b, "log", "--format=%s").trim()).toBe("First");
+});
+
+test("by hand: the runtime's peak memory for the bomb, or for a push of one file of N MB", async () => {
+  // APPOS_PACK_MEMORY=bomb, or <random|zeros>:<MB>; one per run, so each starts from a runtime of its own.
+  const what = process.env.APPOS_PACK_MEMORY;
+  test.skip(!what, "Set APPOS_PACK_MEMORY to measure.");
+  test.setTimeout(5 * 60_000);
+  const url = await setUp();
+  // A first push, so the LiveWorker and its SQLite are up before the one measured.
+  const a = join(dir, `m-${uniq()}`);
+  git(dir, "init", "-q", a);
+  writeFileSync(join(a, "README.md"), "# Demo\n");
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "First");
+  git(a, "push", "-q", url, "main");
+  const head = git(a, "rev-parse", "HEAD").trim();
+  if (what === "bomb") {
+    for (const declared of [256 * MB, 100]) {
+      const bomb = await bombPack(declared, 256 * MB);
+      const { result, rise } = await peakDuring(() => receivePack(url, head, "1".repeat(40), bomb));
+      console.log(`bomb, header ${declared} bytes: runtime memory rose ${(rise / MB).toFixed(1)} MB; ${JSON.stringify(result.slice(4, 120))}`);
+    }
+    return;
+  }
+  const [kind, n] = what!.split(":");
+  writeFileSync(join(a, "file.bin"), kind === "random" ? randomBytes(Number(n) * MB) : new Uint8Array(Number(n) * MB));
+  git(a, "add", ".");
+  git(a, "commit", "-qm", `${n} MB`);
+  // git runs alongside, so the sampling goes on while it pushes.
+  const { rise } = await peakDuring(() => promisify(execFile)("git", ["-c", "credential.helper=", "push", "-q", url, "main"], { cwd: a, env: GIT_ENV }));
+  console.log(`push of one ${kind} file of ${n} MB: runtime memory rose ${(rise / MB).toFixed(1)} MB`);
+});
