@@ -48,6 +48,11 @@ export interface ManifestInfo {
      * the New dialog warns before one goes on a device. Absent: no preference.
      */
     placement?: "server";
+    /**
+     * appos.cli: the app's CLI, an npm package tarball inside the bundle ("cli.tgz"), which appOS serves at its files'
+     * addresses (docs/cli.md).
+     */
+    cli?: string;
     /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
     permissions?: FramePermission[];
     /** appos.actors as the code to run (module and classes), when well formed. */
@@ -80,6 +85,8 @@ export declare function parsePermissions(v: unknown): FramePermission[] | undefi
  * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
  * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
  */
+/** appos.cli: a path inside the bundle to a .tgz, without dot segments; undefined for anything else. */
+export declare function parseCli(v: unknown): string | undefined;
 /** appos.extension: 1 to 16 lowercase letters or digits, no dot. */
 export declare const EXTENSION_RE: RegExp;
 export declare const BASE_FRAME_ALLOW: readonly ["clipboard-write", "screen-wake-lock"];

@@ -99,6 +99,9 @@ WebSockets from a facet. `wrangler dev` runs all of it locally (wrangler
   which serves the calling user's own key within their limit for the app.
   A Next.js app's route handlers build into one (docs/nextjs.md). An app
   may declare `server`, `actors`, or both.
+- `cli: "cli.tgz"`: an npm package tarball in the build, the app's CLI.
+  appOS serves it at each of the app's files' addresses, the address baked
+  in: `npm i -g <file address>/cli.tgz` (docs/cli.md).
 
 ## Deploying
 
@@ -621,6 +624,8 @@ https://appos.assistant-ui.workers.dev/simon/Work/Q4%20plan.board
   user) and the caller's `handle`; the Files app's Copy link copies it.
 - **Git at an address:** a file open to the web takes git's smart HTTP at its address plus `.git`
   (`…/simon/Work/Q4%20plan.git`), for its owner's and members' tokens ("Open to the web").
+- **A CLI at an address:** an app that ships one (`appos.cli`) has it at `<address>/cli.tgz` and `<address>/cli.json`,
+  public and picked by the address's extension alone, with the address baked in (docs/cli.md).
 
 ## Handles
 

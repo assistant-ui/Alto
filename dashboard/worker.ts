@@ -22,6 +22,7 @@ import { renewOnce, type RenewalStore } from "./renewal";
 import { parseGitAddress } from "../src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
 import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
+import { cliAnswer, parseCliPath } from "./cli";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -481,6 +482,8 @@ export default {
     let res: Response;
     // An answer from a file's address: the app's (or the cloud's 401), never the shell's page.
     let addressed = false;
+    // An app's CLI at a file's address (dashboard/cli.ts, docs/cli.md): public, for browsers too; null when none.
+    let cliFile: Response | null = null;
     const needsSignIn =
       pathname.startsWith("/api/auth/") ||
       // Bundles by hash are public (share links open apps for anyone).
@@ -527,6 +530,8 @@ export default {
       res = signInReady(env)
         ? await storeFile(request, env, ctx)
         : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+    } else if (parseCliPath(pathname) && (cliFile = await cliAnswer(request, env.ASSETS)) !== null) {
+      res = cliFile;
     } else if (parseGitAddress(pathname) || (parseResourcePath(pathname, "") && !isPageLoad(request))) {
       res = await address(request, env);
       if (res.status === 101) return res;
