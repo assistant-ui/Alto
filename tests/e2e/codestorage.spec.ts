@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { activeTab, appFrame, clickApp, dropFile, homeIcon, openApps, sideFrame } from "./helpers";
+import { activeTab, appFrame, clickApp, dropFile, homeIcon, openApps, sideFrame, sideBar } from "./helpers";
 
 // CodeStorage (apps/codestorage): each file is a git repository. A repository
 // starts empty, takes files and commits, shows its files with the README
@@ -101,7 +101,7 @@ test("New makes another repository; Repositories opens it again", async ({ page 
   const app = appFrame(page);
   await expect(app.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
   await app.getByRole("button", { name: "Repositories" }).click();
-  await app.locator(".repos").getByRole("button", { name: "New repository" }).click();
+  await app.getByRole("toolbar", { name: "Repositories" }).getByRole("button", { name: "New repository" }).click();
   await expect(page.locator(".app-tabs .app-tab")).toHaveCount(2);
 
   // On a wide screen it opens beside the first. Name it, then close the side window.
@@ -111,11 +111,16 @@ test("New makes another repository; Repositories opens it again", async ({ page 
   await side.getByRole("textbox", { name: "Repository name" }).fill("Second");
   await side.getByRole("textbox", { name: "Repository name" }).press("Enter");
   await expect(side.locator(".name")).toHaveText("Second");
+  // The shell has the name too (the side window's bar) before the window goes.
+  await expect(sideBar(page)).toContainText("Second");
   await page.getByRole("button", { name: "Close the side window" }).click();
 
-  // The first lists both, itself marked, and opens the second in its own tab again.
-  await expect(app.locator(".repos .item")).toHaveCount(2);
-  await expect(app.locator(".repos .item", { hasText: "New repository" })).toContainText("open here");
-  await app.locator(".repos .item", { hasText: "Second" }).getByRole("button", { name: "Open" }).click();
+  // The first lists both under Your repositories, and opens the second in its own tab again.
+  await app.getByRole("button", { name: "Repositories" }).click();
+  const yours = app.getByRole("list", { name: "Your repositories" });
+  // Shown again with the new name (the list from before still says New repository twice).
+  await expect(yours).toContainText("Second");
+  await expect(yours.getByRole("listitem")).toHaveCount(2);
+  await yours.getByRole("button", { name: "Second" }).click();
   await expect(sideFrame(page).getByRole("heading", { name: "Second is empty" })).toBeVisible();
 });
