@@ -16,7 +16,7 @@ export class PackError extends Error {}
 
 export type ObjectType = "commit" | "tree" | "blob" | "tag";
 
-/** An object the repository holds already, for a thin pack's deltas. */
+/** An object's type and bytes: one a delta builds on, or (from `external`) one the repository holds already. */
 export type Base = { type: ObjectType; bytes: Uint8Array };
 
 const TYPES: (ObjectType | undefined)[] = [undefined, "commit", "tree", "blob", "tag"];

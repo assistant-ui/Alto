@@ -4,9 +4,10 @@
 // stored, no ref moves, and the runtime's memory stays flat while it does,
 // whether the blob's header tells its size or lies about it.
 //
-// How the cap was picked, by hand: APPOS_PACK_MEMORY=1 pnpm test:cloud
-// codestorage-pack prints the runtime's peak memory for a push of one file of
-// N MB by stock git, for a few N.
+// How the cap was picked, by hand: the runtime's peak memory for a push by
+// stock git of one file of N MB, each in a stack of its own:
+//   APPOS_PACK_MEMORY=zeros:16 pnpm test:cloud --project=api codestorage-pack -g "by hand"
+// (or random:<MB>, or bomb).
 import { expect, test } from "@playwright/test";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";

@@ -109,7 +109,8 @@ const LANGUAGE_FILES_MAX = 5000;
 const SINCE_MAX = 200;
 /**
  * The most one object (a file, inflated) may be in a pack taken in, pushed or imported. A server repository runs in a
- * Worker of 128 MB that holds the pack too: indexing a pack of one 16 MB object peaked at about 49 MB above idle there.
+ * Worker of 128 MB: on the local cloud stack, a push of one 16 MB file that compresses to almost nothing (so it's the
+ * indexing, not the pack) took the runtime about 36 MB above where it was (tests/cloud/codestorage-pack.spec.ts).
  */
 export const OBJECT_MAX = 16 * 1024 * 1024;
 
