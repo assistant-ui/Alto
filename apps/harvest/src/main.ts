@@ -1,17 +1,25 @@
 // Harvest's page: the file's items, newest first, for a person to triage.
-// Each item's first line is its title; the rest folds under it. Everything is
+// Each item's first line is its title; the rest folds under it. An agent that
+// triages (harvest list / mark) leaves a mark: the state it set, its note and
+// links, shown under the item; the person's buttons still decide. Everything is
 // read from and written to the file's LiveWorker (backend/index.ts); nothing
 // is kept here.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "appos-client";
-import type { Item, Page, State } from "../backend/items";
+import type { Item, Mark, Page, State } from "../backend/items";
 
-const FILTERS: { state: State; label: string; empty: string }[] = [
+/** `agent`: a state only an agent sets, shown while it has items (or is the one showing). */
+const FILTERS: { state: State; label: string; empty: string; agent?: true }[] = [
   { state: "new", label: "New", empty: "Nothing new." },
+  { state: "needs-owner", label: "Needs you", empty: "Nothing needs you.", agent: true },
   { state: "keep", label: "Kept", empty: "Nothing kept." },
   { state: "park", label: "Parked", empty: "Nothing parked." },
   { state: "kill", label: "Killed", empty: "Nothing killed." },
+  { state: "fixed", label: "Fixed", empty: "Nothing fixed.", agent: true },
+  { state: "invalid", label: "Invalid", empty: "Nothing invalid.", agent: true },
 ];
+/** How a mark reads: "Fixed: <note>". */
+const MARKED: Record<State, string> = { new: "Reopened", keep: "Keep", park: "Park", kill: "Kill", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
 const ACTIONS: { state: State; label: string }[] = [
   { state: "keep", label: "Keep" },
   { state: "park", label: "Park" },
@@ -26,7 +34,7 @@ let worker: LiveWorker | undefined;
 let filter: State = "new";
 let items: Item[] = [];
 let next: number | undefined;
-let counts: Record<State, number> = { new: 0, keep: 0, park: 0, kill: 0 };
+let counts = Object.fromEntries(FILTERS.map((f) => [f.state, 0])) as Record<State, number>;
 let loaded = false;
 let problem: string | undefined;
 const open = new Set<string>();
@@ -91,9 +99,23 @@ const chevron = (isOpen: boolean) => {
   return svg;
 };
 
+/** A link of a mark: a URL (a GitHub PR or issue as repo#n), owner/repo#n, or a card key as text. */
+function markLink(link: string): Node {
+  const gh = /^https:\/\/github\.com\/[^/]+\/([^/]+)\/(?:pull|issues)\/(\d+)/.exec(link);
+  if (/^https?:\/\//.test(link)) return el("a", { href: link, target: "_blank", rel: "noopener noreferrer", className: "link" }, gh ? `${gh[1]}#${gh[2]}` : link.replace(/^https?:\/\//, ""));
+  const ref = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(link);
+  if (ref) return el("a", { href: `https://github.com/${ref[1]}/${ref[2]}/issues/${ref[3]}`, target: "_blank", rel: "noopener noreferrer", className: "link" }, `${ref[2]}#${ref[3]}`);
+  return el("span", {}, link);
+}
+
+function renderMark(mark: Mark): HTMLElement {
+  const links = mark.links.flatMap((l) => [" · ", markLink(l)]);
+  return el("div", { className: "mark", title: `An agent marked it ${new Date(mark.at).toLocaleString()}` }, el("span", { className: "marked" }, `${MARKED[mark.state]}:`), ` ${mark.note}`, ...links);
+}
+
 function renderNav() {
   nav.replaceChildren(
-    ...FILTERS.map((f) =>
+    ...FILTERS.filter((f) => !f.agent || counts[f.state] || f.state === filter).map((f) =>
       el(
         "button",
         { type: "button", "aria-pressed": f.state === filter, onclick: () => void show(f.state) },
@@ -120,6 +142,7 @@ function renderItem(item: Item): HTMLElement {
     { className: `item${isOpen ? " open" : ""}` },
     el("button", { type: "button", className: "head", "aria-expanded": isOpen, onclick: toggle }, chevron(isOpen), el("span", { className: "title" }, title), el("time", { className: "when", datetime: new Date(item.at).toISOString(), title: new Date(item.at).toLocaleString() }, when(item.at))),
     from ? el("div", { className: "from" }, from) : undefined,
+    item.mark ? renderMark(item.mark) : undefined,
     isOpen && rest ? el("pre", { className: "body" }, rest) : undefined,
     isOpen && cut ? el("button", { type: "button", className: "link", onclick: () => void loadWhole(item.id) }, `Show all (${size(item.size)})`) : undefined,
     el(

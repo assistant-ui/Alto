@@ -139,6 +139,20 @@ button {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+.mark {
+  margin: 4px 0 0 20px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.marked {
+  color: var(--fg);
+  font-weight: 500;
+}
+.mark a {
+  text-decoration: none;
+}
 .body {
   margin: 8px 0 0 20px;
   padding: 10px 12px;

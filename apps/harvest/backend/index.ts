@@ -2,18 +2,27 @@
 // agents post to and a person triages. Its items live in this LiveWorker's
 // own SQLite (items.ts).
 //
-//   POST <the file's webhook URL>   an item, from anyone who has the URL (no
-//       sign-in, for now): a JSON object { text, id?, run?, card?, repo?,
-//       cwd?, commit? } or any other body as the text, up to 1 MB. Answers
-//       { id }. On a host behind a tailnet the URL is appOS's relay, which
-//       answers 202 itself; a client that wants to know the id sends its own.
+//   POST <the file's webhook URL>   from anyone who has the URL (no sign-in,
+//       for now). A webhook answer is at most 2,000 characters (docs/backend.md,
+//       "Webhooks"), and the URL takes POSTs only, so each call says what it is:
+//     an item: a JSON object { text, id?, run?, card?, repo?, cwd?, commit? }
+//       or any other body as the text, up to 1 MB. Answers { id }. On a host
+//       behind a tailnet the URL is appOS's relay, which answers 202 itself; a
+//       client that wants to know the id sends its own.
+//     an agent's triage: a JSON object with `op` (and `text: ""`, so a Harvest
+//       from before triage refuses it rather than keeping it as an item):
+//       { op: "list", status?, card?, since?, before? }   newest first, as many
+//            as fit: { items: [{ id, created, status, card?, repo?, text, size,
+//            note?, links? }], next? }. Pass next as before for more.
+//       { op: "get", id, from? }   the text from character `from`: { id, from, text, size }
+//       { op: "mark", id, status, note, links? }   triage it: { id, status }
 //   Through appOS, signed in (the page):
-//     GET  /items?state=new|keep|park|kill&before=<n>   newest first
-//     GET  /items/<id>                                  one, its whole text
-//     POST /items/<id> { state }                        triage (owner, editor)
-//     GET  /url                                         the webhook URL above
+//     GET  /items?state=<state>&before=<n>   newest first
+//     GET  /items/<id>                       one, its whole text
+//     POST /items/<id> { state }             triage (owner, editor)
+//     GET  /url                              the webhook URL above
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { Items, MAX_BYTES, isState, parsePost } from "./items";
+import { ANSWER_CHARS, Items, MAX_BYTES, STATES, isState, parseMark, parsePost } from "./items";
 
 interface Env {
   appos: { webhookUrl?(): Promise<string> };
@@ -21,6 +30,8 @@ interface Env {
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const error = (status: number, code: string, message: string) => json({ error: code, message }, status);
+const states = STATES.join(", ");
+const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
 
 export class Harvest extends DurableObject<Env> {
   #items: Items;
@@ -48,7 +59,7 @@ export class Harvest extends DurableObject<Env> {
     if (path === "/items" && request.method === "GET") {
       const state = url.searchParams.get("state");
       const before = url.searchParams.get("before");
-      if (state !== null && !isState(state)) return error(400, "bad-state", "state is new, keep, park or kill.");
+      if (state !== null && !isState(state)) return error(400, "bad-state", `state is one of ${states}.`);
       return json(this.#items.list({ ...(state !== null && { state }), ...(before && /^\d+$/.test(before) && { before: Number(before) }) }));
     }
     const one = /^\/items\/([A-Za-z0-9_-]{1,64})$/.exec(path);
@@ -61,20 +72,59 @@ export class Harvest extends DurableObject<Env> {
       if (request.method === "POST") {
         if (!roles.includes("owner") && !roles.includes("editor")) return error(403, "forbidden", "Only the file's owner and editors triage.");
         const body = (await request.json().catch(() => null)) as { state?: unknown } | null;
-        if (!isState(body?.state)) return error(400, "bad-state", "Send { state }: new, keep, park or kill.");
+        if (!isState(body?.state)) return error(400, "bad-state", `Send { state }: one of ${states}.`);
         return this.#items.setState(id, body.state) ? json({ id, state: body.state }) : error(404, "not-found", "No such item.");
       }
     }
     return error(404, "not-found", "Not found.");
   }
 
-  /** A POST to the file's webhook URL: one item. No user stands behind it. */
+  /** A POST to the file's webhook URL: an item, or an agent's triage (`op`). No user stands behind it. */
   async onWebhook(request: Request): Promise<Response> {
     const bytes = new Uint8Array(await request.arrayBuffer());
     if (bytes.byteLength > MAX_BYTES) return error(413, "too-big", "An item is at most 1 MB.");
-    const post = parsePost(request.headers.get("content-type"), new TextDecoder().decode(bytes));
+    const type = request.headers.get("content-type");
+    const body = new TextDecoder().decode(bytes);
+    const op = opOf(type, body);
+    if (op) return this.#triage(op);
+    const post = parsePost(type, body);
     if ("error" in post) return error(400, "empty", post.error);
     const { id, added } = this.#items.add(post);
     return json({ id }, added ? 201 : 200);
+  }
+
+  #triage(o: Record<string, unknown>): Response {
+    const id = typeof o.id === "string" ? o.id : undefined;
+    if (o.op === "list") {
+      if (o.status !== undefined && !isState(o.status)) return error(400, "bad-status", `status is one of ${states}.`);
+      if (o.card !== undefined && typeof o.card !== "string") return error(400, "bad-card", "card is a card key.");
+      const since = count(o.since);
+      const before = count(o.before);
+      if ((o.since !== undefined && since === undefined) || (o.before !== undefined && before === undefined)) return error(400, "bad-time", "since (ms) and before (a page's next) are numbers.");
+      return json(this.#items.listed({ ...(isState(o.status) && { state: o.status }), ...(typeof o.card === "string" && { card: o.card }), since, before }, ANSWER_CHARS));
+    }
+    if (o.op === "get") {
+      const from = o.from === undefined ? 0 : count(o.from);
+      if (from === undefined) return error(400, "bad-from", "from is a character offset.");
+      const part = id && this.#items.part(id, from, ANSWER_CHARS);
+      return part ? json(part) : error(404, "not-found", "No such item.");
+    }
+    if (o.op === "mark") {
+      const mark = parseMark(o);
+      if ("error" in mark) return error(400, "bad-mark", mark.error);
+      return id && this.#items.mark(id, mark) ? json({ id, status: mark.state }) : error(404, "not-found", "No such item.");
+    }
+    return error(400, "bad-op", "op is list, get or mark.");
+  }
+}
+
+/** A JSON object with a string `op`: an agent's triage call. */
+function opOf(contentType: string | null, body: string): Record<string, unknown> | undefined {
+  if (!(contentType ?? "").toLowerCase().includes("json")) return undefined;
+  try {
+    const o = JSON.parse(body) as unknown;
+    return o && typeof o === "object" && !Array.isArray(o) && typeof (o as { op?: unknown }).op === "string" ? (o as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
   }
 }
