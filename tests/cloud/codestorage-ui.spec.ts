@@ -67,10 +67,10 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
   await expect(app.locator(".notice")).toHaveCount(0);
   await rename(app, page, "Engine");
   await commitReadme(app, "# Engine\n\nOn the server.\n");
-  await expect(app.locator(".viewer .lines")).toContainText("On the server.");
+  await expect(app.locator(".viewer .markdown")).toContainText("On the server.");
 
   // Clone: closed until its owner opens it, through appOS's prompt.
-  await app.getByRole("button", { name: "Clone" }).click();
+  await app.locator(".tabs").getByRole("button", { name: "Clone" }).click();
   await app.getByRole("button", { name: "Make clonable" }).click();
   const prompt = page.getByRole("dialog", { name: "Allow connections from the open web to Engine?" });
   await expect(prompt).toBeVisible();
@@ -98,11 +98,11 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
   // The app reads what git pushed.
   await page.reload();
   await expect(appFrame(page).locator(".row.file", { hasText: "notes.txt" })).toBeVisible();
-  await appFrame(page).getByRole("button", { name: "History" }).click();
+  await appFrame(page).locator(".tabs").getByRole("button", { name: "Commits" }).click();
   await expect(appFrame(page).locator(".history .item .title")).toHaveText(["Notes from git", "Add README"]);
 
   // Revoked: git is refused.
-  await appFrame(page).getByRole("button", { name: "Clone" }).click();
+  await appFrame(page).locator(".tabs").getByRole("button", { name: "Clone" }).click();
   await appFrame(page).getByRole("button", { name: "Revoke" }).click();
   await appFrame(page).getByRole("button", { name: "Revoke?" }).click();
   await expect(appFrame(page).getByText("No tokens yet.")).toBeVisible();
@@ -131,9 +131,9 @@ test("a repository from before, on this device, moves to the server with its his
   await page.getByRole("dialog", { name: "New CodeStorage file" }).getByRole("button", { name: "Create" }).click();
   const moved = sideFrame(page);
   await expect(moved.locator(".name")).toHaveText("Notebook");
-  await expect(moved.locator(".viewer .lines")).toContainText("From this device.");
+  await expect(moved.locator(".readme .markdown")).toContainText("From this device.");
   await expect(moved.locator(".notice")).toHaveCount(0);
-  await moved.getByRole("button", { name: "History" }).click();
+  await moved.locator(".tabs").getByRole("button", { name: "Commits" }).click();
   await expect(moved.locator(".history .item .title")).toHaveText(["Add README"]);
   await expect(app.getByRole("heading", { name: "Notebook moved to the server" })).toBeVisible();
 });

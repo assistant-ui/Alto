@@ -8,8 +8,9 @@
 //       repository gave out, as the HTTP password; from appOS (a CLI's token)
 //       as its signed-in user. Owners and editors push; viewers fetch.
 //   /api/…  the app's own calls, signed in only (the platform names the user):
-//       refs, log, trees, files, commits, branches, uploads, bundles, the name,
-//       and each member's git tokens.
+//       refs, log, trees, files, commits, branches, uploads, bundles, the name
+//       and description, each row's last commit, activity, languages, and each
+//       member's git tokens.
 //
 // Tokens are stored as SHA-256 hashes, shown once, and stop working when
 // revoked or when their person loses access to the file.
@@ -173,9 +174,13 @@ export class Repo extends DurableObject<Env> {
         const oid = await repo.head(b);
         if (oid) branches[b] = oid;
       }
-      return json({ head: await repo.defaultBranch(), branches, name: this.title() ?? null, role: caller.roles[0] });
+      return json({ head: await repo.defaultBranch(), branches, name: this.title() ?? null, description: await repo.description(), role: caller.roles[0] });
     }
-    if (method === "GET" && path === "/log") return json(await repo.log(q("branch"), Math.min(Number(q("depth")) || 300, 1000)));
+    if (method === "GET" && path === "/log") return json(await repo.log(q("branch"), Math.min(Number(q("depth")) || 300, 1000), q("path") || undefined));
+    // What the repository's pages show about one commit: each row's last commit, who made the history, the languages.
+    if (method === "GET" && path === "/last") return json(OID.test(q("commit")) ? await repo.lastCommits(q("commit"), q("dir")) : {});
+    if (method === "GET" && path === "/activity" && OID.test(q("commit"))) return json(await repo.activity(q("commit")));
+    if (method === "GET" && path === "/languages" && OID.test(q("commit"))) return json(await repo.languages(q("commit")));
     if (method === "GET" && parts[0] === "commit" && OID.test(parts[1] ?? "")) return json(await repo.readCommit(parts[1]));
     if (method === "GET" && parts[0] === "changes" && OID.test(parts[1] ?? "")) return json(await repo.changesIn(parts[1]));
     if (method === "GET" && path === "/tree") return json(OID.test(q("commit")) ? await repo.list(q("commit"), q("dir")) : []);
@@ -198,6 +203,13 @@ export class Repo extends DurableObject<Env> {
       return json({ name: this.title() });
     }
     if (parts[0] === "tokens") return this.#tokens(request, parts[1], caller.user);
+    if (method === "POST" && path === "/description") {
+      const denied = needWrite();
+      if (denied) return denied;
+      const { description } = (await request.json()) as { description?: unknown };
+      if (typeof description !== "string") return error(400, "bad-request", "Send { description }.");
+      return json({ description: await repo.setDescription(description) });
+    }
 
     // Everything below changes the repository.
     const denied = needWrite();

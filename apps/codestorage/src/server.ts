@@ -4,7 +4,7 @@
 // Requests through appOS carry at most 1 MB, so larger files and bundles go
 // up in parts. The same methods as a Repo on this device (git.ts).
 import { CloudError, type LiveWorker } from "appos-client";
-import { MovedError, type Author, type Changes, type Commit, type Entry, type FileChange } from "./git";
+import { MovedError, type Activity, type Author, type Changes, type Commit, type CommitInfo, type Entry, type FileChange, type LanguageBytes } from "./git";
 
 const PART = 900 * 1024;
 
@@ -12,6 +12,7 @@ export interface Refs {
   head: string;
   branches: Record<string, string>;
   name: string | null;
+  description?: string;
   role: "owner" | "editor" | "viewer";
 }
 
@@ -28,6 +29,8 @@ const uploadId = () => `u${crypto.randomUUID().replace(/-/g, "")}`;
 
 export class ServerRepo {
   private refsNow?: Promise<Refs>;
+  /** Answers about one commit, which never change. */
+  private memo = new Map<string, Promise<unknown>>();
 
   constructor(readonly worker: LiveWorker) {}
 
@@ -80,8 +83,38 @@ export class ServerRepo {
     this.reset();
   }
 
-  log(branch: string, depth = 300): Promise<Commit[]> {
-    return this.json(`/log?branch=${encodeURIComponent(branch)}&depth=${depth}`);
+  log(branch: string, depth = 300, path?: string): Promise<Commit[]> {
+    return this.json(`/log?branch=${encodeURIComponent(branch)}&depth=${depth}${path ? `&path=${encodeURIComponent(path)}` : ""}`);
+  }
+  lastCommits(commit: string, dir = ""): Promise<Record<string, CommitInfo>> {
+    return this.kept(`/last?commit=${commit}&dir=${encodeURIComponent(dir)}`);
+  }
+  activity(commit: string): Promise<Activity> {
+    return this.kept(`/activity?commit=${commit}`);
+  }
+  languages(commit: string): Promise<LanguageBytes[]> {
+    return this.kept(`/languages?commit=${commit}`);
+  }
+  async description(): Promise<string> {
+    return (await this.refs()).description ?? "";
+  }
+  async setDescription(description: string): Promise<string> {
+    const saved = await this.post<{ description: string }>("/description", { description });
+    this.reset();
+    return saved.description;
+  }
+
+  /** A GET whose answer depends only on a commit: asked once. */
+  private kept<T>(path: string): Promise<T> {
+    let got = this.memo.get(path) as Promise<T> | undefined;
+    if (!got) {
+      // A server from before these calls answers 404: an error, not an answer.
+      got = this.res(path).then((res) => (res.status === 404 ? Promise.reject(new CloudError("not-found", "The repository's server can't answer that yet.")) : (res.json() as Promise<T>)));
+      got.catch(() => this.memo.delete(path));
+      this.memo.set(path, got);
+      if (this.memo.size > 64) this.memo.delete(this.memo.keys().next().value!);
+    }
+    return got;
   }
   readCommit(oid: string): Promise<Commit> {
     return this.json(`/commit/${oid}`);

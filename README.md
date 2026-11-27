@@ -264,10 +264,18 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   token stops when revoked or when its person loses access to the file. No
   token: 401 with a Basic challenge. The app's own calls (`/api/…`) are on
   the signed-in path only.
-- **The app** reads and writes the server's repository (`src/server.ts`):
-  Code (tree, highlighted files, edits, uploads, deletes collected as
-  changes, one commit), History with diffs, Branches, Clone (the URL with
-  Copy, Make clonable, tokens), Repositories. Uploads past the 1 MB a request
+- **The app** reads and writes the server's repository (`src/server.ts`), laid
+  out like a code host's repository pages. Code: the home page with the
+  branch picker, the latest commit, each file and folder with the commit that
+  last changed it, the README rendered under them (`src/markdown.ts`, HTML
+  through an allowlist), and About (description, languages by bytes,
+  contributors); folders with breadcrumbs; files with line numbers,
+  highlighting, Raw, Copy and their history; edits, uploads and deletes
+  collected as changes, one commit. Commits by day, with diffs. Branches.
+  Insights: commits over time, contributors, languages (`src/insights.ts`).
+  Clone (the URL with Copy, Make clonable, tokens), Repositories. The read
+  queries behind these (each row's last commit, a path's history, activity,
+  languages) are in `src/git.ts` and run on the server. Uploads past the 1 MB a request
   through appOS carries go up in parts. A file from v1 keeps its repository
   on this device (IndexedDB, `src/store.ts`) and offers Move to server: a new
   file on the server takes in its history (a bundle, uploaded in parts), name

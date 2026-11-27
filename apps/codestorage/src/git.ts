@@ -8,6 +8,7 @@
 import git, { type CommitObject, type ReadCommitResult, type TagObject, type TreeEntry, type TreeObject } from "isomorphic-git";
 import { buildBundle, parseBundle } from "./bundle";
 import type { RepoFs } from "./fs";
+import { isVendored, languageFor } from "./languages";
 
 /** The file system a repository lives in: isomorphic-git's promise fs, and flush() to save what changed. */
 export interface GitFs {
@@ -59,7 +60,66 @@ export interface FileChange {
 
 export type Commit = ReadCommitResult;
 
+/** A commit as a list shows it: its first line, who, and when (author time, ms). */
+export interface CommitInfo {
+  oid: string;
+  subject: string;
+  author: string;
+  email: string;
+  time: number;
+}
+
+export interface Contributor {
+  name: string;
+  email: string;
+  commits: number;
+  /** Their oldest and newest commit, ms. */
+  first: number;
+  last: number;
+}
+
+/** Who made a branch's history and when. */
+export interface Activity {
+  /** Commits counted, walking back from the commit (at most ACTIVITY_MAX). */
+  commits: number;
+  /** There are more than that. */
+  more: boolean;
+  /** Most commits first. */
+  contributors: Contributor[];
+  /** Commits per day, oldest first: [days since 1970 (UTC), commits]. */
+  days: [number, number][];
+}
+
+export interface LanguageBytes {
+  name: string;
+  bytes: number;
+}
+
+/** How far back the counts in Activity go. */
+export const ACTIVITY_MAX = 10_000;
+/** How far back a folder's rows and a path's history look for the commit that last changed them. */
+const PATH_WALK_MAX = 2000;
+/** How many files the language bar reads at most. */
+const LANGUAGE_FILES_MAX = 5000;
+
+/** A folder of one commit's tree: its own tree id and each entry's mode and id, by name. */
+interface FolderAt {
+  oid: string;
+  entries: Map<string, string>;
+}
+
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+const infoOf = (c: Commit): CommitInfo => ({
+  oid: c.oid,
+  subject: c.commit.message.trim().split("\n")[0] ?? "",
+  author: c.commit.author.name,
+  email: c.commit.author.email,
+  time: c.commit.author.timestamp * 1000,
+});
+const splitPath = (path: string) => {
+  const i = path.lastIndexOf("/");
+  return [i < 0 ? "" : path.slice(0, i), path.slice(i + 1)] as const;
+};
 const byKind = (a: Entry, b: Entry) => (a.type === "tree") === (b.type === "tree") ? (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) : a.type === "tree" ? -1 : 1;
 
 /**
@@ -76,6 +136,8 @@ export function cleanPath(path: string): string | undefined {
 export class Repo<F extends GitFs = GitFs> {
   /** Pack indexes, parsed once per open. */
   private cache = {};
+  /** Answers about one commit (rows' last commits, activity, languages): a commit never changes, so they keep. */
+  private memo = new Map<string, Promise<unknown>>();
 
   private constructor(readonly fs: F) {}
 
@@ -121,9 +183,183 @@ export class Repo<F extends GitFs = GitFs> {
     }
   }
 
-  async log(branch: string, depth = 300): Promise<Commit[]> {
-    if (!(await this.head(branch))) return [];
-    return git.log({ ...this.o, ref: `refs/heads/${branch}`, depth });
+  /** A branch's commits, newest first; with `path`, only those that changed it (as `git log -- path`). */
+  async log(branch: string, depth = 300, path?: string): Promise<Commit[]> {
+    const head = await this.head(branch);
+    if (!head) return [];
+    if (!path) return git.log({ ...this.o, ref: `refs/heads/${branch}`, depth });
+    return this.remember(`log:${head}:${depth}:${path}`, async () => {
+      const [dir, name] = splitPath(path);
+      const folder = this.folders(dir);
+      const out: Commit[] = [];
+      for await (const c of this.walk(head, PATH_WALK_MAX)) {
+        if (out.length >= depth) break;
+        const mine = (await folder(c.oid))?.entries.get(name);
+        const parents = await Promise.all(c.commit.parent.map(async (p) => (await folder(p))?.entries.get(name)));
+        if (mine === undefined && parents.every((p) => p === undefined)) continue;
+        if (parents.some((p) => p === mine)) continue;
+        out.push(c);
+      }
+      return out;
+    });
+  }
+
+  /**
+   * For each entry of `dir` in `commit`, the newest commit that changed it: walking back, the first whose entry
+   * differs from every parent's (so a merge counts only for what it changed itself). Entries older than the walk's
+   * reach have none.
+   */
+  lastCommits(commit: string, dir = ""): Promise<Record<string, CommitInfo>> {
+    return this.remember(`last:${commit}:${dir}`, async () => {
+      const folder = this.folders(dir);
+      const left = new Set((await folder(commit))?.entries.keys());
+      const out: Record<string, CommitInfo> = {};
+      for await (const c of this.walk(commit, PATH_WALK_MAX)) {
+        if (!left.size) break;
+        const mine = await folder(c.oid);
+        if (!mine) continue;
+        const parents = await Promise.all(c.commit.parent.map(folder));
+        // The folder is as it was in a parent: nothing in it changed here.
+        if (parents.some((p) => p?.oid === mine.oid)) continue;
+        for (const name of [...left]) {
+          const e = mine.entries.get(name);
+          if (e === undefined || parents.some((p) => p?.entries.get(name) === e)) continue;
+          out[name] = infoOf(c);
+          left.delete(name);
+        }
+      }
+      return out;
+    });
+  }
+
+  /** How many commits lead to `commit`, by whom, and on which days. */
+  activity(commit: string): Promise<Activity> {
+    return this.remember(`activity:${commit}`, async () => {
+      const people = new Map<string, Contributor>();
+      const days = new Map<number, number>();
+      let commits = 0;
+      let more = false;
+      for await (const c of this.walk(commit, ACTIVITY_MAX + 1)) {
+        if (commits === ACTIVITY_MAX) {
+          more = true;
+          break;
+        }
+        commits++;
+        const a = c.commit.author;
+        const t = a.timestamp * 1000;
+        const key = a.email.trim().toLowerCase() || a.name;
+        const p = people.get(key);
+        // Newest first, so a person keeps the name they use now.
+        if (p) {
+          p.commits++;
+          p.first = Math.min(p.first, t);
+          p.last = Math.max(p.last, t);
+        } else people.set(key, { name: a.name, email: a.email, commits: 1, first: t, last: t });
+        const day = Math.floor(a.timestamp / 86400);
+        days.set(day, (days.get(day) ?? 0) + 1);
+      }
+      return {
+        commits,
+        more,
+        contributors: [...people.values()].sort((x, y) => y.commits - x.commits || y.last - x.last),
+        days: [...days].sort((x, y) => x[0] - y[0]),
+      };
+    });
+  }
+
+  /** The languages of a commit's files, by bytes, most first (languages.ts says what counts). */
+  languages(commit: string): Promise<LanguageBytes[]> {
+    return this.remember(`languages:${commit}`, async () => {
+      const bytes = new Map<string, number>();
+      let files = 0;
+      const visit = async (tree: string, prefix: string): Promise<void> => {
+        for (const e of (await git.readTree({ ...this.o, oid: tree })).tree) {
+          const path = prefix + e.path;
+          if (e.type === "tree") {
+            if (!isVendored(path)) await visit(e.oid, `${path}/`);
+            continue;
+          }
+          // Symlinks and submodules aren't code.
+          if (e.type !== "blob" || e.mode === "120000" || files >= LANGUAGE_FILES_MAX) continue;
+          const lang = languageFor(path);
+          if (!lang) continue;
+          files++;
+          bytes.set(lang, (bytes.get(lang) ?? 0) + (await this.readBlob(e.oid)).byteLength);
+        }
+      };
+      await visit(commit, "");
+      return [...bytes].map(([name, n]) => ({ name, bytes: n })).sort((a, b) => b.bytes - a.bytes);
+    });
+  }
+
+  /** The repository's one-line description (git's own `description` file); "" when it has none. */
+  async description(): Promise<string> {
+    try {
+      const text = String(await this.fs.promises.readFile(`${GITDIR}/description`, "utf8")).trim();
+      return text.startsWith("Unnamed repository;") ? "" : text;
+    } catch {
+      return "";
+    }
+  }
+
+  async setDescription(text: string): Promise<string> {
+    const clean = text.replace(/\s+/g, " ").trim().slice(0, 350);
+    if (clean) await this.fs.promises.writeFile(`${GITDIR}/description`, `${clean}\n`);
+    else await this.fs.promises.unlink(`${GITDIR}/description`).catch(() => {});
+    await this.fs.flush();
+    return clean;
+  }
+
+  /** Commits reachable from `start`, newest first by commit time, at most `max`. A parent the repository lacks (a shallow clone's edge) ends that line. */
+  private async *walk(start: string, max: number): AsyncGenerator<Commit> {
+    const seen = new Set([start]);
+    const queue: Commit[] = [];
+    const add = async (oid: string) => {
+      try {
+        queue.push(await this.readCommit(oid));
+      } catch {
+        /* not in this repository */
+      }
+    };
+    await add(start);
+    for (let n = 0; queue.length && n < max; n++) {
+      let i = 0;
+      for (let j = 1; j < queue.length; j++) if (queue[j].commit.committer.timestamp > queue[i].commit.committer.timestamp) i = j;
+      const [c] = queue.splice(i, 1);
+      yield c;
+      for (const p of c.commit.parent) {
+        if (seen.has(p)) continue;
+        seen.add(p);
+        await add(p);
+      }
+    }
+  }
+
+  /** `dir` in any commit's tree, read once per commit for one walk. */
+  private folders(dir: string): (commit: string) => Promise<FolderAt | undefined> {
+    const seen = new Map<string, Promise<FolderAt | undefined>>();
+    return (commit) => {
+      let got = seen.get(commit);
+      if (!got) {
+        got = git
+          .readTree({ ...this.o, oid: commit, ...(dir ? { filepath: dir } : {}) })
+          .then(({ oid, tree }) => ({ oid, entries: new Map(tree.map((e) => [e.path, `${e.mode} ${e.oid}`])) }))
+          .catch(() => undefined);
+        seen.set(commit, got);
+      }
+      return got;
+    };
+  }
+
+  private remember<T>(key: string, make: () => Promise<T>): Promise<T> {
+    let got = this.memo.get(key) as Promise<T> | undefined;
+    if (!got) {
+      got = make();
+      got.catch(() => this.memo.delete(key));
+      this.memo.set(key, got);
+      if (this.memo.size > 64) this.memo.delete(this.memo.keys().next().value!);
+    }
+    return got;
   }
 
   readCommit(oid: string): Promise<Commit> {

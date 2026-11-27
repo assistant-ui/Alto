@@ -73,8 +73,18 @@ export function languageOf(path: string): string | undefined {
 const loading = new Map<string, Promise<void>>();
 
 /** `text` as highlighted HTML, or undefined when its language has no grammar here. */
-export async function highlight(text: string, path: string): Promise<string | undefined> {
-  const lang = languageOf(path);
+export function highlight(text: string, path: string): Promise<string | undefined> {
+  return highlightAs(text, languageOf(path));
+}
+
+/** A fenced code block's text by its fence's language ("ts", "typescript", "sh"…). */
+export function highlightFence(text: string, name: string): Promise<string | undefined> {
+  const key = name.toLowerCase();
+  const own = (o: Record<string, string>) => (Object.hasOwn(o, key) ? o[key] : undefined);
+  return highlightAs(text, Object.hasOwn(GRAMMARS, key) ? key : (own(EXTENSIONS) ?? own(NAMES)));
+}
+
+async function highlightAs(text: string, lang: string | undefined): Promise<string | undefined> {
   if (!lang) return undefined;
   let load = loading.get(lang);
   if (!load) {

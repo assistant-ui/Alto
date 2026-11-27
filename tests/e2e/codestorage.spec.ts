@@ -6,8 +6,9 @@ import { join, resolve } from "node:path";
 import { activeTab, appFrame, clickApp, dropFile, homeIcon, openApps, sideFrame } from "./helpers";
 
 // CodeStorage (apps/codestorage): each file is a git repository. A repository
-// starts empty, takes files and commits, shows History with diffs, opens
-// another of its files, and downloads as a bundle stock git clones.
+// starts empty, takes files and commits, shows its files with the README
+// under them, Commits with diffs, opens another of its files, and downloads
+// as a bundle stock git clones.
 const repo = resolve(import.meta.dirname, "../..");
 let dir: string;
 let bundle: Buffer;
@@ -29,7 +30,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
 
-test("a repository: README, upload, commits, History with diffs, and a bundle git clones", async ({ page }) => {
+test("a repository: README, upload, commits with diffs, and a bundle git clones", async ({ page }) => {
   await page.goto("/");
   await dropFile(page, "codestorage.swbn", bundle);
   await openApps(page);
@@ -55,10 +56,15 @@ test("a repository: README, upload, commits, History with diffs, and a bundle gi
   await app.getByRole("textbox", { name: "Commit message" }).fill("Add README");
   await app.getByRole("button", { name: "Commit to main" }).click();
   await expect(app.locator(".commit-bar")).toBeHidden();
-  await expect(app.locator(".viewer .lines")).toContainText("A repository in appOS.");
+  await expect(app.locator(".viewer .markdown")).toContainText("A repository in appOS.");
+
+  // The repository's home: its files, each with its last commit, and the README under them.
+  await app.locator(".tabs").getByRole("button", { name: "Code" }).click();
+  await expect(app.locator(".row.file", { hasText: "README.md" })).toContainText("Add README");
+  await expect(app.locator(".readme .markdown")).toContainText("A repository in appOS.");
 
   // Upload a file: a change until the next commit, highlighted.
-  await app.getByText("Add", { exact: true }).click();
+  await app.getByText("Add file", { exact: true }).click();
   const chooser = page.waitForEvent("filechooser");
   await app.getByRole("button", { name: "Upload files" }).click();
   await (await chooser).setFiles({ name: "app.ts", mimeType: "text/plain", buffer: Buffer.from("export const answer: number = 42;\n") });
@@ -70,14 +76,15 @@ test("a repository: README, upload, commits, History with diffs, and a bundle gi
   await app.getByRole("button", { name: "Commit to main" }).click();
   await expect(app.locator(".commit-bar")).toBeHidden();
 
-  await app.getByRole("button", { name: "History" }).click();
+  await app.locator(".tabs").getByRole("button", { name: "Commits" }).click();
   await expect(app.locator(".history .item .title")).toHaveText(["Add the answer", "Add README"]);
   await app.locator(".history .item", { hasText: "Add the answer" }).click();
-  await expect(app.locator(".commit")).toContainText("1 file changed");
+  await expect(app.locator(".commit")).toContainText("Showing 1 changed file with 1 addition and 0 deletions.");
   await expect(app.locator(".dl.add .tx")).toHaveText(["export const answer: number = 42;"]);
 
   // Download: every branch as a git bundle, which stock git clones.
-  await app.getByRole("button", { name: "Code" }).click();
+  await app.locator(".tabs").getByRole("button", { name: "Code" }).click();
+  await app.locator(".clone-menu > summary").click();
   const download = page.waitForEvent("download");
   await app.getByRole("button", { name: "Download bundle" }).click();
   const file = join(dir, "hello.bundle");

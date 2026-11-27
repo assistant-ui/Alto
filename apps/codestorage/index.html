@@ -9,17 +9,24 @@
     <meta name="color-scheme" content="light dark" />
   </head>
   <body>
-    <header class="bar">
-      <button type="button" class="name" title="Rename this repository">Repository</button>
-      <select class="branch" aria-label="Branch" title="Branch"></select>
+    <header class="top">
+      <div class="top-row">
+        <span class="repo-mark" aria-hidden="true"></span>
+        <nav class="repo-title" aria-label="Repository">
+          <button type="button" class="crumb-root" data-view="repos">Repositories</button>
+          <span class="slash" aria-hidden="true">/</span>
+          <button type="button" class="name" title="Rename this repository">Repository</button>
+        </nav>
+        <span class="where" hidden></span>
+        <span class="status" role="status" aria-live="polite"></span>
+      </div>
       <nav class="tabs" aria-label="Views">
         <button type="button" data-view="code" aria-pressed="true">Code</button>
-        <button type="button" data-view="history" aria-pressed="false">History</button>
+        <button type="button" data-view="history" aria-pressed="false">Commits</button>
         <button type="button" data-view="branches" aria-pressed="false">Branches</button>
+        <button type="button" data-view="insights" aria-pressed="false">Insights</button>
         <button type="button" data-view="clone" aria-pressed="false">Clone</button>
-        <button type="button" data-view="repos" aria-pressed="false">Repositories</button>
       </nav>
-      <span class="status" role="status" aria-live="polite"></span>
     </header>
     <main class="main"></main>
     <footer class="commit-bar" hidden></footer>

@@ -155,6 +155,37 @@ describe("a repository", () => {
     expect(await repo.branches()).toEqual(["main"]);
   });
 
+  it("answers what its pages show: each row's last commit, a path's history, activity, languages, the description", async () => {
+    const { repo } = await memRepo();
+    const grace = { name: "Grace Hopper", email: "Grace@example.com" };
+    const day = 86_400_000;
+    const c1 = await repo.commit({ branch: "main", message: "First\n\nWith a body.", author: ada, changes: changes({ "README.md": "# Hi\n", "src/a.ts": "export const a = 1;\n", "src/b.css": "a{}\n" }), now: T0 });
+    const c2 = await repo.commit({ branch: "main", message: "Edit a", author: grace, changes: changes({ "src/a.ts": "export const a = 2;\n" }), now: T0 + day });
+    const c3 = await repo.commit({ branch: "main", message: "Docs", author: { ...grace, email: "grace@example.com" }, changes: changes({ "README.md": "# Hi there\n", "node_modules/x/i.js": "x".repeat(900) }), now: T0 + 2 * day });
+    const subjects = (o: Record<string, { subject: string }>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.subject]));
+    expect(subjects(await repo.lastCommits(c3))).toEqual({ "README.md": "Docs", src: "Edit a", node_modules: "Docs" });
+    expect(Object.fromEntries(Object.entries(await repo.lastCommits(c3, "src")).map(([k, v]) => [k, v.oid]))).toEqual({ "a.ts": c2, "b.css": c1 });
+    expect((await repo.lastCommits(c3, "src"))["a.ts"]).toMatchObject({ author: "Grace Hopper", time: T0 + day });
+    expect((await repo.log("main", 10, "src/a.ts")).map((c) => c.oid)).toEqual([c2, c1]);
+    expect((await repo.log("main", 10, "src")).map((c) => c.oid)).toEqual([c2, c1]);
+    expect((await repo.log("main", 1, "src/a.ts")).map((c) => c.oid)).toEqual([c2]);
+    expect(await repo.log("main", 10, "nope.txt")).toEqual([]);
+
+    const act = await repo.activity(c3);
+    expect(act).toMatchObject({ commits: 3, more: false });
+    // One person by email, whatever its case.
+    expect(act.contributors.map((p) => [p.name, p.commits])).toEqual([["Grace Hopper", 2], ["Ada Lovelace", 1]]);
+    expect(act.days).toEqual([0, 1, 2].map((d) => [Math.floor(T0 / day) + d, 1]));
+    // Code and markup count; prose, data and dependencies don't.
+    expect(await repo.languages(c3)).toEqual([{ name: "TypeScript", bytes: 20 }, { name: "CSS", bytes: 4 }]);
+
+    expect(await repo.description()).toBe("");
+    expect(await repo.setDescription("  A  small\nrepository ")).toBe("A small repository");
+    expect(await repo.description()).toBe("A small repository");
+    await repo.setDescription("");
+    expect(await repo.description()).toBe("");
+  });
+
   it("reopens from what it saved", async () => {
     const { repo, saved } = await memRepo();
     const oid = await repo.commit({ branch: "main", message: "kept", author: ada, changes: changes({ "k.txt": "k" }) });
@@ -190,6 +221,30 @@ describe.skipIf(!hasGit)("stock git", () => {
     expect(sh(out, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("main");
     expect(sh(out, "log", "--format=%s", "origin/dev").trim().split("\n")).toEqual(["dev work", "base"]);
     sh(out, "fsck", "--strict", "--no-dangling");
+  });
+
+  it("credits a file to the commit that changed it, not the merge that brought it in", async () => {
+    const src = tmpDir();
+    sh(src, "init", "--quiet", "-b", "main");
+    writeFileSync(join(src, "a.txt"), "a\n");
+    writeFileSync(join(src, "b.txt"), "b\n");
+    sh(src, "add", ".");
+    sh(src, "commit", "--quiet", "-m", "base");
+    sh(src, "checkout", "--quiet", "-b", "side");
+    writeFileSync(join(src, "b.txt"), "b2\n");
+    sh(src, "commit", "--quiet", "-am", "side edit");
+    sh(src, "checkout", "--quiet", "main");
+    writeFileSync(join(src, "a.txt"), "a2\n");
+    sh(src, "commit", "--quiet", "-am", "main edit");
+    sh(src, "merge", "--quiet", "--no-ff", "-m", "merge side", "side");
+    sh(src, "bundle", "create", "--quiet", "all.bundle", "--all");
+    const { repo } = await memRepo();
+    await repo.importBundle(new Uint8Array(readFileSync(join(src, "all.bundle"))));
+    const head = (await repo.head("main"))!;
+    const last = await repo.lastCommits(head);
+    expect(Object.fromEntries(Object.entries(last).map(([k, v]) => [k, v.subject]))).toEqual({ "a.txt": "main edit", "b.txt": "side edit" });
+    expect((await repo.log("main", 10, "b.txt")).map((c) => c.commit.message.trim())).toEqual(sh(src, "log", "--format=%s", "main", "--", "b.txt").trim().split("\n"));
+    expect((await repo.activity(head)).commits).toBe(4);
   });
 
   it("imports a bundle stock git made: branches, tags and history", async () => {
