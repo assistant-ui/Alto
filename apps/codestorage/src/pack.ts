@@ -21,11 +21,20 @@
 // (a thin pack's) at most OUTSIDE_MAX times: each look reads every pack index
 // the repository has.
 //
+// A pack is stored whole, as `git index-pack --fix-thin` stores one: a base its
+// deltas found in the repository is added to it, a whole object, so no chain of
+// deltas runs from one pack into another (pushes would grow one without end,
+// each push a little deeper, and reading its newest object would make every one
+// of them again). Nor may a chain be more than DEPTH_MAX deltas deep.
+//
 // What it keeps of each object is in typed arrays, a few dozen bytes each, not
-// an object of its own: a 12 MB pack can hold a million tiny objects.
+// an object of its own: a 12 MB pack can hold a million tiny objects. Objects
+// it makes are made in buffers it gives back once nothing holds them (Pool):
+// deltas that each make 16 MB churn a few, not a new one each.
 //
 // It writes nothing: the caller stores the pack and this index once both are
 // known good.
+import { zlibSync } from "fflate";
 import zlib from "pako/lib/zlib/inflate.js";
 import ZStream from "pako/lib/zlib/zstream.js";
 
@@ -75,6 +84,18 @@ export const BLOCK_COST = 4 * 1024;
 /** The most times one pack's deltas may look for a base in the repository. git pushes here whole (no-thin), needing none. */
 export const OUTSIDE_MAX = 1000;
 
+/**
+ * The deepest a chain of deltas may be: git's own (pack.depth), which pack-objects keeps to even for deltas it reuses,
+ * so git never sends deeper. Reading an object at the end of a chain makes each object up it.
+ */
+export const DEPTH_MAX = 50;
+
+/** What a byte of a base from the repository costs to deflate, to be stored in the pack (fflate: about 90 MB/s of random data). */
+export const DEFLATE_COST = 32;
+
+/** Objects in buffers of their own, given back to a Pool once nothing holds them; smaller ones are left to the runtime. */
+const POOL_MIN = 64 * 1024;
+
 const TYPES: (ObjectType | undefined)[] = [undefined, "commit", "tree", "blob", "tag"];
 const OFS_DELTA = 6;
 const REF_DELTA = 7;
@@ -97,12 +118,65 @@ function crc32(b: Uint8Array): number {
   return (c ^ -1) >>> 0;
 }
 
-/** A buffer for an object of `size` bytes with git's "<type> <size>\0" in front (what its id hashes); where the object starts. */
-function objectBuffer(type: ObjectType, size: number): [Uint8Array, number] {
+/**
+ * Buffers for objects, given back once nothing holds them, so the next of about their size is made in one: the runtime
+ * collects a buffer let go late, and counts it against the Worker's memory meanwhile (deltas that each made a 16 MB
+ * object, each in a buffer of its own, raised workerd's memory by a gigabyte). Each is a little larger than the object
+ * it was made for, so an object a few bytes larger fits; at most `most` bytes of them wait to be taken again.
+ * `allocated` is what it set aside in all.
+ */
+class Pool {
+  private free: ArrayBuffer[] = [];
+  private freeBytes = 0;
+  private mine = new WeakSet<ArrayBuffer>();
+  allocated = 0;
+  constructor(private most: number) {}
+
+  /** `n` bytes, not zeroed. */
+  take(n: number): Uint8Array {
+    if (n < POOL_MIN) return new Uint8Array(n);
+    let best = -1;
+    for (let i = 0; i < this.free.length; i++) {
+      const size = this.free[i].byteLength;
+      if (size >= n && size <= n + (n >> 2) && (best < 0 || size < this.free[best].byteLength)) best = i;
+    }
+    if (best >= 0) {
+      const [b] = this.free.splice(best, 1);
+      this.freeBytes -= b.byteLength;
+      return new Uint8Array(b, 0, n);
+    }
+    const b = new ArrayBuffer(n + (n >> 4));
+    this.mine.add(b);
+    this.allocated += b.byteLength;
+    return new Uint8Array(b, 0, n);
+  }
+
+  /** Gives back the buffer `view` is in, if it's one of these and nothing holds it. */
+  give(view: Uint8Array) {
+    const b = view.buffer as ArrayBuffer;
+    if (!this.mine.has(b) || this.free.includes(b) || b.byteLength > this.most) return;
+    while (this.free.length && this.freeBytes + b.byteLength > this.most) this.freeBytes -= this.free.shift()!.byteLength;
+    this.free.push(b);
+    this.freeBytes += b.byteLength;
+  }
+}
+
+/** A buffer (from `pool`) for an object of `size` bytes with git's "<type> <size>\0" in front (what its id hashes); where the object starts. */
+function objectBuffer(pool: Pool, type: ObjectType, size: number): [Uint8Array, number] {
   const head = enc.encode(`${type} ${size}\0`);
-  const out = new Uint8Array(head.byteLength + size);
+  const out = pool.take(head.byteLength + size);
   out.set(head);
   return [out, head.byteLength];
+}
+
+/** A whole object's entry header: its type and size (4 bits, then 7 a byte). */
+function entryHeader(type: ObjectType, size: number): Uint8Array {
+  const out = [(TYPES.indexOf(type) << 4) | (size % 16)];
+  for (let rest = Math.floor(size / 16); rest; rest = Math.floor(rest / 128)) {
+    out[out.length - 1] |= 0x80;
+    out.push(rest % 128);
+  }
+  return Uint8Array.from(out);
 }
 
 /** zlib data given to pako at a time, so how far it has read is checked as it goes. */
@@ -112,6 +186,8 @@ const Z_STREAM_END = 1;
 const Z_BUF_ERROR = -5;
 /** inflate()'s flush that stops at the end of each deflate block. */
 const Z_BLOCK = 5;
+/** Where inflating goes once its object is full: a byte there means the object inflates past its size. */
+const past = new Uint8Array(1);
 
 /**
  * Inflates the zlib data at `at` into `out` from `from`, which it must fill exactly, never past it; `block` is called
@@ -140,8 +216,6 @@ function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Arra
   strm.output = out;
   strm.next_out = from;
   strm.avail_out = size;
-  /** Where it goes once `out` is full: a byte there means the object inflates past its size. */
-  const past = new Uint8Array(1);
   // Never into the pack's trailing checksum, nor past the longest its data may be.
   const end = pack.byteLength - 20;
   const stop = Math.min(end, at + longest);
@@ -199,13 +273,13 @@ function deltaSizes(delta: Uint8Array): [number, number, number] {
   return [varint(), varint(), i];
 }
 
-/** `delta` applied to `base`: the object, with its git header, never more than `max` bytes. */
-function applyDelta(delta: Uint8Array, base: Base, max: number): [Uint8Array, number] {
+/** `delta` applied to `base`: the object, with its git header, never more than `max` bytes, in a buffer from `pool`. */
+function applyDelta(pool: Pool, delta: Uint8Array, base: Base, max: number): [Uint8Array, number] {
   const [baseSize, size, start] = deltaSizes(delta);
   if (baseSize !== base.bytes.byteLength) throw bad("a delta's base isn't the size the delta expects");
   if (size > max) throw tooBig("an object made from a delta", size, max);
   let i = start;
-  const [out, from] = objectBuffer(base.type, size);
+  const [out, from] = objectBuffer(pool, base.type, size);
   let n = from;
   while (i < delta.byteLength) {
     const op = delta[i++];
@@ -281,17 +355,23 @@ class List {
   }
 }
 
+/** An object in hand while a pack is indexed: held by `refs` places (the objects kept, those held, the one in hand, a caller); at none, its buffer goes back to the pool. */
+type Held = Base & { refs: number; whole?: Uint8Array };
+
 /**
- * The index of `pack`, and how many objects it holds. Every object, inflated or made from a delta, is at most `max`
- * bytes; a larger one, a pack that makes more than `budget` (see the top), or one that's malformed throws PackError.
- * A thin pack's deltas build on objects `external` finds. Besides the object being made and its base, objects stay in
- * memory for deltas to build on up to `keep` bytes (default `max`); one let go is made again when a delta needs it.
- * `spent` is what it made, as the budget counts it.
+ * The index of `pack`, and the pack to store with it: `pack` as it came, or (a thin pack) with each base its deltas
+ * found outside it added at its end, whole. Every object, inflated or made from a delta, is at most `max` bytes, and no
+ * chain of deltas deeper than DEPTH_MAX; a larger one, a deeper one, a pack that makes more than `budget` (see the
+ * top), or one that's malformed throws PackError. A thin pack's deltas build on objects `external` finds, at most `max`
+ * bytes of them in all. Besides the object being made and its base, objects stay in memory for deltas to build on up
+ * to `keep` bytes (default `max`); one let go is made again when a delta needs it. `objects` is how many it holds,
+ * `spent` what it made, as the budget counts it, and `allocated` the bytes of buffers it set aside for objects of
+ * POOL_MIN and more.
  */
 export async function indexPack(
   pack: Uint8Array,
   { max, external, keep = max, budget = PACK_BUDGET }: { max: number; external: (oid: string) => Promise<Base | undefined>; keep?: number; budget?: number },
-): Promise<{ idx: Uint8Array; objects: number; spent: number }> {
+): Promise<{ pack: Uint8Array; idx: Uint8Array; objects: number; spent: number; allocated: number }> {
   if (pack.byteLength < 32 || pack[0] !== 0x50 || pack[1] !== 0x41 || pack[2] !== 0x43 || pack[3] !== 0x4b) throw bad("no PACK header");
   const head = new DataView(pack.buffer, pack.byteOffset, 12);
   const version = head.getUint32(4);
@@ -304,6 +384,16 @@ export async function indexPack(
   /** The zlib stream each object is inflated with, started again for each. */
   const strm = new ZStream();
   zlib.inflateInit2(strm, 15);
+  /** Buffers for objects and deltas: two objects, and a delta, are in hand at a time, past what's kept and held. */
+  const pool = new Pool(2 * max + (max >> 2));
+  const own = (o: Held) => {
+    o.refs++;
+    return o;
+  };
+  /** One place lets go of `o`; once none holds it, its buffer is the pool's again. */
+  const drop = (o: Held | undefined) => {
+    if (o && --o.refs === 0) pool.give(o.whole ?? o.bytes);
+  };
 
   /** Counts `bytes` and `objects` against the budget, before the work. */
   const spend = (bytes: number, objects = 0) => {
@@ -312,7 +402,8 @@ export async function indexPack(
   };
 
   // Each entry, by its place in the pack: where it starts, its kind (as its header gives), its base (an entry's place;
-  // -1 for none, or a base outside the pack), how many deflate blocks its zlib data has, and its id once known. An
+  // -1 for none, or a base outside the pack), how many deflate blocks its zlib data has, how deep in a chain of
+  // deltas it is (0 for a whole object, and for a base outside the pack, stored whole), and its id once known. An
   // entry takes at least 9 bytes of the pack (a header byte, the least zlib) and OBJECT_COST of the budget, so a count
   // past either is never set aside.
   let cap = Math.max(1, Math.min(count, Math.floor((end - 12) / 9) + 1, Math.floor(budget / OBJECT_COST) + 1));
@@ -320,15 +411,16 @@ export async function indexPack(
   let kinds = new Uint8Array(cap);
   let bases = new Int32Array(cap);
   let blocks = new Uint32Array(cap);
+  let depths = new Uint8Array(cap);
   let ids = new Uint8Array(cap * 20);
-  const grow = () => {
-    cap *= 2;
+  const grow = (to = cap * 2) => {
+    cap = to;
     const more = <T extends Uint32Array | Uint8Array | Int32Array>(a: T, size: number): T => {
       const b = new (a.constructor as new (n: number) => T)(size);
       b.set(a);
       return b;
     };
-    [starts, kinds, bases, blocks, ids] = [more(starts, cap), more(kinds, cap), more(bases, cap), more(blocks, cap), more(ids, cap * 20)];
+    [starts, kinds, bases, blocks, depths, ids] = [more(starts, cap), more(kinds, cap), more(bases, cap), more(blocks, cap), more(depths, cap), more(ids, cap * 20)];
   };
   /** A ref-delta's base id, as it is in the pack (right before its zlib data). */
   const refs = new List();
@@ -415,14 +507,17 @@ export async function indexPack(
       blocks[entry]++;
       spend(BLOCK_COST);
     };
+    // Each inflated into a buffer given back once it's named or checked: the walk keeps none of them.
     if (kind < OFS_DELTA) {
-      const [out, from] = objectBuffer(TYPES[kind]!, size);
+      const [out, from] = objectBuffer(pool, TYPES[kind]!, size);
       at = inflateInto(strm, pack, at, out, from, block);
       await name(n, out);
+      pool.give(out);
     } else {
-      const delta = new Uint8Array(size);
+      const delta = pool.take(size);
       at = inflateInto(strm, pack, at, delta, 0, block);
       const made = deltaSizes(delta)[1];
+      pool.give(delta);
       if (made > max) throw tooBig("an object made from a delta", made, max);
       deltas++;
     }
@@ -465,21 +560,30 @@ export async function indexPack(
 
   // Bases held while the deltas below them are made (`held` bytes), and objects kept for a delta that may need them:
   // by entry, or by id for a thin pack's bases. Together at most `keep` bytes, each counted a kilobyte more for what
-  // holding it costs besides its bytes.
-  const holding = new Map<number | string, Base>();
+  // holding it costs besides its bytes. Each holds the object it has (Held.refs).
+  const holding = new Map<number | string, Held>();
   let held = 0;
-  const kept = new Map<number | string, Base>();
+  const kept = new Map<number | string, Held>();
   let keptBytes = 0;
   const cost = (b: Base) => b.bytes.byteLength + 1024;
-  const remember = (key: number | string, b: Base) => {
+  const remember = (key: number | string, b: Held) => {
+    own(b);
+    const had = kept.get(key);
+    if (had) {
+      kept.delete(key);
+      keptBytes -= cost(had);
+      drop(had);
+    }
     kept.set(key, b);
     keptBytes += cost(b);
     for (const [k, old] of kept) {
       if (keptBytes + held <= keep) break;
       kept.delete(k);
       keptBytes -= cost(old);
+      drop(old);
     }
   };
+  /** The object kept or held for `key`, if any, still theirs: own() it to keep it. */
   const recall = (key: number | string) => {
     const b = kept.get(key);
     if (!b) return holding.get(key);
@@ -495,45 +599,62 @@ export async function indexPack(
   /** Its blocks were counted on the walk. */
   const counted = () => {};
 
-  /** Delta `i` inflated and applied to `base`: its object. */
-  const madeFrom = (i: number, base: Base): [Uint8Array, number] => {
+  /** Delta `i` inflated and applied to `base`: its object, held by the caller. */
+  const madeFrom = (i: number, base: Base): Held => {
     const [, size, data] = headerAt(starts[i]);
     spendInflate(i, size, data);
-    const delta = new Uint8Array(size);
+    const delta = pool.take(size);
     inflateInto(strm, pack, data, delta, 0, counted);
     spend(deltaSizes(delta)[1]);
-    return applyDelta(delta, base, max);
+    const [out, from] = applyDelta(pool, delta, base, max);
+    pool.give(delta);
+    return { type: base.type, bytes: out.subarray(from), whole: out, refs: 1 };
   };
   let lookups = 0;
-  /** `oid` from the repository, if it holds it: at most OUTSIDE_MAX looks a pack, each counted. */
-  const lookUp = async (oid: string): Promise<Base | undefined> => {
+  /** Bases from the repository, to be added to the pack whole: each one's entry (its header and zlib data) by id. */
+  const fixes = new Map<string, Uint8Array>();
+  let fixedBytes = 0;
+  /** `oid` from the repository, if it holds it: at most OUTSIDE_MAX looks a pack, each counted, and at most `max` bytes of what they find. */
+  const lookUp = async (oid: string): Promise<Held | undefined> => {
     if (++lookups > OUTSIDE_MAX) throw new PackError(`this pack's deltas look for objects outside it more than ${OUTSIDE_MAX} times: push it whole (without --thin)`);
     spend(0, 1);
     const got = await external(oid);
-    if (got) spend(INFLATE_COST * got.bytes.byteLength);
-    return got;
+    if (!got) return undefined;
+    spend(INFLATE_COST * got.bytes.byteLength);
+    if (!fixes.has(oid)) {
+      fixedBytes += got.bytes.byteLength;
+      if (fixedBytes > max) throw new PackError(`this pack's deltas build on more than ${mb(max, Math.floor)} of objects outside it: push it whole (without --thin)`);
+      spend(DEFLATE_COST * got.bytes.byteLength);
+      const head = entryHeader(got.type, got.bytes.byteLength);
+      const data = zlibSync(got.bytes);
+      const entry = new Uint8Array(head.byteLength + data.byteLength);
+      entry.set(head);
+      entry.set(data, head.byteLength);
+      fixes.set(oid, entry);
+    }
+    return { ...got, refs: 0 };
   };
-  /** A base outside the pack (a thin pack's), from the repository. */
-  const outside = async (oid: string): Promise<Base> => {
+  /** A base outside the pack (a thin pack's), from the repository, held by the caller. */
+  const outside = async (oid: string): Promise<Held> => {
     let got = recall(oid);
     if (!got) {
       got = await lookUp(oid);
       if (!got) throw bad("a delta's base is missing");
     }
     remember(oid, got);
-    return got;
+    return own(got);
   };
 
   /**
-   * An object named before, kept or made again: up its chain of bases to one in hand (kept, a whole object, or one
-   * outside the pack), then down, each made from the one before. The base first, then its delta: inflated before,
-   * each delta down a chain would be held at once.
+   * An object named before, kept or made again, held by the caller: up its chain of bases to one in hand (kept, a
+   * whole object, or one outside the pack), then down, each made from the one before. The base first, then its delta:
+   * inflated before, each delta down a chain would be held at once.
    */
-  const objectOf = async (i: number): Promise<Base> => {
+  const objectOf = async (i: number): Promise<Held> => {
     const got = recall(i);
-    if (got) return got;
+    if (got) return own(got);
     const chain = new List();
-    let base: Base | undefined;
+    let base: Held | undefined;
     for (let e = i; ; ) {
       chain.push(e);
       if (kinds[e] < OFS_DELTA) break;
@@ -543,23 +664,26 @@ export async function indexPack(
       }
       e = bases[e];
       base = recall(e);
-      if (base) break;
+      if (base) {
+        own(base);
+        break;
+      }
     }
     for (let k = chain.n - 1; k >= 0; k--) {
       const e = chain.a[k];
-      let out: Uint8Array;
-      let from: number;
+      let next: Held;
       if (kinds[e] < OFS_DELTA) {
         const [kind, size, data] = headerAt(starts[e]);
         spendInflate(e, size, data);
-        [out, from] = objectBuffer(TYPES[kind]!, size);
+        const [out, from] = objectBuffer(pool, TYPES[kind]!, size);
         inflateInto(strm, pack, data, out, from, counted);
-        base = { type: TYPES[kind]!, bytes: out.subarray(from) };
+        next = { type: TYPES[kind]!, bytes: out.subarray(from), whole: out, refs: 1 };
       } else {
-        [out, from] = madeFrom(e, base!);
-        base = { type: base!.type, bytes: out.subarray(from) };
+        next = madeFrom(e, base!);
+        drop(base);
       }
-      remember(e, base);
+      remember(e, next);
+      base = next;
     }
     return base!;
   };
@@ -572,7 +696,9 @@ export async function indexPack(
   let made = 0;
   const F = 7; // base (an entry, or -1 for the outside one), kids from/to, ref-deltas from/to, next, held
   let stack = new Int32Array(F * 64);
-  const descend = async (root: number, rootKey: number | string, hand: Base | undefined, kidsFrom: number, kidsTo: number, refsFrom: number, refsTo: number) => {
+  const descend = async (root: number, rootKey: number | string, start: Held | undefined, kidsFrom: number, kidsTo: number, refsFrom: number, refsTo: number) => {
+    /** The base the next delta is made from, held here. */
+    let hand = start && own(start);
     let top = 0;
     const push = (base: number, a: number, b: number, c: number, d: number) => {
       if ((top + 1) * F > stack.length) {
@@ -593,35 +719,48 @@ export async function indexPack(
       const k = stack[f + 5];
       if (k >= total) {
         top--;
+        drop(hand);
         hand = undefined;
         continue;
       }
       if (!hand) {
-        hand = stack[f + 6] ? holding.get(key) : undefined;
         if (stack[f + 6]) {
+          // Its own again, from what's held.
+          hand = holding.get(key)!;
           holding.delete(key);
-          held -= cost(hand!);
+          held -= cost(hand);
           stack[f + 6] = 0;
-        }
-        hand ??= base < 0 ? await outside(rootKey as string) : await objectOf(base);
+        } else hand = base < 0 ? await outside(rootKey as string) : await objectOf(base);
       }
       stack[f + 5] = k + 1;
       const e = k < ofsN ? kids[stack[f + 1] + k] : refsSorted[stack[f + 3] + k - ofsN];
       if (kinds[e] === REF_DELTA) bases[e] = base;
-      const [out, from] = madeFrom(e, hand);
-      await name(e, out);
+      // A base outside the pack is stored in it whole, at depth 0.
+      const depth = (base < 0 ? 0 : depths[base]) + 1;
+      if (depth > DEPTH_MAX) throw new PackError(`this pack's deltas chain more than ${DEPTH_MAX} deep: push with git -c pack.depth=${DEPTH_MAX}`);
+      depths[e] = depth;
+      const out = madeFrom(e, hand);
+      await name(e, out.whole!);
       made++;
       const [rFrom, rTo] = takeRefs(ids, e * 20);
-      if (kidsAt[e] === kidsAt[e + 1] && rFrom === rTo) continue;
+      if (kidsAt[e] === kidsAt[e + 1] && rFrom === rTo) {
+        drop(out);
+        continue;
+      }
       // Down to the deltas on `e`, with its object in hand.
       const last = k + 1 >= total;
-      if (last) top--;
-      else if (held + cost(hand) <= keep) {
+      if (last) {
+        top--;
+        drop(hand);
+      } else if (held + cost(hand) <= keep) {
         holding.set(key, hand);
         held += cost(hand);
         stack[f + 6] = 1;
-      } else remember(key, hand);
-      hand = { type: hand.type, bytes: out.subarray(from) };
+      } else {
+        remember(key, hand);
+        drop(hand);
+      }
+      hand = out;
       push(e, kidsAt[e], kidsAt[e + 1], rFrom, rTo);
     }
   };
@@ -646,6 +785,27 @@ export async function indexPack(
   }
   if (made !== deltas) throw bad("a delta's base is missing");
 
+  // A thin pack made whole (git index-pack --fix-thin): each base from the repository after its last object, a whole
+  // object, and the count and checksum to match.
+  let whole = pack;
+  let wholeEnd = end;
+  if (fixes.size) {
+    let size = end;
+    for (const entry of fixes.values()) size += entry.byteLength;
+    whole = new Uint8Array(size + 20);
+    whole.set(pack.subarray(0, end));
+    new DataView(whole.buffer).setUint32(8, count + fixes.size);
+    if (n + fixes.size > cap) grow(n + fixes.size);
+    for (const [oid, entry] of fixes) {
+      starts[n] = wholeEnd;
+      for (let b = 0; b < 20; b++) ids[n * 20 + b] = parseInt(oid.slice(2 * b, 2 * b + 2), 16);
+      whole.set(entry, wholeEnd);
+      wholeEnd += entry.byteLength;
+      n++;
+    }
+    whole.set(new Uint8Array(await crypto.subtle.digest("SHA-1", whole.subarray(0, wholeEnd) as BufferSource)), wholeEnd);
+  }
+
   // git's .idx, version 2: an object sent twice is indexed once, at its first place.
   const order = sortByKey(n, ids, (i) => i * 20);
   let u = 0;
@@ -660,10 +820,10 @@ export async function indexPack(
   for (let k = 0; k < u; k++, w += 20) out.set(idOf(order[k]), w);
   for (let k = 0; k < u; k++, w += 4) {
     const i = order[k];
-    view.setUint32(w, crc32(pack.subarray(starts[i], i + 1 < n ? starts[i + 1] : end)));
+    view.setUint32(w, crc32(whole.subarray(starts[i], i + 1 < n ? starts[i + 1] : wholeEnd)));
   }
   for (let k = 0; k < u; k++, w += 4) view.setUint32(w, starts[order[k]]);
-  out.set(pack.subarray(end), w);
+  out.set(whole.subarray(wholeEnd), w);
   out.set(new Uint8Array(await crypto.subtle.digest("SHA-1", out.subarray(0, w + 20))), w + 20);
-  return { idx: out, objects: u, spent };
+  return { pack: whole, idx: out, objects: u, spent, allocated: pool.allocated };
 }

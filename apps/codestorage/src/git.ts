@@ -680,20 +680,20 @@ export class Repo<F extends GitFs = GitFs> {
   }
 
   /**
-   * Stores a packfile as it came, with its index, so its objects are the repository's. A thin pack's deltas against
-   * objects already here resolve too. The index it stored (oidsOf in pack.ts lists its objects). A pack that's
-   * malformed, holds an object over OBJECT_MAX or is more work than PACK_BUDGET throws PackError (pack.ts), having
-   * stored nothing.
+   * Stores a packfile as it came, with its index, so its objects are the repository's. A thin pack is stored whole:
+   * the objects already here that its deltas build on are added to it (pack.ts). The index it stored (oidsOf in
+   * pack.ts lists its objects). A pack that's malformed, holds an object over OBJECT_MAX, chains deltas deeper than
+   * DEPTH_MAX or is more work than PACK_BUDGET throws PackError (pack.ts), having stored nothing.
    */
   async storePack(pack: Uint8Array): Promise<Uint8Array> {
     const external = async (oid: string) => {
       const o = await this.readObject(oid).catch(() => undefined);
       return o && { type: o.type as ObjectType, bytes: o.bytes };
     };
-    const { idx } = await indexPack(pack, { max: OBJECT_MAX, external });
+    const { pack: whole, idx } = await indexPack(pack, { max: OBJECT_MAX, external });
     // The pack first: git and isomorphic-git find a pack by its index.
-    const file = `${GITDIR}/objects/pack/pack-${hex(pack.subarray(pack.length - 20))}`;
-    await this.fs.promises.writeFile(`${file}.pack`, pack);
+    const file = `${GITDIR}/objects/pack/pack-${hex(whole.subarray(whole.length - 20))}`;
+    await this.fs.promises.writeFile(`${file}.pack`, whole);
     await this.fs.promises.writeFile(`${file}.idx`, idx);
     await this.fs.flush();
     return idx;

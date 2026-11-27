@@ -9,7 +9,9 @@
 //   APPOS_PACK_MEMORY=zeros:16 pnpm test:cloud --project=api codestorage-pack -g "by hand"
 // (or random:<MB>, or bomb). And how PACK_BUDGET (src/pack.ts) was: packs
 // pushed as they are, each timed, with pack:<file>,<file>… (git pack-objects
-// of a real history's 11 MB, or a crafted one).
+// of a real history's 11 MB, or a crafted one). And a real history pushed by
+// stock git in parts, then cloned and fetched, and the app's first pages:
+// history:<repository>[:<pushes>].
 import { expect, test } from "@playwright/test";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -54,6 +56,11 @@ const withToken = (url: string, token: string) => url.replace("http://", `http:/
 
 /** A CodeStorage repository owned by a new person, open to the web, with a git token; its clone URL with the token. */
 async function setUp(): Promise<string> {
+  return (await setUpRepo()).url;
+}
+
+/** setUp's repository, with its owner's frame and path for the app's own calls. */
+async function setUpRepo(): Promise<{ url: string; owner: Frame; repo: string }> {
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: 100 * MB } } });
   const sub = `ada-${uniq()}`;
   const shell = await Shell.as(sub);
@@ -65,7 +72,7 @@ async function setUp(): Promise<string> {
   const opened = await owner.json(`${repo}/_openweb`, post({ open: true }));
   expect(opened.body.openWeb?.url, JSON.stringify(opened.body)).toBe(`${DASHBOARD}/${sub}/Demo%20repo.git`);
   const token = (await owner.json(`${repo}/api/tokens`, post({ name: "laptop" }))).body.token as string;
-  return withToken(opened.body.openWeb.url, token);
+  return { url: withToken(opened.body.openWeb.url, token), owner, repo };
 }
 
 // --- The runtime's memory
@@ -186,11 +193,102 @@ test("a pushed pack of 255 KB whose blob inflates to 256 MB is refused in git's 
   expect(git(b, "log", "--format=%s").trim()).toBe("First");
 });
 
+/** The pack git makes of `to` for a server that has `have` (git pack-objects, as a push makes it). */
+const packFor = (cwd: string, to: string, have: string[]) =>
+  execFileSync("git", ["pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"], { cwd, input: `${to}\n${have.map((h) => `^${h}\n`).join("")}`, maxBuffer: 2 ** 31 - 1 });
+
+/**
+ * Commits of `src`'s HEAD to push it by, oldest first (topological order: a merge's other side comes before it), each
+ * push's pack on top of the ones before at most `limit`: the furthest that fits each time, found by doubling and
+ * halving. Kept in the temp folder by HEAD.
+ */
+function cutsOf(src: string, limit: number): string[] {
+  const head = git(src, "rev-parse", "HEAD").trim();
+  const file = join(tmpdir(), `codestorage-cuts-${head}-${limit}.json`);
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as string[];
+  } catch {}
+  const line = git(src, "rev-list", "--topo-order", "--reverse", "HEAD").trim().split("\n");
+  const cuts: string[] = [];
+  const fits = (to: number) => packFor(src, line[to], cuts).byteLength <= limit;
+  for (let from = -1; from < line.length - 1; ) {
+    if (!fits(from + 1)) throw new Error(`${line[from + 1]} alone makes a pack past ${limit} bytes`);
+    let last = from + 1;
+    let step = 1;
+    while (last + step < line.length && fits(last + step)) [last, step] = [last + step, step * 2];
+    for (step >>= 1; step >= 1; step >>= 1) if (last + step < line.length && fits(last + step)) last += step;
+    cuts.push(line[last]);
+    from = last;
+  }
+  writeFileSync(file, JSON.stringify(cuts));
+  return cuts;
+}
+
+/**
+ * `src`'s history pushed by stock git in parts of at most 11 MB (as many as `most`), each to a branch of its own and the
+ * last to main, each push timed with how far the runtime's memory rose; then a clone of all but the last part, the last
+ * part pushed, a fetch of it into the clone, a clone of it all, and the pages the app opens first, each timed.
+ */
+async function history(src: string, most: number) {
+  const { url, owner, repo } = await setUpRepo();
+  const cuts = cutsOf(src, 11 * MB).slice(0, most);
+  const work = join(dir, `h-${uniq()}`);
+  git(dir, "clone", "-q", "--bare", "--single-branch", "--no-tags", src, work);
+  const rows: string[] = [];
+  /** A step timed and measured; one that fails is noted, and the rest go on. */
+  const timed = async (step: string, work: () => Promise<unknown>) => {
+    const t = performance.now();
+    const { result, rise } = await peakDuring(() => work().then(() => "", (e: unknown) => ` (failed: ${String(e instanceof Error ? e.message : e).replace(/\s+/g, " ").slice(0, 160)})`));
+    const row = `| ${step}${result} | ${Math.round(performance.now() - t)} ms | ${(rise / MB).toFixed(0)} MB |`;
+    console.log(row);
+    rows.push(row);
+    return !result;
+  };
+  const gitRun = (cwd: string, ...args: string[]) => promisify(execFile)("git", ["-c", "credential.helper=", ...args], { cwd, env: GIT_ENV, maxBuffer: 64 * MB });
+  const partial = join(dir, `p-${uniq()}`);
+  for (const [i, cut] of cuts.entries()) {
+    if (i === cuts.length - 1 && i > 0) await timed(`clone after ${i} pushes`, () => gitRun(dir, "clone", "-q", "--mirror", url, partial));
+    const pack = packFor(work, cut, cuts.slice(0, i)).byteLength;
+    const ref = i === cuts.length - 1 ? "main" : `part-${i + 1}`;
+    await timed(`push ${i + 1} of ${cuts.length} (${(pack / MB).toFixed(1)} MB pack)`, () => gitRun(work, "push", "-q", url, `${cut}:refs/heads/${ref}`));
+  }
+  if (cuts.length > 1 && (await timed("fetch of the last push into that clone", () => gitRun(partial, "fetch", "-q", "origin")))) {
+    expect(git(partial, "rev-parse", "main").trim()).toBe(cuts[cuts.length - 1]);
+  }
+  const clone = join(dir, `c-${uniq()}`);
+  if (await timed(`clone after all ${cuts.length}`, () => gitRun(dir, "clone", "-q", "--bare", url, clone))) {
+    expect(git(clone, "rev-parse", "main").trim()).toBe(cuts[cuts.length - 1]);
+  }
+  const tip = cuts[cuts.length - 1];
+  const readme = git(work, "ls-tree", "--name-only", tip).split("\n").find((n) => /^readme\.md$/i.test(n)) ?? "";
+  for (const [page, path] of [
+    ["refs", "/api/refs"],
+    ["300 newest commits", "/api/log?branch=main&depth=300"],
+    ["root folder", `/api/tree?commit=${tip}`],
+    ["last commit per row", `/api/last?commit=${tip}`],
+    ["README", `/api/file?commit=${tip}&path=${readme}`],
+    ["activity", `/api/activity?commit=${tip}`],
+    ["languages", `/api/languages?commit=${tip}`],
+  ]) {
+    await timed(`page: ${page}`, async () => {
+      const res = await owner.fetch(`${repo}${path}`);
+      if (res.status !== 200) throw new Error(`${res.status} ${(await res.text()).slice(0, 120)}`);
+      await res.arrayBuffer();
+    });
+  }
+  console.log(["| step | time | runtime memory rose |", "|---|---:|---:|", ...rows].join("\n"));
+}
+
 test("by hand: the runtime's peak memory for the bomb, for a push of one file of N MB, or for packs as they are", async () => {
-  // APPOS_PACK_MEMORY=bomb, <random|zeros>:<MB> or pack:<file>,<file>…; one per run, so each starts from a runtime of its own.
+  // APPOS_PACK_MEMORY=bomb, <random|zeros>:<MB>, pack:<file>,<file>… or history:<repository>[:<pushes>]; one per run,
+  // so each starts from a runtime of its own.
   const what = process.env.APPOS_PACK_MEMORY;
   test.skip(!what, "Set APPOS_PACK_MEMORY to measure.");
-  test.setTimeout(5 * 60_000);
+  test.setTimeout(30 * 60_000);
+  if (what!.startsWith("history:")) {
+    const [, src, most] = what!.split(":");
+    return history(src, Number(most) || Infinity);
+  }
   const url = await setUp();
   // A first push, so the LiveWorker and its SQLite are up before the one measured.
   const a = join(dir, `m-${uniq()}`);

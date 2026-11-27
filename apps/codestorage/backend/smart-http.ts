@@ -3,7 +3,7 @@
 // (git 2.26+ by default, older with -c protocol.version=2): ls-refs, and
 // fetch, which answers in one round once a want is reachable from a common
 // commit. Push speaks receive-pack (protocol v0, as every git does): the
-// commands, then the pack, stored as it came and indexed; refs move by
+// commands, then the pack, stored whole and indexed; refs move by
 // compare-and-swap, all in one SQLite transaction, so a push that raced
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
@@ -265,7 +265,10 @@ export async function receivePack(s: Server, body: Uint8Array): Promise<Response
   return result("receive-pack", parts);
 }
 
-/** Stores a pushed pack as it came, after checking its trailing SHA-1. An empty pack (refs moved to known commits) stores nothing. */
+/**
+ * Stores a pushed pack as it came (a thin one made whole: src/pack.ts), after checking its trailing SHA-1. An empty
+ * pack (refs moved to known commits) stores nothing.
+ */
 async function storePack(s: Server, pack: Uint8Array) {
   if (pack.byteLength < 32 || dec.decode(pack.subarray(0, 4)) !== "PACK") throw new GitError("missing or bad pack");
   const sum = new Uint8Array(await crypto.subtle.digest("SHA-1", pack.subarray(0, pack.byteLength - 20) as BufferSource));
