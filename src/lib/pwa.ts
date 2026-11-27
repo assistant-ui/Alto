@@ -49,11 +49,14 @@ export function startPwa() {
 async function register() {
   const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
   // Only a worker that replaces a running one is an update; the first
-  // install just takes over.
+  // install just takes over. "Running" is another worker: WebKit can report
+  // a first install as "installed" after its clients.claim() already made it
+  // the controller, and taking that for an update reloaded the page.
   const watch = (sw: ServiceWorker | null) => {
     if (!sw) return;
     const check = () => {
-      if (sw.state === "installed" && navigator.serviceWorker.controller) {
+      const running = navigator.serviceWorker.controller;
+      if (sw.state === "installed" && running && running !== sw) {
         waiting = sw;
         set({ updateReady: true });
         // Applied at once, as app updates are (updates.ts): a tab left open keeps no old appOS. Open apps come back
