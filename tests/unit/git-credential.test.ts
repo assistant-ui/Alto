@@ -87,9 +87,9 @@ const host = () => new URL(as.issuer).host;
 const REPO = "ada/Work stuff/engine.git";
 const RESOURCE = () => `${as.issuer}/ada/Work%20stuff/engine.git`;
 
-/** Runs the helper as git does: attributes on stdin, then a blank line. */
-function helper(action: string, input: Record<string, string>, env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, [CLI, "git-credential", action], {
+/** Runs the helper as git does: attributes on stdin, then a blank line. Pinned to the mock appOS unless `origin` says otherwise. */
+function helper(action: string, input: Record<string, string>, env: Record<string, string> = {}, origin: string | null = as.issuer) {
+  const child = spawn(process.execPath, [CLI, "git-credential", ...(origin === null ? [] : ["--origin", origin]), action], {
     env: { PATH: process.env.PATH, HOME: home, APPOS_NO_BROWSER: "1", ...env },
   });
   let stdout = "";
@@ -219,16 +219,47 @@ describe("erase", () => {
 });
 
 describe("what it never signs in to", () => {
-  it("plain http to another machine, another protocol, or a URL with no repository path: no token", async () => {
+  it("any host but its own appOS: nothing fetched, registered or opened there, for get and erase alike", async () => {
+    // Another appOS-like server, which must hear nothing.
+    let asked = 0;
+    const other = createServer((_req, res) => {
+      asked++;
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => other.listen(0, "127.0.0.1", r));
+    const otherHost = `127.0.0.1:${(other.address() as AddressInfo).port}`;
+    try {
+      const registered = as.registrations.length;
+      for (const action of ["get", "erase"]) {
+        const got = await helper(action, { protocol: "http", host: otherHost, path: REPO, password: "x" }).done;
+        expect(got, action).toMatchObject({ code: 0, stdout: "", stderr: "" });
+      }
+      expect((await helper("get", { protocol: "https", host: "github.com", path: "ada/engine.git" }).done).stdout).toBe("");
+      expect(asked).toBe(0);
+      expect(as.registrations.length).toBe(registered);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("refuses to run without one appOS origin, or with plain http to another machine", async () => {
+    for (const origin of [null, "https://appos.example/ada", "http://appos.example", "appos.example"]) {
+      const got = await helper("get", { protocol: "https", host: "appos.example", path: REPO }, {}, origin).done;
+      expect(got.code, String(origin)).toBe(1);
+      expect(got.stdout).toBe("");
+      expect(got.stderr).toContain("needs --origin <appOS origin>");
+    }
+    // An origin with git's trailing slash is that origin.
+    expect((await helper("store", { protocol: "https", host: "appos.example", path: REPO }, {}, "https://appos.example/").done).code).toBe(0);
+  });
+
+  it("another protocol, a URL with no repository path, or no path at all: no token", async () => {
     const tokens = as.tokens;
-    const plain = await helper("get", { protocol: "http", host: "appos.example", path: REPO }).done;
-    expect(plain.stdout).toBe("");
-    expect(plain.stderr).toContain("not signing in to appos.example over plain http");
     expect((await helper("get", { protocol: "ftp", host: host(), path: REPO }).done).stdout).toBe("");
     expect((await helper("get", { protocol: "http", host: host(), path: "ada" }).done).stdout).toBe("");
-    const nopath = await helper("get", { protocol: "https", host: "appos.example" }).done;
+    const nopath = await helper("get", { protocol: "http", host: host() }).done;
     expect(nopath.stdout).toBe("");
-    expect(nopath.stderr).toContain("credential.https://appos.example.useHttpPath true");
+    expect(nopath.stderr).toContain(`credential.${as.issuer}.useHttpPath true`);
     expect(as.tokens).toBe(tokens);
   });
 

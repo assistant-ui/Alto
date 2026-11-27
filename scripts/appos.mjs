@@ -18,7 +18,7 @@
 //   appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard url>]
 //                 the server env (not NEXT_PUBLIC_*) of a Next.js app's .env files, for
 //                 its server Worker in the appOS cloud; signed with the app's key, never bundled
-//   appos git-credential <get|store|erase>
+//   appos git-credential --origin <appOS origin> <get|store|erase>
 //                 git's credential helper for files' repositories: `git clone <appOS>/<handle>/<name>.git`
 //                 signs in to that one file through appOS's OAuth server (docs/oauth.md, "git")
 //
@@ -61,7 +61,7 @@ function usage(code = 1) {
       "  appos origin <did>\n" +
       "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
       "             the app server's env (not NEXT_PUBLIC_*), for its server Worker in the appOS cloud\n" +
-      "  appos git-credential <get|store|erase>\n" +
+      "  appos git-credential --origin <appOS origin> <get|store|erase>\n" +
       "             git's credential helper for files' repositories (git clone <appOS>/<handle>/<name>.git)\n" +
       "  appos --version\n" +
       "  token: --token, $APPOS_TOKEN, or .appos-token in the appOS repo\n" +
@@ -1069,8 +1069,10 @@ async function secrets(target, opts) {
 // helper, and the helper signs in to that one file through appOS's OAuth server: the person allows it on appOS's own
 // page (a browser), PKCE S256, a loopback redirect, `appos_via: "git"`. It keeps each file's tokens in
 // ~/.config/appos/git/ (0600) and hands git the access token as the password (git sends Basic; appOS reads a file
-// token there). It never prints a token or puts one in a URL. git runs it for appOS's origin, with the path:
-// credential.<origin>.helper and credential.<origin>.useHttpPath true.
+// token there). It never prints a token or puts one in a URL. It is pinned to one appOS (--origin) and answers git
+// about nothing else, so a helper entry that git runs for other hosts can't make it register or ask for consent
+// anywhere else. git runs it for that origin, with the path: credential.<origin>.helper and
+// credential.<origin>.useHttpPath true.
 
 /** The user name git sends with the token; appOS reads only the password. */
 const GIT_USERNAME = "appos";
@@ -1106,26 +1108,39 @@ function parseCredential(text) {
 }
 
 /**
+ * The one appOS the helper signs in to (--origin): an origin, https, or http on this machine (a local appOS).
+ * Anything else throws, before git's request is even read.
+ */
+function pinnedOrigin(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    u = undefined;
+  }
+  const ok = u && u.origin === raw.replace(/\/+$/, "") && (u.protocol === "https:" || (u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname)));
+  if (!ok) throw new GitError("appos git-credential needs --origin <appOS origin>: https, or http to this machine. It signs in to that appOS only.");
+  return u.origin;
+}
+
+/**
  * The repository git asks about, as appOS names the resource: the origin and the file's path plus `.git`, each
- * segment encoded as the cloud encodes it. Undefined for a URL this helper never sends a token to: plain http except
- * to this machine (a local appOS). git decodes the path before it sends it; it sends one only with
+ * segment encoded as the cloud encodes it. Undefined for any origin but the pinned one: the helper never fetches,
+ * registers or opens a page anywhere else. git decodes the path before it sends it; it sends one only with
  * credential.useHttpPath.
  */
-function gitTarget(cred) {
+function gitTarget(cred, pinned) {
   const { protocol, host, path } = cred;
   if (!host || (protocol !== "https" && protocol !== "http")) return undefined;
   let origin;
   try {
     const u = new URL(`${protocol}://${host}`);
     if (u.username || u.password || u.pathname !== "/" || u.host !== host.toLowerCase()) return undefined;
-    if (protocol === "http" && !LOOPBACK_HOSTS.has(u.hostname)) {
-      console.error(`appOS: not signing in to ${host} over plain http.`);
-      return undefined;
-    }
     origin = u.origin;
   } catch {
     return undefined;
   }
+  if (origin !== pinned) return undefined;
   if (!path) throw new GitError(`git didn't say which repository on ${host} it wants: git config --global credential.${origin}.useHttpPath true`);
   const segments = path.split("/").filter(Boolean);
   if (segments.length < 2 || segments.some((s) => s === "." || s === "..")) return undefined;
@@ -1353,8 +1368,8 @@ async function gitSignIn(target, as) {
 }
 
 /** get: a token for the repository, from the cache or signed in for; nothing when it isn't appOS's. */
-async function gitGet(cred) {
-  const target = gitTarget(cred);
+async function gitGet(cred, pinned) {
+  const target = gitTarget(cred, pinned);
   if (!target) return;
   let entry = readEntry(target);
   if (!fresh(entry)) {
@@ -1370,8 +1385,8 @@ async function gitGet(cred) {
  * didn't give (another helper's, or one it has since replaced) leaves its tokens alone. Without a password (git
  * credential reject by hand), everything for the repository goes.
  */
-async function gitErase(cred) {
-  const target = gitTarget(cred);
+async function gitErase(cred, pinned) {
+  const target = gitTarget(cred, pinned);
   if (!target) return;
   const e = readEntry(target);
   if (!e || (cred.password !== undefined && cred.password !== e.access_token)) return;
@@ -1391,13 +1406,14 @@ async function gitErase(cred) {
   }
 }
 
-async function gitCredential(action) {
-  const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  const cred = parseCredential(Buffer.concat(chunks).toString("utf8"));
+async function gitCredential(action, opts) {
   try {
-    if (action === "get") await gitGet(cred);
-    else if (action === "erase") await gitErase(cred);
+    const pinned = pinnedOrigin(opts.origin ?? "");
+    const chunks = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    const cred = parseCredential(Buffer.concat(chunks).toString("utf8"));
+    if (action === "get") await gitGet(cred, pinned);
+    else if (action === "erase") await gitErase(cred, pinned);
     // store: git hands over what worked; the tokens are kept already. Any other action is a newer git's, ignored.
   } catch (e) {
     console.error(`appOS: ${e instanceof GitError ? e.message : `the git credential helper failed: ${e?.message ?? e}`}`);
@@ -1421,5 +1437,5 @@ else if (cmd === "prune" && opts._.length === 1) prune(opts._[0], opts);
 else if (cmd === "keygen" && opts._.length <= 1) keygen(opts._[0], opts);
 else if (cmd === "origin" && opts._.length === 1) origin(opts._[0], opts);
 else if (cmd === "secrets" && opts._.length === 1) await secrets(opts._[0], opts);
-else if (cmd === "git-credential" && opts._.length === 1) await gitCredential(opts._[0]);
+else if (cmd === "git-credential" && opts._.length === 1) await gitCredential(opts._[0], opts);
 else usage();
