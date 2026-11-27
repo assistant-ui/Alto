@@ -24,6 +24,8 @@
     { "binding": "CLOUD", "service": "appos-cloud", "entrypoint": "ShellEntry" },
     { "binding": "CLOUD_APP", "service": "appos-cloud", "entrypoint": "AppEntry" }
   ],
+  // OAuth dynamic client registration (POST /oauth/register), per client IP: before the cloud's own per-hour count.
+  "ratelimits": [{ "name": "REGISTER_LIMIT", "namespace_id": "4170201", "simple": { "limit": 20, "period": 60 } }],
   "observability": { "enabled": true },
   "env": {
     // Local e2e runs against a mock accounts issuer (tests/cloud/). Its ports are
@@ -39,6 +41,7 @@
         "not_found_handling": "single-page-application"
       },
       "vars": { "AUI_ENV": "test", "AUI_ISSUER": "http://localhost:10125", "APPOS_APPS_SRC": "http://*.localhost:10072" },
+      "ratelimits": [{ "name": "REGISTER_LIMIT", "namespace_id": "4170211", "simple": { "limit": 20, "period": 60 } }],
       "services": [
         { "binding": "CLOUD", "service": "appos-cloud-test", "entrypoint": "ShellEntry" },
         { "binding": "CLOUD_APP", "service": "appos-cloud-test", "entrypoint": "AppEntry" }

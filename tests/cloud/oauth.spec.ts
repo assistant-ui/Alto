@@ -48,7 +48,7 @@ test.describe("authorization code", () => {
     const bobShell = await Shell.as(bob);
     const resource = `${address}/mcp`;
     const got = await connect(bobShell, resource);
-    expect(got.checked).toMatchObject({ client: { name: "Test Agent", kind: "cimd", redirectHost: "127.0.0.1:43210", localhost: true }, role: "viewer", via: "mcp" });
+    expect(got.checked).toMatchObject({ client: { name: "Test Agent", kind: "cimd", url: got.client_id, redirectHost: "127.0.0.1:43210", localhost: true }, role: "viewer", via: "mcp" });
     expect(got.checked.file.path).toBe(resource);
     const c = claimsOf(got.access);
     expect(c).toMatchObject({ iss: DASHBOARD, sub: bob, aud: resource, client_id: got.client_id, via: "mcp", role: "viewer", app: app.did });
@@ -77,6 +77,12 @@ test.describe("authorization code", () => {
       expect(r.status, client_id).toBe(400);
       expect(r.body.error).toBe("invalid_client");
       expect(r.body.redirect).toBeUndefined();
+    }
+    // appOS's own hosts never publish a client (the store, the shell, apps' origins).
+    for (const own of ["https://appos.assistant-ui.workers.dev/apps/x/client.json", `https://${"a".repeat(52)}.apps.auiusercontent.com/client.json`]) {
+      const r = await checkRequest(shell, authorizeQuery({ client_id: own, resource: address, code_challenge: challenge }));
+      expect(r.body.error, own).toBe("invalid_client");
+      expect(r.body.message, own).toContain("appOS's own hosts");
     }
     // A document whose client_id is another URL's.
     const liar = await clientDoc({ client_id: "https://claude.ai/oauth/client.json" });
@@ -214,6 +220,32 @@ test.describe("token endpoint", () => {
     expect((await token({ grant_type: "refresh_token", refresh_token: lowered.body.refresh_token, client_id: got.client_id })).body.error).toBe("invalid_grant");
   });
 
+  test("revocation needs a real token: a refresh token made up from an access token's claims revokes nothing", async () => {
+    const { shell, address } = await ownedFile();
+    const got = await connect(shell, address);
+    const c = claimsOf(got.access) as { app: string; lw: string; gid: string };
+    const forged = `rt.${Buffer.from(`${c.app}\n${c.lw}`).toString("base64url")}.${c.gid}.${"A".repeat(43)}`;
+    const res = await fetch(`${DASHBOARD}/oauth/revoke`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: forged, client_id: got.client_id }).toString() });
+    expect(res.status).toBe(200);
+    expect((await token({ grant_type: "refresh_token", refresh_token: got.refresh, client_id: got.client_id })).status).toBe(200);
+    // Nor does a forged refresh token on the token endpoint: refused, and the grant lives on.
+    expect((await token({ grant_type: "refresh_token", refresh_token: forged, client_id: got.client_id })).body.error).toBe("invalid_grant");
+  });
+
+  test("a file that is gone answers as any token that isn't valid", async () => {
+    const { shell, owner, liveWorker, address } = await ownedFile();
+    const got = await connect(shell, address);
+    const other = await ownedFile();
+    const theirs = await connect(other.shell, other.address);
+    const c = claimsOf(theirs.access) as { app: string; lw: string };
+    const made = `rt.${Buffer.from(`${c.app}\n${c.lw}`).toString("base64url")}.${"G".repeat(16)}.${"A".repeat(43)}`;
+    const unknown = await token({ grant_type: "refresh_token", refresh_token: made, client_id: got.client_id });
+    expect((await owner.json(`${liveWorker}/_delete`, post({}))).status).toBe(200);
+    const gone = await token({ grant_type: "refresh_token", refresh_token: got.refresh, client_id: got.client_id });
+    expect(gone.status).toBe(400);
+    expect(gone.body).toEqual(unknown.body);
+  });
+
   test("revocation (RFC 7009): a client revokes its own grant by either token; 200 whatever it sent", async () => {
     const { shell, address } = await ownedFile();
     const revoke = (form: Record<string, string>) =>
@@ -244,6 +276,15 @@ test.describe("dynamic registration (RFC 7591)", () => {
     const got = await connect(shell, address, reg.client_id);
     expect(got.checked.client).toMatchObject({ name: "Old Agent", kind: "dcr" });
     expect(got.checked.client.host).toBeUndefined();
+    expect(got.checked.client.url).toBeUndefined();
+    // Its redirect URI is unverified: a refusal shows on the page only, and Deny sends nobody there.
+    const { challenge } = await pkce();
+    const refused = await checkRequest(shell, authorizeQuery({ client_id: reg.client_id, resource: address }));
+    expect(refused.body.error).toBe("invalid_request");
+    expect(refused.body.redirect).toBeUndefined();
+    const asked = await checkRequest(shell, authorizeQuery({ client_id: reg.client_id, resource: address, code_challenge: challenge }));
+    const denied = await shell.fetch("/api/cloud/oauth/decide", post({ request: asked.body.request, allow: false }));
+    expect(await denied.json()).toEqual({ denied: true });
   });
 
   test("refuses confidential clients, bad redirect URIs, and more than 20 an hour from one place", async () => {
@@ -254,6 +295,14 @@ test.describe("dynamic registration (RFC 7591)", () => {
     expect((await (await register({ redirect_uris: [] })).json()).error).toBe("invalid_redirect_uri");
     for (let i = 0; i < 20; i++) expect((await register({ redirect_uris: [REDIRECT] })).status).toBe(201);
     expect((await register({ redirect_uris: [REDIRECT] })).status).toBe(429);
+  });
+
+  test("an IPv6 address counts as its /64", async () => {
+    const net = `2001:db8:${Math.floor(Math.random() * 65535).toString(16)}:${Math.floor(Math.random() * 65535).toString(16)}`;
+    const register = (ip: string) =>
+      fetch(`${DASHBOARD}/oauth/register`, { method: "POST", headers: { "content-type": "application/json", "x-test-client-ip": ip }, body: JSON.stringify({ redirect_uris: [REDIRECT] }) });
+    for (let i = 0; i < 20; i++) expect((await register(`${net}::${(i + 1).toString(16)}`)).status).toBe(201);
+    expect((await register(`${net}:ffff:1:2:3`)).status).toBe(429);
   });
 });
 
