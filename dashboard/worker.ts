@@ -239,6 +239,7 @@ async function hook(request: Request, env: Env): Promise<Response> {
  *     (a bearer) for an app token marked via: "cli"; the cloud verifies it.
  *   /api/cloud/cli/relay[/<id>/pull|ack]       a personal host's side of the webhook relay (cloud/relay.ts)
  *   /api/cloud/cli/drive[/migrate]             the person's file tree (cloud/drive.ts), as /api/cloud/drive
+ *   GET /api/cloud/cli/path?p=<address>        the file a short address names, as /api/cloud/path
  *   /api/cloud/cli/app/<DID>/<rest>            the app's backend, as
  *     /api/cloud/app/v1/<rest> with that app token as the bearer. So one URL
  *     names a LiveWorker for a CLI: …/cli/app/<DID>/actor/<id>, and its routes
@@ -263,9 +264,9 @@ async function cli(request: Request, env: Env): Promise<Response> {
     return env.CLOUD_APP.fetch(new Request(target, { method: request.method, headers: new Headers(h), body: write ? request.body : undefined, redirect: "manual" }));
   }
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
-  // The webhook relay's host side (cloud/relay.ts), and the person's file tree (cloud/drive.ts): the owner's
-  // accounts token, as on the token route.
-  if (/^\/api\/cloud\/cli\/(relay|drive)(\/|$)/.test(url.pathname)) {
+  // The webhook relay's host side (cloud/relay.ts), the person's file tree (cloud/drive.ts) and a file's address
+  // ("File paths"): the owner's accounts token, as on the token route.
+  if (/^\/api\/cloud\/cli\/(relay|drive|path)(\/|$)/.test(url.pathname)) {
     if (!auth?.startsWith("Bearer ")) return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
     const headers = new Headers({ Authorization: auth });
     const type = h.get("content-type");

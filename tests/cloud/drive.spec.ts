@@ -157,3 +157,36 @@ test("a file's address /<handle>/<folders>/<name>: the owner and members reach i
   expect((await resolve(owner, `/${o}/Work/Plan`)).status).toBe(404);
   expect((await Shell.anonymous().fetch(`/api/cloud/path?p=${encodeURIComponent(`/${o}/Work/Plan`)}`)).status).toBe(401);
 });
+
+test("a CLI on its device login resolves an address at /api/cloud/cli/path: the same answers as /api/cloud/path", async () => {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+  const tag = uniq();
+  const [o, m, x] = [`cpo-${tag}`, `cpm-${tag}`, `cpx-${tag}`];
+  const owner = await Shell.as(o);
+  const f = await Frame.open(owner, app, "1.0.0");
+  const id = (await f.json("/actors/Probe?name=Plan", { method: "POST" })).body.id as string;
+  const work = (await drive(owner, { op: "mkdir", name: "Work" })).body.folder;
+  await drive(owner, { op: "move", app: app.did, id, folder: work.id });
+  // The owner's handle is claimed on their first listing.
+  expect(((await (await owner.fetch("/api/cloud/actors")).json()) as { handle: string }).handle).toBe(o);
+  await f.json(`/actor/${id}/_members`, { method: "POST", body: JSON.stringify({ user: m, role: "viewer" }) });
+
+  const cli = async (sub: string | null, p: string, headers: Record<string, string> = {}) => {
+    const auth: Record<string, string> = sub ? { authorization: `Bearer ${await auiToken(sub)}` } : {};
+    const res = await fetch(`${DASHBOARD}/api/cloud/cli/path?p=${encodeURIComponent(p)}`, { headers: { ...auth, ...headers } });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  expect(await cli(o, `/${o}/Work/Plan`)).toMatchObject({ status: 200, body: { app: app.did, id, role: "owner", hash: app.hash } });
+  expect(await cli(m, `/${o}/work/plan.board`)).toMatchObject({ status: 200, body: { app: app.did, id, role: "viewer" } });
+  // A stranger, a path that names nothing, a folder: the same 404.
+  const missing = await cli(x, `/${o}/Work/Nothing`);
+  expect(missing).toMatchObject({ status: 404, body: { error: "not-found" } });
+  expect(await cli(x, `/${o}/Work/Plan`)).toEqual(missing);
+  expect(await cli(o, `/${o}/Work`)).toEqual(missing);
+  // No token: 401. A browser: 403, as on every CLI route.
+  expect(await cli(null, `/${o}/Work/Plan`)).toMatchObject({ status: 401, body: { error: "signed-out" } });
+  expect((await cli(o, `/${o}/Work/Plan`, { origin: DASHBOARD })).status).toBe(403);
+  // In Trash: nothing there.
+  await f.json(`/actor/${id}/_delete`, { method: "POST", body: "{}" });
+  expect(await cli(o, `/${o}/Work/Plan`)).toEqual(missing);
+});

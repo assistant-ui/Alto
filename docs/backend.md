@@ -613,7 +613,8 @@ https://appos.assistant-ui.workers.dev/simon/Work/Q4%20plan.board
   `…/Q4 plan` names the same file. Uniqueness never counts it.
 - **Access stays per file.** `GET /api/cloud/path?p=<path>` answers `{ app, id, role, hash? }` to the owner and to
   members; to anyone else, and for a path that names nothing, a file in Trash or a folder, the same 404
-  `not-found`. Signed out: 401.
+  `not-found`. Signed out: 401. A CLI on its device login asks `GET /api/cloud/cli/path?p=<path>` with its access
+  token as the bearer and gets the same answers (the Board CLI's `board attach <address>`); a browser there is 403.
 - **Opening one** (`src/pages/PathOpen.tsx`, the SPA's `/:handle/*`) resolves it, then opens it as a share link
   without a key, `/a/<DID>/<id>?h=<build>`. A path whose first segment can't be a handle goes Home, as before.
 - **Paths are addresses, not ids.** Renaming or moving a file changes its address; the old one names nothing (no

@@ -3417,7 +3417,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const profile: Profile | null = await this.ctx.exports.Inbox.getByName(id).profile().catch(() => null);
       return json({ id, handle, ...(profile?.name ? { name: profile.name } : {}), ...(profile?.image ? { image: profile.image } : {}) });
     }
-    if (path === "/path" && request.method === "GET") return this.#resolvePath(new URL(request.url).searchParams.get("p") ?? "", user);
+    // A file's address: the page's, or a CLI's on its device login (the Board CLI's board attach).
+    if ((path === "/path" || path === "/cli/path") && request.method === "GET") return this.#resolvePath(new URL(request.url).searchParams.get("p") ?? "", user);
     // The person's file tree (cloud/drive.ts): the page's, or a CLI's on their device login.
     const drive = path === "/drive" || path.startsWith("/drive/") ? path : path === "/cli/drive" || path.startsWith("/cli/drive/") ? path.slice(4) : undefined;
     if (drive) return this.#drive(request, drive, user);
