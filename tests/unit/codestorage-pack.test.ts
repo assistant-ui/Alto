@@ -18,7 +18,7 @@ import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
 import { concat, FLUSH, pkt, readLines, receivePack } from "../../apps/codestorage/backend/smart-http";
 import { RepoFs } from "../../apps/codestorage/src/fs";
 import { GITDIR, OBJECT_MAX, Repo } from "../../apps/codestorage/src/git";
-import { indexPack, oidsOf, PackError } from "../../apps/codestorage/src/pack";
+import { indexPack, OBJECT_COST, oidsOf, PACK_BUDGET, PackError } from "../../apps/codestorage/src/pack";
 
 const MB = 1024 * 1024;
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -155,6 +155,75 @@ async function liveAtInflates<T>(fn: () => Promise<T>): Promise<[T, number]> {
   } finally {
     prototype.push = push;
   }
+}
+
+/** `fn`'s result, and how many times it hashed (once for each object it named, once for the index). */
+async function hashes<T>(fn: () => Promise<T>): Promise<[T, number]> {
+  const subtle = crypto.subtle;
+  const digest = subtle.digest;
+  let n = 0;
+  subtle.digest = function (algorithm: AlgorithmIdentifier, data: BufferSource) {
+    n++;
+    return digest.call(subtle, algorithm, data);
+  } as typeof digest;
+  try {
+    return [await fn(), n];
+  } finally {
+    subtle.digest = digest;
+  }
+}
+
+/** `fn`'s result, and how many times it inflated something. */
+async function inflates<T>(fn: () => Promise<T>): Promise<[T, number]> {
+  const { prototype } = pako.Inflate;
+  const push = prototype.push;
+  let n = 0;
+  prototype.push = function (data, mode) {
+    n++;
+    return push.call(this, data, mode);
+  };
+  try {
+    return [await fn(), n];
+  } finally {
+    prototype.push = push;
+  }
+}
+
+/**
+ * The most memory alive (the JS heap and array buffers, after a full GC) while `fn` runs: looked at every `every`
+ * objects it hashes, and when it hashes the index.
+ */
+async function liveWhileHashing<T>(fn: () => Promise<T>, every: number): Promise<[T, number]> {
+  v8.setFlagsFromString("--expose-gc");
+  const gc = vm.runInNewContext("gc") as () => void;
+  const live = () => {
+    gc();
+    const m = process.memoryUsage();
+    return m.heapUsed + m.arrayBuffers;
+  };
+  // What building the pack left behind, gone first (array buffers are freed a moment after a GC).
+  for (let i = 0; i < 3; i++) {
+    gc();
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const before = live();
+  let peak = 0;
+  const [got, n] = await hashes(async () => {
+    const subtle = crypto.subtle;
+    const digest = subtle.digest;
+    let seen = 0;
+    subtle.digest = function (algorithm: AlgorithmIdentifier, data: BufferSource) {
+      if (++seen % every === 0 || data.byteLength > MB) peak = Math.max(peak, live() - before);
+      return digest.call(subtle, algorithm, data);
+    } as typeof digest;
+    try {
+      return await fn();
+    } finally {
+      subtle.digest = digest;
+    }
+  });
+  expect(n).toBeGreaterThan(every);
+  return [got, peak];
 }
 
 // --- Packs stock git made
@@ -347,6 +416,65 @@ describe("a pack it refuses, having stored nothing", () => {
     expect(await refused(onIt)).toBeInstanceOf(PackError);
   });
 
+  /** A blob of `size` bytes, then a chain of `n` deltas on it, each copying all but the last byte of the one before and adding one. */
+  function copiesOf(size: number, n: number): Promise<Uint8Array> {
+    const ops: number[] = [];
+    for (let at = 0; at < size - 1; at += 0x10000) ops.push(...copy(at, Math.min(0x10000, size - 1 - at)));
+    const deltas = Array.from({ length: n }, (_, d) => ({ bytes: new Uint8Array([...varint(size), ...varint(size), ...ops, 1, d % 256]), base: d }));
+    return packOfDeltas([{ bytes: new Uint8Array(size).map((_, i) => i % 251) }, ...deltas]);
+  }
+
+  it("a pack whose deltas make more than the budget: refused at the object that would pass it, before it's made", async () => {
+    // 3000 deltas of a few dozen bytes, each making 1 MB: 3 GB from 140 KB, about 1.3 s here.
+    const pack = await copiesOf(MB, 3000);
+    expect(pack.byteLength).toBeLessThan(200 * 1024);
+    // Against 64 MB: the 3001 entries walked (each OBJECT_COST, 23 MB), then about 40 MB of objects made, of 3000.
+    const [refused, hashed] = await hashes(() => indexPack(pack, { max: OBJECT_MAX, external: none, budget: 64 * MB }).catch((e: unknown) => e));
+    expect(refused).toEqual(new PackError("this pack is over the limit for one push (64 MB of objects to inflate and make): push fewer commits at a time"));
+    expect(refused).toBeInstanceOf(PackError);
+    expect(hashed).toBeLessThan(1 + 64 * MB / (MB + OBJECT_COST));
+    // A chain that fits is fine. What it counts: the blob twice (walked, then again as the chain's base) and each
+    // delta's object (1 MB each), the deltas' few bytes, and OBJECT_COST for each of those 42 times.
+    const small = await copiesOf(MB, 20);
+    const { objects, spent } = await indexPack(small, { max: OBJECT_MAX, external: none, budget: 64 * MB });
+    expect(objects).toBe(21);
+    expect(spent).toBeGreaterThan(22 * MB + 42 * OBJECT_COST);
+    expect(spent).toBeLessThan(22 * MB + 42 * OBJECT_COST + 4096);
+  });
+
+  it("a pack whose deltas make the same tiny objects again and again: each counted OBJECT_COST, so held to the budget too", async () => {
+    // B <- N1 <- … <- N2000 and a leaf Lk on each Nk, after N(k+1) in the pack. With nothing kept, each Lk needs Nk
+    // made again from B down: 2 million objects of 4 bytes made, from a pack of 60 KB.
+    const d = 2000;
+    const base = enc("base");
+    const step = (k: number) => new Uint8Array([...varint(4), ...varint(4), ...copy(0, 3), 1, k % 256]);
+    const objects = [{ bytes: base }, ...Array.from({ length: d }, (_, k) => ({ bytes: step(k), base: k }))];
+    for (let k = 1; k <= d; k++) objects.push({ bytes: new Uint8Array([...varint(4), ...varint(4), ...copy(0, 4)]), base: k });
+    const pack = await packOfDeltas(objects);
+    expect(pack.byteLength).toBeLessThan(64 * 1024);
+    const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX, external: none, keep: 0, budget: 64 * MB }).catch((e: unknown) => e));
+    expect(refused).toBeInstanceOf(PackError);
+    expect((refused as Error).message).toContain("over the limit for one push");
+    // At most one inflate for each OBJECT_COST of the budget.
+    expect(inflated).toBeLessThan((64 * MB) / OBJECT_COST + 1);
+  });
+
+  it("over git's receive-pack, a pack past PACK_BUDGET: git's unpack line says why, and no ref moves", async () => {
+    const { fs, repo, first, packs } = await server();
+    expect(PACK_BUDGET).toBe(2048 * MB);
+    const pack = await copiesOf(MB, 3000);
+    const commands = pkt(`${first} ${"1".repeat(40)} refs/heads/main\0report-status side-band-64k\n`);
+    const res = await receivePack({ repo, fs, transaction: (fn) => fn() }, concat([commands, FLUSH, pack]));
+    const body = new Uint8Array(await res.arrayBuffer());
+    const report = readLines(concat(readLines(body).lines.flatMap((l) => (l.kind === "data" ? [l.bytes.subarray(1)] : []))));
+    expect(report.lines.flatMap((l) => (l.kind === "data" ? [l.text] : []))).toEqual([
+      "unpack this pack is over the limit for one push (2 GB of objects to inflate and make): push fewer commits at a time",
+      "ng refs/heads/main unpacker error",
+    ]);
+    expect(await repo.head("main")).toBe(first);
+    expect(await packs()).toEqual([]);
+  });
+
   it("over git's receive-pack: the push fails with git's unpack line and why, and no ref moves", async () => {
     const { fs, repo, first, packs } = await server();
     const bomb = await packOf([[header(BLOB, 256 * MB), zeros256()]]);
@@ -359,4 +487,49 @@ describe("a pack it refuses, having stored nothing", () => {
     expect(await repo.head("main")).toBe(first);
     expect(await packs()).toEqual([]);
   });
+});
+
+describe("a pack of many tiny objects", () => {
+  it("is indexed in a few dozen bytes an object: 500k objects in 10 MB, a chain of deltas 200k long among them", async () => {
+    // 300k blobs of 3 bytes, each its own, then a blob and a chain of 200k deltas on it, each making 4 bytes of its own.
+    // Written straight into one buffer, each object's zlib one stored block: quick to make by the hundred thousand.
+    const stored = (bytes: number[]) => {
+      let a = 1;
+      let b = 0;
+      for (const x of bytes) (a = (a + x) % 65521), (b = (b + a) % 65521);
+      const n = bytes.length;
+      return [0x78, 0x01, 1, n, 0, ~n & 0xff, 0xff, ...bytes, b >> 8, b & 0xff, a >> 8, a & 0xff];
+    };
+    const counter = (k: number) => [k & 0xff, (k >> 8) & 0xff, (k >> 16) & 0xff];
+    const body = new Uint8Array(12 * MB);
+    let at = 12;
+    let last = 0;
+    const put = (head: number[], data: number[]) => {
+      last = at;
+      body.set(head, at);
+      body.set(stored(data), (at += head.length));
+      at += data.length + 11;
+    };
+    for (let k = 0; k < 300_000; k++) put(header(BLOB, 3), counter(k));
+    put(header(BLOB, 4), [...enc("base")]);
+    for (let k = 0; k < 200_000; k++) {
+      const delta = [...varint(4), ...varint(4), ...copy(0, 1), 3, ...counter(k)];
+      put([...header(OFS_DELTA, delta.length), ...ofs(at - last)], delta);
+    }
+    body.set(enc("PACK"));
+    new DataView(body.buffer).setUint32(4, 2);
+    new DataView(body.buffer).setUint32(8, 500_001);
+    const pack = concat([body.subarray(0, at), await sha1(body.subarray(0, at))]);
+    // Under what one push may bring.
+    expect(pack.byteLength).toBeLessThan(10 * MB);
+    const [got, live] = await liveWhileHashing(() => indexPack(pack, { max: OBJECT_MAX, external: none, budget: Infinity }), 20_000);
+    expect(got.objects).toBe(500_001);
+    // The index is 28 bytes an object (14 MB), what's kept to make it about 40 more; about 50 MB here, some of it
+    // buffers node frees a moment after a GC. With an object each, and the chain made in a promise each, one inside
+    // the next, this pack held 264 MB (and 500k blobs alone 129 MB, a million 260 MB).
+    console.log(`500k tiny objects: ${(live / MB).toFixed(1)} MB alive at most`);
+    expect(live).toBeLessThan(64 * MB);
+    // PACK_BUDGET counts each OBJECT_COST: past 2 GB at about 260k of them, so a push of these is refused.
+    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("over the limit for one push");
+  }, 60_000);
 });

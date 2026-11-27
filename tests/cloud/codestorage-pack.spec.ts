@@ -7,7 +7,9 @@
 // How the cap was picked, by hand: the runtime's peak memory for a push by
 // stock git of one file of N MB, each in a stack of its own:
 //   APPOS_PACK_MEMORY=zeros:16 pnpm test:cloud --project=api codestorage-pack -g "by hand"
-// (or random:<MB>, or bomb).
+// (or random:<MB>, or bomb). And how PACK_BUDGET (src/pack.ts) was: packs
+// pushed as they are, each timed, with pack:<file>,<file>… (git pack-objects
+// of a real history's 11 MB, or a crafted one).
 import { expect, test } from "@playwright/test";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -184,8 +186,8 @@ test("a pushed pack of 255 KB whose blob inflates to 256 MB is refused in git's 
   expect(git(b, "log", "--format=%s").trim()).toBe("First");
 });
 
-test("by hand: the runtime's peak memory for the bomb, or for a push of one file of N MB", async () => {
-  // APPOS_PACK_MEMORY=bomb, or <random|zeros>:<MB>; one per run, so each starts from a runtime of its own.
+test("by hand: the runtime's peak memory for the bomb, for a push of one file of N MB, or for packs as they are", async () => {
+  // APPOS_PACK_MEMORY=bomb, <random|zeros>:<MB> or pack:<file>,<file>…; one per run, so each starts from a runtime of its own.
   const what = process.env.APPOS_PACK_MEMORY;
   test.skip(!what, "Set APPOS_PACK_MEMORY to measure.");
   test.setTimeout(5 * 60_000);
@@ -198,6 +200,15 @@ test("by hand: the runtime's peak memory for the bomb, or for a push of one file
   git(a, "commit", "-qm", "First");
   git(a, "push", "-q", url, "main");
   const head = git(a, "rev-parse", "HEAD").trim();
+  if (what!.startsWith("pack:")) {
+    for (const file of what!.slice(5).split(",")) {
+      const pack = new Uint8Array(readFileSync(file));
+      const t = performance.now();
+      const { result, rise } = await peakDuring(() => receivePack(url, head, "1".repeat(40), pack));
+      console.log(`${file}: ${Math.round(performance.now() - t)} ms, runtime memory rose ${(rise / MB).toFixed(1)} MB; ${JSON.stringify(result.split("\n")[0].slice(4))}`);
+    }
+    return;
+  }
   if (what === "bomb") {
     for (const declared of [256 * MB, 100]) {
       const bomb = await bombPack(declared, 256 * MB);

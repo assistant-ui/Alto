@@ -2,6 +2,7 @@
 // body or a small gzip bomb is refused at the cap instead of filling the Worker's 128 MB. Node's streams hand bodies over
 // in small parts, unlike workerd's, so what the Worker holds is checked through the real platform:
 // tests/cloud/codestorage-git.spec.ts.
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -163,4 +164,11 @@ describe("readBody", () => {
 it("the push cap is the limit CodeStorage's manifest declares for git", () => {
   const manifest = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../apps/codestorage/manifest.json"), "utf8"));
   expect(manifest.appos.openWeb.maxBody).toBe(GIT_PUSH_MAX);
+});
+
+it("plain node imports it as it is (node strips types, and only that: no parameter properties)", () => {
+  const file = resolve(import.meta.dirname, "../../apps/codestorage/backend/body.ts");
+  const script = "const { BodyTooLarge } = await import(process.argv[1]); const e = new BodyTooLarge(7); console.log(e.max, e.message);";
+  const out = execFileSync(process.execPath, ["--input-type=module", "-e", script, file], { encoding: "utf8" });
+  expect(out.trim()).toBe("7 Request bodies here are at most 7 bytes.");
 });

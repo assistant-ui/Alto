@@ -282,6 +282,33 @@ test("the app's own calls: commit uploaded files with compare-and-swap, read the
   expect(out.split("\t")[0]).toBe(first.body.oid);
 });
 
+test("a bundle past the limit for a push is refused when it's to be taken in, with nothing written", async () => {
+  test.setTimeout(120_000);
+  const { owner, repo } = await setUp();
+  // A history of one file of random bytes (it doesn't compress), just past the limit once bundled.
+  const a = join(dir, `bundle-${uniq()}`);
+  git(dir, "init", "-q", a);
+  writeFileSync(join(a, "data.bin"), randomBytes(PUSH_MAX));
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "Data");
+  git(a, "bundle", "create", "-q", "repo.bundle", "--all");
+  const bundle = new Uint8Array(readFileSync(join(a, "repo.bundle")));
+  expect(bundle.byteLength).toBeGreaterThan(PUSH_MAX);
+  // Its parts go up, as the app sends them; then the bundle is refused, before its parts are joined.
+  const up = `big-${uniq()}`;
+  for (let i = 0, n = 0; i < bundle.byteLength; i += MB, n++) {
+    expect((await owner.fetch(`${repo}/api/upload/${up}/${n}`, { method: "POST", body: bundle.slice(i, i + MB) })).status).toBe(200);
+  }
+  const m = await memoryDuring(() => owner.json(`${repo}/api/upload/${up}/bundle`, { method: "POST" }));
+  expect(m.result.status).toBe(413);
+  expect(m.result.body).toEqual({ error: "too-big", message: `A bundle is at most ${PUSH_MAX / MB} MB here, as a push is. Clone it and push its history with git, a part at a time.` });
+  // Nothing was written: the repository is as empty as it was, and its parts are gone (asking again finds none: an
+  // empty bundle, which isn't one).
+  expect((await owner.json(`${repo}/api/refs`)).body).toMatchObject({ head: "main", branches: {} });
+  expect((await owner.json(`${repo}/api/upload/${up}/bundle`, { method: "POST" })).status).toBe(400);
+  console.log(`bundle of ${(bundle.byteLength / MB).toFixed(1)} MB refused; workerd grew ${m.grew.toFixed(0)} MB`);
+});
+
 /** A gzip bomb: `mb` megabytes of zeros, about a thousandth of that once compressed. */
 async function gzipBomb(mb: number): Promise<Uint8Array> {
   const gz = createGzip({ level: 9 });
