@@ -10,6 +10,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createGzip } from "node:zlib";
+import { connect } from "./agent";
 import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Cli, Frame, Shell } from "./client";
 
@@ -271,4 +273,52 @@ test("the app's own calls: commit uploaded files with compare-and-swap, read the
   const cli = await Cli.as(sub, app.did);
   const out = execFileSync("git", ["-c", `http.extraHeader=Authorization: Bearer ${cli.token}`, "ls-remote", Cli.liveWorkerUrl(app.did, repo), "refs/heads/main"], { env: GIT_ENV, encoding: "utf8" });
   expect(out.split("\t")[0]).toBe(first.body.oid);
+});
+
+/** A gzip bomb: `mb` megabytes of zeros, about a thousandth of that once compressed. */
+async function gzipBomb(mb: number): Promise<Uint8Array> {
+  const gz = createGzip({ level: 9 });
+  const out: Buffer[] = [];
+  gz.on("data", (c: Buffer) => out.push(c));
+  const done = new Promise((r) => gz.on("end", r));
+  const zeros = Buffer.alloc(1024 * 1024);
+  for (let i = 0; i < mb; i++) if (!gz.write(zeros)) await new Promise((r) => gz.once("drain", r));
+  gz.end();
+  await done;
+  return new Uint8Array(Buffer.concat(out));
+}
+
+test("a gzip bomb is refused at the cap, to a fetch and to a push, and the repository works on", async () => {
+  const { url, token, sub } = await setUp();
+  const a = join(dir, `bomb-${uniq()}`);
+  git(dir, "init", "-q", a);
+  writeFileSync(join(a, "x"), "x\n");
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "x");
+  git(a, "push", "-q", withToken(url, token), "main");
+  // The owner's file token: the agents' path hands back the app's own answer (the open web's turns every 4xx into its 401).
+  const agent = await connect(await Shell.as(sub), url);
+  const send = (route: string, body: Uint8Array, auth: string) =>
+    fetch(`${url}/${route}`, {
+      method: "POST",
+      headers: { authorization: auth, "git-protocol": "version=2", "content-type": `application/x-${route}-request`, "content-encoding": "gzip" },
+      body: body as BodyInit,
+    });
+  // 64 MB of zeros in about 64 KB: a fetch's negotiation gunzips to at most 8 MB.
+  const fetchBomb = await gzipBomb(64);
+  expect(fetchBomb.byteLength).toBeLessThan(1024 * 1024);
+  const refused = await send("git-upload-pack", fetchBomb, `Bearer ${agent.access}`);
+  expect(refused.status).toBe(413);
+  expect(await refused.text()).toContain(`at most ${8 * 1024 * 1024} bytes`);
+  // 160 MB of zeros to receive-pack: past the 100 MB a push may bring.
+  const pushBomb = await gzipBomb(160);
+  const pushRefused = await send("git-receive-pack", pushBomb, `Bearer ${agent.access}`);
+  expect(pushRefused.status).toBe(413);
+  expect(await pushRefused.text()).toContain(`at most ${100 * 1024 * 1024} bytes`);
+  // From the open web, with the repository's own token: refused too (as the address's 401).
+  expect((await send("git-upload-pack", fetchBomb, `Basic ${btoa(`git:${token}`)}`)).status).toBe(401);
+  // The repository serves git as before, and nothing moved.
+  const b = join(dir, `bomb-clone-${uniq()}`);
+  git(dir, "clone", "-q", withToken(url, token), b);
+  expect(git(b, "rev-parse", "HEAD").trim()).toBe(git(a, "rev-parse", "HEAD").trim());
 });

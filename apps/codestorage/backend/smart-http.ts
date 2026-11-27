@@ -272,7 +272,8 @@ async function storePack(s: Server, pack: Uint8Array) {
   if (sum.some((b, i) => b !== pack[pack.byteLength - 20 + i])) throw new GitError("pack checksum mismatch");
   const count = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
   if (count === 0) return;
-  await s.repo.storePack(pack.slice());
+  // As it came: no copy, since the pack is the request's own bytes and a Worker has 128 MB for all of it.
+  await s.repo.storePack(pack);
 }
 
 /** A first push to a branch other than the default: HEAD names a branch there is, so a clone checks one out. */

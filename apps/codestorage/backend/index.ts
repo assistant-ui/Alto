@@ -23,6 +23,7 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
+import { BodyTooLarge, GIT_PUSH_MAX, readBody } from "./body";
 import { advertise, receivePack, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
 
@@ -43,6 +44,10 @@ const TOKEN_PREFIX = "csg_";
 const CANT_PUSH = "You can fetch from this repository, not push to it.";
 const UPLOAD_PART = 1024 * 1024;
 const UPLOAD_MAX = 100 * 1024 * 1024;
+/** git's fetch sends wants and haves, a few kilobytes a round; even a long negotiation stays far under this. */
+const GIT_FETCH_MAX = 8 * 1024 * 1024;
+/** The app's own calls (a file, a batch of small files): the shell carries 1 MB; this is what that may gunzip to. */
+const CALL_MAX = 8 * 1024 * 1024;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const error = (status: number, code: string, message: string) => json({ error: code, message }, status);
@@ -66,12 +71,6 @@ function basicPassword(header: string | null): string | undefined {
   }
 }
 
-async function bodyOf(request: Request): Promise<Uint8Array> {
-  if (!request.body) return new Uint8Array();
-  const gz = (request.headers.get("content-encoding") ?? "").toLowerCase() === "gzip";
-  const stream = gz ? request.body.pipeThrough(new DecompressionStream("gzip")) : request.body;
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
 
 export class Repo extends DurableObject<Env> {
   #fs: SqlFs;
@@ -125,6 +124,7 @@ export class Repo extends DurableObject<Env> {
         return await this.#api(request, url, path.slice(4), caller as Caller & { user: string });
       } catch (e) {
         if (e instanceof MovedError) return error(409, "moved", e.message);
+        if (e instanceof BodyTooLarge) return error(413, "too-big", e.message);
         return error(400, "bad-request", e instanceof Error ? e.message : String(e));
       }
     }
@@ -171,8 +171,16 @@ export class Repo extends DurableObject<Env> {
     const push = path === "/git-receive-pack";
     const refused = await this.#gitAccess(request, push);
     if (refused instanceof Response) return refused;
+    // Capped as it is read, gunzipped or not: a push at the limit the app declares for git (manifest.json,
+    // appos.openWeb.maxBody), a fetch's negotiation far below it.
+    let body: Uint8Array;
+    try {
+      body = await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX);
+    } catch (e) {
+      if (e instanceof BodyTooLarge) return new Response(`${e.message}\n`, { status: 413, headers: { "content-type": "text/plain" } });
+      throw e;
+    }
     const server = this.#server(await this.#git());
-    const body = await bodyOf(request);
     return push ? receivePack(server, body) : uploadPack(server, body);
   }
 
@@ -232,10 +240,10 @@ export class Repo extends DurableObject<Env> {
     // Everything below changes the repository.
     const denied = needWrite();
     if (denied) return denied;
-    if (method === "POST" && path === "/blobs") return json({ oid: await repo.writeBlob(await bodyOf(request)) });
+    if (method === "POST" && path === "/blobs") return json({ oid: await repo.writeBlob(await readBody(request, CALL_MAX)) });
     if (method === "POST" && path === "/blobs/batch") {
       const oids: string[] = [];
-      for (const file of unframeFiles(await bodyOf(request))) oids.push(await repo.writeBlob(file));
+      for (const file of unframeFiles(await readBody(request, CALL_MAX))) oids.push(await repo.writeBlob(file));
       return json({ oids });
     }
     if (method === "POST" && parts[0] === "upload" && parts.length === 3) return this.#upload(request, repo, parts[1], parts[2]);
@@ -281,8 +289,13 @@ export class Repo extends DurableObject<Env> {
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return error(400, "bad-request", "Bad upload id.");
     this.#rows(`DELETE FROM uploads WHERE at < ?`, Date.now() - 86_400_000);
     if (/^\d+$/.test(step)) {
-      const part = await bodyOf(request);
-      if (part.byteLength > UPLOAD_PART) return error(413, "too-big", "Upload parts are at most 1 MB.");
+      let part: Uint8Array;
+      try {
+        part = await readBody(request, UPLOAD_PART);
+      } catch (e) {
+        if (e instanceof BodyTooLarge) return error(413, "too-big", "Upload parts are at most 1 MB.");
+        throw e;
+      }
       const total = Number(this.#rows(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM uploads WHERE id = ?`, id)[0]?.n ?? 0);
       if (total + part.byteLength > UPLOAD_MAX) return error(413, "too-big", "Uploads are at most 100 MB.");
       this.#rows(`INSERT OR REPLACE INTO uploads (id, n, data, at) VALUES (?, ?, ?, ?)`, id, Number(step), part, Date.now());

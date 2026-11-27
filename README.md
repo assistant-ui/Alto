@@ -274,7 +274,11 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   Files on other hosts have no address, so no clone URL yet: Download bundle.
   Fetch and clone speak protocol v2 (git 2.26+, or `-c protocol.version=2`);
   push is receive-pack, its pack stored as it came, refs moved by
-  compare-and-swap in one transaction (`backend/smart-http.ts`).
+  compare-and-swap in one transaction (`backend/smart-http.ts`). Bodies
+  are read with a cap, gunzipped as they stream (`backend/body.ts`): a push
+  up to the 100 MB the manifest declares, a fetch's negotiation and the
+  app's own calls up to 8 MB, an upload part 1 MB; past it, 413, so a small
+  gzip bomb stops at the cap.
 - **Auth:** git access tokens each member makes in the app (Clone → Git
   access tokens), per repository, stored hashed and shown once, given as the
   HTTP password (any user name). Owners and editors push; viewers fetch (a
