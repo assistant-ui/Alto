@@ -53,6 +53,8 @@ export interface OAuthDeps {
   /** The signed-in person, from the request's accounts token. */
   person(): Promise<{ sub: string; name?: string; handle?: string } | undefined>;
   log(event: string, fields: Record<string, unknown>): void;
+  /** The test cloud (APPOS_ENV "test"): the token endpoint takes appos_test_age, to issue a token already that old. */
+  test?: boolean;
 }
 
 const HEADERS = { "Content-Type": "application/json", "Cache-Control": "no-store", Pragma: "no-cache", "X-Content-Type-Options": "nosniff" };
@@ -347,11 +349,14 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
   }
   if ("error" in answer) return oauthError(answer.error, answer.description);
   const { signing } = await deps.keys();
+  // Tests only: a token issued that many seconds ago (an expired one, for the edge's refusal).
+  const age = deps.test ? Math.max(0, Number(f.get("appos_test_age") ?? 0) || 0) : 0;
   const { token: access } = await signPlatformJwt(
     signing,
     FILE_TOKEN_TYPE,
     { iss: origin, sub: answer.user, aud: answer.resource, client_id: client, via: answer.via, role: answer.role, app: secret.app, lw: secret.id, gid: secret.grant },
     OAUTH.accessS,
+    Date.now() - age * 1000,
   );
   deps.log("oauth-token", { grant: grantType, via: answer.via });
   return ok({

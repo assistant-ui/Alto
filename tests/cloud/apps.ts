@@ -43,6 +43,12 @@ export class Probe extends DurableObject {
     const url = new URL(request.url);
     // Answers without reading the body, as Statewire's /frames does for a stale lease.
     if (url.pathname === "/early") return new Response("early", { status: 423 });
+    // A hibernatable WebSocket that echoes, for the access tests (revoking closes it).
+    if (url.pathname === "/ws" && request.headers.get("upgrade") === "websocket") {
+      const pair = new WebSocketPair();
+      this.ctx.acceptWebSocket(pair[1]);
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
     if (url.pathname === "/length") return Response.json({ bytes: (await request.arrayBuffer()).byteLength, length: request.headers.get("content-length") });
     if (url.pathname === "/echo" || url.pathname === "/info/refs" || url.pathname === "/git-upload-pack" || url.pathname === "/git-receive-pack") {
       // What a request from the open web (git at a file's address) or anyone brings: its path, body's size,
@@ -80,6 +86,7 @@ export class Probe extends DurableObject {
     if (url.pathname === "/blobs") return Response.json(await this.env.appos.blobs.list());
     return Response.json({ path: url.pathname, note: this.ctx.storage.kv.get("note") ?? null, user: request.headers.get("x-appos-user") });
   }
+  webSocketMessage(ws, message) { ws.send("echo " + message); }
   identity() { return this.env.appos.identity; }
   instance() { return this.env.appos.instance; }
   version() { return ${JSON.stringify(version)}; }

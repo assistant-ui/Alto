@@ -18,10 +18,16 @@ const REFS = "/info/refs?service=git-upload-pack";
 /** A request from the open web: no Origin, no cookie, no platform token. */
 const web = (url: string, init: RequestInit = {}) => fetch(url, init);
 
-/** What an address that names nothing answers. */
+/**
+ * What an address that names nothing answers. Its challenge names the repository's own resource metadata (appOS's
+ * OAuth server, docs/oauth.md), from the path alone: compared here with that part masked, and checked on its own.
+ */
 async function nothing(url: string, init: RequestInit = {}) {
   const res = await web(url, init);
-  return { status: res.status, auth: res.headers.get("www-authenticate"), type: res.headers.get("content-type"), body: await res.text() };
+  const auth = res.headers.get("www-authenticate") ?? "";
+  const repo = new URL(url).pathname.replace(/(\.git)\/.*$/, "$1");
+  expect(auth, url).toContain(`resource_metadata="${DASHBOARD}/.well-known/oauth-protected-resource${repo}"`);
+  return { status: res.status, auth: auth.replace(/resource_metadata="[^"]*"/, 'resource_metadata="…"'), type: res.headers.get("content-type"), body: await res.text() };
 }
 let NOTHING: Awaited<ReturnType<typeof nothing>>;
 test.beforeAll(async () => {
@@ -110,17 +116,21 @@ test("opened: git's routes at the address reach fetch() with Authorization and n
   // The app's refusals (401, 403, 404, any 4xx) are the platform's nothing; a failure of the app is its own.
   for (const status of [401, 403, 404, 409]) await refused(`${url}${REFS}&status=${status}`);
   expect((await web(`${url}${REFS}&status=503`)).status).toBe(503);
-  // A platform token never reaches the app: a CLI has its CLI URL for that.
-  await refused(`${url}${REFS}`, { headers: { authorization: `Bearer ${owner.token}` } });
+  // A platform token never reaches the app: a CLI has its CLI URL for that. A bearer that isn't an appOS file token
+  // is refused as an invalid token, the same for a file as for nothing.
+  const foreign = await nothing(`${url}${REFS}`, { headers: { authorization: `Bearer ${owner.token}` } });
+  expect(foreign).toEqual({ ...NOTHING, auth: NOTHING.auth.replace("Bearer resource_metadata=\"…\"", 'Bearer resource_metadata="…", error="invalid_token"') });
 
   // Never from a page: refused before the address is looked at.
   for (const headers of [{ origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }, { cookie: "aui-appos-test.at=x" }] as Record<string, string>[]) {
     expect((await web(`${url}${REFS}`, { headers })).status, JSON.stringify(headers)).toBe(403);
   }
-  // Only git's routes: anything else at the address is the shell's page, never the app.
-  const page = await web(`${url}/echo`);
-  expect(page.headers.get("content-type")).toContain("text/html");
-  expect((await web(`${url}/HEAD`)).headers.get("content-type")).toContain("text/html");
+  // Only git's routes are open: anything else under the address takes an appOS token (docs/oauth.md), open or not.
+  for (const path of ["/echo", "/HEAD"]) {
+    const other = await web(`${url}${path}`);
+    expect(other.status, path).toBe(401);
+    expect(other.headers.get("www-authenticate"), path).toContain("Bearer resource_metadata=");
+  }
   // The file's CLI URL without a token is signed out, as before the open web.
   const cli = await web(`${Cli.liveWorkerUrl(app.did, liveWorker)}/echo`);
   expect(cli.status).toBe(401);

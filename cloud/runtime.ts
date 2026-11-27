@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "13";
+export const RUNTIME_VERSION = "14";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -46,8 +46,11 @@ const attached = (self) => {
   if (ATTACH_FIRST && !self.__apposState.platform) throw new Error(UNATTACHED);
 };
 
-// How a request reached the app, as the supervisor stamps it in x-appos-via.
-const VIAS = new Set(["cli"]);
+// How a request reached the app, as the supervisor stamps it in x-appos-via: a CLI's app token, or an agent's file
+// token (docs/oauth.md) for MCP, a CLI or git.
+const VIAS = new Set(["cli", "mcp", "git"]);
+// An agent's grant on this file (x-appos-grant): its WebSockets carry it, so revoking it closes them.
+const GRANT_RE = /^[A-Za-z0-9_-]{16}$/;
 
 /**
  * Who the platform says sent a request: { user, roles, via? } from the x-appos-* headers the supervisor set (it
@@ -58,7 +61,8 @@ function stampOf(headers) {
   if (!user) return undefined;
   const roles = (headers.get("x-appos-roles") ?? "").split(",").filter(Boolean);
   const via = headers.get("x-appos-via");
-  return { user, roles, ...(VIAS.has(via) ? { via } : {}) };
+  const grant = headers.get("x-appos-grant");
+  return { user, roles, ...(VIAS.has(via) ? { via } : {}), ...(grant && GRANT_RE.test(grant) ? { grant } : {}) };
 }
 
 function makeAppos(state) {
@@ -117,7 +121,9 @@ function makeAppos(state) {
     caller() {
       const c = als.getStore();
       if (!c || !c.user) return c;
-      return Object.freeze({ ...c, role: c.roles?.[0] });
+      // The grant is the platform's own handle on an agent's connections, not the app's to know.
+      const { grant: _g, ...rest } = c;
+      return Object.freeze({ ...rest, role: c.roles?.[0] });
     },
     /**
      * The shell origins whose pages reach this file: a browser's request or WebSocket that gets here carries one of
@@ -250,8 +256,9 @@ function wrap(Base, name) {
         const accept = ctx.acceptWebSocket?.bind(ctx);
         if (accept) {
           ctx.acceptWebSocket = (ws, tags) => {
-            const user = als.getStore()?.user;
-            return accept(ws, user ? [...(tags ?? []), "appos.user:" + user] : tags);
+            const store = als.getStore();
+            const mine = [...(store?.user ? ["appos.user:" + store.user] : []), ...(store?.grant ? ["appos.grant:" + store.grant] : [])];
+            return accept(ws, mine.length ? [...(tags ?? []), ...mine] : tags);
           };
         }
       } catch {
@@ -273,6 +280,16 @@ function wrap(Base, name) {
       }
       if (typeof this.onAccess === "function") await als.run({ user: undefined, roles: [], access: true }, () => this.onAccess(event));
       return true;
+    }
+    /** An agent's grant was revoked (docs/oauth.md): the WebSockets it opened close (4403). Its person's others stay. */
+    __apposCloseGrant(grant) {
+      attached(this);
+      if (typeof grant !== "string" || !GRANT_RE.test(grant) || typeof this.ctx.getWebSockets !== "function") return 0;
+      let n = 0;
+      for (const ws of this.ctx.getWebSockets("appos.grant:" + grant)) {
+        try { ws.close(4403, "access revoked"); n++; } catch {}
+      }
+      return n;
     }
     __apposAttach(platform, info) {
       this.__apposState.platform = platform;

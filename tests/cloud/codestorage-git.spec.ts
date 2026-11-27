@@ -70,7 +70,9 @@ async function setUp(sub = `ada-${uniq()}`) {
 /** What git gets from an address that names nothing: the answer to every refusal. */
 async function nothing(url: string, init: RequestInit = {}) {
   const res = await fetch(url, init);
-  return { status: res.status, auth: res.headers.get("www-authenticate"), body: await res.text() };
+  // The challenge names the repository's own resource metadata (docs/oauth.md), from the path alone: masked here.
+  const auth = (res.headers.get("www-authenticate") ?? "").replace(/resource_metadata="[^"]*"/, 'resource_metadata="…"');
+  return { status: res.status, auth, body: await res.text() };
 }
 
 test("stock git: clone an empty repository, push, clone again, pull, fetch, branches, tags, force", async () => {
@@ -210,10 +212,14 @@ test("no token, a wrong one, another repository's, a viewer pushing, a person wh
   const fresh = (await owner.json(`${repo}/api/tokens`, post({}))).body.token as string;
   expect((await owner.json(`${repo}/_openweb`, post({ open: false }))).body.openWeb).toBeNull();
   expect(await nothing(`${url}${refs}`, basic(fresh))).toEqual(none);
-  // The app's own API isn't on the open web, even open and with a token: only git's routes are.
+  // The app's own API isn't on the open web, even open and with the app's token: only git's routes are. Anything else
+  // under the address takes an appOS token (docs/oauth.md).
   await owner.json(`${repo}/_openweb`, post({ open: true }));
-  expect((await fetch(`${url}/api/refs`, basic(fresh))).headers.get("content-type")).toContain("text/html");
-  expect((await fetch(`${url.replace(/\.git$/, "")}/api/refs`, basic(fresh))).headers.get("content-type")).toContain("text/html");
+  for (const u of [`${url}/api/refs`, `${url.replace(/\.git$/, "")}/api/refs`]) {
+    const res = await fetch(u, basic(fresh));
+    expect(res.status, u).toBe(401);
+    expect(res.headers.get("www-authenticate"), u).toContain("Bearer resource_metadata=");
+  }
 });
 
 test("the app's own calls: commit uploaded files with compare-and-swap, read them, bundles in and out", async () => {

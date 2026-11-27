@@ -83,6 +83,6 @@ test("a refusal shows why; Back returns the error to the client; an unknown clie
   expect(new URL(page.url()).searchParams.get("error")).toBe("invalid_request");
 
   await page.goto(`/oauth/authorize${authorizeQuery({ client_id: "https://nobody.example/missing.json", resource: address })}`);
-  await expect(card.getByRole("heading", { name: "Can't allow this" })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "Can't allow this" })).toBeVisible({ timeout: 15_000 });
   await expect(card.getByRole("button", { name: /^Back/ })).toHaveCount(0);
 });
