@@ -9,6 +9,7 @@ import git, { type CommitObject, type ReadCommitResult, type TagObject, type Tre
 import { buildBundle, parseBundle } from "./bundle";
 import type { RepoFs } from "./fs";
 import { isVendored, languageFor } from "./languages";
+import { indexPack, type ObjectType } from "./pack";
 
 /** The file system a repository lives in: isomorphic-git's promise fs, and flush() to save what changed. */
 export interface GitFs {
@@ -106,6 +107,11 @@ const PATH_WALK_MAX = 2000;
 const LANGUAGE_FILES_MAX = 5000;
 /** How many commits back an answer about a commit builds on an earlier commit's answer, instead of walking the history. */
 const SINCE_MAX = 200;
+/**
+ * The most one object (a file, inflated) may be in a pack taken in, pushed or imported. A server repository runs in a
+ * Worker of 128 MB that holds the pack too: indexing a pack of one 16 MB object peaked at about 49 MB above idle there.
+ */
+export const OBJECT_MAX = 16 * 1024 * 1024;
 
 /**
  * Where a repository keeps its answers about commits (rows' last commits, activity, languages) across restarts: the
@@ -670,13 +676,20 @@ export class Repo<F extends GitFs = GitFs> {
   }
 
   /**
-   * Stores a packfile as it came (with its index), so its objects are the repository's. A thin pack's deltas against
-   * objects already here resolve too. Its objects, by id.
+   * Stores a packfile as it came, with its index, so its objects are the repository's. A thin pack's deltas against
+   * objects already here resolve too. Its objects, by id. A pack that's malformed or holds an object over OBJECT_MAX
+   * throws PackError (pack.ts), having stored nothing.
    */
   async storePack(pack: Uint8Array): Promise<string[]> {
-    const file = `objects/pack/pack-${hex(pack.subarray(pack.length - 20))}.pack`;
-    await this.fs.promises.writeFile(`${GITDIR}/${file}`, pack);
-    const { oids } = await git.indexPack({ fs: this.fs, dir: GITDIR, gitdir: GITDIR, filepath: file, cache: this.cache });
+    const external = async (oid: string) => {
+      const o = await this.readObject(oid).catch(() => undefined);
+      return o && { type: o.type as ObjectType, bytes: o.bytes };
+    };
+    const { idx, oids } = await indexPack(pack, { max: OBJECT_MAX, external });
+    // The pack first: git and isomorphic-git find a pack by its index.
+    const file = `${GITDIR}/objects/pack/pack-${hex(pack.subarray(pack.length - 20))}`;
+    await this.fs.promises.writeFile(`${file}.pack`, pack);
+    await this.fs.promises.writeFile(`${file}.idx`, idx);
     await this.fs.flush();
     return oids;
   }
