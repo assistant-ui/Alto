@@ -96,6 +96,7 @@ function deltaSizes(delta: Uint8Array): [number, number, number] {
     let shift = 0;
     do {
       if (i >= delta.byteLength) throw bad("a delta is cut off");
+      if (shift >= 64) throw bad("a delta's size is too long");
       c = delta[i++];
       n += (c & 0x7f) * 2 ** shift;
       shift += 7;
@@ -230,7 +231,11 @@ export async function indexPack(
     if (e.kind < OFS_DELTA) {
       [out, from] = objectBuffer(e.type!, e.size);
       inflateInto(pack, e.data, out, from);
-    } else [out, from] = applyDelta(inflateDelta(e), await baseOf(e), max);
+    } else {
+      // The base first, then this delta: inflated before, each delta down a chain being made again would be held at once.
+      const base = await baseOf(e);
+      [out, from] = applyDelta(inflateDelta(e), base, max);
+    }
     const b = { type: e.type!, bytes: out.subarray(from) };
     remember(e.start, b);
     return b;
@@ -266,6 +271,8 @@ export async function indexPack(
     let size = c & 15;
     for (let shift = 4; c & 0x80; shift += 7) {
       if (at >= end) throw bad("an object's header is cut off");
+      // As git's: past 64 bits a size is too long (and in JS would run to Infinity, or NaN, which passes the cap).
+      if (shift >= 64) throw bad("an object's size is too long");
       c = pack[at++];
       size += (c & 0x7f) * 2 ** shift;
     }

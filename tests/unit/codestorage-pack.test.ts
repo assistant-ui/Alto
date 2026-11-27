@@ -9,7 +9,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { Zlib, zlibSync } from "fflate";
+import pako from "pako";
 import { afterAll, describe, expect, it } from "vitest";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
 import { concat, FLUSH, pkt, readLines, receivePack } from "../../apps/codestorage/backend/smart-http";
@@ -102,6 +105,58 @@ function copy(offset: number, length: number): number[] {
   return [op, ...args];
 }
 
+/** A pack of these objects, each a blob or an ofs-delta on an earlier one (by its place in the list). */
+async function packOfDeltas(objects: { bytes: Uint8Array; base?: number }[]): Promise<Uint8Array> {
+  const starts: number[] = [];
+  let at = 12;
+  const entries = objects.map(({ bytes, base }): [number[], Uint8Array] => {
+    starts.push(at);
+    const h = base === undefined ? header(BLOB, bytes.byteLength) : [...header(OFS_DELTA, bytes.byteLength), ...ofs(at - starts[base])];
+    const z = zlibSync(bytes, { level: 9 });
+    at += h.length + z.byteLength;
+    return [h, z];
+  });
+  return packOf(entries);
+}
+
+/** A delta of only inserts: `n` of 127 bytes of `fill`, on a base of `baseSize`. */
+function inserts(baseSize: number, n: number, fill: number): Uint8Array {
+  const head = [...varint(baseSize), ...varint(n * 127)];
+  const d = new Uint8Array(head.length + n * 128);
+  d.set(head);
+  for (let j = 0, at = head.length; j < n; j++, at += 128) {
+    d[at] = 127;
+    d.fill(fill, at + 1, at + 128);
+  }
+  return d;
+}
+
+/** The most ArrayBuffer memory alive (after a full GC) at the start of any inflate while `fn` runs. */
+async function liveAtInflates<T>(fn: () => Promise<T>): Promise<[T, number]> {
+  v8.setFlagsFromString("--expose-gc");
+  const gc = vm.runInNewContext("gc") as () => void;
+  // Patched by hand: a vi.spyOn would keep each Inflate it saw, and with it the buffer it inflated into.
+  const { prototype } = pako.Inflate;
+  const push = prototype.push;
+  gc();
+  const before = process.memoryUsage().arrayBuffers;
+  let peak = 0;
+  let inflates = 0;
+  prototype.push = function (data, mode) {
+    gc();
+    peak = Math.max(peak, process.memoryUsage().arrayBuffers - before);
+    inflates++;
+    return push.call(this, data, mode);
+  };
+  try {
+    const got = await fn();
+    expect(inflates).toBeGreaterThan(0);
+    return [got, peak];
+  } finally {
+    prototype.push = push;
+  }
+}
+
 // --- Packs stock git made
 
 /** A repository with three files edited over 30 commits, so git stores most of their versions as deltas. */
@@ -188,6 +243,35 @@ describe("indexing a pack", () => {
     expect(got.oids).toEqual([await blob(one), await blob(two)].sort());
     await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("a delta's base is missing");
   });
+
+  it("makes a long chain of deltas again holding one delta of it at a time, not the whole chain", async () => {
+    // B0 <- P, Q; P <- D1 <- … <- D32; D32 <- X, Y; X <- Z. Each delta, and each object one makes, is just under a
+    // 1 MB cap, so there's no room to keep D32 while Z is made under X: Y gets D32 made again, from B0 down the chain.
+    const max = MB;
+    const n = 8000; // inserts: a delta of 1,024,000 bytes making an object of 1,016,000
+    const b0 = 64 * 1024;
+    const objects: { bytes: Uint8Array; base?: number }[] = [{ bytes: new Uint8Array(b0) }];
+    objects.push({ bytes: inserts(b0, n, 1), base: 0 }); // P
+    objects.push({ bytes: new Uint8Array([...varint(b0), ...varint(4096), ...copy(0, 4096)]), base: 0 }); // Q
+    for (let d = 1; d <= 32; d++) objects.push({ bytes: inserts(n * 127, n, 1 + d), base: objects.length - (d === 1 ? 2 : 1) });
+    const top = objects.length - 1;
+    objects.push({ bytes: new Uint8Array([...varint(n * 127), ...varint(65536), ...copy(0, 65536)]), base: top }); // X
+    objects.push({ bytes: new Uint8Array([...varint(n * 127), ...varint(4096), ...copy(4096, 4096)]), base: top }); // Y
+    objects.push({ bytes: new Uint8Array([...varint(65536), ...varint(100), ...copy(0, 100)]), base: top + 1 }); // Z
+    const pack = await packOfDeltas(objects);
+    expect(pack.byteLength).toBeLessThan(300 * 1024);
+
+    const [mine, live] = await liveAtInflates(() => indexPack(pack, { max, external: none }));
+    // A few objects at any depth (3 MB here, more when the runtime is slow to free what's done). Inflating each delta
+    // down the chain before its base was made again held all 32 at once (32 MB here; with 16 MB objects, a 12 MB push
+    // holds a chain hundreds deep).
+    expect(live).toBeLessThan(8 * max);
+    // And it's the index git makes.
+    const at = tmpDir();
+    writeFileSync(join(at, "p.pack"), pack);
+    sh(at, ["index-pack", join(at, "p.pack")]);
+    expect(hex(mine.idx)).toBe(hex(new Uint8Array(readFileSync(join(at, "p.idx")))));
+  });
 });
 
 describe("a pack it refuses, having stored nothing", () => {
@@ -247,6 +331,20 @@ describe("a pack it refuses, having stored nothing", () => {
     await expect(indexPack(past, { max: OBJECT_MAX, external: none })).rejects.toThrow("a delta copies from past its base");
     const lyingInserts = await packOf([blob, deltaEntry([...varint(base.byteLength), ...varint(20), ...Array.from({ length: 300 }, () => [100, ...new Array(100).fill(7)]).flat()])]);
     await expect(indexPack(lyingInserts, { max: OBJECT_MAX, external: none })).rejects.toThrow("a delta makes more than its header gives");
+  });
+
+  it("a size longer than git allows, an object's or a delta's: refused as malformed", async () => {
+    // Its size runs on for 200 bytes of zeros: in JS, 0 × 2 ** 1404 is NaN, which no cap stops.
+    const refused = (pack: Uint8Array) => indexPack(pack, { max: OBJECT_MAX, external: none }).catch((e: unknown) => e);
+    const blob = await packOf([[[(BLOB << 4) | 0x80, ...new Array(200).fill(0x80), 0], zlibSync(new Uint8Array(0))]]);
+    expect(await refused(blob)).toEqual(new PackError("bad pack: an object's size is too long"));
+    expect(await refused(blob)).toBeInstanceOf(PackError);
+    const base = enc("base");
+    const first: [number[], Uint8Array] = [header(BLOB, base.byteLength), zlibSync(base)];
+    const delta = new Uint8Array([...varint(base.byteLength), ...new Array(200).fill(0x80), 0, ...copy(0, 4)]);
+    const onIt = await packOf([first, [[...header(OFS_DELTA, delta.byteLength), ...ofs(first[0].length + first[1].byteLength)], zlibSync(delta)]]);
+    expect(await refused(onIt)).toEqual(new PackError("bad pack: a delta's size is too long"));
+    expect(await refused(onIt)).toBeInstanceOf(PackError);
   });
 
   it("over git's receive-pack: the push fails with git's unpack line and why, and no ref moves", async () => {
