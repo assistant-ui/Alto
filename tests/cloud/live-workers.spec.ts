@@ -163,8 +163,8 @@ test("the shell's /api/cloud/actors: the person's LiveWorkers of every app, each
   expect(list.files).toEqual(
     expect.arrayContaining([
       // Named in the person's files, unique by name alone across apps (cloud/drive.ts).
-      { id: x, name: "Probe", role: "owner", title: "Probe", app: { did: one.did, src: src(one) } },
-      { id: y, name: "Probe", role: "owner", title: "Probe (2)", app: { did: two.did, src: src(two) } },
+      { id: x, name: "Probe", role: "owner", title: "Probe", path: `/${sub}/Probe`, app: { did: one.did, src: src(one) } },
+      { id: y, name: "Probe", role: "owner", title: "Probe (2)", path: `/${sub}/Probe%20(2)`, app: { did: two.did, src: src(two) } },
     ]),
   );
   expect(list.files).toHaveLength(2);

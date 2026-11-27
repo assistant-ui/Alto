@@ -49,6 +49,8 @@ export interface InstalledApp {
   permissions?: FramePermission[];
   /** The signed manifest's appos.multiple: the picker picks several files, saved as a workspace (src/lib/picker.ts). */
   multiple?: true;
+  /** The signed manifest's appos.extension: shown after its files' names, never part of them. */
+  extension?: string;
   /** The signed manifest's appos.channels: more feeds by name, like beta. */
   channels?: Record<string, string>;
   /** OS updates for this app (src/lib/updates.ts). */
@@ -304,6 +306,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
     channels: ready.manifest.channels,
     home: ready.manifest.home,
     multiple: ready.manifest.multiple,
+    extension: ready.manifest.extension,
     permissions: ready.manifest.permissions,
   };
   await req((await store("readwrite")).put(app));
@@ -368,6 +371,7 @@ export async function replaceBundle(
     channels: ready.manifest.channels,
     home: ready.manifest.home,
     multiple: ready.manifest.multiple,
+    extension: ready.manifest.extension,
     permissions: ready.manifest.permissions,
     // A re-push or a newer install supersedes what updates had found.
     updates: (existing.updates || followChannel(existing, ready.manifest)) && {

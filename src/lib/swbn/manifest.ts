@@ -69,6 +69,11 @@ export interface ManifestInfo {
   home?: true;
   /** appos.multiple: true when the app opens several files at once (a workspace). */
   multiple?: true;
+  /**
+   * appos.extension: what the app's files show after their name ("md", "board"), for show only: a file's app (its
+   * DID) is its type, and its path is the same with or without it (docs/backend.md, "File paths").
+   */
+  extension?: string;
   /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
   permissions?: FramePermission[];
   /** appos.actors as the code to run (module and classes), when well formed. */
@@ -106,6 +111,9 @@ export function parsePermissions(v: unknown): FramePermission[] | undefined {
  * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
  * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
  */
+/** appos.extension: 1 to 16 lowercase letters or digits, no dot. */
+export const EXTENSION_RE = /^[a-z0-9]{1,16}$/;
+
 export const BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"] as const;
 
 /** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS). */
@@ -282,6 +290,7 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
     }
     if (m.appos && typeof m.appos === "object" && m.appos.home === true) out.home = true;
     if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
+    if (m.appos && typeof m.appos === "object" && typeof m.appos.extension === "string" && EXTENSION_RE.test(m.appos.extension)) out.extension = m.appos.extension;
     if (m.appos && typeof m.appos === "object") {
       const permissions = parsePermissions(m.appos.permissions);
       if (permissions) out.permissions = permissions;

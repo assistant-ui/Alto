@@ -654,6 +654,8 @@ function parsePermissions(v) {
 * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
 * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
 */
+/** appos.extension: 1 to 16 lowercase letters or digits, no dot. */
+var EXTENSION_RE = /^[a-z0-9]{1,16}$/;
 var BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"];
 /** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS). */
 function frameAllow(permissions) {
@@ -801,6 +803,7 @@ function readManifest(wbn) {
 		if (m.appos && typeof m.appos === "object" && typeof m.appos.update === "string") out.update = m.appos.update;
 		if (m.appos && typeof m.appos === "object" && m.appos.home === true) out.home = true;
 		if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
+		if (m.appos && typeof m.appos === "object" && typeof m.appos.extension === "string" && EXTENSION_RE.test(m.appos.extension)) out.extension = m.appos.extension;
 		if (m.appos && typeof m.appos === "object") {
 			const permissions = parsePermissions(m.appos.permissions);
 			if (permissions) out.permissions = permissions;

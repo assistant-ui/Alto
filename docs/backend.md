@@ -557,13 +557,34 @@ appOS the actual files", "file names are unique", folders for organizing, sharin
 - **Other hosts and this device** keep no folders yet. The Files app lists their files at the top; this device's
   names are unique among its files on rename.
 
+## File paths
+
+A file's address is its owner's handle, then its folders and its name, on its host's origin (Simon, 2026-11-26: "at
+the host domain, the user handle slash the file path"):
+
+```
+https://appos.assistant-ui.workers.dev/simon/Work/Q4%20plan.board
+```
+
+- **The extension is for show.** A file's type is its app's DID. `appos.extension` in the manifest is shown after its
+  name and added to its address; resolving tries the last segment as it is, then without its extension, so
+  `…/Q4 plan` names the same file. Uniqueness never counts it.
+- **Access stays per file.** `GET /api/cloud/path?p=<path>` answers `{ app, id, role, hash? }` to the owner and to
+  members; to anyone else, and for a path that names nothing, a file in Trash or a folder, the same 404
+  `not-found`. Signed out: 401.
+- **Opening one** (`src/pages/PathOpen.tsx`, the SPA's `/:handle/*`) resolves it, then opens it as a share link
+  without a key, `/a/<DID>/<id>?h=<build>`. A path whose first segment can't be a handle goes Home, as before.
+- **Paths are addresses, not ids.** Renaming or moving a file changes its address; the old one names nothing (no
+  redirects in v1). `GET /api/cloud/actors` carries each file's `path` (its owner's, also for files shared with the
+  user) and the caller's `handle`; the Files app's Copy link copies it.
+
 ## Handles
 
 Each person has a handle in the cloud (`cloud/handles.ts`, one `Directory`): unique, URL-safe (2 to 32 lowercase
-letters, digits or dashes), and changeable. People invite each other by it, and file paths will start with it. The
+letters, digits or dashes), and changeable. People invite each other by it, and file paths start with it. The
 id stays what everything is keyed by; a handle only points at it.
 
-- The first `GET /api/cloud/me` claims one from the email's local part ("simon@…" → `simon`, then `simon-2`, …).
+- The first `GET /api/cloud/me` or `GET /api/cloud/actors` claims one from the email's local part ("simon@…" → `simon`, then `simon-2`, …).
   The auth adapter derives it; the email never gets past it, and none is kept.
 - `PUT /api/cloud/me/handle { handle }` changes it (409 `handle-taken`, `reserved` for the dashboard's own paths,
   400 `bad-handle`). The old one is free at once. Manage accounts shows it with Change.

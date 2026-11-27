@@ -184,6 +184,16 @@ async function deleteFile(f: IndexedFile) {
   if (ok) await run(() => appos.files.delete(f.key), `Couldn't delete ${f.title}`);
 }
 
+/** Copies a file's address; it opens for whoever the file is shared with. Where the clipboard is refused, it shows it. */
+async function copyLink(f: IndexedFile) {
+  try {
+    await navigator.clipboard.writeText(f.url!);
+    say(`Link to ${f.title} copied. It opens for people the file is shared with.`);
+  } catch {
+    say(f.url!);
+  }
+}
+
 function fileItems(f: IndexedFile): Item[] {
   if (!index) return [];
   const owner = ownsFile(index, f);
@@ -192,6 +202,7 @@ function fileItems(f: IndexedFile): Item[] {
     ...(owner || (f.host === "device" && !f.workspace) ? [{ label: "Rename…", run: () => void renameFile(f) }] : []),
     ...(owner && index.folders.some((x) => x.host === f.host) ? [{ label: "Move to…", run: () => void moveFile(f) }] : []),
     ...(f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Share…", run: () => void appos.files.share(f.key).catch((e: Error) => say(e.message)) }] : []),
+    ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
     ...(f.openWeb ? [{ label: "Close to the web", run: () => void run(() => appos.files.closeOpenWeb(f.key), `Couldn't close ${f.title}`) }] : []),
     {
       label: f.role && f.role !== "owner" ? "Remove from Files" : hostOf(f.host)?.trash && !f.install ? "Move to Trash" : f.install ? "Remove from Files" : "Delete…",
@@ -317,12 +328,18 @@ function setLayout(l: "grid" | "list") {
 }
 
 /** One thing in the pane: selects on click, opens on double-click (a tap on touch), menu on right-click or "…". */
-function item(key: string, label: string, icon: Node, meta: string, cols: string[], open: () => void, items: () => Item[], extra: Node[] = []) {
+function item(key: string, label: string, icon: Node, meta: string, cols: string[], open: () => void, items: () => Item[], extra: Node[] = [], ext?: string) {
   const node = el(
     "div",
     { className: `item${selected === key ? " selected" : ""}`, role: "option", tabIndex: 0, ariaSelected: String(selected === key) },
     el("span", { className: "item-icon" }, icon),
-    el("span", { className: "item-text" }, el("span", { className: "item-name" }, el("span", { className: "name" }, label), ...extra), meta && el("span", { className: "item-meta" }, meta)),
+    el(
+      "span",
+      { className: "item-text" },
+      // The extension is the app's, for show: dimmed, never part of the name.
+      el("span", { className: "item-name" }, el("span", { className: "name" }, label, ext && el("span", { className: "ext" }, `.${ext}`)), ...extra),
+      meta && el("span", { className: "item-meta" }, meta),
+    ),
     ...cols.map((c) => el("span", { className: "col" }, c)),
   );
   node.dataset.key = key;
@@ -419,6 +436,7 @@ function renderHost(v: Extract<View, { level: "host" }>) {
       () => openFile(f),
       () => fileItems(f),
       [sharedMark(f)].filter((x): x is HTMLElement => !!x),
+      f.app.ext,
     );
     if (ownsFile(index!, f)) draggable(n, "file", f.key);
     out.push(n);

@@ -271,6 +271,44 @@ export class Tree {
     this.sql.exec(`DELETE FROM folders WHERE id = ?`, id);
   }
 
+  /** A file's path from the top: its folders' names, then its name. Undefined when it isn't here or is in Trash. */
+  pathOf(app: string, id: string): string[] | undefined {
+    const f = this.get(app, id);
+    if (!f || f.trashed !== undefined) return undefined;
+    const out = [f.name];
+    const seen = new Set<string>();
+    for (let at = f.folder; at !== ROOT && !seen.has(at); ) {
+      seen.add(at);
+      const d = this.#folder(at);
+      if (!d) break;
+      out.unshift(d.name);
+      at = d.parent;
+    }
+    return out;
+  }
+
+  /**
+   * The file a path names (folders' names, then the file's; case doesn't count), or undefined. A last segment
+   * that names nothing is tried again without its extension: the extension is only for show, so ".../plan" and
+   * ".../plan.board" are the same file.
+   */
+  resolve(segments: string[]): { app: string; id: string } | undefined {
+    if (segments.length === 0) return undefined;
+    // Compared here, not in SQL: SQLite's lower() only knows ASCII.
+    let folder = ROOT;
+    for (const name of segments.slice(0, -1)) {
+      const r = this.sql.exec(`SELECT id, name FROM folders WHERE parent = ?`, folder).toArray().find((x) => key(x.name as string) === key(name));
+      if (!r) return undefined;
+      folder = r.id as string;
+    }
+    const last = segments[segments.length - 1]!;
+    const here = this.sql.exec(`SELECT app, id, name FROM files WHERE folder = ? AND trashed IS NULL`, folder).toArray();
+    const find = (name: string) => here.find((x) => key(x.name as string) === key(name));
+    const dot = last.lastIndexOf(".");
+    const r = find(last) ?? (dot > 0 ? find(last.slice(0, dot)) : undefined);
+    return r && { app: r.app as string, id: r.id as string };
+  }
+
   /**
    * The names the migration gives files this Drive doesn't know yet, at the top: the oldest of each name keeps
    * it, the rest take " (2)", " (3)", … after the names already here. Files in Trash keep their base (Trash

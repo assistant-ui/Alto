@@ -143,6 +143,32 @@ describe("a Drive", () => {
   });
 });
 
+describe("a file's path", () => {
+  it("is its folders' names, then its name; resolving ignores case and a trailing extension", () => {
+    const t = new Tree(memorySql());
+    const work = t.mkdir("Work", ROOT, 1);
+    const plans = t.mkdir("Plans", work.id, 2);
+    t.add(DRAW, "a", "Q4 plan", 3);
+    t.move(DRAW, "a", plans.id);
+    t.add(NOTES, "b", "notes.v2", 4);
+    t.add(NOTES, "c", "Äpfel", 5);
+    expect(t.pathOf(DRAW, "a")).toEqual(["Work", "Plans", "Q4 plan"]);
+    expect(t.resolve(["work", "PLANS", "q4 plan"])).toEqual({ app: DRAW, id: "a" });
+    // The extension is only for show: with or without it, the same file.
+    expect(t.resolve(["Work", "Plans", "Q4 plan.board"])).toEqual({ app: DRAW, id: "a" });
+    expect(t.resolve(["notes.v2"])).toEqual({ app: NOTES, id: "b" });
+    expect(t.resolve(["notes.v2.md"])).toEqual({ app: NOTES, id: "b" });
+    expect(t.resolve(["äpfel"])).toEqual({ app: NOTES, id: "c" });
+    // A folder, a wrong path, or a file in Trash: nothing.
+    expect(t.resolve(["Work"])).toBeUndefined();
+    expect(t.resolve(["Plans", "Q4 plan"])).toBeUndefined();
+    expect(t.resolve([])).toBeUndefined();
+    t.trash(DRAW, "a", 6);
+    expect(t.resolve(["Work", "Plans", "Q4 plan"])).toBeUndefined();
+    expect(t.pathOf(DRAW, "a")).toBeUndefined();
+  });
+});
+
 describe("handles", () => {
   it("come from the email's local part, URL-safe, deduped", () => {
     expect(handleFrom("Simon.Farshid+x@assistant-ui.com")).toBe("simon-farshid");

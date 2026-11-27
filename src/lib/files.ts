@@ -46,10 +46,12 @@ export interface HomeFile {
   shared?: true;
   /** The folder it is in on its host, by id (at the top when absent; docs/backend.md, "Files and folders"). */
   folder?: string;
+  /** Its address on its host, /<owner's handle>/<folders>/<name> (docs/backend.md, "File paths"). */
+  path?: string;
 }
 
-/** What a host says of a file besides its entry: its name there and its folder. */
-export type HostName = Pick<HostFile, "title" | "folder">;
+/** What a host says of a file besides its entry: its name there, its folder and its address. */
+export type HostName = Pick<HostFile, "title" | "folder" | "path">;
 
 export const hostLabel = (host: FileHost) => (host === DEVICE ? "This device" : host === CLOUD ? "appOS cloud" : host);
 
@@ -127,7 +129,7 @@ export function homeFiles(
   return [...out.values()].filter((f) => !f.liveWorker || (!inWorkspace.has(f.liveWorker) && !hidden.has(f.liveWorker))).sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
 }
 
-const placed = (f: HostName): Pick<HomeFile, "folder"> => (f.folder ? { folder: f.folder } : {});
+const placed = (f: HostName): Pick<HomeFile, "folder" | "path"> => ({ ...(f.folder ? { folder: f.folder } : {}), ...(f.path ? { path: f.path } : {}) });
 
 /** A folder on a host (the cloud's Drive; docs/backend.md, "Files and folders"). */
 export interface HostFolder extends CloudFolder {
@@ -166,7 +168,7 @@ export async function listAllLiveWorkers(): Promise<{
       }),
   );
   const all = await listed;
-  const named = new Map(all.flatMap((x) => x.files).filter((f) => f.title || f.folder).map((f) => [f.id, { title: f.title, folder: f.folder }]));
+  const named = new Map(all.flatMap((x) => x.files).filter((f) => f.title || f.folder || f.path).map((f) => [f.id, { title: f.title, folder: f.folder, path: f.path }]));
   // The cloud's are the first list; other hosts keep no folders yet.
   const folders = all[0]!.folders.map((f) => ({ ...f, host: CLOUD }));
   return { actors: new Map(lists.map(([id, l]) => [id, l])), trash: new Map(lists.map(([id, , t]) => [id, t])), others: await others, named, folders };
@@ -352,7 +354,7 @@ export interface IndexedFile {
   /** Its LiveWorker's id, or its live file's id: what appos.files.openInApp() takes. */
   key: string;
   title: string;
-  app: { did: string; name: string; icon?: string };
+  app: { did: string; name: string; icon?: string; ext?: string };
   host: FileHost;
   hostLabel: string;
   /** Where it is stored, in words ("appOS cloud · shared with you"). */
@@ -371,6 +373,8 @@ export interface IndexedFile {
   role?: Role;
   /** The folder it is in on its host, by id; at the top when absent. */
   folder?: string;
+  /** Its address, for whoever may open it: <host>/<owner's handle>/<folders>/<name>.<extension> (Copy link). */
+  url?: string;
 }
 
 /** A folder on a host. `parent` is "" at the top. */
@@ -392,7 +396,14 @@ export interface FileIndex {
 }
 
 /** What appos.files.all() answers: every file, read-only, and every host, this device first. */
-export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[] = []): FileIndex {
+/** A file's address: its host's path for it, with its app's extension (for show; the path is the same without). */
+export function fileUrl(f: Pick<HomeFile, "path" | "host" | "app">, origin: string): string | undefined {
+  if (!f.path || f.host !== CLOUD) return undefined;
+  const ext = f.app.extension;
+  return `${origin}${f.path}${ext && !f.path.toLowerCase().endsWith(`.${ext}`) ? `.${ext}` : ""}`;
+}
+
+export function fileIndex(files: HomeFile[], savedHosts: string[], folders: HostFolder[] = [], origin = globalThis.location?.origin ?? ""): FileIndex {
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
@@ -401,7 +412,7 @@ export function fileIndex(files: HomeFile[], savedHosts: string[], folders: Host
     files: files.map((f) => ({
       key: f.key,
       title: f.title,
-      app: { did: f.app.bundleId, name: f.app.name, ...(f.app.icon ? { icon: f.app.icon } : {}) },
+      app: { did: f.app.bundleId, name: f.app.name, ...(f.app.icon ? { icon: f.app.icon } : {}), ...(f.app.extension ? { ext: f.app.extension } : {}) },
       host: f.host,
       hostLabel: hostLabel(f.host),
       location: fileLocation(f),
@@ -413,6 +424,7 @@ export function fileIndex(files: HomeFile[], savedHosts: string[], folders: Host
       ...(f.openWeb ? { openWeb: true as const } : {}),
       ...(f.role ? { role: f.role } : {}),
       ...(f.folder ? { folder: f.folder } : {}),
+      ...(fileUrl(f, origin) ? { url: fileUrl(f, origin) } : {}),
     })),
   };
 }

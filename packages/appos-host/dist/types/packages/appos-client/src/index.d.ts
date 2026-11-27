@@ -16,10 +16,12 @@ export declare class CloudError extends Error {
 export interface IndexedFile {
     key: string;
     title: string;
+    /** `ext`: the app's appos.extension, shown after the name; never part of it. */
     app: {
         did: string;
         name: string;
         icon?: string;
+        ext?: string;
     };
     /** "device", "cloud" or a host's name. */
     host: string;
@@ -40,6 +42,8 @@ export interface IndexedFile {
     role?: "owner" | "editor" | "viewer";
     /** The folder it is in on its host, by id; at the top when absent. */
     folder?: string;
+    /** Its address, for whoever may open it: <host>/<owner's handle>/<folders>/<name>.<ext>. */
+    url?: string;
 }
 /** A folder on a host (appos.files.all()). `parent` is "" at the top. */
 export interface IndexedFolder {

@@ -297,6 +297,11 @@ export async function cloudTree(): Promise<{ files: HostFile[]; folders: CloudFo
   return { files: files.map((f) => ({ ...f, app: { ...f.app, src: new URL(f.app.src, location.origin).href } })), folders: folders ?? [] };
 }
 
+/** The file a path names (/<handle>/<folders>/<name>), for someone who may open it. Throws CloudError "not-found". */
+export function resolvePath(path: string): Promise<{ app: string; id: string; role: string; hash?: string }> {
+  return cloudJson(`/path?p=${encodeURIComponent(path)}`);
+}
+
 /** One change to the person's cloud files (cloud/drive.ts): rename, move, mkdir, folder, rmdir. Throws the cloud's refusal. */
 export function driveChange(op: Record<string, unknown>): Promise<{ file?: { name: string; folder: string }; folder?: CloudFolder }> {
   return cloudJson("/drive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(op) });

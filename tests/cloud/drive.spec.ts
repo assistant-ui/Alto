@@ -114,3 +114,46 @@ test("handles: claimed from the email's local part, unique, changeable; invite b
   expect(his).toMatchObject({ title: "Probe", role: "editor", shared: true });
   expect(his?.folder).toBeUndefined();
 });
+
+test("a file's address /<handle>/<folders>/<name>: the owner and members reach it, with or without an extension; anyone else gets the same 404", async () => {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+  const tag = uniq();
+  const [o, m, x] = [`own-${tag}`, `mem-${tag}`, `out-${tag}`];
+  const owner = await Shell.as(o);
+  const member = await Shell.as(m);
+  const outsider = await Shell.as(x);
+  const f = await Frame.open(owner, app, "1.0.0");
+  const id = (await f.json("/actors/Probe?name=Q4%20plan", { method: "POST" })).body.id as string;
+  const work = (await drive(owner, { op: "mkdir", name: "Work" })).body.folder;
+  await drive(owner, { op: "move", app: app.did, id, folder: work.id });
+  // The listing carries the address (the owner's handle is claimed on first listing).
+  const listed = ((await (await owner.fetch("/api/cloud/actors")).json()) as { handle: string; files: { id: string; path?: string }[] });
+  expect(listed.handle).toBe(o);
+  expect(listed.files.find((g) => g.id === id)?.path).toBe(`/${o}/Work/Q4%20plan`);
+
+  const resolve = async (shell: Shell, p: string) => {
+    const res = await shell.fetch(`/api/cloud/path?p=${encodeURIComponent(p)}`);
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  expect((await resolve(owner, `/${o}/Work/Q4%20plan`)).body).toMatchObject({ app: app.did, id, role: "owner", hash: app.hash });
+  expect((await resolve(owner, `/${o}/work/q4 plan.board`)).body).toMatchObject({ id });
+  // Not shared: the same answer as a path that names nothing.
+  const nobody = await resolve(outsider, `/${o}/Work/Q4%20plan`);
+  const missing = await resolve(outsider, `/${o}/Work/Nothing`);
+  expect(nobody).toEqual(missing);
+  expect(nobody.status).toBe(404);
+  // Shared with a member: they reach it by the owner's address.
+  await f.json(`/actor/${id}/_members`, { method: "POST", body: JSON.stringify({ user: m, role: "viewer" }) });
+  expect((await resolve(member, `/${o}/Work/Q4%20plan`)).body).toMatchObject({ id, role: "viewer" });
+  const theirs = ((await (await member.fetch("/api/cloud/actors")).json()) as { files: { id: string; path?: string; folder?: string }[] }).files.find((g) => g.id === id);
+  expect(theirs).toMatchObject({ path: `/${o}/Work/Q4%20plan` });
+  expect(theirs?.folder).toBeUndefined();
+  // Renamed or moved: the old address names nothing; the new one works.
+  await drive(owner, { op: "rename", app: app.did, id, name: "Plan" });
+  expect((await resolve(member, `/${o}/Work/Q4%20plan`)).status).toBe(404);
+  expect((await resolve(member, `/${o}/Work/Plan`)).body.id).toBe(id);
+  // In Trash: nothing there. Signed out: refused.
+  await f.json(`/actor/${id}/_delete`, { method: "POST", body: "{}" });
+  expect((await resolve(owner, `/${o}/Work/Plan`)).status).toBe(404);
+  expect((await Shell.anonymous().fetch(`/api/cloud/path?p=${encodeURIComponent(`/${o}/Work/Plan`)}`)).status).toBe(401);
+});

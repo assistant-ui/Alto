@@ -29,6 +29,11 @@ describe("appos.home in the manifest", () => {
     expect(manifest({ multiple: true }).multiple).toBe(true);
     expect(manifest({ multiple: 2 }).multiple).toBeUndefined();
   });
+
+  it("appos.extension: a few lowercase letters or digits, no dot", () => {
+    expect(manifest({ extension: "board" }).extension).toBe("board");
+    for (const bad of [".md", "MD", "a.b", "", "x".repeat(17), 3]) expect(manifest({ extension: bad }).extension).toBeUndefined();
+  });
 });
 
 describe("Home's list", () => {
@@ -149,6 +154,21 @@ describe("The Files app's index (appos.files.all)", () => {
       ["cloud-Board-c1", "Plan", "w", "owner", true],
       ["cloud-Board-c2", "Draw", "", "owner", false],
       ["cloud-Board-s1", "Their board", "", "editor", true],
+    ]);
+  });
+
+  it("gives each cloud file its address, with its app's extension for show", () => {
+    const md = { ...draw, extension: "md" } as AppSummary;
+    const files = homeFiles([md], [], new Map([["a2", [entry("cloud-Board-p"), entry("cloud-Board-q"), entry("home.example.com-Board-h")]]]), new Set(), [], new Map([
+      ["cloud-Board-p", { title: "Q4 plan", path: "/simon/Work/Q4%20plan" }],
+      ["cloud-Board-q", { title: "notes.md", path: "/simon/notes.md" }],
+    ]));
+    const index = fileIndex(files, [], [], "https://appos.example");
+    expect(index.files.map((f) => [f.key, f.url ?? null, f.app.ext]).sort()).toEqual([
+      ["cloud-Board-p", "https://appos.example/simon/Work/Q4%20plan.md", "md"],
+      ["cloud-Board-q", "https://appos.example/simon/notes.md", "md"],
+      // Other hosts have no addresses yet.
+      ["home.example.com-Board-h", null, "md"],
     ]);
   });
 

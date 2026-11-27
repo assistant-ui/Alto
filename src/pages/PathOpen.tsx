@@ -1,0 +1,74 @@
+import { useEffect, useState } from "react";
+import { Navigate, useLocation, useNavigate } from "react-router";
+import { CloudError, resolvePath, signIn, useAccount } from "../lib/cloud";
+import { cleanHandle } from "../lib/handles";
+
+/** Whether a path can be a file's address: a handle, then at least a name. Anything else goes home, as before. */
+function isAddress(pathname: string): boolean {
+  const [handle, ...rest] = pathname.split("/").filter(Boolean);
+  if (!rest.length) return false;
+  try {
+    cleanHandle(handle);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A file's address: /<owner's handle>/<folders>/<name>[.<extension>] (docs/backend.md, "File paths").
+//
+// The host resolves it for the signed-in person: only someone the file is shared with (or its owner) gets an
+// answer; anyone else gets the same "nothing here" as for a path that names nothing. The file then opens like
+// a share link without a key (/a/<DID>/<id>?h=<build>): ShareOpen gets the app if this device lacks it, makes
+// the live file and opens it in a tab. The path is only an address: rename or move the file and it changes.
+export function PathOpen() {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const account = useAccount();
+  const [error, setError] = useState<string | null>(null);
+  const address = isAddress(pathname);
+
+  useEffect(() => {
+    if (!address || account.status !== "signed-in") return;
+    let dead = false;
+    resolvePath(pathname).then(
+      (f) => {
+        if (dead) return;
+        navigate(`/a/${encodeURIComponent(f.app)}/${encodeURIComponent(f.id)}${f.hash ? `?h=${f.hash}` : ""}`, { replace: true });
+      },
+      (e: unknown) => {
+        if (dead) return;
+        setError(e instanceof CloudError && e.code === "not-found" ? "Nothing is at this address, or it isn't shared with you." : e instanceof Error ? e.message : String(e));
+      },
+    );
+    return () => {
+      dead = true;
+    };
+  }, [address, account.status, pathname, navigate]);
+
+  if (!address) return <Navigate to="/" replace />;
+  if (account.status === "signed-out") {
+    return (
+      <div className="share-open" role="alert">
+        <h2>Sign in to open this file</h2>
+        <p>Files open for the people they're shared with.</p>
+        <button type="button" onClick={() => signIn()}>
+          Sign in
+        </button>
+      </div>
+    );
+  }
+  if (account.status === "unavailable" || error) {
+    return (
+      <div className="share-open" role="alert">
+        <h2>Can't open this file</h2>
+        <p>{error ?? "The appOS cloud is not available here."}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="share-open" role="status">
+      <p>Opening…</p>
+    </div>
+  );
+}

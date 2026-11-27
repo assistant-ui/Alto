@@ -600,6 +600,16 @@ export class AppStore extends DurableObject<Env> {
     return out;
   }
 
+  /** The role a user holds in a LiveWorker not in Trash, or null. */
+  roleOf(className: string, name: string, user: string): Role | null {
+    const sql = this.ctx.storage.sql;
+    const room = sql.exec(`SELECT owner FROM rooms WHERE class = ? AND name = ? AND deleted IS NULL`, className, name).toArray()[0];
+    if (!room) return null;
+    if (room.owner === user) return "owner";
+    const g = sql.exec(`SELECT role FROM grants WHERE class = ? AND name = ? AND user = ?`, className, name, user).toArray()[0];
+    return g ? (g.role as Role) : null;
+  }
+
   /** Every LiveWorker a user owns, Trash too, oldest first: what the Drive migration names. */
   ownedBy(user: string): { id: string; title?: string; deleted?: number; order: number }[] {
     return this.ctx.storage.sql
@@ -857,8 +867,16 @@ export class Drive extends DurableObject<Env> {
   add(app: string, id: string, base: string): DriveFile {
     return this.#tree.add(app, id, base, Date.now());
   }
-  names(ids: { app: string; id: string }[]): (DriveFile | null)[] {
-    return ids.map((f) => this.#tree.get(f.app, f.id) ?? null);
+  /** Files' names and paths (folders' names, then the file's), for someone they're shared with. */
+  names(ids: { app: string; id: string }[]): ((DriveFile & { path?: string[] }) | null)[] {
+    return ids.map((f) => {
+      const d = this.#tree.get(f.app, f.id);
+      const path = this.#tree.pathOf(f.app, f.id);
+      return d ? { ...d, ...(path ? { path } : {}) } : null;
+    });
+  }
+  resolve(segments: string[]) {
+    return this.#tree.resolve(segments) ?? null;
   }
   trash(app: string, id: string) {
     this.#tree.trash(app, id, Date.now());
@@ -2728,6 +2746,36 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
+   * A file's address, /<owner's handle>/<folders>/<name>[.<extension>] (docs/backend.md, "File paths"): the file
+   * it names, for someone who may open it. Anyone else gets the same 404 as for a path that names nothing.
+   */
+  async #resolvePath(p: string, user: string): Promise<Response> {
+    const none = () => fail("not-found", "Nothing at that address, or it isn't shared with you.", 404);
+    let segments: string[];
+    try {
+      segments = p.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
+    } catch {
+      return none();
+    }
+    if (segments.length < 2 || segments.length > 66) return none();
+    let handle: string;
+    try {
+      handle = cleanHandle(segments[0]);
+    } catch {
+      return none();
+    }
+    const owner: string | null = await this.ctx.exports.Directory.getByName("all").userOf(handle);
+    if (!owner) return none();
+    const hit: { app: string; id: string } | null = await this.ctx.exports.Drive.getByName(owner).resolve(segments.slice(1));
+    const ref = hit && parseLiveWorkerId(hit.id);
+    if (!hit || !ref) return none();
+    const store = this.ctx.exports.AppStore.getByName(hit.app);
+    const [role, latest]: [Role | null, Deployed | null] = await Promise.all([store.roleOf(ref.name, ref.key, user), store.latest()]);
+    if (!role) return none();
+    return json({ app: hit.app, id: hit.id, role, ...(latest ? { hash: latest.bundleHash } : {}) });
+  }
+
+  /**
    * The person's file tree (cloud/drive.ts). GET /drive: their folders and files' names. POST /drive { op, … }:
    * rename, move, mkdir, folder (rename or move one), rmdir. POST /drive/migrate { dry?, names? }: names the files
    * they owned before the Drive (names: an app's name by DID, else the class), dry by default.
@@ -2888,6 +2936,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const profile: Profile | null = await this.ctx.exports.Inbox.getByName(id).profile().catch(() => null);
       return json({ id, handle, ...(profile?.name ? { name: profile.name } : {}), ...(profile?.image ? { image: profile.image } : {}) });
     }
+    if (path === "/path" && request.method === "GET") return this.#resolvePath(new URL(request.url).searchParams.get("p") ?? "", user);
     // The person's file tree (cloud/drive.ts): the page's, or a CLI's on their device login.
     const drive = path === "/drive" || path.startsWith("/drive/") ? path : path === "/cli/drive" || path.startsWith("/cli/drive/") ? path.slice(4) : undefined;
     if (drive) return this.#drive(request, drive, user);
@@ -2929,24 +2978,46 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         }),
       );
       const files = per.flat();
-      const mine: ReturnType<Drive["list"]> = await this.ctx.exports.Drive.getByName(user).list();
-      const named = new Map(mine.files.filter((f) => f.trashed === undefined).map((f) => [`${f.app} ${f.id}`, f]));
+      const directory = this.ctx.exports.Directory.getByName("all");
+      // Their handle starts their files' paths (claimed here the first time, as on /me).
+      const [mine, handle]: [ReturnType<Drive["list"]>, string] = await Promise.all([this.ctx.exports.Drive.getByName(user).list(), directory.claim(user, person!.handle)]);
+      const folderOf = new Map(mine.folders.map((f) => [f.id, f]));
+      const pathIn = (d: DriveFile) => {
+        const out = [d.name];
+        for (let at = d.folder, n = 0; at !== ROOT && n < 64; n++) {
+          const f = folderOf.get(at);
+          if (!f) break;
+          out.unshift(f.name);
+          at = f.parent;
+        }
+        return out;
+      };
+      const named = new Map<string, { name: string; folder?: string; path?: string }>();
+      const pathOf = (h: string | null, segments: string[] | undefined) => (h && segments ? `/${[h, ...segments].map(encodeURIComponent).join("/")}` : undefined);
+      for (const d of mine.files) if (d.trashed === undefined) named.set(`${d.app} ${d.id}`, { name: d.name, folder: d.folder, path: pathOf(handle, pathIn(d)) });
       const others = [...new Set(files.map((f) => f.owner).filter((o) => o !== user))];
       await Promise.all(
         others.map(async (o) => {
           const theirs = files.filter((f) => f.owner === o);
-          const got: (DriveFile | null)[] = await this.ctx.exports.Drive.getByName(o)
-            .names(theirs.map((f) => ({ app: f.app.did, id: f.id })))
-            .catch(() => theirs.map(() => null));
-          // Theirs: the name only; where it sits in their folders is theirs to know.
-          got.forEach((d) => d && named.set(`${d.app} ${d.id}`, { ...d, folder: ROOT }));
+          const [got, theirHandle]: [((DriveFile & { path?: string[] }) | null)[], string | null] = await Promise.all([
+            this.ctx.exports.Drive.getByName(o)
+              .names(theirs.map((f) => ({ app: f.app.did, id: f.id })))
+              .catch(() => theirs.map(() => null)),
+            directory.handleOf(o),
+          ]);
+          // Theirs: its name and its address; which of their folders it is in stays theirs.
+          got.forEach((d) => d && named.set(`${d.app} ${d.id}`, { name: d.name, path: pathOf(theirHandle, d.path) }));
         }),
       );
       return json({
+        handle,
         folders: mine.folders,
         files: files.map(({ owner, ...f }) => {
           const d = named.get(`${f.app.did} ${f.id}`);
-          return { ...f, ...(d ? { title: d.name, ...(owner === user && d.folder !== ROOT ? { folder: d.folder } : {}) } : {}) };
+          return {
+            ...f,
+            ...(d ? { title: d.name, ...(owner === user && d.folder && d.folder !== ROOT ? { folder: d.folder } : {}), ...(d.path ? { path: d.path } : {}) } : {}),
+          };
         }),
       });
     }

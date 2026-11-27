@@ -248,6 +248,10 @@ button.primary {
   color: var(--muted);
   font-size: 12px;
 }
+.ext {
+  color: var(--muted);
+  font-weight: 400;
+}
 .item-meta:empty {
   display: none;
 }

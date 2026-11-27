@@ -28,6 +28,8 @@ export interface LiveWorkerEntry {
   title?: string;
   /** The folder it is in there, by id; at the top when absent. */
   folder?: string;
+  /** Its address on its host: /<owner's handle>/<folders>/<name>, URL-encoded (docs/backend.md, "File paths"). */
+  path?: string;
 }
 
 /**

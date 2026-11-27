@@ -22,6 +22,8 @@ There is no install step. An app is code; its data is in files. Home shows your 
   - A host that refuses (not the owner, offline) leaves the file, with its error under it. A file on a host the shell isn't signed in to says "Sign in to <host> to delete".
 - Remove an app (in Apps) to delete its files on this device and its code. LiveWorkers stay on their hosts.
 - **Names and folders** belong to the host, like a filesystem's: a name is unique in its folder by name alone (not its app), and a new file takes "Draw", "Draw (2)", …. Folders only organize; sharing is per file, and there are no shared folders. The appOS cloud keeps both; other hosts and this device list files at the top for now ([Cloud backends](04-cloud.md), docs/backend.md "Files and folders").
+- **A file's type is its app** (its DID), as a MIME type is: that decides what opens it. `appos.extension` in the manifest (`"md"`, `"board"`: 1 to 16 lowercase letters or digits) is only shown after the name, dimmed. It is never part of the name.
+- **A file's address** is `https://<host>/<owner's handle>/<folders>/<name>`, with the extension or without (`…/simon/notes/plan` and `…/simon/notes/plan.board` are the same file). It opens the file for its owner and the people it is shared with; anyone else finds nothing there, as at an address that names nothing. Rename or move it and its address changes. **Copy link** in Files copies it.
 
 ### Home files
 
@@ -63,7 +65,7 @@ Opening the same DID again updates the app and keeps its data. A share link `/a/
 
 Files is an app in the App Store (`apps/files`, `did:web:appos.assistant-ui.workers.dev:apps:files`), not part of the shell. It is a file manager for your hosts: first the hosts (this device, the appOS cloud, then each saved host, empty ones too); double-click one to see its folders and files, as the host keeps them; double-click a folder to go in, a file to open it in its app. Breadcrumbs, icons or a list (kind, size, when opened), sort by name or date.
 
-- **Rename**, **Move to…** (or drag onto a folder or a breadcrumb), **Share…** and **Delete** on a file's menu (right-click, "…", or F2 and Delete). Only the owner renames, moves, shares and trashes a file; for anyone else Delete removes it from their view, and it stays theirs.
+- **Rename**, **Move to…** (or drag onto a folder or a breadcrumb), **Share…**, **Copy link** and **Delete** on a file's menu (right-click, "…", or F2 and Delete). Only the owner renames, moves, shares and trashes a file; for anyone else Delete removes it from their view, and it stays theirs.
 - **New folder**, and rename, move or delete a folder (an empty one), on a host that keeps folders.
 - **Trash** per host (the appOS cloud): Restore, Delete forever, Empty Trash.
 - A people icon marks a file someone besides its owner is in.
@@ -79,7 +81,7 @@ const trash = await appos.files.trash();                   // then restore(key),
 await appos.files.folders.create("cloud", "Work");         // rename, move, delete
 ```
 
-- `appos.files.all()` is read-only: each file's key, title, app (DID, name, icon), host, folder, where it is stored, size, when it was opened, the user's role, and whether it is shared; each host's folders. Never its data, link keys or tokens. The Files app's own files are left out.
+- `appos.files.all()` is read-only: each file's key, title, app (DID, name, icon, extension), host, folder, address, where it is stored, size, when it was opened, the user's role, and whether it is shared; each host's folders. Never its data, link keys or tokens. The Files app's own files are left out.
 - `appos.files.openInApp(key)` asks the shell to open the file in its app, as Recent files does. It gives the caller nothing. The other calls change only where a file is and what it's called, through its host, which enforces who may.
 - Only the Files app's DID gets any of these; every other app gets `forbidden`. There is no prompt and no grant in Settings: the shell gives it by DID, and the DID is a did:web on appOS's own domain, so only appOS's key signs a bundle that passes as it. Dev builds also let one DID set in `localStorage["appos:dev-files-did"]` pass, for tests.
 - Why an app, not a built-in: it shows the capability model can carry a system view (a signed DID, a scoped read-only API), and it ships and updates through the store like any app.

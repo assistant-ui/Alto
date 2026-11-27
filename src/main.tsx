@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { Layout } from "./Layout";
 import { Dashboard } from "./pages/Dashboard";
 import { AppRoute } from "./pages/AppView";
+import { PathOpen } from "./pages/PathOpen";
 import { FileOpen } from "./pages/FileOpen";
 import { Dev } from "./pages/Dev";
 import { Settings } from "./pages/Settings";
@@ -43,6 +44,8 @@ createRoot(document.getElementById("root")!).render(
           <Route path="dev/:id" element={<Dev />} />
           <Route path="settings" element={<Settings />} />
           <Route path="accounts" element={<Accounts />} />
+          {/* A file's address: /<owner's handle>/<folders>/<name> (src/pages/PathOpen.tsx). Handles never name a route above. */}
+          <Route path=":handle/*" element={<PathOpen />} />
           {/* The docs are the Docs app now (apps/docs); old links go home. */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
