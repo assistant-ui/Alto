@@ -8,11 +8,12 @@
 //   git clone https://github.com/assistant-ui/assistant-ui /tmp/aui
 //   pnpm codestorage:bench /tmp/aui [--pushes 4] [--no-tags] [--skip-upload]
 //
-// The history goes up in --pushes parts (the open web takes at most 100 MB a
-// request), then its tags, as `git push --tags` sends them.
+// The history goes up in --pushes parts (a push brings at most GIT_PUSH_MAX,
+// backend/body.ts), then its tags, as `git push --tags` sends them.
 import "../src/buffer";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { GIT_PUSH_MAX } from "../backend/body";
 import { FLUSH, advertise, concat, pkt, receivePack } from "../backend/smart-http";
 import { SqlFs, type Sql } from "../backend/sqlfs";
 import * as gitModule from "../src/git";
@@ -136,7 +137,7 @@ async function main(argv: string[], optional: Optional = {}) {
   console.log(`# CodeStorage bench: ${src.split("/").pop()} at ${tip.slice(0, 7)}`);
   console.log(`${fmt(commits)} commits, ${fmt(files.length)} files (${mb(treeBytes)}) at HEAD\n`);
 
-  // --- Push: the history in `pushes` parts (one push of all of it is over the open web's 100 MB).
+  // --- Push: the history in `pushes` parts (one push of all of it is over the push limit).
   const { sql, transaction } = sqlite();
   const fs = new SqlFs(sql);
   const repo = await Repo.open(fs);
@@ -147,7 +148,7 @@ async function main(argv: string[], optional: Optional = {}) {
     const pack = new Uint8Array(gitOut(src, ["pack-objects", "--revs", "--stdout", "--delta-base-offset", "-q"], `${to}\n${from === ZERO_OID ? "" : `^${from}\n`}`));
     packTotal += pack.byteLength;
     const objects = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
-    const res = await timed(`push ${i}/${pushes}: ${mb(pack.byteLength)} pack, ${fmt(objects)} objects${pack.byteLength > OPEN_WEB_MAX ? " (over the 100 MB cap)" : ""}`, () =>
+    const res = await timed(`push ${i}/${pushes}: ${mb(pack.byteLength)} pack, ${fmt(objects)} objects${pack.byteLength > GIT_PUSH_MAX ? ` (over the ${mb(GIT_PUSH_MAX)} push limit)` : ""}`, () =>
       receivePack({ repo, fs, transaction }, pushBody([[from, to, "refs/heads/main"]], pack)).then((r) => r.text()),
     );
     if (!res.includes("ok refs/heads/main")) throw new Error(`push ${i} failed: ${res}`);

@@ -6,16 +6,23 @@
 // repository's or a person who lost access: refused, as an address that names
 // nothing is.
 import { expect, test } from "@playwright/test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { createGzip } from "node:zlib";
 import { connect } from "./agent";
 import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Cli, Frame, Shell } from "./client";
+import { memoryDuring } from "./memory";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
+const MB = 1024 * 1024;
+/** The limit CodeStorage declares for git (appos.openWeb.maxBody), as its manifest says. */
+const PUSH_MAX: number = JSON.parse(readFileSync(join(repoRoot, "apps/codestorage/manifest.json"), "utf8")).appos.openWeb.maxBody;
+const run = promisify(execFile);
 test.describe.configure({ mode: "serial" });
 const uniq = () => Math.random().toString(36).slice(2, 10);
 const post = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -53,7 +60,7 @@ const withToken = (url: string, token: string) => url.replace("http://", `http:/
 
 /** A CodeStorage app (the real backend), a repository "Demo repo" owned by `sub`, open to the web, with a token. */
 async function setUp(sub = `ada-${uniq()}`) {
-  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: 100 * 1024 * 1024 } } });
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: PUSH_MAX } } });
   const shell = await Shell.as(sub);
   const owner = await Frame.open(shell, app, "1.0.0");
   const repo = `/actor/${(await owner.json("/actors/Repo?name=Demo%20repo", { method: "POST" })).body.id as string}`;
@@ -281,14 +288,15 @@ async function gzipBomb(mb: number): Promise<Uint8Array> {
   const out: Buffer[] = [];
   gz.on("data", (c: Buffer) => out.push(c));
   const done = new Promise((r) => gz.on("end", r));
-  const zeros = Buffer.alloc(1024 * 1024);
+  const zeros = Buffer.alloc(MB);
   for (let i = 0; i < mb; i++) if (!gz.write(zeros)) await new Promise((r) => gz.once("drain", r));
   gz.end();
   await done;
   return new Uint8Array(Buffer.concat(out));
 }
 
-test("a gzip bomb is refused at the cap, to a fetch and to a push, and the repository works on", async () => {
+test("a gzip bomb is refused at the cap with the Worker's memory flat, to a fetch and to a push, and the repository works on", async () => {
+  test.setTimeout(120_000);
   const { url, token, sub } = await setUp();
   const a = join(dir, `bomb-${uniq()}`);
   git(dir, "init", "-q", a);
@@ -298,27 +306,56 @@ test("a gzip bomb is refused at the cap, to a fetch and to a push, and the repos
   git(a, "push", "-q", withToken(url, token), "main");
   // The owner's file token: the agents' path hands back the app's own answer (the open web's turns every 4xx into its 401).
   const agent = await connect(await Shell.as(sub), url);
-  const send = (route: string, body: Uint8Array, auth: string) =>
-    fetch(`${url}/${route}`, {
+  const send = async (route: string, body: Uint8Array, auth: string) => {
+    const res = await fetch(`${url}/${route}`, {
       method: "POST",
       headers: { authorization: auth, "git-protocol": "version=2", "content-type": `application/x-${route}-request`, "content-encoding": "gzip" },
       body: body as BodyInit,
     });
-  // 64 MB of zeros in about 64 KB: a fetch's negotiation gunzips to at most 8 MB.
-  const fetchBomb = await gzipBomb(64);
-  expect(fetchBomb.byteLength).toBeLessThan(1024 * 1024);
-  const refused = await send("git-upload-pack", fetchBomb, `Bearer ${agent.access}`);
-  expect(refused.status).toBe(413);
-  expect(await refused.text()).toContain(`at most ${8 * 1024 * 1024} bytes`);
-  // 160 MB of zeros to receive-pack: past the 100 MB a push may bring.
-  const pushBomb = await gzipBomb(160);
-  const pushRefused = await send("git-receive-pack", pushBomb, `Bearer ${agent.access}`);
-  expect(pushRefused.status).toBe(413);
-  expect(await pushRefused.text()).toContain(`at most ${100 * 1024 * 1024} bytes`);
+    return { status: res.status, text: await res.text() };
+  };
+  // 1000 MB of zeros in under 1 MB. The platform hands upload-pack's body to the app as one part of up to 1 MB, and
+  // streams a push's: either way, gunzipped a kilobyte at a time, it stops at the cap without ever being held. Inflated
+  // whole (the runtime's DecompressionStream does that to each part), the cloud's workerd grew by about 1000 MB.
+  const bomb = await gzipBomb(1000);
+  expect(bomb.byteLength).toBeLessThan(MB);
+  for (const [route, cap] of [["git-upload-pack", 8 * MB], ["git-receive-pack", PUSH_MAX]] as const) {
+    const m = await memoryDuring(() => send(route, bomb, `Bearer ${agent.access}`));
+    expect(m.result.status, route).toBe(413);
+    expect(m.result.text).toContain(`at most ${cap} bytes`);
+    // Other tests share this workerd, so the margin is wide; a bomb inflated whole is four times this.
+    expect(m.grew, `${route}: workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`).toBeLessThan(256);
+  }
   // From the open web, with the repository's own token: refused too (as the address's 401).
-  expect((await send("git-upload-pack", fetchBomb, `Basic ${btoa(`git:${token}`)}`)).status).toBe(401);
+  expect((await send("git-upload-pack", bomb, `Basic ${btoa(`git:${token}`)}`)).status).toBe(401);
   // The repository serves git as before, and nothing moved.
   const b = join(dir, `bomb-clone-${uniq()}`);
   git(dir, "clone", "-q", withToken(url, token), b);
   expect(git(b, "rev-parse", "HEAD").trim()).toBe(git(a, "rev-parse", "HEAD").trim());
+});
+
+test("a push up to the limit CodeStorage declares goes through within a Worker's memory; one past it doesn't", async () => {
+  test.setTimeout(120_000);
+  const { url, token, owner, repo } = await setUp();
+  const remote = withToken(url, token);
+  const a = join(dir, `big-${uniq()}`);
+  git(dir, "init", "-q", a);
+  // Random files (they don't compress, so the pack is their size): one 4 MB file, the rest in 256 KB files.
+  const fill = (prefix: string, bytes: number) => {
+    writeFileSync(join(a, `${prefix}-big.bin`), randomBytes(4 * MB));
+    for (let i = 0; i < (bytes - 4 * MB) / (256 * 1024); i++) writeFileSync(join(a, `${prefix}-${i}.bin`), randomBytes(256 * 1024));
+    git(a, "add", ".");
+    git(a, "commit", "-qm", prefix);
+  };
+  fill("near", PUSH_MAX - MB);
+  const m = await memoryDuring(() => run("git", ["-c", "credential.helper=", "push", "-q", remote, "main"], { cwd: a, env: GIT_ENV }));
+  expect((await owner.json(`${repo}/api/refs`)).body.branches.main).toBe(git(a, "rev-parse", "HEAD").trim());
+  // This is all of workerd (SQLite, the platform's side of the stream, the allocator): about 150 MB for a 12 MB push,
+  // of which the LiveWorker's isolate held about 62 MB. Loose (other tests share it): a 24 MB push took about 320 MB.
+  expect(m.grew, `workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`).toBeLessThan(256);
+  // One more commit whose pack is past the limit: refused, and main stays where it was.
+  const pushed = git(a, "rev-parse", "HEAD").trim();
+  fill("past", PUSH_MAX + MB);
+  gitFails(a, "push", remote, "main");
+  expect((await owner.json(`${repo}/api/refs`)).body.branches.main).toBe(pushed);
 });

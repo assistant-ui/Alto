@@ -103,7 +103,7 @@ are refused (403 `browser`): pages never use tokens here.
   and a CLI's URL refuse it. `caller()` and `passport` read the stamp; `caller()`
   leaves out the grant. `Authorization` and cookies never reach the app. Bodies are capped at 1 MB, as through the
   shell, except git's push at the repository (`POST …/<name>.git/git-receive-pack`): its pack streams to the app up to
-  the limit the build declares for git, `appos.openWeb.maxBody` (CodeStorage: 100 MB), whether or not the file is open
+  the limit the build declares for git, `appos.openWeb.maxBody` (CodeStorage: 12 MB), whether or not the file is open
   to the web, and is 413 past it. A build that declares none keeps 1 MB. SSE streams and WebSockets work.
 - **What comes back:** the app's status and body, without `Set-Cookie` or any `x-appos-*`, with `Cache-Control: no-store`,
   `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`, since it is served at appOS's own origin. The

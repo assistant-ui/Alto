@@ -1,9 +1,10 @@
 // CodeStorage's request bodies (apps/codestorage/backend/body.ts): read with a cap, gunzipped as they stream, so a large
-// body or a small gzip bomb is refused at the cap instead of filling the Worker's 128 MB. Through the real platform:
+// body or a small gzip bomb is refused at the cap instead of filling the Worker's 128 MB. Node's streams hand bodies over
+// in small parts, unlike workerd's, so what the Worker holds is checked through the real platform:
 // tests/cloud/codestorage-git.spec.ts.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createGzip } from "node:zlib";
+import { createGzip, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { BodyTooLarge, GIT_PUSH_MAX, readBody } from "../../apps/codestorage/backend/body";
 
@@ -59,11 +60,28 @@ describe("readBody", () => {
     expect(streamed.seen.bytes).toBeLessThan(MB + 128 * 1024);
   });
 
-  it("gunzips a gzip body, capped on what it gunzips to", async () => {
-    const text = new TextEncoder().encode("0032want 0123456789abcdef0123456789abcdef01234567\n".repeat(1000));
+  it("holds what a sender sent, not what it declared", async () => {
+    // A sender that says 64 MB and stops after 1 KB: what comes back is 1 KB, in a buffer its own size.
+    const body = counted(new Uint8Array(1024).fill(7));
+    const got = await readBody(post(body.stream, { "content-length": String(64 * MB) }), 100 * MB);
+    expect(got).toEqual(new Uint8Array(1024).fill(7));
+    expect(got.buffer.byteLength).toBe(1024);
+  });
+
+  it("gunzips a gzip body, in parts of any size, capped on what it gunzips to", async () => {
+    const text = new TextEncoder().encode("0032want 0123456789abcdef0123456789abcdef01234567\n".repeat(20_000));
     const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
     expect(await readBody(post(gz, { "content-encoding": "gzip" }), MB)).toEqual(text);
+    for (const part of [1, 777, 64 * 1024]) {
+      expect(await readBody(post(counted(new Uint8Array(gz), part).stream, { "content-encoding": "gzip" }), MB)).toEqual(text);
+    }
     await expect(readBody(post(gz, { "content-encoding": "gzip" }), 1000)).rejects.toBeInstanceOf(BodyTooLarge);
+  });
+
+  it("a body that says gzip and isn't, or stops short, is refused in gzip's words", async () => {
+    const gz = gzipSync(new Uint8Array(64 * 1024).map((_, i) => i % 13));
+    await expect(readBody(post(new TextEncoder().encode("not gzip at all"), { "content-encoding": "gzip" }), MB)).rejects.toThrow(/isn't valid gzip: invalid gzip data/);
+    await expect(readBody(post(gz.subarray(0, gz.byteLength - 40), { "content-encoding": "gzip" }), MB)).rejects.toThrow(/isn't valid gzip: unexpected EOF/);
   });
 
   it("a gzip bomb (512 MB of zeros in half a megabyte) stops at the cap, long before its end", async () => {
@@ -75,6 +93,15 @@ describe("readBody", () => {
     // 8 MB of zeros is about 8 KB of gzip; with the stream's read-ahead it stopped within a fraction of the bomb.
     expect(body.seen.bytes).toBeLessThan(bomb.byteLength / 2);
     expect(Date.now() - started).toBeLessThan(5000);
+  }, 30_000);
+
+  it("a gzip bomb in one part (as the platform hands a body to the app) stops at the cap too", async () => {
+    // 1000 MB of zeros in about 1 MB, all of it in one part: gunzipped a kilobyte at a time, never whole.
+    const bomb = gzipSync(new Uint8Array(1000 * MB), { level: 9 });
+    expect(bomb.byteLength).toBeLessThan(MB);
+    const started = Date.now();
+    await expect(readBody(post(bomb, { "content-encoding": "gzip" }), 8 * MB)).rejects.toBeInstanceOf(BodyTooLarge);
+    expect(Date.now() - started).toBeLessThan(1000);
   }, 30_000);
 });
 

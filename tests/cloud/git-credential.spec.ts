@@ -39,7 +39,7 @@ test.beforeAll(async () => {
   const env = { ...process.env, INIT_CWD: repoRoot, APPOS_CODESTORAGE_VERSION: "0.0.0", APPOS_CODESTORAGE_BUILD: "1", APPOS_CODESTORAGE_OUT: built };
   execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/codestorage/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
   backend = readFileSync(join(built, "backend.js"), "utf8");
-  // CodeStorage declares the body limit its git takes (appos.openWeb.maxBody: 100 MB); 2 MB here, to push past both sides.
+  // CodeStorage declares the body limit its git takes (appos.openWeb.maxBody: 12 MB); 2 MB here, to push past both sides.
   app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: PUSH_LIMIT } } });
   ownerShell = await Shell.as(ada);
   owner = await Frame.open(ownerShell, app, "1.0.0");

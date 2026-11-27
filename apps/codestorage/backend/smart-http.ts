@@ -272,7 +272,8 @@ async function storePack(s: Server, pack: Uint8Array) {
   if (sum.some((b, i) => b !== pack[pack.byteLength - 20 + i])) throw new GitError("pack checksum mismatch");
   const count = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
   if (count === 0) return;
-  // As it came: no copy, since the pack is the request's own bytes and a Worker has 128 MB for all of it.
+  // As it came, the request's own bytes. Storing it copies it (SqlFs.writeFile), and indexing reads it back whole while
+  // the body is still held: a push is held about four times over, so its limit (GIT_PUSH_MAX) is what fits 128 MB.
   await s.repo.storePack(pack);
 }
 
