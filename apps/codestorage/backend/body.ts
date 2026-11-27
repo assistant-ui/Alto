@@ -44,17 +44,61 @@ export class BodyTooLarge extends Error {
 /** The body says gzip and isn't, stops short, or is more than one gzip member. */
 export class BadGzip extends Error {}
 
+/** The body came too slowly: past its deadline in all, or too long without a byte. `head` is what came of it first (up to 64 KB, as sent). */
+export class BodyTooSlow extends Error {
+  readonly head: Uint8Array;
+  constructor(message: string, head: Uint8Array) {
+    super(message);
+    this.head = head;
+  }
+}
+
+/** How long a body may take to arrive in all, and how long it may go without a byte. */
+export interface Deadline {
+  totalMs: number;
+  idleMs: number;
+}
+
+/** What the body's first 64 KB are kept for: a refusal in git's words needs a push's commands. */
+const HEAD_KEPT = 64 * 1024;
+
 /**
- * The start of a body as it came (not gunzipped), up to where `enough` says it has what it needs or `max` bytes; the
- * rest is left unread. For an answer that needs only the start (a push's commands, before its pack).
+ * `reader`'s next part, unless the body is past `deadline` (it started at `start`): then it's cancelled, and
+ * BodyTooSlow (with `head`).
  */
-export async function readHead(request: Request, max: number, enough: (head: Uint8Array) => boolean): Promise<Uint8Array> {
+async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: number, deadline: Deadline | undefined, head: () => Uint8Array) {
+  if (!deadline) return reader.read();
+  const left = start + deadline.totalMs - Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), Math.max(0, Math.min(left, deadline.idleMs)))));
+  try {
+    const got = await Promise.race([reader.read(), late]);
+    if (got !== "late") return got;
+  } finally {
+    clearTimeout(timer);
+  }
+  await reader.cancel("too slow").catch(() => {});
+  const why = Date.now() - start >= deadline.totalMs ? `took more than ${deadline.totalMs / 1000} s to arrive` : `went ${deadline.idleMs / 1000} s without a byte`;
+  throw new BodyTooSlow(`This request's body ${why}.`, head());
+}
+
+/**
+ * The start of a body as it came (not gunzipped), up to where `enough` says it has what it needs or `max` bytes, or
+ * what came by `deadline`; the rest is left unread. For an answer that needs only the start (a push's commands, before
+ * its pack).
+ */
+export async function readHead(request: Request, max: number, enough: (head: Uint8Array) => boolean, deadline?: Deadline): Promise<Uint8Array> {
   if (!request.body) return new Uint8Array();
   const reader = request.body.getReader();
   let head = new Uint8Array();
+  const start = Date.now();
   try {
     while (head.byteLength < max && !enough(head)) {
-      const { done, value } = await reader.read();
+      const got = await nextPart(reader, start, deadline, () => head).catch((e: unknown) => {
+        if (e instanceof BodyTooSlow) return { done: true as const, value: undefined };
+        throw e;
+      });
+      const { done, value } = got;
       if (done) break;
       const more = new Uint8Array(Math.min(max, head.byteLength + value.byteLength));
       more.set(head);
@@ -69,10 +113,11 @@ export async function readHead(request: Request, max: number, enough: (head: Uin
 
 /**
  * The body's bytes (gunzipped when it says `Content-Encoding: gzip`), at most `max` of them; BodyTooLarge past that,
- * BadGzip for gzip it can't take. A declared length past `max` is refused before any of it is read. Otherwise the
- * parts are kept as they come (a slow sender holds only what it has sent) and joined at the end.
+ * BadGzip for gzip it can't take, BodyTooSlow if it comes slower than `deadline`. A declared length past `max` is
+ * refused before any of it is read. Otherwise the parts are kept as they come (a slow sender holds only what it has
+ * sent) and joined at the end.
  */
-export async function readBody(request: Request, max: number): Promise<Uint8Array> {
+export async function readBody(request: Request, max: number, deadline?: Deadline): Promise<Uint8Array> {
   if (!request.body) return new Uint8Array();
   const gzip = (request.headers.get("content-encoding") ?? "").trim().toLowerCase() === "gzip";
   if (!gzip && Number(request.headers.get("content-length")) > max) {
@@ -99,6 +144,10 @@ export async function readBody(request: Request, max: number): Promise<Uint8Arra
     };
   }
   const reader = request.body.getReader();
+  const start = Date.now();
+  /** The body's start as sent, for a refusal (BodyTooSlow). */
+  let head = new Uint8Array();
+  const headOf = () => head;
   let fed = 0;
   /** The last 4 bytes of gzip: its trailer's length of what it gunzips to. */
   const tail = new Uint8Array(4);
@@ -131,10 +180,16 @@ export async function readBody(request: Request, max: number): Promise<Uint8Arra
   };
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await nextPart(reader, start, deadline, headOf);
       if (done) {
         if (gunzip) gunzipped(new Uint8Array(), true);
         break;
+      }
+      if (head.byteLength < HEAD_KEPT) {
+        const more = new Uint8Array(Math.min(HEAD_KEPT, head.byteLength + value.byteLength));
+        more.set(head);
+        more.set(value.subarray(0, more.byteLength - head.byteLength), head.byteLength);
+        head = more;
       }
       if (gunzip) gunzipped(value);
       else keep(value);

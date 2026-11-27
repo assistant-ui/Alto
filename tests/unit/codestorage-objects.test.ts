@@ -9,10 +9,13 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { zlibSync } from "fflate";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { HEAVY, heavy } from "../../apps/codestorage/backend/gate";
-import { PackObjects, READ, ReadTooMuch } from "../../apps/codestorage/backend/objects";
+import { FETCH } from "../../apps/codestorage/backend/fetch";
+import { HEAVY, heavy, sending } from "../../apps/codestorage/backend/gate";
+import { PackObjects, READ, ReadTooMuch, TYPE_FILL } from "../../apps/codestorage/backend/objects";
 import { Sha1 } from "../../apps/codestorage/backend/sha1";
 import { concat, DELIM, FLUSH, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
@@ -27,6 +30,8 @@ vi.mock("cloudflare:workers", () => ({
   },
 }));
 const { Repo } = await import("../../apps/codestorage/backend/index");
+v8.setFlagsFromString("--expose-gc");
+const gc = vm.runInNewContext("gc") as () => void;
 
 const MB = 1024 * 1024;
 const PACKS = `${GITDIR}/objects/pack`;
@@ -235,7 +240,8 @@ describe("a pack made as it's sent", () => {
   const limits = { ...HEAVY };
   afterEach(() => Object.assign(HEAVY, limits));
 
-  it("holds the isolate's gate for heavy work until it's sent, and is cut off past HEAVY.holdMs", async () => {
+  it("is planned in a turn at the gate, then sent outside it from a place of its own, which an answer left unread loses", async () => {
+    // The review's: a clone read slowly held the gate 2 minutes, and every other push and clone was "busy" meanwhile.
     const src = history(10);
     const w = liveWorker();
     const head = text(src, "rev-parse", "HEAD");
@@ -245,16 +251,16 @@ describe("a pack made as it's sent", () => {
       return w.call("/git-upload-pack", { method: "POST", body: body as BodyInit });
     };
     const res = await ask();
-    expect(heavy.busy).toBe(true);
+    expect([heavy.busy, sending.size]).toEqual([false, 1]);
     await res.arrayBuffer();
-    expect(heavy.busy).toBe(false);
-    // Not read: let go, and cut off.
-    HEAVY.holdMs = 100;
+    expect(sending.size).toBe(0);
+    // Not read: cut off once it's gone HEAVY.streamIdleMs unread, and its place freed.
+    HEAVY.streamIdleMs = 100;
     const stalled = await ask();
-    expect(heavy.busy).toBe(true);
-    await new Promise((r) => setTimeout(r, 150));
-    expect(heavy.busy).toBe(false);
-    await expect(stalled.arrayBuffer()).rejects.toThrow("This answer took too long to send.");
+    expect(sending.size).toBe(1);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sending.size).toBe(0);
+    await expect(stalled.arrayBuffer()).rejects.toThrow("This answer wasn't read for too long.");
   });
 
   it("as a bundle out: the repository whole, which stock git clones", async () => {
@@ -373,14 +379,16 @@ describe("reading", () => {
     const store = new PackObjects(sql, fs);
     expect(blobId(store.object(tip).bytes)).toBe(tip);
     expect(store.spent).toBeGreaterThan(400 * 64 * 1024);
-    // Through the app's call, a request's budget: refused with 413 and why; within it, the file.
+    // Through the app's call, a request's budget: refused with 413 and why; within it, the file. (The tip in a
+    // commit on main, so a ref reaches it.)
+    const commit = await (await GitRepo.open(fs, undefined, store)).commit({ branch: "main", message: "Tip", author: { name: "Ada", email: "ada@example.com" }, changes: new Map([["tip.bin", { oid: tip }]]) });
     const w = liveWorker(db);
     READ.budget = 16 * MB;
-    const refused = await w.call(`/api/blob/${tip}`);
+    const refused = await w.call(`/api/file?commit=${commit}&path=tip.bin`);
     expect(refused.status).toBe(413);
     expect(await refused.json()).toEqual({ error: "too-much", message: "this repository's objects are more work to read than one request may be" });
     READ.budget = budget;
-    expect((await (await w.call(`/api/blob/${tip}`)).arrayBuffer()).byteLength).toBe(64 * 1024);
+    expect((await (await w.call(`/api/file?commit=${commit}&path=tip.bin`)).arrayBuffer()).byteLength).toBe(64 * 1024);
   });
 
   it("an object two packs hold is read from the one it's least deep in: a chain grown a thin push at a time stays a push deep", async () => {
@@ -404,6 +412,222 @@ describe("reading", () => {
     }
     expect(Number(w.rows(`SELECT MAX(depth) AS d FROM git_objects`)[0].d)).toBeLessThanOrEqual(10);
     expect(await (await w.call(`/api/file?commit=${from}&path=f.txt`)).text()).toBe(lines.join("\n"));
+  });
+});
+
+describe("what no ref reaches (from the review of AUI-449)", () => {
+  it("a deleted branch's commit and secret blob, wanted by id or asked for by the app: refused; what a ref reaches, served", async () => {
+    const src = history(5);
+    const w = liveWorker();
+    const head = text(src, "rev-parse", "HEAD");
+    expect(await push(w, src, ZERO_OID, head, [])).toContain("ok refs/heads/main");
+    sh(src, ["checkout", "-q", "-b", "oops"]);
+    writeFileSync(join(src, "secret.txt"), `token ${randomBytes(16).toString("hex")}\n`);
+    sh(src, ["add", "."]);
+    sh(src, ["commit", "-q", "-m", "oops"]);
+    const oops = text(src, "rev-parse", "HEAD");
+    const secret = text(src, "rev-parse", "HEAD:secret.txt");
+    expect(await push(w, src, ZERO_OID, oops, [head], "oops")).toContain("ok refs/heads/oops");
+    expect(await push(w, src, oops, ZERO_OID, [], "oops")).toContain("ok refs/heads/oops");
+    // By git, by id: git's "not our ref".
+    for (const want of [oops, secret]) expect((await fetchPack(w, [want], [head])).said).toContain(`ERR upload-pack: not our ref ${want}`);
+    // By the app's calls about that commit, or that blob.
+    for (const path of [`/api/blob/${secret}?commit=${oops}`, `/api/file?commit=${oops}&path=secret.txt`, `/api/commit/${oops}`, `/api/changes/${oops}`, `/api/tree?commit=${oops}`, `/api/last?commit=${oops}`]) {
+      expect((await w.call(path)).status, path).toBe(404);
+    }
+    expect((await w.call(`/api/blob/${secret}`)).status).toBe(400);
+    expect((await w.call("/api/branch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "back", from: oops }) })).status).toBe(404);
+    // A commit main reaches but isn't its tip: wanted, and asked about, as before.
+    const older = text(src, "rev-parse", "main~2");
+    const got = gitTakes((await fetchPack(w, [older])).pack);
+    expect(got.oids).toEqual(objectsOf(src, older));
+    expect((await w.call(`/api/commit/${older}`)).status).toBe(200);
+    const change = ((await (await w.call(`/api/changes/${head}`)).json()) as { after?: string }[]).find((c) => c.after)!;
+    expect((await w.call(`/api/blob/${change.after}?commit=${head}`)).status).toBe(200);
+    // A blob of a commit main reaches, but not one of its changes: refused (the commit names what may be read).
+    expect((await w.call(`/api/blob/${secret}?commit=${head}`)).status).toBe(404);
+  });
+});
+
+describe("the read budget, a request's own (from the review of AUI-449)", () => {
+  const was = READ.budget;
+  afterEach(() => void (READ.budget = was));
+
+  it("a clone past it is refused in git's words, the next one too (not a 500), requests between its reads don't start it again", async () => {
+    const dir = tmpDir();
+    sh(dir, ["init", "-q", "-b", "main"]);
+    for (let c = 0; c < 20; c++) {
+      writeFileSync(join(dir, `r${c}.bin`), randomBytes(200 * 1024));
+      sh(dir, ["add", "."]);
+      sh(dir, ["commit", "-q", "-m", `c${c}`]);
+    }
+    const head = text(dir, "rev-parse", "HEAD");
+    const w = liveWorker();
+    expect(await push(w, dir, ZERO_OID, head, [])).toContain("ok refs/heads/main");
+    // A pack of 4 MB, some 32 MB of budget to send.
+    READ.budget = 16 * MB;
+    const clone = async (between: boolean) => {
+      const body = concat([pkt("command=fetch\n"), DELIM, pkt(`want ${head}\n`), pkt("done\n"), FLUSH]);
+      const res = await w.call("/git-upload-pack", { method: "POST", body: body as BodyInit });
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      const parts: Uint8Array[] = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        if (between) await (await w.call("/api/refs")).text();
+      }
+      return new TextDecoder().decode(concat(parts));
+    };
+    for (const between of [false, false, true]) expect(await clone(between)).toContain("this repository's objects are more work to read than one request may be");
+    READ.budget = was;
+    expect(await clone(true)).not.toContain("more work to read");
+    expect(gitTakes((await fetchPack(w, [head])).pack).oids).toEqual(objectsOf(dir, head));
+  });
+});
+
+describe("a clone of many objects (from the review of AUI-449)", () => {
+  const was = { ...FETCH };
+  afterEach(() => Object.assign(FETCH, was));
+
+  /** A history of `n` commits made by git fast-import, each a commit of its own (one file, once), pushed in parts of 20k. */
+  async function tiny(n: number) {
+    const dir = tmpDir();
+    sh(dir, ["init", "-q", "-b", "main"]);
+    const lines: string[] = ["blob", "mark :1", "data 2", "x", ""];
+    for (let c = 0; c < n; c++) lines.push("commit refs/heads/main", `committer A <a@x> ${1_700_000_000 + c} +0000`, `data ${String(c).length}`, String(c), ...(c === 0 ? ["M 100644 :1 f"] : []), "");
+    sh(dir, ["fast-import", "--quiet"], lines.join("\n"));
+    const revs = text(dir, "rev-list", "--reverse", "main").split("\n");
+    const w = liveWorker();
+    let prev = ZERO_OID;
+    for (let at = 19_999; ; at += 20_000) {
+      const to = revs[Math.min(at, revs.length - 1)];
+      expect(await push(w, dir, prev, to, prev === ZERO_OID ? [] : [prev])).toContain("ok refs/heads/main");
+      prev = to;
+      if (at >= revs.length - 1) break;
+    }
+    return { w, dir, head: prev };
+  }
+
+  it("holds some 50 bytes an object while it's worked out and sent, and past FETCH.objects is refused in git's words", { timeout: 120_000 }, async () => {
+    // The review's: 300k tiny commits took 7.7 s and held 178 MB more, the walk's sets of hex ids some 600 bytes a commit.
+    const { w, dir, head } = await tiny(40_000);
+    gc();
+    const base = process.memoryUsage().heapUsed + process.memoryUsage().arrayBuffers;
+    let peak = 0;
+    const digest = Sha1.prototype.update;
+    let calls = 0;
+    Sha1.prototype.update = function (this: Sha1, data: Uint8Array) {
+      if (++calls % 4 === 0) {
+        gc();
+        peak = Math.max(peak, process.memoryUsage().heapUsed + process.memoryUsage().arrayBuffers - base);
+      }
+      return digest.call(this, data);
+    };
+    let got: Awaited<ReturnType<typeof fetchPack>>;
+    const t = performance.now();
+    try {
+      got = await fetchPack(w, [head]);
+    } finally {
+      Sha1.prototype.update = digest;
+    }
+    console.log(`40k commits: clone ${Math.round(performance.now() - t)} ms, ${(peak / MB).toFixed(1)} MB more alive at most`);
+    // The 40k objects' plan and the pack as it's read, made 256 KB at a time; the store's kept parts and objects
+    // (24 MB) were in use before.
+    expect(peak).toBeLessThan(16 * MB);
+    expect(gitTakes(got.pack).oids).toEqual(objectsOf(dir, head));
+    FETCH.objects = 10_000;
+    expect((await fetchPack(w, [head])).said).toContain("ERR this fetch would send more than 10000 objects: fetch a branch at a time");
+  });
+});
+
+describe("the walk of a fetch (from the review of AUI-449)", () => {
+  it("of a history with merges and clocks that run backwards: what the client ends with is whole, thin or not", { timeout: 120_000 }, async () => {
+    const dir = tmpDir();
+    sh(dir, ["init", "-q", "-b", "main"]);
+    let t = 1_700_000_000;
+    const commit = (msg: string, when: number) => {
+      writeFileSync(join(dir, `f${msg.length % 7}.txt`), `${msg}\n${"z".repeat((msg.length * 37) % 500)}\n`);
+      execFileSync("mkdir", ["-p", join(dir, `dir${msg.length % 3}`)]);
+      writeFileSync(join(dir, `dir${msg.length % 3}/g.txt`), `${msg} in a folder\n`);
+      sh(dir, ["add", "."]);
+      execFileSync("git", ["commit", "-q", "-m", msg], { cwd: dir, env: { ...GIT_ENV, GIT_AUTHOR_DATE: `${when} +0000`, GIT_COMMITTER_DATE: `${when} +0000` } });
+    };
+    for (let i = 0; i < 30; i++) commit(`main ${i}`, (t += 100));
+    sh(dir, ["checkout", "-q", "-b", "side", "HEAD~15"]);
+    // The side branch's clocks run backwards: each commit older than its parent.
+    for (let i = 0; i < 10; i++) commit(`side ${i} ${"q".repeat(i)}`, 1_600_000_000 - i * 1000);
+    sh(dir, ["checkout", "-q", "main"]);
+    execFileSync("git", ["merge", "-q", "--no-edit", "-X", "theirs", "side"], { cwd: dir, env: { ...GIT_ENV, GIT_COMMITTER_DATE: `${(t += 100)} +0000` } });
+    for (let i = 0; i < 5; i++) commit(`after ${i}`, (t += 100));
+    const head = text(dir, "rev-parse", "HEAD");
+    const w = liveWorker();
+    expect(await push(w, dir, ZERO_OID, head, [])).toContain("ok refs/heads/main");
+    for (const old of ["HEAD~6", "side", "side~5"]) {
+      const oldId = text(dir, "rev-parse", old);
+      for (const thin of [false, true]) {
+        const into = tmpDir();
+        sh(into, ["init", "-q", "--bare"]);
+        sh(into, ["fetch", "-q", dir, `${oldId}:refs/heads/old`]);
+        gitTakes((await fetchPack(w, [head], [oldId], thin ? ["thin-pack"] : [])).pack, into);
+        sh(into, ["update-ref", "refs/heads/main", head]);
+        sh(into, ["fsck", "--no-dangling", "--connectivity-only"]);
+      }
+    }
+  });
+
+  it("a pushed commit whose parent isn't stored, and a client that has a commit on that parent too: the fetch goes on", async () => {
+    // The review's: the edge's parent read as known when it was never read, and the fetch crashed.
+    const dir = tmpDir();
+    sh(dir, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(dir, "p.txt"), "p\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-q", "-m", "P"]);
+    const p = text(dir, "rev-parse", "HEAD");
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-q", "-m", "A"]);
+    const a = text(dir, "rev-parse", "HEAD");
+    sh(dir, ["checkout", "-q", "-b", "c", p]);
+    writeFileSync(join(dir, "c.txt"), "c\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "-q", "-m", "C"]);
+    const c = text(dir, "rev-parse", "HEAD");
+    // A and C pushed without P (a shallow repository's push).
+    const w = liveWorker();
+    expect(await push(w, dir, ZERO_OID, a, [p], "a")).toContain("ok refs/heads/a");
+    expect(await push(w, dir, ZERO_OID, c, [p, a], "c")).toContain("ok refs/heads/c");
+    const got = await fetchPack(w, [c], [a]);
+    expect(got.error).toBe("");
+    expect(got.progress).toMatch(/codestorage: \d+ objects/);
+  });
+});
+
+describe("types of rows made from an index (from the review of AUI-449)", () => {
+  const was = { ...TYPE_FILL };
+  afterEach(() => Object.assign(TYPE_FILL, was));
+
+  it("are filled in a few at a time, each request a few more, until none is left", async () => {
+    // A thin pack's ref-deltas on objects of a pack before it, both stored before the store: their types come from
+    // the first pack's rows, one level of each chain a step.
+    const src = history(20);
+    const head = text(src, "rev-parse", "HEAD");
+    const db = new DatabaseSync(":memory:");
+    const fs = new SqlFs(sqlOf(db));
+    await GitRepo.open(fs);
+    const base = await storedBefore(fs, new Uint8Array(sh(src, ["pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"], `${head}~8\n`)));
+    await storedBefore(fs, new Uint8Array(sh(src, ["pack-objects", "--revs", "--stdout", "-q", "--thin"], `${head}\n^${head}~8\n`)), base);
+    fs.writeSync(`${GITDIR}/refs/heads/main`, `${head}\n`);
+    Object.assign(TYPE_FILL, { step: 1, steps: 1 });
+    const w = liveWorker(db);
+    const untyped = () => Number(w.rows(`SELECT COUNT(*) AS n FROM git_objects WHERE type IS NULL`)[0].n);
+    expect(await (await w.call(`/api/file?commit=${head}&path=file1.txt`)).text()).toBe(readFileSync(join(src, "file1.txt"), "utf8"));
+    const left = untyped();
+    expect(left).toBeGreaterThan(0);
+    for (let i = 0; i < 200 && untyped(); i++) await (await w.call("/api/refs")).text();
+    expect(untyped()).toBe(0);
+    expect(left).toBeGreaterThan(1);
   });
 });
 

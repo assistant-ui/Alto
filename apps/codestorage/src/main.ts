@@ -1136,8 +1136,8 @@ function diffBlocks(add: number, del: number) {
   return el("span", { className: "blocks", ariaHidden: "true" }, ...Array.from({ length: 5 }, (_, i) => el("span", { className: i < green ? "add" : i < green + red ? "del" : "" })));
 }
 
-async function fileDiff(f: FileChange): Promise<{ node: HTMLElement; add: number; del: number }> {
-  const read = (oid?: string) => (oid ? repo.readBlob(oid) : Promise.resolve(new Uint8Array()));
+async function fileDiff(f: FileChange, commit: string): Promise<{ node: HTMLElement; add: number; del: number }> {
+  const read = (oid?: string) => (oid ? repo.readBlob(oid, commit) : Promise.resolve(new Uint8Array()));
   const [a, b] = await Promise.all([read(f.before), read(f.after)]);
   const ta = asText(a);
   const tb = asText(b);
@@ -1174,7 +1174,7 @@ async function fileDiff(f: FileChange): Promise<{ node: HTMLElement; add: number
 async function commitView(oid: string): Promise<HTMLElement> {
   const c = await repo.readCommit(oid);
   const files = await repo.changesIn(oid);
-  const diffs = await Promise.all(files.map(fileDiff));
+  const diffs = await Promise.all(files.map((f) => fileDiff(f, oid)));
   const [subject, ...rest] = c.commit.message.trim().split("\n");
   const body = rest.join("\n").trim();
   const a = c.commit.author;

@@ -11,10 +11,13 @@
 // What a request reads is counted, as taking in a pack is (src/pack.ts), and bounded: every byte inflated, read or
 // made from a delta, each time, and OBJECT_COST an object. A chain of deltas is made from the nearest object made
 // already: up to it, then down. An object stored in more than one pack is read from the place it's least deep, so a
-// chain never runs from one pack into another (a pack is stored whole) and is never deeper than DEPTH_MAX.
+// chain never runs from one pack into another (a pack is stored whole) and is never deeper than DEPTH_MAX. The count
+// is the request's own (Budget, carried by AsyncLocalStorage to everything the request starts, and by a pack sent as
+// it's made to each part of it), so no other request starts it again or uses it up.
 //
 // The parts and the objects made are kept across requests, by the isolate, within PARTS_KEPT and MADE_KEPT bytes:
 // a pack never changes once stored (it's named by its SHA-1), nor does an object.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { unzlibSync } from "fflate";
 import { GITDIR, OBJECT_MAX, type ObjectType, type PackedObjects } from "../src/git";
 import { BLOCK_COST, EntryReader, entryAt, INFLATE_COST, OBJECT_COST, OFS_DELTA, READ_COST, REF_DELTA, TYPES, type PackEntries } from "../src/pack";
@@ -24,23 +27,44 @@ const MB = 1024 * 1024;
 const PACKS = `${GITDIR}/objects/pack`;
 
 /**
- * The most reading one request may be, counted as PACK_BUDGET is (src/pack.ts): twice a push's, for a clone reads
- * every commit and tree of the history and sends every object.
+ * The most reading one request may be, counted as PACK_BUDGET is (src/pack.ts): about 3 s of CPU (a request has 5),
+ * for a clone reads every commit and tree of the history and sends every object.
  */
-export const READ = { budget: 4096 * MB };
+export const READ = { budget: 8192 * MB };
 /** Pack parts kept by the isolate, for every repository it runs. */
 export const PARTS_KEPT = 16 * MB;
 /** Objects made kept by the isolate (each at most a quarter of it), for every repository it runs. */
 export const MADE_KEPT = 8 * MB;
 /** The deepest chain of deltas read: chains stored before DEPTH_MAX may be deeper. */
 const CHAIN_MAX = 10_000;
+/** Rows whose type their base gives, filled in at a time, and steps of it a request (see #backfill). */
+export const TYPE_FILL = { step: 5000, steps: 20 };
 
-/** Reading this request asked for is more work than one request may be. */
+/** Reading this request asked for is more work than one request may be. `fatal`: no read takes it for "not there" (src/git.ts). */
 export class ReadTooMuch extends Error {
-  constructor() {
-    super("this repository's objects are more work to read than one request may be");
+  readonly fatal = true;
+  constructor(message = "this repository's objects are more work to read than one request may be") {
+    super(message);
   }
 }
+
+/** What one request may read, and what it has. */
+export class Budget {
+  spent = 0;
+  constructor(readonly limit: number) {}
+
+  /** Counts `bytes` and `objects` (OBJECT_COST each), before the work; ReadTooMuch past the limit. */
+  spend(bytes: number, objects = 0) {
+    this.spent += bytes + objects * OBJECT_COST;
+    if (this.spent > this.limit) throw new ReadTooMuch();
+  }
+}
+
+const requests = new AsyncLocalStorage<Budget>();
+/** `fn` (and all it starts) counted against `budget`. */
+export const withBudget = <T>(budget: Budget | undefined, fn: () => T): T => (budget ? requests.run(budget, fn) : fn());
+/** The budget of the request running now, if it has one. */
+export const budgetNow = (): Budget | undefined => requests.getStore();
 
 /** Least recently used first, at most `max` bytes in all; nothing over a quarter of that. */
 class Kept<V> {
@@ -112,9 +136,11 @@ export class PackObjects implements PackedObjects {
   readonly #reader = new EntryReader(OBJECT_MAX);
   #paths = new Map<number, string>();
   #ready = false;
+  /** Rows a base in another pack would give a type to may be left (#backfill). */
+  #typesLeft = false;
   #last?: [string, Row | undefined];
-  /** What this request has read so far, as READ.budget counts it. */
-  spent = 0;
+  /** The budget for reads outside any request's (a test's): `budget`, or READ's. */
+  #own: Budget;
 
   constructor(
     private sql: Sql,
@@ -122,20 +148,34 @@ export class PackObjects implements PackedObjects {
     private transaction: <T>(fn: () => T) => T = (fn) => fn(),
     private budget?: number,
   ) {
+    this.#own = new Budget(budget ?? READ.budget);
     sql.exec(`CREATE TABLE IF NOT EXISTS git_packs (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL)`);
     sql.exec(
       `CREATE TABLE IF NOT EXISTS git_objects (oid BLOB PRIMARY KEY, pack INTEGER NOT NULL, at INTEGER NOT NULL, len INTEGER NOT NULL, type INTEGER, depth INTEGER NOT NULL, base BLOB) WITHOUT ROWID`,
     );
+    // The rows still without a type, found without a scan of them all.
+    sql.exec(`CREATE INDEX IF NOT EXISTS git_objects_untyped ON git_objects (oid) WHERE type IS NULL`);
   }
 
-  /** Counts `bytes` and `objects` against the budget (READ's, unless one was given), before the work. */
+  /** The budget reads count against now: the running request's, else the store's own. */
+  #budget(): Budget {
+    return requests.getStore() ?? this.#own;
+  }
+
+  /** What's been read against the budget now. */
+  get spent(): number {
+    return this.#budget().spent;
+  }
+
+  /** Counts `bytes` and `objects` against the budget now, before the work. */
   spend(bytes: number, objects = 0) {
-    this.spent += bytes + objects * OBJECT_COST;
-    if (this.spent > (this.budget ?? READ.budget)) throw new ReadTooMuch();
+    this.#budget().spend(bytes, objects);
   }
 
+  /** A request is done: the store's own budget starts again (each request has one of its own), and more types are filled in if some are left. */
   reset() {
-    this.spent = 0;
+    this.#own = new Budget(this.budget ?? READ.budget);
+    if (this.#typesLeft) this.#typesLeft = !this.#backfill();
   }
 
   has(oid: string): boolean {
@@ -156,19 +196,24 @@ export class PackObjects implements PackedObjects {
     return row;
   }
 
-  /** The rows of each of `oids` a pack holds, by id: up to 100 a statement, the most a Durable Object's SQLite binds. */
-  rows(oids: string[]): Map<string, Row> {
+  /**
+   * For each of the ids `idOf(0)` to `idOf(count - 1)` (20 bytes each) a pack holds: `row(k, pack, at, len, base)`,
+   * `k` its place. Up to 100 ids a statement, the most a Durable Object's SQLite binds.
+   */
+  eachRow(count: number, idOf: (k: number) => Uint8Array, row: (k: number, pack: number, at: number, len: number, base: Uint8Array | undefined) => void) {
     this.#ensure();
-    const out = new Map<string, Row>();
-    for (let i = 0; i < oids.length; i += 100) {
-      const some = oids.slice(i, i + 100);
-      const found = this.sql.exec(`SELECT oid, pack, at, len, type, depth, base FROM git_objects WHERE oid IN (${some.map(() => "?").join(",")})`, ...some.map((o) => bytesOf(o))).toArray();
-      for (const r of found) {
-        const oid = hexOf(blob(r.oid)!);
-        out.set(oid, this.#rowOf(oid, r));
+    for (let i = 0; i < count; i += 100) {
+      const some: Uint8Array[] = [];
+      const at = new Map<string, number>();
+      for (let k = i; k < Math.min(count, i + 100); k++) {
+        const id = idOf(k).slice();
+        some.push(id);
+        at.set(hexOf(id), k);
+      }
+      for (const r of this.sql.exec(`SELECT oid, pack, at, len, base FROM git_objects WHERE oid IN (${some.map(() => "?").join(",")})`, ...some).toArray()) {
+        row(at.get(hexOf(blob(r.oid)!))!, Number(r.pack), Number(r.at), Number(r.len), blob(r.base));
       }
     }
-    return out;
   }
 
   #rowOf(oid: string, r: Record<string, unknown>): Row {
@@ -185,8 +230,11 @@ export class PackObjects implements PackedObjects {
     return this.object(oid);
   }
 
-  /** `oid` made: from the nearest object of its chain already made (or whole), down. Throws if no pack holds it. */
-  object(oid: string): Made {
+  /**
+   * `oid` made: from the nearest object of its chain already made (or whole), down. Throws if no pack holds it. Kept
+   * for the next read, with the bases it was made from, unless `once` (a commit a fetch's walk reads, and no other).
+   */
+  object(oid: string, once = false): Made {
     const key = `${this.#id}:${oid}`;
     const hit = made.get(key);
     if (hit) return hit;
@@ -222,7 +270,7 @@ export class PackObjects implements PackedObjects {
         this.spend(bytes.byteLength);
         next = { type: base.type, bytes };
       }
-      made.set(`${this.#id}:${row.oid}`, next, next.bytes.byteLength + 256);
+      if (!(once && k === 0)) made.set(`${this.#id}:${row.oid}`, next, next.bytes.byteLength + 256);
       base = next;
     }
     return base!;
@@ -316,15 +364,29 @@ export class PackObjects implements PackedObjects {
     const known = new Set(this.sql.exec(`SELECT name FROM git_packs`).toArray().map((r) => r.name as string));
     const names = this.fs.listSync(PACKS).flatMap((f) => (f.endsWith(".idx") ? [f.slice(0, -4)] : []));
     const missing = names.filter((n) => !known.has(n) && this.fs.sizeSync(`${PACKS}/${n}.pack`) !== undefined);
+    // Each pack's rows in a transaction of its own: one stopped partway is made again next time, whole.
     for (const name of missing) this.transaction(() => this.#fromIdx(name));
-    // Types a ref-delta's base in another pack gives.
-    if (missing.length) {
-      for (let i = 0; i < CHAIN_MAX; i++) {
-        this.sql.exec(`UPDATE git_objects SET type = (SELECT b.type FROM git_objects b WHERE b.oid = git_objects.base) WHERE type IS NULL AND base IS NOT NULL`);
-        if (!this.sql.exec(`SELECT 1 FROM git_objects WHERE type IS NULL AND base IN (SELECT oid FROM git_objects WHERE type IS NOT NULL) LIMIT 1`).toArray().length) break;
-      }
-    }
     this.#ready = true;
+    this.#typesLeft = !this.#backfill();
+  }
+
+  /**
+   * Types a ref-delta's base in another pack gives (rows made from an index before the pack under them had rows):
+   * TYPE_FILL.step rows at a time, at most TYPE_FILL.steps steps a request (once when packs are first indexed, again at the end
+   * of each request while some are left); whether none that could be is left. Rows left without one are found later,
+   * and read all the same meanwhile (an object's type is its chain's whole object's).
+   */
+  #backfill(): boolean {
+    for (let i = 0; i < TYPE_FILL.steps; i++) {
+      const done = this.sql
+        .exec(
+          `UPDATE git_objects SET type = (SELECT b.type FROM git_objects b WHERE b.oid = git_objects.base) WHERE oid IN (SELECT o.oid FROM git_objects o JOIN git_objects b ON b.oid = o.base WHERE o.type IS NULL AND b.type IS NOT NULL LIMIT ?) RETURNING oid`,
+          TYPE_FILL.step,
+        )
+        .toArray().length;
+      if (!done) return true;
+    }
+    return false;
   }
 
   /** Rows for pack `name` from its index and the header of each of its entries. */

@@ -9,7 +9,7 @@
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
 import { GITDIR, OID, ZERO_OID, type Repo } from "../src/git";
-import { objectsToSend, packOf } from "./fetch";
+import { objectsToSend, packOf, reach, TooManyObjects } from "./fetch";
 import { ReadTooMuch, type PackObjects } from "./objects";
 import type { SqlFs } from "./sqlfs";
 
@@ -195,7 +195,29 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
   const haves = args.filter((a) => a.startsWith("have ")).map((a) => a.slice(5));
   const done = args.includes("done");
   const answer = (parts: Uint8Array[]) => result("upload-pack", parts);
-  for (const w of wants) if (!OID.test(w) || !(await s.repo.typeOf(w))) return answer([pkt(`ERR upload-pack: not our ref ${w}\n`), FLUSH]);
+  const refused = (e: unknown) => {
+    // git prints "remote error: …".
+    const why = e instanceof ReadTooMuch && !(e instanceof TooManyObjects) ? `${e.message}: fetch a branch at a time` : e instanceof Error ? e.message : String(e);
+    return answer([pkt(`ERR ${why.replace(/\n/g, " ").slice(0, 300)}\n`), FLUSH]);
+  };
+  // Only what a ref reaches, as git upload-pack has it: a ref's own object (or a tag's, peeled), else a commit one
+  // reaches. A deleted branch's commits and blobs aren't anyone's to fetch, even by id.
+  const notOurs = (w: string) => answer([pkt(`ERR upload-pack: not our ref ${w}\n`), FLUSH]);
+  for (const w of wants) if (!OID.test(w) || !(await s.repo.typeOf(w))) return notOurs(w);
+  const refs = await s.repo.refs();
+  const tips = new Set(refs.map(([oid]) => oid));
+  for (const [oid, name] of refs) if (name.startsWith("refs/tags/") && (await s.repo.typeOf(oid)) === "tag") tips.add(await peeled(s, oid));
+  const others = wants.filter((w) => !tips.has(w));
+  if (others.length) {
+    for (const w of others) if ((await s.repo.typeOf(w)) !== "commit") return notOurs(w);
+    let reached: Set<string>;
+    try {
+      reached = await reach(s.repo, s.objects, [...tips], others);
+    } catch (e) {
+      return refused(e);
+    }
+    for (const w of others) if (!reached.has(w)) return notOurs(w);
+  }
   const common: string[] = [];
   for (const h of haves) if (OID.test(h) && (await s.repo.typeOf(h)) === "commit") common.push(h);
   const out: Uint8Array[] = [];
@@ -204,21 +226,19 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
     if (!common.length && haves.length) return answer([pkt("acknowledgments\n"), pkt("NAK\n"), FLUSH]);
     out.push(pkt("acknowledgments\n"), ...(common.length ? common.map((c) => pkt(`ACK ${c}\n`)) : [pkt("NAK\n")]), pkt("ready\n"), DELIM);
   }
-  let send: Set<string>;
-  let edge: Set<string>;
+  let made: ReturnType<typeof packOf>;
   try {
-    ({ send, edge } = await objectsToSend(s.repo, s.objects, wants, common));
-  } catch (e) {
-    // git prints "remote error: …".
-    const why = e instanceof ReadTooMuch ? `${e.message}: fetch a branch at a time` : e instanceof Error ? e.message : String(e);
-    return answer([pkt(`ERR ${why.replace(/\n/g, " ").slice(0, 300)}\n`), FLUSH]);
-  }
-  if (args.includes("include-tag")) {
-    for (const [oid, name] of await s.repo.refs()) {
-      if (name.startsWith("refs/tags/") && !send.has(oid) && (await s.repo.typeOf(oid)) === "tag" && send.has(await peeled(s, oid))) send.add(oid);
+    const plan = await objectsToSend(s.repo, s.objects, wants, common);
+    if (args.includes("include-tag")) {
+      for (const [oid, name] of refs) {
+        if (name.startsWith("refs/tags/") && !plan.has(oid) && (await s.repo.typeOf(oid)) === "tag" && plan.has(await peeled(s, oid))) plan.add(oid);
+      }
     }
+    made = packOf(s.repo, s.objects, plan, args.includes("thin-pack"));
+  } catch (e) {
+    return refused(e);
   }
-  const { count, stream } = packOf(s.repo, s.objects, send, edge, args.includes("thin-pack"));
+  const { count, stream } = made;
   out.push(pkt("packfile\n"));
   if (!args.includes("no-progress")) out.push(...sideband(enc.encode(`codestorage: ${count} objects\n`), 2));
   // The pack on side-band 1 as it's made, after what's above; if it can't be made, why, on side-band 3 (git prints

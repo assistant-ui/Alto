@@ -144,6 +144,15 @@ export interface PackedObjects {
 }
 
 /**
+ * `e` again, if it's one no read may take for "not there": the server's budget for a request, spent (an error with
+ * `fatal` set, backend/objects.ts). What's missing reads as missing; a request that has read too much fails.
+ */
+const unlessFatal = <T>(e: unknown, missing: T): T => {
+  if ((e as { fatal?: boolean } | undefined)?.fatal) throw e;
+  return missing;
+};
+
+/**
  * A cache for isomorphic-git whose packs are `packed`: isomorphic-git keeps the indexes of the packs it read under one
  * symbol (PackfileCache), each a GitPackIndex it asks has() of and read() from; this one answers for every pack, from
  * `packed`, so isomorphic-git never reads a pack or its index. (isomorphic-git 1.44: readObjectPacked, readPackIndex.)
@@ -420,8 +429,9 @@ export class Repo<F extends GitFs = GitFs> {
     const add = async (oid: string) => {
       try {
         queue.push(await this.readCommit(oid));
-      } catch {
+      } catch (e) {
         /* not in this repository */
+        unlessFatal(e, undefined);
       }
     };
     await add(start);
@@ -447,7 +457,7 @@ export class Repo<F extends GitFs = GitFs> {
         got = git
           .readTree({ ...this.o, oid: commit, ...(dir ? { filepath: dir } : {}) })
           .then(({ oid, tree }) => ({ oid, entries: new Map(tree.map((e) => [e.path, `${e.mode} ${e.oid}`])) }))
-          .catch(() => undefined);
+          .catch((e: unknown) => unlessFatal(e, undefined));
         seen.set(commit, got);
       }
       return got;
@@ -469,7 +479,7 @@ export class Repo<F extends GitFs = GitFs> {
     const after: Commit[] = [];
     let at = commit;
     for (let i = 0; i < SINCE_MAX; i++) {
-      const c = await this.readCommit(at).catch(() => undefined);
+      const c = await this.readCommit(at).catch((e: unknown) => unlessFatal(e, undefined));
       if (c?.commit.parent.length !== 1) return undefined;
       after.unshift(c);
       at = c.commit.parent[0];
@@ -506,8 +516,8 @@ export class Repo<F extends GitFs = GitFs> {
     try {
       const { tree } = await git.readTree({ ...this.o, oid: commit, ...(dir ? { filepath: dir } : {}) });
       return tree.map((e) => ({ name: e.path, path: dir ? `${dir}/${e.path}` : e.path, type: e.type, oid: e.oid, mode: e.mode })).sort(byKind);
-    } catch {
-      return [];
+    } catch (e) {
+      return unlessFatal(e, []);
     }
   }
 
@@ -515,12 +525,13 @@ export class Repo<F extends GitFs = GitFs> {
   async read(commit: string, path: string): Promise<Uint8Array | undefined> {
     try {
       return (await git.readBlob({ ...this.o, oid: commit, filepath: path })).blob;
-    } catch {
-      return undefined;
+    } catch (e) {
+      return unlessFatal(e, undefined);
     }
   }
 
-  async readBlob(oid: string): Promise<Uint8Array> {
+  /** A blob by its id (`_commit`, the one whose changes it's of, is the server's to check: src/server.ts). */
+  async readBlob(oid: string, _commit?: string): Promise<Uint8Array> {
     return (await git.readBlob({ ...this.o, oid })).blob;
   }
 
@@ -575,8 +586,8 @@ export class Repo<F extends GitFs = GitFs> {
     try {
       // "content": a loose object's type is inside its compressed header.
       return (await git.readObject({ ...this.o, oid, format: "content" })).type as "blob" | "tree" | "commit" | "tag";
-    } catch {
-      return undefined;
+    } catch (e) {
+      return unlessFatal(e, undefined);
     }
   }
 
