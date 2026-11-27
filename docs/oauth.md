@@ -166,9 +166,19 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
   `appos_via: "git"`), so the consent page shows it as unverified. `APPOS_GIT_CLIENT_ID` names a client metadata
   document instead. appOS's own hosts can't publish one, so none is published yet.
 - **Tokens** live in `~/.config/appos/git/` (0700), one file per resource (0600), written whole. Never printed, never
-  in a URL, never in the repository's config. A lock per file keeps two gits from refreshing one token at once:
-  appOS takes a refresh token once, and a second use ends the grant. A refresh appOS refuses (the grant ended) drops
-  the file and signs in again.
+  in a URL, never in the repository's config.
+- **One git at a time:** appOS takes a refresh token once, and a second use ends the grant, so each file's refresh
+  and sign-in run under a lock, `<file>.lock`, made with an exclusive create and holding `<pid> <nonce>`.
+  - A lock whose process is alive is never taken over for being slow. A helper holds one at most about 5:45 (the
+    consent wait and three 15 s requests), and others wait 7 minutes. Only past an hour, when the pid can only be
+    another process's, is a live pid's lock stale. A dead pid's lock is stale at once.
+  - A stale lock is taken over atomically: renamed to a name of the helper's own, confirmed to be the very lock
+    judged stale (pid and nonce), then a new one made with an exclusive create. A live lock moved by mistake is put
+    back with a hard link, which never replaces a lock made since.
+  - The holder checks that the lock still has its nonce right before it spends a refresh token or signs in, and
+    removes it only if so.
+  - A refresh appOS refuses (the grant ended) drops the file only if it still holds the refresh token just spent; if
+    another git has newer tokens there, they stay and are used. Otherwise it signs in again.
 - **erase** (git's answer to a 401 with the token it was given): a token that ran out goes and its refresh token
   stays. One appOS refused while it was good means the grant is gone, so both go and appOS is told (RFC 7009), and
   the Share sheet doesn't list an agent nobody holds. A password the helper didn't give leaves its tokens alone.
