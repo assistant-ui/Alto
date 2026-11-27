@@ -217,3 +217,34 @@ test("Repositories: yours, and the ones opened lately, from appOS (appos.files.l
   await expect(sideBar(page)).toContainText("Website");
   await expect(sideFrame(page).locator(".name")).toHaveText("Website");
 });
+
+test("a repository made through New keeps the name typed there", async ({ page }) => {
+  test.setTimeout(120_000);
+  await signInToCloud(page, `ada-${uniq()}`);
+  await dropFile(page, "codestorage.swbn", bundle);
+  await expect(page.getByText("Added CodeStorage")).toBeVisible();
+  await clickApp(page, "CodeStorage");
+  const app = appFrame(page);
+  await expect(app.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
+  await rename(app, page, "Engine");
+  const repos = () => app.locator(".repo-title").getByRole("button", { name: "Repositories" }).click();
+  await repos();
+  await expect(app.getByRole("list", { name: "Your repositories" }).getByRole("listitem")).toHaveCount(1);
+  await app.getByRole("button", { name: "New repository" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New CodeStorage file" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Gearbox");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  // The repository, its tab and the list all keep "Gearbox": nothing renames it "New repository".
+  const side = sideFrame(page);
+  await expect(side.getByRole("heading", { name: "Gearbox is empty" })).toBeVisible();
+  await expect(side.locator(".name")).toHaveText("Gearbox");
+  await expect(sideBar(page)).toContainText("Gearbox");
+  await sideBar(page).getByRole("button", { name: "Close the side window" }).click();
+  await repos();
+  const yours = app.getByRole("list", { name: "Your repositories" });
+  await expect(yours.getByRole("listitem")).toHaveCount(2);
+  await expect(yours.getByRole("listitem").filter({ hasText: "Gearbox" })).toHaveCount(1);
+  // Opened again, it is still Gearbox: the repository keeps the name.
+  await yours.getByRole("button", { name: "Gearbox" }).click();
+  await expect(sideFrame(page).locator(".name")).toHaveText("Gearbox");
+});

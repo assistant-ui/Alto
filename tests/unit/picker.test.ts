@@ -11,7 +11,7 @@ vi.stubGlobal("localStorage", {
   removeItem: (k: string) => void saved.delete(k),
 });
 
-const { lastPlace, rememberPlace } = await import("../../src/lib/picker");
+const { lastPlace, rememberPlace, titled } = await import("../../src/lib/picker");
 const { isServerHost, registerLiveWorkerHost, setDefaultLiveWorkerHost } = await import("../../src/lib/live-workers/hosts");
 
 const host = (id: string) => ({ id, create: async () => ({ id: "" }), list: async () => [], files: async () => [], fetch: async () => new Response() }) as unknown as LiveWorkerHost;
@@ -64,4 +64,11 @@ it("a server host is the cloud or a public name; loopback, IPs and local names a
   for (const h of ["cloud", "home.simonfarshid.com", "box.example.org:8443", "mini.tail1234.ts.net"]) expect(isServerHost(h), h).toBe(true);
   for (const h of ["localhost:8787", "127.0.0.1:8787", "192.168.1.20", "mac-mini.local", "nas.lan", "pi.home.arpa", "box.internal", "mini.test"])
     expect(isServerHost(h), h).toBe(false);
+});
+
+it("names a file made through New after what was typed there, not the app's own name", () => {
+  const app = { name: "CodeStorage" };
+  expect(titled(app, "Gearbox")).toEqual({ title: "Gearbox" });
+  expect(titled(app, "CodeStorage")).toEqual({});
+  expect(titled(app, undefined)).toEqual({});
 });

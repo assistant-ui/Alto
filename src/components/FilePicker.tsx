@@ -221,10 +221,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
     else ref.current?.focus();
   }, [mode]);
 
-  const answer = (ids: string[] | null) => {
+  const answer = (ids: string[] | null, named?: string) => {
     if (answered.current) return;
     answered.current = true;
-    answerPick(pick.id, ids, app);
+    answerPick(pick.id, ids, app, named);
   };
   const remember = (at = place) => {
     if (app && at) rememberPlace(app.bundleId, { host: at.host, folder: keepsFolders(at.host) ? at.folder : "" });
@@ -242,9 +242,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
     setError(null);
     try {
       const folder = keepsFolders(at.host) ? at.folder : "";
-      const id = await newOnHost(app, at.host, kind, { name: name.trim() || app.name, ...(folder ? { folder } : {}) });
+      const named = name.trim() || app.name;
+      const id = await newOnHost(app, at.host, kind, { name: named, ...(folder ? { folder } : {}) });
       remember(at);
-      answer([id]);
+      answer([id], keepsNames ? named : undefined);
     } catch (e) {
       setError(why(e));
       setBusy(false);

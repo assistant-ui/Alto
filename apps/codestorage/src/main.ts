@@ -35,6 +35,11 @@ type Staged = Map<string, Uint8Array | null>;
 type Status = "added" | "modified" | "deleted";
 
 const NEW_NAME = "New repository";
+/** The name a file was given in New, if it was: not the shell's own default (the app's name, maybe numbered). */
+const typedName = (title?: string) => {
+  const name = title?.replace(/\s+/g, " ").trim().slice(0, 80);
+  return name && !/^CodeStorage( \d+)?$/.test(name) ? name : undefined;
+};
 const AUTHOR_KEY = "codestorage:author";
 const SHOW_MAX = 2 * 1024 * 1024;
 const HIGHLIGHT_MAX = 512 * 1024;
@@ -1787,7 +1792,13 @@ async function start() {
     await readOpenWeb();
     const refs = await server.refs();
     canWrite = refs.role !== "viewer";
+    const typed = typedName(file.title);
     if (refs.name) meta = { ...meta, name: refs.name };
+    else if (typed && meta.name === NEW_NAME) {
+      // Made through New with a name: the repository takes it, rather than renaming the file "New repository".
+      meta = { ...meta, name: typed };
+      if (canWrite) await server.setName(typed).catch(() => {});
+    }
     meta = { ...meta, server: true };
     await putMeta(meta);
     if (!Object.keys(refs.branches).length) {
