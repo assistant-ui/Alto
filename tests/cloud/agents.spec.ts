@@ -250,6 +250,51 @@ test.describe("where a file token works", () => {
   });
 });
 
+test.describe("after the second review", () => {
+  test("an app's HTML at an address keeps the platform's sandbox, never the shell's page policy", async () => {
+    const { shell, address } = await ownedFile();
+    const got = await connect(shell, address);
+    const res = await get(`${address}/page`, bearer(got.access));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+    // The 401 too.
+    expect((await get(`${address}/page`)).headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+  });
+
+  test("an agent's event stream ends when its token expires", async () => {
+    const { shell, address } = await ownedFile();
+    const got = await connect(shell, address);
+    // A token with three seconds left (issued 3597 s ago; tests only).
+    const short = await token({ grant_type: "refresh_token", refresh_token: got.refresh, client_id: got.client_id, appos_test_age: String(3600 - 3) });
+    const stream = await get(`${address}/events`, bearer(short.body.access_token));
+    expect(stream.status).toBe(200);
+    const reader = stream.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain("data: 0");
+    const started = Date.now();
+    let done = false;
+    while (!done && Date.now() - started < 15_000) done = (await reader.read()).done;
+    expect(done).toBe(true);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  test("a grant evicted by its person's 21st consent closes its WebSocket like a revoke", async () => {
+    test.setTimeout(90_000);
+    const { shell, address } = await ownedFile();
+    const client = await clientDoc();
+    const oldest = await connect(shell, address, client);
+    const ws = new WebSocket(`${address.replace(/^http/, "ws")}/ws`, { headers: bearer(oldest.access) } as unknown as string[]);
+    const closed = new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code)));
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => resolve());
+      ws.addEventListener("error", () => reject(new Error("websocket failed")));
+    });
+    for (let i = 0; i < 20; i++) await connect(shell, address, client);
+    expect(await closed).toBe(4403);
+    expect((await get(`${address}/caller`, bearer(oldest.access))).status).toBe(401);
+  });
+});
+
 test.describe("the Share sheet's agents (_agents)", () => {
   test("the owner sees and revokes everyone's; a member sees and revokes their own; never a CLI", async () => {
     const { app, sub, shell, owner, liveWorker, address } = await ownedFile();

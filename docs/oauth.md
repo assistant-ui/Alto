@@ -104,7 +104,11 @@ are refused (403 `browser`): pages never use tokens here.
   leaves out the grant. `Authorization` and cookies never reach the app. Bodies are capped at 1 MB, as through the
   shell. SSE streams and WebSockets work.
 - **What comes back:** the app's status and body, without `Set-Cookie` or any `x-appos-*`, with `Cache-Control: no-store`,
-  `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`, since it is served at appOS's own origin.
+  `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`, since it is served at appOS's own origin. The
+  dashboard keeps that policy on every answer from an address and never puts the shell page's policy in its place.
+- **Expiry:** a token is good for an hour. An event stream opened with it ends when it expires. A WebSocket opened with
+  it stays open past that hour, the way a person's own WebSocket outlives their app token. Revoking the grant, its
+  eviction by a newer consent, or the person losing their role closes it at once (4403).
 - **Revoking** a grant (RFC 7009, or the Share sheet's Revoke) refuses its tokens from the next request on.
   It ends the grant's event streams and closes its WebSockets with 4403: the runtime tags each socket with its grant
   (`appos.grant:<id>`) and closes those (`__apposCloseGrant`). The person's other connections stay. A person who

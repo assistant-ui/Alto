@@ -1150,7 +1150,7 @@ export interface Call {
   /** A request from the open web: no user, no token (AppEntry #atAddress; docs/backend.md, "Open to the web"). */
   open?: true;
   /** An agent's file token at the file's address (AppEntry #atAddress, docs/oauth.md): the grant it came from, and its aud. */
-  agent?: { grant: string; client: string; role: Role; resource: string };
+  agent?: { grant: string; client: string; role: Role; resource: string; exp: number };
 }
 
 interface Meta {
@@ -1392,7 +1392,8 @@ export class AppRunner extends DurableObject<Env> {
     if (write) await this.#changesFirst();
     const res: Response = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
     if (write) this.#noteChange();
-    return this.#track(agent ? [user, `grant:${agent.id}`] : [user], res);
+    // An agent's event stream ends when its token does (its WebSockets: docs/oauth.md, "At a file's address").
+    return this.#track(agent ? [user, `grant:${agent.id}`] : [user], res, agent && call.agent ? call.agent.exp * 1000 : undefined);
   }
 
   /** The shell's Delete, Restore and Delete now. Only the owner; shared people remove it from their Home instead. */
@@ -2227,7 +2228,7 @@ export class AppRunner extends DurableObject<Env> {
    * An event stream answer, tracked under `keys` (its person; an agent's also under grant:<id>) so #closeConnections
    * can end it. Other answers pass as they are.
    */
-  #track(keys: string[], res: Response): Response {
+  #track(keys: string[], res: Response, until?: number): Response {
     if (!res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) return res;
     const reader = res.body.getReader();
     const sets = keys.map((k) => {
@@ -2237,9 +2238,11 @@ export class AppRunner extends DurableObject<Env> {
     });
     let ctrl!: ReadableStreamDefaultController<Uint8Array>;
     let ended = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const end = () => {
       if (ended) return;
       ended = true;
+      if (timer !== undefined) clearTimeout(timer);
       for (const [k, set] of sets) {
         set.delete(cut);
         if (!set.size) this.#streams.delete(k);
@@ -2255,6 +2258,8 @@ export class AppRunner extends DurableObject<Env> {
       reader.cancel("access").catch(() => {});
     };
     for (const [, set] of sets) set.add(cut);
+    // A stream that may last only so long (an agent's token's expiry): cut then.
+    if (until !== undefined) timer = setTimeout(cut, Math.max(0, until - Date.now()));
     const body = new ReadableStream<Uint8Array>({
       start: (c) => {
         ctrl = c;
@@ -2605,7 +2610,10 @@ export class AppRunner extends DurableObject<Env> {
     const role = this.#roleNow(input.user);
     if (!role) return { error: "access_denied", description: "You don't have access to this file." };
     const { app: _a, className: _c, ...rest } = input;
-    const made = await this.#agents().consent({ ...rest, role });
+    const { evicted, ...made } = await this.#agents().consent({ ...rest, role });
+    // Grants that made room (a person's oldest past OAUTH.grantsPerUser, or ones that can no longer live) end as a
+    // revoke ends them: what they have open closes too.
+    for (const g of evicted) await this.#agentGone(g);
     log("agent-consent", { app: input.app, via: input.via, kind: input.kind });
     return { ...made, role };
   }
@@ -3007,7 +3015,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path: `/${raw.join("/")}` };
     if (Number(request.headers.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
     // How it came (via) is the grant's to say (AppRunner #handle), not the token's.
-    const call: Call = { app: hit.app, label: "", user: claims.sub, target, client: {}, agent: { grant: claims.gid, client: claims.client_id, role: claims.role, resource: aud.url } };
+    const call: Call = { app: hit.app, label: "", user: claims.sub, target, client: {}, agent: { grant: claims.gid, client: claims.client_id, role: claims.role, resource: aud.url, exp: claims.exp } };
     // As the shell's: no credentials, nothing the platform sets.
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));

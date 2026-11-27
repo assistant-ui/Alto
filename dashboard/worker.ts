@@ -21,7 +21,7 @@ import { isStoreMember, isStorePath } from "./store";
 import { renewOnce, type RenewalStore } from "./renewal";
 import { parseGitAddress } from "../src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
-import { ipKey } from "../cloud/oauth-routes";
+import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -425,6 +425,8 @@ async function oauth(request: Request, env: Env): Promise<Response> {
   const testIp = env.AUI_ENV === "test" ? request.headers.get("x-test-client-ip") : null;
   const ip = testIp ?? request.headers.get("cf-connecting-ip") ?? "unknown";
   headers.set("x-appos-client-ip", ip);
+  // The cloud serves registration, tokens and revocation only with this (cloud/oauth-routes.ts OAUTH_FRONT).
+  headers.set(OAUTH_FRONT, "1");
   // Registration takes no sign-in: counted here, per address (an IPv6 /64), before it reaches the cloud's one store.
   if (url.pathname === "/oauth/register" && env.REGISTER_LIMIT && !(await env.REGISTER_LIMIT.limit({ key: ipKey(ip) })).success) {
     return Response.json({ error: "too_many_requests", error_description: "Too many registrations from here; try again in a minute." }, { status: 429, headers: { ...cors, "Retry-After": "60", "Cache-Control": "no-store" } });
@@ -477,6 +479,8 @@ export default {
   async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     const { pathname } = new URL(request.url);
     let res: Response;
+    // An answer from a file's address: the app's (or the cloud's 401), never the shell's page.
+    let addressed = false;
     const needsSignIn =
       pathname.startsWith("/api/auth/") ||
       // Bundles by hash are public (share links open apps for anyone).
@@ -526,6 +530,7 @@ export default {
     } else if (parseGitAddress(pathname) || (parseResourcePath(pathname, "") && !isPageLoad(request))) {
       res = await address(request, env);
       if (res.status === 101) return res;
+      addressed = true;
     } else if (pathname.startsWith("/__appos/")) {
       res = new Response("Not found: this is a hosted build without the dev server.\n", {
         status: 404,
@@ -539,7 +544,11 @@ export default {
     h.set("X-Content-Type-Options", "nosniff");
     h.set("Referrer-Policy", "strict-origin-when-cross-origin");
     h.set("X-Frame-Options", "DENY");
-    if ((h.get("Content-Type") ?? "").startsWith("text/html")) {
+    if (addressed) {
+      // Served at appOS's own origin but written by an app: nothing in it runs, whatever its type says (the cloud sets
+      // the same on an agent's answers; the shell's page CSP would let scripts from 'self' run).
+      h.set("Content-Security-Policy", "sandbox; default-src 'none'");
+    } else if ((h.get("Content-Type") ?? "").startsWith("text/html")) {
       h.set("Content-Security-Policy", csp(env.APPOS_APPS_SRC ?? APPS_SRC, issuerOf(env)));
       h.set("Cache-Control", "no-cache");
     } else if (pathname === "/sw.js" || pathname === "/manifest.webmanifest") {

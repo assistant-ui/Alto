@@ -88,20 +88,22 @@ export class AgentGrants {
 
   /**
    * A person consented: a new grant with a code for the client to redeem. Grants that can no longer live go, and a
-   * person keeps at most OAUTH.grantsPerUser here (their least recently used goes first).
+   * person keeps at most OAUTH.grantsPerUser here (their least recently used goes first). Answers the grants that
+   * went (`evicted`), for the caller to end what they have open, as for a revoke.
    */
-  async consent(input: Omit<AgentGrant, "id" | "at" | "used" | "code" | "codeUsed" | "refresh" | "spent"> & { challenge: string; redirect: string }): Promise<{ grant: string; secret: string }> {
+  async consent(input: Omit<AgentGrant, "id" | "at" | "used" | "code" | "codeUsed" | "refresh" | "spent"> & { challenge: string; redirect: string }): Promise<{ grant: string; secret: string; evicted: AgentGrant[] }> {
     const id = newGrantId();
     const secret = newSecret();
     const hash = await sha256B64(secret);
     // From here on, no await: read, decide, write.
     const all = this.#all();
-    for (const g of all) if (!this.#live(g)) this.kv.delete(PREFIX + g.id);
+    const evicted = all.filter((g) => !this.#live(g));
     const mine = all.filter((g) => g.user === input.user && this.#live(g)).sort((a, b) => (a.used ?? a.at) - (b.used ?? b.at));
-    for (const g of mine.slice(0, Math.max(0, mine.length - OAUTH.grantsPerUser + 1))) this.kv.delete(PREFIX + g.id);
+    evicted.push(...mine.slice(0, Math.max(0, mine.length - OAUTH.grantsPerUser + 1)));
+    for (const g of evicted) this.kv.delete(PREFIX + g.id);
     const { challenge, redirect, ...rest } = input;
     this.#put({ ...rest, id, at: this.now(), code: { hash, challenge, redirect, expiresAt: this.now() + OAUTH.codeS * 1000 } });
-    return { grant: id, secret };
+    return { grant: id, secret, evicted };
   }
 
   /**
