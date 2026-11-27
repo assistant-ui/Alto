@@ -2,7 +2,7 @@
 // Each item's first line is its title; the rest folds under it. An agent that
 // triages (harvest list / mark) leaves a mark: the state it set, its note and
 // links, shown under the item; the person's buttons still decide. Everything is
-// read from and written to the file's LiveWorker (backend/src/index.ts); nothing
+// read from and written to the file's LiveWorker (backend/index.ts); nothing
 // is kept here.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "appos-client";

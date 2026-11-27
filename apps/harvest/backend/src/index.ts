@@ -22,7 +22,7 @@
 //     POST /items/<id> { state }             triage (owner, editor)
 //     GET  /url                              the webhook URL above
 //   Through appOS, signed in, for agents: the file's address + /mcp, its MCP
-//     server (mcp.ts): post, list and mark as tools, and `posted`, an
+//     server (backend/mcp.ts): post, list and mark as tools, and `posted`, an
 //     event for each new item through either door.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { ANSWER_CHARS, Items, MAX_BYTES, PREVIEW_CHARS, STATES, isState, parseMark, parsePost, type From, type Listed } from "./items";
@@ -65,7 +65,7 @@ export class Harvest extends DurableObject<Env> {
     return added;
   }
 
-  /** The MCP server (mcp.ts), built on its first request. */
+  /** The MCP server (backend/mcp.ts), built on its first request. */
   #mcpHandler(): (request: Request) => Promise<Response> {
     this.#mcp ??= harvestMcp(
       {
