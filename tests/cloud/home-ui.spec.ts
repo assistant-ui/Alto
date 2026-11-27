@@ -517,3 +517,96 @@ test("the shell's New warns before an app that wants a server makes a file on a 
   expect(listed.files.find((f) => f.id === made.actor)?.folder ?? "").toBe("");
 });
 
+
+/** Asks the shell from the app on screen, as appos-client does: the reply, an error's code and message too. */
+async function askShell(page: Page, type: string, data: Record<string, unknown> = {}) {
+  const frame = (await (await page.locator(".app-pane.active:not(.side) iframe.app-frame").elementHandle())!.contentFrame())!;
+  return frame.evaluate(
+    ({ type, data }) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        const id = `ask-${Math.random()}`;
+        addEventListener("message", (e) => {
+          const d = e.data as { type?: string; id?: string };
+          if (d?.type === `${type}:reply` && d.id === id) resolve(e.data as Record<string, unknown>);
+        });
+        parent.postMessage({ type, id, ...data }, "*");
+      }),
+    { type, data },
+  );
+}
+
+interface Listed {
+  name: string;
+  folder: string;
+  host: string;
+  openedAt?: number;
+  shared: boolean;
+  address: string;
+}
+
+/** Opens an app from Apps and waits for its frame. */
+async function openApp(page: Page, name: string) {
+  await page.goto("/");
+  await (await openApps(page)).getByRole("button", { name, exact: true }).click();
+  await expect(page.locator(".app-pane.active:not(.side) iframe.app-frame")).toBeVisible();
+  await expect.poll(() => page.frames().some((f) => /\.localhost:\d+/.test(f.url()))).toBe(true);
+}
+
+/** The LiveWorkers this device has live files for (IndexedDB "appos", store "liveFiles"). */
+const openedLiveWorkers = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string[]>((resolve, reject) => {
+        const open = indexedDB.open("appos");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const all = open.result.transaction("liveFiles").objectStore("liveFiles").getAll();
+          all.onsuccess = () => resolve((all.result as { actor?: string }[]).flatMap((g) => (g.actor ? [g.actor] : [])).sort());
+        };
+      }),
+  );
+
+test("appos.files.list(), recent() and open(address): only the app's own files the person can reach, what they are, never another app's", async ({ page }) => {
+  const notes = await app("Notes", { extension: "md" });
+  // No LiveWorkers: its files are on this device.
+  const other = await app("Other", { actors: {} });
+  await mockHost(page, "https://home.test", [{ id: "Probe-h1", name: "Probe", role: "owner" }, { id: "Probe-h2", name: "Probe", role: "editor" }], notes.did);
+  await addHost(page, "https://home.test", true);
+  await install(page, notes.name, {}, notes);
+  await install(page, other.name, {}, other);
+
+  // Other's own file: on this device, opened here.
+  await openApp(page, "Other");
+  const theirs = (await askShell(page, "appos:files-list")).files as Listed[];
+  expect(theirs).toEqual([{ name: "Other", folder: "", host: "This device", openedAt: expect.any(Number), shared: false, address: expect.stringMatching(/^appos:file:/) }]);
+
+  // Notes: its two files on home.test (no addresses there: stand-ins), never Other's; no ids, no data.
+  await openApp(page, "Notes");
+  const listed = await askShell(page, "appos:files-list");
+  const mine = listed.files as Listed[];
+  expect(mine.map((f) => [f.name, f.host, f.folder])).toEqual([
+    ["Notes", "home.test", ""],
+    ["Notes", "home.test", ""],
+  ]);
+  // The one shared with them (they're its editor), and their own.
+  expect(mine.map((f) => f.shared).sort()).toEqual([false, true]);
+  for (const f of mine) expect(Object.keys(f).every((k) => ["name", "folder", "host", "updatedAt", "openedAt", "shared", "address"].includes(k))).toBe(true);
+  expect(JSON.stringify(listed)).not.toMatch(/Probe-h|Other|probe/);
+  // One of them opened here, as the app opened on it.
+  const recent = (await askShell(page, "appos:files-recent")).files as Listed[];
+  expect(recent).toHaveLength(1);
+  expect(mine.map((f) => f.address)).toContain(recent[0].address);
+
+  // Another app's file, by the address that app was given; an address that names nothing; an id: all no-file, nothing opens.
+  for (const address of [theirs[0].address, "http://localhost:10071/ada/Secret.md", "home.test-Probe-h2", "appos:file:AAAAAAAAAAAAAAAAAAAAAA"]) {
+    expect(await askShell(page, "appos:files-open-address", { address })).toMatchObject({ error: "no-file" });
+  }
+  expect(await askShell(page, "appos:files-open-address", {})).toMatchObject({ error: "no-file" });
+  expect(await openedLiveWorkers(page)).toHaveLength(1);
+
+  // Its own other file: opens in its own tab.
+  const unopened = mine.find((f) => f.address !== recent[0].address)!;
+  expect(await askShell(page, "appos:files-open-address", { address: unopened.address })).not.toHaveProperty("error");
+  await expect.poll(() => openedLiveWorkers(page)).toEqual(["home.test-Probe-h1", "home.test-Probe-h2"]);
+  expect(((await askShell(page, "appos:files-recent", { limit: 5 })).files as Listed[]).map((f) => f.address)).toEqual(expect.arrayContaining([unopened.address, recent[0].address]));
+});

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStatewire } from "statewire";
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type AppFile, type LiveWorker } from "appos-client";
 import { cloudTransport } from "appos-statewire/client";
 import { COLORS, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
 
@@ -97,6 +97,7 @@ function Board({ board, onNew }: { board: LiveWorker; onNew: () => void }) {
   const [color, setColor] = useState(COLORS[0]);
   const [size, setSize] = useState(SIZES[1]);
   const [toast, setToast] = useState<string | null>(null);
+  const [boards, setBoards] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<Stroke | null>(null);
   const lastSent = useRef(0);
@@ -187,6 +188,9 @@ function Board({ board, onNew }: { board: LiveWorker; onNew: () => void }) {
   return (
     <main className="board">
       <header className="bar">
+        <button aria-pressed={boards} onClick={() => setBoards((b) => !b)}>
+          Boards
+        </button>
         <div className="swatches" role="radiogroup" aria-label="Colour">
           {COLORS.map((c) => (
             <button
@@ -216,20 +220,13 @@ function Board({ board, onNew }: { board: LiveWorker; onNew: () => void }) {
         <button className="primary" onClick={() => void share()}>
           Share
         </button>
-        <details className="more">
-          <summary aria-label="More">⋯</summary>
-          <div className="menu">
-            <button onClick={onNew}>New board</button>
-            <p className="muted small" data-testid="actor">
-              Board {board.id}
-            </p>
-          </div>
-        </details>
       </header>
+      {boards && <Boards onNew={onNew} onOpened={() => setBoards(false)} />}
       <canvas
         ref={canvas}
         className="canvas"
         data-testid="canvas"
+        hidden={boards}
         data-strokes={state?.strokes.length ?? -1}
         onPointerDown={onDown}
         onPointerMove={onMove}
@@ -242,5 +239,91 @@ function Board({ board, onNew }: { board: LiveWorker; onNew: () => void }) {
         </div>
       )}
     </main>
+  );
+}
+
+const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 365 * 86400],
+  ["month", 30 * 86400],
+  ["week", 7 * 86400],
+  ["day", 86400],
+  ["hour", 3600],
+  ["minute", 60],
+];
+
+/** "5 minutes ago", "yesterday". */
+function ago(ms: number): string {
+  const s = Math.round((ms - Date.now()) / 1000);
+  const unit = UNITS.find(([, size]) => Math.abs(s) >= size);
+  return unit ? RELATIVE.format(Math.round(s / unit[1]), unit[0]) : "just now";
+}
+
+/** Your boards (each one you own or someone shared with you) and the ones opened here lately. One opens in its own tab. */
+function Boards({ onNew, onOpened }: { onNew: () => void; onOpened: () => void }) {
+  const [lists, setLists] = useState<{ yours: AppFile[]; recent: AppFile[] } | { error: string } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    let dead = false;
+    Promise.all([appos.files.list(), appos.files.recent({ limit: 5 })]).then(
+      ([all, recent]) => !dead && setLists({ yours: [...all].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name)), recent }),
+      () => !dead && setLists({ error: "Open Draw from appOS to see your boards." }),
+    );
+    return () => {
+      dead = true;
+    };
+  }, []);
+  const open = (f: AppFile) =>
+    appos.files.open(f.address).then(onOpened, () => setNote(`${f.name} isn't there any more, or isn't shared with you now.`));
+  const row = (f: AppFile, kind: "changed" | "opened") => {
+    const at = kind === "changed" ? f.updatedAt : f.openedAt;
+    return (
+      <li key={f.address}>
+        <button className="board-row" onClick={() => void open(f)}>
+          <span className="board-name">{f.name}</span>
+          {f.shared && <span className="chip">Shared</span>}
+          <span className="board-meta">
+            {[f.host, f.folder, at !== undefined && `${kind === "changed" ? "Changed" : "Opened"} ${ago(at)}`].filter(Boolean).join(" · ")}
+          </span>
+        </button>
+      </li>
+    );
+  };
+  return (
+    <section className="boards" aria-label="Boards">
+      <div className="boards-head">
+        <h2>Boards</h2>
+        <span className="spacer" />
+        <button className="primary" onClick={onNew}>
+          New board
+        </button>
+      </div>
+      {note && (
+        <p className="muted small" role="status">
+          {note}
+        </p>
+      )}
+      {lists && "error" in lists && <p className="muted">{lists.error}</p>}
+      {lists && "yours" in lists && (
+        <>
+          {lists.recent.length > 0 && (
+            <>
+              <h3>Recent</h3>
+              <ul className="board-list" aria-label="Recent">
+                {lists.recent.map((f) => row(f, "opened"))}
+              </ul>
+            </>
+          )}
+          <h3>Your boards</h3>
+          {lists.yours.length ? (
+            <ul className="board-list" aria-label="Your boards">
+              {lists.yours.map((f) => row(f, "changed"))}
+            </ul>
+          ) : (
+            <p className="muted">No boards yet.</p>
+          )}
+        </>
+      )}
+    </section>
   );
 }

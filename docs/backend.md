@@ -510,7 +510,12 @@ across hosts) and the live files, newest first (`src/lib/files.ts`,
 time. Opening an app opens its last-used live file (`openedAt`, set when its tab
 opens or is selected), or a new one. The cloud's LiveWorker list carries each
 LiveWorker's `size` (bytes, as its runner last measured it, in AppStore's
-`rooms.size`).
+`rooms.size`) and `updated` (ms, when it last changed, in `rooms.updated`): set
+when it is made, then by its runner after an RPC or a request other than GET or
+HEAD that wrote rows (the facet's SQLite `total_changes()`, KV writes included),
+at most once a minute (a trailing note after a busy minute). A write no such
+call made (a schedule, a socket message) shows from the next one's time.
+`appos.files.list()` shows it as `updatedAt`.
 
 - **Store:** the dashboard's IndexedDB `liveFiles` (v5; `grains` until the
   LiveFile rename, moved over by the v5 upgrade): `{ id, app, did,

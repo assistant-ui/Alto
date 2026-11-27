@@ -10,7 +10,7 @@ There is no install step. An app is code; its data is in files. Home shows your 
 - **A file is a LiveWorker** on one of your hosts ([LiveWorkers](08-live-workers.md)), or a file on this device. **Recent files** (on Home) lists them from every host the shell is signed in to, in one list, newest first: the app's icon, the file's name, its host and when you last opened it.
 - **Open a file** and its app opens on it, in a tab.
 - **Files from other devices**: a host lists every file with its app (`GET /files` on a host, `/api/cloud/actors` in the cloud: `{ did, name?, src }`, `src` the app's `.swbn` or update feed). Home shows them even when the app isn't on this device yet; opening one gets the app from `src` (only if it is that DID), then opens the file. Until then, its menu has only **Remove from Home**.
-- **Open an app** (on Home) and it opens on its home file, if it has one. Otherwise it opens the file or workspace you used last (opening or switching to its tab counts), or a new one. No sheet in between: an app with several files shows its own view, or asks with `appos.files.open()`.
+- **Open an app** (on Home) and it opens on its home file, if it has one. Otherwise it opens the file or workspace you used last (opening or switching to its tab counts), or a new one. No sheet in between: an app with several files shows its own view (`appos.files.list()`), or asks with `appos.files.open()`.
 - **App info** (an app's menu) lists the app's files: name, where each is stored (this device, the appOS cloud or a host, shared with you or by link), its size when the host reports it (the appOS cloud does), and when you last opened it. Open one, or New.
 - **Open** a share link, or a `.swbn` opened with appOS, and it just runs, in a tab. Its file is on Home from then on.
 - **Drag** a `.swbn` onto appOS to get the app. An unsigned `.wbn` works too: it is signed on this device and becomes an app of your own. From a URL: `/?install=<url-of-bundle>` (the URL must allow cross-origin requests).
@@ -56,6 +56,24 @@ await appos.newLiveFile(); // the New dialog, then the file opens in its own tab
 - A file's name is its name on its host (the cloud's Drive), else what its LiveWorker's `title()` method answers, else its title on Home, else the app's name.
 - The app gets only what the user picked or made there. `appos.liveWorkers.list()` still lists the app's own files.
 - Home files skip the dialog: the shell opens them.
+
+### List and Recent
+
+```js
+const mine = await appos.files.list(); // [{ name, folder, host, updatedAt?, openedAt?, shared, address }]
+const work = await appos.files.list({ folder: "Work/Plans" }); // "" for the top
+const lately = await appos.files.recent({ limit: 5 }); // opened on this device, newest first
+await appos.files.open(mine[0].address); // opens it in its own tab
+```
+
+- An app may show its own files in its own UI: a home list, Recent, a sidebar. CodeStorage's Repositories and Draw's Boards do.
+- **The rule.** An app lists only files of its own type (its DID) that the person can reach, and only what they are. Other apps' files reach it only through the shell's Open and New dialogs.
+- `list()` is this app's files the person owns or that are shared with them, on every host the shell is signed in to and this device, by name. A file on a host is listed only while that host lists it for them, so one they lost access to, or one on a host that doesn't answer, isn't. `folder` narrows it to the files in one folder, by its path. Workspaces aren't files: the files they name are listed.
+- `recent()` is the ones the person opened on this device, newest first (when its tab opens or is selected; made counts). `limit` is 10 unless set, 50 at most.
+- Each file has its `name`, its `folder` (the person's folders on its host, as a path; "" at the top and for a file someone shared with them), its `host` as people read it ("appOS cloud", "This device", a host's name), `updatedAt` (when it last changed, to the minute, where its host keeps that: the appOS cloud does), `openedAt` (when they last opened it here), `shared` (someone besides its owner is in it, it is someone else's, or it is shared by link) and its `address`.
+- Never its data, a LiveWorker's id or a live file's id. `address` is the file's address where it has one (the appOS cloud), which changes when it is renamed or moved; a file without one yet (another host, this device) has a stand-in, `appos:file:…`, made from its app and id but not the id. List again rather than keeping addresses.
+- `open(address)` opens the file in its own tab, as Recent files does; the app's frame there gets it from `appos.liveFile()`. The shell opens it only after finding that address among this app's files the person can reach now. Any other address (another app's file, one they can't reach, one that names nothing) rejects with `no-file`, the same answer for each.
+- New stays the shell's: `appos.newLiveFile()` or `appos.files.create()`.
 
 ### Workspaces
 
@@ -127,4 +145,4 @@ await appos.openLiveFile(otherId);          // another of its files, in its tab
 - The app's first file is `primary`. It owns what the origin stored before files existed, so apps keep their data.
 - A cloud file is a LiveWorker someone shared: open it with `appos.liveWorkers.open(file.actor)`. See [LiveWorkers](08-live-workers.md).
 - Deleting an app's last local file erases its origin's storage. Deleting one of several tells the app at its next launch (`onLiveFileRemoved`), since only it knows where that file's data is.
-- An app that lists its own files (CodeStorage lists its repositories) opens one with `appos.openLiveFile(id)`, the id `liveFile()` gave that file, as App info opens it. An id that isn't one of the app's files gets `no-file`.
+- An app that lists its own files uses `appos.files.list()` and opens one with `appos.files.open(address)` ([List and Recent](#list-and-recent)). `appos.openLiveFile(id)` opens one by the id `liveFile()` gave it, as App info does. An id that isn't one of the app's files gets `no-file`.

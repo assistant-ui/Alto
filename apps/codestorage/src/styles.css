@@ -1358,6 +1358,20 @@ button.title:hover {
 .repos .title-row .icon {
   color: var(--muted);
 }
+.repos h3 {
+  margin: 24px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.repos .toolbar + h3 {
+  margin-top: 4px;
+}
+.repo-item {
+  cursor: pointer;
+}
+.repo-item:hover {
+  background: var(--subtle);
+}
 .repos > .hint {
   margin: 12px 0 0;
 }

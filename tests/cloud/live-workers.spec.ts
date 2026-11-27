@@ -49,12 +49,14 @@ test("create a LiveWorker in the cloud, open it, and read claims; grants and inv
   expect((await dave.json(`${base}/_join`, { method: "POST", body: JSON.stringify({ key: editorKey }) })).body).toEqual({ joined: true, role: "editor" });
   expect((await dave.rpc<{ roles: string[] }>(base, "identity")).result?.roles).toEqual(["editor"]);
 
-  // list(): every LiveWorker the user owns or holds a role in, with its size once its runner measured it (the Files app shows it).
+  // list(): every LiveWorker the user owns or holds a role in, with its size once its runner measured it (the Files app
+  // shows it) and when it last changed (appos.files.list()).
   const size = expect.any(Number);
+  const updated = expect.any(Number);
   // shared: someone besides its owner is in it.
-  expect((await alice.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "owner", size, shared: true }]);
-  expect((await bob.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "viewer", size, shared: true }]);
-  expect((await dave.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "editor", size, shared: true }]);
+  expect((await alice.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "owner", size, shared: true, updated }]);
+  expect((await bob.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "viewer", size, shared: true, updated }]);
+  expect((await dave.json("/actors")).body.actors).toEqual([{ id, name: "Probe", role: "editor", size, shared: true, updated }]);
 
   // Revoke.
   await alice.json(`${base}/_members`, { method: "DELETE", body: JSON.stringify({ user: b }) });
@@ -163,8 +165,8 @@ test("the shell's /api/cloud/actors: the person's LiveWorkers of every app, each
   expect(list.files).toEqual(
     expect.arrayContaining([
       // Named in the person's files, unique by name alone across apps (cloud/drive.ts).
-      { id: x, name: "Probe", role: "owner", title: "Probe", path: `/${sub}/Probe`, app: { did: one.did, src: src(one) } },
-      { id: y, name: "Probe", role: "owner", title: "Probe (2)", path: `/${sub}/Probe%20(2)`, app: { did: two.did, src: src(two) } },
+      { id: x, name: "Probe", role: "owner", title: "Probe", path: `/${sub}/Probe`, updated: expect.any(Number), app: { did: one.did, src: src(one) } },
+      { id: y, name: "Probe", role: "owner", title: "Probe (2)", path: `/${sub}/Probe%20(2)`, updated: expect.any(Number), app: { did: two.did, src: src(two) } },
     ]),
   );
   expect(list.files).toHaveLength(2);
@@ -173,6 +175,29 @@ test("the shell's /api/cloud/actors: the person's LiveWorkers of every app, each
   // Someone else has none; signed out is refused.
   expect(((await (await (await Shell.as(`frank-${uniq()}`)).fetch("/api/cloud/actors")).json()) as { files: unknown[] }).files).toEqual([]);
   expect((await Shell.anonymous().fetch("/api/cloud/actors")).status).toBe(401);
+});
+
+test("when a LiveWorker last changed: when it was made, then when a call wrote to it; reads leave it", async () => {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+  const alice = await Frame.open(await Shell.as(`alice-${uniq()}`), app, "1.0.0");
+  const before = Date.now();
+  const id = (await alice.json("/actors/Probe", { method: "POST", body: "{}" })).body.id as string;
+  const updated = async () => ((await alice.json("/actors")).body.actors as { id: string; updated?: number }[]).find((a) => a.id === id)?.updated;
+  const made = (await updated())!;
+  expect(made).toBeGreaterThanOrEqual(before);
+  expect(made).toBeLessThanOrEqual(Date.now());
+
+  // Reads (a GET, a POST that writes nothing) leave it.
+  await new Promise((r) => setTimeout(r, 20));
+  expect((await alice.json(`/actor/${id}/claims`)).status).toBe(200);
+  expect((await alice.json(`/actor/${id}/length`, { method: "POST", body: "abc" })).body.bytes).toBe(3);
+  await new Promise((r) => setTimeout(r, 300));
+  expect(await updated()).toBe(made);
+
+  // A write moves it on (its runner tells AppStore after the answer).
+  const wrote = Date.now();
+  expect(await (await alice.fetch(`/actor/${id}/note`, { method: "POST", body: "hello" })).text()).toBe("saved");
+  await expect.poll(updated).toBeGreaterThanOrEqual(wrote);
 });
 
 /** Rows from wrangler dev's local traces of the cloud worker (its observability explorer). */

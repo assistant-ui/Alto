@@ -45,6 +45,28 @@ export interface IndexedFile {
     /** Its address, for whoever may open it: <host>/<owner's handle>/<folders>/<name>.<ext>. */
     url?: string;
 }
+/**
+ * One of this app's own files (appos.files.list(), appos.files.recent()): what it is and where, never its data. Open
+ * it with appos.files.open(file.address).
+ */
+export interface AppFile {
+    name: string;
+    /** Its folder's path on its host ("Work/Plans"); "" at the top, and for a file someone shared with the person. */
+    folder: string;
+    /** Where it is, as people read it: "appOS cloud", "This device" or a host's name. */
+    host: string;
+    /** When it last changed (ms), to the minute, when its host keeps that (the appOS cloud does). */
+    updatedAt?: number;
+    /** When the person last opened it on this device (ms). */
+    openedAt?: number;
+    /** Someone besides its owner is in it, it is someone else's, or it is shared by link. */
+    shared: boolean;
+    /**
+     * Its address (https://<host>/<owner's handle>/<folders>/<name>.<ext>), which changes when it is renamed or moved;
+     * or, for a file without one yet (on another host, or on this device), a stand-in only appos.files.open() takes.
+     */
+    address: string;
+}
 /** A folder on a host (appos.files.all()). `parent` is "" at the top. */
 export interface IndexedFolder {
     id: string;
@@ -89,6 +111,25 @@ export interface LiveFile {
     actors?: string[];
     title?: string;
 }
+/**
+ * appos.files.open(): the shell's file picker. This app's files on every host the user is signed in to, and New (on
+ * the host the user picks). Resolves to what the user picked or made, or null when they cancelled. Apps with
+ * appos.multiple may ask for several; the shell saves them as a workspace. `kind`: one of the app's LiveWorker
+ * classes; the sheet lists and makes only files of it. Each file shows the name its LiveWorker's title() method
+ * gives, when it has one.
+ *
+ * appos.files.open(address): opens one of this app's own files (an `address` from appos.files.list() or recent())
+ * in its own tab, as Recent files does, once the shell finds it among this app's files the person can reach. Rejects
+ * with CloudError "no-file" for any other address: another app's file, one they can't reach, or nothing.
+ */
+declare function openFiles(address: string): Promise<void>;
+declare function openFiles(options?: {
+    multiple?: boolean;
+    kind?: string;
+}): Promise<{
+    ids: string[];
+    workspace?: string;
+} | null>;
 declare function ready(): Promise<{
     version: string;
     build?: number;
@@ -431,23 +472,22 @@ export declare const appos: {
     shareFile: typeof shareFile;
     /** The live file this frame runs; undefined in appOS from before live files. */
     liveFile(): Promise<LiveFile | undefined>;
-    /**
-     * The shell's file picker: this app's files on every host the user is
-     * signed in to, and New (on the host the user picks). Resolves to what the
-     * user picked or made, or null when they cancelled. Apps with
-     * appos.multiple may ask for several; the shell saves them as a workspace.
-     * `kind`: one of the app's LiveWorker classes; the sheet lists and makes
-     * only files of it. Each file shows the name its LiveWorker's title()
-     * method gives, when it has one.
-     */
+    /** The person's files of this app: the shell's Open and New dialogs, and this app's own list of them. */
     files: {
-        open({ multiple, kind }?: {
-            multiple?: boolean;
-            kind?: string;
-        }): Promise<{
-            ids: string[];
-            workspace?: string;
-        } | null>;
+        /** The shell's Open dialog, or with an address, one of this app's own files in its tab (see openFiles). */
+        open: typeof openFiles;
+        /**
+         * This app's files the person owns or that are shared with them, on every host the shell is signed in to and this
+         * device, by name: what each is and where, never its data. Only this app's own type: other apps' files come only
+         * through the shell's Open dialog. `folder`: only those in that folder ("" the top, "Work/Plans" deeper).
+         */
+        list({ folder }?: {
+            folder?: string;
+        }): Promise<AppFile[]>;
+        /** This app's files the person opened on this device lately, newest first: `limit` of them (10; at most 50). */
+        recent({ limit }?: {
+            limit?: number;
+        }): Promise<AppFile[]>;
         /**
          * The shell's New dialog: the user picks a host, a folder and a name, and the shell makes a file of this app
          * there (of `kind`, one of the app's LiveWorker classes, when given). Resolves to its LiveWorker id (open it with

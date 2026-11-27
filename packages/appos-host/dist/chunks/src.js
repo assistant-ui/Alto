@@ -165,6 +165,22 @@ function tell(type, data) {
 		}, parentOrigin() ?? "*");
 	} catch {}
 }
+async function openFiles(arg = {}) {
+	if (typeof arg === "string") {
+		await ask("appos:files-open-address", { address: arg }, 6e4);
+		return;
+	}
+	const { multiple = false, kind } = arg;
+	try {
+		return await ask("appos:files-open", {
+			multiple,
+			...kind ? { kind } : {}
+		}, 864e5);
+	} catch (e) {
+		if (e instanceof CloudError && e.code === "cancelled") return null;
+		throw e;
+	}
+}
 var hello;
 var getHello = () => hello ??= ask("appos:hello").then((h) => {
 	if (h.removed?.length) for (const fn of removedListeners) fn(h.removed);
@@ -1078,26 +1094,21 @@ var appos = {
 	async liveFile() {
 		return (await getHello()).grain;
 	},
-	/**
-	* The shell's file picker: this app's files on every host the user is
-	* signed in to, and New (on the host the user picks). Resolves to what the
-	* user picked or made, or null when they cancelled. Apps with
-	* appos.multiple may ask for several; the shell saves them as a workspace.
-	* `kind`: one of the app's LiveWorker classes; the sheet lists and makes
-	* only files of it. Each file shows the name its LiveWorker's title()
-	* method gives, when it has one.
-	*/
+	/** The person's files of this app: the shell's Open and New dialogs, and this app's own list of them. */
 	files: {
-		async open({ multiple = false, kind } = {}) {
-			try {
-				return await ask("appos:files-open", {
-					multiple,
-					...kind ? { kind } : {}
-				}, 864e5);
-			} catch (e) {
-				if (e instanceof CloudError && e.code === "cancelled") return null;
-				throw e;
-			}
+		/** The shell's Open dialog, or with an address, one of this app's own files in its tab (see openFiles). */
+		open: openFiles,
+		/**
+		* This app's files the person owns or that are shared with them, on every host the shell is signed in to and this
+		* device, by name: what each is and where, never its data. Only this app's own type: other apps' files come only
+		* through the shell's Open dialog. `folder`: only those in that folder ("" the top, "Work/Plans" deeper).
+		*/
+		async list({ folder } = {}) {
+			return (await ask("appos:files-list", folder === void 0 ? {} : { folder }, 6e4)).files;
+		},
+		/** This app's files the person opened on this device lately, newest first: `limit` of them (10; at most 50). */
+		async recent({ limit } = {}) {
+			return (await ask("appos:files-recent", limit === void 0 ? {} : { limit }, 6e4)).files;
 		},
 		/**
 		* The shell's New dialog: the user picks a host, a folder and a name, and the shell makes a file of this app

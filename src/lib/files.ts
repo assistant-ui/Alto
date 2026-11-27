@@ -48,6 +48,8 @@ export interface HomeFile {
   folder?: string;
   /** Its address on its host, /<owner's handle>/<folders>/<name> (docs/backend.md, "File paths"). */
   path?: string;
+  /** When it last changed, when its host says. */
+  updated?: number;
 }
 
 /** What a host says of a file besides its entry: its name there, its folder and its address. */
@@ -119,6 +121,7 @@ export function homeFiles(
         ...(typeof e.size === "number" ? { size: e.size } : {}),
         ...(e.openWeb ? { openWeb: true as const } : {}),
         ...(e.shared ? { shared: true as const } : {}),
+        ...(typeof e.updated === "number" ? { updated: e.updated } : {}),
         ...placed(n ?? {}),
       });
     }

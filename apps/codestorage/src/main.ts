@@ -9,11 +9,12 @@
 // the side), its folders and files; Commits lists history by day and shows a
 // commit's diff; Branches makes, switches and deletes branches; Insights
 // shows commits over time, the people and the languages; Clone gives the git
-// address and tokens; Repositories lists this app's files opened here.
+// address and tokens; Repositories lists your repositories and the ones you opened lately (appos.files.list(),
+// recent()).
 // Edits, new files, uploads and deletes collect as changes until Commit
 // writes them as one commit.
 import "./buffer";
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type AppFile, type LiveWorker } from "appos-client";
 import { asText, formatSize, imageType, lineDiff, type DiffLine } from "./content";
 import type { RepoFs } from "./fs";
 import { cleanPath, DEFAULT_BRANCH, Repo, type Author, type Commit, type Entry, type FileChange } from "./git";
@@ -22,7 +23,7 @@ import { filesFromPick, filesFromZip, nameFrom } from "./importer";
 import { commitsChart, contributorsList, languageBar } from "./insights";
 import { renderMarkdown } from "./markdown";
 import { ServerRepo, type GitToken } from "./server";
-import { channel, deleteRepo, getMeta, listRepos, loadDraft, loadFiles, openFs, putMeta, putMove, saveDraft, takeMove, type RepoMeta } from "./store";
+import { channel, deleteRepo, getMeta, loadDraft, loadFiles, openFs, putMeta, putMove, saveDraft, takeMove, type RepoMeta } from "./store";
 import { ago, avatar, button, el, fullDate, icon, iconButton, plural, when, type IconName, type Kid } from "./ui";
 import "./styles.css";
 
@@ -1428,43 +1429,51 @@ async function newRepo() {
   }
 }
 
+/** One repository in the lists: its name and where it is; a click opens it in its own tab, through appOS. */
+function repoRow(f: AppFile, kind: "changed" | "opened"): HTMLElement {
+  const at = kind === "changed" ? f.updatedAt : f.openedAt;
+  const open = async () => {
+    try {
+      await appos.files.open(f.address);
+    } catch {
+      say(`${f.name} isn't there any more, or isn't shared with you now.`, 4000);
+      await render();
+    }
+  };
+  return el(
+    "li",
+    { className: "item repo-item", onclick: () => void open() },
+    el(
+      "span",
+      { className: "item-text" },
+      el("span", { className: "title-row" }, icon("repo"), button(f.name, (e) => (e.stopPropagation(), void open()), { className: "link title" }), f.shared && el("span", { className: "badge" }, "Shared")),
+      el("span", { className: "meta" }, [f.host, f.folder].filter(Boolean).join(" · "), at !== undefined && " · ", at !== undefined && (kind === "changed" ? "Changed " : "Opened "), at !== undefined && when(at)),
+    ),
+  );
+}
+
+/** Your repositories (every one you own or that is shared with you) and the ones opened here lately. */
 async function reposView(): Promise<HTMLElement> {
-  const all = (await listRepos()).filter((r) => !r.movedTo);
+  const head = toolbar(el("h2", { className: "page-title" }, "Repositories"), grow(), button([icon("plus"), "New repository"], () => void newRepo(), { className: "primary" }));
+  let all: AppFile[];
+  let recent: AppFile[];
+  try {
+    [all, recent] = await Promise.all([appos.files.list(), appos.files.recent({ limit: 5 })]);
+  } catch {
+    return el("section", { className: "page narrow repos" }, head, el("div", { className: "box empty-box" }, el("p", {}, "Open CodeStorage from appOS to see your repositories.")));
+  }
+  const yours = [...all].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name));
   return el(
     "section",
     { className: "page narrow repos" },
-    toolbar(el("h2", { className: "page-title" }, "Repositories"), grow(), button([icon("plus"), "New repository"], () => void newRepo(), { className: "primary" })),
-    el(
-      "ul",
-      { className: "box list" },
-      ...all.map((r) =>
-        el(
-          "li",
-          { className: "item" },
-          el(
-            "span",
-            { className: "item-text" },
-            el("span", { className: "title-row" }, icon("repo"), el("span", { className: "title" }, r.name), el("span", { className: "badge" }, r.server ? "On the server" : "On this device")),
-            el("span", { className: "meta" }, `Changed ${ago(r.updatedAt)}`),
-          ),
-          r.id === id
-            ? el("span", { className: "badge" }, "open here")
-            : button("Open", async () => {
-                try {
-                  await appos.openLiveFile(r.id);
-                } catch (e) {
-                  if ((e as { code?: string }).code === "no-file") {
-                    await deleteRepo(r.id);
-                    say("That repository was deleted in appOS.");
-                    return void render();
-                  }
-                  say("Open it from Home or App info in appOS.");
-                }
-              }),
-        ),
-      ),
-    ),
-    el("p", { className: "hint" }, "Each repository is its own file in appOS; these are the ones opened here. Delete one from Home or App info."),
+    head,
+    recent.length > 0 && el("h3", {}, "Recent"),
+    recent.length > 0 && el("ul", { className: "box list", ariaLabel: "Recent" }, ...recent.map((f) => repoRow(f, "opened"))),
+    el("h3", {}, "Your repositories"),
+    yours.length
+      ? el("ul", { className: "box list", ariaLabel: "Your repositories" }, ...yours.map((f) => repoRow(f, "changed")))
+      : el("div", { className: "box empty-box" }, el("p", {}, "No repositories yet."), button("New repository", () => void newRepo(), { className: "link" })),
+    el("p", { className: "hint" }, "Each repository is a file in appOS. Rename, move, share or delete one in Files."),
   );
 }
 
@@ -1559,7 +1568,7 @@ appos.onLiveFileRemoved(async (ids) => {
   for (const gone of ids) await deleteRepo(gone).catch(() => {});
 });
 
-// Another tab of this origin saved: this repository (reload it) or another (the list).
+// Another tab of this origin saved: this repository (reload it), or named one (the list).
 channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: string }>) => {
   if (!repo) return;
   if (e.data?.id === id && e.data.type === "saved" && local) {
@@ -1571,11 +1580,12 @@ channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: s
     meta = (await getMeta(id)) ?? meta;
     nameFile();
     if (meta.movedTo) await render();
-  } else if (view === "repos") await render();
+  } else if (view === "repos" && e.data?.type === "meta") await render();
 });
 
 // Back to a repository on the server: git pushes and other people may have moved it.
 document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && view === "repos") return void render();
   if (document.visibilityState !== "visible" || !server) return;
   server.reset();
   void (async () => {

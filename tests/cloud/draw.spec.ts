@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { packFiles } from "../../src/lib/pack";
 import { signBundle, type Signer } from "../../src/lib/swbn/integrity";
-import { ACTIVE_FRAME, clickApp, cloudAccount, dropFile, openRecentFiles, sideBar, signInToCloud } from "../e2e/helpers";
+import { ACTIVE_FRAME, clickApp, cloudAccount, dropFile, openRecentFiles, sideBar, sideFrame, signInToCloud } from "../e2e/helpers";
 import { DASHBOARD, didDocument, newSigner, sha512Hex } from "./apps";
 import { mockRoute } from "./client";
 import { innerBundle } from "../../src/lib/swbn/integrity";
@@ -200,7 +200,7 @@ test("Bob, signed out, opens a share link: it just runs; he signs in, joins and 
 test("Bob's new board is a new file, his alone, in a cloud LiveWorker", async () => {
   const b = bob.pages()[0];
   const before = new URL(b.url()).pathname;
-  await frame(b).locator("summary[aria-label=More]").click();
+  await frame(b).getByRole("button", { name: "Boards" }).click();
   await frame(b).getByRole("button", { name: "New board" }).click();
   // The shell's New dialog: where it goes and its name (appos.newLiveFile()).
   await b.getByRole("dialog", { name: "New Draw file" }).getByRole("button", { name: "Create" }).click();
@@ -226,6 +226,47 @@ test("Bob's new board is a new file, his alone, in a cloud LiveWorker", async ()
   await expect(files.getByRole("listitem").filter({ hasNotText: "shared with you" }).first()).toContainText(/Draw( \(\d+\))?/);
   if (process.env.SCREENSHOT_DIR) await b.screenshot({ path: join(process.env.SCREENSHOT_DIR, "launcher-draw.png") });
   await b.keyboard.press("Escape");
+});
+
+test("Boards: Bob's boards and the ones he opened lately, from appOS (appos.files.list(), recent()); one opens in its tab", async () => {
+  const b = bob.pages()[0];
+  // Draw again, on the board he used last.
+  await clickApp(b, "Draw");
+  await expect(frame(b).getByTestId("status")).toHaveText("connected", { timeout: 20_000 });
+  await frame(b).getByRole("button", { name: "Boards" }).click();
+  await expect(canvas(b)).toBeHidden();
+  const yours = frame(b).getByRole("list", { name: "Your boards" });
+  const recent = frame(b).getByRole("list", { name: "Recent" });
+  // His own and Alice's, shared with him (the cloud keeps his boards from other runs too): names, where, when; no ids.
+  await expect(yours.getByRole("button").filter({ hasText: "Shared" }).first()).toContainText("appOS cloud · Changed");
+  await expect(yours.getByRole("button").filter({ hasNotText: "Shared" }).first()).toContainText("appOS cloud · Changed");
+  await expect(yours).not.toContainText("cloud-Board-");
+  // Both opened on this device, the newest first: his new board, then Alice's.
+  await expect(recent.getByRole("button")).toHaveCount(2);
+  await expect(recent.getByRole("button").first()).not.toContainText("Shared");
+  await expect(recent.getByRole("button").first()).toContainText("Opened");
+  await expect(recent.getByRole("button").nth(1)).toContainText("Shared");
+  if (process.env.SCREENSHOT_DIR) {
+    for (const [scheme, viewport] of [
+      ["light", { width: 1280, height: 800 }],
+      ["dark", { width: 1280, height: 800 }],
+      ["light", { width: 390, height: 844 }],
+      ["dark", { width: 390, height: 844 }],
+    ] as const) {
+      await b.emulateMedia({ colorScheme: scheme });
+      await b.setViewportSize(viewport);
+      await b.waitForTimeout(400);
+      await b.screenshot({ path: join(process.env.SCREENSHOT_DIR, `draw-boards-${viewport.width < 600 ? "phone" : "desktop"}-${scheme}.png`) });
+    }
+    await b.emulateMedia({ colorScheme: "light" });
+    await b.setViewportSize({ width: 1280, height: 720 });
+  }
+  // Alice's opens in its own tab, beside this one.
+  await recent.getByRole("button").filter({ hasText: "Shared" }).click();
+  await expect(sideBar(b)).toBeVisible();
+  await expect.poll(() => sideFrame(b).getByTestId("canvas").getAttribute("data-strokes").then(Number), { timeout: 20_000 }).toBe(4);
+  // The list closed: back to the board.
+  await expect(canvas(b)).toBeVisible();
 });
 
 test("a wrong #k is refused", async ({ browser }) => {

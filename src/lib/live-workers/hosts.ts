@@ -31,6 +31,8 @@ export interface LiveWorkerEntry {
   folder?: string;
   /** Its address on its host: /<owner's handle>/<folders>/<name>, URL-encoded (docs/backend.md, "File paths"). */
   path?: string;
+  /** When it last changed (ms), to the minute, when its host keeps that (the appOS cloud does). */
+  updated?: number;
 }
 
 /**

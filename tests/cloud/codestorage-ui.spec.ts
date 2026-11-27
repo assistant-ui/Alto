@@ -4,10 +4,10 @@
 // repository from before, on this device, moved to the server.
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { activeTab, appFrame, clickApp, dropFile, sideFrame, signInToCloud } from "../e2e/helpers";
+import { activeTab, appFrame, clickApp, dropFile, sideBar, sideFrame, signInToCloud } from "../e2e/helpers";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 // One build for the file's tests.
@@ -144,4 +144,76 @@ test("a repository from before, on this device, moves to the server with its his
   await moved.locator(".tabs").getByRole("button", { name: "Commits" }).click();
   await expect(moved.locator(".history .item .title")).toHaveText(["Add README"]);
   await expect(app.getByRole("heading", { name: "Notebook moved to the server" })).toBeVisible();
+});
+
+/** With APPOS_SHOTS=<dir>: the page in light and dark, on a desktop and a phone. */
+async function shots(page: Page, name: string) {
+  const dir = process.env.APPOS_SHOTS;
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  for (const [scheme, viewport] of [
+    ["light", { width: 1280, height: 800 }],
+    ["dark", { width: 1280, height: 800 }],
+    ["light", { width: 390, height: 844 }],
+    ["dark", { width: 390, height: 844 }],
+  ] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize(viewport);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(dir, `${name}-${viewport.width < 600 ? "phone" : "desktop"}-${scheme}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+}
+
+test("Repositories: yours, and the ones opened lately, from appOS (appos.files.list(), recent()); one opens in its tab", async ({ page }) => {
+  test.setTimeout(180_000);
+  const me = `ada-${uniq()}`;
+  await signInToCloud(page, me);
+  await dropFile(page, "codestorage.swbn", bundle);
+  await expect(page.getByText("Added CodeStorage")).toBeVisible();
+  await clickApp(page, "CodeStorage");
+  const app = appFrame(page);
+  await expect(app.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
+  await rename(app, page, "Engine");
+  await commitReadme(app, "# Engine\n");
+
+  // New from the list goes through the shell's New dialog: Website in a new folder, Work.
+  const repos = () => app.locator(".repo-title").getByRole("button", { name: "Repositories" }).click();
+  await repos();
+  await expect(app.getByRole("list", { name: "Your repositories" }).getByRole("listitem")).toHaveCount(1);
+  await app.getByRole("button", { name: "New repository" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New CodeStorage file" });
+  await dialog.getByRole("button", { name: "New folder" }).click();
+  await dialog.getByRole("textbox", { name: "New folder name" }).fill("Work");
+  await dialog.getByRole("textbox", { name: "New folder name" }).press("Enter");
+  await expect(dialog.getByRole("navigation", { name: "Location" }).locator('[aria-current="location"]')).toHaveText("Work");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  // It opens beside this one; named there.
+  const side = sideFrame(page);
+  await expect(side.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
+  await side.locator(".name").click();
+  await side.getByRole("textbox", { name: "Repository name" }).fill("Website");
+  await side.getByRole("textbox", { name: "Repository name" }).press("Enter");
+  await expect(sideBar(page)).toContainText("Website");
+  await sideBar(page).getByRole("button", { name: "Close the side window" }).click();
+
+  // Both, where they are and when they changed; Recent: the ones opened here, newest first. No ids.
+  await repos();
+  const yours = app.getByRole("list", { name: "Your repositories" });
+  await expect(yours.getByRole("listitem")).toHaveCount(2);
+  await expect(yours.getByRole("listitem").filter({ hasText: "Website" })).toContainText(/appOS cloud · Work · Changed/);
+  await expect(yours.getByRole("listitem").filter({ hasText: "Engine" })).toContainText(/appOS cloud · Changed/);
+  await expect(yours).not.toContainText("cloud-Repo-");
+  const recent = app.getByRole("list", { name: "Recent" });
+  await expect(recent.getByRole("listitem")).toHaveCount(2);
+  await expect(recent.getByRole("listitem").first()).toContainText("Website");
+  await expect(recent.getByRole("listitem").first()).toContainText("Opened");
+  await expect(page.getByText("Added CodeStorage")).toBeHidden({ timeout: 10_000 });
+  await shots(page, "codestorage-repositories");
+
+  // Website opens in its own tab, beside this one.
+  await yours.getByRole("button", { name: "Website" }).click();
+  await expect(sideBar(page)).toContainText("Website");
+  await expect(sideFrame(page).locator(".name")).toHaveText("Website");
 });

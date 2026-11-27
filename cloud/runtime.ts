@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "11";
+export const RUNTIME_VERSION = "12";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -280,6 +280,11 @@ function wrap(Base, name) {
     }
     __apposSize() {
       return this.ctx.storage.sql.databaseSize;
+    }
+    // The rows written since this facet started (SQLite's total_changes(), the KV API's too): when it goes up, the
+    // file changed. Reads leave it.
+    __apposWrites() {
+      return this.ctx.storage.sql.exec("SELECT total_changes() AS n").one().n;
     }
   };
 }

@@ -398,7 +398,8 @@ export class AppStore extends DurableObject<Env> {
     // Trash: when the owner deleted it (null: not deleted) and the title it had on Home.
     // size: its storage in bytes, as its runner last measured it (the Files app shows it).
     // open_web: 1 while its owner has it open to the web (its runner holds the grant; this is for listing it).
-    for (const col of ["deleted INTEGER", "title TEXT", "size INTEGER", "open_web INTEGER"]) {
+    // updated: when it last changed, to the minute, as its runner saw it (made, then written to; appos.files.list()).
+    for (const col of ["deleted INTEGER", "title TEXT", "size INTEGER", "open_web INTEGER", "updated INTEGER"]) {
       try {
         sql.exec(`ALTER TABLE rooms ADD COLUMN ${col}`);
       } catch {
@@ -577,17 +578,27 @@ export class AppStore extends DurableObject<Env> {
     this.ctx.storage.sql.exec(`UPDATE rooms SET size = ? WHERE class = ? AND name = ?`, size, className, name);
   }
 
+  /** When a LiveWorker last changed, as its runner saw it (appos.files.list() shows it). */
+  setUpdated(className: string, name: string, at: number) {
+    this.ctx.storage.sql.exec(`UPDATE rooms SET updated = ? WHERE class = ? AND name = ?`, at, className, name);
+  }
+
   /**
-   * The LiveWorkers a user owns or holds a role in, newest owned first, with their size once measured. `shared`: an
-   * owned one has someone else in it. `owner`: whose a granted one is (their Drive names it).
+   * The LiveWorkers a user owns or holds a role in, newest owned first, with their size once measured and when they
+   * last changed (`updated`, once known). `shared`: an owned one has someone else in it. `owner`: whose a granted one
+   * is (their Drive names it).
    */
-  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true; shared?: true; owner?: string }[] {
+  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true; shared?: true; owner?: string; updated?: number }[] {
     const sql = this.ctx.storage.sql;
     const out: ReturnType<AppStore["liveWorkersOf"]> = [];
     const home = this.homeOf(user);
-    const size = (r: Record<string, unknown>) => ({ ...(typeof r.size === "number" ? { size: r.size } : {}), ...(r.open_web === 1 ? { openWeb: true as const } : {}) });
+    const size = (r: Record<string, unknown>) => ({
+      ...(typeof r.size === "number" ? { size: r.size } : {}),
+      ...(r.open_web === 1 ? { openWeb: true as const } : {}),
+      ...(typeof r.updated === "number" ? { updated: r.updated } : {}),
+    });
     const owned = sql.exec(
-      `SELECT r.class, r.name, r.size, r.open_web, EXISTS (SELECT 1 FROM grants g WHERE g.class = r.class AND g.name = r.name) AS shared FROM rooms r WHERE r.owner = ? AND r.deleted IS NULL ORDER BY r.rowid DESC`,
+      `SELECT r.class, r.name, r.size, r.open_web, r.updated, EXISTS (SELECT 1 FROM grants g WHERE g.class = r.class AND g.name = r.name) AS shared FROM rooms r WHERE r.owner = ? AND r.deleted IS NULL ORDER BY r.rowid DESC`,
       user,
     );
     for (const r of owned.toArray()) {
@@ -602,7 +613,7 @@ export class AppStore extends DurableObject<Env> {
       });
     }
     const granted = sql.exec(
-      `SELECT g.class, g.name, g.role, r.owner, r.size, r.open_web FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
+      `SELECT g.class, g.name, g.role, r.owner, r.size, r.open_web, r.updated FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
       user,
     );
     for (const r of granted.toArray()) {
@@ -823,7 +834,7 @@ export class AppStore extends DurableObject<Env> {
     if (held) return held.owner === owner;
     const n = sql.exec(`SELECT count(*) AS n FROM rooms WHERE owner = ? AND deleted IS NULL`, owner).one().n as number;
     if (n >= LIMITS.liveWorkersPerUser) return false;
-    sql.exec(`INSERT INTO rooms (class, name, owner) VALUES (?, ?, ?)`, className, name, owner);
+    sql.exec(`INSERT INTO rooms (class, name, owner, updated) VALUES (?, ?, ?, ?)`, className, name, owner, Date.now());
     return true;
   }
 }
@@ -1134,6 +1145,11 @@ export class AppRunner extends DurableObject<Env> {
   #busy = 0;
   /** The running build's onUpgrade while it runs: every call into the facet waits for it (#upgraded). */
   #upgrading?: Promise<void>;
+  /** The rows the running facet had written at the last call that may write; a change AppStore hasn't heard yet, and when it last did (#noteChange). */
+  #changes?: number;
+  #changedAt?: number;
+  #updatedNoted = 0;
+  #updatedTimer?: ReturnType<typeof setTimeout>;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -1270,9 +1286,11 @@ export class AppRunner extends DurableObject<Env> {
       const body = (await request.json().catch(() => null)) as { method?: unknown; args?: unknown } | null;
       if (!body || typeof body.method !== "string") return fail("bad-rpc", "Send { method, args }.", 400);
       try {
+        await this.#changesFirst();
         const result = await this.#withFacet((facet) =>
           facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles, ...(via ? { via } : {}) }),
         );
+        this.#noteChange();
         return json({ result: result === undefined ? null : result });
       } catch (e) {
         if (e instanceof UpgradeFailed) throw e;
@@ -1290,7 +1308,10 @@ export class AppRunner extends DurableObject<Env> {
     else headers.delete("x-appos-via");
     const body = await bodyBytes(request);
     if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    const write = request.method !== "GET" && request.method !== "HEAD";
+    if (write) await this.#changesFirst();
     const res: Response = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
+    if (write) this.#noteChange();
     return this.#track(user, res);
   }
 
@@ -1757,6 +1778,54 @@ export class AppRunner extends DurableObject<Env> {
         this.#busy--;
       }
     }
+  }
+
+  /**
+   * After a call that may have written (an RPC, a request other than GET or HEAD): whether the facet wrote rows since the
+   * last such call. If so, AppStore hears when the file changed, at most once a minute (appos.files.list() shows it).
+   * After the answer, best effort. A write no such call made (a schedule, a socket message) shows from the next one's
+   * time.
+   */
+  #noteChange() {
+    // Only the facet running now, never one this would start or restart (#facet): the answer may still be streaming.
+    if (!this.#attached || this.#facetHash !== this.#running()?.bundleHash || this.#budget.restartDue(this.#busy)) return;
+    void (async () => {
+      const n: unknown = await this.#withFacet((facet) => facet.__apposWrites());
+      if (typeof n !== "number" || n === this.#changes) return;
+      const seen = this.#changes;
+      this.#changes = n;
+      // Unknown before (#changesFirst couldn't read it), or the facet started again with nothing written since.
+      if (seen === undefined || (n < seen && n === 0)) return;
+      this.#changedAt = Date.now();
+      this.#tellUpdated();
+    })().catch(() => {});
+  }
+
+  /** Before a call that may write, the first since this runner started: how many rows the facet wrote, so the call's own writes count. */
+  async #changesFirst() {
+    if (this.#changes !== undefined) return;
+    const n: unknown = await this.#withFacet((facet) => facet.__apposWrites()).catch(() => null);
+    if (typeof n === "number") this.#changes = n;
+  }
+
+  /** Tells AppStore when the file last changed: now, or a minute after it last did (the change noted then is the newest). */
+  #tellUpdated() {
+    const meta = this.#meta();
+    if (this.#updatedTimer || this.#changedAt === undefined || !meta) return;
+    const wait = this.#updatedNoted + 60_000 - Date.now();
+    if (wait > 0) {
+      this.#updatedTimer = setTimeout(() => {
+        this.#updatedTimer = undefined;
+        this.#tellUpdated();
+      }, wait);
+      return;
+    }
+    const at = this.#changedAt;
+    this.#changedAt = undefined;
+    this.#updatedNoted = Date.now();
+    void this.#store(meta.app)
+      .setUpdated(meta.className, meta.name, at)
+      .catch(() => {});
   }
 
   async #overQuota(): Promise<boolean> {
@@ -2382,6 +2451,7 @@ export class AppRunner extends DurableObject<Env> {
       // A streamed body goes once: attach the facet first, so #withFacet's one retry never needs it again.
       await this.#withFacet((facet) => facet.__apposSize());
     }
+    if (write) await this.#changesFirst();
     // What changed in who may come in reaches the app before this request does.
     await this.#deliverAccess();
     const url = new URL(request.url);
@@ -2403,6 +2473,7 @@ export class AppRunner extends DurableObject<Env> {
       await res.body?.cancel().catch(() => {});
       return tooBig();
     }
+    if (write) this.#noteChange();
     log("request", { app: meta.app, kind: "open-web", class: meta.className, status: res.status, ms: Date.now() - started });
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");

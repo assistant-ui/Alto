@@ -13,7 +13,8 @@ import {
 } from "./cloud";
 import { parseLiveWorkerId } from "./live-workers/model";
 import { getLiveFile, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
-import { liveFileForLiveWorker, newFile } from "./files";
+import { liveFileForLiveWorker, newFile, openHomeFile } from "./files";
+import { listOwn, loadOwnFiles, ownAt, recentOwn } from "./app-files";
 import { canMakeOnHosts, classesOf, createFile, pickFiles } from "./picker";
 import { allFiles, closeOpenWebOf, filesChange, liveFileToOpen, mayListFiles } from "./files-app";
 import { requestOpenWeb } from "./open-web";
@@ -118,6 +119,20 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
       const picked = await pickFiles(current, { multiple: msg.multiple === true, ...(kind ? { kind } : {}) });
       if (!picked) throw new CloudError("cancelled", "Nothing was picked.");
       return picked;
+    }
+    case "appos:files-list":
+    case "appos:files-recent":
+    case "appos:files-open-address": {
+      // appos.files.list(), recent() and open(address): this app's own files the person can reach, what they are and
+      // where, never their data, never another app's (src/lib/app-files.ts).
+      const own = await loadOwnFiles(current);
+      if (msg.type === "appos:files-list") return { files: listOwn(own, typeof msg.folder === "string" ? msg.folder : undefined) };
+      if (msg.type === "appos:files-recent") return { files: recentOwn(own, msg.limit) };
+      const file = ownAt(own, msg.address);
+      // Another app's, one they can't reach, or nothing: the same answer.
+      if (!file) throw new CloudError("no-file", "None of this app's files you can open is at that address.");
+      window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: await openHomeFile(file) }));
+      return {};
     }
     case "appos:open-web": {
       // appos.requestOpenWeb(): appOS's own prompt opens this frame's file to the open web (docs/backend.md, "Open to the web").
@@ -630,6 +645,9 @@ export function launch(
       case "appos:open-grain":
       case "appos:files-open":
       case "appos:files-new":
+      case "appos:files-list":
+      case "appos:files-recent":
+      case "appos:files-open-address":
       case "appos:files-all":
       case "appos:files-open-in":
       case "appos:open-web":

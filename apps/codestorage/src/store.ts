@@ -63,11 +63,6 @@ const range = (id: string) => IDBKeyRange.bound([id], [id, []]);
 /** Tells this origin's other tabs a repository changed. */
 export const channel = new BroadcastChannel("codestorage");
 
-export async function listRepos(): Promise<RepoMeta[]> {
-  const all = await req((await db()).transaction("repos").objectStore("repos").getAll() as IDBRequest<RepoMeta[]>);
-  return all.sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
 export async function getMeta(id: string): Promise<RepoMeta | undefined> {
   return req((await db()).transaction("repos").objectStore("repos").get(id) as IDBRequest<RepoMeta | undefined>);
 }
