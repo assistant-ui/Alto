@@ -91,12 +91,16 @@ are refused (403 `browser`): pages never use tokens here.
   - `aud` is on that origin, and the request is `aud` or under it, segment by segment;
   - the path reaches, now, the file the token names (`app` and `lw`). A rename, a delete, or a new file at the old
     path breaks this;
-  - the file's runner still holds the grant (`gid`) for the token's person and client, and that person still holds a
-    role there;
+  - the file's runner still holds the grant (`gid`), redeemed and live, for the token's person and client and for
+    exactly the token's `aud`. That person must still hold a role there. If they don't, the grant is revoked on the
+    spot and what it has open closes;
   - the path inside the file doesn't start with `_` (the platform's names).
 - **What the app gets:** its class's `fetch()` at the path inside the file, with the query, and the platform's stamp:
-  `x-appos-user`, `x-appos-roles` (the lower of the grant's role, the person's role now and the token's),
-  `x-appos-via` (`mcp`, `cli` or `git`) and `x-appos-grant`. `caller()` and `passport` read the stamp; `caller()`
+  `x-appos-user`, `x-appos-roles` (the lowest of the grant's role, the person's role now and the token's),
+  `x-appos-via` (`mcp`, `cli` or `git`, as the grant says, never the token or a header) and `x-appos-grant`. An
+  address never reaches the platform's own calls (`_openweb`, `_delete`, `_members`, `_links`, `_agents`, `_rpc`, …),
+  and the runner's gates refuse any `via`, not just `cli`. A file token is not an app token: the shell's backend path
+  and a CLI's URL refuse it. `caller()` and `passport` read the stamp; `caller()`
   leaves out the grant. `Authorization` and cookies never reach the app. Bodies are capped at 1 MB, as through the
   shell. SSE streams and WebSockets work.
 - **What comes back:** the app's status and body, without `Set-Cookie` or any `x-appos-*`, with `Cache-Control: no-store`,

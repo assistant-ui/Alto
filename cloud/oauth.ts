@@ -29,6 +29,10 @@ export const OAUTH = {
   redirectUris: 10,
   /** Grants one person holds on one file (each consent is one). */
   grantsPerUser: 20,
+  /** Refresh tokens a grant remembers having rotated out (cloud/agents.ts): an hourly refresh for 30 days fits. */
+  spentRefresh: 1000,
+  /** The longest resource a grant is for. */
+  resourceChars: 512,
 } as const;
 
 /** How an agent reaches a file, as the app sees it in x-appos-via. */
@@ -86,7 +90,7 @@ const MAX_SEGMENTS = 80;
  * (Drive.locate), for someone who may know.
  */
 export function parseResource(raw: unknown, origin: string): ResourcePath | undefined {
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > 2048) return undefined;
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > OAUTH.resourceChars) return undefined;
   let u: URL;
   try {
     u = new URL(raw);

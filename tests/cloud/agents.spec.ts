@@ -214,6 +214,42 @@ test("the consent page and the token endpoint: a token for …/mcp is checked ag
   expect(claimsOf(t.body.access_token).aud).toBe(`${address}/mcp`);
 });
 
+test.describe("where a file token works", () => {
+  test("only at the file's address: never as an app token, at a CLI URL, or for the platform's own calls", async () => {
+    const { app, shell, owner, liveWorker, address } = await ownedFile({ openWeb: true });
+    const got = await connect(shell, address);
+    // The shell's backend path and a CLI's URL take app tokens only.
+    expect((await fetch(`${DASHBOARD}/api/cloud/app/v1${liveWorker}/caller`, { headers: { ...bearer(got.access), origin: DASHBOARD } })).status).toBe(401);
+    expect((await fetch(`${Cli.liveWorkerUrl(app.did, liveWorker)}/caller`, { headers: bearer(got.access) })).status).toBe(401);
+    // Under the file, the platform's names are never reached, whatever the method: no opening it to the web, no
+    // deleting it, no sharing, no roles, no links.
+    for (const call of ["_openweb", "_delete", "_members", "_links", "_invite", "_agents", "_rpc"]) {
+      const r = await fetch(`${address}/${call}`, { method: "POST", headers: { ...bearer(got.access), "content-type": "application/json" }, body: JSON.stringify({ open: true }) });
+      expect(r.status, call).toBe(401);
+    }
+    expect((await owner.json(`${liveWorker}/_info`)).body.openWeb).toBeNull();
+  });
+
+  test("losing your role closes your agent's WebSocket (4403) and ends its grant", async () => {
+    const { owner, liveWorker, address } = await ownedFile();
+    const bob = `bob-${uniq()}`;
+    await owner.json(`${liveWorker}/_members`, post({ user: bob, role: "editor" }));
+    const got = await connect(await Shell.as(bob), address);
+    const ws = new WebSocket(`${address.replace(/^http/, "ws")}/ws`, { headers: bearer(got.access) } as unknown as string[]);
+    const closed = new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code)));
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => resolve());
+      ws.addEventListener("error", () => reject(new Error("websocket failed")));
+    });
+    await owner.json(`${liveWorker}/_members`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ user: bob }) });
+    expect(await closed).toBe(4403);
+    // Back in the file, the old grant is still gone.
+    await owner.json(`${liveWorker}/_members`, post({ user: bob, role: "editor" }));
+    expect((await get(`${address}/caller`, bearer(got.access))).status).toBe(401);
+    expect((await token({ grant_type: "refresh_token", refresh_token: got.refresh, client_id: got.client_id })).body.error).toBe("invalid_grant");
+  });
+});
+
 test.describe("the Share sheet's agents (_agents)", () => {
   test("the owner sees and revokes everyone's; a member sees and revokes their own; never a CLI", async () => {
     const { app, sub, shell, owner, liveWorker, address } = await ownedFile();

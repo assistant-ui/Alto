@@ -10,7 +10,7 @@ import { listApps } from "../lib/apps";
 
 interface Checked {
   request: string;
-  client: { id: string; name: string; kind: "cimd" | "dcr"; host?: string; uri?: string; redirectHost: string; localhost: boolean };
+  client: { id: string; name: string; kind: "cimd" | "dcr"; host?: string; url?: string; uri?: string; redirectHost: string; localhost: boolean };
   file: { name: string; app: string; owner: string; path: string };
   role: "owner" | "editor" | "viewer";
   via: "mcp" | "cli" | "git";
@@ -21,6 +21,7 @@ type State =
   | { step: "checking" }
   | { step: "ask"; req: Checked; appName?: string }
   | { step: "sending" }
+  | { step: "denied" }
   | { step: "error"; message: string; back?: { redirect: string; client: string } };
 
 const ROLE: Record<Checked["role"], string> = { owner: "owner", editor: "editor", viewer: "viewer" };
@@ -70,8 +71,10 @@ export function Authorize() {
   async function answer(req: Checked, allow: boolean) {
     setState({ step: "sending" });
     try {
-      const { redirect } = await post<{ redirect: string }>("decide", { request: req.request, allow });
-      location.assign(redirect);
+      const { redirect } = await post<{ redirect?: string }>("decide", { request: req.request, allow });
+      // A client that registered itself isn't sent anywhere on Deny: its redirect URI is unverified.
+      if (redirect) location.assign(redirect);
+      else setState({ step: "denied" });
     } catch (e) {
       setState({ step: "error", message: e instanceof Error ? e.message : String(e) });
     }
@@ -100,6 +103,13 @@ export function Authorize() {
     );
   } else if (state.step === "checking" || state.step === "sending") {
     body = <p className="consent-note">{state.step === "checking" ? "Checking the request…" : "Sending you back…"}</p>;
+  } else if (state.step === "denied") {
+    body = (
+      <>
+        <h1>Denied</h1>
+        <p className="consent-note">Nothing was shared. You can close this page.</p>
+      </>
+    );
   } else if (state.step === "error") {
     body = (
       <>
@@ -138,7 +148,7 @@ export function Authorize() {
             <span>
               {req.client.kind === "cimd" ? (
                 <>
-                  Published by <strong>{req.client.host}</strong>
+                  Published at <span className="consent-path">{req.client.url}</span>
                 </>
               ) : (
                 <>Registered itself here. appOS can't check its name.</>
