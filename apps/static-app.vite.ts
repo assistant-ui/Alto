@@ -1,5 +1,5 @@
 // The Vite config the store apps share (apps/codestorage, apps/files,
-// apps/lightbox, apps/markdown): a static bundle whose manifest.webmanifest
+// apps/harvest, apps/lightbox, apps/markdown): a static bundle whose manifest.webmanifest
 // is the app's manifest.json with the version, build, feed and DID that
 // scripts/app-publish.mjs (or a test) sets in APPOS_<APP>_VERSION, _BUILD,
 // _UPDATE and _DID (and _OUT, another folder than dist/ for a test's own

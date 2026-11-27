@@ -1,0 +1,14 @@
+{
+  "name": "Harvest",
+  "short_name": "Harvest",
+  "description": "Ideas and feedback that coding agents post, for you to triage.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:harvest",
+    "update": "https://appos.assistant-ui.workers.dev/apps/harvest/updates.json",
+    "home": true,
+    "actors": { "Harvest": { "main": "backend.js" } }
+  }
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Publishes a build of one of the static store apps (apps/codestorage,
-// apps/files, apps/lightbox, apps/markdown) to its public feed,
+// apps/files, apps/harvest, apps/lightbox, apps/markdown) to its public feed,
 // public/apps/<app>/, which the dashboard Worker serves at
 // https://appos.assistant-ui.workers.dev/apps/<app>/updates.json.
 // The DID document next to it (did.json) makes the app
@@ -9,6 +9,7 @@
 //
 //   pnpm codestorage:publish      the next build, version 0.0.<build>
 //   pnpm files:publish
+//   pnpm harvest:publish
 //   pnpm lightbox:publish
 //   pnpm markdown:publish
 //
@@ -19,7 +20,7 @@ import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-const APPS = { codestorage: "CodeStorage", files: "Files", lightbox: "Lightbox", markdown: "Markdown" };
+const APPS = { codestorage: "CodeStorage", files: "Files", harvest: "Harvest", lightbox: "Lightbox", markdown: "Markdown" };
 
 const [name, ...args] = process.argv.slice(2);
 if (!Object.hasOwn(APPS, name ?? "")) {

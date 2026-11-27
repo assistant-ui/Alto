@@ -1,0 +1,10 @@
+{
+  "name": "harvest-cli",
+  "version": "0.0.1",
+  "private": true,
+  "description": "harvest: post ideas and feedback to a Harvest file (appOS) from a coding agent",
+  "type": "module",
+  "bin": { "harvest": "./harvest.mjs" },
+  "files": ["harvest.mjs"],
+  "engines": { "node": ">=18" }
+}

@@ -80,6 +80,15 @@
       "publisher": "assistant-ui",
       "feed": "board/did-web/updates.json",
       "bundle": "board/did-web/board.swbn"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:harvest",
+      "name": "Harvest",
+      "description": "Ideas and feedback your coding agents post, for you to triage.",
+      "icon": "harvest/icon.svg",
+      "publisher": "appos.assistant-ui.workers.dev",
+      "feed": "harvest/updates.json",
+      "bundle": "harvest/harvest.swbn"
     }
   ]
 }
