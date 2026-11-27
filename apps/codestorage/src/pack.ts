@@ -120,10 +120,10 @@ function crc32(b: Uint8Array): number {
 
 /**
  * Buffers for objects, given back once nothing holds them, so the next of about their size is made in one: the runtime
- * collects a buffer let go late, and counts it against the Worker's memory meanwhile (deltas that each made a 16 MB
- * object, each in a buffer of its own, raised workerd's memory by a gigabyte). Each is a little larger than the object
- * it was made for, so an object a few bytes larger fits; at most `most` bytes of them wait to be taken again.
- * `allocated` is what it set aside in all.
+ * collects a buffer let go late, and counts it against the Worker's memory meanwhile. In local workerd, 128 deltas on
+ * one base that each made 16 MB, each in a buffer of its own, raised its memory by 134 MB (the review saw a gigabyte);
+ * made in these, by 41 MB. Each is a little larger than the object it was made for, so an object a few bytes larger
+ * fits; at most `most` bytes of them wait to be taken again. `allocated` is what it set aside in all.
  */
 class Pool {
   private free: ArrayBuffer[] = [];
