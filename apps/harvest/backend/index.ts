@@ -21,11 +21,15 @@
 //     GET  /items/<id>                       one, its whole text
 //     POST /items/<id> { state }             triage (owner, editor)
 //     GET  /url                              the webhook URL above
+//   Through appOS, signed in, for agents: the file's address + /mcp, its MCP
+//     server (backend/mcp.ts): post, list and mark as tools, and `posted`, an
+//     event for each new item through either door.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { ANSWER_CHARS, Items, MAX_BYTES, STATES, isState, parseMark, parsePost } from "./items";
+import { ANSWER_CHARS, Items, MAX_BYTES, PREVIEW_CHARS, STATES, isState, parseMark, parsePost, type From, type Listed } from "./items";
+import { harvestMcp } from "./mcp";
 
 interface Env {
-  appos: { webhookUrl?(): Promise<string> };
+  appos: { webhookUrl?(): Promise<string>; origins?: readonly string[] };
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -35,11 +39,46 @@ const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) 
 
 export class Harvest extends DurableObject<Env> {
   #items: Items;
+  /** Who hears each new item: the MCP server's `posted`. */
+  #posted = new Set<(item: Listed) => void>();
+  #mcp: ((request: Request) => Promise<Response>) | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const sql = ctx.storage.sql;
     this.#items = new Items((query, ...bindings) => sql.exec(query, ...bindings).toArray());
+  }
+
+  /** A new item through either door (the webhook, MCP's post); the MCP server hears it when it is new. */
+  #add(post: { text: string; id?: string; from: From }): { id: string; added: boolean } {
+    const added = this.#items.add(post);
+    const item = added.added ? this.#items.listedOne(added.id, PREVIEW_CHARS) : undefined;
+    if (item)
+      for (const listener of this.#posted) {
+        // The item is kept either way: a listener's failure never fails the post.
+        try {
+          listener(item);
+        } catch (e) {
+          console.error("harvest: telling the MCP server of a post failed", e);
+        }
+      }
+    return added;
+  }
+
+  /** The MCP server (backend/mcp.ts), built on its first request. */
+  #mcpHandler(): (request: Request) => Promise<Response> {
+    this.#mcp ??= harvestMcp(
+      {
+        items: this.#items,
+        add: (post) => this.#add(post),
+        onPosted: (listener) => {
+          this.#posted.add(listener);
+          return () => void this.#posted.delete(listener);
+        },
+      },
+      () => this.env.appos.origins,
+    );
+    return this.#mcp;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -48,6 +87,7 @@ export class Harvest extends DurableObject<Env> {
     const roles = (request.headers.get("x-appos-roles") ?? "").split(",");
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === "/mcp") return this.#mcpHandler()(request);
     if (path === "/url" && request.method === "GET") {
       try {
         if (!this.env.appos.webhookUrl) throw new Error("This host gives no webhook URLs.");
@@ -89,7 +129,7 @@ export class Harvest extends DurableObject<Env> {
     if (op) return this.#triage(op);
     const post = parsePost(type, body);
     if ("error" in post) return error(400, "empty", post.error);
-    const { id, added } = this.#items.add(post);
+    const { id, added } = this.#add(post);
     return json({ id }, added ? 201 : 200);
   }
 

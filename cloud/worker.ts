@@ -96,6 +96,7 @@ import { SecretsError, verifySecrets } from "./secrets";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
 import { Directory as HandleDirectory, HandleError, cleanHandle } from "./handles";
 import { addressPath, parseGitAddress } from "../src/lib/address";
+import { SIG_PARAM, canonicalPath, checkSig, importUrlKey, signPath, signedUrlLifetime } from "./signed-url";
 import {
   FILE_TOKEN_TYPE,
   TOKEN_LIFETIME_S,
@@ -395,6 +396,28 @@ export class KeyStore extends DurableObject<Env> {
     }
     return k;
   }
+
+  /** The deployment's secret for signed URLs (cloud/signed-url.ts): 32 random bytes, made on first use, never sent. */
+  async urlSecret(): Promise<Uint8Array> {
+    const kv = this.ctx.storage.kv;
+    let secret = kv.get<Uint8Array>("url-secret");
+    if (!secret) {
+      secret = crypto.getRandomValues(new Uint8Array(32));
+      kv.put("url-secret", secret);
+      log("url-secret", {});
+    }
+    return secret;
+  }
+}
+
+let urlKeyCache: Promise<CryptoKey> | undefined;
+/** The HMAC key signed URLs are made and checked with. */
+function urlKey(exports: any): Promise<CryptoKey> {
+  urlKeyCache ??= (async () => importUrlKey(new Uint8Array(await exports.KeyStore.getByName("platform").urlSecret())))().catch((e) => {
+    urlKeyCache = undefined;
+    throw e;
+  });
+  return urlKeyCache;
 }
 
 function platformKeys(exports: any) {
@@ -1116,6 +1139,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   webhookUrl() {
     return this.#runner().platformWebhookUrl();
   }
+  signUrl(path: unknown, options: unknown) {
+    return this.#runner().platformSignUrl(path, options);
+  }
   blobPut(key: unknown, bytes: ArrayBuffer, options: unknown) {
     return this.#runner().platformBlobPut(key, bytes, options);
   }
@@ -1149,6 +1175,11 @@ export interface Call {
   via?: OAuthVia;
   /** A request from the open web: no user, no token (AppEntry #atAddress; docs/backend.md, "Open to the web"). */
   open?: true;
+  /**
+   * A GET or HEAD at a signed URL (AppEntry #atAddress; docs/backend.md, "Signed URLs"): no user, no token; the
+   * signature the LiveWorker asked for lets it in. `by` is the file's owner, in whose name it was signed.
+   */
+  signed?: { by: string };
   /**
    * An agent's file token at the file's address (AppEntry #atAddress, docs/oauth.md): the grant it came from, and its
    * aud. `gitPush`: git's push at the repository (POST …/<name>.git/git-receive-pack), whose body may be as large as
@@ -1270,6 +1301,7 @@ export class AppRunner extends DurableObject<Env> {
 
   async #handle(request: Request, call: Call): Promise<Response> {
     if (call.open) return this.#openWebRequest(request, call);
+    if (call.signed) return this.#signedRequest(request, call);
     const { target, user } = call;
     let meta = this.#meta();
     // An agent's file token reaches a LiveWorker that exists, and only its fetch(): anything else is the edge's 401.
@@ -2463,6 +2495,80 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
+   * This LiveWorker's file address, `<shell origin>/<owner's handle>/<folders>/<name>`, read now (it follows renames,
+   * moves and the owner's handle). Undefined while it has none: its owner has no handle yet, or it isn't in their files.
+   */
+  async #addressOf(meta: Meta): Promise<string | undefined> {
+    const [handle, named]: [string | null, ({ path?: string[] } | null)[]] = await Promise.all([
+      this.ctx.exports.Directory.getByName("all").handleOf(meta.owner),
+      this.#drive(meta)
+        .names([{ app: meta.app, id: this.#id(meta) }])
+        .catch(() => [null]),
+    ]);
+    const path = named[0]?.path;
+    return handle && path ? `${shellOrigins(this.env)[0] ?? ""}${addressPath(handle, path)}` : undefined;
+  }
+
+  /**
+   * env.appos.signUrl(path, { ttlSeconds }): a URL of `path` under this file's address that GET and HEAD reach with
+   * no sign-in until it expires (15 minutes unless asked, an hour at most): the edge checks the signature and lets
+   * that one path through (AppEntry #atAddress). Undefined while the file has no address. Signed in the owner's name.
+   */
+  async platformSignUrl(path: unknown, options: unknown): Promise<string | undefined> {
+    this.#budget.charge();
+    const clean = canonicalPath(path);
+    if (!clean) throw new Error("signUrl: the path is one or more URL segments under the file, like /pkg.tgz (none empty, dotted or starting with _).");
+    const lifetime = signedUrlLifetime(options);
+    if (lifetime === undefined) throw new Error("signUrl: ttlSeconds is a whole number of seconds from 1 to 3600.");
+    const meta = this.#meta();
+    const origin = shellOrigins(this.env)[0];
+    if (!meta || meta.deleted !== undefined || !origin) return undefined;
+    const address = await this.#addressOf(meta);
+    if (!address) return undefined;
+    const exp = Math.floor(Date.now() / 1000) + lifetime;
+    const sig = await signPath(await urlKey(this.ctx.exports), { origin, app: meta.app, liveWorker: this.#id(meta), path: clean }, exp);
+    log("signed-url", { app: meta.app, class: meta.className, path: clean, lifetime });
+    return `${address}${clean}?${SIG_PARAM}=${sig}`;
+  }
+
+  /**
+   * A GET or HEAD at a signed URL (AppEntry #atAddress checked the signature, the path and the expiry). It reaches the
+   * app's fetch() with no user: the runtime's caller() says { roles: [], signed: true, signer } (the owner, in whose
+   * name the LiveWorker signed). Headers as the open web's: the client's own, minus cookies and anything x-appos-*.
+   */
+  async #signedRequest(request: Request, call: Call): Promise<Response> {
+    const meta = this.#meta();
+    const running = this.#running();
+    if (!meta || meta.deleted !== undefined || meta.app !== call.app || meta.className !== call.target.className || call.target.call !== undefined || !running?.backend?.classes.includes(meta.className)) {
+      return signedOut();
+    }
+    if (request.method !== "GET" && request.method !== "HEAD") return signedOut();
+    const started = Date.now();
+    const minute = Math.floor(started / 60_000);
+    const rate = this.#kv.get<{ minute: number; n: number }>("signed-rate");
+    const n = rate?.minute === minute ? rate.n + 1 : 1;
+    this.#kv.put("signed-rate", { minute, n });
+    if (n > LIMITS.openWebPerMinute) return fail("rate-limited", "Too many requests to this file; try again in a minute.", 429);
+    await this.#deliverAccess();
+    const url = new URL(request.url);
+    url.pathname = call.target.path;
+    url.search = "";
+    const headers = new Headers();
+    for (const [k, v] of request.headers) {
+      const name = k.toLowerCase();
+      if (name === "cookie" || name === "authorization" || name.startsWith("x-appos-")) continue;
+      headers.set(k, v);
+    }
+    headers.set("x-appos-signed", meta.owner);
+    const res = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, redirect: "manual" })));
+    log("request", { app: meta.app, kind: "signed", class: meta.className, status: res.status, ms: Date.now() - started });
+    const out = new Response(res.body, res);
+    out.headers.delete("set-cookie");
+    for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
+    return out;
+  }
+
+  /**
    * A delivery to the LiveWorker's webhook URL (ShellEntry, POST /hook/…): the one path by which a plain URL reaches
    * a backend (docs/backend.md, "Webhooks"). Only a LiveWorker that asked for its URL has one; a wrong key, an
    * LiveWorker that never asked, a deleted one and an unknown one all answer the same 404. The app's onWebhook runs
@@ -2518,16 +2624,8 @@ export class AppRunner extends DurableObject<Env> {
   async #openWebState(meta: Meta): Promise<{ url?: string; since: number } | null> {
     const grant = this.#openWebGrant();
     if (!grant) return null;
-    const id = liveWorkerId({ host: "cloud", name: meta.className, key: meta.name });
-    const [handle, named]: [string | null, ({ path?: string[] } | null)[]] = await Promise.all([
-      this.ctx.exports.Directory.getByName("all").handleOf(meta.owner),
-      this.#drive(meta)
-        .names([{ app: meta.app, id }])
-        .catch(() => [null]),
-    ]);
-    const path = named[0]?.path;
-    const url = handle && path ? `${shellOrigins(this.env)[0] ?? ""}${addressPath(handle, path)}.git` : undefined;
-    return { ...(url ? { url } : {}), since: grant.at };
+    const address = await this.#addressOf(meta);
+    return { ...(address ? { url: `${address}.git` } : {}), since: grant.at };
   }
 
   /**
@@ -2990,6 +3088,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const pathname = url.pathname.slice(`${API_PREFIX}at`.length);
     const nothing = (invalid = false) => nothingAtAddress(origin, pathname, invalid);
     if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null) return nothing();
+    // A signed URL (docs/backend.md, "Signed URLs"): GET or HEAD of the one path it names, nothing else with it.
+    if (url.searchParams.has(SIG_PARAM)) return this.#signed(request, url, pathname, origin);
     const credential = credentialOf(h.get("authorization"));
     if (credential?.kind === "appos") return this.#asAgent(request, url, pathname, credential.token, origin);
     if (credential?.kind === "bearer" || h.get("upgrade") !== null) return nothing(credential?.kind === "bearer");
@@ -3020,6 +3120,51 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const out = new Response(res.body, res);
     out.headers.set("Cache-Control", "no-store");
     out.headers.set("X-Content-Type-Options", "nosniff");
+    return out;
+  }
+
+  /**
+   * A signed URL at an address (docs/backend.md, "Signed URLs"). It passes only when every one of these holds; any
+   * that doesn't is the address's one answer for nothing, so a probe learns nothing of the file:
+   *   - GET or HEAD, no Authorization, no WebSocket, and `appos-sig` the query's one parameter, once;
+   *   - the address reaches a file now, and the path under it is one (canonicalPath: no empty or dot segments, none
+   *     the platform's);
+   *   - the signature, made with this deployment's key for its origin, that file's app and LiveWorker id, this path
+   *     in its one spelling and its expiry, verifies;
+   *   - it hasn't expired, and expires within the longest lifetime.
+   * It reaches the file's runner with no user (Call.signed), which forwards it to the app's fetch() at the canonical
+   * path, without the signature.
+   */
+  async #signed(request: Request, url: URL, pathname: string, origin: string): Promise<Response> {
+    const nothing = () => nothingAtAddress(origin, pathname);
+    const h = request.headers;
+    const params = [...url.searchParams.keys()];
+    if ((request.method !== "GET" && request.method !== "HEAD") || h.get("authorization") !== null || h.get("upgrade") !== null || params.length !== 1) return nothing();
+    const here = parseResourcePath(pathname, origin);
+    if (!here) return nothing();
+    const owner: string | null = await this.ctx.exports.Directory.getByName("all").userOf(here.handle);
+    const hit: { app: string; id: string; at: number; rest: string[] } | null = owner ? await this.ctx.exports.Drive.getByName(owner).locate(here.segments) : null;
+    const ref = hit ? parseLiveWorkerId(hit.id) : undefined;
+    if (!owner || !hit || !ref || ref.host !== "cloud" || !parseDid(hit.app) || hit.rest.length === 0 || hit.rest[0]!.startsWith("_")) return nothing();
+    // The path in its one spelling: what was signed, and what the app gets.
+    const path = canonicalPath(`/${pathname.split("/").slice(2 + hit.at + 1).join("/")}`);
+    if (!origin || !path || !(await checkSig(await urlKey(this.ctx.exports), url.searchParams.get(SIG_PARAM)!, { origin, app: hit.app, liveWorker: hit.id, path }))) return nothing();
+    const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path };
+    const call: Call = { app: hit.app, label: "", user: "", target, client: {}, signed: { by: owner } };
+    const headers = forwardedHeaders(request);
+    headers.set("x-appos-call", JSON.stringify(call));
+    const res: Response = await this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)).fetch(new Request(url, { method: request.method, headers, redirect: "manual" }));
+    // A LiveWorker gone or not running the app any more: the same answer as for nothing.
+    if (res.status === 401 || res.status === 404) {
+      await res.body?.cancel().catch(() => {});
+      return nothing();
+    }
+    const out = new Response(res.body, res);
+    out.headers.delete("set-cookie");
+    for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
+    out.headers.set("Cache-Control", "no-store");
+    out.headers.set("X-Content-Type-Options", "nosniff");
+    out.headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
     return out;
   }
 

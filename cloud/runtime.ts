@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "14";
+export const RUNTIME_VERSION = "15";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -97,8 +97,8 @@ function makeAppos(state) {
       const info = state.info;
       if (!info) throw new Error("env.appos.identity is ready once the first request arrives.");
       const current = als.getStore();
-      // A request from the open web (no user the platform vouches for): nobody, never the owner.
-      if (current?.web) return Object.freeze({ app: info.app, user: undefined, roles: Object.freeze([]) });
+      // A request from the open web or at a signed URL (no user the platform vouches for): nobody, never the owner.
+      if (current?.web || current?.signed) return Object.freeze({ app: info.app, user: undefined, roles: Object.freeze([]) });
       const user = current?.user ?? info.owner;
       const roles = current?.roles ?? (user === info.owner ? ["owner"] : []);
       return Object.freeze({ app: info.app, user, roles: Object.freeze([...roles]) });
@@ -116,7 +116,8 @@ function makeAppos(state) {
      * The verified caller of the request or call being handled, or undefined: { user, roles, role, via? }. role is
      * the one role they hold ("owner", "editor" or "viewer"); via "cli" when their token was minted for a CLI (an
      * agent on its person's account, for now). Only the platform sets these, never a request. A request from the open
-     * web (a file its owner opened to it) has { roles: [], web: true }: nobody the platform vouches for.
+     * web (a file its owner opened to it) has { roles: [], web: true }: nobody the platform vouches for. A request at a
+     * URL this LiveWorker signed (signUrl) has { roles: [], signed: true, signer }: nobody signed in; the owner signed.
      */
     caller() {
       const c = als.getStore();
@@ -224,6 +225,16 @@ function makeAppos(state) {
       return platform().webhookUrl();
     },
     /**
+     * A URL of path under this file's address ("/pkg.tgz") that GET and HEAD reach with no sign-in until it expires:
+     * { ttlSeconds } from 1 to 3600, 900 by default (docs/backend.md, "Signed URLs"). The request arrives as nobody:
+     * caller() { roles: [], signed: true, signer } (the file's owner). Undefined while the file has no address, and on
+     * a host without addresses.
+     */
+    async signUrl(path, options) {
+      const p = platform();
+      return typeof p.signUrl === "function" ? (await p.signUrl(path, options === undefined ? null : options)) ?? undefined : undefined;
+    },
+    /**
      * The owner and members as [{ id, role, name?, image? }]: who they are to
      * show (a display name and an avatar URL from their assistant-ui account).
      * A member who never signed in to appOS has only id and role. No email.
@@ -310,6 +321,13 @@ function wrap(Base, name) {
       const stamp = stampOf(request.headers);
       const handler = super.fetch;
       if (typeof handler !== "function") return new Response("This backend has no fetch handler.", { status: 501 });
+      // A GET or HEAD at a URL this LiveWorker signed (the supervisor's own header): no user, the owner as signer.
+      const signer = request.headers.get("x-appos-signed");
+      if (signer !== null && !stamp) {
+        const headers = new Headers(request.headers);
+        headers.delete("x-appos-signed");
+        return als.run({ user: undefined, roles: [], signed: true, signer }, () => handler.call(this, new Request(request, { headers })));
+      }
       // No x-appos-user (the supervisor strips every x-appos-* a client sent): a request from the open web, to a file
       // its owner opened (docs/backend.md, "Open to the web"). Nobody the platform vouches for: the app checks it.
       return als.run(stamp ?? { user: undefined, roles: [], web: true }, () => handler.call(this, request));

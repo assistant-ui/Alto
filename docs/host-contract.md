@@ -59,6 +59,7 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
   | `members()` | `{ owner, members, roles }` |
   | `profiles()` | `[{ id, role, name?, image? }]`: who the members are to show; never an email |
   | `webhookUrl()` | a public URL whose POSTs run `onWebhook(request)` with no caller |
+  | `signUrl(path, { ttlSeconds }?)` | a URL of `path` under the file's address that GET and HEAD reach with no sign-in until it expires (docs/backend.md, "Signed URLs"); undefined where the file has no address |
   | `blobs` | the LiveWorker's files: `put`, `get`, `head`, `delete`, `list` ("Blobs" below); undefined on a host whose platform has no blob calls, so an app checks for it |
 | `host` | `call(name, payload)` → the host's JSON answer: the host's own services for this app, by name. Undefined where the host offers none (the cloud offers none), so an app checks for it. A host that offers calls attaches the LiveWorker with `info.hostCalls: true` and answers `platform.hostCall(name, payload)`; names and payloads are between that host and the app, JSON only. For a name it does not offer, a host answers `{ refused: "unknown_call", message: "This host has no <name>." }` and never throws, so an app can tell a missing service from a failed one (the Board app answers its own caller `capability_off`) |
 
