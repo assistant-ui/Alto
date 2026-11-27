@@ -6,14 +6,12 @@
 //
 // The host is a real server on localhost (WebKit doesn't route a request
 // after its CORS preflight); update feeds, which must be public https, are
-// routed. The dashboard's CSP allows only https hosts besides itself, so the
-// test bypasses it for that localhost host.
+// routed. The dashboard's CSP lets the shell reach a host on localhost
+// (dashboard/csp.ts), so the test runs under the real policy.
 import { expect, test, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { didKeyOf, makeApp, newSigner } from "./apps";
 import { hostAccountRow, hostMetadata, openRecentFiles, startHostSignIn } from "../e2e/helpers";
-
-test.use({ bypassCSP: true });
 
 const TOKEN = "h".repeat(43);
 const FEEDS = "https://feeds.appos-e2e.dev";
