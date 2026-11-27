@@ -9,6 +9,8 @@ playwright-report
 .appos-token
 dist-cloud-e2e
 dist-host
+# A backend package's copy that aui-build builds in (apps/static-app.vite.ts), if a build stopped before removing it.
+.aui-build-*
 apps/docs/content/*notes/
 # appos-host installs from git, so its build is committed (pnpm host:build).
 !packages/appos-host/dist/

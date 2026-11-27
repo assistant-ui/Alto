@@ -1,12 +1,12 @@
-// Harvest's MCP server (apps/harvest/backend/mcp.ts) at the file's /mcp, through the LiveWorker's fetch() as appOS
+// Harvest's MCP server (apps/harvest/backend/src/mcp.ts) at the file's /mcp, through the LiveWorker's fetch() as appOS
 // reaches it (the platform's x-appos-* headers): the official MCP client (SDK v2, negotiating 2026-07-28) lists the
 // tools, posts, lists and marks as a member; a viewer reads but can't write; `posted` reaches wait_for_events and
 // events/stream for items through either door (the webhook URL, the post tool).
 import { DatabaseSync } from "node:sqlite";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PREVIEW_CHARS, type Listed, type Page } from "../../apps/harvest/backend/items";
-import { LIST_CHARS, sinceOf } from "../../apps/harvest/backend/mcp";
+import { PREVIEW_CHARS, type Listed, type Page } from "../../apps/harvest/backend/src/items";
+import { LIST_CHARS, sinceOf } from "../../apps/harvest/backend/src/mcp";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -16,7 +16,7 @@ vi.mock("cloudflare:workers", () => ({
     ) {}
   },
 }));
-const { Harvest } = await import("../../apps/harvest/backend/index");
+const { Harvest } = await import("../../apps/harvest/backend/src/index");
 
 const MCP = "https://actor.local/mcp";
 type HarvestFile = InstanceType<typeof Harvest>;

@@ -12,6 +12,6 @@ export interface PackFile {
 export declare function normalizePath(input: string): string;
 /**
  * Builds a .wbn. `/index.html` is also served at `/`, the primary URL, and
- * `/a/index.html` at `/a`.
+ * `/a/index.html` at `/a`. Declaration files (.d.ts, .d.ts.map) stay out.
  */
 export declare function packFiles(files: PackFile[]): Uint8Array;

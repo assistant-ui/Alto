@@ -13,7 +13,7 @@
 // Each post carries what it can find: the agent's session id, --card, the git
 // repository, commit and folder it runs in.
 // list and mark go to the same address: a webhook answers at most 2,000
-// characters, so list reads page by page (backend/index.ts).
+// characters, so list reads page by page (backend/src/index.ts).
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

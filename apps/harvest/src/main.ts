@@ -2,11 +2,11 @@
 // Each item's first line is its title; the rest folds under it. An agent that
 // triages (harvest list / mark) leaves a mark: the state it set, its note and
 // links, shown under the item; the person's buttons still decide. Everything is
-// read from and written to the file's LiveWorker (backend/index.ts); nothing
+// read from and written to the file's LiveWorker (backend/src/index.ts); nothing
 // is kept here.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "appos-client";
-import type { Item, Mark, Page, State } from "../backend/items";
+import type { Item, Mark, Page, State } from "../backend/src/items";
 
 /** `agent`: a state only an agent sets, shown while it has items (or is the one showing). */
 const FILTERS: { state: State; label: string; empty: string; agent?: true }[] = [
