@@ -43,13 +43,17 @@ There is no install step. An app is code; its data is in files. Home shows your 
 const picked = await appos.files.open(); // { ids: [id] } or null
 const many = await appos.files.open({ multiple: true }); // { ids, workspace } with appos.multiple
 const board = await appos.files.open({ kind: "Board" }); // only files of the app's Board class
+const made = await appos.files.create(); // { id } or null: the New dialog
+await appos.newLiveFile(); // the New dialog, then the file opens in its own tab
 ```
 
-- `appos.files.open()` shows the shell's one Open sheet: this app's files on every host, each with its name, its host and the person's role, and New on a host (the default one picked). It is how an app creates, opens and picks its files; an app draws no sheet of its own.
-- `kind` names one of the app's LiveWorker classes: the sheet lists only files of it, and New makes one.
-- A file's name is what its LiveWorker's `title()` method answers (through the host's RPC route), else its title on Home, else the app's name. The shell keeps no copy.
+- The shell draws both dialogs, never the app, so a sandboxed app never sees the user's file tree: it gets only the file the user picked or made, as a browser's file picker works.
+- **Open** browses a host (the default one first; switch in Host) and, where the host keeps them, its folders, showing this app's files there with the person's role. A file's type is its app, so only this app's files show. `kind` narrows them to one of the app's LiveWorker classes. **New…** turns it into New.
+- **New** picks a host, a folder and a name (the app's name to start). The cloud names it uniquely in that folder ("Plan (2)" when "Plan" is taken). `appos.newLiveFile()` goes through it for apps with LiveWorkers, then opens the file in its own tab; apps without LiveWorkers, or with no host to make one on, get a file on this device as before.
+- The Files app's **New file** uses the same dialog at the folder it shows, with the app to pick too; the file opens in that app.
+- A file's name is its name on its host (the cloud's Drive), else what its LiveWorker's `title()` method answers, else its title on Home, else the app's name.
 - The app gets only what the user picked or made there. `appos.liveWorkers.list()` still lists the app's own files.
-- Home files skip the sheet: the shell opens them.
+- Home files skip the dialog: the shell opens them.
 
 ### Workspaces
 

@@ -13,8 +13,8 @@ import {
 } from "./cloud";
 import { parseLiveWorkerId } from "./live-workers/model";
 import { getLiveFile, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
-import { newFile } from "./files";
-import { pickFiles } from "./picker";
+import { liveFileForLiveWorker, newFile } from "./files";
+import { canMakeOnHosts, classesOf, createFile, pickFiles } from "./picker";
 import { allFiles, closeOpenWebOf, filesChange, liveFileToOpen, mayListFiles } from "./files-app";
 import { requestOpenWeb } from "./open-web";
 import { MAX_FILE_BYTES, byteLength, liveFileUrl } from "../livefile/protocol";
@@ -86,10 +86,24 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
         removed: await takeRemoved(app.id),
       };
     case "appos:new-grain": {
-      // A file of this app as Home's New makes it: a LiveWorker when the app has them.
-      const made = (await getLiveFile(await newFile(current)))!;
+      // appos.newLiveFile(): the shell's New dialog (host, folder, name) when the app has LiveWorkers and a host to
+      // make one on; else a file on this device, as Home's New makes it. Opens in its own tab.
+      let made: LiveFile;
+      if (!current.remote && classesOf(current).length && (await canMakeOnHosts())) {
+        const id = await createFile(current);
+        if (!id) throw new CloudError("cancelled", "No file was made.");
+        made = (await getLiveFile(await liveFileForLiveWorker(current, id, "new")))!;
+      } else made = (await getLiveFile(await newFile(current)))!;
       window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: made.id }));
-      return { id: made.id, kind: made.kind };
+      // Not `id`: that names the request its reply answers.
+      return { file: made.id, kind: made.kind };
+    }
+    case "appos:files-new": {
+      // appos.files.create(): the shell's New dialog; only the file the user made reaches the app.
+      const kind = typeof msg.kind === "string" ? msg.kind : undefined;
+      const actor = await createFile(current, kind ? { kind } : {});
+      if (!actor) throw new CloudError("cancelled", "No file was made.");
+      return { actor };
     }
     case "appos:open-grain": {
       // appos.openLiveFile(id): another of this app's own files, in its tab, as App info opens it.
@@ -124,6 +138,7 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
       return filesChange(did, msg, {
         erase: eraseAppData,
         share: (appId, liveWorker) => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId, liveWorker } })),
+        open: (id) => window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })),
       });
     }
     case "appos:files-all":
@@ -614,6 +629,7 @@ export function launch(
       case "appos:new-grain":
       case "appos:open-grain":
       case "appos:files-open":
+      case "appos:files-new":
       case "appos:files-all":
       case "appos:files-open-in":
       case "appos:open-web":

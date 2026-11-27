@@ -10,7 +10,8 @@ import { getApp } from "./apps";
 import { CloudError, driveChange } from "./cloud";
 import { liveWorkerHosts } from "./live-workers/hosts";
 import { CLOUD, purgeAt } from "./live-workers/model";
-import { DEVICE, deleteFile, deleteKind, fileIndex, loadAllFiles, loadFileTree, openHomeFile, purgeFile, restoreFile, type FileIndex, type HomeFile } from "./files";
+import { DEVICE, deleteFile, deleteKind, fileIndex, liveFileForLiveWorker, loadAllFiles, loadFileTree, openHomeFile, purgeFile, restoreFile, type FileIndex, type HomeFile } from "./files";
+import { createAnyFile } from "./picker";
 import { updateLiveFile, type Eraser } from "./live-files";
 import { setOpenWeb } from "./open-web";
 
@@ -70,6 +71,8 @@ export interface FilesOps {
   erase: Eraser;
   /** Opens the shell's Share sheet on a cloud file of an app on this device. */
   share(appId: string, liveWorker: string): void;
+  /** Opens a live file in its app's tab. */
+  open(liveFile: string): void;
 }
 
 /** A cloud file the user owns, which their Drive names and places; or the reason it isn't. */
@@ -120,6 +123,13 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
           : { op, id: msg.id },
     );
     return r.folder ? { folder: { ...r.folder, host: CLOUD } } : {};
+  }
+  if (op === "new") {
+    // The shell's New dialog, at the Files app's host and folder; the user picks the app. Opens it in that app.
+    const made = await createAnyFile({ host: str(msg.host) ?? CLOUD, folder: str(msg.folder) ?? "" });
+    if (!made) throw new CloudError("cancelled", "No file was made.");
+    ops.open(await liveFileForLiveWorker(made.app, made.id, "new"));
+    return {};
   }
   const f = (await loadAllFiles()).find((x) => x.key === msg.key && x.app.bundleId !== self);
   if (!f) throw gone();

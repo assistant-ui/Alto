@@ -285,6 +285,8 @@ function renderTools() {
   if (view.level === "host") {
     const v = view;
     const host = hostOf(v.host);
+    // New file: the shell's New dialog, here; the user picks the app, and it opens there.
+    if (v.host !== "device") out.push(toolButton("New file", undefined, () => void run(() => appos.files.newFile(v.host, v.folder), "Couldn't make the file")));
     if (host?.folders) out.push(toolButton("New folder", undefined, () => void newFolder(v.host, v.folder)));
     if (host?.trash) out.push(toolButton("Trash", ICONS.trash, () => go({ level: "trash", host: v.host })));
   }

@@ -186,7 +186,14 @@ export async function createLiveWorker(
   app: HostedApp,
   name: string,
   cloud: CloudSide,
-  { home = false, host: on, headers = new Headers(), signal }: { home?: boolean; host?: string; headers?: Headers; signal?: AbortSignal } = {},
+  {
+    home = false,
+    host: on,
+    headers = new Headers(),
+    signal,
+    title,
+    folder,
+  }: { home?: boolean; host?: string; headers?: Headers; signal?: AbortSignal; title?: string; folder?: string } = {},
 ): Promise<Response> {
   const mark = home ? { home: true as const } : {};
   // `host`: one the user picked (the shell's New); else the default.
@@ -206,8 +213,10 @@ export async function createLiveWorker(
     }
     return json({ id, name, role: "owner", host: host.id, ...mark, url: await cloud.link(id) }, 201);
   }
-  // ?name=: what the new file is called (the app's name, then " (2)", …) until someone renames it.
-  const q = [home ? "home" : "", app.name ? `name=${encodeURIComponent(app.name)}` : ""].filter(Boolean).join("&");
+  // ?name=: what the new file is called (the name the user gave in New, else the app's; then " (2)", …), and
+  // ?folder=: where in their files (the cloud's Drive; the top when absent).
+  const label = title ?? app.name;
+  const q = [home ? "home" : "", label ? `name=${encodeURIComponent(label)}` : "", folder ? `folder=${encodeURIComponent(folder)}` : ""].filter(Boolean).join("&");
   const res = await cloud.fetch(`/actors/${name}${q ? `?${q}` : ""}`, { method: "POST", headers, signal });
   if (!res.ok) return res;
   const made = (await res.json()) as { id: string; name: string; role: Role };

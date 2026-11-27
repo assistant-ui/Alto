@@ -9,7 +9,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { appsSheet, dropFile, hostAccountRow, hostMetadata, openApps, openRecentFiles, startHostSignIn } from "../e2e/helpers";
+import { appsSheet, dropFile, hostAccountRow, hostMetadata, openApps, openRecentFiles, signInToCloud, startHostSignIn } from "../e2e/helpers";
 import { makeApp, newSigner } from "./apps";
 
 const TOKEN = "h".repeat(43);
@@ -205,18 +205,18 @@ test("screenshots of Home with files from two hosts", async ({ page }) => {
   }
 });
 
-/** Asks the shell for its picker from inside the app's frame, as appos.files.open() does. */
-function askPicker(page: Page, multiple: boolean, kind?: string) {
+/** Asks the shell for its Open dialog from inside the app's frame, as appos.files.open() does (or New, appos.files.create()). */
+function askPicker(page: Page, multiple: boolean, kind?: string, type = "appos:files-open") {
   const frame = page.frames().find((f) => f !== page.mainFrame() && /\.localhost:\d+/.test(f.url()))!;
   return frame.evaluate(
-    ({ multiple, kind }) =>
+    ({ multiple, kind, type }) =>
       new Promise<Record<string, unknown>>((resolve) => {
         addEventListener("message", (e) => {
-          if ((e.data as { type?: string })?.type === "appos:files-open:reply") resolve(e.data as Record<string, unknown>);
+          if ((e.data as { type?: string })?.type === `${type}:reply`) resolve(e.data as Record<string, unknown>);
         });
-        parent.postMessage({ type: "appos:files-open", id: "pick-1", multiple, ...(kind ? { kind } : {}) }, "*");
+        parent.postMessage({ type, id: "pick-1", multiple, ...(kind ? { kind } : {}) }, "*");
       }),
-    { multiple, kind },
+    { multiple, kind, type },
   );
 }
 
@@ -247,7 +247,9 @@ test("the shell's picker: one kind of the app's files, each named by the file it
   await expect(picker.getByRole("listitem").filter({ hasText: "Can edit" })).toContainText("Boards");
   if (process.env.APPOS_SHOTS) await page.screenshot({ path: join(process.env.APPOS_SHOTS, "picker-kind-desktop-light.png") });
   // New makes a file of that kind.
-  await picker.getByRole("button", { name: "New", exact: true }).click();
+  await picker.getByRole("button", { name: "New…" }).click();
+  // The same dialog, now New: a name and where it goes.
+  await page.getByRole("dialog", { name: "New Boards file" }).getByRole("button", { name: "Create" }).click();
   expect(((await reply) as { ids: string[] }).ids[0]).toMatch(/^home\.test-Board-new/);
   expect(seen.filter((s) => s.startsWith("POST /actors/"))).toEqual(["POST /actors/Board"]);
 
@@ -272,15 +274,20 @@ test("the shell's picker: this app's files on every host; the app gets only the 
   await expect(page.locator(".app-pane.active iframe.app-frame")).toBeVisible();
   await expect.poll(() => page.frames().some((f) => /\.localhost:\d+/.test(f.url()))).toBe(true);
 
-  // One file: the picker lists this app's files with their hosts; New's host is the default.
+  // One file: the dialog starts on the default host with this app's files there; another host shows its own.
   let reply = askPicker(page, false);
   const picker = page.getByRole("dialog", { name: "Open in Notes" });
   await expect(picker).toBeVisible();
-  await expect(picker.getByRole("listitem")).toHaveCount(2);
   await expect(picker.getByRole("combobox", { name: "Host" })).toHaveValue("work.test");
+  await expect(picker.getByRole("listitem")).toHaveCount(1);
+  await picker.getByRole("combobox", { name: "Host" }).selectOption("home.test");
+  await expect(picker.getByRole("button", { name: "Notes on home.test" })).toBeVisible();
+  await picker.getByRole("combobox", { name: "Host" }).selectOption("work.test");
   if (process.env.APPOS_SHOTS) await page.screenshot({ path: join(process.env.APPOS_SHOTS, "picker-desktop-light.png") });
   await picker.getByRole("button", { name: "Notes on work.test" }).click();
-  expect(await reply).toMatchObject({ ids: ["work.test-Probe-w1"] });
+  // The app gets the one file the user picked, and nothing else: no other ids, names or hosts.
+  const picked = await reply;
+  expect(picked).toEqual({ type: "appos:files-open:reply", id: "pick-1", ids: ["work.test-Probe-w1"] });
 
   // Cancelled: nothing.
   reply = askPicker(page, false);
@@ -291,15 +298,28 @@ test("the shell's picker: this app's files on every host; the app gets only the 
   // New on a host the user picks.
   reply = askPicker(page, false);
   await picker.getByRole("combobox", { name: "Host" }).selectOption("home.test");
-  await picker.getByRole("button", { name: "New", exact: true }).click();
+  await picker.getByRole("button", { name: "New…" }).click();
+  await page.getByRole("dialog", { name: "New Notes file" }).getByRole("button", { name: "Create" }).click();
   const made = (await reply) as { ids: string[] };
   expect(made.ids[0]).toMatch(/^home\.test-Probe-new/);
   expect(work.filter((s) => s.startsWith("POST /actors/"))).toEqual([]);
 
+  // appos.files.create(): the New dialog alone; the app gets only the file it made.
+  reply = askPicker(page, false, undefined, "appos:files-new");
+  const newDialog = page.getByRole("dialog", { name: "New Notes file" });
+  await expect(newDialog.getByRole("textbox", { name: "Name" })).toHaveValue("Notes");
+  await newDialog.getByRole("combobox", { name: "Host" }).selectOption("home.test");
+  await newDialog.getByRole("button", { name: "Create" }).click();
+  const created = (await reply) as { actor: string };
+  expect(Object.keys(created).sort()).toEqual(["actor", "id", "type"]);
+  expect(created.actor).toMatch(/^home\.test-Probe-new/);
+
   // Several (appos.multiple): a workspace, on Home instead of its files.
   reply = askPicker(page, true);
-  // Each file by its name on Home ("Notes 2" once opened here).
+  // Each file by its name on Home ("Notes 2" once opened here); picks on one host stay while another shows.
+  await picker.getByRole("combobox", { name: "Host" }).selectOption("home.test");
   await picker.getByRole("checkbox", { name: "Notes on home.test", exact: true }).check();
+  await picker.getByRole("combobox", { name: "Host" }).selectOption("work.test");
   await picker.getByRole("checkbox", { name: /^Notes \d+ on work\.test$/ }).check();
   await picker.getByRole("button", { name: /^Open/ }).click();
   const ws = (await reply) as { ids: string[]; workspace: string };
@@ -317,4 +337,40 @@ test("the shell's picker: this app's files on every host; the app gets only the 
   // Opening it binds the app to the set.
   await row.locator(".file-row-open").click();
   await expect(page).toHaveURL(new RegExp(`/apps/${ws.workspace}$`));
+});
+
+test("the shell's New and Open in the cloud: a folder, a name; Open browses the folders; the app gets only its file", async ({ page }) => {
+  const notes = await app("Notes");
+  const who = `dia-${Math.random().toString(36).slice(2, 10)}`;
+  await signInToCloud(page, who);
+  const drive = (body: unknown) =>
+    page.evaluate((b) => fetch("/api/cloud/drive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json()), body);
+  const work = ((await drive({ op: "mkdir", name: "Work" })) as { folder: { id: string } }).folder;
+  await install(page, notes.name, {}, notes);
+  await (await openApps(page)).getByRole("button", { name: "Notes", exact: true }).click();
+  await expect(page.locator(".app-pane.active iframe.app-frame")).toBeVisible();
+  await expect.poll(() => page.frames().some((f) => /\.localhost:\d+/.test(f.url()))).toBe(true);
+
+  // New: into Work, named Plan.
+  let reply = askPicker(page, false, undefined, "appos:files-new");
+  const dialog = page.getByRole("dialog", { name: "New Notes file" });
+  await expect(dialog.getByRole("combobox", { name: "Host" })).toHaveValue("cloud");
+  await dialog.getByRole("button", { name: "Folder Work" }).click();
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Plan");
+  if (process.env.APPOS_SHOTS) await page.screenshot({ path: join(process.env.APPOS_SHOTS, "new-dialog-desktop-light.png") });
+  await dialog.getByRole("button", { name: "Create" }).click();
+  const made = (await reply) as { actor: string };
+  expect(Object.keys(made).sort()).toEqual(["actor", "id", "type"]);
+  const listed = (await page.evaluate(() => fetch("/api/cloud/actors").then((r) => r.json()))) as { files: { id: string; title?: string; folder?: string }[] };
+  expect(listed.files.find((f) => f.id === made.actor)).toMatchObject({ title: "Plan", folder: work.id });
+
+  // Open: the top shows Work; in it, Plan. Picking it hands the app that one id.
+  reply = askPicker(page, false);
+  const open = page.getByRole("dialog", { name: "Open in Notes" });
+  await expect(open.getByRole("button", { name: "Folder Work" })).toBeVisible();
+  await expect(open.getByRole("button", { name: "Plan on appOS cloud" })).toHaveCount(0);
+  await open.getByRole("button", { name: "Folder Work" }).click();
+  if (process.env.APPOS_SHOTS) await page.screenshot({ path: join(process.env.APPOS_SHOTS, "open-dialog-desktop-light.png") });
+  await open.getByRole("button", { name: "Plan on appOS cloud" }).click();
+  expect(await reply).toEqual({ type: "appos:files-open:reply", id: "pick-1", ids: [made.actor] });
 });

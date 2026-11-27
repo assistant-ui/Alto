@@ -864,8 +864,8 @@ export class Drive extends DurableObject<Env> {
     return this.#tree.list();
   }
   /** A file they just made: named after its app (or what its maker asked for), the first free name at the top. */
-  add(app: string, id: string, base: string): DriveFile {
-    return this.#tree.add(app, id, base, Date.now());
+  add(app: string, id: string, base: string, folder: string = ROOT): DriveFile {
+    return this.#tree.add(app, id, base, Date.now(), folder);
   }
   /** Files' names and paths (folders' names, then the file's), for someone they're shared with. */
   names(ids: { app: string; id: string }[]): ((DriveFile & { path?: string[] }) | null)[] {
@@ -2577,8 +2577,13 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     );
     if (target.kind === "create" && res.ok) await this.ctx.exports.Inbox.getByName(claims.sub).noteApp(claims.aud);
     if (target.kind === "create" && res.status === 201) {
-      // A new file: named after its app (?name=, the shell sends the app's name) at the top of its owner's files.
-      await this.ctx.exports.Drive.getByName(claims.sub).add(claims.aud, liveWorkerId({ host: "cloud", name: instance.className, key: instance.name }), baseName(url.searchParams.get("name"), instance.className));
+      // A new file: named after its app or what New was told (?name=), in ?folder= (the top when absent or gone).
+      await this.ctx.exports.Drive.getByName(claims.sub).add(
+        claims.aud,
+        liveWorkerId({ host: "cloud", name: instance.className, key: instance.name }),
+        baseName(url.searchParams.get("name"), instance.className),
+        url.searchParams.get("folder") ?? ROOT,
+      );
     }
     if (target.kind === "create" && url.searchParams.has("home") && res.status === 201) {
       // Two first opens at once: the one marked first is the home file.

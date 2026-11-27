@@ -1,27 +1,32 @@
-// The shell's file picker (01-spec/01-app-files.md, "Open and New"): an
-// app asks with appos.files.open(); the shell shows its one Open sheet with
-// this app's files on every host the shell is signed in to, and New on a
-// host (the default one picked). `kind` narrows both to one of the app's
-// LiveWorker classes. Each file shows the name it gives itself (its title()).
-// The app gets only what the user picked or made there. Apps with appos.multiple may pick several: the shell saves
-// them as a workspace, a file on this device that names them.
+// The shell's Open and New dialogs (01-spec/01-app-files.md, "Open and New"): an app asks with
+// appos.files.open() or appos.files.create() (and appos.newLiveFile()); the shell shows its own dialog, so a
+// sandboxed app never sees the file tree. Open browses a host's folders and this app's files there (of `kind`,
+// one of the app's LiveWorker classes, when given); New picks a host, a folder and a name. The app gets only
+// what the user picked or made. Apps with appos.multiple may pick several: the shell saves them as a workspace,
+// a file on this device that names them. The Files app's New uses the same dialog, with the app to pick too.
 // One request at a time; FilePicker (src/components) answers it.
-import type { InstalledApp } from "./apps";
+import { getApp, listApps, type InstalledApp } from "./apps";
 import { CLOUD } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost } from "./live-workers/hosts";
 import { backendApp, fileTitle, listLiveWorkers, newLiveWorker } from "./backend";
 import { createLiveFile, findLiveWorkerLiveFile, liveFilesOf, type LiveFile } from "./live-files";
 import { innerBundle } from "./swbn/integrity";
 import { readManifest } from "./swbn/manifest";
-import { CloudError } from "./cloud";
+import { CloudError, cloudTree, loadAccount, type CloudFolder } from "./cloud";
 
 export interface PickRequest {
   id: number;
-  app: InstalledApp;
+  /** "open" (the Open dialog, which can switch to New) or "new" (New alone). */
+  mode: "open" | "new";
+  /** The app whose files these are; none in the Files app's New, where the user picks it. */
+  app?: InstalledApp;
+  /** Where New starts: a host and a folder there (the Files app's view). */
+  at?: { host: string; folder: string };
   multiple: boolean;
   /** One of the app's LiveWorker classes: the sheet lists and makes only files of it. */
   kind?: string;
-  resolve: (ids: string[] | null) => void;
+  /** The ids picked or made, and the app they are of (the one the Files app's New picked). */
+  resolve: (ids: string[] | null, app?: InstalledApp) => void;
 }
 
 let current: PickRequest | undefined;
@@ -36,10 +41,21 @@ export function onPicks(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** Shows the picker for `app`; the LiveWorker ids the user picked or made, or null when they cancelled. */
-export function requestPick(app: InstalledApp, { multiple = false, kind }: { multiple?: boolean; kind?: string } = {}): Promise<string[] | null> {
+/** Shows the dialog; the LiveWorker ids the user picked or made, or null when they cancelled. */
+export async function requestPick(
+  app: InstalledApp | undefined,
+  opts: { multiple?: boolean; kind?: string; mode?: "open" | "new"; at?: { host: string; folder: string } } = {},
+): Promise<string[] | null> {
+  return (await ask(app, opts))?.ids ?? null;
+}
+
+function ask(
+  app: InstalledApp | undefined,
+  { multiple = false, kind, mode = "open", at }: { multiple?: boolean; kind?: string; mode?: "open" | "new"; at?: { host: string; folder: string } },
+): Promise<{ ids: string[]; app?: InstalledApp } | null> {
   return new Promise((resolve) => {
-    queue.push({ id: ++seq, app, multiple: multiple && app.multiple === true, ...(kind ? { kind } : {}), resolve });
+    const done = (ids: string[] | null, of?: InstalledApp) => resolve(ids ? { ids, ...(of ? { app: of } : {}) } : null);
+    queue.push({ id: ++seq, mode, ...(app ? { app } : {}), ...(at ? { at } : {}), multiple: multiple && app?.multiple === true, ...(kind ? { kind } : {}), resolve: done });
     if (!current) next();
   });
 }
@@ -49,10 +65,10 @@ function next() {
   changed();
 }
 
-/** The picker's answer (FilePicker calls it once). */
-export function answerPick(id: number, ids: string[] | null) {
+/** The picker's answer (FilePicker calls it once), with the app the files are of. */
+export function answerPick(id: number, ids: string[] | null, app?: InstalledApp) {
   if (current?.id !== id) return;
-  current.resolve(ids && ids.length ? ids : null);
+  current.resolve(ids && ids.length ? ids : null, app);
   next();
 }
 
@@ -64,7 +80,7 @@ export function newHosts(): string[] {
 }
 
 /** The app's declared LiveWorker classes, in manifest order. */
-function classesOf(app: InstalledApp): string[] {
+export function classesOf(app: InstalledApp): string[] {
   try {
     return Object.keys(readManifest(innerBundle(new Uint8Array(app.bundle))).actors ?? {});
   } catch {
@@ -97,11 +113,50 @@ export async function pickTitles(app: InstalledApp, ids: string[], got: (id: str
   }));
 }
 
-/** A new file of the app on `host`: of `kind`, else its first declared LiveWorker class. */
-export async function newOnHost(app: InstalledApp, host: string, kind?: string): Promise<string> {
+/** A new file of the app on `host`: of `kind`, else its first declared LiveWorker class, named and placed when the host keeps names (the cloud). */
+export async function newOnHost(app: InstalledApp, host: string, kind?: string, { name, folder }: { name?: string; folder?: string } = {}): Promise<string> {
   const cls = kind ?? classesOf(app)[0];
   if (!cls) throw new CloudError("no-class", `${app.name} has no files on hosts.`);
-  return (await newLiveWorker(backendApp(app), cls, { host })).id;
+  return (await newLiveWorker(backendApp(app), cls, { host, ...(name ? { title: name } : {}), ...(folder ? { folder } : {}) })).id;
+}
+
+/** What the dialog browses: the cloud's folders and each file's name and folder there (none signed out). */
+export async function pickTree(): Promise<{ folders: CloudFolder[]; named: Map<string, { title?: string; folder?: string }> }> {
+  if ((await loadAccount()).status !== "signed-in") return { folders: [], named: new Map() };
+  const t = await cloudTree().catch(() => ({ files: [], folders: [] }));
+  return { folders: t.folders, named: new Map(t.files.map((f) => [f.id, { title: f.title, folder: f.folder }])) };
+}
+
+/** The apps the Files app's New can make a file of: those with LiveWorkers, by name. */
+export async function newableApps(): Promise<InstalledApp[]> {
+  const all = await Promise.all((await listApps()).filter((a) => !a.remote).map((a) => getApp(a.id)));
+  return all.filter((a): a is InstalledApp => !!a && classesOf(a).length > 0).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Whether New can make a file on a host here: signed in to the cloud, or to another host. */
+export async function canMakeOnHosts(): Promise<boolean> {
+  return liveWorkerHosts().length > 0 || (await loadAccount()).status === "signed-in";
+}
+
+/**
+ * The New dialog for `app` (appos.files.create(), appos.newLiveFile()): the file the user made there, now a file on
+ * this device too (on Home), or null when they cancelled.
+ */
+/**
+ * The Files app's New, at a host and folder: the user picks the app, where and the name. The file made there and its
+ * app (the caller opens it in its app), or null when they cancelled.
+ */
+export async function createAnyFile(at: { host: string; folder: string }): Promise<{ id: string; app: InstalledApp } | null> {
+  const made = await ask(undefined, { mode: "new", at });
+  return made?.app ? { id: made.ids[0], app: made.app } : null;
+}
+
+export async function createFile(app: InstalledApp, { kind }: { kind?: string } = {}): Promise<string | null> {
+  checkKind(app, kind);
+  const ids = await requestPick(app, { mode: "new", ...(kind ? { kind } : {}) });
+  if (!ids) return null;
+  if (!(await findLiveWorkerLiveFile(app.id, ids[0]))) await createLiveFile(app, { kind: "cloud", actor: ids[0], from: "new" });
+  return ids[0];
 }
 
 /**

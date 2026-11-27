@@ -228,8 +228,12 @@ export interface TrashEntry {
 }
 
 /** A new LiveWorker of this app on the default host, made by the shell (`home`: its home file there). Throws the host's refusal. */
-export async function newLiveWorker(app: BackendApp, name: string, { home = false, host }: { home?: boolean; host?: string } = {}): Promise<LiveWorkerEntry & { host: string }> {
-  const res = await createLiveWorker(app, name, cloudSide(app), { home, host });
+export async function newLiveWorker(
+  app: BackendApp,
+  name: string,
+  { home = false, host, title, folder }: { home?: boolean; host?: string; title?: string; folder?: string } = {},
+): Promise<LiveWorkerEntry & { host: string }> {
+  const res = await createLiveWorker(app, name, cloudSide(app), { home, host, title, folder });
   const body = (await res.json().catch(() => null)) as (LiveWorkerEntry & { host: string; error?: string; message?: string }) | null;
   if (!res.ok || !body) throw new CloudError(body?.error ?? "error", body?.message ?? `The host answered ${res.status}.`);
   return body;

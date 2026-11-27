@@ -1911,6 +1911,56 @@ label.file-open .file-title {
   flex-wrap: wrap;
   align-items: center;
 }
+.picker-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 4px 0 8px;
+}
+
+.picker-path {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.picker-path button[aria-current] {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.picker-folder .file-title::before {
+  content: "▸ ";
+  color: var(--muted);
+}
+
+.app-info form.picker-new-file {
+  display: grid;
+  justify-content: stretch;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.picker-new-file label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.picker-new-file input,
+.picker-new-file select {
+  width: 100%;
+}
+
+.picker-where .picker-host {
+  margin-right: 0;
+}
+
 .picker-host {
   margin-right: auto;
   display: flex;

@@ -446,6 +446,16 @@ export declare const appos: {
             workspace?: string;
         } | null>;
         /**
+         * The shell's New dialog: the user picks a host, a folder and a name, and the shell makes a file of this app
+         * there (of `kind`, one of the app's LiveWorker classes, when given). Resolves to its LiveWorker id (open it with
+         * appos.liveWorkers.open(id)), or null when the user cancelled. The app never sees the user's other files.
+         */
+        create({ kind }?: {
+            kind?: string;
+        }): Promise<{
+            id: string;
+        } | null>;
+        /**
          * The Files app only (did:web:appos.assistant-ui.workers.dev:apps:files):
          * every file of every app, on this device and every host, read-only:
          * where each is, never its data. Other apps get CloudError "forbidden".
@@ -475,6 +485,8 @@ export declare const appos: {
         restore(key: string): Promise<void>;
         /** The Files app only: deletes a file in Trash for good, for everyone. */
         purge(key: string): Promise<void>;
+        /** The Files app only: the shell's New dialog at a host and folder; the user picks the app. The file opens in it. */
+        newFile(host: string, folder?: string): Promise<boolean>;
         /** The Files app only: deletes every file in Trash for good. */
         emptyTrash(): Promise<void>;
         /** The Files app only: a host's folders. Folders only organize; sharing is per file. */
@@ -486,11 +498,14 @@ export declare const appos: {
             delete(host: string, id: string): Promise<void>;
         };
     };
-    /** Makes a new file of this app (a LiveWorker when it has them) and opens it in its own tab. */
+    /**
+     * Makes a new file of this app and opens it in its own tab: through the shell's New dialog (host, folder, name)
+     * when the app has LiveWorkers, else on this device. Null when the user cancelled the dialog.
+     */
     newLiveFile(): Promise<{
         id: string;
         kind: "local" | "cloud";
-    }>;
+    } | null>;
     /**
      * Opens another of this app's files (its id from liveFile()) in its own tab, as App info does: an app that
      * lists its own files opens one this way. Rejects with CloudError "no-file" for an id that isn't this app's.

@@ -202,6 +202,8 @@ test("Bob's new board is a new file, his alone, in a cloud LiveWorker", async ()
   const before = new URL(b.url()).pathname;
   await frame(b).locator("summary[aria-label=More]").click();
   await frame(b).getByRole("button", { name: "New board" }).click();
+  // The shell's New dialog: where it goes and its name (appos.newLiveFile()).
+  await b.getByRole("dialog", { name: "New Draw file" }).getByRole("button", { name: "Create" }).click();
   // Its own tab, beside the first board on a wide screen; Open here moves it
   // to the main window.
   await expect(sideBar(b)).toContainText("Draw 2");
@@ -217,10 +219,11 @@ test("Bob's new board is a new file, his alone, in a cloud LiveWorker", async ()
   await clickApp(b, "Draw", { button: "right" });
   await b.getByRole("menuitem", { name: "App info" }).click();
   const files = b.getByRole("dialog", { name: "Draw" }).getByRole("list", { name: "Draw files" });
-  // At least these two (the cloud keeps Bob's boards from other runs).
-  await expect(files).toContainText("Draw 2");
+  // At least these two (the cloud keeps Bob's boards from other runs): Alice's, shared with him, and his own,
+  // each named as its owner's files name it ("Draw", then "Draw (2)", …).
+  await expect(files).toContainText("shared with you");
   expect(await files.getByRole("listitem").count()).toBeGreaterThanOrEqual(2);
-  await expect(files).toContainText("Draw 2");
+  await expect(files.getByRole("listitem").filter({ hasNotText: "shared with you" }).first()).toContainText(/Draw( \(\d+\))?/);
   if (process.env.SCREENSHOT_DIR) await b.screenshot({ path: join(process.env.SCREENSHOT_DIR, "launcher-draw.png") });
   await b.keyboard.press("Escape");
 });

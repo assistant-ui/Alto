@@ -127,6 +127,8 @@ test("a repository from before, on this device, moves to the server with its his
   app = appFrame(page);
   await expect(app.locator(".notice")).toContainText("only on this device");
   await app.locator(".notice").getByRole("button", { name: "Move to server" }).click();
+  // The shell's New dialog (appos.newLiveFile()): on the cloud, at the top.
+  await page.getByRole("dialog", { name: "New CodeStorage file" }).getByRole("button", { name: "Create" }).click();
   const moved = sideFrame(page);
   await expect(moved.locator(".name")).toHaveText("Notebook");
   await expect(moved.locator(".viewer .lines")).toContainText("From this device.");

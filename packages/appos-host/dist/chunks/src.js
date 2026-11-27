@@ -1100,6 +1100,20 @@ var appos = {
 			}
 		},
 		/**
+		* The shell's New dialog: the user picks a host, a folder and a name, and the shell makes a file of this app
+		* there (of `kind`, one of the app's LiveWorker classes, when given). Resolves to its LiveWorker id (open it with
+		* appos.liveWorkers.open(id)), or null when the user cancelled. The app never sees the user's other files.
+		*/
+		async create({ kind } = {}) {
+			try {
+				const { actor } = await ask("appos:files-new", { ...kind ? { kind } : {} }, 864e5);
+				return { id: actor };
+			} catch (e) {
+				if (e instanceof CloudError && e.code === "cancelled") return null;
+				throw e;
+			}
+		},
+		/**
 		* The Files app only (did:web:appos.assistant-ui.workers.dev:apps:files):
 		* every file of every app, on this device and every host, read-only:
 		* where each is, never its data. Other apps get CloudError "forbidden".
@@ -1169,6 +1183,20 @@ var appos = {
 				key
 			}, 6e4);
 		},
+		/** The Files app only: the shell's New dialog at a host and folder; the user picks the app. The file opens in it. */
+		async newFile(host, folder = "") {
+			try {
+				await ask("appos:files-do", {
+					op: "new",
+					host,
+					folder
+				}, 864e5);
+				return true;
+			} catch (e) {
+				if (e instanceof CloudError && e.code === "cancelled") return false;
+				throw e;
+			}
+		},
 		/** The Files app only: deletes every file in Trash for good. */
 		async emptyTrash() {
 			await ask("appos:files-do", { op: "empty" }, 3e5);
@@ -1209,9 +1237,21 @@ var appos = {
 			}
 		}
 	},
-	/** Makes a new file of this app (a LiveWorker when it has them) and opens it in its own tab. */
-	newLiveFile() {
-		return ask("appos:new-grain");
+	/**
+	* Makes a new file of this app and opens it in its own tab: through the shell's New dialog (host, folder, name)
+	* when the app has LiveWorkers, else on this device. Null when the user cancelled the dialog.
+	*/
+	async newLiveFile() {
+		try {
+			const r = await ask("appos:new-grain", {}, 864e5);
+			return {
+				id: r.file,
+				kind: r.kind
+			};
+		} catch (e) {
+			if (e instanceof CloudError && e.code === "cancelled") return null;
+			throw e;
+		}
 	},
 	/**
 	* Opens another of this app's files (its id from liveFile()) in its own tab, as App info does: an app that

@@ -60,10 +60,11 @@ test("delete from Home: Trash for cloud files, this device's files, a workspace,
   // My cloud files, one shared with me, and one of someone else's this device remembers.
   const mine = await Frame.open(await Shell.as(me), probe, "1.0.0");
   const theirs = await Frame.open(await Shell.as(other), probe, "1.0.0");
-  const make = async (f: Frame) => (await f.json("/actors/Probe", { method: "POST" })).body.id as string;
-  const [plan, sketch, ws1, ws2, ws3, ws4] = [await make(mine), await make(mine), await make(mine), await make(mine), await make(mine), await make(mine)];
+  // Each named in its owner's files as Home shows it (cloud/drive.ts); a host's name wins over this device's.
+  const make = async (f: Frame, name = "Board") => (await f.json(`/actors/Probe?name=${encodeURIComponent(name)}`, { method: "POST" })).body.id as string;
+  const [plan, sketch, ws1, ws2, ws3, ws4] = [await make(mine, "Plan"), await make(mine), await make(mine), await make(mine), await make(mine), await make(mine)];
   const shared = await make(theirs);
-  const foreign = await make(theirs);
+  const foreign = await make(theirs, "Their board");
   await theirs.json(`/actor/${shared}/_members`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ user: me, role: "editor" }) });
 
   await signIn(page, me);

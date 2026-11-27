@@ -116,7 +116,7 @@ async function place(incoming: string) {
   }
   try {
     const made = await appos.newLiveFile();
-    await saveDoc(made.id, incoming);
+    if (made) await saveDoc(made.id, incoming);
   } catch {
     say("Open Markdown from appOS to make new documents.");
   }
