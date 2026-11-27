@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { signIn, useAccount } from "../lib/cloud";
+import { loadAccount, signIn, useAccount } from "../lib/cloud";
 import { listApps } from "../lib/apps";
 
 // appOS's consent page for agents (docs/oauth.md): /oauth/authorize, where an MCP client, a CLI or git sends the
@@ -47,6 +47,17 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 export function Authorize() {
   const account = useAccount();
   const [state, setState] = useState<State>({ step: "checking" });
+  // useAccount hears of a sign-in read that ends after it subscribed; one that ended between the first render and
+  // then (main.tsx starts it before React renders) told nobody, and this page, outside the shell, has nothing else
+  // that renders it again. So render once more when it is known.
+  const [, known] = useState(0);
+  useEffect(() => {
+    let dead = false;
+    void loadAccount().then(() => !dead && known((n) => n + 1));
+    return () => {
+      dead = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (account.status !== "signed-in") return;
