@@ -2,7 +2,7 @@
 // appOS OAuth server: the sign-in (PKCE, loopback redirect, state and iss), the cache (0600), erase, and the URLs it
 // never sends a token to. tests/cloud/git-credential.spec.ts runs it with real git against
 // the real server.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -259,7 +259,7 @@ describe("what it never signs in to", () => {
     expect((await helper("get", { protocol: "http", host: host(), path: "ada" }).done).stdout).toBe("");
     const nopath = await helper("get", { protocol: "http", host: host() }).done;
     expect(nopath.stdout).toBe("");
-    expect(nopath.stderr).toContain(`credential.${as.issuer}.useHttpPath true`);
+    expect(nopath.stderr).toContain(`appos git-setup ${as.issuer}, which sets credential.useHttpPath`);
     expect(as.tokens).toBe(tokens);
   });
 
@@ -267,5 +267,59 @@ describe("what it never signs in to", () => {
     const got = await helper("store", { protocol: "https", host: "appos.example", path: REPO, username: "x", password: "csg_secret" }).done;
     expect(got.code).toBe(0);
     expect(() => readdirSync(join(home, ".config/appos/git"))).toThrow();
+  });
+});
+
+describe("appos git-setup", () => {
+  /** Setup on a machine whose only config is in `home` (no system config), run in `cwd`. */
+  const machine = () => {
+    const env = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: join(home, ".gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
+    const setup = (cwd = home) => spawnSync(process.execPath, [CLI, "git-setup", "https://appos.example"], { env, cwd, encoding: "utf8" });
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { env, cwd, encoding: "utf8" });
+    const get = (key: string) => git(home, "config", "--global", "--get-all", key).split("\n").slice(0, -1);
+    return { env, setup, git, get };
+  };
+
+  it("points git at the helper pinned to one appOS, with the path, its list cleared first; again replaces it", async () => {
+    const { env, setup, get } = machine();
+    const first = setup();
+    expect(first.stdout).toContain("https://appos.example");
+    expect(first.stderr).toBe("");
+    setup();
+    const helpers = get("credential.https://appos.example.helper");
+    expect(helpers).toHaveLength(2);
+    expect(helpers[0]).toBe("");
+    expect(helpers[1]).toMatch(/^!'.+node(\.exe)?' '.+appos\.mjs' git-credential --origin 'https:\/\/appos\.example'$/);
+    expect(get("credential.https://appos.example.usehttppath")).toEqual(["true"]);
+    expect(() => execFileSync(process.execPath, [CLI, "git-setup", "http://appos.example"], { env, stdio: "pipe" })).toThrow(/https/);
+  });
+
+  it("a keychain helper set after appOS's section: run again, the section moves last and git skips the keychain for appOS", async () => {
+    const { setup, git, get } = machine();
+    setup();
+    // Set later, as `git config --global credential.helper osxkeychain` does: a [credential] section after appOS's.
+    git(home, "config", "--global", "credential.helper", "osxkeychain");
+    const listFor = () => git(home, "config", "--get-urlmatch", "credential.helper", "https://appos.example/ada/engine.git");
+    setup();
+    const text = readFileSync(join(home, ".gitconfig"), "utf8");
+    expect(text.indexOf('[credential "https://appos.example"]')).toBeGreaterThan(text.indexOf("helper = osxkeychain"));
+    // git's own list for appOS's URLs ends with appOS's helper, cleared before it.
+    expect(listFor()).toMatch(/git-credential --origin/);
+    expect(get("credential.helper")).toEqual(["osxkeychain"]);
+  });
+
+  it("warns about a helper git runs after appOS's, such as a repository's own", async () => {
+    const { setup, git } = machine();
+    const repo = mkdtempSync(join(tmpdir(), "appos-git-repo-"));
+    git(repo, "init", "-q");
+    git(repo, "config", "credential.helper", "store");
+    const got = setup(repo);
+    expect(got.status).toBe(0);
+    expect(got.stderr).toContain('git also runs the credential helper "store" (local config)');
+    expect(got.stderr).toContain("It gets git's store, with appOS's token");
+    // A helper only for another host is no concern.
+    git(repo, "config", "--unset", "credential.helper");
+    git(repo, "config", "credential.https://github.com.helper", "store");
+    expect(setup(repo).stderr).toBe("");
   });
 });

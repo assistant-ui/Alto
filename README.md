@@ -279,6 +279,13 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   up to the 100 MB the manifest declares, a fetch's negotiation and the
   app's own calls up to 8 MB, an upload part 1 MB; past it, 413, so a small
   gzip bomb stops at the cap.
+- **Members, signed in:** a repository nobody opened to the web clones for
+  its members through appOS's own sign-in. Once per machine,
+  `node scripts/appos.mjs git-setup` (or `appos git-setup`) points git at
+  `appos git-credential`; the first clone of each file opens appOS to allow
+  git there, and the helper keeps and refreshes that file's token
+  (docs/oauth.md, "git"). The token is the file's: the person's role, capped
+  on every request, listed and revoked in the Share sheet.
 - **Auth:** git access tokens each member makes in the app (Clone → Git
   access tokens), per repository, stored hashed and shown once, given as the
   HTTP password (any user name). Owners and editors push; viewers fetch (a
