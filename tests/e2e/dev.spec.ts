@@ -119,7 +119,7 @@ test("dev app: create, write index.html, render, edit, live update, logs, promot
 
 test("dev app with React from esm.sh renders without a build step", async ({ page }) => {
   // esm.sh is outside the test network's control; skip quietly if offline.
-  const online = await fetch("https://esm.sh/react@19.2.0", { method: "HEAD" }).then(
+  const online = await fetch("https://esm.sh/react@19.3.1", { method: "HEAD" }).then(
     (r) => r.ok,
     () => false,
   );

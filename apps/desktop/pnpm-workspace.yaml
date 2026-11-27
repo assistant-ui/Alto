@@ -5,3 +5,5 @@ packages:
 allowBuilds:
   node-pty: true
   electron-winstaller: false
+# Only versions published at least 3 days ago (minutes), as in the root.
+minimumReleaseAge: 4320

@@ -109,9 +109,9 @@ export function templateFiles(name: string, template: Template): Record<string, 
     <script type="importmap">
       {
         "imports": {
-          "react": "https://esm.sh/react@19.2.0",
-          "react/": "https://esm.sh/react@19.2.0/",
-          "react-dom/client": "https://esm.sh/react-dom@19.2.0/client?deps=react@19.2.0"
+          "react": "https://esm.sh/react@19.3.1",
+          "react/": "https://esm.sh/react@19.3.1/",
+          "react-dom/client": "https://esm.sh/react-dom@19.3.1/client?deps=react@19.3.1"
         }
       }
     </script>
