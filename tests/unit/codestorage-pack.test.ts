@@ -18,7 +18,7 @@ import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
 import { concat, FLUSH, pkt, readLines, receivePack } from "../../apps/codestorage/backend/smart-http";
 import { RepoFs } from "../../apps/codestorage/src/fs";
 import { GITDIR, OBJECT_MAX, Repo } from "../../apps/codestorage/src/git";
-import { indexPack, PackError } from "../../apps/codestorage/src/pack";
+import { indexPack, oidsOf, PackError } from "../../apps/codestorage/src/pack";
 
 const MB = 1024 * 1024;
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -208,7 +208,7 @@ describe("indexing a pack", () => {
       // Room for all it needs, for a few files' versions, for none.
       for (const keep of [undefined, 20_000, 0]) {
         const mine = await indexPack(git.pack, { max: OBJECT_MAX, external: none, keep });
-        expect(mine.oids, flags.join(" ")).toEqual(git.oids);
+        expect(oidsOf(mine.idx), flags.join(" ")).toEqual(git.oids);
         expect(hex(mine.idx), `${flags.join(" ")}, keep ${keep}`).toBe(hex(git.idx));
       }
     }
@@ -218,7 +218,7 @@ describe("indexing a pack", () => {
     const repo = await Repo.open(new RepoFs(async () => {}));
     const head = sh(dir, ["rev-parse", "HEAD"]).toString().trim();
     const older = gitPack(dir, "HEAD~10", ["--delta-base-offset"]);
-    expect((await repo.storePack(older.pack)).sort()).toEqual(older.oids);
+    expect(oidsOf(await repo.storePack(older.pack))).toEqual(older.oids);
     // On top: a thin pack, its deltas on objects outside it, as `git push` sends to a server that allows them.
     const thin = packOfRevs(dir, `HEAD\n^HEAD~10`, ["--delta-base-offset", "--thin"]);
     expect(thin.byteLength).toBeLessThan(packOfRevs(dir, `HEAD\n^HEAD~10`, ["--delta-base-offset"]).byteLength);
@@ -240,7 +240,7 @@ describe("indexing a pack", () => {
     const pack = await packOf([await refDelta(one, [4, ...enc("two\n")]), await refDelta(outside, [4, ...enc("one\n")])]);
     const id = await blob(outside);
     const got = await indexPack(pack, { max: OBJECT_MAX, external: async (oid) => (oid === id ? { type: "blob", bytes: outside } : undefined) });
-    expect(got.oids).toEqual([await blob(one), await blob(two)].sort());
+    expect(oidsOf(got.idx)).toEqual([await blob(one), await blob(two)].sort());
     await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("a delta's base is missing");
   });
 
@@ -293,7 +293,7 @@ describe("a pack it refuses, having stored nothing", () => {
     expect(await packs()).toEqual([]);
     // Up to the cap is fine.
     const ok = await packOf([[header(BLOB, 2 * MB), zeros(2 * MB)]]);
-    expect((await indexPack(ok, { max: 2 * MB, external: none })).oids).toHaveLength(1);
+    expect((await indexPack(ok, { max: 2 * MB, external: none })).objects).toBe(1);
     await expect(indexPack(ok, { max: 2 * MB - 1, external: none })).rejects.toThrow("a blob of 2 MB is over the 1.9 MB limit");
   });
 
@@ -319,7 +319,7 @@ describe("a pack it refuses, having stored nothing", () => {
     };
     // A good delta: the base's first 10 bytes, twice.
     const good = await packOf([blob, deltaEntry([...varint(base.byteLength), ...varint(20), ...copy(0, 10), ...copy(0, 10)])]);
-    expect((await indexPack(good, { max: OBJECT_MAX, external: none })).oids).toHaveLength(2);
+    expect((await indexPack(good, { max: OBJECT_MAX, external: none })).objects).toBe(2);
     // Says it makes 256 MB: refused before anything is made.
     const big = await packOf([blob, deltaEntry([...varint(base.byteLength), ...varint(256 * MB), ...copy(0, 10)])]);
     await expect(indexPack(big, { max: OBJECT_MAX, external: none })).rejects.toThrow("an object made from a delta of 256 MB is over the 16 MB limit for one object");

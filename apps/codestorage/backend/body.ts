@@ -33,11 +33,11 @@ const GZIP_IDLE_MAX = 128 * 1024;
 
 /** The body passed its cap, or its gzip ran past GZIP_IDLE_MAX without gunzipping to anything. */
 export class BodyTooLarge extends Error {
-  constructor(
-    readonly max: number,
-    message = `Request bodies here are at most ${max} bytes.`,
-  ) {
+  // A plain field, not a parameter property, so node can import this file as it is (it strips types, nothing more).
+  readonly max: number;
+  constructor(max: number, message = `Request bodies here are at most ${max} bytes.`) {
     super(message);
+    this.max = max;
   }
 }
 

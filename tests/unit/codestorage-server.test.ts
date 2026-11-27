@@ -10,6 +10,7 @@ import { frameFiles, runs, unframeFiles } from "../../apps/codestorage/src/batch
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
 import { RepoFs } from "../../apps/codestorage/src/fs";
 import { GITDIR, MovedError, Repo, type Changes } from "../../apps/codestorage/src/git";
+import { oidsOf } from "../../apps/codestorage/src/pack";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b?: Uint8Array) => (b ? new TextDecoder().decode(b) : undefined);
@@ -128,7 +129,7 @@ describe("SqlFs", () => {
     expect(delta).not.toContain(kept);
 
     const dst = await Repo.open(new SqlFs(sqlite()));
-    expect((await dst.storePack(await src.pack(all))).sort()).toEqual([...all].sort());
+    expect(oidsOf(await dst.storePack(await src.pack(all)))).toEqual([...all].sort());
     expect(dec(await dst.read(c2, "edit.txt"))).toBe("v2\n");
     expect((await dst.readCommit(c2)).commit.parent).toEqual([c1]);
     expect((await dst.fs.promises.readdir(`${GITDIR}/objects/pack`)).length).toBe(2);

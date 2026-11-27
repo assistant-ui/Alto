@@ -20,7 +20,7 @@
 // revoked or when their person loses access to the file.
 import "../src/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { leanCommit, MovedError, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
+import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
 import { BadGzip, BodyTooLarge, GIT_PUSH_MAX, readBody } from "./body";
@@ -42,8 +42,15 @@ interface Env {
 
 const TOKEN_PREFIX = "csg_";
 const CANT_PUSH = "You can fetch from this repository, not push to it.";
-const UPLOAD_PART = 1024 * 1024;
-const UPLOAD_MAX = 100 * 1024 * 1024;
+const MB = 1024 * 1024;
+const UPLOAD_PART = MB;
+/**
+ * An upload's parts in all: a file, at most what one object may be (OBJECT_MAX, as a push takes), or a bundle, at most
+ * what a push may bring (GIT_PUSH_MAX). Its parts are joined into one array to be taken in, and a bundle's pack is
+ * held about four times over while it is stored and indexed, as a push's is; a bundle past that waits for imports
+ * that stream.
+ */
+const UPLOAD_MAX = OBJECT_MAX;
 /** git's fetch sends wants and haves, a few kilobytes a round; even a long negotiation stays far under this. */
 const GIT_FETCH_MAX = 8 * 1024 * 1024;
 /** The app's own calls (a file, a batch of small files): the shell carries 1 MB; this is what that may gunzip to. */
@@ -112,6 +119,16 @@ export class Repo extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.#fetch(request);
+    } finally {
+      // isomorphic-git's cache holds each pack a request read, whole: kept across requests, it would come to every
+      // pack the repository has. (A request still running reads them again.)
+      (await this.#repo?.catch(() => undefined))?.reset();
+    }
+  }
+
+  async #fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     // A clone URL may end in <name>.git, so `git clone` names the folder.
     const path = url.pathname.replace(/^\/[^/]+\.git(?=\/|$)/, "") || "/";
@@ -282,8 +299,9 @@ export class Repo extends DurableObject<Env> {
   }
 
   /**
-   * Uploads past the 1 MB a request through appOS carries: parts (`n` from 0), then `blob` (a file to commit) or
-   * `bundle` (fills an empty repository, as Move to server and Import a git bundle do). Parts older than a day go.
+   * Uploads past the 1 MB a request through appOS carries: parts (`n` from 0, UPLOAD_MAX in all), then `blob` (a file
+   * to commit) or `bundle` (fills an empty repository, as Move to server and Import a git bundle do; at most
+   * GIT_PUSH_MAX, else refused with nothing written). Parts older than a day go.
    */
   async #upload(request: Request, repo: GitRepo<SqlFs>, id: string, step: string): Promise<Response> {
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return error(400, "bad-request", "Bad upload id.");
@@ -296,10 +314,14 @@ export class Repo extends DurableObject<Env> {
         if (e instanceof BodyTooLarge) return error(413, "too-big", "Upload parts are at most 1 MB.");
         throw e;
       }
-      const total = Number(this.#rows(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM uploads WHERE id = ?`, id)[0]?.n ?? 0);
-      if (total + part.byteLength > UPLOAD_MAX) return error(413, "too-big", "Uploads are at most 100 MB.");
+      if (this.#uploaded(id) + part.byteLength > UPLOAD_MAX) return error(413, "too-big", `Uploads are at most ${UPLOAD_MAX / MB} MB.`);
       this.#rows(`INSERT OR REPLACE INTO uploads (id, n, data, at) VALUES (?, ?, ?, ?)`, id, Number(step), part, Date.now());
       return json({ ok: true });
+    }
+    if (step !== "blob" && step !== "bundle") return error(404, "not-found", "Not found.");
+    if (step === "bundle" && this.#uploaded(id) > GIT_PUSH_MAX) {
+      this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
+      return error(413, "too-big", `A bundle is at most ${GIT_PUSH_MAX / MB} MB here, as a push is. Clone it and push its history with git, a part at a time.`);
     }
     const rows = this.#rows(`SELECT data FROM uploads WHERE id = ? ORDER BY n`, id);
     const whole = new Uint8Array(rows.reduce((n, r) => n + (r.data as ArrayBuffer).byteLength, 0));
@@ -310,11 +332,13 @@ export class Repo extends DurableObject<Env> {
     }
     this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
     if (step === "blob") return json({ oid: await repo.writeBlob(whole) });
-    if (step === "bundle") {
-      await repo.importBundle(whole);
-      return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
-    }
-    return error(404, "not-found", "Not found.");
+    await repo.importBundle(whole);
+    return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
+  }
+
+  /** The bytes of an upload's parts so far. */
+  #uploaded(id: string): number {
+    return Number(this.#rows(`SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM uploads WHERE id = ?`, id)[0]?.n ?? 0);
   }
 
   /** The caller's own git tokens here: GET lists them, POST { name } makes one (shown once), DELETE /<id> revokes one. */

@@ -158,7 +158,10 @@ export function cleanPath(path: string): string | undefined {
 }
 
 export class Repo<F extends GitFs = GitFs> {
-  /** Pack indexes, parsed once per open. */
+  /**
+   * isomorphic-git's cache: each pack it read, whole, and its index parsed, until reset(). The server resets it after
+   * each request (backend/index.ts), or it would hold every pack the repository has.
+   */
   private cache = {};
   /** Answers about one commit (rows' last commits, activity, languages): a commit never changes, so they keep. */
   private memo = new Map<string, Promise<unknown>>();
@@ -182,7 +185,7 @@ export class Repo<F extends GitFs = GitFs> {
     return { fs: this.fs, gitdir: GITDIR, cache: this.cache };
   }
 
-  /** Another tab saved this repository: forget parsed packs. */
+  /** Forgets the packs read (another tab saved this repository, or a request on the server is done). */
   reset() {
     this.cache = {};
   }
@@ -678,21 +681,22 @@ export class Repo<F extends GitFs = GitFs> {
 
   /**
    * Stores a packfile as it came, with its index, so its objects are the repository's. A thin pack's deltas against
-   * objects already here resolve too. Its objects, by id. A pack that's malformed or holds an object over OBJECT_MAX
-   * throws PackError (pack.ts), having stored nothing.
+   * objects already here resolve too. The index it stored (oidsOf in pack.ts lists its objects). A pack that's
+   * malformed, holds an object over OBJECT_MAX or is more work than PACK_BUDGET throws PackError (pack.ts), having
+   * stored nothing.
    */
-  async storePack(pack: Uint8Array): Promise<string[]> {
+  async storePack(pack: Uint8Array): Promise<Uint8Array> {
     const external = async (oid: string) => {
       const o = await this.readObject(oid).catch(() => undefined);
       return o && { type: o.type as ObjectType, bytes: o.bytes };
     };
-    const { idx, oids } = await indexPack(pack, { max: OBJECT_MAX, external });
+    const { idx } = await indexPack(pack, { max: OBJECT_MAX, external });
     // The pack first: git and isomorphic-git find a pack by its index.
     const file = `${GITDIR}/objects/pack/pack-${hex(pack.subarray(pack.length - 20))}`;
     await this.fs.promises.writeFile(`${file}.pack`, pack);
     await this.fs.promises.writeFile(`${file}.idx`, idx);
     await this.fs.flush();
-    return oids;
+    return idx;
   }
 
   /** Fills an empty repository from a git bundle (`git bundle create x.bundle --all`): its branches, tags and history. */
