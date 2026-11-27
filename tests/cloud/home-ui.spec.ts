@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page, type Route } from "@playwright/t
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { appsSheet, dropFile, hostAccountRow, hostMetadata, openApps, openRecentFiles, signInToCloud, startHostSignIn } from "../e2e/helpers";
-import { makeApp, newSigner } from "./apps";
+import { DASHBOARD, makeApp, newSigner } from "./apps";
 
 const TOKEN = "h".repeat(43);
 
@@ -598,7 +598,7 @@ test("appos.files.list(), recent() and open(address): only the app's own files t
   expect(mine.map((f) => f.address)).toContain(recent[0].address);
 
   // Another app's file, by the address that app was given; an address that names nothing; an id: all no-file, nothing opens.
-  for (const address of [theirs[0].address, "http://localhost:10071/ada/Secret.md", "home.test-Probe-h2", "appos:file:AAAAAAAAAAAAAAAAAAAAAA"]) {
+  for (const address of [theirs[0].address, `${DASHBOARD}/ada/Secret.md`, "home.test-Probe-h2", "appos:file:AAAAAAAAAAAAAAAAAAAAAA"]) {
     expect(await askShell(page, "appos:files-open-address", { address })).toMatchObject({ error: "no-file" });
   }
   expect(await askShell(page, "appos:files-open-address", {})).toMatchObject({ error: "no-file" });

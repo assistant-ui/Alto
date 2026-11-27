@@ -1,18 +1,69 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { DEFAULT_PORT_BASE, portsFor, reservePortBase } from "./tests/cloud/ports.ts";
 
 // The cloud suites (tests/cloud): the dashboard, sandbox and cloud workers
-// under `wrangler dev --env test`, against a mock accounts issuer on :10125
-// (tests/cloud/mock-accounts.ts). Dashboard :10071, sandbox and cloud :10072
-// (one wrangler process; the dashboard reaches the cloud through wrangler's
-// dev registry). Running servers are reused.
+// under `wrangler dev --env test`, against a mock accounts issuer
+// (tests/cloud/mock-accounts.ts). The sandbox and the cloud share one wrangler
+// process; the dashboard reaches the cloud through wrangler's dev registry.
 //   pnpm test:cloud
-const env = { WRANGLER_SEND_METRICS: "false" };
+//
+// Ports come from one base (tests/cloud/ports.ts): by default the dashboard
+// on :10071, the sandbox and cloud on :10072 and mock accounts on :10125.
+// When those are busy (another worktree's run), the run takes the next free
+// base and says so. APPOS_TEST_PORT_BASE=10171 pins a base; only then are
+// servers already running on its ports reused.
+if (!process.env.APPOS_TEST_PORT_BASE) {
+  const base = await reservePortBase();
+  if (base !== DEFAULT_PORT_BASE) console.log(`Cloud suites: ports from ${DEFAULT_PORT_BASE} are busy, so this run uses APPOS_TEST_PORT_BASE=${base}.`);
+  process.env.APPOS_TEST_PORT_BASE = String(base);
+}
+const base = Number(process.env.APPOS_TEST_PORT_BASE);
+if (!Number.isInteger(base)) throw new Error(`APPOS_TEST_PORT_BASE must be a port number, not ${process.env.APPOS_TEST_PORT_BASE}`);
+const ports = portsFor(base);
+const dashboard = `http://localhost:${ports.dashboard}`;
+
+// The run's own wrangler files, per base: its dev registry (so workers from
+// another run never bind to this one's) and its copies of the test configs.
+const run = join(".wrangler", `test-${base}`);
+mkdirSync(join(import.meta.dirname, run, "registry"), { recursive: true });
+
+/**
+ * A wrangler config with its test ports moved to this run's (every
+ * `localhost:<default port>` in it) and its paths made absolute, written to
+ * the run's folder. Returns its path for `wrangler dev -c`.
+ */
+function testConfig(src: string, name: string): string {
+  const defaults = portsFor(DEFAULT_PORT_BASE);
+  const to: Record<string, number> = { [defaults.dashboard]: ports.dashboard, [defaults.sandbox]: ports.sandbox, [defaults.accounts]: ports.accounts };
+  const from = new RegExp(`localhost:(${Object.keys(to).join("|")})\\b`, "g");
+  const dir = dirname(join(import.meta.dirname, src));
+  const text = readFileSync(join(import.meta.dirname, src), "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[\s\S]*?\*\//g, (_, string) => string ?? "");
+  const config = JSON.parse(text, (_, v) => (typeof v === "string" ? v.replace(from, (_, port: string) => `localhost:${to[port]}`) : v));
+  config.main = resolve(dir, config.main);
+  for (const c of [config, ...Object.values(config.env ?? {})] as { assets?: { directory?: string } }[]) {
+    if (c.assets?.directory) c.assets.directory = resolve(dir, c.assets.directory);
+  }
+  const out = join(run, name);
+  const file = join(import.meta.dirname, out);
+  const json = `${JSON.stringify(config, null, 2)}\n`;
+  // Written only when it changes: wrangler reloads on a config change, and every test worker loads this config too.
+  if (!existsSync(file) || readFileSync(file, "utf8") !== json) writeFileSync(file, json);
+  return out;
+}
+
+const env = { WRANGLER_SEND_METRICS: "false", WRANGLER_REGISTRY_PATH: join(import.meta.dirname, run, "registry") };
+const wranglerDev = (port: number, inspector: number) =>
+  `--env test --port ${port} --inspector-port ${inspector} --ip 127.0.0.1 --show-interactive-dev-session=false`;
+// The sandbox lets this run's dashboard in as a parent (sandbox/src/config.ts): its pages at build time, its worker through a define.
+const parents = `http://localhost:${ports.dashboard},http://127.0.0.1:${ports.dashboard}`;
 
 export default defineConfig({
   testDir: "tests/cloud",
   timeout: 60_000,
   fullyParallel: true,
-  use: { baseURL: "http://localhost:10071", ...devices["Desktop Chrome"] },
+  use: { baseURL: dashboard, ...devices["Desktop Chrome"] },
   projects: [
     { name: "api", testMatch: /(api|platform|share|livefile|live-workers|acl|upgrades|open-web|codestorage-git|drive)\.spec\.ts$/ },
     { name: "e2e", testMatch: /(draw|path-ui|next|share-ui|share-sheet-ui|store-ui|markdown-link|accounts-ui|home-ui|delete-ui|host-files-ui|signout-ui|renewal-ui|open-web-ui|codestorage-ui)\.spec\.ts$/ },
@@ -21,27 +72,26 @@ export default defineConfig({
     // By hand, after a deploy: APPOS_LIVE=1 … --project live (skips otherwise).
     { name: "live", testMatch: /live\.spec\.ts$/ },
   ],
+  // Playwright starts these one at a time, each once the one before answers.
   webServer: [
     {
       command: "node tests/cloud/mock-accounts.ts",
-      url: "http://localhost:10125/health",
+      url: `http://localhost:${ports.accounts}/health`,
       reuseExistingServer: true,
     },
     // The dashboard first, so the cloud's readiness check can go through it (and the cloud's STORE_FILES binding finds it).
     {
-      command:
-        "VITE_APPOS_SANDBOX_PORT=10072 pnpm exec vite build --outDir dist-cloud-e2e --emptyOutDir --logLevel warn && pnpm exec wrangler dev -c wrangler.dashboard.jsonc --env test --port 10071 --ip 127.0.0.1 --show-interactive-dev-session=false",
-      url: "http://localhost:10071/",
+      command: `VITE_APPOS_SANDBOX_PORT=${ports.sandbox} pnpm exec vite build --outDir dist-cloud-e2e --emptyOutDir --logLevel warn && pnpm exec wrangler dev -c ${testConfig("wrangler.dashboard.jsonc", "dashboard.json")} ${wranglerDev(ports.dashboard, ports.dashboardInspector)}`,
+      url: `${dashboard}/`,
       env,
       reuseExistingServer: true,
       timeout: 180_000,
     },
     {
-      command:
-        "pnpm sandbox:build && pnpm exec wrangler dev -c sandbox/wrangler.jsonc -c cloud/wrangler.jsonc --env test --port 10072 --ip 127.0.0.1 --show-interactive-dev-session=false",
+      command: `pnpm sandbox:build && pnpm exec wrangler dev -c sandbox/wrangler.jsonc -c ${testConfig("cloud/wrangler.jsonc", "cloud.json")} ${wranglerDev(ports.sandbox, ports.sandboxInspector)} --define 'import.meta.env.VITE_APPOS_TEST_PARENTS:${JSON.stringify(parents)}'`,
       // Ready when the dashboard reaches it: the cloud's own 401 for a signed-out token request (503 until then).
-      url: "http://localhost:10071/api/cloud/token",
-      env,
+      url: `${dashboard}/api/cloud/token`,
+      env: { ...env, VITE_APPOS_TEST_PARENTS: parents },
       reuseExistingServer: true,
       timeout: 180_000,
     },

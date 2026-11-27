@@ -2,7 +2,7 @@
 // service bindings, the cloud worker with Worker Loader and facets) under
 // wrangler dev, with the mock accounts issuer. No browser.
 import { expect, test } from "@playwright/test";
-import { DASHBOARD, didDocument, makeApp, newSigner, PROBE_BACKEND, appOrigin } from "./apps";
+import { DASHBOARD, didDocument, makeApp, MOCK, newSigner, PROBE_BACKEND, appOrigin } from "./apps";
 import { Frame, Shell, mockHits, mockRoute } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
@@ -539,7 +539,7 @@ test.describe("an app server (appos.server, docs/nextjs.md)", () => {
     // Secrets: signed with the app's key; another key is refused.
     const upload = (key: typeof privateKey, pub: Buffer, secrets: Record<string, string>) => {
       const payload = Buffer.from(JSON.stringify({ type: "appos-secrets", did: app.did, iat: Date.now(), secrets }));
-      return fetch(`http://localhost:10071/api/cloud/secrets/${encodeURIComponent(app.did)}`, {
+      return fetch(`${DASHBOARD}/api/cloud/secrets/${encodeURIComponent(app.did)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ payload: payload.toString("base64url"), sig: crypto.sign(null, payload, key).toString("base64url"), key: pub.toString("base64url") }),
@@ -561,7 +561,7 @@ test.describe("an app server (appos.server, docs/nextjs.md)", () => {
     const chat = await frame.fetch("/server/api/chat", { method: "POST", body: JSON.stringify({ prompt: "Say hi" }) });
     expect(chat.status).toBe(200);
     expect(await chat.text()).toBe("fake reply to Say hi");
-    const calls = (await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { model: string; text: string; key: string }[];
+    const calls = (await (await fetch(`${MOCK}/__control/ai-calls`)).json()) as { model: string; text: string; key: string }[];
     // Other tests call the fake in parallel: find this one's call.
     expect(calls.filter((c) => c.text === "Say hi").at(-1)).toMatchObject({ model: "claude-haiku-5-5", key: ALICE_KEY });
 
@@ -639,7 +639,7 @@ test.describe("each user's AI (cloud/ai-account.ts)", () => {
     expect(r.status).toBe(200);
     expect(r.body.text).toBe("fake reply to go");
     expect(r.headers.get("x-appos-ai-refused")).toBeNull();
-    const calls = (await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { key: string; text: string }[];
+    const calls = (await (await fetch(`${MOCK}/__control/ai-calls`)).json()) as { key: string; text: string }[];
     expect(calls.some((c) => c.key === key && c.text === "go")).toBe(true);
     const spent = (await (await user.fetch("/api/cloud/ai")).json()).apps[app.did];
     expect(spent).toEqual({ policy: { allowed: true, limit: 0.01 }, spent: 100 });
@@ -719,7 +719,7 @@ test.describe("each user's AI (cloud/ai-account.ts)", () => {
     // The old backstop refused an app's 201st call of the day.
     for (let i = 0; i < 205; i += 5) expect(await Promise.all([1, 2, 3, 4, 5].map(() => call()))).toEqual([200, 200, 200, 200, 200]);
     expect(await call(100_000)).toBe(200);
-    const calls = ((await (await fetch("http://localhost:10125/__control/ai-calls")).json()) as { text: string; max_tokens: number }[]).filter((c) => c.text === sub);
+    const calls = ((await (await fetch(`${MOCK}/__control/ai-calls`)).json()) as { text: string; max_tokens: number }[]).filter((c) => c.text === sub);
     expect(calls.length).toBe(206);
     expect(calls.at(-1)?.max_tokens).toBe(4096);
     expect((await (await user.fetch("/api/cloud/ai")).json()).apps[did].spent).toBe(206 * Math.ceil(5 * 0.1 + 4 * 0.5));

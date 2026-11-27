@@ -26,7 +26,8 @@
   ],
   "observability": { "enabled": true },
   "env": {
-    // Local e2e runs against a mock accounts issuer (tests/cloud/).
+    // Local e2e runs against a mock accounts issuer (tests/cloud/). Its ports are
+    // the defaults; playwright.cloud.config.ts runs a copy with the run's ports.
     "test": {
       "name": "appos-test",
       "workers_dev": false,

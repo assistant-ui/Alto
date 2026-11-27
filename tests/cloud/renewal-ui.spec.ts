@@ -3,8 +3,8 @@
 // so without the record each case below ends signed out.
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { cloudAccount, signInToCloud } from "../e2e/helpers";
+import { DASHBOARD, MOCK as ACCOUNTS } from "./apps";
 
-const ACCOUNTS = "http://localhost:10125";
 const AT = "aui-appos-test.at";
 const RT = "aui-appos-test.rt";
 
@@ -53,7 +53,7 @@ test("a tab that slept past a renewal sends its old cookies: nothing is spent an
   expect(await revoked(page, newest)).toBe(false);
 
   // The held request: the old cookies, sent now.
-  const held = await playwright.request.newContext({ baseURL: "http://localhost:10071" });
+  const held = await playwright.request.newContext({ baseURL: DASHBOARD });
   const res = await held.get("/api/auth/session", { headers: { cookie: `${RT}=${first}` } });
   expect(res.headers()["set-cookie"] ?? "").not.toContain(RT);
   await held.dispose();

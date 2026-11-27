@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { activeTab, appFrame, clickApp, dropFile, sideBar, sideFrame, signInToCloud } from "../e2e/helpers";
+import { DASHBOARD } from "./apps";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 // One build for the file's tests.
@@ -78,7 +79,7 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
   await prompt.getByRole("button", { name: "Allow", exact: true }).click();
   // The file's address plus .git.
   const url = (await app.getByLabel("Clone URL").textContent())!;
-  expect(url).toBe(`http://localhost:10071/${me}/Engine.git`);
+  expect(url).toBe(`${DASHBOARD}/${me}/Engine.git`);
   await app.getByRole("textbox", { name: "Token name" }).fill("laptop");
   await app.getByRole("button", { name: "Create token" }).click();
   const token = (await app.getByLabel("New token").textContent())!;
@@ -112,7 +113,7 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
 
   // Renamed: the address follows it, a space and all, and the command names git's folder.
   await rename(appFrame(page), page, "Engine room");
-  const moved = `http://localhost:10071/${me}/Engine%20room.git`;
+  const moved = `${DASHBOARD}/${me}/Engine%20room.git`;
   await expect(appFrame(page).getByLabel("Clone URL")).toHaveText(moved);
   await expect(appFrame(page).locator(".clone")).toContainText(`git clone ${moved} engine-room`);
 });

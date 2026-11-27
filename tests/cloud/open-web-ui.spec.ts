@@ -3,7 +3,7 @@
 // opens the file at its address, and App info shows it and closes it.
 import { expect, test, type Page } from "@playwright/test";
 import { clickApp, dropFile, signInToCloud } from "../e2e/helpers";
-import { makeApp, newSigner } from "./apps";
+import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
@@ -57,7 +57,7 @@ test("appOS asks the owner to open a file to the web; Don't allow keeps it close
   await prompt.getByRole("button", { name: "Allow", exact: true }).click();
   const answer = (await reply) as { open: boolean; url: string };
   expect(answer.open).toBe(true);
-  expect(answer.url).toMatch(new RegExp(`^http://localhost:10071/${me}/[^/]+\\.git$`));
+  expect(answer.url).toMatch(new RegExp(`^${DASHBOARD}/${me}/[^/]+\\.git$`));
   expect((await fetch(url(answer.url))).status).toBe(200);
   // Asked again while open: no prompt, the same address.
   expect(await askOpenWeb(page, "ask-3")).toMatchObject({ open: true, url: answer.url });

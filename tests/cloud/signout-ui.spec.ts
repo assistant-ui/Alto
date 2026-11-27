@@ -4,8 +4,8 @@
 // it like accounts does), and the next sign-in asks who you are again.
 import { expect, test, type Page } from "@playwright/test";
 import { cloudAccount, openMenu, signInToCloud, startCloudSignIn } from "../e2e/helpers";
+import { DASHBOARD, MOCK as ACCOUNTS } from "./apps";
 
-const ACCOUNTS = "http://localhost:10125";
 /** aui-auth's cookies for the test client on plain-http localhost (`__Host-aui.at`/`.rt` on https). */
 const AT = "aui-appos-test.at";
 const RT = "aui-appos-test.rt";
@@ -27,13 +27,13 @@ test("Sign out ends the assistant-ui session, revokes appOS's refresh token, and
 
   // Sign out takes the browser through accounts (a fetch would leave its session) and back to Home, signed out.
   const endSession = page.waitForRequest((r) => r.isNavigationRequest() && r.url().startsWith(`${ACCOUNTS}/api/auth/oauth2/end-session`));
-  const home = page.waitForResponse((r) => r.request().isNavigationRequest() && r.url() === "http://localhost:10071/" && Boolean(r.request().redirectedFrom()?.url().endsWith("/api/auth/logout-complete")));
+  const home = page.waitForResponse((r) => r.request().isNavigationRequest() && r.url() === `${DASHBOARD}/` && Boolean(r.request().redirectedFrom()?.url().endsWith("/api/auth/logout-complete")));
   await page.goto("/accounts");
   await cloudAccount(page).getByRole("button", { name: "Sign out" }).click();
   const sent = new URL((await endSession).url());
   expect(sent.searchParams.get("client_id")).toBeTruthy();
   expect(sent.searchParams.get("logout_hint")).toBeTruthy();
-  expect(sent.searchParams.get("post_logout_redirect_uri")).toBe("http://localhost:10071/api/auth/logout-complete");
+  expect(sent.searchParams.get("post_logout_redirect_uri")).toBe(`${DASHBOARD}/api/auth/logout-complete`);
   await home;
   await page.waitForLoadState();
   await expect((await openMenu(page)).getByTestId("accounts-summary")).toHaveText("Not signed in");

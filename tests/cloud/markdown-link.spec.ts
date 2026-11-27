@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { appFrame, dropFile, homeIcon, openApps } from "../e2e/helpers";
+import { DASHBOARD } from "./apps";
 
 const repo = resolve(import.meta.dirname, "../..");
 const shots = process.env.SCREENSHOT_DIR ?? "test-results/screens";
@@ -46,7 +47,7 @@ test("Copy link shares the document live; a second browser opens it and edits sy
   await a.getByRole("button", { name: "Copy link" }).click();
   await expect(a.locator(".status")).toContainText("Link copied");
   const link = await owner.evaluate(() => navigator.clipboard.readText());
-  expect(link).toMatch(/^http:\/\/localhost:10071\/f\/[A-Za-z0-9_-]{11}#k=[A-Za-z0-9_-]{22}$/);
+  expect(link).toMatch(new RegExp(`^${DASHBOARD}/f/[A-Za-z0-9_-]{11}#k=[A-Za-z0-9_-]{22}$`));
 
   // Someone else, signed out, with their own copy of Markdown.
   const guestCtx = await browser.newContext();

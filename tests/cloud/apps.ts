@@ -6,10 +6,10 @@ import { didKeyFor, labelForId } from "../../src/lib/swbn/identity";
 import { innerBundle, signBundle, webCryptoSigner, type Signer } from "../../src/lib/swbn/integrity";
 import { toMultikey } from "../../src/lib/swbn/keys";
 import { packFiles } from "../../src/lib/pack";
+import { ports } from "./ports";
 
-export const DASHBOARD = "http://localhost:10071";
-export const SANDBOX_PORT = 10072;
-export const MOCK = "http://localhost:10125";
+export { DASHBOARD, MOCK } from "./ports";
+export const SANDBOX_PORT = ports.sandbox;
 export const appOrigin = async (did: string) => `http://${await labelForId(did)}.localhost:${SANDBOX_PORT}`;
 
 export async function newSigner(): Promise<Signer> {

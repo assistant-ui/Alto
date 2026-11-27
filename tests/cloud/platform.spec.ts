@@ -2,7 +2,7 @@
 // sign-in, and schedules delivered at least once. Same stack as api.spec.ts:
 // the real workers under wrangler dev, the mock accounts issuer, no browser.
 import { expect, test } from "@playwright/test";
-import { makeApp, newSigner } from "./apps";
+import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { relayClient, type RelayDelivery } from "../../cloud/relay-client";
 import { Cli, Frame, Shell, auiToken } from "./client";
 
@@ -92,7 +92,7 @@ test.describe("CLI sign-in", () => {
 
     // One URL names the LiveWorker for a CLI: the token trade takes it, and the LiveWorker's routes sit under it.
     const url = Cli.liveWorkerUrl(app.did, liveWorker);
-    const traded = await fetch("http://localhost:10071/api/cloud/cli/token", {
+    const traded = await fetch(`${DASHBOARD}/api/cloud/cli/token`, {
       method: "POST",
       headers: { authorization: `Bearer ${await auiToken(sub)}`, "content-type": "application/json" },
       body: JSON.stringify({ url }),
@@ -103,7 +103,7 @@ test.describe("CLI sign-in", () => {
     expect(t.expiresAt).toBeGreaterThan(Date.now() + 50 * 60_000);
     const viaUrl = await fetch(`${url}/x`, { headers: { authorization: `Bearer ${t.token}` } });
     expect(await viaUrl.json()).toEqual({ path: "/x", note: "from the cli", user: sub });
-    expect((await fetch(`${url}/x`, { headers: { authorization: `Bearer ${t.token}`, origin: "http://localhost:10071" } })).status).toBe(403);
+    expect((await fetch(`${url}/x`, { headers: { authorization: `Bearer ${t.token}`, origin: DASHBOARD } })).status).toBe(403);
     expect((await fetch(`${url}/x`)).status).toBe(401);
 
     // Someone else's CLI is whoever they are: no role, no reach.
@@ -118,7 +118,7 @@ test.describe("CLI sign-in", () => {
     const expired = await Cli.tokenResponse(await auiToken("alice", { expiresIn: "-3600" }), app.did);
     expect(expired.status).toBe(401);
     expect((await Cli.tokenResponse("garbage", app.did)).status).toBe(401);
-    const none = await fetch("http://localhost:10071/api/cloud/cli/token", { method: "POST", body: JSON.stringify({ app: app.did }) });
+    const none = await fetch(`${DASHBOARD}/api/cloud/cli/token`, { method: "POST", body: JSON.stringify({ app: app.did }) });
     expect(none.status).toBe(401);
     // An app token is not an accounts token.
     const cli = await Cli.as("alice", app.did);
@@ -129,7 +129,7 @@ test.describe("CLI sign-in", () => {
     const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
     const access = await auiToken("alice");
     for (const headers of [
-      { origin: "http://localhost:10071" },
+      { origin: DASHBOARD },
       { origin: "https://evil.example" },
       { "sec-fetch-site": "same-origin" },
       { cookie: `aui-appos-test.at=${access}` },
@@ -139,7 +139,7 @@ test.describe("CLI sign-in", () => {
       expect(((await res.json()) as { error: string }).error).toBe("browser");
     }
     // The person's session cookie alone is not a CLI credential, even without an Origin.
-    const cookieOnly = await fetch("http://localhost:10071/api/cloud/cli/token", {
+    const cookieOnly = await fetch(`${DASHBOARD}/api/cloud/cli/token`, {
       method: "POST",
       headers: { cookie: `aui-appos-test.at=${access}`, "content-type": "application/json" },
       body: JSON.stringify({ app: app.did }),
@@ -147,13 +147,13 @@ test.describe("CLI sign-in", () => {
     expect(cookieOnly.status).toBe(403);
     // A CLI token sent from a page (any Origin, the shell's included) is refused.
     const cli = await Cli.as("alice", app.did);
-    for (const headers of [{ origin: "http://localhost:10071" }, { origin: "https://evil.example" }, { "sec-fetch-site": "same-origin" }] as Record<string, string>[]) {
+    for (const headers of [{ origin: DASHBOARD }, { origin: "https://evil.example" }, { "sec-fetch-site": "same-origin" }] as Record<string, string>[]) {
       const res = await cli.fetch("/whoami", { headers });
       expect(res.status, JSON.stringify(headers)).toBe(403);
     }
     // Only POST /api/cloud/cli/token exists under /api/cloud/cli.
-    expect((await fetch("http://localhost:10071/api/cloud/cli/token")).status).toBe(405);
-    expect((await fetch("http://localhost:10071/api/cloud/cli/other", { method: "POST", headers: { authorization: `Bearer ${access}` } })).status).toBe(404);
+    expect((await fetch(`${DASHBOARD}/api/cloud/cli/token`)).status).toBe(405);
+    expect((await fetch(`${DASHBOARD}/api/cloud/cli/other`, { method: "POST", headers: { authorization: `Bearer ${access}` } })).status).toBe(404);
   });
 });
 
@@ -262,7 +262,7 @@ test.describe("webhooks", () => {
     const a = await alice.liveWorker();
     const b = await alice.liveWorker();
     const url = (await alice.rpc<string>(a, "hookUrl")).result!;
-    expect(url).toMatch(new RegExp(`^http://localhost:10071/api/cloud/hook/${encodeURIComponent(app.did).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/cloud-Probe-[A-Za-z0-9_-]+/[A-Za-z0-9_-]{32}$`));
+    expect(url).toMatch(new RegExp(`^${DASHBOARD}/api/cloud/hook/${encodeURIComponent(app.did).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/cloud-Probe-[A-Za-z0-9_-]+/[A-Za-z0-9_-]{32}$`));
     // The same URL every time.
     expect((await alice.rpc<string>(a, "hookUrl")).result).toBe(url);
     const post = (to: string, headers: Record<string, string> = {}, body = '{"action":"opened"}') =>
@@ -300,9 +300,9 @@ test.describe("webhooks", () => {
 test.describe("the webhook relay", () => {
   test("a host only its owner reaches gets deliveries through the cloud: 202 to the sender, pulled and acknowledged by the host", async () => {
     const owner = `relay-${uniq()}`;
-    const client = relayClient({ cloud: "http://localhost:10071", token: () => auiToken(owner) });
+    const client = relayClient({ cloud: DASHBOARD, token: () => auiToken(owner) });
     const relay = await client.register();
-    expect(relay.url).toMatch(/^http:\/\/localhost:10071\/api\/cloud\/hook\/relay\/[A-Za-z0-9_-]{16,32}\/[A-Za-z0-9_-]{32}$/);
+    expect(relay.url).toMatch(new RegExp(`^${DASHBOARD}/api/cloud/hook/relay/[A-Za-z0-9_-]{16,32}/[A-Za-z0-9_-]{32}$`));
     // Nothing waiting: a pull that doesn't wait answers at once.
     expect(await client.once(relay, async () => {}, 0)).toBe(0);
     const send = (url: string, headers: Record<string, string> = {}, body = '{"action":"opened"}') =>
@@ -327,10 +327,10 @@ test.describe("the webhook relay", () => {
     expect((await send(relay.url.replace(/[^/]+$/, "A".repeat(32)))).status).toBe(404);
     expect((await send(relay.url.replace(/relay\/[^/]+\//, `relay/${"B".repeat(22)}/`))).status).toBe(404);
     expect((await send(relay.url, { origin: "https://evil.example" })).status).toBe(403);
-    const stranger = relayClient({ cloud: "http://localhost:10071", token: () => auiToken(`other-${uniq()}`) });
+    const stranger = relayClient({ cloud: DASHBOARD, token: () => auiToken(`other-${uniq()}`) });
     await expect(stranger.once(relay, async () => {}, 0)).rejects.toThrow("404");
     expect((await fetch(relay.pull)).status).toBe(401);
-    expect((await fetch(relay.pull, { headers: { authorization: `Bearer ${await auiToken(owner)}`, origin: "http://localhost:10071" } })).status).toBe(403);
+    expect((await fetch(relay.pull, { headers: { authorization: `Bearer ${await auiToken(owner)}`, origin: DASHBOARD } })).status).toBe(403);
     // Removed: its URL is dead.
     await client.remove(relay);
     expect((await send(relay.url)).status).toBe(404);

@@ -37,7 +37,8 @@
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "env": {
     // Local integration and e2e runs (tests/cloud/): a mock accounts issuer,
-    // and public fetches (DID documents, feeds) sent to the test server.
+    // and public fetches (DID documents, feeds) sent to the test server. Its ports
+    // are the defaults; playwright.cloud.config.ts runs a copy with the run's ports.
     "test": {
       "name": "appos-cloud-test",
       "worker_loaders": [{ "binding": "LOADER" }],

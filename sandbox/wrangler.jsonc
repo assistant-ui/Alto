@@ -38,7 +38,7 @@
     // Local integration and e2e runs: wrangler dev --env test (tests/cloud/).
     "test": {
       "name": "appos-sandbox-test",
-      // The test dashboard runs on :10071, already in ALLOWED_PARENTS.
+      // The test dashboard runs on :10071, already in ALLOWED_PARENTS (on other ports, playwright.cloud.config.ts adds it).
       "routes": [],
       // Bindings don't inherit into envs.
       "ratelimits": [

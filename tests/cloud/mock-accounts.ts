@@ -1,5 +1,5 @@
 // A stand-in for assistant-ui accounts and for the public internet, for the
-// cloud integration and e2e tests (playwright.cloud.config.ts). Port 10125.
+// cloud integration and e2e tests (playwright.cloud.config.ts), on the run's port (ports.ts).
 //
 // Accounts: aui-auth's own createLocalIssuer (real Ed25519 tokens shaped
 // like accounts', PKCE checked, rotating refresh tokens) behind HTTP.
@@ -23,8 +23,9 @@ import { createHmac, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createLocalIssuer } from "aui-auth/testing";
 import { fakeAnthropicResponse, type FakeCall } from "./fake-anthropic.ts";
+import { ports } from "./ports.ts";
 
-const PORT = Number(process.env.MOCK_ACCOUNTS_PORT ?? 10125);
+const PORT = ports.accounts;
 const ORIGIN = `http://localhost:${PORT}`;
 const issuer = await createLocalIssuer({ issuer: ORIGIN });
 

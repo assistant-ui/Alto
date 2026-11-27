@@ -160,6 +160,19 @@ pnpm test:cloud      # dashboard, sandbox and cloud under wrangler dev, mock acc
 pnpm cloud:deploy    # deploy the cloud worker (before the sandbox and dashboard)
 ```
 
+`pnpm test:cloud` starts its own stack: the dashboard on :10071, the sandbox
+and cloud on :10072 and mock accounts on :10125 (`tests/cloud/ports.ts`).
+When those ports are busy, for example because another worktree is running
+the suite, the run takes the next free base (10171, 10271, …) and prints it.
+Each base gets its own wrangler dev registry and test configs under
+`.wrangler/test-<base>/`, so parallel runs never reach each other's workers.
+`APPOS_TEST_PORT_BASE` pins the base, and only then does the run reuse
+servers already listening on those ports:
+
+```sh
+APPOS_TEST_PORT_BASE=10471 pnpm test:cloud   # :10471, :10472 and :10525
+```
+
 ## Next.js apps
 
 An unchanged Next.js app builds into an appOS app: `pnpm appos pack|sign|push|dev
