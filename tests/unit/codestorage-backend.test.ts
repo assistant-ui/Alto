@@ -68,7 +68,11 @@ function liveWorker(db = new DatabaseSync(":memory:")) {
   const worker = new Repo({ storage } as never, env as never);
   const call = (path: string, init?: RequestInit) => worker.fetch(new Request(`https://repo.local${path}`, init));
   const rows = (query: string) => db.prepare(query).all() as Record<string, unknown>[];
-  return { db, call, gitFiles: () => rows(`SELECT path FROM git_files ORDER BY path`).map((r) => r.path as string), uploads: () => rows(`SELECT n FROM uploads`).length };
+  const gitFiles = () => rows(`SELECT path FROM git_files ORDER BY path`).map((r) => r.path as string);
+  /** Parts kept, and the uploads they're of. */
+  const uploads = () => rows(`SELECT n FROM uploads`).length;
+  const uploadIds = () => rows(`SELECT DISTINCT id FROM uploads ORDER BY id`).map((r) => r.id as string);
+  return { db, call, gitFiles, uploads, uploadIds };
 }
 
 /** Sends `bytes` up in parts of 1 MB under `id`, as the app does; each part's status. */
@@ -112,14 +116,54 @@ describe("an upload it can't take in whole", () => {
     expect(gitFiles().filter((f) => f.endsWith(".pack"))).toHaveLength(1);
   });
 
-  it("parts past what one object may be: refused at the part that passes it", async () => {
+  it("parts past what one object may be: refused at the part that passes it, and the upload's parts go", async () => {
     const { call, uploads } = liveWorker();
     const statuses = await upload(call, "file-big", new Uint8Array(OBJECT_MAX + 1));
-    // 16 parts of 1 MB go up; the 17th (one byte) would pass 16 MB.
+    // 16 parts of 1 MB go up; the 17th (one byte) would pass 16 MB. Kept, those 16 MB stayed a day.
     expect(statuses).toEqual([...new Array(16).fill(200), 413]);
-    expect(uploads()).toBe(16);
-    const res = await call("/api/upload/file-big/16", { method: "POST", body: new Uint8Array(1) });
-    expect(await res.json()).toEqual({ error: "too-big", message: "Uploads are at most 16 MB." });
+    expect(uploads()).toBe(0);
+    // A part over 1 MB too.
+    await upload(call, "file-two", new Uint8Array(2 * MB));
+    expect(uploads()).toBe(2);
+    const res = await call("/api/upload/file-two/2", { method: "POST", body: new Uint8Array(MB + 1) });
+    expect(await res.json()).toEqual({ error: "too-big", message: "Upload parts are at most 1 MB." });
+    expect(uploads()).toBe(0);
+  });
+});
+
+describe("uploads nobody finished", () => {
+  it("at most 4 are kept: a fifth drops the one written to longest ago, which is then refused, not taken in short", async () => {
+    const { call, uploadIds } = liveWorker();
+    for (const id of ["upload-1", "upload-2", "upload-3", "upload-4"]) {
+      await upload(call, id, new Uint8Array(MB));
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    // upload-1 goes on: now written to last.
+    expect((await call("/api/upload/upload-1/1", { method: "POST", body: new Uint8Array(10) })).status).toBe(200);
+    await upload(call, "upload-5", new Uint8Array(MB));
+    expect(uploadIds()).toEqual(["upload-1", "upload-3", "upload-4", "upload-5"]);
+    const res = await call("/api/upload/upload-2/blob", { method: "POST" });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("missing-parts");
+    expect(await (await call("/api/upload/upload-1/blob", { method: "POST" })).json()).toMatchObject({ oid: expect.stringMatching(/^[0-9a-f]{40}$/) });
+  });
+
+  it("one whose parts aren't all there is refused (a gap would make another file), and its parts go", async () => {
+    const { call, uploads } = liveWorker();
+    for (const n of [0, 2]) expect((await call(`/api/upload/gappy-01/${n}`, { method: "POST", body: new Uint8Array(100) })).status).toBe(200);
+    const res = await call("/api/upload/gappy-01/blob", { method: "POST" });
+    expect(await res.json()).toEqual({ error: "missing-parts", message: "This upload's parts aren't all here (an upload is kept an hour, and at most 4 at once): send it again." });
+    expect(uploads()).toBe(0);
+  });
+
+  it("go an hour after their last part, on any request, a GET too: over its storage quota the platform lets only GETs in", async () => {
+    const { db, call, uploads } = liveWorker();
+    await upload(call, "stale-01", new Uint8Array(2 * MB));
+    await upload(call, "fresh-01", new Uint8Array(MB));
+    db.prepare(`UPDATE uploads SET at = at - 3600001 WHERE id = 'stale-01'`).run();
+    expect(uploads()).toBe(3);
+    expect((await call("/api/refs")).status).toBe(200);
+    expect(uploads()).toBe(1);
   });
 });
 

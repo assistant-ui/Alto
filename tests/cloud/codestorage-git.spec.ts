@@ -302,10 +302,10 @@ test("a bundle past the limit for a push is refused when it's to be taken in, wi
   const m = await memoryDuring(() => owner.json(`${repo}/api/upload/${up}/bundle`, { method: "POST" }));
   expect(m.result.status).toBe(413);
   expect(m.result.body).toEqual({ error: "too-big", message: `A bundle is at most ${PUSH_MAX / MB} MB here, as a push is. Clone it and push its history with git, a part at a time.` });
-  // Nothing was written: the repository is as empty as it was, and its parts are gone (asking again finds none: an
-  // empty bundle, which isn't one).
+  // Nothing was written: the repository is as empty as it was, and its parts are gone (asking again finds none).
   expect((await owner.json(`${repo}/api/refs`)).body).toMatchObject({ head: "main", branches: {} });
-  expect((await owner.json(`${repo}/api/upload/${up}/bundle`, { method: "POST" })).status).toBe(400);
+  const again = await owner.json(`${repo}/api/upload/${up}/bundle`, { method: "POST" });
+  expect([again.status, again.body.error]).toEqual([400, "missing-parts"]);
   console.log(`bundle of ${(bundle.byteLength / MB).toFixed(1)} MB refused; workerd grew ${m.grew.toFixed(0)} MB`);
 });
 

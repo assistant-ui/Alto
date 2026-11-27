@@ -7,13 +7,17 @@
 // that inflates to gigabytes is refused having held at most `max` of it.
 // (isomorphic-git's indexPack inflates every object whole first.)
 //
-// Nor may taking in one pack be more work than `budget` (PACK_BUDGET): the
-// bytes of every object inflated or made from a delta, of every delta
-// inflated and every base fetched from the repository, each time it is (one
-// made again for another delta, again), and OBJECT_COST for each object each
-// time, for what one costs besides its bytes. A few hundred KB of deltas that
-// each copy 16 MB from their base would otherwise make hundreds of gigabytes,
-// minutes of CPU. Past it the pack is refused, before that work is done.
+// Nor may taking in one pack be more work than `budget` (PACK_BUDGET), counted
+// in bytes a delta copies, each time the work is done (an object made again
+// for another delta, again): every byte a delta copies, every byte inflated
+// (INFLATE_COST), every byte of zlib data read to inflate it (READ_COST: 10 MB
+// of empty stored blocks inflate to nothing), every base fetched from the
+// repository, and OBJECT_COST for each object, for what one costs besides its
+// bytes. A few hundred KB of deltas that each copy 16 MB from their base would
+// otherwise make hundreds of gigabytes, minutes of CPU. Past it the pack is
+// refused, before that work is done. And its deltas may look for bases in the
+// repository (a thin pack's) at most OUTSIDE_MAX times: each look reads every
+// pack index the repository has.
 //
 // What it keeps of each object is in typed arrays, a few dozen bytes each, not
 // an object of its own: a 12 MB pack can hold a million tiny objects.
@@ -34,9 +38,11 @@ const MB = 1024 * 1024;
 
 /**
  * The most work taking in one pack may be (see the top). A LiveWorker has 5 s of CPU a request (LIMITS.cpuMs,
- * cloud/worker.ts). In workerd on an M-series Mac, a push whose deltas make 2 GB took about 1.1 s with 1 MB objects
- * (up to 2.8 s with 16 MB ones), so 4 GB could reach the limit. Honest pushes of 11 MB of real histories (six repos,
- * 3.5k to 37k objects each) counted at most 0.8 GB and took at most 0.8 s.
+ * cloud/worker.ts). In workerd on an M-series Mac, the slowest pack taken in took 1.1 s (250k tiny objects), and packs
+ * past it (deltas that each copy 1 or 16 MB, a delta behind 10 MB of empty stored blocks made again and again, 16 MB
+ * blobs of zeros, 500k tiny objects) were refused within 1 s; twice the budget would be twice that. Honest pushes of
+ * 11 MB of real histories (27 of them, six repositories, 3.5k to 37k objects each) counted at most 1.0 GB and took at
+ * most 0.9 s. (APPOS_PACK_MEMORY=pack:<file> in tests/cloud/codestorage-pack.spec.ts times a pack.)
  */
 export const PACK_BUDGET = 2048 * MB;
 
@@ -47,6 +53,15 @@ export const PACK_BUDGET = 2048 * MB;
  */
 export const OBJECT_COST = 8 * 1024;
 
+/** What a byte inflated costs, in bytes a delta copies: pako makes about 1 GB/s of zeros where a copy and its SHA-1 run at 2.9 GB/s. */
+export const INFLATE_COST = 3;
+
+/** What a byte of zlib data read costs, in bytes a delta copies: pako reads empty stored blocks at about 370 MB/s. */
+export const READ_COST = 8;
+
+/** The most times one pack's deltas may look for a base in the repository. git pushes here whole (no-thin), needing none. */
+export const OUTSIDE_MAX = 1000;
+
 const TYPES: (ObjectType | undefined)[] = [undefined, "commit", "tree", "blob", "tag"];
 const OFS_DELTA = 6;
 const REF_DELTA = 7;
@@ -56,8 +71,7 @@ const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "
 const mb = (n: number, round: (x: number) => number) => `${round((n / MB) * 10) / 10} MB`;
 const bad = (why: string) => new PackError(`bad pack: ${why}`);
 const tooBig = (what: string, size: number, max: number) => new PackError(`${what} of ${mb(size, Math.ceil)} is over the ${mb(max, Math.floor)} limit for one object`);
-const overBudget = (budget: number) =>
-  new PackError(`this pack is over the limit for one push (${budget >= 1024 * MB ? `${Math.floor(budget / 1024 / MB)} GB` : mb(budget, Math.floor)} of objects to inflate and make): push fewer commits at a time`);
+const overBudget = () => new PackError("this pack is more work to take in than one push may be: push fewer commits at a time");
 
 const CRC = new Int32Array(256).map((_, n) => {
   let c = n;
@@ -224,13 +238,13 @@ export async function indexPack(
   /** Counts `bytes` and `objects` against the budget, before the work. */
   const spend = (bytes: number, objects = 0) => {
     spent += bytes + objects * OBJECT_COST;
-    if (spent > budget) throw overBudget(budget);
+    if (spent > budget) throw overBudget();
   };
 
   // Each entry, by its place in the pack: where it starts, its kind (as its header gives), its base (an entry's place;
   // -1 for none, or a base outside the pack), and its id once known. An entry takes at least 9 bytes of the pack (a
-  // header byte, the least zlib), so a count past that is never set aside.
-  let cap = Math.max(1, Math.min(count, Math.floor((end - 12) / 9) + 1));
+  // header byte, the least zlib) and OBJECT_COST of the budget, so a count past either is never set aside.
+  let cap = Math.max(1, Math.min(count, Math.floor((end - 12) / 9) + 1, Math.floor(budget / OBJECT_COST) + 1));
   let starts = new Uint32Array(cap);
   let kinds = new Uint8Array(cap);
   let bases = new Int32Array(cap);
@@ -321,7 +335,8 @@ export async function indexPack(
       at += 20;
     } else if (!TYPES[kind]) throw bad(`an object of unknown type ${kind}`);
     if (size > max) throw tooBig(kind < OFS_DELTA ? `a ${TYPES[kind]}` : "a delta", size, max);
-    spend(size, 1);
+    spend(INFLATE_COST * size, 1);
+    const data = at;
     if (kind < OFS_DELTA) {
       const [out, from] = objectBuffer(TYPES[kind]!, size);
       at = inflateInto(pack, at, out, from);
@@ -333,6 +348,8 @@ export async function indexPack(
       if (made > max) throw tooBig("an object made from a delta", made, max);
       deltas++;
     }
+    // What it read is known once it's read: the pack's own bytes, once each on this walk.
+    spend(READ_COST * (at - data));
     n++;
   }
   if (at !== end) throw bad("bytes past its last object");
@@ -393,23 +410,35 @@ export async function indexPack(
     return b;
   };
 
+  /** Where entry `i` ends: where the next starts. */
+  const endOf = (i: number) => (i + 1 < n ? starts[i + 1] : end);
+  /** Counts inflating entry `i` again: what it makes, and all of its zlib data, read again. */
+  const spendInflate = (i: number, size: number, data: number) => spend(INFLATE_COST * size + READ_COST * (endOf(i) - data), 1);
+
   /** Delta `i` inflated and applied to `base`: its object. */
   const madeFrom = (i: number, base: Base): [Uint8Array, number] => {
     const [, size, data] = headerAt(starts[i]);
-    spend(size, 1);
+    spendInflate(i, size, data);
     const delta = new Uint8Array(size);
     inflateInto(pack, data, delta, 0);
     spend(deltaSizes(delta)[1]);
     return applyDelta(delta, base, max);
   };
+  let lookups = 0;
+  /** `oid` from the repository, if it holds it: at most OUTSIDE_MAX looks a pack, each counted. */
+  const lookUp = async (oid: string): Promise<Base | undefined> => {
+    if (++lookups > OUTSIDE_MAX) throw new PackError(`this pack's deltas look for objects outside it more than ${OUTSIDE_MAX} times: push it whole (without --thin)`);
+    spend(0, 1);
+    const got = await external(oid);
+    if (got) spend(INFLATE_COST * got.bytes.byteLength);
+    return got;
+  };
   /** A base outside the pack (a thin pack's), from the repository. */
   const outside = async (oid: string): Promise<Base> => {
     let got = recall(oid);
     if (!got) {
-      spend(0, 1);
-      got = await external(oid);
+      got = await lookUp(oid);
       if (!got) throw bad("a delta's base is missing");
-      spend(got.bytes.byteLength);
     }
     remember(oid, got);
     return got;
@@ -442,7 +471,7 @@ export async function indexPack(
       let from: number;
       if (kinds[e] < OFS_DELTA) {
         const [kind, size, data] = headerAt(starts[e]);
-        spend(size, 1);
+        spendInflate(e, size, data);
         [out, from] = objectBuffer(TYPES[kind]!, size);
         inflateInto(pack, data, out, from);
         base = { type: TYPES[kind]!, bytes: out.subarray(from) };
@@ -526,12 +555,7 @@ export async function indexPack(
   for (let k = 0; k < refs.n; k++) {
     if (refTaken[k]) continue;
     const oid = hex(pack.subarray(refsAt[k], refsAt[k] + 20));
-    let base = recall(oid);
-    if (!base) {
-      spend(0, 1);
-      base = await external(oid);
-      if (base) spend(base.bytes.byteLength);
-    }
+    const base = recall(oid) ?? (await lookUp(oid));
     if (!base) {
       // Looked for once for all the deltas on it.
       while (k + 1 < refs.n && compareIds(pack, refsAt[k + 1], pack, refsAt[k]) === 0) k++;

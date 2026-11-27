@@ -51,6 +51,13 @@ const UPLOAD_PART = MB;
  * that stream.
  */
 const UPLOAD_MAX = OBJECT_MAX;
+/**
+ * Uploads kept at once, a new one dropping the one written to longest ago, and how long one is kept after its last
+ * part (an upload takes seconds): so parts nobody finished come to at most 64 MB, and go even when the file is over its
+ * storage quota (the platform then lets only GETs in, and every request clears them).
+ */
+const UPLOADS_OPEN = 4;
+const UPLOAD_TTL = 60 * 60 * 1000;
 /** git's fetch sends wants and haves, a few kilobytes a round; even a long negotiation stays far under this. */
 const GIT_FETCH_MAX = 8 * 1024 * 1024;
 /** The app's own calls (a file, a batch of small files): the shell carries 1 MB; this is what that may gunzip to. */
@@ -129,6 +136,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   async #fetch(request: Request): Promise<Response> {
+    this.#rows(`DELETE FROM uploads WHERE id IN (SELECT id FROM uploads GROUP BY id HAVING MAX(at) < ?)`, Date.now() - UPLOAD_TTL);
     const url = new URL(request.url);
     // A clone URL may end in <name>.git, so `git clone` names the folder.
     const path = url.pathname.replace(/^\/[^/]+\.git(?=\/|$)/, "") || "/";
@@ -301,36 +309,51 @@ export class Repo extends DurableObject<Env> {
   /**
    * Uploads past the 1 MB a request through appOS carries: parts (`n` from 0, UPLOAD_MAX in all), then `blob` (a file
    * to commit) or `bundle` (fills an empty repository, as Move to server and Import a git bundle do; at most
-   * GIT_PUSH_MAX, else refused with nothing written). Parts older than a day go.
+   * GIT_PUSH_MAX, else refused with nothing written). A refused upload's parts go; so do those of uploads past
+   * UPLOADS_OPEN and UPLOAD_TTL, and one whose parts aren't all there is refused.
    */
   async #upload(request: Request, repo: GitRepo<SqlFs>, id: string, step: string): Promise<Response> {
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return error(400, "bad-request", "Bad upload id.");
-    this.#rows(`DELETE FROM uploads WHERE at < ?`, Date.now() - 86_400_000);
+    const drop = () => this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
     if (/^\d+$/.test(step)) {
       let part: Uint8Array;
       try {
         part = await readBody(request, UPLOAD_PART);
       } catch (e) {
-        if (e instanceof BodyTooLarge) return error(413, "too-big", "Upload parts are at most 1 MB.");
+        if (e instanceof BodyTooLarge) {
+          drop();
+          return error(413, "too-big", "Upload parts are at most 1 MB.");
+        }
         throw e;
       }
-      if (this.#uploaded(id) + part.byteLength > UPLOAD_MAX) return error(413, "too-big", `Uploads are at most ${UPLOAD_MAX / MB} MB.`);
+      if (this.#uploaded(id) + part.byteLength > UPLOAD_MAX) {
+        drop();
+        return error(413, "too-big", `Uploads are at most ${UPLOAD_MAX / MB} MB.`);
+      }
+      // A new upload: the others written to longest ago go, past UPLOADS_OPEN.
+      const open = this.#rows(`SELECT id FROM uploads GROUP BY id ORDER BY MAX(at) DESC`).map((r) => r.id as string);
+      if (!open.includes(id)) for (const old of open.slice(UPLOADS_OPEN - 1)) this.#rows(`DELETE FROM uploads WHERE id = ?`, old);
       this.#rows(`INSERT OR REPLACE INTO uploads (id, n, data, at) VALUES (?, ?, ?, ?)`, id, Number(step), part, Date.now());
       return json({ ok: true });
     }
     if (step !== "blob" && step !== "bundle") return error(404, "not-found", "Not found.");
     if (step === "bundle" && this.#uploaded(id) > GIT_PUSH_MAX) {
-      this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
+      drop();
       return error(413, "too-big", `A bundle is at most ${GIT_PUSH_MAX / MB} MB here, as a push is. Clone it and push its history with git, a part at a time.`);
     }
-    const rows = this.#rows(`SELECT data FROM uploads WHERE id = ? ORDER BY n`, id);
+    const rows = this.#rows(`SELECT n, data FROM uploads WHERE id = ? ORDER BY n`, id);
+    // Parts 0 to the last, each there: one dropped (or never sent) would make another file than the one sent.
+    if (!rows.length || rows.some((r, i) => Number(r.n) !== i)) {
+      drop();
+      return error(400, "missing-parts", `This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once): send it again.`);
+    }
     const whole = new Uint8Array(rows.reduce((n, r) => n + (r.data as ArrayBuffer).byteLength, 0));
     let at = 0;
     for (const r of rows) {
       whole.set(new Uint8Array(r.data as ArrayBuffer), at);
       at += (r.data as ArrayBuffer).byteLength;
     }
-    this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
+    drop();
     if (step === "blob") return json({ oid: await repo.writeBlob(whole) });
     await repo.importBundle(whole);
     return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
