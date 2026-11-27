@@ -191,18 +191,20 @@ export async function indexPack(
   };
 
   // Bases held while the deltas below them are made (`held` bytes), and objects kept for a delta that may need them:
-  // by offset in the pack, or by id for a thin pack's bases. Together at most `keep` bytes.
+  // by offset in the pack, or by id for a thin pack's bases. Together at most `keep` bytes, each kept one counted a
+  // kilobyte more for what holding it costs besides its bytes.
   const holding = new Map<number | string, Base>();
   let held = 0;
   const kept = new Map<number | string, Base>();
   let keptBytes = 0;
+  const cost = (b: Base) => b.bytes.byteLength + 1024;
   const remember = (key: number | string, b: Base) => {
     kept.set(key, b);
-    keptBytes += b.bytes.byteLength;
+    keptBytes += cost(b);
     for (const [k, old] of kept) {
       if (keptBytes + held <= keep) break;
       kept.delete(k);
-      keptBytes -= old.bytes.byteLength;
+      keptBytes -= cost(old);
     }
   };
   const recall = (key: number | string) => {
@@ -288,8 +290,6 @@ export async function indexPack(
       const [out, from] = objectBuffer(TYPES[kind]!, size);
       at = inflateInto(pack, e.data, out, from);
       await name(e, TYPES[kind]!, out);
-      // Deltas on it come later in the pack, if any do.
-      remember(start, { type: e.type!, bytes: out.subarray(from) });
     } else {
       const delta = new Uint8Array(size);
       at = inflateInto(pack, e.data, delta, 0);
