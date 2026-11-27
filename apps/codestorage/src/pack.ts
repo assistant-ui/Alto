@@ -86,8 +86,8 @@ function inflateInto(pack: Uint8Array, at: number, out: Uint8Array, from: number
   return at + input.byteLength - z.strm.avail_in;
 }
 
-/** `delta` applied to `base`: the object, with its git header, never more than `max` bytes. */
-function applyDelta(delta: Uint8Array, base: Base, max: number): [Uint8Array, number] {
+/** What a delta starts with: the size of the base it needs, the size it makes, and where its instructions start. */
+function deltaSizes(delta: Uint8Array): [number, number, number] {
   let i = 0;
   const varint = () => {
     let n = 0;
@@ -101,9 +101,15 @@ function applyDelta(delta: Uint8Array, base: Base, max: number): [Uint8Array, nu
     } while (c & 0x80);
     return n;
   };
-  if (varint() !== base.bytes.byteLength) throw bad("a delta's base isn't the size the delta expects");
-  const size = varint();
-  if (size > max) throw tooBig(`a ${base.type} made from a delta`, size, max);
+  return [varint(), varint(), i];
+}
+
+/** `delta` applied to `base`: the object, with its git header, never more than `max` bytes. */
+function applyDelta(delta: Uint8Array, base: Base, max: number): [Uint8Array, number] {
+  const [baseSize, size, start] = deltaSizes(delta);
+  if (baseSize !== base.bytes.byteLength) throw bad("a delta's base isn't the size the delta expects");
+  if (size > max) throw tooBig("an object made from a delta", size, max);
+  let i = start;
   const [out, from] = objectBuffer(base.type, size);
   let n = from;
   while (i < delta.byteLength) {
@@ -157,7 +163,8 @@ async function writeIdx(entries: Entry[], packSum: Uint8Array): Promise<Uint8Arr
 /**
  * The index of `pack` and its objects' ids, sorted. Every object, inflated or made from a delta, is at most `max` bytes;
  * a larger one, or a pack that's malformed, throws PackError. A thin pack's deltas build on objects `external` finds.
- * Resolved objects are kept for later deltas up to `keep` bytes (default `max`), the most recently used first.
+ * Besides the object being made and its base, objects stay in memory for deltas to build on up to `keep` bytes (default
+ * `max`); one let go is inflated again when a delta needs it.
  */
 export async function indexPack(
   pack: Uint8Array,
@@ -171,75 +178,82 @@ export async function indexPack(
   const count = head.getUint32(8);
   const end = pack.byteLength - 20;
 
+  const entries: Entry[] = [];
   const byOffset = new Map<number, Entry>();
   const byOid = new Map<string, Entry>();
-  const entries: Entry[] = [];
+  /** Deltas by their base: its offset in the pack (ofs-delta) or its id (ref-delta). */
+  const deltasOn = new Map<number | string, Entry[]>();
+  const take = (key: number | string) => {
+    const deltas = deltasOn.get(key) ?? [];
+    deltasOn.delete(key);
+    return deltas;
+  };
 
-  // Objects resolved lately, for deltas on them: by pack offset, or by id for a thin pack's bases.
+  // Bases held while the deltas below them are made (`held` bytes), and objects kept for a delta that may need them:
+  // by offset in the pack, or by id for a thin pack's bases. Together at most `keep` bytes.
+  const holding = new Map<number | string, Base>();
+  let held = 0;
   const kept = new Map<number | string, Base>();
   let keptBytes = 0;
   const remember = (key: number | string, b: Base) => {
     kept.set(key, b);
     keptBytes += b.bytes.byteLength;
     for (const [k, old] of kept) {
-      if (keptBytes <= keep) break;
+      if (keptBytes + held <= keep) break;
       kept.delete(k);
       keptBytes -= old.bytes.byteLength;
     }
   };
   const recall = (key: number | string) => {
     const b = kept.get(key);
-    if (b) kept.delete(key), kept.set(key, b);
+    if (!b) return holding.get(key);
+    kept.delete(key);
+    kept.set(key, b);
     return b;
   };
 
-  /** An entry's object, from memory or inflated again (and its base's, for a delta). */
+  const inflateDelta = (e: Entry) => {
+    const delta = new Uint8Array(e.size);
+    inflateInto(pack, e.data, delta, 0);
+    return delta;
+  };
+
+  /** An object named before: kept, or inflated again (a delta's, from its base's the same way). */
   const objectOf = async (e: Entry): Promise<Base> => {
     const got = recall(e.start);
     if (got) return got;
+    let out: Uint8Array;
+    let from: number;
     if (e.kind < OFS_DELTA) {
-      const [out, from] = objectBuffer(e.type!, e.size);
+      [out, from] = objectBuffer(e.type!, e.size);
       inflateInto(pack, e.data, out, from);
-      const b = { type: e.type!, bytes: out.subarray(from) };
-      remember(e.start, b);
-      return b;
-    }
-    const base = await baseOf(e);
-    const delta = new Uint8Array(e.size);
-    inflateInto(pack, e.data, delta, 0);
-    const [out, from] = applyDelta(delta, base!, max);
-    const b = { type: base!.type, bytes: out.subarray(from) };
+    } else [out, from] = applyDelta(inflateDelta(e), await baseOf(e), max);
+    const b = { type: e.type!, bytes: out.subarray(from) };
     remember(e.start, b);
     return b;
   };
 
-  /** A delta's base, when it's resolved already: in this pack, or (a thin pack's) in the repository. */
-  const baseOf = async (e: Entry): Promise<Base | undefined> => {
+  /** A delta's base: in this pack (named before it), or, for a thin pack, in the repository. */
+  const baseOf = async (e: Entry): Promise<Base> => {
     const inPack = e.base !== undefined ? byOffset.get(e.base) : byOid.get(e.ref!);
-    if (inPack) return inPack.oid ? objectOf(inPack) : undefined;
-    const got = recall(e.ref!);
-    if (got) return got;
-    const found = await external(e.ref!);
-    if (found) remember(e.ref!, found);
-    return found;
+    return inPack ? objectOf(inPack) : outside(e.ref!);
+  };
+  const outside = async (oid: string): Promise<Base> => {
+    const got = recall(oid) ?? (await external(oid));
+    if (!got) throw bad("a delta's base is missing");
+    remember(oid, got);
+    return got;
   };
 
-  /** Names an entry's object (`out`, from its git header) by its id. */
-  const name = async (e: Entry, type: ObjectType, out: Uint8Array, from: number) => {
+  /** Names an entry's object (`out`, from its git header on) by its id. */
+  const name = async (e: Entry, type: ObjectType, out: Uint8Array) => {
     e.type = type;
     e.oid = await sha1(out);
     if (!byOid.has(e.oid)) byOid.set(e.oid, e);
-    remember(e.start, { type, bytes: out.subarray(from) });
   };
 
-  /** Resolves a delta whose base is resolved, from its delta (inflated here if not given). */
-  const resolve = async (e: Entry, base: Base, delta?: Uint8Array) => {
-    if (!delta) inflateInto(pack, e.data, (delta = new Uint8Array(e.size)), 0);
-    const [out, from] = applyDelta(delta, base, max);
-    await name(e, base.type, out, from);
-  };
-
-  let pending: Entry[] = [];
+  // Through the pack: each entry's header, its data inflated (to find where it ends, never past `max`), each whole
+  // object named; each delta filed under its base, refused already if it says it makes more than `max`.
   let at = 12;
   for (let i = 0; i < count; i++) {
     if (at >= end) throw bad("fewer objects than its header gives");
@@ -269,17 +283,21 @@ export async function indexPack(
     } else if (!TYPES[kind]) throw bad(`an object of unknown type ${kind}`);
     e.data = at;
     if (size > max) throw tooBig(kind < OFS_DELTA ? `a ${TYPES[kind]}` : "a delta", size, max);
-
     if (kind < OFS_DELTA) {
       const [out, from] = objectBuffer(TYPES[kind]!, size);
       at = inflateInto(pack, e.data, out, from);
-      await name(e, TYPES[kind]!, out, from);
+      await name(e, TYPES[kind]!, out);
+      // Deltas on it come later in the pack, if any do.
+      remember(start, { type: e.type!, bytes: out.subarray(from) });
     } else {
       const delta = new Uint8Array(size);
       at = inflateInto(pack, e.data, delta, 0);
-      const base = await baseOf(e);
-      if (base) await resolve(e, base, delta);
-      else pending.push(e);
+      const made = deltaSizes(delta)[1];
+      if (made > max) throw tooBig("an object made from a delta", made, max);
+      const key = e.base ?? e.ref!;
+      const on = deltasOn.get(key);
+      if (on) on.push(e);
+      else deltasOn.set(key, [e]);
     }
     e.crc = crc32(pack.subarray(start, at));
     byOffset.set(start, e);
@@ -287,17 +305,49 @@ export async function indexPack(
   }
   if (at !== end) throw bad("bytes past its last object");
 
-  // Deltas whose base came later in the pack (or is another such delta), in rounds until none is left.
-  while (pending.length) {
-    const left: Entry[] = [];
-    for (const e of pending) {
-      const base = await baseOf(e);
-      if (base) await resolve(e, base);
-      else left.push(e);
+  /** A delta made from its base, and named; its object, in a box the next descend takes it from. */
+  const make = async (e: Entry, base: Base) => {
+    const [out, from] = applyDelta(inflateDelta(e), base, max);
+    await name(e, base.type, out);
+    return { obj: { type: base.type, bytes: out.subarray(from) } as Base | undefined };
+  };
+
+  // Each delta made from its base, then the deltas on it, depth first, as git's index-pack does. A base stays in hand
+  // while its deltas are made, and while the deltas under one of them are if more of its own are left and there's room;
+  // else it's let go (kept under `key`, if there's room) and got `again` for the next.
+  const descend = async (deltas: Entry[], key: number | string, again: () => Promise<Base>, hand: { obj?: Base }) => {
+    let base = hand.obj;
+    hand.obj = undefined;
+    for (let i = 0; i < deltas.length; i++) {
+      const e = deltas[i];
+      base ??= await again();
+      const made = await make(e, base);
+      const below = take(e.start).concat(take(e.oid!));
+      if (!below.length) continue;
+      const size = base.bytes.byteLength;
+      const hold = i < deltas.length - 1 && held + size <= keep;
+      if (!hold) {
+        if (i < deltas.length - 1) remember(key, base);
+        base = undefined;
+      }
+      if (hold) holding.set(key, base!), (held += size);
+      await descend(below, e.start, () => objectOf(e), made);
+      if (hold) holding.delete(key), (held -= size);
     }
-    if (left.length === pending.length) throw bad(`${left.length === 1 ? "a delta's base is" : `${left.length} deltas' bases are`} missing`);
-    pending = left;
+  };
+  for (const e of entries) {
+    if (e.kind >= OFS_DELTA) continue;
+    const deltas = take(e.start).concat(take(e.oid!));
+    if (deltas.length) await descend(deltas, e.start, () => objectOf(e), { obj: recall(e.start) });
   }
+  // A thin pack's deltas on objects the repository holds. (An id the repository lacks may still be a delta's here,
+  // made under another of these.)
+  for (const key of [...deltasOn.keys()]) {
+    if (typeof key !== "string" || byOid.has(key) || !deltasOn.has(key)) continue;
+    const base = recall(key) ?? (await external(key));
+    if (base) await descend(take(key), key, () => outside(key), { obj: base });
+  }
+  if (deltasOn.size) throw bad("a delta's base is missing");
 
   // An object sent twice is indexed once.
   const unique = entries.filter((e) => byOid.get(e.oid!) === e);
