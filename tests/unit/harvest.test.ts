@@ -196,6 +196,19 @@ describe("a Harvest file", () => {
     expect(seen.slice(1).every((i) => [...i.text].length === i.size)).toBe(true);
   });
 
+  it("adds the mark column to a file from before triage, once, and keeps its items", () => {
+    const sql = memorySql();
+    const exec = (q: string, ...b: unknown[]) => sql.exec(q, ...b).toArray();
+    // A file as build 2 made it.
+    exec(`CREATE TABLE items (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL, text TEXT NOT NULL, src TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'new', state_at INTEGER)`);
+    exec(`INSERT INTO items (id, at, text, src, state) VALUES ('h_old123', 1, 'from before', '{"card":"AUI-1"}', 'keep')`);
+    const items = new Items(exec);
+    expect(items.mark("h_old123", { state: "fixed", note: "done", links: ["AUI-1"] }, 5)).toBe(true);
+    // Its next start: the column is there already.
+    const again = new Items(exec);
+    expect(again.get("h_old123")).toEqual({ id: "h_old123", at: 1, state: "fixed", text: "from before", size: 11, from: { card: "AUI-1" }, mark: { state: "fixed", note: "done", links: ["AUI-1"], at: 5 } });
+  });
+
   it("a triage call to a Harvest from before triage is refused, not kept as an item", () => {
     // What an older build's parsePost made of the CLI's calls: they carry `text: ""` for this.
     expect(parsePost("application/json", JSON.stringify({ op: "list", text: "" }))).toEqual({ error: expect.any(String) });

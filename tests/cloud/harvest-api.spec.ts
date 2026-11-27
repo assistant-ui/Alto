@@ -63,6 +63,8 @@ test("an agent posts, lists and marks through the file's webhook URL; the page s
   ]);
   expect(items[0]!.text).toBe(text);
   expect(items[0]!.size).toBe(text.length);
+  // By card (json_extract over the item's provenance, in the platform's SQLite) and by time.
+  expect(JSON.parse((await harvest(url, ["list", "--card", "AUI-392", "--since", "1h", "--json"])).out).map((i: { id: string }) => i.id)).toEqual([id]);
 
   // Mark: fixed with its PR and card, invalid with a reason.
   expect((await harvest(url, ["mark", id, "fixed", "--note", "Fixed in the step list.", "--link", "https://github.com/assistant-ui/board/pull/7", "--link", "AUI-392"])).out).toBe(`${id} fixed\n`);
