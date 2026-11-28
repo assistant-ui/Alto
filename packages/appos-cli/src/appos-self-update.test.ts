@@ -2,7 +2,8 @@
 // package, and an npm global install of the CLI installs a newer one at most once an hour, in the background. Never an
 // older one, never from another origin, never another package, never one without a release signature that verifies by
 // a key pinned in release.ts (the tests sign with a key of their own and pass it as the one trusted), and with no key
-// pinned (a CLI from before the release key), never one at all. A checkout's CLI doesn't update itself. scripts/site.mjs writes what the site serves.
+// pinned (a CLI from before the release key), never one at all. A checkout's CLI doesn't update itself.
+// scripts/site.mjs writes what the site serves.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
