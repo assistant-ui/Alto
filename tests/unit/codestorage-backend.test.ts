@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import v8 from "node:v8";
 import vm from "node:vm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { GIT_PUSH_MAX } from "../../apps/codestorage/backend/body";
+import { GIT_PUSH_SMALL } from "../../apps/codestorage/backend/body";
 import { BUSY, Gate, HEAVY, heavy, negotiations, pushes, Slots } from "../../apps/codestorage/backend/gate";
 import { MADE_KEPT, PARTS_KEPT } from "../../apps/codestorage/backend/objects";
 import { SqlFs } from "../../apps/codestorage/backend/sqlfs";
@@ -97,17 +97,17 @@ function bundleOf(size: number): Uint8Array {
 }
 
 describe("an upload it can't take in whole", () => {
-  it("a bundle past the push limit: refused, its parts gone, nothing written; one under it fills the repository", async () => {
+  it("a bundle past what a push brings without the place for a large one: refused, its parts gone, nothing written; one under it fills the repository", async () => {
     const { call, gitFiles, uploads } = liveWorker();
     expect(await (await call("/api/refs")).json()).toMatchObject({ head: "main", branches: {} });
     const empty = gitFiles();
     // Its parts go up (each is 1 MB); the bundle is refused when it's to be taken in, before its parts are joined.
-    const big = bundleOf(GIT_PUSH_MAX + 64 * 1024);
-    expect(big.byteLength).toBeGreaterThan(GIT_PUSH_MAX);
+    const big = bundleOf(GIT_PUSH_SMALL + 64 * 1024);
+    expect(big.byteLength).toBeGreaterThan(GIT_PUSH_SMALL);
     expect((await upload(call, "bundle-big", big)).every((s) => s === 200)).toBe(true);
     const refused = await call("/api/upload/bundle-big/bundle", { method: "POST" });
     expect(refused.status).toBe(413);
-    expect(await refused.json()).toEqual({ error: "too-big", message: "A bundle is at most 12 MB here, as a push is. Clone it and push its history with git, a part at a time." });
+    expect(await refused.json()).toEqual({ error: "too-big", message: "A bundle is at most 12 MB here. Clone it and push its history with git, a part at a time." });
     expect(uploads()).toBe(0);
     expect(gitFiles()).toEqual(empty);
     expect(await (await call("/api/refs")).json()).toMatchObject({ branches: {} });

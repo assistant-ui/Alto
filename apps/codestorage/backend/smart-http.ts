@@ -60,6 +60,19 @@ export function readLines(bytes: Uint8Array, at = 0): { lines: Line[]; end: numb
   return { lines, end: at };
 }
 
+/** The whole pkt-lines at the start of `bytes`, up to a flush, a line cut off, or one that isn't a pkt-line. */
+function wholeLines(bytes: Uint8Array): Line[] {
+  const lines: Line[] = [];
+  for (let at = 0; at + 4 <= bytes.byteLength; ) {
+    const len = parseInt(dec.decode(bytes.subarray(at, at + 4)), 16);
+    if (!(len >= 4) || at + len > bytes.byteLength) break;
+    const data = bytes.subarray(at + 4, at + len);
+    lines.push({ kind: "data", bytes: data, text: dec.decode(data).replace(/\n$/, "") });
+    at += len;
+  }
+  return lines;
+}
+
 /** `data` on side-band channel `band` (1 the pack or report, 2 progress, 3 an error). */
 export function sideband(data: Uint8Array, band = 1): Uint8Array[] {
   const out: Uint8Array[] = [];
@@ -143,8 +156,12 @@ export function hasCommands(head: Uint8Array): boolean {
 export function refusePush(head: Uint8Array, message: string, reason: string): Response {
   let lines: Line[] = [];
   try {
-    if (hasCommands(head)) lines = readLines(head).lines;
-  } catch {}
+    lines = readLines(head).lines;
+  } catch {
+    // Its commands run past the head (a push of thousands of refs, as --mirror's): the whole lines in it, the first
+    // with the capabilities, so git reads the report on the side-band it asked for.
+    lines = wholeLines(head);
+  }
   const caps = lines.flatMap((l) => (l.kind === "data" && l.text.includes("\0") ? l.text.split("\0")[1].trim().split(" ") : []));
   const refs = lines.flatMap((l) => (l.kind === "data" ? /^[0-9a-f]{40} [0-9a-f]{40} ([^\0]+)/.exec(l.text)?.slice(1) ?? [] : []));
   const report = [pkt(`unpack ${message}\n`), ...refs.map((ref) => pkt(`ng ${ref} ${reason}\n`)), FLUSH];
@@ -378,8 +395,8 @@ async function storePack(s: Server, pack: Uint8Array) {
   if (sum.some((b, i) => b !== pack[pack.byteLength - 20 + i])) throw new GitError("pack checksum mismatch");
   const count = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
   if (count === 0) return;
-  // As it came, the request's own bytes. Storing it copies it (SqlFs.writeFile), and indexing reads it back whole while
-  // the body is still held: a push is held about four times over, so its limit (GIT_PUSH_MAX) is what fits 128 MB.
+  // As it came, the request's own bytes, indexed and stored without a copy of them (SqlFs writes views of it): a push is
+  // held once while it's taken in, so its limit (GIT_PUSH_MAX) is what fits 128 MB.
   await s.repo.storePack(pack);
 }
 

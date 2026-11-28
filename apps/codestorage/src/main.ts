@@ -1137,14 +1137,24 @@ function diffBlocks(add: number, del: number) {
 }
 
 async function fileDiff(f: FileChange, commit: string): Promise<{ node: HTMLElement; add: number; del: number }> {
-  const read = (oid?: string) => (oid ? repo.readBlob(oid, commit) : Promise.resolve(new Uint8Array()));
+  // A file past what the server makes whole (a push may bring one) is too large to show, not a page that fails.
+  let tooBig = false;
+  const read = (oid?: string) =>
+    oid
+      ? repo.readBlob(oid, commit).catch((e: unknown) => {
+          if (!(e instanceof CloudError && e.code === "too-big")) throw e;
+          tooBig = true;
+          return new Uint8Array();
+        })
+      : Promise.resolve(new Uint8Array());
   const [a, b] = await Promise.all([read(f.before), read(f.after)]);
   const ta = asText(a);
   const tb = asText(b);
   let body: HTMLElement;
   let add = 0;
   let del = 0;
-  if ((!f.before && f.status !== "added") || (!f.after && f.status !== "deleted")) body = el("p", { className: "hint" }, "A submodule.");
+  if (tooBig) body = el("p", { className: "hint" }, "Too large to show here.");
+  else if ((!f.before && f.status !== "added") || (!f.after && f.status !== "deleted")) body = el("p", { className: "hint" }, "A submodule.");
   else if (ta === undefined || tb === undefined) body = el("p", { className: "hint" }, "A binary file.");
   else if (a.length + b.length > DIFF_MAX) body = el("p", { className: "hint" }, "Too large to show here.");
   else {

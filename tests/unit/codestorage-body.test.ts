@@ -161,9 +161,9 @@ describe("readBody", () => {
   }, 30_000);
 });
 
-it("the push cap is the limit CodeStorage's manifest declares for git", () => {
+it("the manifest lets a push a megabyte past the push cap through, so CodeStorage refuses it in git's words, not the platform", () => {
   const manifest = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../apps/codestorage/manifest.json"), "utf8"));
-  expect(manifest.appos.openWeb.maxBody).toBe(GIT_PUSH_MAX);
+  expect(manifest.appos.openWeb.maxBody).toBe(GIT_PUSH_MAX + MB);
 });
 
 it("plain node imports it as it is (node strips types, and only that: no parameter properties)", () => {

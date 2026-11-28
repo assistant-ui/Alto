@@ -17,13 +17,24 @@
 import { Gunzip } from "fflate";
 
 /**
- * The most a push may bring: the limit the app declares for git, `appos.openWeb.maxBody` in apps/codestorage/
- * manifest.json (the platform lets a push through up to it). tests/unit/codestorage-body.test.ts keeps them equal.
- * Not the platform's 100 MB: while a pack is stored and indexed it is held about four times over (the body, the copy
- * writeFile makes, the copy read back to index it, the objects indexing inflates), with garbage on top. In workerd a
- * 12 MB push peaked about 62 MB above the isolate's baseline and a 16 MB one about 114 MB, of a Worker's 128 MB.
+ * The most a push may bring: past GIT_PUSH_SMALL, only in the isolate's one place for a large push (gate.ts), so one
+ * such body is held at a time. Not the platform's 100 MB: a push's body is held whole while its pack is indexed and
+ * stored (once: nothing copies it, and a blob past OBJECT_MAX is never held whole either, src/pack.ts), and twice over
+ * for a moment as its parts are joined. In node, a push of one random 11 MB file held 35 MB at most when its pack was
+ * copied as it was stored; now it holds 23 MB, and one of 23 MB holds 24 MB (each counted live after a GC). So a 24 MB
+ * push holds about what a 12 MB one did. Real histories need it: assistant-ui's has a 17.4 MB GIF, a 16.6 MB push alone.
+ *
+ * The app declares a little more for git, `appos.openWeb.maxBody` in apps/codestorage/manifest.json (the platform lets
+ * a push through up to it; tests/unit/codestorage-body.test.ts checks them): so a push past this one is refused here,
+ * in git's words, before the platform cuts it off (at a file's address it answers that with its 401).
  */
-export const GIT_PUSH_MAX = 12 * 1024 * 1024;
+export const GIT_PUSH_MAX = 24 * 1024 * 1024;
+
+/**
+ * What a push may bring without that place: the pack of most pushes, and of a history pushed in parts; a few of them
+ * at once are what the isolate's 128 MB holds.
+ */
+export const GIT_PUSH_SMALL = 12 * 1024 * 1024;
 
 /** How much gzip goes to the gunzip at a time. */
 const GZIP_STEP = 1024;
@@ -31,10 +42,14 @@ const GZIP_STEP = 1024;
 /** The most gzip the gunzip may take without giving a byte back. */
 const GZIP_IDLE_MAX = 128 * 1024;
 
-/** The body passed its cap, or its gzip ran past GZIP_IDLE_MAX without gunzipping to anything. */
+/**
+ * The body passed its cap, or its gzip ran past GZIP_IDLE_MAX without gunzipping to anything. `head` is what came of
+ * it first (up to 64 KB, as sent), for a refusal in git's words.
+ */
 export class BodyTooLarge extends Error {
-  // A plain field, not a parameter property, so node can import this file as it is (it strips types, nothing more).
+  // Plain fields, not parameter properties, so node can import this file as it is (it strips types, nothing more).
   readonly max: number;
+  head = new Uint8Array();
   constructor(max: number, message = `Request bodies here are at most ${max} bytes.`) {
     super(message);
     this.max = max;
@@ -65,8 +80,10 @@ export interface Past {
   take(): boolean;
 }
 
-/** The body passed what may be read without a place (Past), and there was none. */
-export class NoPlaceForBody extends Error {}
+/** The body passed what may be read without a place (Past), and there was none. `head` as BodyTooLarge's. */
+export class NoPlaceForBody extends Error {
+  head = new Uint8Array();
+}
 
 /** What the body's first 64 KB are kept for: a refusal in git's words needs a push's commands. */
 const HEAD_KEPT = 64 * 1024;
@@ -210,11 +227,14 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
     }
   } catch (e) {
     await reader.cancel().catch(() => {});
+    if (e instanceof BodyTooLarge) e.head = head;
     throw e;
   }
   if (over) {
     await reader.cancel().catch(() => {});
-    throw noPlace ? new NoPlaceForBody(`Request bodies past ${past!.at} bytes need a place here, and none is free: try again in a moment.`) : new BodyTooLarge(max);
+    const e = noPlace ? new NoPlaceForBody(`Request bodies past ${past!.at} bytes need a place here, and none is free: try again in a moment.`) : new BodyTooLarge(max);
+    e.head = head;
+    throw e;
   }
   if (parts.length === 1) return parts[0]!;
   const out = new Uint8Array(size);

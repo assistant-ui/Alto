@@ -5,7 +5,7 @@
 // The same bomb pushed to the real backend: tests/cloud/codestorage-pack.spec.ts.
 import "../../apps/codestorage/src/buffer";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,8 +19,8 @@ import { PackObjects } from "../../apps/codestorage/backend/objects";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
 import { concat, FLUSH, pkt, readLines, receivePack } from "../../apps/codestorage/backend/smart-http";
 import { RepoFs } from "../../apps/codestorage/src/fs";
-import { GITDIR, OBJECT_MAX, Repo } from "../../apps/codestorage/src/git";
-import { BLOCK_COST, DEPTH_MAX, INFLATE_COST, indexPack, OBJECT_COST, oidsOf, OUTSIDE_MAX, PACK_BUDGET, PackError, READ_COST } from "../../apps/codestorage/src/pack";
+import { BLOB_MAX, GITDIR, OBJECT_MAX, Repo } from "../../apps/codestorage/src/git";
+import { BLOCK_COST, DEPTH_MAX, HASH_COST, INFLATE_COST, indexPack, OBJECT_COST, oidsOf, OUTSIDE_MAX, PACK_BUDGET, PackError, READ_COST } from "../../apps/codestorage/src/pack";
 
 const MB = 1024 * 1024;
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -490,6 +490,92 @@ describe("indexing a pack", () => {
   });
 });
 
+describe("a blob too big to hold whole (assistant-ui's 17.4 MB demo.gif, AUI-483)", () => {
+  // The size of packages/react/demo.gif in assistant-ui's history: random bytes, as a GIF's are, so they don't compress.
+  const GIF = 17_412_537;
+  let gif: Uint8Array | undefined;
+  const gifBytes = () => (gif ??= new Uint8Array(randomBytes(GIF)));
+  const blobId = (b: Uint8Array) => createHash("sha1").update(`blob ${b.byteLength}\0`).update(b).digest("hex");
+
+  it("is named as it inflates, a window at a time: the index git makes, without the blob ever held", async () => {
+    // The GIF stored as zlib does random bytes (stored blocks), then a small blob, so something inflates after it.
+    const pack = await packOf([
+      [header(BLOB, GIF), zlibSync(gifBytes(), { level: 1 })],
+      [header(BLOB, 5), zlibSync(enc("after"))],
+    ]);
+    expect(pack.byteLength).toBeGreaterThan(OBJECT_MAX);
+    // Held whole, as before: refused.
+    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("a blob of 16.7 MB is over the 16 MB limit for one object");
+    const [mine, live] = await liveAtInflates(() => indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none }));
+    expect(hex(mine.idx)).toBe(hex(gitIdx(pack)));
+    expect(oidsOf(mine.idx)).toContain(blobId(gifBytes()));
+    // Its window (256 KB) and the stream's, never its 17 MB; and no buffer of the pool's for it.
+    expect(live).toBeLessThan(2 * MB);
+    expect(mine.allocated).toBeLessThan(MB);
+    // Inflating and hashing it are counted.
+    expect(mine.spent).toBeGreaterThan((INFLATE_COST + HASH_COST) * GIF);
+  });
+
+  it("as stock git packs a commit holding it: the index git makes", async () => {
+    const dir = tmpDir();
+    sh(dir, ["init", "--quiet", "-b", "main"]);
+    writeFileSync(join(dir, "demo.gif"), gifBytes());
+    writeFileSync(join(dir, "README.md"), "# demo\n");
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "--quiet", "-m", "update shop example and readme"]);
+    const git = gitPack(dir, "main", ["--delta-base-offset"]);
+    const mine = await indexPack(git.pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none });
+    expect(hex(mine.idx)).toBe(hex(git.idx));
+  });
+
+  it("whose header lies is refused as it inflates past what the header gives, or short of it", async () => {
+    // Says 20 MB, inflates to 256 MB: stopped a window past the 20 MB, at once.
+    const bomb = await packOf([[header(BLOB, 20 * MB), zeros256()]]);
+    const t = performance.now();
+    await expect(indexPack(bomb, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow("bad pack: an object inflates past the size its header gives");
+    expect(performance.now() - t).toBeLessThan(1000);
+    const short = await packOf([[header(BLOB, 20 * MB), zeros(18 * MB)]]);
+    await expect(indexPack(short, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow("inflates to less than its header gives");
+    // Past BLOB_MAX by its header: refused before any of it is inflated.
+    const over = await packOf([[header(BLOB, BLOB_MAX + 1), new Uint8Array(64)]]);
+    await expect(indexPack(over, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow(new PackError("a blob of 100.1 MB is over the 100 MB limit for one object"));
+    // A tree, commit or tag past OBJECT_MAX is still refused: only a blob is named without being held.
+    const tree = await packOf([[header(2, 17 * MB), zeros(17 * MB)]]);
+    await expect(indexPack(tree, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow(new PackError("a tree of 17 MB is over the 16 MB limit for one object"));
+  });
+
+  it("a delta on it is refused, saying how to push it whole: a delta needs its base whole", async () => {
+    // A delta copying a kilobyte of the GIF: small itself, but made from 17 MB.
+    const delta = new Uint8Array([...varint(GIF), ...varint(1024), ...copy(0, 1024)]);
+    const pack = await packOfDeltas([{ bytes: gifBytes() }, { bytes: delta, base: 0 }]);
+    await expect(indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow(
+      new PackError("a delta builds on a blob of 16.7 MB, over the 16 MB limit for a delta's base: repack with git -c core.bigFileThreshold=16m repack -adF, then push again"),
+    );
+  });
+
+  it("over git's receive-pack: stored, its ref moved; the object store won't make it whole, but gives its size", async () => {
+    const sql = sqlite();
+    const fs = new SqlFs(sql);
+    const objects = new PackObjects(sql, fs);
+    const repo = await Repo.open(fs, undefined, objects);
+    const dir = tmpDir();
+    sh(dir, ["init", "--quiet", "-b", "main"]);
+    writeFileSync(join(dir, "demo.gif"), gifBytes());
+    sh(dir, ["add", "."]);
+    sh(dir, ["commit", "--quiet", "-m", "gif"]);
+    const tip = sh(dir, ["rev-parse", "HEAD"]).toString().trim();
+    const pack = packOfRevs(dir, "main", ["--delta-base-offset"]);
+    const commands = pkt(`${"0".repeat(40)} ${tip} refs/heads/main\0report-status\n`);
+    const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, concat([commands, FLUSH, pack]));
+    expect(dec(new Uint8Array(await res.arrayBuffer()))).toContain("unpack ok\n");
+    expect(await repo.head("main")).toBe(tip);
+    const id = blobId(gifBytes());
+    expect(objects.typeOf(id)).toBe("blob");
+    expect(objects.sizeOf(id)).toBe(GIF);
+    expect(() => objects.object(id)).toThrow("this file is 16.7 MB, more than CodeStorage shows (16 MB): clone the repository to get it");
+  });
+});
+
 describe("a pack it refuses, having stored nothing", () => {
   /** A repository on SQLite, as the server's is, with one commit already. */
   async function server() {
@@ -916,7 +1002,7 @@ describe("a pack it refuses, having stored nothing", () => {
     const body = new Uint8Array(await res.arrayBuffer());
     // The report, inside side-band 1.
     const report = readLines(concat(readLines(body).lines.flatMap((l) => (l.kind === "data" ? [l.bytes.subarray(1)] : []))));
-    expect(report.lines.flatMap((l) => (l.kind === "data" ? [l.text] : []))).toEqual(["unpack a blob of 256 MB is over the 16 MB limit for one object", "ng refs/heads/main unpacker error"]);
+    expect(report.lines.flatMap((l) => (l.kind === "data" ? [l.text] : []))).toEqual(["unpack a blob of 256 MB is over the 100 MB limit for one object", "ng refs/heads/main unpacker error"]);
     expect(await repo.head("main")).toBe(first);
     expect(await packs()).toEqual([]);
   });

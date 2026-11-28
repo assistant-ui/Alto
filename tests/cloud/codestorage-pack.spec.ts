@@ -13,7 +13,9 @@
 // stock git in parts, then cloned and fetched, and the app's first pages:
 // history:<repository>[:<pushes>]. And pushes at once, each to a repository
 // of its own, as heavy work waits its turn (backend/gate.ts):
-// at-once:<pushes>:<MB>.
+// at-once:<pushes>:<MB>. And a whole repository imported the way a script
+// does it (a mirror push, then its history, tags and branches in parts), then
+// cloned and checked against it: import:<bare repository>.
 import { expect, test } from "@playwright/test";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -22,12 +24,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Zlib } from "fflate";
+import { GIT_PUSH_SMALL } from "../../apps/codestorage/backend/body";
+import { BLOB_MAX } from "../../apps/codestorage/src/git";
 import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
 import { ports } from "./ports";
 
 const MB = 1024 * 1024;
 const repoRoot = resolve(import.meta.dirname, "../..");
+/** The limit CodeStorage declares for git (appos.openWeb.maxBody), as its manifest says. */
+const PUSH_MAX: number = JSON.parse(readFileSync(join(repoRoot, "apps/codestorage/manifest.json"), "utf8")).appos.openWeb.maxBody;
 test.describe.configure({ mode: "serial" });
 const uniq = () => Math.random().toString(36).slice(2, 10);
 const post = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -61,9 +67,9 @@ async function setUp(): Promise<string> {
   return (await setUpRepo()).url;
 }
 
-/** setUp's repository, with its owner's frame and path for the app's own calls. */
-async function setUpRepo(): Promise<{ url: string; owner: Frame; repo: string }> {
-  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: 100 * MB } } });
+/** setUp's repository, with its owner's frame and path for the app's own calls; the app lets git bodies of `maxBody` through. */
+async function setUpRepo(maxBody = 100 * MB): Promise<{ url: string; owner: Frame; repo: string }> {
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody } } });
   const sub = `ada-${uniq()}`;
   const shell = await Shell.as(sub);
   const owner = await Frame.open(shell, app, "1.0.0");
@@ -162,7 +168,7 @@ test("a pushed pack of 255 KB whose blob inflates to 256 MB is refused in git's 
 
   // Its header tells the truth (refused before any of it is inflated), or says 100 bytes (refused as it inflates past).
   for (const [declared, why] of [
-    [256 * MB, "a blob of 256 MB is over the 16 MB limit for one object"],
+    [256 * MB, "a blob of 256 MB is over the 100 MB limit for one object"],
     [100, "bad pack: an object inflates past the size its header gives"],
   ] as const) {
     const bomb = await bombPack(declared, 256 * MB);
@@ -180,19 +186,42 @@ test("a pushed pack of 255 KB whose blob inflates to 256 MB is refused in git's 
     expect(least).toBeLessThan(32 * MB);
   }
 
-  // Stock git says why: a file just over the cap.
-  writeFileSync(join(a, "big.bin"), new Uint8Array(16 * MB + 1));
+  // Stock git says why: a file just over the cap (a blob past OBJECT_MAX is taken whole up to it, never held).
+  writeFileSync(join(a, "big.bin"), new Uint8Array(BLOB_MAX + 1));
   git(a, "add", ".");
   git(a, "commit", "-qm", "Big");
   const push = spawnSync("git", ["-c", "credential.helper=", "push", url, "main"], { cwd: a, env: GIT_ENV, encoding: "utf8" });
   expect(push.status).not.toBe(0);
-  expect(push.stderr).toContain("remote unpack failed: a blob of 16.1 MB is over the 16 MB limit for one object");
+  expect(push.stderr).toContain("remote unpack failed: a blob of 100.1 MB is over the 100 MB limit for one object");
 
   // Nothing moved, and the repository works as before.
   expect(git(a, "ls-remote", url, "refs/heads/main").split("\t")[0]).toBe(head);
   const b = join(dir, `b-${uniq()}`);
   git(dir, "clone", "-q", url, b);
   expect(git(b, "log", "--format=%s").trim()).toBe("First");
+});
+
+test("a commit holding a file past 16 MB (assistant-ui's 17.4 MB demo.gif) is pushed by stock git and cloned back whole", async () => {
+  // As the app declares it: the platform's limit is the one a push meets in production.
+  const { url } = await setUpRepo(PUSH_MAX);
+  const a = join(dir, `gif-${uniq()}`);
+  git(dir, "init", "-q", a);
+  writeFileSync(join(a, "README.md"), "# Demo\n");
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "First");
+  git(a, "push", "-q", url, "main");
+  // Random bytes, as a GIF's: its pack is past the 12 MB a push brought, its blob past the 16 MB one could hold.
+  const gif = randomBytes(17_412_537);
+  writeFileSync(join(a, "demo.gif"), gif);
+  git(a, "add", ".");
+  git(a, "commit", "-qm", "update shop example and readme");
+  const push = spawnSync("git", ["-c", "credential.helper=", "push", url, "main"], { cwd: a, env: GIT_ENV, encoding: "utf8" });
+  expect(push.status, push.stderr).toBe(0);
+  const b = join(dir, `gif-clone-${uniq()}`);
+  git(dir, "clone", "-q", url, b);
+  expect(git(b, "rev-parse", "HEAD").trim()).toBe(git(a, "rev-parse", "HEAD").trim());
+  expect(Buffer.compare(readFileSync(join(b, "demo.gif")), gif)).toBe(0);
+  git(b, "fsck", "--strict", "--no-dangling");
 });
 
 /** The pack git makes of `to` for a server that has `have` (git pack-objects, as a push makes it). */
@@ -340,12 +369,115 @@ async function atOnce(n: number, size: number) {
   console.log(`${n} pushes of ${size} MB at once: ${Math.round(performance.now() - t)} ms in all, runtime memory rose ${(rise / MB).toFixed(1)} MB`);
 }
 
+/**
+ * A whole repository imported the way a script does it, by stock git, each step timed with what git said: a push of
+ * everything (git push --mirror), then its default branch in parts of at most APPOS_IMPORT_PART_MB (default: what a
+ * push brings without the place for a large one), oldest first (a commit too big for one alone is pushed alone), each
+ * to that branch, until one is refused; then its tags (git push --tags), then its other branches in pushes that fit.
+ * Then a clone of it all, its branches and tags checked against the repository's own.
+ */
+async function imported(src: string) {
+  // As the app declares it, so the platform's own limit is the one a push meets in production.
+  const { url } = await setUpRepo(PUSH_MAX);
+  const rows: string[] = [];
+  const gitRun = (cwd: string, ...args: string[]) => promisify(execFile)("git", ["-c", "credential.helper=", ...args], { cwd, env: GIT_ENV, maxBuffer: 64 * MB });
+  const timed = async (step: string, work: () => Promise<unknown>) => {
+    const t = performance.now();
+    const said = await work().then(
+      () => "",
+      (e: { stderr?: string }) => ` (failed: ${String(e.stderr ?? e).trim().split("\n").filter((l) => !/^(To |remote: *$|hint:)/.test(l)).slice(-4).join(" / ").slice(0, 400)})`,
+    );
+    const row = `| ${step}${said} | ${((performance.now() - t) / 1000).toFixed(1)} s |`;
+    console.log(row);
+    rows.push(row);
+    return !said;
+  };
+  const start = performance.now();
+  await timed("git push --mirror", () => gitRun(src, "push", "--mirror", url));
+  const limit = Number(process.env.APPOS_IMPORT_PART_MB || (GIT_PUSH_SMALL - MB / 2) / MB) * MB;
+  const head = git(src, "symbolic-ref", "HEAD").trim();
+  const line = git(src, "rev-list", "--topo-order", "--reverse", head).trim().split("\n");
+  const cuts = partsOf(src, line, limit);
+  let pushed = 0;
+  for (const [i, cut] of cuts.entries()) {
+    const at = git(src, "log", "-1", "--format=%cs", cut).trim();
+    const size = packFor(src, cut, cuts.slice(Math.max(0, i - 1), i)).byteLength;
+    if (!(await timed(`push ${i + 1} of ${cuts.length} (${at}, ${(size / MB).toFixed(1)} MB pack)`, () => gitRun(src, "push", url, `${cut}:${head}`)))) break;
+    pushed++;
+  }
+  console.log(`${head}: ${((performance.now() - start) / 1000).toFixed(0)} s`);
+  if (pushed === cuts.length) {
+    await timed("git push --tags", () => gitRun(src, "push", "--tags", url));
+    // The other branches, as many to a push as fit (each one's pack on top of what's there, summed).
+    const tags = git(src, "for-each-ref", "--format=%(objectname)", "refs/tags").trim().split("\n");
+    const others = git(src, "for-each-ref", "--sort=committerdate", "--format=%(objectname) %(refname)", "refs/heads").trim().split("\n").map((l) => l.split(" ")).filter(([, r]) => r !== head);
+    const batches: string[][] = [];
+    /** Branches whose own pack is past `limit`, each pushed in parts. */
+    const alone: string[] = [];
+    let size = Infinity;
+    for (const [oid, ref] of others) {
+      const own = execFileSync("git", ["pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"], { cwd: src, input: `${oid}\n^${line.at(-1)}\n${tags.map((t) => `^${t}\n`).join("")}`, maxBuffer: 2 ** 31 - 1 }).byteLength;
+      if (own > limit) {
+        alone.push(ref);
+        continue;
+      }
+      if (size + own > limit) {
+        batches.push([]);
+        size = 0;
+      }
+      batches.at(-1)!.push(`${ref}:${ref}`);
+      size += own;
+    }
+    for (const [i, refs] of batches.entries()) await timed(`branches ${i + 1} of ${batches.length} (${refs.length})`, () => gitRun(src, "push", url, ...refs));
+    for (const ref of alone) {
+      const own = git(src, "rev-list", "--topo-order", "--reverse", ref, `^${line.at(-1)}`).trim().split("\n");
+      const parts = partsOf(src, own, limit, [line.at(-1)!]);
+      for (const [i, cut] of parts.entries()) if (!(await timed(`${ref.slice(11)}: part ${i + 1} of ${parts.length}`, () => gitRun(src, "push", url, `${cut}:${ref}`)))) break;
+    }
+  }
+  const clone = join(dir, `i-${uniq()}`);
+  await timed("git clone --mirror", () => gitRun(dir, "clone", "--mirror", "-q", url, clone));
+  const refsOf = (repo: string) => git(repo, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags").trim().split("\n");
+  const want = refsOf(src);
+  const got = new Set(refsOf(clone));
+  const missing = want.filter((r) => !got.has(r));
+  console.log(rows.join("\n"));
+  console.log(`import: ${pushed} of ${cuts.length} parts, ${want.length - missing.length} of ${want.length} branches and tags as the source has them, ${((performance.now() - start) / 1000).toFixed(0)} s in all`);
+  if (missing.length) console.log(`missing or different: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ", …" : ""}`);
+}
+
+/**
+ * Cuts of `line` (commits, oldest first) to push by: the furthest whose pack on top of the last (and of `have`) fits
+ * `limit`, or the next commit alone. Kept in the temp folder.
+ */
+function partsOf(src: string, line: string[], limit: number, have: string[] = []): string[] {
+  const file = join(tmpdir(), `codestorage-parts-${line.at(-1)}-${limit}.json`);
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as string[];
+  } catch {}
+  const cuts: string[] = [];
+  const fits = (to: number) => packFor(src, line[to], [...have, ...cuts.slice(-1)]).byteLength <= limit;
+  for (let from = -1; from < line.length - 1; ) {
+    let last = from + 1;
+    if (fits(last)) {
+      let step = 1;
+      while (last + step < line.length && fits(last + step)) [last, step] = [last + step, step * 2];
+      for (step >>= 1; step >= 1; step >>= 1) if (last + step < line.length && fits(last + step)) last += step;
+    }
+    cuts.push(line[last]);
+    from = last;
+  }
+  writeFileSync(file, JSON.stringify(cuts));
+  return cuts;
+}
+
 test("by hand: the runtime's peak memory for the bomb, for a push of one file of N MB, or for packs as they are", async () => {
-  // APPOS_PACK_MEMORY=bomb, <random|zeros>:<MB>, pack:<file>,<file>…, history:<repository>[:<pushes>] or
-  // at-once:<pushes>:<MB>; one per run, so each starts from a runtime of its own.
+  // APPOS_PACK_MEMORY=bomb, <random|zeros>:<MB>, pack:<file>,<file>…, history:<repository>[:<pushes>],
+  // at-once:<pushes>:<MB> or import:<bare repository>; one per run, so each starts from a runtime of its own.
   const what = process.env.APPOS_PACK_MEMORY;
   test.skip(!what, "Set APPOS_PACK_MEMORY to measure.");
-  test.setTimeout(30 * 60_000);
+  test.setTimeout(60 * 60_000);
+  if (what!.startsWith("import:")) return imported(what!.slice(7));
   if (what!.startsWith("history:")) {
     const [, src, most] = what!.split(":");
     return history(src, Number(most) || Infinity);

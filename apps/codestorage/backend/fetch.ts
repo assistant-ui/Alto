@@ -455,9 +455,18 @@ export function packOf(repo: Repo<SqlFs>, store: PackObjects, plan: Plan, thin: 
     put(entryHeader(o.type, o.bytes.byteLength));
     put(zlibSync(o.bytes));
   };
+  /**
+   * A whole object's entry past STEP (a blob past OBJECT_MAX may be as large as a push), copied a part at a time as the
+   * pack is read, so it's never held whole: its pack, how far it's copied, and where it ends.
+   */
+  let copying: { pack: number; at: number; end: number } | undefined;
   const copy = async (j: number) => {
     store.spend(MEET_COST);
     if (forms[j] === WHOLE) return whole(await objectOf(repo, store, oids.hex(objs[j])));
+    if (forms[j] === COPY && lens[j] > STEP) {
+      copying = { pack: packs[j], at: ats[j], end: ats[j] + lens[j] };
+      return;
+    }
     const entry = store.entry({ pack: packs[j], at: ats[j], len: lens[j] });
     if (forms[j] === COPY) return put(entry);
     const head = entryAt(entry, 0);
@@ -483,7 +492,11 @@ export function packOf(repo: Repo<SqlFs>, store: PackObjects, plan: Plan, thin: 
       pull: (controller) =>
         withBudget(budget, async () => {
           while (held < STEP && !ended) {
-            if (next < n) await copy(order[next++]);
+            if (copying) {
+              const to = Math.min(copying.end, copying.at + STEP - held);
+              put(store.entry({ pack: copying.pack, at: copying.at, len: to - copying.at }));
+              copying = to < copying.end ? { ...copying, at: to } : undefined;
+            } else if (next < n) await copy(order[next++]);
             else if (next < n + loose.length) whole(await objectOf(repo, store, loose[next++ - n]));
             else ended = true;
           }
