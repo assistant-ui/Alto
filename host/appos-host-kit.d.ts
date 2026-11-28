@@ -24,6 +24,10 @@ export interface VerifiedIdentity {
   offline?: boolean;
   handle?: string;
 }
+export interface OpenWebInfo {
+  maxBody: number;
+}
+/** What verifyDeploy makes of a bundle (cloud/deploy.ts Deployed; tests/unit/host-kit.test.ts checks they match). */
 export interface Deployed {
   did: string;
   label: string;
@@ -33,10 +37,17 @@ export interface Deployed {
   build?: number;
   highest: Release | string;
   identity: VerifiedIdentity;
-  backend: { main: string; classes: string[] };
+  /** appos.actors, if the app has LiveWorkers. */
+  backend?: { main: string; classes: string[] };
+  /** appos.server, if the app has one. */
+  server?: { main: string; routes: string[]; codeHash: string };
   update?: string;
   network: "none" | string[];
-  /** SHA-256 of the actor module, hex. */
+  /** appos.openWeb: its files' owners may open one to the open web, with this largest body. */
+  openWeb?: OpenWebInfo;
+  /** appos.mcp: each file serves MCP at its address + /mcp, the LiveWorker's onMcp. */
+  mcp?: true;
+  /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
 }
@@ -53,7 +64,7 @@ export declare function verifyDeploy(
   bytes: Uint8Array,
   previous: Deployed | undefined,
   options?: { fetcher?: (url: string) => Promise<Response>; now?: number },
-): Promise<{ record: Deployed; code: string; swbn: Uint8Array }>;
+): Promise<{ record: Deployed; code: string; serverCode?: string; swbn: Uint8Array }>;
 export declare function releaseOf(d: { version: string; build?: number }): Release;
 export declare function releaseLess(a: Release | string | undefined, b: Release | string | undefined): boolean;
 

@@ -7,10 +7,28 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { makeApp, newSigner } from "../cloud/apps";
+import type { DeployResult, Deployed } from "../../cloud/deploy";
 
 const root = resolve(import.meta.dirname, "../..");
 type Kit = typeof import("../../host/appos-host-kit");
 let kit: Kit;
+
+/** true when A and B are each assignable to the other. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+/** Each field either names: true where both name it with the same type, false where one lacks it or types it otherwise. */
+type Fields<A, B> = { [K in keyof A | keyof B]-?: K extends keyof A ? (K extends keyof B ? Same<A[K], B[K]> : false) : false };
+type AllSame<A, B> = false extends Fields<A, B>[keyof Fields<A, B>] ? false : true;
+// The hand-kept types name what verifyDeploy sets (cloud/deploy.ts), field for field and type for type, so a host reads
+// every field of its record (AUI-518: nomOS read record.mcp, which the types left out). A field added to one and not the
+// other fails `pnpm typecheck` here; Fields<…> shows which.
+const recordMatches: AllSame<Deployed, import("../../host/appos-host-kit").Deployed> = true;
+const resultMatches: AllSame<DeployResult, Awaited<ReturnType<Kit["verifyDeploy"]>>> = true;
+
+/** The fields the hand-kept `interface <name>` declares, read from the .d.ts's text. */
+function declaredFields(dts: string, name: string): string[] {
+  const body = new RegExp(`^export interface ${name} \\{\\n([\\s\\S]*?)^\\}`, "m").exec(dts)?.[1] ?? "";
+  return [...body.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1]!);
+}
 
 beforeAll(async () => {
   execFileSync(process.execPath, [resolve(root, "scripts/host-kit.mjs")], { cwd: root, stdio: "ignore" });
@@ -34,6 +52,27 @@ describe("host kit", () => {
     const bad = swbn.slice();
     bad[bad.length - 2] ^= 1;
     await expect(kit.verifyDeploy(bad, undefined)).rejects.toThrow();
+  });
+
+  it("its Deployed names every field verifyDeploy sets, for a bundle that declares them all", async () => {
+    expect([recordMatches, resultMatches]).toEqual([true, true]);
+    const signer = await newSigner();
+    const { swbn } = await makeApp({
+      signer,
+      version: "1.2.0",
+      build: 3,
+      classes: ["Board"],
+      backend: "export class Board {}",
+      server: { routes: ["/api/x"], code: "export default { fetch() { return new Response(); } }" },
+      update: "https://example.com/updates.json",
+      network: ["example.com"],
+      appos: { mcp: true, openWeb: { maxBody: 2048 } },
+    });
+    const { record, ...result } = await kit.verifyDeploy(swbn, undefined);
+    expect(record).toMatchObject({ mcp: true, openWeb: { maxBody: 2048 }, server: { main: "server.js" }, backend: { classes: ["Board"] } });
+    const fields = declaredFields(readFileSync(resolve(root, "host/appos-host-kit.d.ts"), "utf8"), "Deployed");
+    expect(fields).toEqual(expect.arrayContaining(Object.keys(record)));
+    expect(Object.keys(result).sort()).toEqual(["code", "serverCode", "swbn"]);
   });
 
   it("signs DPoP proofs a host can check: the key's public half, the request, and the token's hash", async () => {
