@@ -6,4 +6,4 @@ One page per published package: every export grouped by concept, its signature, 
 
 | Package | Version | Entry points | Exports | No importer | Candidates | Changes since release |
 |---|---|---|---|---|---|---|
-| [@assistant-ui/appos](./assistant-ui-appos.md) | 0.0.1 | 4 | 39 | 39 | 4 | 0 |
+| [@assistant-ui/appos](./assistant-ui-appos.md) | 0.0.1 | 4 | 39 | – | 4 | 0 |

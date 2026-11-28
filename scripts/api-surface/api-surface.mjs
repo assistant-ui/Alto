@@ -1094,7 +1094,7 @@ const renderIndex = (models) => {
       ? m.diff.added.length + m.diff.removed.length + m.diff.changed.length
       : "–";
     L.push(
-      `| [${m.name}](./${m.slug}.md) | ${m.version} | ${m.stats.entries} | ${m.stats.exports} | ${m.stats.unimported} | ${m.candidates.length} | ${d} |`,
+      `| [${m.name}](./${m.slug}.md) | ${m.version} | ${m.stats.entries} | ${m.stats.exports} | ${config.importers ? m.stats.unimported : "–"} | ${m.candidates.length} | ${d} |`,
     );
   }
   return `${L.join("\n")}\n`;
