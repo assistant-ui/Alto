@@ -1134,11 +1134,14 @@ export class Workspace extends DurableObject<Env> {
       .map((g) => ({ ...g, files: files.list(g.id) }));
   }
 
-  /** The person ends an agent: its tokens are refused from the next request on, and its files' linked grants end. */
-  async revoke(id: string): Promise<boolean> {
+  /**
+   * The person ends an agent: its tokens are refused from the next request on, and its files' linked grants end.
+   * `unreachable`, tests only: as when its files' runners don't answer, their linked grants stay there.
+   */
+  async revoke(id: string, unreachable = false): Promise<boolean> {
     const g = this.#grants().revoke(id);
     if (!g) return false;
-    await this.#ended(g);
+    await this.#ended(g, unreachable && this.env.APPOS_ENV === "test");
     return true;
   }
 
@@ -1172,9 +1175,10 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /** An agent's grant ended: so do the grants linked on its files (best effort; each is usable only through it). */
-  async #ended(g: AgentGrant) {
+  async #ended(g: AgentGrant, unreachable = false) {
     log("agent-revoked", { workspace: true, via: g.via });
-    for (const f of this.#files().drop(g.id)) await unlinkFile(this.ctx.exports, f, g.id);
+    const files = this.#files().drop(g.id);
+    if (!unreachable) for (const f of files) await unlinkFile(this.ctx.exports, f, g.id);
   }
 }
 
@@ -3872,7 +3876,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const str = (k: string) => (typeof body?.[k] === "string" ? (body[k] as string) : "");
     if (path === "/workspace/agents" && request.method === "DELETE") {
-      return (await ws.revoke(str("id"))) ? json({ revoked: str("id") }) : fail("no-agent", "No such agent in your workspace.", 404);
+      // Tests only (`unreachable`): as when its files' runners don't answer (AppRunner #withoutDeadLinks).
+      const unreachable = this.env.APPOS_ENV === "test" && body?.unreachable === true;
+      return (await ws.revoke(str("id"), unreachable)) ? json({ revoked: str("id") }) : fail("no-agent", "No such agent in your workspace.", 404);
     }
     if (path !== "/workspace/files" || (request.method !== "POST" && request.method !== "DELETE")) return fail("not-found", "Not found", 404);
     const agent: { id: string; client: string; name: string; kind: "cimd" | "dcr"; resource: string } | undefined = await ws.agent(str("agent"));

@@ -243,9 +243,8 @@ test("a link its workspace couldn't end on the file (detached, or the agent ende
   expect((await attach(ada.shell, agent, plan)).status).toBe(200);
   await settle();
   expect(await listed()).toEqual([false, true]);
-  // The agent ended with the link left on the file: the same.
-  expect((await detachUnreached()).status).toBe(200);
-  expect((await ada.shell.fetch("/api/cloud/workspace/agents", { method: "DELETE", headers: json, body: JSON.stringify({ id: agent }) })).status).toBe(200);
+  // The agent ended, attached, while the file didn't answer (`unreachable` again): its link is left there, the same.
+  expect((await ada.shell.fetch("/api/cloud/workspace/agents", { method: "DELETE", headers: json, body: JSON.stringify({ id: agent, unreachable: true }) })).status).toBe(200);
   await settle();
   expect(await listed()).toEqual([false]);
   // Only the dead links went: the file's own agent still gets in.
