@@ -1,7 +1,8 @@
 // CodeStorage's gate for heavy work (apps/codestorage/backend/gate.ts) against the local cloud stack, where one
 // isolate runs every repository of a build: a push whose body trickles in a byte a second holds nothing another
-// person's push or clone waits on; one person's slow pushes take one place, not all of them; and the file under such a
-// push deleted (its LiveWorker aborted, so its request never finishes) leaves nothing held. From the review of
+// person's push or clone waits on, and loses its place soon (it's far slower than HEAVY.minRate); one person's slow
+// pushes take one place, not all of them, and three people's take every place only briefly; and the file under such a
+// push deleted (its LiveWorker aborted, so its request never finishes) leaves nothing held. From the reviews of
 // AUI-449, where each of these left other people's pushes "busy" for minutes.
 import { expect, test } from "@playwright/test";
 import { execFile, execFileSync } from "node:child_process";
@@ -73,7 +74,7 @@ function slowPush(url: string, token: string) {
   return { res, stop: async () => ((on = false), await writer.abort("stop").catch(() => {})) };
 }
 
-test("a push trickling in holds nothing another person waits on, takes one place of its person's, and frees it when its file is deleted", async () => {
+test("a push trickling in holds nothing another person waits on, takes one place of its person's and loses it soon, and frees it when its file is deleted", async () => {
   test.setTimeout(3 * 60_000);
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: PUSH_MAX } } });
   const mallory = await repoOf(app, `mallory-${uniq()}`, "Mallory");
@@ -102,10 +103,27 @@ test("a push trickling in holds nothing another person waits on, takes one place
   };
   await quick("Ada's first push", ["push", "-q", url, "main"], a);
 
+  // Three people's pushes trickling in, a byte a second: they take every place for pushes in hand, but a byte a second
+  // is far slower than a push must come (HEAVY.minRate past HEAVY.graceMs, 10 s), so they lose them soon after 10 s,
+  // not at 120 s, and are told why in git's words. Ada's push waits for a place meanwhile (30 s at most) and goes in.
+  const three = await Promise.all(["eve", "trent", "oscar"].map((who) => repoOf(app, `${who}-${uniq()}`, "Trickle")));
+  const trickledAt = performance.now();
+  const trickles = three.map((r) => slowPush(r.url, r.token));
+  const toldTrickles = trickles.map((t) => t.res.then((said) => ({ said, ms: performance.now() - trickledAt })));
+  await new Promise((r) => setTimeout(r, 2000));
+  commit("two.txt");
+  await quick("Ada's push while three people's trickle", ["push", "-q", url, "main"], a, 25_000);
+  for (const { said, ms } of await Promise.all(toldTrickles)) {
+    console.log(`a trickled push: ${said.split("\n")[0]}, ${Math.round(ms)} ms`);
+    expect(said).toContain("unpack the push came slower than 64 KB/s. Push fewer commits at a time.");
+    expect(ms).toBeLessThan(30_000);
+  }
+  for (const t of trickles) await t.stop();
+
   // Mallory's push trickles in; Ada's push and clone go through meanwhile.
   const slow = slowPush(mallory.url, mallory.token);
   await new Promise((r) => setTimeout(r, 3000));
-  commit("two.txt");
+  commit("three.txt");
   await quick("Ada's push while Mallory's trickles", ["push", "-q", url, "main"], a);
   await quick("Ada's clone while Mallory's trickles", ["clone", "-q", url, join(dir, `c-${uniq()}`)], dir);
 
@@ -117,15 +135,19 @@ test("a push trickling in holds nothing another person waits on, takes one place
   await new Promise((r) => setTimeout(r, 5000));
   expect(told).toHaveLength(4);
   for (const t of told) expect(t).toContain("unpack CodeStorage is busy");
-  commit("three.txt");
+  commit("four.txt");
   await quick("Ada's push with Mallory's nine sent", ["push", "-q", url, "main"], a);
   for (const m of more) await m.stop();
-
-  // Mallory's file deleted while her push trickles: its request never finishes, and holds nothing anyone waits on.
-  expect((await mallory.owner.json(`${mallory.repo}/_delete`, post({}))).status).toBe(200);
-  await new Promise((r) => setTimeout(r, 2000));
   await slow.stop();
-  commit("four.txt");
-  await quick("Ada's push after Mallory's file went", ["push", "-q", url, "main"], a);
-  await quick("Ada's clone after Mallory's file went", ["clone", "-q", url, join(dir, `c-${uniq()}`)], dir);
+
+  // Eve's file deleted while her push trickles: its request never finishes, and holds nothing anyone waits on.
+  const eve = three[0];
+  const deleted = slowPush(eve.url, eve.token);
+  await new Promise((r) => setTimeout(r, 2000));
+  expect((await eve.owner.json(`${eve.repo}/_delete`, post({}))).status).toBe(200);
+  await new Promise((r) => setTimeout(r, 2000));
+  await deleted.stop();
+  commit("five.txt");
+  await quick("Ada's push after Eve's file went", ["push", "-q", url, "main"], a);
+  await quick("Ada's clone after Eve's file went", ["clone", "-q", url, join(dir, `c-${uniq()}`)], dir);
 });
