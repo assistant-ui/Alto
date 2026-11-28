@@ -121,7 +121,7 @@ No changes to the surface.
   ```
 - `DEFAULT_SANDBOX` · const · _undocumented_ — The hosted sandbox: one origin per app identity.
   ```ts
-  const DEFAULT_SANDBOX = "https://{ key }.apps.auiusercontent.com"
+  const DEFAULT_SANDBOX = "https://{key}.apps.auiusercontent.com"
   ```
 - `Embed` · interface · _undocumented_ — What `embedApp` returns: `update` and `destroy`.
   ```ts
@@ -239,7 +239,7 @@ No changes to the surface.
     headers?: HeadersInit
   }
   ```
-- `StreamingModel` · interface · _undocumented_ — An AI SDK LanguageModelV4 (e.g.
+- `StreamingModel` · interface · _undocumented_ — An AI SDK LanguageModelV4 (e.g. anthropic("claude-haiku-5-5")), loosely typed.
   ```ts
   interface StreamingModel {
     doStream(options: never): PromiseLike<{ stream: ReadableStream<unknown> }>

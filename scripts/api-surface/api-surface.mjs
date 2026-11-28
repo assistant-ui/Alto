@@ -45,7 +45,7 @@ const rel = (p) => posix(relative(root, p));
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 const slugOf = (name) => name.replace(/^@/, "").replace(/\//g, "-");
 // Bump when the rendering changes: baselines hash the rendered declarations.
-const FORMAT = 3;
+const FORMAT = 4;
 const hash = (s) => createHash("sha256").update(s).digest("hex").slice(0, 12);
 
 // ---------- packages ----------
@@ -122,12 +122,10 @@ const squash = (s) =>
   stripComments(s)
     .replace(/import\("[^"]+"\)\./g, "")
     .replace(/\s+/g, " ")
-    .replace(/([([{<]) /g, "$1")
-    .replace(/ ([)\]}>])/g, "$1")
-    .replace(/;\s*}/g, " }")
-    .replace(/{([^ }])/g, "{ $1")
-    .replace(/([^ {])}/g, "$1 }")
-    .replace(/,\s*([)\]}>])/g, "$1")
+    .replace(/([([<]) /g, "$1")
+    .replace(/ ([)\]>])/g, "$1")
+    .replace(/[;,]\s*}/g, " }")
+    .replace(/,\s*([)\]>])/g, "$1")
     .replace(/;$/, "")
     .trim();
 
@@ -170,12 +168,27 @@ const shorten = (s, max) => {
   return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
 };
 
+// The first sentence, ending outside parentheses and code spans, never at "e.g.".
 const firstSentence = (doc) => {
   const flat = doc.replace(/\s+/g, " ").trim();
-  if (!flat) return "";
-  const m = flat.match(/^(.+?[.!?])(\s|$)/);
-  const line = m ? m[1] : flat;
-  return line.length > 220 ? `${line.slice(0, 219)}…` : line;
+  const cap = (line) => (line.length > 220 ? `${line.slice(0, 219)}…` : line);
+  let depth = 0;
+  let code = false;
+  for (let i = 0; i < flat.length; i++) {
+    const c = flat[i];
+    if (c === "`") code = !code;
+    else if (code) continue;
+    else if (c === "(") depth++;
+    else if (c === ")") depth = Math.max(0, depth - 1);
+    else if (
+      depth === 0 &&
+      ".!?".includes(c) &&
+      (i + 1 === flat.length || flat[i + 1] === " ") &&
+      !/\b(e\.g|i\.e|etc|vs|cf)$/i.test(flat.slice(0, i))
+    )
+      return cap(flat.slice(0, i + 1));
+  }
+  return cap(flat);
 };
 
 // ---------- declarations ----------

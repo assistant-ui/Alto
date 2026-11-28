@@ -1,7 +1,7 @@
 {
   "package": "@assistant-ui/appos",
   "version": "0.0.1",
-  "format": 3,
+  "format": 4,
   "items": [
     {
       "id": ".:AiError",
@@ -147,9 +147,9 @@
       "kinds": [
         "const"
       ],
-      "head": "const DEFAULT_SANDBOX = \"https://{ key }.apps.auiusercontent.com\"",
+      "head": "const DEFAULT_SANDBOX = \"https://{key}.apps.auiusercontent.com\"",
       "members": [],
-      "hash": "7f6d5d698148"
+      "hash": "f9e1f918d731"
     },
     {
       "id": ".:Embed",
