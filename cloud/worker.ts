@@ -1446,7 +1446,12 @@ export class AppRunner extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const started = Date.now();
     const hook = request.headers.get("x-appos-hook");
-    if (hook !== null) return this.#webhook(request, hook);
+    if (hook !== null) {
+      // Refused before its body is read (no such hook, the rate): read first, as below.
+      const res = await this.#webhook(request, hook);
+      await drainRequest(request);
+      return res;
+    }
     let call: Call;
     try {
       call = JSON.parse(request.headers.get("x-appos-call") ?? "");
