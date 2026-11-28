@@ -103,9 +103,26 @@ export async function installPlugin(options: { run?: Run; env?: NodeJS.ProcessEn
   return { ok: true, note: "The appos plugin is in Claude Code for every session: sessions you start from now on follow your attached files. In a session already running, /reload-plugins loads its hooks." };
 }
 
+/**
+ * Another `appos` first on the PATH (appOS's developer script, scripts/appos.mjs, linked by hand; an older install):
+ * the plugin's hooks and monitor would run that one. A note that says so, or undefined.
+ */
+export function otherAppos(env: NodeJS.ProcessEnv = process.env, argv1 = process.argv[1]): string | undefined {
+  const found = onPath("appos", env);
+  if (!found || !argv1) return found ? undefined : "appos isn't on the PATH, so the plugin's hooks and monitor won't find it: put npm's global bin folder on it.";
+  try {
+    if (realpathSync(found) === realpathSync(argv1) || realpathSync(found).startsWith(CLI_DIR)) return undefined;
+  } catch {
+    return undefined;
+  }
+  return `Another appos comes first on your PATH (${found}), so the plugin's hooks and monitor would run it, not this CLI (${argv1}). Remove it, or put ${dirname(argv1)} before it.`;
+}
+
 /** `appos setup`: the plugin and the shim; notes each. */
 export async function setup(options: { plugin?: boolean; shim?: boolean; run?: Run; env?: NodeJS.ProcessEnv } = {}): Promise<{ notes: string[]; state: SetupState }> {
   const notes: string[] = [];
+  const other = options.plugin === false ? undefined : otherAppos(options.env);
+  if (other) notes.push(other);
   const plugin = options.plugin === false ? undefined : await installPlugin({ ...(options.run && { run: options.run }), ...(options.env && { env: options.env }) });
   if (plugin) notes.push(plugin.note);
   const shim = options.shim === false ? undefined : installShim(options.env);

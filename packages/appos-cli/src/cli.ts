@@ -491,13 +491,9 @@ function hostsFor(args: Args): string[] {
   return [...new Set(entries.map(([, entry]) => hostOf(entry.url)))];
 }
 
-const AFTER_ATTACH = `Next:
-  In Claude Code:  claude plugin marketplace add assistant-ui/board && claude plugin install board@agentbase
-                   (from a checkout: claude plugin marketplace add <checkout> && claude plugin install board@agentbase)
-  In Codex:        board install codex   (the plugin, on, its hooks trusted; --codex-home <dir> for another home)
-  Any agent:       tell it to run "board skill" and follow what it prints
-With the plugin, a session joins the board when it runs board connect (in Claude Code: /board:connect), and board agent
-starts one that has; until then the plugin does nothing in it.`;
+const AFTER_ATTACH = `Next: start Claude Code. With the appos plugin (appos setup puts it in Claude Code; the first attach here
+does that), every session follows this board from its start. Any other agent: tell it to run "appos skill" and follow
+what it prints.`;
 
 async function attach(io: Out, args: Args, human = true): Promise<void> {
   const raw = need(args._[0], "the board's URL");
