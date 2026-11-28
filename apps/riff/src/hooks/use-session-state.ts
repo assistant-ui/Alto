@@ -1,4 +1,5 @@
-import { StatewireHttp, useStatewire } from "statewire";
+import { useStatewire } from "statewire";
+import { StatewireHttp } from "statewire/http";
 import { type AgentRun, DEFAULT_SPEAKER_NAME, DEFAULT_UPDATER_MODEL, type Segment, type SessionState, type Subject, type TimelineEntry } from "@shared/protocol";
 
 const NO_SUBJECTS: Subject[] = [];

@@ -12,7 +12,7 @@
     "appos-client": "workspace:*"
   },
   "peerDependencies": {
-    "@statewire/cloudflare": "0.7.0",
-    "statewire": "0.28.4"
+    "@statewire/cloudflare": "0.8.1",
+    "statewire": "0.31.0"
   }
 }
