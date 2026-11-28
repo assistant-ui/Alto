@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-import { DEFAULT_PORT_BASE, portsFor, reservePortBase } from "./tests/cloud/ports.ts";
+import { DEFAULT_PORT_BASE, isFree, portsFor, reservePortBase } from "./tests/cloud/ports.ts";
 
 // The cloud suites (tests/cloud): the dashboard, sandbox and cloud workers
 // under `wrangler dev --env test`, against a mock accounts issuer
@@ -35,6 +35,13 @@ const dashboard = `http://localhost:${ports.dashboard}`;
 // (one shared folder let the second stack's build break the first's app frames).
 const run = join(".wrangler", `test-${base}`);
 mkdirSync(join(import.meta.dirname, run, "registry"), { recursive: true });
+// A run that starts its own stack starts it on fresh storage: wrangler dev keeps it in the run's folder
+// (.wrangler/state beside the test configs), and what earlier runs left there adds up (the cloud keeps at most 50
+// builds of an app, so 50 draw.spec.ts repeats filled it). Not in a test worker, which loads this config too, and
+// not under servers already running on a pinned base, which the run reuses.
+if (!process.env.TEST_WORKER_INDEX && (await Promise.all([ports.dashboard, ports.sandbox].map(isFree))).every(Boolean)) {
+  rmSync(join(import.meta.dirname, run, ".wrangler", "state"), { recursive: true, force: true });
+}
 const dashboardBuild = join(import.meta.dirname, run, "dist-cloud-e2e");
 const sandboxBuild = join(import.meta.dirname, run, "sandbox-dist");
 

@@ -166,8 +166,9 @@ When those ports are busy, for example because another worktree is running
 the suite, the run takes the next free base (10171, 10271, …) and prints it.
 Each base gets its own wrangler dev registry and test configs under
 `.wrangler/test-<base>/`, so parallel runs never reach each other's workers.
+A run that starts its stack starts it on fresh storage there.
 `APPOS_TEST_PORT_BASE` pins the base, and only then does the run reuse
-servers already listening on those ports:
+servers already listening on those ports (and their storage):
 
 ```sh
 APPOS_TEST_PORT_BASE=10471 pnpm test:cloud   # :10471, :10472 and :10525
