@@ -29,9 +29,9 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
-import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, readBody, readHead } from "./body";
-import { BUSY, HEAVY, heavy, pushes, sending } from "./gate";
-import { objectsToSend, packOf, reach } from "./fetch";
+import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, NoPlaceForBody, readBody, readHead } from "./body";
+import { BUSY, HEAVY, heavy, negotiations, pushes, sending, type Place } from "./gate";
+import { objectsToSend, packOf, reached } from "./fetch";
 import { Budget, PackObjects, READ, ReadTooMuch, withBudget } from "./objects";
 import { advertise, asksForPack, hasCommands, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
@@ -67,7 +67,10 @@ const UPLOAD_MAX = OBJECT_MAX;
  */
 const UPLOADS_OPEN = 4;
 const UPLOAD_TTL = 60 * 60 * 1000;
-/** git's fetch sends wants and haves, a few kilobytes a round; even a long negotiation stays far under this. */
+/**
+ * git's fetch sends wants and haves, a few kilobytes a round; even a long negotiation stays far under this. One past
+ * HEAVY.negotiationSmall is read on only in one of the isolate's few places for it (gate.ts, `negotiations`).
+ */
 const GIT_FETCH_MAX = 8 * 1024 * 1024;
 /** The app's own calls (a file, a batch of small files): the shell carries 1 MB; this is what that may gunzip to. */
 const CALL_MAX = 8 * 1024 * 1024;
@@ -220,21 +223,6 @@ export class Repo extends DurableObject<Env> {
     }
   }
 
-  /** Commits found reached by the refs, while the refs are as they were then (one moved, and they're found again). */
-  #known?: { refs: string; commits: Set<string> };
-
-  /** Whether a ref (a branch or a tag) reaches `commit`. */
-  async #reached(repo: GitRepo<SqlFs>, commit: string): Promise<boolean> {
-    const refs = await repo.refs();
-    const key = refs.map(([oid, name]) => `${oid} ${name}`).join("\n");
-    if (this.#known?.refs !== key) this.#known = { refs: key, commits: new Set() };
-    const known = this.#known;
-    if (known.commits.has(commit)) return true;
-    if (!(await reach(repo, this.#objects, refs.map(([oid]) => oid), [commit])).has(commit)) return false;
-    if (known.commits.size < 10_000) known.commits.add(commit);
-    return true;
-  }
-
   #server(repo: GitRepo<SqlFs>) {
     return { repo, fs: this.#fs, objects: this.#objects, transaction: <T>(fn: () => T): T => this.#transaction(fn) };
   }
@@ -318,12 +306,17 @@ export class Repo extends DurableObject<Env> {
     if (access instanceof Response) return access;
     const { user } = access;
     const deadline = { totalMs: HEAVY.bodyMs, idleMs: HEAVY.idleMs };
+    /** A fetch's place for a negotiation past HEAVY.negotiationSmall, if it took one. */
+    let negotiation: Place | undefined;
+    const past = push ? undefined : { at: HEAVY.negotiationSmall, take: () => !!(negotiation = negotiations.now(user)) };
     // Capped as it is read, gunzipped or not: a push at the limit the app declares for git (manifest.json,
-    // appos.openWeb.maxBody), a fetch's negotiation far below it; and never slower than `deadline`.
+    // appos.openWeb.maxBody), a fetch's negotiation far below it (past a few KB, only in a place for it); and never
+    // slower than `deadline`.
     const read = async (): Promise<Uint8Array | Response> => {
       try {
-        return await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX, deadline);
+        return await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX, deadline, past);
       } catch (e) {
+        if (e instanceof NoPlaceForBody) return refuseFetch(BUSY);
         if (e instanceof BodyTooSlow) return push ? refusePush(e.head, `${e.message.replace(/^This request's body/, "the push")} Push again.`, "too slow") : refuseFetch(e.message);
         if (e instanceof BodyTooLarge || e instanceof BadGzip) return new Response(`${e.message}\n`, { status: e instanceof BadGzip ? 400 : 413, headers: { "content-type": "text/plain" } });
         throw e;
@@ -343,11 +336,16 @@ export class Repo extends DurableObject<Env> {
         place();
       }
     }
-    // A fetch's negotiation is a few kilobytes: read first, then a fetch of a pack takes its turn, refs don't.
-    const body = await read();
-    if (body instanceof Response) return body;
-    const answer = async () => uploadPack(this.#server(await this.#git()), body);
-    return asksForPack(body) ? sentAsMade(user, answer, () => refuseFetch(BUSY)) : answer();
+    // A fetch's negotiation is a few kilobytes: read first, then a fetch of a pack takes its turn, refs don't. A
+    // negotiation's place is held until its answer is planned.
+    try {
+      const body = await read();
+      if (body instanceof Response) return body;
+      const answer = async () => uploadPack(this.#server(await this.#git()), body);
+      return await (asksForPack(body) ? sentAsMade(user, answer, () => refuseFetch(BUSY)) : answer());
+    } finally {
+      negotiation?.();
+    }
   }
 
   // --- The app's calls
@@ -372,7 +370,8 @@ export class Repo extends DurableObject<Env> {
     // Calls about a commit by its id answer only for a commit a ref reaches: a deleted branch's commits (and what's in
     // them) are no one's to read, as git won't fetch them either.
     const commitArg = method === "GET" ? (["/last", "/activity", "/languages", "/tree", "/file"].includes(path) ? q("commit") : parts[0] === "commit" || parts[0] === "changes" ? parts[1] : parts[0] === "blob" ? q("commit") : undefined) : undefined;
-    if (commitArg !== undefined && OID.test(commitArg) && !(await this.#reached(repo, commitArg))) return error(404, "not-found", "No such commit on any branch or tag.");
+    // Found at once for an id that's no commit here, else walked once for the refs as they are (fetch.ts, Reach).
+    if (commitArg !== undefined && OID.test(commitArg) && !(await reached(repo, this.#objects, commitArg))) return error(404, "not-found", "No such commit on any branch or tag.");
     // What the repository's pages show about one commit: each row's last commit, who made the history, the languages.
     if (method === "GET" && path === "/last") return json(OID.test(q("commit")) ? await repo.lastCommits(q("commit"), q("dir")) : {});
     if (method === "GET" && path === "/activity" && OID.test(q("commit"))) return json(await repo.activity(q("commit")));
@@ -460,7 +459,7 @@ export class Repo extends DurableObject<Env> {
       const { name, from } = (await request.json()) as { name?: unknown; from?: unknown };
       if (typeof name !== "string" || typeof from !== "string" || !OID.test(from)) return error(400, "bad-request", "Send { name, from }.");
       // From a commit a ref reaches: a deleted branch isn't made again by its id.
-      if (!(await this.#reached(repo, from))) return error(404, "not-found", "No such commit on any branch or tag.");
+      if (!(await reached(repo, this.#objects, from))) return error(404, "not-found", "No such commit on any branch or tag.");
       await repo.createBranch(name, from);
       return json({ ok: true }, 201);
     }

@@ -59,6 +59,15 @@ export interface Deadline {
   idleMs: number;
 }
 
+/** Past `at` bytes (gunzipped), a body is read on only if `take()` says it has a place for it. */
+export interface Past {
+  at: number;
+  take(): boolean;
+}
+
+/** The body passed what may be read without a place (Past), and there was none. */
+export class NoPlaceForBody extends Error {}
+
 /** What the body's first 64 KB are kept for: a refusal in git's words needs a push's commands. */
 const HEAD_KEPT = 64 * 1024;
 
@@ -113,11 +122,11 @@ export async function readHead(request: Request, max: number, enough: (head: Uin
 
 /**
  * The body's bytes (gunzipped when it says `Content-Encoding: gzip`), at most `max` of them; BodyTooLarge past that,
- * BadGzip for gzip it can't take, BodyTooSlow if it comes slower than `deadline`. A declared length past `max` is
- * refused before any of it is read. Otherwise the parts are kept as they come (a slow sender holds only what it has
- * sent) and joined at the end.
+ * BadGzip for gzip it can't take, BodyTooSlow if it comes slower than `deadline`, NoPlaceForBody past `past.at` without
+ * a place. A declared length past `max` is refused before any of it is read. Otherwise the parts are kept as they come
+ * (a slow sender holds only what it has sent) and joined at the end.
  */
-export async function readBody(request: Request, max: number, deadline?: Deadline): Promise<Uint8Array> {
+export async function readBody(request: Request, max: number, deadline?: Deadline, past?: Past): Promise<Uint8Array> {
   if (!request.body) return new Uint8Array();
   const gzip = (request.headers.get("content-encoding") ?? "").trim().toLowerCase() === "gzip";
   if (!gzip && Number(request.headers.get("content-length")) > max) {
@@ -127,11 +136,15 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
   const parts: Uint8Array[] = [];
   let size = 0;
   let over = false;
+  /** Past `past.at`: whether it has a place, or had none (and is over). */
+  let placed = false;
+  let noPlace = false;
   /** Gzip fed since the gunzip last gave a byte back. */
   let idle = 0;
   const keep = (part: Uint8Array) => {
     if (part.byteLength) idle = 0;
     if (over || size + part.byteLength > max) over = true;
+    else if (past && !placed && size + part.byteLength > past.at && !(placed = past.take())) over = noPlace = true;
     else if (part.byteLength) {
       parts.push(part);
       size += part.byteLength;
@@ -201,7 +214,7 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
   }
   if (over) {
     await reader.cancel().catch(() => {});
-    throw new BodyTooLarge(max);
+    throw noPlace ? new NoPlaceForBody(`Request bodies past ${past!.at} bytes need a place here, and none is free: try again in a moment.`) : new BodyTooLarge(max);
   }
   if (parts.length === 1) return parts[0]!;
   const out = new Uint8Array(size);

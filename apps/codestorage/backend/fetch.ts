@@ -6,7 +6,7 @@
 // where the client's history starts), then every tree and blob of those commits but the ones in the trees of the
 // commits at that edge, which the client has whole. An object the client has besides those may be sent again; one it
 // lacks is never left out, and none that the wants don't reach is sent. Only what the repository's refs reach may be
-// wanted (reach()): a branch deleted takes its objects out of what anyone can fetch.
+// wanted (Reach): a branch deleted takes its objects out of what anyone can fetch.
 //
 // How: each object's entry as its pack stored it, its bytes copied: a whole object as it is, a delta as a ref-delta on
 // its base if its base is sent too (or, for a client that takes a thin pack, is at that edge). Any other object is
@@ -18,7 +18,7 @@
 import { zlibSync } from "fflate";
 import type { Repo } from "../src/git";
 import { DEFLATE_COST, entryAt, entryHeader, OFS_DELTA, REF_DELTA } from "../src/pack";
-import { bytesOf, hexOf, ReadTooMuch, withBudget, budgetNow, type Made, type PackObjects } from "./objects";
+import { bytesOf, hexOf, Kept, ReadTooMuch, withBudget, budgetNow, type Made, type PackObjects } from "./objects";
 import { Sha1 } from "./sha1";
 import type { SqlFs } from "./sqlfs";
 
@@ -66,6 +66,20 @@ export class Oids {
   count = 0;
   #slots = new Int32Array(2048);
 
+  constructor(
+    /** Ids and flags only, no commit's time, tree or parents (Reach): some 30 bytes an id. */
+    readonly lean = false,
+    /** The most ids it may hold, and what's thrown past that. */
+    private max: () => number = () => FETCH.objects,
+    private tooMany: () => Error = () => new TooManyObjects(),
+  ) {}
+
+  /** What it holds, in bytes. */
+  get bytes(): number {
+    const ids = this.ids.byteLength + this.flags.byteLength + this.#slots.byteLength;
+    return this.lean ? ids : ids + this.times.byteLength + this.trees.byteLength + this.parentsAt.byteLength + this.parentsN.byteLength + this.parents.byteLength;
+  }
+
   #hash(b: Uint8Array, at: number) {
     return (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
   }
@@ -87,7 +101,7 @@ export class Oids {
     }
   }
 
-  /** The number of the id at `at` of `b`, added if it's new (FETCH.objects at most). */
+  /** The number of the id at `at` of `b`, added if it's new (`max` at most). */
   add(b: Uint8Array, at = 0): number {
     const mask = this.#slots.length - 1;
     let s = this.#hash(b, at) & mask;
@@ -96,7 +110,7 @@ export class Oids {
       if (!v) break;
       if (this.#same(v - 1, b, at)) return v - 1;
     }
-    if (this.count >= FETCH.objects) throw new TooManyObjects();
+    if (this.count >= this.max()) throw this.tooMany();
     const i = this.count++;
     if (i === this.flags.length) this.#grow();
     this.ids.set(b.subarray(at, at + 20), i * 20);
@@ -144,6 +158,10 @@ export class Oids {
       b.set(a);
       return b;
     };
+    if (this.lean) {
+      [this.ids, this.flags] = [more(this.ids, n * 20), more(this.flags, n)];
+      return;
+    }
     [this.ids, this.flags, this.times, this.trees, this.parentsAt, this.parentsN] = [
       more(this.ids, n * 20),
       more(this.flags, n),
@@ -395,33 +413,129 @@ export async function objectsToSend(repo: Repo<SqlFs>, store: PackObjects, wants
   };
 }
 
-/**
- * Which of `targets` (commits) the commits `tips` reach, walking parents only; each commit read once, counted, and at
- * most FETCH.objects of them. Stops once every target is found.
- */
-export async function reach(repo: Repo<SqlFs>, store: PackObjects, tips: string[], targets: string[]): Promise<Set<string>> {
-  const oids = new Oids();
-  const want = new Set(targets.map((t) => oids.addHex(t)));
-  // A tip itself is found without a walk; the walk goes from the first tip (HEAD's) down first.
-  const found = new Set(targets.filter((t) => tips.includes(t)));
-  const stack = tips.map((t) => oids.addHex(t)).reverse();
-  while (stack.length && found.size < want.size) {
-    const i = stack.pop()!;
-    if (oids.flags[i] & HAVE) continue;
-    oids.flags[i] |= HAVE;
-    if (want.has(i)) found.add(oids.hex(i));
-    const o = await ifThere(repo, store, oids.hex(i));
-    store.spend(WALK_COST);
-    if (!o) continue;
-    if (o.type === "tag") {
-      const id = new Uint8Array(20);
-      if (hexBytes(o.bytes, 7, id)) stack.push(oids.add(id));
-      continue;
-    }
-    if (o.type !== "commit") continue;
-    for (const p of commitOf(o.bytes, oids).parents) stack.push(p);
+/** What the isolate keeps of the walks that find what refs reach (Reach), for every repository it runs. */
+export const REACH_KEPT = 16 * 1024 * 1024;
+const reaches = new Kept<Reach>(REACH_KEPT, REACH_KEPT);
+const enc = new TextEncoder();
+const AN_ID = new Uint8Array(20);
+
+/** A commit's parents, from its header (its tree's line, then a line a parent), each added to `ids` and onto `stack`. */
+function pushParents(bytes: Uint8Array, ids: Oids, stack: number[]) {
+  let at = bytes[0] === 0x74 /* tree */ ? 46 : 0;
+  while (bytes[at] === 0x70 /* parent */ && bytes[at + 47] === NL && hexBytes(bytes, at + 7, AN_ID)) {
+    stack.push(ids.add(AN_ID));
+    at += 48;
   }
-  return found;
+}
+
+/**
+ * Which commits a repository's refs reach, found as they're asked about: a walk from the refs (tags peeled) down their
+ * history that goes on from where it stopped, kept by the isolate (within REACH_KEPT, some 30 bytes a commit) while
+ * the refs stay as they are. So the history is walked at most once for the refs as they are, however many ask and
+ * whatever they ask about: once it's walked, a commit no ref reaches is known for one at once. Two asking at once never
+ * walk twice (one waits for the other). The walk counts against the budget of the request it goes on for, and one
+ * whose budget runs out leaves the rest for the next. At most FETCH.objects commits.
+ */
+export class Reach {
+  readonly #ids = new Oids(
+    true,
+    () => FETCH.objects,
+    () => new ReadTooMuch(`this repository's history is more than ${FETCH.objects} commits to look through`),
+  );
+  readonly #stack: number[];
+  readonly #tips: Set<string>;
+  #done = false;
+  /** Why the walk can't go on (its table is full): every answer from then on. */
+  #broken?: unknown;
+  #turn: Promise<unknown> = Promise.resolve();
+
+  private constructor(
+    private readonly key: string,
+    tips: string[],
+  ) {
+    this.#tips = new Set(tips);
+    // From the first tip (HEAD's) down first.
+    this.#stack = tips.map((t) => this.#ids.addHex(t)).reverse();
+  }
+
+  /** The walk for refs at `tips` in the repository `store` holds: the one the isolate keeps, else a new one. */
+  static of(store: PackObjects, tips: string[]): Reach {
+    const key = `${store.id}:${hexOf(new Sha1().update(enc.encode([...new Set(tips)].sort().join(" "))).digest())}`;
+    let r = reaches.get(key);
+    if (!r) {
+      r = new Reach(key, tips);
+      reaches.set(key, r, r.size);
+    }
+    return r;
+  }
+
+  /** What it holds, in bytes. */
+  get size(): number {
+    return this.#ids.bytes + this.#stack.length * 8;
+  }
+
+  /** Whether the refs reach `commit`, a commit of the repository's. */
+  async has(repo: Repo<SqlFs>, store: PackObjects, commit: string): Promise<boolean> {
+    const known = this.#known(commit);
+    if (known !== undefined) return known;
+    const walk = this.#turn.then(() => this.#walk(repo, store, commit));
+    this.#turn = walk.catch(() => undefined);
+    return walk;
+  }
+
+  #known(commit: string): boolean | undefined {
+    if (this.#broken) throw this.#broken;
+    if (this.#tips.has(commit)) return true;
+    const i = this.#ids.findHex(commit);
+    if (i >= 0 && this.#ids.flags[i] & HAVE) return true;
+    return this.#done ? false : undefined;
+  }
+
+  /** The walk, on from where it stopped, until it meets `commit` or has walked it all. */
+  async #walk(repo: Repo<SqlFs>, store: PackObjects, commit: string): Promise<boolean> {
+    const known = this.#known(commit);
+    if (known !== undefined) return known;
+    const ids = this.#ids;
+    const stack = this.#stack;
+    try {
+      while (stack.length) {
+        const i = stack.pop()!;
+        if (ids.flags[i] & HAVE) continue;
+        const hex = ids.hex(i);
+        let o: Made | undefined;
+        try {
+          o = await ifThere(repo, store, hex);
+          store.spend(WALK_COST);
+        } catch (e) {
+          // Its request's budget spent: the next walk reads it again.
+          stack.push(i);
+          throw e;
+        }
+        try {
+          if (o?.type === "tag" && hexBytes(o.bytes, 7, AN_ID)) stack.push(ids.add(AN_ID));
+          else if (o?.type === "commit") pushParents(o.bytes, ids, stack);
+        } catch (e) {
+          this.#broken = e;
+          throw e;
+        }
+        ids.flags[i] |= HAVE;
+        if (hex === commit) return true;
+      }
+      this.#done = true;
+      return false;
+    } finally {
+      reaches.set(this.key, this, this.size);
+    }
+  }
+}
+
+/**
+ * Whether a ref of the repository (a branch or a tag) reaches `commit`: at once for an id that's no commit of it (its
+ * type is in the index), else by the refs' Reach.
+ */
+export async function reached(repo: Repo<SqlFs>, store: PackObjects, commit: string): Promise<boolean> {
+  if ((await repo.typeOf(commit)) !== "commit") return false;
+  return Reach.of(store, (await repo.refs()).map(([oid]) => oid)).has(repo, store, commit);
 }
 
 /**

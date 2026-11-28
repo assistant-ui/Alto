@@ -13,7 +13,7 @@ import v8 from "node:v8";
 import vm from "node:vm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { GIT_PUSH_MAX } from "../../apps/codestorage/backend/body";
-import { BUSY, Gate, HEAVY, heavy, pushes, Slots } from "../../apps/codestorage/backend/gate";
+import { BUSY, Gate, HEAVY, heavy, negotiations, pushes, Slots } from "../../apps/codestorage/backend/gate";
 import { MADE_KEPT, PARTS_KEPT } from "../../apps/codestorage/backend/objects";
 import { SqlFs } from "../../apps/codestorage/backend/sqlfs";
 import { concat, DELIM, FLUSH, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
@@ -460,6 +460,38 @@ describe("heavy work, one at a time across the isolate's repositories", () => {
     } finally {
       release();
     }
+  });
+
+  it("a fetch's negotiation past a few KB is read on only in one of a few places, one a person's; past them it's told busy at once, and a small one never waits", async () => {
+    // The review's (#148): a negotiation may be 8 MB gunzipped, read before any turn, as many at once as are sent.
+    const db = new DatabaseSync(":memory:");
+    const ada = liveWorker(db, "ada");
+    const push = firstPush(1024);
+    expect(await report(await ada.call("/git-receive-pack", { method: "POST", body: push.body }))).toEqual(["unpack ok", "ok refs/heads/main"]);
+    const v2 = (args: string[]) => new Uint8Array(concat([pkt("command=fetch\n"), pkt("agent=git/2.50\n"), DELIM, ...args.map((a) => pkt(`${a}\n`)), FLUSH]));
+    const answered = async (res: Response) => new TextDecoder().decode(new Uint8Array(await res.arrayBuffer()));
+    // 3000 haves, some 150 KB.
+    const big = v2([`want ${push.head}`, ...Array.from({ length: 3000 }, () => `have ${randomBytes(20).toString("hex")}`), "done"]);
+    expect(big.byteLength).toBeGreaterThan(2 * HEAVY.negotiationSmall);
+    // Mallory's and Bob's, each held at 96 KB: both places.
+    const held = ["mallory", "bob"].map((user) => {
+      const s = stream(big, 32 * 1024, 3);
+      return { s, res: liveWorker(db, user).call("/git-upload-pack", { method: "POST", body: s.body }) };
+    });
+    for (const until = Date.now() + 5000; negotiations.size < 2 && Date.now() < until; ) await sleep(5);
+    expect(negotiations.size).toBe(2);
+    // Carol's, and another of Mallory's: busy at once.
+    for (const user of ["carol", "mallory"]) {
+      const t = performance.now();
+      expect(await answered(await liveWorker(db, user).call("/git-upload-pack", { method: "POST", body: big }))).toContain(`ERR ${BUSY}`);
+      expect(performance.now() - t).toBeLessThan(250);
+    }
+    // A small one meanwhile: answered.
+    expect(await answered(await ada.call("/git-upload-pack", { method: "POST", body: v2([`want ${push.head}`, "done"]) }))).toContain("packfile");
+    // The held ones go on, are answered, and give their places back.
+    for (const h of held) h.s.go();
+    for (const h of held) expect(await answered(await h.res)).toContain("packfile");
+    expect(negotiations.size).toBe(0);
   });
 
   it("a bundle out, or an upload made a file or a bundle in: 503 and why while the server is busy, the upload's parts kept for the next try", async () => {

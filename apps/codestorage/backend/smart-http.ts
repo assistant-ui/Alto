@@ -9,7 +9,7 @@
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
 import { GITDIR, OID, ZERO_OID, type Repo } from "../src/git";
-import { objectsToSend, packOf, reach, TooManyObjects } from "./fetch";
+import { objectsToSend, packOf, reached, TooManyObjects } from "./fetch";
 import { ReadTooMuch, type PackObjects } from "./objects";
 import type { SqlFs } from "./sqlfs";
 
@@ -207,16 +207,14 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
   const refs = await s.repo.refs();
   const tips = new Set(refs.map(([oid]) => oid));
   for (const [oid, name] of refs) if (name.startsWith("refs/tags/") && (await s.repo.typeOf(oid)) === "tag") tips.add(await peeled(s, oid));
-  const others = wants.filter((w) => !tips.has(w));
-  if (others.length) {
-    for (const w of others) if ((await s.repo.typeOf(w)) !== "commit") return notOurs(w);
-    let reached: Set<string>;
+  // A commit no ref reaches is known for one at once, once the refs as they are have been walked (fetch.ts, Reach).
+  for (const w of wants) {
+    if (tips.has(w)) continue;
     try {
-      reached = await reach(s.repo, s.objects, [...tips], others);
+      if (!(await reached(s.repo, s.objects, w))) return notOurs(w);
     } catch (e) {
       return refused(e);
     }
-    for (const w of others) if (!reached.has(w)) return notOurs(w);
   }
   const common: string[] = [];
   for (const h of haves) if (OID.test(h) && (await s.repo.typeOf(h)) === "commit") common.push(h);

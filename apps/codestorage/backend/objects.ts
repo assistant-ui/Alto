@@ -66,11 +66,14 @@ export const withBudget = <T>(budget: Budget | undefined, fn: () => T): T => (bu
 /** The budget of the request running now, if it has one. */
 export const budgetNow = (): Budget | undefined => requests.getStore();
 
-/** Least recently used first, at most `max` bytes in all; nothing over a quarter of that. */
-class Kept<V> {
+/** Least recently used first, at most `max` bytes in all; nothing over `most` (a quarter of that, unless said). */
+export class Kept<V> {
   #map = new Map<string, [V, number]>();
   #bytes = 0;
-  constructor(private max: number) {}
+  constructor(
+    private max: number,
+    private most = max / 4,
+  ) {}
 
   get bytes() {
     return this.#bytes;
@@ -84,11 +87,12 @@ class Kept<V> {
     return e[0];
   }
 
+  /** `value` kept, at `size` bytes (again, if it's kept already and has grown); one over `most` isn't, and goes. */
   set(key: string, value: V, size: number) {
-    if (size > this.max / 4) return;
     const had = this.#map.get(key);
     if (had) this.#bytes -= had[1];
     this.#map.delete(key);
+    if (size > this.most) return;
     this.#map.set(key, [value, size]);
     this.#bytes += size;
     for (const [k, [, s]] of this.#map) {
@@ -138,7 +142,8 @@ export const bytesOf = (hex: string, out = new Uint8Array(20), at = 0) => {
 const blob = (v: unknown) => (v == null ? undefined : v instanceof Uint8Array ? v : new Uint8Array(v as ArrayBuffer));
 
 export class PackObjects implements PackedObjects {
-  readonly #id = ++stores;
+  /** This store's number in the isolate, what it keeps there is kept under. */
+  readonly id = ++stores;
   readonly #reader = new EntryReader(OBJECT_MAX);
   #paths = new Map<number, string>();
   #ready = false;
@@ -241,7 +246,7 @@ export class PackObjects implements PackedObjects {
    * for the next read, with the bases it was made from, unless `once` (a commit a fetch's walk reads, and no other).
    */
   object(oid: string, once = false): Made {
-    const key = `${this.#id}:${oid}`;
+    const key = `${this.id}:${oid}`;
     const hit = made.get(key);
     if (hit) return hit;
     const chain: Row[] = [];
@@ -257,7 +262,7 @@ export class PackObjects implements PackedObjects {
       chain.push(row);
       if (!row.base) break;
       if (chain.length > CHAIN_MAX) throw new Error(`a chain of deltas past ${CHAIN_MAX} deep: ${oid}`);
-      base = made.get(`${this.#id}:${row.base}`);
+      base = made.get(`${this.id}:${row.base}`);
       if (base) break;
       at = row.base;
     }
@@ -276,7 +281,7 @@ export class PackObjects implements PackedObjects {
         this.spend(bytes.byteLength);
         next = { type: base.type, bytes };
       }
-      if (!(once && k === 0)) made.set(`${this.#id}:${row.oid}`, next, next.bytes.byteLength + 256);
+      if (!(once && k === 0)) made.set(`${this.id}:${row.oid}`, next, next.bytes.byteLength + 256);
       base = next;
     }
     return base!;
@@ -353,7 +358,7 @@ export class PackObjects implements PackedObjects {
   }
 
   #part(path: string, i: number): Uint8Array {
-    const key = `${this.#id}:${path}:${i}`;
+    const key = `${this.id}:${path}:${i}`;
     let part = parts.get(key);
     if (!part) {
       const row = this.sql.exec(`SELECT data FROM git_parts WHERE path = ? AND idx = ?`, path, i).toArray()[0];

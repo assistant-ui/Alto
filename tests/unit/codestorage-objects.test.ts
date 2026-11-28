@@ -152,6 +152,25 @@ function history(commits: number): string {
 
 const objectsOf = (dir: string, ...revs: string[]) => new Set(text(dir, "rev-list", "--objects", ...revs).split("\n").map((l) => l.split(" ")[0]).filter(Boolean));
 
+/** A history of `n` commits made by git fast-import, each a commit of its own (one file, once), pushed in parts of 20k. Its commits, oldest first. */
+async function tiny(n: number) {
+  const dir = tmpDir();
+  sh(dir, ["init", "-q", "-b", "main"]);
+  const lines: string[] = ["blob", "mark :1", "data 2", "x", ""];
+  for (let c = 0; c < n; c++) lines.push("commit refs/heads/main", `committer A <a@x> ${1_700_000_000 + c} +0000`, `data ${String(c).length}`, String(c), ...(c === 0 ? ["M 100644 :1 f"] : []), "");
+  sh(dir, ["fast-import", "--quiet"], lines.join("\n"));
+  const revs = text(dir, "rev-list", "--reverse", "main").split("\n");
+  const w = liveWorker();
+  let prev = ZERO_OID;
+  for (let at = 19_999; ; at += 20_000) {
+    const to = revs[Math.min(at, revs.length - 1)];
+    expect(await push(w, dir, prev, to, prev === ZERO_OID ? [] : [prev])).toContain("ok refs/heads/main");
+    prev = to;
+    if (at >= revs.length - 1) break;
+  }
+  return { w, dir, head: prev, revs };
+}
+
 /**
  * `pack` stored as the server stored packs before the store: the pack and an index, no rows. Its index is git's, for
  * the objects in it (a thin pack's too: git indexes it whole against `base`, then the bases it added are left out).
@@ -497,25 +516,6 @@ describe("a clone of many objects (from the review of AUI-449)", () => {
   const was = { ...FETCH };
   afterEach(() => Object.assign(FETCH, was));
 
-  /** A history of `n` commits made by git fast-import, each a commit of its own (one file, once), pushed in parts of 20k. */
-  async function tiny(n: number) {
-    const dir = tmpDir();
-    sh(dir, ["init", "-q", "-b", "main"]);
-    const lines: string[] = ["blob", "mark :1", "data 2", "x", ""];
-    for (let c = 0; c < n; c++) lines.push("commit refs/heads/main", `committer A <a@x> ${1_700_000_000 + c} +0000`, `data ${String(c).length}`, String(c), ...(c === 0 ? ["M 100644 :1 f"] : []), "");
-    sh(dir, ["fast-import", "--quiet"], lines.join("\n"));
-    const revs = text(dir, "rev-list", "--reverse", "main").split("\n");
-    const w = liveWorker();
-    let prev = ZERO_OID;
-    for (let at = 19_999; ; at += 20_000) {
-      const to = revs[Math.min(at, revs.length - 1)];
-      expect(await push(w, dir, prev, to, prev === ZERO_OID ? [] : [prev])).toContain("ok refs/heads/main");
-      prev = to;
-      if (at >= revs.length - 1) break;
-    }
-    return { w, dir, head: prev };
-  }
-
   it("holds under 10 MB for 40k objects while they're worked out and sent, and past FETCH.objects is refused in git's words", { timeout: 120_000 }, async () => {
     // The review's: 300k tiny commits took 7.7 s and held 178 MB more, the walk's sets of hex ids some 600 bytes a commit.
     const { w, dir, head } = await tiny(40_000);
@@ -562,6 +562,63 @@ describe("a clone of many objects (from the review of AUI-449)", () => {
     expect(gitTakes(got.pack).oids).toEqual(objectsOf(dir, head));
     FETCH.objects = 10_000;
     expect((await fetchPack(w, [head])).said).toContain("ERR this fetch would send more than 10000 objects: fetch a branch at a time");
+  });
+});
+
+describe("a call about a commit no ref reaches, of a history of many commits (from the review of AUI-449)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is answered at once for an id that's no commit here, and for any other once the history is walked, once while the refs stay", { timeout: 300_000 }, async () => {
+    // The review's: of 250k commits, GET /api/tree?commit=<an id> walked them all each time, 2.75 s, as often and as
+    // many at once as anyone asked; a git want of a commit no ref reaches, the same. (COMMITS=250000 for the review's.)
+    const N = Number(process.env.COMMITS ?? 100_000);
+    const { w, dir, head, revs } = await tiny(N);
+    const side = text(dir, "commit-tree", `${head}^{tree}`, "-p", revs[N >> 1], "-m", "side");
+    expect(await push(w, dir, ZERO_OID, side, [head], "side")).toContain("ok refs/heads/side");
+    expect(await push(w, dir, side, ZERO_OID, [], "side")).toContain("ok refs/heads/side");
+    const reads = vi.spyOn(PackObjects.prototype, "object");
+    const ask = async (oid: string) => {
+      const t = performance.now();
+      const res = await w.call(`/api/tree?commit=${oid}`);
+      await res.text();
+      return { status: res.status, ms: performance.now() - t };
+    };
+    const FAST = 50;
+    // An id that's no commit here: no walk, each time.
+    const randoms = [];
+    for (let k = 0; k < 3; k++) randoms.push(await ask(randomBytes(20).toString("hex")));
+    expect(randoms.map((r) => r.status)).toEqual([404, 404, 404]);
+    for (const r of randoms) expect(r.ms).toBeLessThan(FAST);
+    expect(reads).not.toHaveBeenCalled();
+    // A commit no ref reaches, 8 asking at once: the history walked once for them all.
+    let t = performance.now();
+    const first = await Promise.all(Array.from({ length: 8 }, () => ask(side)));
+    const walked = performance.now() - t;
+    expect(first.map((r) => r.status)).toEqual(Array(8).fill(404));
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(N + 1);
+    // From then on, while the refs stay: at once, by the app or by git, again and again.
+    reads.mockClear();
+    const again = [];
+    for (let k = 0; k < 3; k++) again.push(await ask(side));
+    expect(again.map((r) => r.status)).toEqual([404, 404, 404]);
+    for (const r of again) expect(r.ms).toBeLessThan(FAST);
+    t = performance.now();
+    expect((await fetchPack(w, [side], [head])).said).toContain(`ERR upload-pack: not our ref ${side}`);
+    const byGit = performance.now() - t;
+    expect(byGit).toBeLessThan(FAST);
+    expect(reads).not.toHaveBeenCalled();
+    // The deepest commit a ref reaches, too.
+    const deepest = await ask(revs[0]);
+    expect(deepest.status).toBe(200);
+    expect(deepest.ms).toBeLessThan(FAST);
+    console.log(
+      `${N} commits: an id that's no commit ${Math.max(...randoms.map((r) => r.ms)).toFixed(1)} ms at most; a commit no ref reaches, 8 at once ${walked.toFixed(0)} ms (one walk), then ${Math.max(...again.map((r) => r.ms)).toFixed(1)} ms (git: ${byGit.toFixed(1)} ms); the deepest commit ${deepest.ms.toFixed(1)} ms`,
+    );
+    // The refs move: what they reach is found again.
+    expect(await push(w, dir, ZERO_OID, side, [head], "back")).toContain("ok refs/heads/back");
+    expect((await ask(side)).status).toBe(200);
+    expect(await push(w, dir, side, ZERO_OID, [], "back")).toContain("ok refs/heads/back");
+    expect((await ask(side)).status).toBe(404);
   });
 });
 
