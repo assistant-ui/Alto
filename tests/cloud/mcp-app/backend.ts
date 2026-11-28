@@ -1,5 +1,6 @@
-// A test app's LiveWorker that serves MCP at /mcp (tests/cloud/mcp.spec.ts): the MCP TypeScript SDK's server, as an
-// app would write it, bundled by the test into one module. It trusts the platform for who calls: env.appos.caller().
+// A test app's LiveWorker that serves MCP (tests/cloud/mcp.spec.ts): its manifest says appos.mcp, so the platform
+// hands each file's /mcp to onMcp(request), here the MCP TypeScript SDK's server, as an app would write it, bundled by
+// the test into one module. It trusts the platform for who calls: env.appos.caller().
 import { DurableObject } from "cloudflare:workers";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 
@@ -8,9 +9,7 @@ interface Appos {
 }
 
 export class Probe extends DurableObject<{ appos: Appos }> {
-  fetch(request: Request): Promise<Response> | Response {
-    const url = new URL(request.url);
-    if (url.pathname !== "/mcp") return new Response("Not found", { status: 404 });
+  onMcp(request: Request): Promise<Response> | Response {
     const caller = this.env.appos.caller();
     const kv = this.ctx.storage.kv;
     const handler = createMcpHandler(() => {
@@ -21,6 +20,9 @@ export class Probe extends DurableObject<{ appos: Appos }> {
       return server;
     });
     return handler.fetch(request);
+  }
+  fetch(request: Request): Response {
+    return Response.json({ path: new URL(request.url).pathname });
   }
   setNote(text: string) {
     this.ctx.storage.kv.put("note", text);
