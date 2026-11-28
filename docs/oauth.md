@@ -188,8 +188,9 @@ Object and AppEntry `#asWorkspace` in `cloud/worker.ts`. Tests: `tests/unit/work
   not), answers within 2 MB, and asks 6 files at a time. A file past it is left out of `tools/list`, and `describe` or
   a call says which file answered too much.
 - **Ending it:** `DELETE /api/cloud/workspace/agents`, or RFC 7009 with one of its tokens, ends the workspace grant
-  and every grant it linked. A linked grant whose workspace grant is gone is never usable, if ending it on its file
-  failed.
+  and every grant it linked. A linked grant whose workspace grant or attachment is gone (ending it on its file failed:
+  the file didn't answer) is never usable, and the file's Share sheet ends it the next time it lists its agents, once
+  its Workspace says it hangs on nothing (a link under a minute old is left: an attach links the file first).
 - **The person's calls** (ShellEntry, with their session; a device-login CLI's at `/api/cloud/cli/workspace…`):
 
 | | |

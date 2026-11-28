@@ -58,6 +58,8 @@
         "APPOS_TEST_FACET_RESTART_AT": "25",
         // An app's store reads its feeds every 2 s (production: every minute), so the feed suites don't wait.
         "APPOS_TEST_FEED_POLL_MS": "2000",
+        // A workspace's link on a file may be swept from its Share sheet after 1 s (production: LINK_SETTLE_MS, a minute).
+        "APPOS_TEST_LINK_SETTLE_MS": "1000",
         // The test dashboard serves the same public/apps/ files.
         "APPOS_STORE_ORIGIN": "https://appos.assistant-ui.workers.dev"
       },

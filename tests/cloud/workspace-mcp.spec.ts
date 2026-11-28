@@ -217,6 +217,45 @@ test("a workspace reaches the files attached to its agent, of any app, and nothi
   expect((await workspaceOf(ada.shell)).agents).toEqual([]);
 });
 
+test("a link its workspace couldn't end on the file (detached, or the agent ended, while the file didn't answer) comes off the file's Share sheet", async () => {
+  test.setTimeout(90_000);
+  const notesApp = await makeApp({ signer: await newSigner(), version: "1.0.0", backend: notesBackend, appos: { mcp: true } });
+  const ada = await person("ada");
+  const plan = await file(ada.shell, notesApp, "Probe", "Plan");
+  expect((await plan.frame.rpc(plan.liveWorker, "setNote", "x")).status).toBe(200);
+  // The file's own agent, beside the workspace's: its grant stays throughout.
+  const own = await connect(ada.shell, `${DASHBOARD}/${ada.sub}/${encodeURIComponent(plan.name)}/mcp`);
+  await connect(ada.shell, ada.mcp);
+  const agent = (await workspaceOf(ada.shell)).agents[0]!.id;
+  const listed = async () => ((await plan.frame.json(`${plan.liveWorker}/_agents`)).body.agents as { workspace?: boolean }[]).map((a) => a.workspace === true);
+  const json = { "content-type": "application/json" };
+  // Tests only: `unreachable` detaches as when the file's runner doesn't answer, so the grant linked there stays.
+  const detachUnreached = () => ada.shell.fetch("/api/cloud/workspace/files", { method: "DELETE", headers: json, body: JSON.stringify({ agent, app: plan.did, id: plan.id, unreachable: true }) });
+  /** Past APPOS_TEST_LINK_SETTLE_MS (1 s; production: a minute), when a link may be swept. */
+  const settle = () => new Promise((r) => setTimeout(r, 1500));
+
+  // Detached: the workspace has nothing attached, so the file's next listing ends the link left there.
+  expect((await attach(ada.shell, agent, plan)).status).toBe(200);
+  expect((await detachUnreached()).status).toBe(200);
+  await settle();
+  expect(await listed()).toEqual([false]);
+  // Attached again, the new link hangs on the attachment and stays, however old.
+  expect((await attach(ada.shell, agent, plan)).status).toBe(200);
+  await settle();
+  expect(await listed()).toEqual([false, true]);
+  // The agent ended, attached, while the file didn't answer (`unreachable` again): its link is left there, the same.
+  expect((await ada.shell.fetch("/api/cloud/workspace/agents", { method: "DELETE", headers: json, body: JSON.stringify({ id: agent, unreachable: true }) })).status).toBe(200);
+  await settle();
+  expect(await listed()).toEqual([false]);
+  // Only the dead links went: the file's own agent still gets in.
+  const mcp = await fetch(`${DASHBOARD}/${ada.sub}/${encodeURIComponent(plan.name)}/mcp`, {
+    method: "POST",
+    headers: { ...MCP_HEADERS, authorization: `Bearer ${own.access}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }),
+  });
+  expect(mcp.status).toBe(200);
+});
+
 test("Harvest through the workspace answers as through its own /mcp; a viewer's agent reads and can't post", async () => {
   test.setTimeout(120_000);
   const { mcp: harvestMcp } = JSON.parse(readFileSync(join(repoRoot, "apps/harvest/manifest.json"), "utf8")).appos;

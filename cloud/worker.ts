@@ -77,7 +77,7 @@ import {
   type Role,
 } from "../src/lib/live-workers/model";
 import { ShareRoom, shareRoute } from "./share";
-import { AgentGrants, isRefusal, type AgentGrant, type Refusal as AgentRefusal } from "./agents";
+import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "./agents";
 import { OAuthClients } from "./oauth-clients";
 import { oauthRoute } from "./oauth-routes";
 import { OAUTH, capRole, parseResource, parseResourcePath, resourceMetadataUrl, underResource, type Via as OAuthVia } from "./oauth";
@@ -91,6 +91,7 @@ import { storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { invocationLine, type TracedInvocation } from "./invocation-log";
 import { RUNNER_RESET, isCodeReset, resetAnswer, toRunner } from "./runner-reset";
+import { cappedStream, drainRequest, readRequestCapped } from "./bodies";
 import { BlobError, Blobs, type BlobObjects } from "./blobs";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
@@ -152,6 +153,8 @@ export interface Env {
   APPOS_TEST_FACET_RESTART_AT?: string;
   /** Tests only: an app's store reads its feeds this often (ms) instead of FEED_POLL_MS. Refused in production. */
   APPOS_TEST_FEED_POLL_MS?: string;
+  /** Tests only: LINK_SETTLE_MS (ms). Refused in production. */
+  APPOS_TEST_LINK_SETTLE_MS?: string;
   /**
    * The hosted dashboard's origin. Its store-only app folders (dashboard/store.ts)
    * answer 401 to the public, so feeds and bundles there are read through
@@ -256,6 +259,19 @@ function nothingAtAddress(origin: string, pathname: string, invalid = false): Re
 
 /** Set by the runner on its own refusal of an agent's token (the edge answers it as nothing at the address). */
 const AGENT_REFUSED = "x-appos-agent-refused";
+/** Requests at an address whose body AppEntry streamed on to a runner, which reads it (cloud/bodies.ts). */
+const streamedOn = new WeakSet<Request>();
+/**
+ * A grant a workspace linked on a file is this old before the file's Share sheet may sweep it as hanging on nothing
+ * (AppRunner #withoutDeadLinks): an attach links the file first, then notes it in the workspace (tests:
+ * APPOS_TEST_LINK_SETTLE_MS).
+ */
+const LINK_SETTLE_MS = 60_000;
+function linkSettleMs(env: Env): number {
+  const test = env.APPOS_TEST_LINK_SETTLE_MS;
+  if (test && env.APPOS_ENV === "production") throw new Error("APPOS_TEST_LINK_SETTLE_MS is set in production");
+  return test ? Number(test) : LINK_SETTLE_MS;
+}
 function agentRefused(): Response {
   const r = fail("bad-token", "This token's grant is revoked or gone.", 401);
   r.headers.set(AGENT_REFUSED, "1");
@@ -283,7 +299,7 @@ function didFetcher(env: Env) {
   return (u: string) => fetchDidDocument(new URL(u, "https://cloud.invalid"), pf);
 }
 
-/** Reads at most `max` bytes; undefined if the body is bigger. */
+/** Reads at most `max` bytes of a response; undefined if it is bigger. A request's: readRequestCapped (cloud/bodies.ts). */
 async function readCapped(body: ReadableStream<Uint8Array> | null, max: number, declared?: string | null) {
   if (Number(declared) > max) return undefined;
   if (!body) return new Uint8Array();
@@ -310,14 +326,15 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, max: number, 
 }
 
 /**
- * A request's body as bytes for app code, capped at LIMITS.requestBytes (undefined above it; null without a body).
- * Never forward the stream itself: a Worker can't read its request once it has answered, so a body the app leaves
- * unread (Statewire's 423 to a stale /frames lease) fails the runtime's pump after the response ("Can't read from
- * request stream after response has been sent."). Read in full first, nothing is left to pump.
+ * A request's body as bytes for app code, capped at LIMITS.requestBytes (undefined above it, once the rest is read:
+ * cloud/bodies.ts; null without a body). Never forward the stream itself: a Worker can't read its request once it has
+ * answered, so a body the app leaves unread (Statewire's 423 to a stale /frames lease) fails the runtime's pump after
+ * the response ("Can't read from request stream after response has been sent."). Read in full first, nothing is left
+ * to pump.
  */
 async function bodyBytes(request: Request): Promise<BodyInit | null | undefined> {
   if (request.body === null) return null;
-  return (await readCapped(request.body, LIMITS.requestBytes, request.headers.get("content-length"))) as BodyInit | undefined;
+  return (await readRequestCapped(request, LIMITS.requestBytes)) as BodyInit | undefined;
 }
 
 /** GETs a public https URL: no redirects, capped, timed out. */
@@ -867,7 +884,7 @@ export class AppStore extends DurableObject<Env> {
     const url = new URL(request.url);
     const did = url.searchParams.get("did") ?? "";
     if (request.method === "POST" && url.pathname === "/put") {
-      const bytes = await readCapped(request.body, MAX_BUNDLE_BYTES, request.headers.get("content-length"));
+      const bytes = await readRequestCapped(request, MAX_BUNDLE_BYTES);
       if (!bytes) return fail("too-big", "The bundle is over 32 MB.", 413);
       try {
         const record = await this.put(bytes, did);
@@ -1117,11 +1134,14 @@ export class Workspace extends DurableObject<Env> {
       .map((g) => ({ ...g, files: files.list(g.id) }));
   }
 
-  /** The person ends an agent: its tokens are refused from the next request on, and its files' linked grants end. */
-  async revoke(id: string): Promise<boolean> {
+  /**
+   * The person ends an agent: its tokens are refused from the next request on, and its files' linked grants end.
+   * `unreachable`, tests only: as when its files' runners don't answer, their linked grants stay there.
+   */
+  async revoke(id: string, unreachable = false): Promise<boolean> {
     const g = this.#grants().revoke(id);
     if (!g) return false;
-    await this.#ended(g);
+    await this.#ended(g, unreachable && this.env.APPOS_ENV === "test");
     return true;
   }
 
@@ -1142,10 +1162,23 @@ export class Workspace extends DurableObject<Env> {
     return this.#files().detach(id, app, lw);
   }
 
+  /**
+   * Whether the grant a file holds for this workspace (`grant`, linked from workspace grant `id`) still hangs on
+   * something: that agent here, live, with that file attached through that very grant. A file whose unlink never
+   * reached it (#ended, a detach) asks when it lists its agents, and ends the link when it doesn't.
+   */
+  holds(id: string, app: string, lw: string, grant: string): boolean {
+    if (!this.agent(id)) return false;
+    return this.#files()
+      .list(id)
+      .some((a) => a.app === app && a.id === lw && a.grant === grant);
+  }
+
   /** An agent's grant ended: so do the grants linked on its files (best effort; each is usable only through it). */
-  async #ended(g: AgentGrant) {
+  async #ended(g: AgentGrant, unreachable = false) {
     log("agent-revoked", { workspace: true, via: g.via });
-    for (const f of this.#files().drop(g.id)) await unlinkFile(this.ctx.exports, f, g.id);
+    const files = this.#files().drop(g.id);
+    if (!unreachable) for (const f of files) await unlinkFile(this.ctx.exports, f, g.id);
   }
 }
 
@@ -1413,7 +1446,12 @@ export class AppRunner extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const started = Date.now();
     const hook = request.headers.get("x-appos-hook");
-    if (hook !== null) return this.#webhook(request, hook);
+    if (hook !== null) {
+      // Refused before its body is read (no such hook, the rate): read first, as below.
+      const res = await this.#webhook(request, hook);
+      await drainRequest(request);
+      return res;
+    }
     let call: Call;
     try {
       call = JSON.parse(request.headers.get("x-appos-call") ?? "");
@@ -1426,6 +1464,9 @@ export class AppRunner extends DurableObject<Env> {
       if (isCodeReset(e)) return resetAnswer();
       return fail(e instanceof UpgradeFailed ? "upgrade-failed" : "backend-error", e instanceof Error ? e.message : String(e), 500);
     });
+    // Answered before its body was looked at (a refusal, a Content-Length over a limit): the body is read first, so
+    // the edge's stream of it ends whole and the answer reaches the client (cloud/bodies.ts).
+    await drainRequest(request);
     log("request", {
       app: call.app,
       kind: call.target.kind,
@@ -1583,22 +1624,12 @@ export class AppRunner extends DurableObject<Env> {
     const pushLimit = call.agent?.gitPush && writer && request.method === "POST" && target.path === "/git-receive-pack" ? this.#running()?.openWeb?.maxBody : undefined;
     const tooBig = (limit: number) => fail("too-big", limit === LIMITS.requestBytes ? "Request bodies are capped at 1 MB." : `Pushes to this file are capped at ${limit} bytes.`, 413);
     let body: BodyInit | null | undefined;
-    let over = false;
+    // Streamed, cut at the push's limit: past it, the rest is read before the 413 (cloud/bodies.ts).
+    let capped: ReturnType<typeof cappedStream> | undefined;
     if (pushLimit && pushLimit > LIMITS.requestBytes) {
       if (Number(request.headers.get("content-length")) > pushLimit) return tooBig(pushLimit);
-      let seen = 0;
-      body =
-        request.body?.pipeThrough(
-          new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, ctrl) {
-              seen += chunk.byteLength;
-              if (seen > pushLimit) {
-                over = true;
-                ctrl.error(new Error("The request body is over this file's limit."));
-              } else ctrl.enqueue(chunk);
-            },
-          }),
-        ) ?? null;
+      capped = request.body ? cappedStream(request.body, pushLimit) : undefined;
+      body = capped?.stream ?? null;
       // A streamed body goes once: attach the facet first, so #withFacet's one retry never needs it again.
       if (body) await this.#withFacet((facet) => facet.__apposSize());
     } else {
@@ -1611,12 +1642,14 @@ export class AppRunner extends DurableObject<Env> {
     try {
       res = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
     } catch (e) {
-      if (over && pushLimit) return tooBig(pushLimit);
+      await capped?.rest();
+      if (capped?.over()) return tooBig(pushLimit!);
       throw e;
     }
-    if (over && pushLimit) {
+    if (capped?.over()) {
       await res.body?.cancel().catch(() => {});
-      return tooBig(pushLimit);
+      await capped.rest();
+      return tooBig(pushLimit!);
     }
     if (write) this.#noteChange();
     // An agent's event stream ends when its token does (its WebSockets: docs/oauth.md, "At a file's address").
@@ -2712,7 +2745,7 @@ export class AppRunner extends DurableObject<Env> {
     const n = rate?.minute === minute ? rate.n + 1 : 1;
     this.#kv.put("hook-rate", { minute, n });
     if (n > LIMITS.webhooksPerMinute) return fail("rate-limited", "Too many webhook deliveries; try again in a minute.", 429, {});
-    const body = await readCapped(request.body, LIMITS.requestBytes, request.headers.get("content-length"));
+    const body = await readRequestCapped(request, LIMITS.requestBytes);
     if (!body) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
     const headers = new Headers();
     for (const [k, v] of request.headers) {
@@ -2803,24 +2836,11 @@ export class AppRunner extends DurableObject<Env> {
     const write = request.method !== "GET" && request.method !== "HEAD";
     if (write && (await this.#overQuota())) return fail("storage-full", `This live file is over its ${LIMITS.storageBytes >> 20} MB storage quota.`, 507);
     if (Number(request.headers.get("content-length")) > limit) return tooBig();
-    let over = false;
-    let body: ReadableStream<Uint8Array> | null = null;
-    if (write && request.body) {
-      let seen = 0;
-      body = request.body.pipeThrough(
-        new TransformStream<Uint8Array, Uint8Array>({
-          transform(chunk, ctrl) {
-            seen += chunk.byteLength;
-            if (seen > limit) {
-              over = true;
-              ctrl.error(new Error("The request body is over this file's limit."));
-            } else ctrl.enqueue(chunk);
-          },
-        }),
-      );
-      // A streamed body goes once: attach the facet first, so #withFacet's one retry never needs it again.
-      await this.#withFacet((facet) => facet.__apposSize());
-    }
+    // Streamed, cut at the build's limit: past it, the rest is read before the 413 (cloud/bodies.ts).
+    const capped = write && request.body ? cappedStream(request.body, limit) : undefined;
+    const body = capped?.stream ?? null;
+    // A streamed body goes once: attach the facet first, so #withFacet's one retry never needs it again.
+    if (capped) await this.#withFacet((facet) => facet.__apposSize());
     if (write) await this.#changesFirst();
     // What changed in who may come in reaches the app before this request does.
     await this.#deliverAccess();
@@ -2836,11 +2856,13 @@ export class AppRunner extends DurableObject<Env> {
     try {
       res = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
     } catch (e) {
-      if (over) return tooBig();
+      await capped?.rest();
+      if (capped?.over()) return tooBig();
       throw e;
     }
-    if (over) {
+    if (capped?.over()) {
       await res.body?.cancel().catch(() => {});
+      await capped.rest();
       return tooBig();
     }
     if (write) this.#noteChange();
@@ -2923,7 +2945,7 @@ export class AppRunner extends DurableObject<Env> {
   async #agentsCall(request: Request, call: Call, user: string, isOwner: boolean): Promise<Response> {
     if (call.via || call.agent) return fail("forbidden", "Agents are managed in appOS's Share sheet.", 403);
     const agents = this.#agents();
-    if (request.method === "GET") return json({ agents: agents.list().filter((g) => isOwner || g.user === user) });
+    if (request.method === "GET") return json({ agents: await this.#withoutDeadLinks(agents.list().filter((g) => isOwner || g.user === user)) });
     if (request.method !== "DELETE") return fail("method", "GET or DELETE.", 405);
     const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
     const g = typeof body?.id === "string" ? agents.get(body.id) : undefined;
@@ -2932,6 +2954,37 @@ export class AppRunner extends DurableObject<Env> {
     agents.revoke(g.id);
     await this.#agentGone(g);
     return json({ revoked: g.id });
+  }
+
+  /**
+   * The Share sheet's agents less the links that hang on nothing: a grant a workspace linked here whose agent there
+   * ended, or whose attachment went, while this file couldn't be reached (Workspace #ended, a detach: unlinkFile is
+   * best effort). Each is asked of its person's Workspace and revoked here when it says so. A link younger than
+   * LINK_SETTLE_MS is left alone (a file is linked before the workspace notes it attached), and so is one whose
+   * Workspace doesn't answer. Only ever takes access away.
+   */
+  async #withoutDeadLinks(shown: AgentView[]): Promise<AgentView[]> {
+    const meta = this.#meta();
+    const settled = Date.now() - linkSettleMs(this.env);
+    const linked = shown.flatMap((v) => {
+      const g = v.workspace ? this.#agents().get(v.id) : undefined;
+      return g?.workspace !== undefined && g.at <= settled ? [g] : [];
+    });
+    if (!meta || !linked.length) return shown;
+    const lw = this.#id(meta);
+    const dead = new Set<string>();
+    await Promise.all(
+      linked.map(async (g) => {
+        const held: boolean = await this.ctx.exports.Workspace.getByName(g.user)
+          .holds(g.workspace!, meta.app, lw, g.id)
+          .catch(() => true);
+        if (held || !this.#agents().revoke(g.id)) return;
+        dead.add(g.id);
+        log("agent-link-swept", { app: meta.app });
+        await this.#agentGone(g);
+      }),
+    );
+    return shown.filter((v) => !dead.has(v.id));
   }
 
   /**
@@ -3304,6 +3357,15 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    * Nothing a client sent as x-appos-* goes on.
    */
   async #atAddress(request: Request, url: URL): Promise<Response> {
+    const res = await this.#atAddressFor(request, url);
+    // Answered here before its body was looked at (a refusal, a Content-Length over the limit): the body is read
+    // first, so the answer reaches the client on a connection that is still whole (cloud/bodies.ts). A body streamed
+    // on to a file's runner is the runner's to read.
+    if (!streamedOn.has(request)) await drainRequest(request);
+    return res;
+  }
+
+  async #atAddressFor(request: Request, url: URL): Promise<Response> {
     const h = request.headers;
     const origin = shellOrigins(this.env)[0] ?? "";
     const pathname = url.pathname.slice(`${API_PREFIX}at`.length);
@@ -3334,6 +3396,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }
     headers.set("x-appos-call", JSON.stringify(call));
     const write = request.method !== "GET" && request.method !== "HEAD";
+    if (write) streamedOn.add(request);
     const res: Response = await toRunner(
       () => this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)),
       () => new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
@@ -3429,9 +3492,19 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (sub.length === 1 && sub[0]!.toLowerCase() === "mcp" && !(raw.length === 1 && raw[0] === "mcp")) return refused();
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path: `/${raw.join("/")}` };
     // git's push at the repository itself (…/<name>.git/git-receive-pack): its pack may be far over 1 MB. The runner
-    // takes it up to the limit the build declares for git (appos.openWeb.maxBody). Every other request: 1 MB.
+    // takes it, streamed, up to the limit the build declares for git (appos.openWeb.maxBody) once it knows the role.
+    // Every other request's body is read here, up to 1 MB, and goes on whole.
     const gitPush = request.method === "POST" && parseGitAddress(pathname)?.route === "/git-receive-pack" && hit.rest.length === 1;
-    if (!gitPush && Number(request.headers.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    const write = request.method !== "GET" && request.method !== "HEAD";
+    let body: BodyInit | null = null;
+    if (write && gitPush) {
+      body = request.body;
+      streamedOn.add(request);
+    } else if (write && request.body) {
+      const bytes = await readRequestCapped(request, LIMITS.requestBytes);
+      if (!bytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+      body = bytes as BodyInit;
+    }
     // How it came (via) is the grant's to say (AppRunner #handle), not the token's.
     const call: Call = {
       app: hit.app,
@@ -3444,10 +3517,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // As the shell's: no credentials, nothing the platform sets.
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));
-    const write = request.method !== "GET" && request.method !== "HEAD";
+    // A body read here goes on with its own length.
+    if (body instanceof Uint8Array) for (const k of ["content-length", "transfer-encoding"]) headers.delete(k);
     const res: Response = await toRunner(
       () => this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)),
-      () => new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
+      () => new Request(url, { method: request.method, headers, body, redirect: "manual" }),
     );
     if (res.headers.get(AGENT_REFUSED) !== null) {
       await res.body?.cancel().catch(() => {});
@@ -3807,7 +3881,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const str = (k: string) => (typeof body?.[k] === "string" ? (body[k] as string) : "");
     if (path === "/workspace/agents" && request.method === "DELETE") {
-      return (await ws.revoke(str("id"))) ? json({ revoked: str("id") }) : fail("no-agent", "No such agent in your workspace.", 404);
+      // Tests only (`unreachable`): as when its files' runners don't answer (AppRunner #withoutDeadLinks).
+      const unreachable = this.env.APPOS_ENV === "test" && body?.unreachable === true;
+      return (await ws.revoke(str("id"), unreachable)) ? json({ revoked: str("id") }) : fail("no-agent", "No such agent in your workspace.", 404);
     }
     if (path !== "/workspace/files" || (request.method !== "POST" && request.method !== "DELETE")) return fail("not-found", "Not found", 404);
     const agent: { id: string; client: string; name: string; kind: "cimd" | "dcr"; resource: string } | undefined = await ws.agent(str("agent"));
@@ -3818,7 +3894,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (request.method === "DELETE") {
       const gone: Attachment | undefined = await ws.detach(agent.id, app, str("id"));
       if (!gone) return fail("not-attached", "That file isn't attached to this agent.", 404);
-      await unlinkFile(exports, gone, agent.id);
+      // Tests only: as when the file's runner doesn't answer, its linked grant stays there (AppRunner #withoutDeadLinks).
+      const unreachable = this.env.APPOS_ENV === "test" && body?.unreachable === true;
+      if (!unreachable) await unlinkFile(exports, gone, agent.id);
       return json({ detached: gone });
     }
     const runner = exports.AppRunner.getByName(instanceName(app, { kind: "actor", className: ref.name, name: ref.key, path: "/" }));
@@ -3902,7 +3980,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (sec && request.method === "POST") {
       const did = decodeURIComponent(sec[1]);
       if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
-      const raw = await readCapped(request.body, 256 * 1024, request.headers.get("content-length"));
+      const raw = await readRequestCapped(request, 256 * 1024);
       if (!raw) return fail("too-big", "Secrets are capped at 64 KB.", 413);
       try {
         const { secrets, iat } = await verifySecrets(JSON.parse(new TextDecoder().decode(raw)), did, { fetcher: didFetcher(this.env) });
@@ -4127,7 +4205,7 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
 async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
   const account = exports.AiAccount.getByName(user);
   const body = async () => {
-    const raw = await readCapped(request.body, 4 * 1024 * 1024, request.headers.get("content-length"));
+    const raw = await readRequestCapped(request, 4 * 1024 * 1024);
     if (!raw) throw new SyntaxError("too big");
     return JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
   };
