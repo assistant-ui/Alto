@@ -59,12 +59,17 @@ export class BodyTooLarge extends Error {
 /** The body says gzip and isn't, stops short, or is more than one gzip member. */
 export class BadGzip extends Error {}
 
-/** The body came too slowly: past its deadline in all, or too long without a byte. `head` is what came of it first (up to 64 KB, as sent). */
+/**
+ * The body came too slowly: past its deadline in all, or too long without a byte. `head` is what came of it first (up
+ * to 64 KB, as sent); `placed`: past the deadline a place set (Past.withinMs), so a smaller body is what would fit.
+ */
 export class BodyTooSlow extends Error {
   readonly head: Uint8Array;
-  constructor(message: string, head: Uint8Array) {
+  readonly placed: boolean;
+  constructor(message: string, head: Uint8Array, placed = false) {
     super(message);
     this.head = head;
+    this.placed = placed;
   }
 }
 
@@ -109,8 +114,9 @@ async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: 
     clearTimeout(timer);
   }
   await reader.cancel("too slow").catch(() => {});
-  const why = Date.now() - start >= deadline.totalMs ? (deadline.late ?? `took more than ${deadline.totalMs / 1000} s to arrive`) : `went ${deadline.idleMs / 1000} s without a byte`;
-  throw new BodyTooSlow(`This request's body ${why}.`, head());
+  const past = Date.now() - start >= deadline.totalMs;
+  const why = past ? (deadline.late ?? `took more than ${deadline.totalMs / 1000} s to arrive`) : `went ${deadline.idleMs / 1000} s without a byte`;
+  throw new BodyTooSlow(`This request's body ${why}.`, head(), past && deadline.late !== undefined);
 }
 
 /**

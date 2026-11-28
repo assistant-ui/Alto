@@ -321,16 +321,18 @@ describe("indexing a pack", () => {
     }
   });
 
-  it("stores a pack whose objects a repository reads, and a thin pack's deltas on objects it holds already, whole", async () => {
+  it("stores a pack whose objects a repository reads, and (where one is taken) a thin pack's deltas on objects it holds already, whole", async () => {
     const fs = new RepoFs(async () => {});
     const repo = await Repo.open(fs);
     const head = sh(dir, ["rev-parse", "HEAD"]).toString().trim();
     const older = gitPack(dir, "HEAD~10", ["--delta-base-offset"]);
     expect(oidsOf(await repo.storePack(older.pack))).toEqual(older.oids);
-    // On top: a thin pack, its deltas on objects outside it, as `git push` sends to a server that allows them.
+    // On top: a thin pack, its deltas on objects outside it, as `git push` sends to a server that allows them. The
+    // server takes none (THIN_MAX); one let through is made whole.
     const thin = packOfRevs(dir, `HEAD\n^HEAD~10`, ["--delta-base-offset", "--thin"]);
     expect(thin.byteLength).toBeLessThan(packOfRevs(dir, `HEAD\n^HEAD~10`, ["--delta-base-offset"]).byteLength);
-    const idx = await repo.storePack(thin);
+    await expect(repo.storePack(thin)).rejects.toThrow(new PackError("a thin pack isn't taken here: push it whole (without --thin)"));
+    const idx = await repo.storePack(thin, { thinMax: Infinity });
     expect(dec(await repo.read(head, "file1.txt"))).toBe(readFileSync(join(dir, "file1.txt"), "utf8"));
     expect((await repo.readCommit(head)).commit.message).toBe("commit 29\n");
     // Stored whole, as git index-pack --fix-thin stores one: the bases it found here added, so git's index-pack takes
@@ -378,7 +380,8 @@ describe("indexing a pack", () => {
         content = next;
       }
       tip = await id(content);
-      await repo.storePack(await packOf(entries));
+      // Thin packs, let through (the server takes none: THIN_MAX).
+      await repo.storePack(await packOf(entries), { thinMax: Infinity });
     }
     expect(Buffer.from(await repo.readBlob(hex(tip!))).equals(Buffer.from(content))).toBe(true);
     const packs = (await fs.promises.readdir(`${GITDIR}/objects/pack`)).filter((f) => f.endsWith(".pack"));

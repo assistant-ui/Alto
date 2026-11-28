@@ -544,13 +544,13 @@ describe("reading", () => {
     expect((await (await w.call(`/api/file?commit=${commit}&path=tip.bin`)).arrayBuffer()).byteLength).toBe(64 * 1024);
   });
 
-  it("an object two packs hold is read from the one it's least deep in: a chain grown a thin push at a time stays a push deep", async () => {
+  it("an object two packs hold is read from the one it's least deep in: a chain grown a push at a time stays a push deep; a thin push is refused", async () => {
     const w = liveWorker();
     const src = tmpDir();
     sh(src, ["init", "-q", "-b", "main"]);
     let from = ZERO_OID;
     const pushed: string[] = [];
-    // 8 pushes of 10 commits each changing one 30 KB file, each but the first a thin pack on the one before.
+    // 8 pushes of 10 commits each changing one 30 KB file, each a whole pack (a thin one is refused, AUI-483).
     const lines = Array.from({ length: 1000 }, (_, i) => `line ${i} ${"y".repeat(20)}`);
     for (let p = 0; p < 8; p++) {
       for (let c = 0; c < 10; c++) {
@@ -560,7 +560,12 @@ describe("reading", () => {
         sh(src, ["commit", "-q", "-m", `${p}.${c}`]);
       }
       const head = text(src, "rev-parse", "HEAD");
-      expect(await push(w, src, from, head, pushed, "main", pushed.length ? ["--thin"] : [])).toContain("ok refs/heads/main");
+      if (pushed.length) {
+        const thin = await push(w, src, from, head, pushed, "main", ["--thin"]);
+        expect(thin).toContain("unpack a thin pack isn't taken here: push it whole (without --thin)");
+        expect(thin).toContain("ng refs/heads/main unpacker error");
+      }
+      expect(await push(w, src, from, head, pushed, "main")).toContain("ok refs/heads/main");
       pushed.push((from = head));
     }
     expect(Number(w.rows(`SELECT MAX(depth) AS d FROM git_objects`)[0].d)).toBeLessThanOrEqual(10);

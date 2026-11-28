@@ -601,7 +601,7 @@ describe("the place for a large push (from the review of AUI-483)", () => {
     const t = performance.now();
     const res = await liveWorker(undefined, "mallory").call("/git-receive-pack", { method: "POST", body: slow, duplex: "half" } as RequestInit);
     const said = new TextDecoder().decode(new Uint8Array(await res.arrayBuffer()));
-    expect(said).toContain(`unpack the push took more than 0.3 s to arrive past ${GIT_PUSH_SMALL / MB} MB. Push again.`);
+    expect(said).toContain(`unpack the push took more than 0.3 s to arrive past ${GIT_PUSH_SMALL / MB} MB. Push fewer commits at a time.`);
     expect(said).toContain("ng refs/heads/main too slow");
     expect(performance.now() - t).toBeLessThan(2000);
     expect([largePushes.size, pushes.size]).toEqual([0, 0]);

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { constants, createGzip, gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { BodyTooLarge, GIT_PUSH_MAX, GIT_PUSH_SMALL, readBody } from "../../apps/codestorage/backend/body";
+import { BodyTooLarge, GIT_PUSH_MAX, readBody } from "../../apps/codestorage/backend/body";
 import { THIN_MAX } from "../../apps/codestorage/src/git";
 
 const MB = 1024 * 1024;
@@ -167,8 +167,8 @@ it("the manifest lets a push a megabyte past the push cap through, so CodeStorag
   expect(manifest.appos.openWeb.maxBody).toBe(GIT_PUSH_MAX + MB);
 });
 
-it("a thin pack is at most what a push brings without the place for a large one", () => {
-  expect(THIN_MAX).toBe(GIT_PUSH_SMALL);
+it("no thin pack is taken (the server says no-thin, which git honours)", () => {
+  expect(THIN_MAX).toBe(0);
 });
 
 it("plain node imports it as it is (node strips types, and only that: no parameter properties)", () => {

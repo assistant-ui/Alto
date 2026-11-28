@@ -742,7 +742,7 @@ export async function indexPack(
   let fixedBytes = 0;
   /** `oid` from the repository, if it holds it: at most OUTSIDE_MAX looks a pack, each counted, and at most `max` bytes of what they find. */
   const lookUp = async (oid: string): Promise<Held | undefined> => {
-    if (pack.byteLength > thinMax) throw new PackError(`a thin pack is at most ${mb(thinMax, Math.floor)} here: push it whole (without --thin)`);
+    if (pack.byteLength > thinMax) throw new PackError(`${thinMax ? `a thin pack is at most ${mb(thinMax, Math.floor)} here` : "a thin pack isn't taken here"}: push it whole (without --thin)`);
     if (++lookups > OUTSIDE_MAX) throw new PackError(`this pack's deltas look for objects outside it more than ${OUTSIDE_MAX} times: push it whole (without --thin)`);
     spend(0, 1);
     const got = await external(oid);

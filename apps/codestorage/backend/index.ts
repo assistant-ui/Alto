@@ -329,7 +329,11 @@ export class Repo extends DurableObject<Env> {
         return await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX, deadline, past);
       } catch (e) {
         if (e instanceof NoPlaceForBody) return push ? refusePush(e.head, LARGE_BUSY, "busy") : refuseFetch(BUSY);
-        if (e instanceof BodyTooSlow) return push ? refusePush(e.head, `${e.message.replace(/^This request's body/, "the push")} Push again.`, "too slow") : refuseFetch(e.message);
+        if (e instanceof BodyTooSlow) {
+          // Past the large one's deadline, pushing again won't help a slow uplink; a smaller push will.
+          const next = e.placed ? "Push fewer commits at a time." : "Push again.";
+          return push ? refusePush(e.head, `${e.message.replace(/^This request's body/, "the push")} ${next}`, "too slow") : refuseFetch(e.message);
+        }
         if (e instanceof BodyTooLarge && push) {
           const sized = e.message === new BodyTooLarge(e.max).message;
           return refusePush(e.head, sized ? `this push is over ${GIT_PUSH_MAX / MB} MB, the most one may bring here: push fewer commits at a time` : e.message, "too big");
