@@ -117,6 +117,13 @@ export function takeStartPath(id: string): string | undefined {
   startPaths.delete(id);
   return p;
 }
+/**
+ * A launch that ended before its app ran gives its start path back to the next one, unless a newer one is set:
+ * a share link closes the file's open tab and opens it again, and the closing frame can launch first.
+ */
+export function returnStartPath(id: string, path: string) {
+  if (!startPaths.has(id)) startPaths.set(id, path);
+}
 
 const infos = new Map<string, TabInfo>();
 const infoListeners = new Set<() => void>();

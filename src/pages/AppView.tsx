@@ -10,7 +10,7 @@ import {
 } from "../lib/apps";
 import { launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { loadAccount, signIn, useAccount, type Account } from "../lib/cloud";
-import { closeTab, getTabs, openTab, setTabInfo, takeStartPath, useTabInfo, useTabs } from "../lib/tabs";
+import { closeTab, getTabs, openTab, returnStartPath, setTabInfo, takeStartPath, useTabInfo, useTabs } from "../lib/tabs";
 import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
 import { can } from "../lib/wm";
 import { updateApp } from "../lib/apps";
@@ -208,7 +208,8 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
     const run = takeover;
     setTakeover(false);
     const startPath = takeStartPath(id);
-    return launch(
+    let ran = false;
+    const stop = launch(
       frame.current,
       app,
       {
@@ -217,6 +218,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
           setErrorCode(code);
         },
         onAppLoaded: (t) => {
+          ran = true;
           setTiming(t);
           setLoaded(true);
         },
@@ -226,6 +228,11 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
       },
       { takeover: run, startPath, liveFile: liveFile, pinchToCanvas: !!windowed },
     );
+    return () => {
+      stop();
+      // Closed before the app ran (a share link reopening its tab): the next launch lands on the link instead.
+      if (startPath && !ran) returnStartPath(id, startPath);
+    };
     // `takeover` is read once per launch; a generation bump starts it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app, generation]);
