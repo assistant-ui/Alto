@@ -29,7 +29,7 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
-import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, GIT_PUSH_SMALL, NoPlaceForBody, perSecond, readBody, readHead } from "./body";
+import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, GIT_PUSH_SMALL, NoPlaceForBody, perSecond, readBody, readHead, type Deadline } from "./body";
 import { BUSY, HEAVY, heavy, inTurn, largePushes, negotiations, NoTurn, pushes, sending, type Place } from "./gate";
 import { objectsToSend, packOf } from "./fetch";
 import { Reach, StillWalking } from "./reach";
@@ -334,7 +334,7 @@ export class Repo extends DurableObject<Env> {
     if (access instanceof Response) return access;
     const { user } = access;
     // A fetch's negotiation is a few KB: it has a short deadline of its own, so a slow one holds its place briefly.
-    const deadline = { totalMs: push ? HEAVY.bodyMs : HEAVY.negotiationMs, idleMs: HEAVY.idleMs, minRate: HEAVY.minRate, graceMs: HEAVY.graceMs };
+    const deadline: Deadline = { totalMs: push ? HEAVY.bodyMs : HEAVY.negotiationMs, idleMs: HEAVY.idleMs, minRate: HEAVY.minRate, graceMs: HEAVY.graceMs };
     /** A fetch's place for a negotiation past HEAVY.negotiationSmall, or a push's past GIT_PUSH_SMALL, if it took one. */
     let place: Place | undefined;
     const past = push
@@ -370,6 +370,9 @@ export class Repo extends DurableObject<Env> {
       const refuse = async () => refusePush(await readHead(request, PUSH_HEAD_MAX, hasCommands, { totalMs: 5_000, idleMs: 5_000 }), BUSY, "busy");
       const inHand = await pushes.take(user);
       if (!inHand) return refuse();
+      // Its place lasts as long as the push may from here: the body's wait for its next part, then a turn's wait and
+      // the turn (gate.ts, `pushes`), so it's free again soon if this LiveWorker is aborted while the body comes.
+      deadline.onWait = (ms) => inHand.renew(ms + HEAVY.waitMs + HEAVY.leaseMs);
       try {
         const body = await read();
         if (body instanceof Response) return body;

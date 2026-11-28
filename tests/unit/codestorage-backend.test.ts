@@ -461,6 +461,50 @@ describe("heavy work, one at a time across the isolate's repositories", () => {
     expect(performance.now() - t).toBeLessThan(1_000);
   });
 
+  it("a push whose LiveWorker is aborted as its body trickles in (its file deleted) gives its place back within HEAVY.idleMs + waitMs + leaseMs of its last byte, not 3 minutes after it took it", async () => {
+    // From AUI-503: a few bytes, then the file deleted, and the place was held for all of HEAVY.bodyMs + waitMs +
+    // leaseMs, so three people doing it every 3 minutes held every place. Here time goes on (Date) but none of the
+    // request's own timers run, as for a LiveWorker aborted.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      let give: ((bytes: Uint8Array) => void) | undefined;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull: (c) =>
+            new Promise<void>((r) => {
+              give = (bytes) => {
+                give = undefined;
+                c.enqueue(bytes);
+                r();
+              };
+            }),
+        },
+        { highWaterMark: 0 },
+      );
+      /** Until the request waits for the body's next part. */
+      const asked = async () => {
+        for (let i = 0; i < 1000 && !give; i++) await new Promise((r) => setImmediate(r));
+        expect(give).toBeDefined();
+      };
+      void liveWorker(undefined, "mallory").call("/git-receive-pack", { method: "POST", body });
+      await asked();
+      give!(concat([pkt(`${ZERO_OID} ${"1".repeat(40)} refs/heads/main\0report-status\n`), FLUSH]));
+      await asked();
+      vi.setSystemTime(Date.now() + 3_000);
+      give!(new Uint8Array(1));
+      await asked();
+      const last = Date.now();
+      expect(pushes.size).toBe(1);
+      // Held while a push that went on could still be at it: its body in, waiting for its turn.
+      vi.setSystemTime(last + HEAVY.waitMs);
+      expect(pushes.size).toBe(1);
+      vi.setSystemTime(last + HEAVY.idleMs + HEAVY.waitMs + HEAVY.leaseMs + 1);
+      expect(pushes.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   /** A clock a test moves; a sleep started while `stuck` never ends (its request's LiveWorker aborted). */
   function fakeClock() {
     let t = 0;

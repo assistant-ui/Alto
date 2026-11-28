@@ -71,8 +71,8 @@ export const HEAVY = {
   negotiationMs: 10_000,
 };
 
-/** A place held: gives it back; `renew()` starts its lease again. */
-export type Place = (() => void) & { renew(): void };
+/** A place held: gives it back; `renew(ms)` starts its lease again, `ms` long (or as long as its places' leases are). */
+export type Place = (() => void) & { renew(ms?: number): void };
 
 const POLL_MS = 25;
 /** A waiter not seen looking again for this long has stopped (a request's CPU can hold every other off for 5 s). */
@@ -185,7 +185,7 @@ export class Slots {
     if (this.#held.size >= most || [...this.#held].filter((l) => l.user === user).length >= perUser) return undefined;
     const lease = { user, until: this.clock.now() + leaseMs };
     this.#held.add(lease);
-    return Object.assign(() => void this.#held.delete(lease), { renew: () => void (lease.until = this.clock.now() + this.limits().leaseMs) });
+    return Object.assign(() => void this.#held.delete(lease), { renew: (ms = this.limits().leaseMs) => void (lease.until = this.clock.now() + ms) });
   }
 
   /** A place for `user` now, without waiting for one; undefined if there's none. */
@@ -218,11 +218,17 @@ export class Slots {
 /** The isolate's gate for heavy work. */
 export const heavy = new Gate(HEAVY);
 
-/** The isolate's places for pushes in hand: each lasts as long as a push may (its body, its wait, its turn). */
+/**
+ * The isolate's places for pushes in hand. Each lasts as long as what's left of its push may: as each part of its body
+ * is waited for, it's renewed to the most that wait may last (index.ts, Deadline.onWait), then its wait for a turn and
+ * its turn. So one whose LiveWorker is aborted as its body comes (its file deleted) is free again within
+ * HEAVY.idleMs + waitMs + leaseMs (70 s) of its last byte, sooner as it falls behind HEAVY.minRate, where it was held
+ * HEAVY.bodyMs + waitMs + leaseMs (3 minutes) from when it was taken; and never later than that.
+ */
 export const pushes = new Slots(() => ({
   most: HEAVY.pushes,
   perUser: HEAVY.pushesPerUser,
-  leaseMs: HEAVY.bodyMs + HEAVY.waitMs + HEAVY.leaseMs,
+  leaseMs: HEAVY.idleMs + HEAVY.waitMs + HEAVY.leaseMs,
   waitMs: HEAVY.waitMs,
   waitingPerUser: HEAVY.queuePerUser,
 }));

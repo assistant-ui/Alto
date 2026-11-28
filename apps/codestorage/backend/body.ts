@@ -77,7 +77,9 @@ export class BodyTooSlow extends Error {
 /**
  * How long a body may take to arrive in all, and how long it may go without a byte. `late`: what's said past `totalMs`.
  * `minRate`: past its first `graceMs`, it must have come at that many bytes a second on average (each byte that comes
- * puts its deadline 1/minRate s later), so one trickled in is cut off soon, however steadily it comes.
+ * puts its deadline 1/minRate s later), so one trickled in is cut off soon, however steadily it comes. `onWait`: told,
+ * as each part is waited for, the most that wait may last (the next part, the end, or the body cut off by then), so
+ * what's held for the body can end when the body would at the latest.
  */
 export interface Deadline {
   totalMs: number;
@@ -85,6 +87,7 @@ export interface Deadline {
   late?: string;
   minRate?: number;
   graceMs?: number;
+  onWait?: (ms: number) => void;
 }
 
 /** `rate` bytes a second, as said. */
@@ -120,8 +123,10 @@ async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: 
   const left = Math.min(total, rated) - Date.now();
   // Which deadline the timer is for, known as it's set: a timer may fire a millisecond before Date.now() says it's due.
   const past = left <= deadline.idleMs;
+  const wait = Math.max(0, past ? left : deadline.idleMs);
+  deadline.onWait?.(wait);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), Math.max(0, past ? left : deadline.idleMs))));
+  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), wait)));
   try {
     const got = await Promise.race([reader.read(), late]);
     if (got !== "late") return got;
