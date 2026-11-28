@@ -101,8 +101,11 @@ export interface VersionMeta {
 export interface Change {
   seq: number;
   at: number;
-  kind: "proposed" | "revised" | "returned" | "acknowledged" | "rejected" | "withdrawn" | "replied";
+  /** A proposal's, or a review's (reviews.ts): reviewed (an agent filed one), answered and missed (the owner's). */
+  kind: "proposed" | "revised" | "returned" | "acknowledged" | "rejected" | "withdrawn" | "replied" | "reviewed" | "answered" | "missed";
+  /** The blueprint: a review's is the philosophy it was judged against. */
   blueprint: string;
+  /** The proposal; 0 for a review's (its number is data.review). */
   proposal: number;
   data: Record<string, unknown>;
 }
@@ -211,10 +214,13 @@ const parse = <T>(v: unknown, fallback: T): T => {
 export class Store {
   readonly #sql: Sql;
   readonly #told: (change: Change) => void;
+  /** The file's SQL, for the reviews' own tables (reviews.ts). */
+  readonly sql: Sql;
 
   /** `told` hears each change as it is recorded (the MCP server's events). */
   constructor(sql: Sql, told: (change: Change) => void = () => {}) {
     this.#sql = sql;
+    this.sql = sql;
     this.#told = told;
     sql(`CREATE TABLE IF NOT EXISTS blueprints (
       id TEXT PRIMARY KEY,
@@ -547,12 +553,16 @@ export class Store {
   }
 
   #change(kind: Change["kind"], p: Proposal, extra: Record<string, unknown>, at: number) {
-    const data = { reason: p.reason, by: p.by, status: p.status, revision: p.revision, base: p.base, ...extra };
-    const [r] = this.#sql(`INSERT INTO changes (at, kind, blueprint, proposal, data) VALUES (?, ?, ?, ?, ?) RETURNING seq`, at, kind, p.blueprint, p.id, json(data));
+    this.record(kind, p.blueprint, p.id, { reason: p.reason, by: p.by, status: p.status, revision: p.revision, base: p.base, ...extra }, at);
+  }
+
+  /** One row on the change feed, told at once. */
+  record(kind: Change["kind"], blueprint: string, proposal: number, data: Record<string, unknown>, at = Date.now()) {
+    const [r] = this.#sql(`INSERT INTO changes (at, kind, blueprint, proposal, data) VALUES (?, ?, ?, ?, ?) RETURNING seq`, at, kind, blueprint, proposal, json(data));
     const seq = Number(r!.seq);
     if (seq % 100 === 0) this.#sql(`DELETE FROM changes WHERE seq <= ?`, seq - KEEP_CHANGES);
     try {
-      this.#told({ seq, at, kind, blueprint: p.blueprint, proposal: p.id, data });
+      this.#told({ seq, at, kind, blueprint, proposal, data });
     } catch (e) {
       console.error("blueprints: telling of a change failed", e);
     }

@@ -8,17 +8,21 @@
 //   /b/<id>              a blueprint; ?p=<n> puts that proposal in front
 //   /b/<id>/history      its versions (who proposed each, why, when you acknowledged it) and what wasn't taken
 //   /b/<id>/v/<n>        version n, with what it changed from the one before
+//   /r                   hunch reviews: trust per principle, the philosophy edits waiting, the reviews (reviews.ts)
+//   /r/<n>               one review: its hunches, your agree or disagree on each, and the hunches it missed
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "appos-client";
 import { blockDiff, counts, type BlockChange } from "../backend/src/diff";
 import type { Blueprint, Note, Proposal, VersionMeta } from "../backend/src/store";
 import { el, render } from "./markdown";
+import { reviewRow, showReview, showReviews, type Page as ReviewPage } from "./reviews";
+import type { ReviewSummary } from "../backend/src/reviews";
 
 type Listed = Omit<Blueprint, "text"> & { pending: number; returned: number; summary: string };
 type Summary = Omit<Proposal, "text"> & { title: string };
 type Landing = { baseText: string; currentText: string; current: number; merged: string | null };
 type View = { proposal: Proposal; notes: Note[]; landing?: Landing; conflict: boolean; diff: string };
-type Page = { blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null; id: string; version?: number; text?: string; previous?: string; open: View[]; history: VersionMeta[] };
+type Page = { blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null; id: string; version?: number; text?: string; previous?: string; open: View[]; history: VersionMeta[]; reviews?: number };
 
 const bar = document.querySelector<HTMLElement>(".bar")!;
 const page = document.querySelector<HTMLElement>(".page")!;
@@ -70,10 +74,19 @@ function icon(name: "back" | "history"): SVGElement {
 
 // Routing.
 
-type Route = { name: "list" } | { name: "blueprint"; id: string; focus?: number } | { name: "history"; id: string } | { name: "version"; id: string; version: number };
+type Route =
+  | { name: "list" }
+  | { name: "blueprint"; id: string; focus?: number }
+  | { name: "history"; id: string }
+  | { name: "version"; id: string; version: number }
+  | { name: "reviews" }
+  | { name: "review"; id: number };
 function routeOf(loc: Location): Route {
   const p = loc.pathname;
-  let m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})\/history$/.exec(p);
+  if (p === "/r") return { name: "reviews" };
+  let m = /^\/r\/(\d{1,12})$/.exec(p);
+  if (m) return { name: "review", id: Number(m[1]) };
+  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})\/history$/.exec(p);
   if (m) return { name: "history", id: m[1]! };
   m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})\/v\/(\d{1,9})$/.exec(p);
   if (m) return { name: "version", id: m[1]!, version: Number(m[2]) };
@@ -118,10 +131,14 @@ function header(title: string, back?: string, extra?: Node) {
   );
 }
 
+/** What the reviews' page module (reviews.ts) draws with. */
+const reviewPage: ReviewPage = { call, post, header, link, time, main: page, foot: review };
+
 // The list.
 
 async function showList() {
-  const { blueprints, waiting } = await call<{ blueprints: Listed[]; waiting: Summary[] }>("/blueprints");
+  const [{ blueprints, waiting }, { reviews }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[] }>("/blueprints"), call<{ reviews: ReviewSummary[] }>("/reviews")]);
+  const unjudged = reviews.filter((r) => r.waiting);
   const titles = new Map(blueprints.map((b) => [b.id, b.title]));
   const pending = waiting.filter((p) => p.status === "pending");
   const returned = waiting.filter((p) => p.status === "returned");
@@ -153,6 +170,17 @@ async function showList() {
           )
         : [el("p", { className: "note" }, "No blueprints yet. They come as proposals from agents, for you to acknowledge.")]),
     ),
+    ...(reviews.length
+      ? [
+          el(
+            "section",
+            { className: "group" },
+            el("h2", {}, "Reviews"),
+            ...unjudged.slice(0, 5).map((r) => reviewRow(reviewPage, r)),
+            link("/r", { className: "row" }, el("span", { className: "row-line" }, unjudged.length > 5 ? `All ${reviews.length} reviews, and how often you agree` : "All reviews, and how often you agree")),
+          ),
+        ]
+      : []),
     ...(returned.length ? [el("section", { className: "group quiet" }, el("h2", {}, "Sent back with your comment"), ...returned.map(row))] : []),
   );
 }
@@ -197,6 +225,8 @@ function drawBlueprint() {
       data.blueprint ? `Version ${data.blueprint.version}, acknowledged ` : "Not acknowledged yet",
       data.blueprint ? time(data.blueprint.updated) : "",
       returned.length ? ` · ${returned.length === 1 ? "1 change went" : `${returned.length} changes went`} back with your comment` : "",
+      data.reviews ? " · " : "",
+      data.reviews ? link("/r", {}, data.reviews === 1 ? "1 review judged against it" : `${data.reviews} reviews judged against it`) : "",
     ),
   );
   drawReview(front, data);
@@ -402,6 +432,8 @@ async function show() {
     if (route.name === "list") await showList();
     else if (route.name === "blueprint") await showBlueprint(route.id, route.focus);
     else if (route.name === "history") await showHistory(route.id);
+    else if (route.name === "reviews") await showReviews(reviewPage);
+    else if (route.name === "review") await showReview(reviewPage, route.id);
     else await showVersion(route.id, route.version);
     problem = undefined;
   } catch (e) {

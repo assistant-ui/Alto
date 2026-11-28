@@ -204,6 +204,104 @@ describe("proposals", () => {
   });
 });
 
+const PHILOSOPHY = `# Engineering philosophy
+
+Goal: what Simon checks a change against.
+
+## What good code is
+
+- It works: the goal gets done before anything else.
+- The API surface is minimal. Every new export has to earn its place.
+- Its size fits what it does.
+`;
+
+/** A review as the hunch-review skill files it. */
+const REVIEW = {
+  subject: { kind: "pr", repo: "assistant-ui/board", number: 684, title: "A step waiting on an open step isn't the owner's turn yet", url: "https://github.com/assistant-ui/board/pull/684", author: "Yonom", agent: true, state: "merged", additions: 132, deletions: 7, files: 4, head: "a".repeat(40) },
+  philosophy: { blueprint: "engineering-philosophy", version: 1 },
+  summary: "Keep it: the rule sits at the right layer. One problem: a second copy of the turn rule.",
+  hunches: [
+    { id: "h1", principle: "The API surface is minimal.", hunch: "A new --wait flag for one caller.", verdict: "problem", why: "Only one script passes it.", fix: "Drop the flag.", evidence: [{ path: "cli/steps.ts", line: 88, changed: true, text: "the flag" }, "rg finds 1 caller"] },
+    { id: "h2", principle: "Its size fits what it does", hunch: "132 lines for one rule.", found: "h1", verdict: "fine", why: "My hunch was wrong: 100 of them are tests." },
+    { id: "h3", principle: "One copy of each rule", unwritten: true, hunch: "The turn rule is written twice.", verdict: "exception", why: "The CLI needs it offline.", philosophy: "An offline client may keep its own copy of a rule." },
+  ],
+  by: "hunch reviewer",
+};
+
+describe("reviews", () => {
+  async function withPhilosophy() {
+    const file = blueprints();
+    const p = (await req(file, HOST, "POST", "/proposals", { text: PHILOSOPHY, reason: "The philosophy", by: "nom" })).body.proposal;
+    await req(file, PAGE, "POST", `/proposals/${p.id}/acknowledge`, { revision: 1 });
+    return file;
+  }
+
+  it("an agent files a review; only the owner in person agrees, disagrees and adds what it missed", async () => {
+    const file = await withPhilosophy();
+    const filed = await req(file, HOST, "POST", "/reviews", REVIEW);
+    expect(filed.status, JSON.stringify(filed.body)).toBe(201);
+    const id = filed.body.review.id;
+    expect(filed.body.review).toMatchObject({ ref: "assistant-ui/board#684", by: "hunch reviewer", via: "host" });
+    expect(filed.body.review.hunches[0].principle).toBe("The API surface is minimal");
+    for (const as of [HOST, CLI, MCP_AS, { "x-appos-user": "ed", "x-appos-roles": "editor" }]) {
+      expect((await req(file, as, "POST", `/reviews/${id}/answer`, { hunch: "h1", agree: true })).body.error).toBe("owner-only");
+      expect((await req(file, as, "POST", `/reviews/${id}/miss`, { text: "x" })).body.error).toBe("owner-only");
+    }
+    expect((await req(file, { "x-appos-user": "v", "x-appos-roles": "viewer" }, "POST", "/reviews", REVIEW)).status).toBe(403);
+    expect((await req(file, PAGE, "POST", `/reviews/${id}/answer`, { hunch: "h1", agree: true })).body.complete).toBe(false);
+    expect((await req(file, PAGE, "POST", `/reviews/${id}/answer`, { hunch: "h2", agree: false, note: "  Tests count too.\n" })).body.answer).toMatchObject({ agree: false, note: "Tests count too.", by: "Simon" });
+    // A second answer replaces the first.
+    expect((await req(file, PAGE, "POST", `/reviews/${id}/answer`, { hunch: "h2", agree: true })).body.answer.note).toBeUndefined();
+    expect((await req(file, PAGE, "POST", `/reviews/${id}/answer`, { hunch: "h3", agree: false, note: "Not an exception: share it." })).body.complete).toBe(true);
+    expect((await req(file, PAGE, "POST", `/reviews/${id}/answer`, { hunch: "h9", agree: true })).body.error).toBe("bad-hunch");
+    expect((await req(file, PAGE, "POST", `/reviews/${id}/miss`, { text: "The CLI should read the served turn.", principle: "The fix lands at the right layer." })).body.miss).toMatchObject({ id: "m1", principle: "The fix lands at the right layer" });
+    const shown = (await req(file, PAGE, "GET", `/reviews/${id}`)).body;
+    expect(shown.answers.map((a: { hunch: string; agree: boolean }) => `${a.hunch}:${a.agree}`).sort()).toEqual(["h1:true", "h2:true", "h3:false"]);
+    expect(shown.misses).toMatchObject([{ id: "m1", text: "The CLI should read the served turn." }]);
+    expect(shown.principles).toEqual(["It works", "The API surface is minimal", "Its size fits what it does", "correctness", "security", "One copy of each rule"]);
+    const kinds = (await req(file, HOST, "GET", "/changes?after=0")).body.changes.map((c: { kind: string; data: { complete?: boolean } }) => `${c.kind}${c.data.complete ? "!" : ""}`);
+    expect(kinds).toEqual(["proposed", "acknowledged", "reviewed", "answered", "answered", "answered", "answered!", "missed!"]);
+    expect((await req(file, PAGE, "GET", "/blueprints/engineering-philosophy")).body.reviews).toBe(1);
+  });
+
+  it("counts trust per principle over its last reviews: hunches the code bore out, and the owner's agreement less misses", async () => {
+    const file = await withPhilosophy();
+    for (let i = 0; i < 12; i++) {
+      const id = (await req(file, HOST, "POST", "/reviews", { ...REVIEW, subject: { ...REVIEW.subject, number: 700 + i } })).body.review.id;
+      // The newest ten: agreed on h1; the two oldest: disagreed, which falls out of the window.
+      await req(file, PAGE, "POST", `/reviews/${id}/answer`, { hunch: "h1", agree: i >= 2 });
+    }
+    const last = (await req(file, HOST, "GET", "/reviews")).body;
+    await req(file, PAGE, "POST", `/reviews/${last.reviews[0].id}/miss`, { text: "Missed a leak", principle: "security" });
+    const { trust, reviews } = (await req(file, HOST, "GET", "/reviews?blueprint=engineering-philosophy")).body;
+    expect(reviews).toHaveLength(12);
+    expect(reviews[0]).toMatchObject({ hunches: 3, problems: 1, exceptions: 1, dropped: 1, answered: 1, agreed: 1, misses: 1, waiting: true });
+    const api = trust.principles.find((p: { principle: string }) => p.principle === "The API surface is minimal");
+    expect(api).toMatchObject({ reviews: 10, hunches: 10, held: 10, dropped: 0, answered: 10, agreed: 10, missed: 0, agreement: 1 });
+    expect(trust.principles.find((p: { principle: string }) => p.principle === "Its size fits what it does")).toMatchObject({ held: 0, dropped: 10, answered: 0, agreement: null });
+    expect(trust.principles.find((p: { principle: string }) => p.principle === "One copy of each rule")).toMatchObject({ unwritten: true });
+    expect(trust.principles.find((p: { principle: string }) => p.principle === "security")).toMatchObject({ reviews: 1, missed: 1, agreement: 0 });
+    expect(trust.overall).toMatchObject({ reviews: 10, hunches: 30, answered: 10, agreed: 10, missed: 1 });
+  });
+
+  it("checks what it files: the change, the philosophy read, hunches with their verdicts' words", async () => {
+    const file = await withPhilosophy();
+    const bad = async (patch: Record<string, unknown>) => (await req(file, HOST, "POST", "/reviews", { ...REVIEW, ...patch })).body.message as string;
+    expect(await bad({ subject: { ...REVIEW.subject, number: undefined } })).toMatch(/number/);
+    expect(await bad({ subject: { ...REVIEW.subject, kind: "commits", number: undefined } })).toMatch(/range/);
+    expect(await bad({ subject: { ...REVIEW.subject, url: "javascript:alert(1)" } })).toMatch(/https/);
+    expect(await bad({ philosophy: { blueprint: "engineering-philosophy" } })).toMatch(/version/);
+    expect(await bad({ hunches: [] })).toMatch(/at least one/);
+    expect(await bad({ hunches: [{ ...REVIEW.hunches[0], fix: undefined }] })).toMatch(/fix/);
+    expect(await bad({ hunches: [REVIEW.hunches[2]!].map((h) => ({ ...h, philosophy: undefined })) })).toMatch(/philosophy should say/);
+    expect(await bad({ hunches: [REVIEW.hunches[0], REVIEW.hunches[0]] })).toMatch(/Two hunches/);
+    expect(await bad({ hunches: [{ ...REVIEW.hunches[1], found: "h7" }] })).toMatch(/h7/);
+    expect(await bad({ hunches: [{ ...REVIEW.hunches[0], evidence: [{ path: "../etc/passwd", text: "x" }] }] })).toMatch(/path/);
+    const range = await req(file, HOST, "POST", "/reviews", { ...REVIEW, subject: { kind: "commits", repo: "assistant-ui/life-hub", range: "9d4b912c8..f6a17b451", title: "Two landings", url: "https://github.com/assistant-ui/life-hub/compare/9d4b912c8...f6a17b451" }, philosophy: { blueprint: "engineering-philosophy", proposal: 3, revision: 1 } });
+    expect(range.body.review).toMatchObject({ ref: "assistant-ui/life-hub@9d4b912c8..f6a17b451", philosophy: { version: 0, proposal: 3 } });
+  });
+});
+
 describe("MCP", () => {
   const cleanups: (() => unknown)[] = [];
   afterEach(async () => {

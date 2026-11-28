@@ -21,8 +21,15 @@
 //     POST /proposals/<id>/reject { revision?, note? }              the owner in person
 //     POST /proposals/<id>/comment { revision?, text }              the owner in person: back to its proposer
 //     POST /blueprints/<id>/garden { garden }                       the gardener's record of its last look (an agent)
+//     GET  /reviews[?blueprint=]              { reviews, trust }: hunch reviews (reviews.ts), newest first, and trust per
+//                                             principle over its last reviews
+//     GET  /reviews/<id>                      { review, answers, misses, principles }: principles are the philosophy's
+//     POST /reviews { subject, philosophy, summary, hunches, needsSimon?, by? }   an agent files its review
+//     POST /reviews/<id>/answer { hunch, agree, note? }              the owner in person: agree or disagree with a verdict
+//     POST /reviews/<id>/miss { text, principle? }                  the owner in person: a hunch the review missed
 //     GET  /changes?after=<seq>&limit=        { changes, head }: what happened, in order, for a host that tells its
-//                                             person (nomOS: blueprints.proposed and blueprints.decided on nom's stream)
+//                                             person (nomOS: blueprints.proposed, .decided, .reviewed and
+//                                             .review-answered on nom's stream)
 //   An agent names itself with `by` (or the x-blueprints-by header); without it, how it came ("an agent").
 //   Through appOS, for agents: the file's address + /mcp (mcp.ts), which the manifest declares (appos.mcp). A host
 //   whose platform predates appOS's MCP routing (nomOS's, host kit 9) hands /mcp to fetch(), which passes it on.
@@ -30,6 +37,7 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { blueprintsMcp } from "./mcp";
 import { Refusal, STATUSES, Store, byOf, titleOf, type Change, type Proposal, type Status } from "./store";
 import { unified } from "./diff";
+import { Reviews, principleKey, principlesOf } from "./reviews";
 
 interface Env {
   appos: {
@@ -62,9 +70,11 @@ export function whoOf(headers: Headers): Who | undefined {
 
 const proposalPath = /^\/proposals\/(\d{1,12})(?:\/(revise|reply|withdraw|acknowledge|reject|comment))?$/;
 const blueprintPath = /^\/blueprints\/([a-z0-9][a-z0-9-]{0,39})(?:\/(garden))?$/;
+const reviewPath = /^\/reviews\/(\d{1,12})(?:\/(answer|miss))?$/;
 
 export class Blueprints extends DurableObject<Env> {
   #store: Store;
+  #reviews: Reviews;
   #changed = new Set<(change: Change) => void>();
   #mcp: ((request: Request) => Promise<Response>) | undefined;
 
@@ -77,6 +87,7 @@ export class Blueprints extends DurableObject<Env> {
         for (const l of this.#changed) l(change);
       },
     );
+    this.#reviews = new Reviews(this.#store);
   }
 
   /** The file's name in appOS's Open sheet. */
@@ -142,6 +153,32 @@ export class Blueprints extends DurableObject<Env> {
       if (s !== "open" && s !== "all" && !(STATUSES as readonly string[]).includes(s)) return fail(400, "bad-status", `status is open, all or one of ${STATUSES.join(", ")}.`);
       return json({ proposals: store.proposals({ status: s as Status, blueprint: url.searchParams.get("blueprint") ?? undefined }).map(summary) });
     }
+    if (path === "/reviews" && method === "GET") {
+      const blueprint = url.searchParams.get("blueprint") ?? undefined;
+      return json({ reviews: this.#reviews.list(blueprint), trust: this.#reviews.trust(blueprint) });
+    }
+    if (path === "/reviews" && method === "POST") {
+      writer();
+      const b = await body();
+      const review = this.#reviews.file(b, by(b), who.via);
+      return json({ review }, 201);
+    }
+    const rp = reviewPath.exec(path);
+    if (rp) {
+      const id = Number(rp[1]);
+      if (!rp[2]) {
+        if (method !== "GET") return fail(405, "method", "GET.");
+        const review = this.#reviews.get(id);
+        if (!review) return fail(404, "not-found", "No such review.");
+        return json({ review, answers: this.#reviews.answers(id), misses: this.#reviews.misses(id), principles: this.#principles(review.philosophy.blueprint, review.philosophy.proposal, review.hunches.map((h) => h.principle)) });
+      }
+      if (method !== "POST") return fail(405, "method", "POST.");
+      simon();
+      const b = await body();
+      const name = await this.#ownerName(who.user);
+      if (rp[2] === "answer") return json(this.#reviews.answer(id, { hunch: b.hunch, agree: b.agree, note: b.note, by: name }));
+      return json({ miss: this.#reviews.miss(id, { text: b.text, principle: b.principle, by: name }) }, 201);
+    }
     if (path === "/proposals" && method === "POST") {
       writer();
       const b = await body();
@@ -179,6 +216,7 @@ export class Blueprints extends DurableObject<Env> {
         ...(version > 1 && { previous: store.versionText(id, version - 1) }),
         open: store.proposals({ status: "open", blueprint: id }).map((p) => this.#view(p)),
         history: store.history(id),
+        reviews: this.#reviews.countFor(id),
         ...(blueprint.garden && { garden: blueprint.garden }),
       });
     }
@@ -224,6 +262,17 @@ export class Blueprints extends DurableObject<Env> {
         ? unified(landing.baseText, p.text)
         : unified(landing.currentText, landing.merged);
     return { proposal: p, notes: this.#store.notes(p.id), landing: open ? landing : undefined, conflict: open && landing.merged === null, diff };
+  }
+
+  /**
+   * What a miss can name: the philosophy's principles as it is now (or the pending proposal the review read, before its
+   * first version), then the ones the review's hunches named.
+   */
+  #principles(blueprint: string, proposal: number | undefined, used: string[]): string[] {
+    const text = this.#store.get(blueprint)?.text ?? (proposal ? this.#store.proposal(proposal)?.text : undefined) ?? "";
+    const out = principlesOf(text);
+    for (const p of used) if (!out.some((q) => principleKey(q) === principleKey(p))) out.push(p);
+    return out;
   }
 
   /** The owner's name as their account has it, for history ("acknowledged by …"). */
