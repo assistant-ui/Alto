@@ -260,3 +260,35 @@ export async function verifyFileToken(token: string, keys: VerifyingKey[], maxLi
   if (c.role !== "owner" && c.role !== "editor" && c.role !== "viewer") throw new TokenError("unknown role");
   return c as unknown as FileTokenClaims;
 }
+
+/**
+ * A workspace token (docs/oauth.md, "Workspace"): an agent's access to its person's workspace MCP server
+ * (<handle>/mcp), through the workspace grant they consented to. Its own type, so it never passes as a file token,
+ * nor a file token as it.
+ */
+export const WORKSPACE_TOKEN_TYPE = "appos-workspace+jwt";
+
+export interface WorkspaceTokenClaims {
+  /** The issuer: the dashboard's origin. */
+  iss: string;
+  /** The person, whose workspace it is. */
+  sub: string;
+  /** The workspace's resource: <origin>/<handle>, or <origin>/<handle>/mcp. */
+  aud: string;
+  client_id: string;
+  via: "mcp" | "cli";
+  /** The workspace grant it came from (the person's Workspace); revoking that ends it. */
+  gid: string;
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
+/** A workspace token's claims, verified, with every field the right shape; throws TokenError otherwise. */
+export async function verifyWorkspaceToken(token: string, keys: VerifyingKey[], maxLifetimeS: number, now = Date.now()): Promise<WorkspaceTokenClaims> {
+  const c = await verifyPlatformJwt(token, keys, WORKSPACE_TOKEN_TYPE, maxLifetimeS, now);
+  const str = (k: string) => typeof c[k] === "string" && (c[k] as string).length > 0;
+  if (!["iss", "sub", "aud", "client_id", "gid", "jti"].every(str)) throw new TokenError("missing claims");
+  if (c.via !== "mcp" && c.via !== "cli") throw new TokenError("unknown token kind");
+  return c as unknown as WorkspaceTokenClaims;
+}
