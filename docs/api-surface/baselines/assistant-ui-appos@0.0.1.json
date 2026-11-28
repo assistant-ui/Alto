@@ -1,0 +1,437 @@
+{
+  "package": "@assistant-ui/appos",
+  "version": "0.0.1",
+  "format": 5,
+  "items": [
+    {
+      "id": ".:AiError",
+      "kinds": [
+        "class"
+      ],
+      "head": "class AiError extends Error {…}",
+      "members": [
+        "readonly code: AiErrorData[\"code\"]",
+        "constructor(code: AiErrorData[\"code\"], message: string)"
+      ],
+      "hash": "c7cc0032fcb3"
+    },
+    {
+      "id": ".:AiErrorCode",
+      "kinds": [
+        "type"
+      ],
+      "head": "type AiErrorCode = \"not-configured\" | \"denied\" | \"unavailable\" | \"bad-request\" | \"too-large\" | \"rate-limited\" | \"over-limit\" | \"provider\"",
+      "members": [],
+      "hash": "704d38ab68c8"
+    },
+    {
+      "id": ".:AiErrorData",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface AiErrorData {…}",
+      "members": [
+        "code: AiErrorCode | (string & {})",
+        "message: string"
+      ],
+      "hash": "c926e3be118e"
+    },
+    {
+      "id": ".:aiGateway",
+      "kinds": [
+        "function"
+      ],
+      "head": "aiGateway({ url, headers, credentials }: AiGatewayOptions): AiService",
+      "members": [],
+      "hash": "86d2e4626230"
+    },
+    {
+      "id": ".:AiGatewayOptions",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface AiGatewayOptions {…}",
+      "members": [
+        "url: string",
+        "headers?: Record<string, string>",
+        "credentials?: RequestCredentials"
+      ],
+      "hash": "bc1f03641e55"
+    },
+    {
+      "id": ".:AiRequest",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface AiRequest {…}",
+      "members": [
+        "options: Record<string, unknown>",
+        "model?: string",
+        "signal: AbortSignal"
+      ],
+      "hash": "b9954b8a7499"
+    },
+    {
+      "id": ".:AiService",
+      "kinds": [
+        "type"
+      ],
+      "head": "type AiService = (request: AiRequest) => AsyncIterable<AiStreamPart> | ReadableStream<AiStreamPart>",
+      "members": [],
+      "hash": "52c900a2988f"
+    },
+    {
+      "id": ".:AiStreamPart",
+      "kinds": [
+        "type"
+      ],
+      "head": "type AiStreamPart = {…}",
+      "members": [
+        "type: string",
+        "[key: string]: unknown"
+      ],
+      "hash": "5758e95a6522"
+    },
+    {
+      "id": ".:AppOSApp",
+      "kinds": [
+        "function"
+      ],
+      "head": "AppOSApp({ src, sandbox, className, style, title, ...live }: AppOSAppProps): JSX.Element",
+      "members": [],
+      "hash": "3c98fe001442"
+    },
+    {
+      "id": ".:AppOSAppProps",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface AppOSAppProps extends Omit<EmbedOptions, \"src\"> {…}",
+      "members": [
+        "src: EmbedOptions[\"src\"]",
+        "className?: string",
+        "style?: CSSProperties",
+        "title?: string"
+      ],
+      "hash": "2256fcaebebb"
+    },
+    {
+      "id": ".:Capability",
+      "kinds": [
+        "type"
+      ],
+      "head": "type Capability = \"ai\"",
+      "members": [],
+      "hash": "f4f580550108"
+    },
+    {
+      "id": ".:ColorScheme",
+      "kinds": [
+        "type"
+      ],
+      "head": "type ColorScheme = \"light\" | \"dark\"",
+      "members": [],
+      "hash": "aa798563f6f1"
+    },
+    {
+      "id": ".:ColorSchemePreference",
+      "kinds": [
+        "type"
+      ],
+      "head": "type ColorSchemePreference = ColorScheme | \"system\"",
+      "members": [],
+      "hash": "7de23c8566a1"
+    },
+    {
+      "id": ".:DEFAULT_SANDBOX",
+      "kinds": [
+        "const"
+      ],
+      "head": "const DEFAULT_SANDBOX = \"https://{key}.apps.auiusercontent.com\"",
+      "members": [],
+      "hash": "7c52c015f9eb"
+    },
+    {
+      "id": ".:Embed",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface Embed {…}",
+      "members": [
+        "update(options: LiveOptions): void",
+        "destroy(): void"
+      ],
+      "hash": "3ddf234e8fe1"
+    },
+    {
+      "id": ".:embedApp",
+      "kinds": [
+        "function"
+      ],
+      "head": "embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embed",
+      "members": [],
+      "hash": "1f18f0719dc4"
+    },
+    {
+      "id": ".:EmbeddedApp",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface EmbeddedApp {…}",
+      "members": [
+        "id: string",
+        "signed: boolean",
+        "name: string",
+        "icon?: string",
+        "origin: string"
+      ],
+      "hash": "a9019283b1d3"
+    },
+    {
+      "id": ".:EmbedError",
+      "kinds": [
+        "class"
+      ],
+      "head": "class EmbedError extends Error {…}",
+      "members": [
+        "readonly code: string",
+        "constructor(code: string, message: string)"
+      ],
+      "hash": "75db83c19e5c"
+    },
+    {
+      "id": ".:EmbedOptions",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface EmbedOptions {…}",
+      "members": [
+        "src: string | URL | ArrayBuffer | Uint8Array",
+        "services?: Services",
+        "permissions?: Permissions",
+        "spendLimit?: SpendLimit",
+        "spendStore?: SpendStore",
+        "colorScheme?: ColorSchemePreference",
+        "sandbox?: string",
+        "onPermissionRequest?: (request: PermissionRequest) => boolean | Promise<boolean>",
+        "onVerified?: (app: EmbeddedApp) => void",
+        "onLoad?: (app: EmbeddedApp) => void",
+        "onError?: (error: EmbedError) => void",
+        "onLog?: (entry: { level: string; text: string; time: number }) => void"
+      ],
+      "hash": "e217d862d71e"
+    },
+    {
+      "id": ".:LiveOptions",
+      "kinds": [
+        "type"
+      ],
+      "head": "type LiveOptions = Omit<EmbedOptions, \"src\" | \"sandbox\" | \"spendStore\">",
+      "members": [],
+      "hash": "e6d2281d0f4d"
+    },
+    {
+      "id": ".:loadBundle",
+      "kinds": [
+        "function"
+      ],
+      "head": "loadBundle(src: EmbedOptions[\"src\"], signal?: AbortSignal): Promise<LoadedBundle>",
+      "members": [],
+      "hash": "9aaaf1804b9b"
+    },
+    {
+      "id": ".:PermissionRequest",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface PermissionRequest {…}",
+      "members": [
+        "capability: Capability",
+        "app: EmbeddedApp"
+      ],
+      "hash": "88c6e9011609"
+    },
+    {
+      "id": ".:Permissions",
+      "kinds": [
+        "type"
+      ],
+      "head": "type Permissions = Partial<Record<Capability, PermissionState>>",
+      "members": [],
+      "hash": "65c2b8fe5f8a"
+    },
+    {
+      "id": ".:PermissionState",
+      "kinds": [
+        "type"
+      ],
+      "head": "type PermissionState = \"granted\" | \"denied\" | \"prompt\"",
+      "members": [],
+      "hash": "61a163b1aede"
+    },
+    {
+      "id": ".:Services",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface Services {…}",
+      "members": [
+        "ai?: AiService"
+      ],
+      "hash": "453d26674a73"
+    },
+    {
+      "id": ".:SpendLimit",
+      "kinds": [
+        "type"
+      ],
+      "head": "type SpendLimit = number | null",
+      "members": [],
+      "hash": "7bae3e8082a7"
+    },
+    {
+      "id": ".:SpendStore",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface SpendStore {…}",
+      "members": [
+        "get(): string | null",
+        "set(value: string): void"
+      ],
+      "hash": "77570fd53c53"
+    },
+    {
+      "id": "./server:AiError",
+      "kinds": [
+        "class"
+      ],
+      "head": "class AiError extends Error {…}",
+      "members": [
+        "readonly code: AiErrorData[\"code\"]",
+        "constructor(code: AiErrorData[\"code\"], message: string)"
+      ],
+      "hash": "c7cc0032fcb3"
+    },
+    {
+      "id": "./server:AiErrorData",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface AiErrorData {…}",
+      "members": [
+        "code: AiErrorCode | (string & {})",
+        "message: string"
+      ],
+      "hash": "c926e3be118e"
+    },
+    {
+      "id": "./server:aiErrorResponse",
+      "kinds": [
+        "function"
+      ],
+      "head": "aiErrorResponse(status: number, code: AiErrorData[\"code\"], message: string, headers?: HeadersInit): Response",
+      "members": [],
+      "hash": "42ffb0246cb7"
+    },
+    {
+      "id": "./server:aiResponse",
+      "kinds": [
+        "function"
+      ],
+      "head": "aiResponse(body: unknown, { model, signal, headers }: AiResponseOptions): Promise<Response>",
+      "members": [],
+      "hash": "522964d9ad6c"
+    },
+    {
+      "id": "./server:AiResponseOptions",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface AiResponseOptions {…}",
+      "members": [
+        "model: (hint: string | undefined) => StreamingModel | Promise<StreamingModel>",
+        "signal?: AbortSignal",
+        "headers?: HeadersInit"
+      ],
+      "hash": "6d9da73d0c91"
+    },
+    {
+      "id": "./server:StreamingModel",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface StreamingModel {…}",
+      "members": [
+        "doStream(options: never): PromiseLike<{ stream: ReadableStream<unknown> }>"
+      ],
+      "hash": "a42abf84c7bf"
+    },
+    {
+      "id": "./pack:pack",
+      "kinds": [
+        "function"
+      ],
+      "head": "pack({ dir, out }: PackOptions): Promise<PackResult>",
+      "members": [],
+      "hash": "b3df1059e934"
+    },
+    {
+      "id": "./pack:PackOptions",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface PackOptions {…}",
+      "members": [
+        "dir: string",
+        "out: string"
+      ],
+      "hash": "bc937ed940d0"
+    },
+    {
+      "id": "./pack:PackResult",
+      "kinds": [
+        "interface"
+      ],
+      "head": "interface PackResult {…}",
+      "members": [
+        "out: string",
+        "hash: string",
+        "size: number",
+        "files: number"
+      ],
+      "hash": "9a00f771103b"
+    },
+    {
+      "id": "./next:default",
+      "kinds": [
+        "const"
+      ],
+      "head": "const default: {…}",
+      "members": [
+        "name: string",
+        "modifyConfig<C extends { images?: object }>(config: C, { phase }: { phase: string }): C",
+        "onBuildComplete(ctx: BuildContext): Promise<void>"
+      ],
+      "hash": "0ac662427391"
+    },
+    {
+      "id": "./next:serverEnvNames",
+      "kinds": [
+        "function"
+      ],
+      "head": "serverEnvNames(projectDir: string): string[]",
+      "members": [],
+      "hash": "924961e51003"
+    },
+    {
+      "id": "./next:writeApp",
+      "kinds": [
+        "function"
+      ],
+      "head": "writeApp(ctx: BuildContext): Promise<{ out: string; routes: string[]; warnings: string[] }>",
+      "members": [],
+      "hash": "187f2818a1f0"
+    }
+  ]
+}
