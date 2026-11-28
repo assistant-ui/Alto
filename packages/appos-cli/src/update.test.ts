@@ -51,7 +51,7 @@ test("a board of a later contract refuses the CLI's own commands with one line a
   const refused = await board("routing", "set", "TEAM", "Not applied");
   assert.equal(refused.code, 3);
   assert.equal(refused.err.split("\n").length, 1);
-  assert.match(refused.err, new RegExp(`^board: update required: this board needs a newer board CLI \\(contract ${CLI_CONTRACT + 1}; this one, \\S+, speaks ${CLI_CONTRACT}\\)\\. Update it: git -C \\S+ pull && \\S+/packages/cli/scripts/install\\.sh$`));
+  assert.match(refused.err, new RegExp(`^appos: update required: this board needs a newer appOS CLI \\(contract ${CLI_CONTRACT + 1}; this one, \\S+, speaks ${CLI_CONTRACT}\\)\\. Update it: git -C \\S+ pull && pnpm -C \\S+ build$`));
   const json = await board("routing", "--json");
   assert.equal(json.code, 3);
   assert.equal(JSON.parse(json.out).code, "update-required");
@@ -106,7 +106,7 @@ test("board stream: says update required once, waits for the CLI on disk to spea
     assert.equal(asked, CLI_CONTRACT + 1);
     const said = lines.map((l) => JSON.parse(l) as { kind: string; text: string }).filter((l) => l.kind === "update-required");
     assert.equal(said.length, 1);
-    assert.match(said[0]!.text, /update required.*install\.sh/);
+    assert.match(said[0]!.text, /update required.*pnpm -C \S+ build/);
 
     // Without a way to wait (or the wait given up): this board stops, the stream ends as before.
     const stopped = await stream(attached({}), { from: "now", write: () => {}, beatMs: 60_000 });

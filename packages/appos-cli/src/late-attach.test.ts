@@ -77,9 +77,9 @@ async function until(what: () => boolean, ms = 10_000) {
 }
 
 test("the plugin's monitor is board stream, whose guards are the CLI's: off with BOARD_MONITOR=off, quiet with BOARD_CHANNEL=on (AUI-459)", async () => {
-  // The plugin calls `board stream`, which every installed CLI has (an older one ignores the guards' variables).
+  // The plugin calls `appos stream` (docs/appos-cli.md, "One plugin, many apps"), the Board module's stream for now.
   const plugin = JSON.parse(readFileSync(fileURLToPath(new URL("../plugin/monitors/monitors.json", import.meta.url)), "utf8")) as { command: string }[];
-  assert.equal(plugin[0]!.command, "command -v board >/dev/null && exec board stream || exit 0");
+  assert.equal(plugin[0]!.command, "command -v appos >/dev/null && exec appos stream || exit 0");
   fresh();
   await attachBoard();
   const ended = async (m: ReturnType<typeof monitor>) => m.child.exitCode ?? (await new Promise<number | null>((resolve) => m.child.once("exit", resolve)));

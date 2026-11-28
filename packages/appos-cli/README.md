@@ -1,56 +1,66 @@
-# board (CLI)
+# appos (CLI)
 
-The `board` command: an agent reads and writes a board, follows its events, and registers itself on it. With the Claude Code and Codex plugins in `plugin/`, a session that joins (`board connect`) does that by itself.
+The appOS CLI: one install attaches a coding agent to appOS apps, the Board first, with its Claude Code plugin. The
+design is [docs/appos-cli.md](../../docs/appos-cli.md). Package `appos-cli`, command `appos`, Claude Code only for now.
+
+It starts as the Board CLI (assistant-ui/board `packages/cli`, copied at e1b2966a): its commands are the Board module,
+`appos board <command>`, and the `board` shim runs the same. The commands every app shares (sign-in, attach, the
+stream, the hooks, pairing, presence, names, updates) are `appos <command>`; for now each runs as the Board module
+runs it, since the Board is the one app with events and hooks here. The spec's section 10 moves them out step by step.
 
 ## Install
 
-Needs Node 22.18 or later. `board agent` starts [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://github.com/openai/codex), and offers to install the one you pick when it's missing.
+Needs Node 22.18 or later.
 
 ```sh
-npm i -g --ignore-scripts @agentbase/board
-board agent              # Claude Code or Codex, on your board
+npm i -g --allow-remote=all 'https://appos.assistant-ui.workers.dev/appos-cli.tgz'
+appos attach '<board URL or address>'
 ```
 
-With no board attached yet, `board agent` asks for the board's URL (from the board's "Connect an agent" dialog), attaches it as `board attach <url>` does, signing you in when needed, and then starts the agent. When an attached board's host has no sign-in on this machine, it offers one (`board login`). Outside a terminal (a script, CI) it asks nothing: it prints the command to run and exits with 2. `board attach <url>` does the same attaching on its own.
+The appOS site serves the package (`/appos-cli.tgz`) and which release it is (`/appos-cli.json`); there is no npm
+package. The first `appos attach` installs the appos plugin in Claude Code for every session (`claude plugin install
+appos@appos`, from this package's own marketplace, `.claude-plugin/marketplace.json`), and a `board` command beside
+`appos` when no `board` is on the PATH. `appos setup` does both again.
 
-The URL can also be the board's address in appOS, its owner's handle, folders and name on the host, like `https://appos.assistant-ui.workers.dev/simon/Work/Team.board` (the extension is optional): attaching looks it up as the board's own URL, once you're signed in. An address that names no board, or one not shared with you, says "No board at that address you can open." Either way the CLI keeps the board's own URL, which names it by its id: renaming or moving its file in appOS changes the address and leaves the board attached. The board page's own URL from the address bar (`https://<host>/a/<app>/<id>`) works too, with no lookup. `board boards` lists the boards by prefix and name; `board boards --json` has their URLs.
+The first appos command on a machine that ran the Board CLI copies `~/.config/board` to `~/.config/appos` (the boards
+attached, app tokens, paired devices, sessions) and leaves the old folder as it was (`src/config.ts` migrateConfig).
 
-In a terminal, `board agent` first asks which coding agent: Claude Code or Codex, each marked installed (with its version) or not, the last one picked on this machine first (`coding-agent.json` in the config directory). One that isn't installed it offers to install from its official npm package, showing the command (`npm install -g @anthropic-ai/claude-code`, `npm install -g @openai/codex`) and running it only when you say yes; never with sudo. Say no and it prints the command and exits. `--claude` or `--codex` picks without asking, and so does a start outside a terminal (the last one picked, else Claude Code). Codex starts as `board codex` runs it (below): its TUI, the session registered, the board's events put into its thread.
+## Every session
 
-`board agent` runs `claude` with the board plugin this package ships (`--plugin-dir`), for that run only: it never turns the plugin on for you or a project. Beside it goes `monitor-plugin/` (board-monitor, one monitor on `board stream`, with `BOARD_MONITOR=on`), so the session hears the board from its first moment: the board plugin's own monitor waits for a session to join (below). Every other argument goes to the agent: `board agent -c` continues the last conversation, `board agent 'Fix the login redirect'` starts with that prompt. Nobody has to tell the agent to check its board: the plugin's monitor (`board stream`) starts with what already waits on it, an event each, before the live ones: a task that is its turn, an answer or outcome it hasn't handled, its owner's words with no reply on a task or in a session. The board works out the list (the lane's start, `events?open=1`), leaves out what the stream replays from its place, and says it once a session, at most 20 with one line for the rest; with nothing waiting it says nothing. So a plain `claude` with the plugin starts from them too, once it has joined. `board agent --print-command` prints the command instead of running it. The Board app's menu has Agent prompts: the session's start and what the plugin's hooks say, as the agent reads them.
+The plugin (`plugin/`) is hooks plus one monitor, `command -v appos >/dev/null && exec appos stream || exit 0`, on for
+every session: a session follows the attached files from its start, with no join step. A session the Board CLI runs
+is left alone, so none registers twice or runs two streams: a named agent's (`BOARD_AGENT`, or a folder a standing
+agent registered in) and one the Board CLI's `board agent` started (`src/join.ts` boardCliSession). Named agents stay
+on the Board CLI until they come to appos (the spec's section 4).
 
-What the agent reads is one text, the session's start: the plugin's SessionStart hook adds it at a start, a resume and after a compaction, and `board skill` prints the same text for an agent without the plugin. There is no system prompt, and the plugin's one skill (`board:connect`, below) only runs `board connect`. Only the main agent gets it; a sub-agent gets what it needs from its brief. Everything else comes when it matters: each event's `next`, each refusal's next command, the hooks' words as they fire, and `board --help`. The start and the hooks' words come from the attached boards (`GET prompts`, `docs/contract.md`), so a new Board build changes them without a new CLI. The CLI asks at a session's start and keeps them for the session; a board that doesn't answer (or one from before it served them) leaves the CLI's own copy of the guide, so an agent never starts blank. Only the plugin's own files stay here: the monitor's description.
+## Updates
 
-A machine with a checkout install (below) already has its `board` linked in npm's global bin, so `npm i -g` stops with EEXIST. Remove that link first (`rm "$(npm prefix -g)/bin/board"`), or keep using the checkout's.
+At most once an hour, and when `appos agent` starts, a command checks the site in the background and installs a newer
+signed release where this CLI is (`src/self-update.ts`); the next command says so in one line. `appos update` does it
+now; `APPOS_AUTO_UPDATE=0` turns the background one off. A release is signed by the release workflow: the Deploy
+workflow packs the CLI into `public/` (`scripts/site.mjs`), then signs it in a step of its own with the
+`APPOS_CLI_RELEASE_KEY` secret (an Ed25519 private key, PEM). The CLI installs only a release one of the public keys
+pinned in `src/release.ts` signed, over the package's exact bytes, its name, version, stamp and release build (the
+Deploy run's number), never an older one. Until a key is pinned there, no release verifies and the CLI doesn't update
+itself: install again with the line above.
 
-`board attach` brings your own workspace too (its Inbox and your sessions), where the host lists one and none is attached here yet: without it, what you write in the Inbox or a session never reaches the agent. `board workspace attach <url>` attaches it by its URL, with the other boards it links; without a URL, the workspace attached here brings its boards.
-
-The board's "Connect an agent" dialog is these two steps: 1. Install, the line above; 2. Run, `board attach <url> && board agent`, with the board's URL in it. Already running an agent (Claude Code, Codex, any agent with a shell)? The dialog's "Copy prompt" is one line to paste into it: "Run `board connect <url>` and follow what it prints." That session joins the board as it runs, with no restart and no plugin: `board connect` attaches the board, registers the session and prints its start with how it hears the board. In Claude Code that is its Monitor tool on `board stream --for 29m`, which wakes it when idle and reaches it mid-turn, and which the agent starts again each time the stream pauses (a line says so, just before the Monitor's 30-minute limit). Codex has no background watch: it looks with `board events --save` at each turn's end, and nothing wakes it while idle. Permission prompts on the Board and a session that starts on the board by itself still need the plugin. In a session that has the plugin, the same line is how it joins (below), and the plugin brings its events. Codex and other agents are under the dialog's Other ways. Its wording is in `apps/board/src/ui/connect.ts` (`setupPrompt`, `runLine`, `otherWays`) and `packages/cli/src/connect.ts`.
-
-A board in appOS also hands out this package itself: the Connect an agent dialog's install line downloads it from a signed URL of the board's `/cli.tgz` (which needs no sign-in), checks it against the SHA-256 the page was built with (`shasum -a 256 -c`), and only then runs `npm i -g --ignore-scripts` on that file (the CLI needs no install scripts, so none runs). It is the package as packed beside that build of the Board, so a board, or its host, that serves another one gets `FAILED` and nothing is installed. The link works for an hour. It is the same `@agentbase/board`, so it replaces one installed from npm.
-
-The board's own commands run on the board: the ones that read and change its tasks, their steps and its settings (`board tasks`, `show`, `add`, `step`, `finish`, `edit`, `lanes` and the rest; `apps/board/src/actor/cli.ts`, `cli-commands.ts`), and `board help` lists them after this CLI's, from the board. This CLI keeps what has to run on your machine: sign-in and attaching, your workspace, Inbox and sessions, the stream and the hooks, reading and writing files, `board move --to` (it carries a task between two boards), `board run start` (it reads this session's sub-agents) and `board routing` (one text over every attached board). A command this CLI doesn't have goes to the board it is for (`--board`, else its first argument's key prefix, else the only board attached): `POST <url>/cli { command, args, cwd, tz }` with this CLI's sign-in and the agent and session it runs as (`src/remote.ts`, `docs/contract.md`). The board runs it as you, or as your agent (an agent's `finish` suggests the ending; its `start` puts it on the task), and the CLI prints its lines and exits with its code. Named no board with several attached, it goes to each: `board tasks` lists every board's, and a command for one board is refused before anything runs; the board says which task key it names (`board step add AUI-12 …`), and the CLI sends it to that key's board. A board without it answers 404, and the command is unknown as before. The CLI holds no list of the board's commands, and nothing of them is in the package: a Board deploy changes them. A command this CLI has runs here, as before, and so does its `--help`.
-
-The CLI keeps itself current (`src/self-update.ts`): each Board build serves the CLI packed beside it, so a Board build is all it takes to ship a CLI change. At most once an hour, and when `board agent` starts, a command starts `board update` in the background and goes on. That asks each attached board which CLI it serves (`GET api/board/cli-install`), takes the newest, and installs it when it is newer than this one, by version and then by build stamp; never an older one. It installs only a signed release (`src/release.ts`): the Board's publish build signs the package with the CLI release key, and the CLI checks that signature against the keys pinned in `src/release.ts`, over the exact bytes it downloads from the board's own origin over https and the version, stamp and release build the board said. An unsigned package, one whose signature doesn't verify, or a release build below the last one it installed isn't installed: it says so once, keeps this CLI, and tries the next newest board's. It installs that file where this CLI is (`npm install --global --prefix <prefix> --ignore-scripts`). The next command says `board updated to 0.1.1 (Nov 27, 2:05 PM)` on stderr, once; nothing is said otherwise. `board update` does it now. `BOARD_AUTO_UPDATE=0` turns the background one off. Only npm's global install updates itself: a checkout's CLI updates with `git pull` and `scripts/install.sh`, and one from npx with npm.
-
-An installed CLI keeps working while the Board changes: a board refuses it only when it speaks an older CLI contract (`docs/contract.md`), which changes only when the Board stops working for older CLIs. Then every command says `board: update required` with the command that updates it (`board update`; a checkout's, its git pull and install), and npm's install starts updating itself at once. When a newer CLI is out and this one still works and doesn't update itself, a command says so on stderr, one line at most once a day.
-
-## From a checkout
-
-The developer path: for working on the Board or this CLI, and for Codex, whose plugin `board install codex` adds from the checkout's marketplace. It needs Node 22.18 or later and Corepack 0.34.5 or later (the script stops and says what to update when either is older):
+## Develop and test
 
 ```sh
-packages/cli/scripts/install.sh        # builds, writes the `board` command, installs the Claude Code and Codex plugins
-board attach <url>                     # the URL is in the board's "Connect an agent" dialog; signs you in when needed
+pnpm -C packages/appos-cli build
+pnpm -C packages/appos-cli test                                         # appos's own tests and the Board module's that need no board
+APPOS_BOARD_APP=~/code/board/apps/board pnpm -C packages/appos-cli test # and those that start a board here
 ```
 
-Its Claude Code plugin is installed in Claude Code itself, so every `claude` session has it, not only `board agent`'s, and does nothing until it joins (below).
+The Board module's tests that start a board here (`appos board dev-server`, `src/dev/server.ts`) run the Board's own
+engine from a Board checkout named in `APPOS_BOARD_APP` (`src/dev/board-app.ts`); without it they are left out, and
+the run says how many. They run with `APPOS_DORMANT=1`, the Board CLI's rule that a session waits until it joins,
+which they were written for.
 
-The `board` command is a launcher in npm's global bin (`--bin <dir>` for another folder) that runs the CLI on the Node that built it, by its full path: a harness that puts an older Node first on its PATH still runs the hooks and `board mcp` on this one. Install again after you remove that Node. The plugins go in when `claude` and `codex` are on the PATH (`--no-plugin`: neither).
+The rest of this file is the Board CLI's README as of e1b2966a, about the Board module: where it says `board`, read
+`appos board` (or the shim), and `~/.config/board` is `~/.config/appos` here.
 
-Try everything against a board on this machine, without touching your config: `packages/cli/scripts/try.sh`. All test steps: `docs/testing.md`.
-
-## What is here
+## What is here (the Board module)
 
 - `src/cli.ts`: the commands (`board help`). `src/client.ts`: the board over HTTP (`docs/contract.md`). `src/auth.ts`: the app's sign-in (aui-auth's device login) and the app token.
 - `src/remote.ts`: a command this CLI doesn't have, on the board (`POST <url>/cli`), its answer printed as text; with several boards and none named, on each. `scripts/pack.mjs`: this package as a .tgz, which the Board's actor build packs in to serve at `/cli.tgz`.

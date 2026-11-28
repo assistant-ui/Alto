@@ -15,4 +15,7 @@ apps/docs/content/*notes/
 # appos-host installs from git, so its build is committed (pnpm host:build).
 !packages/appos-host/dist/
 .next
+# What the site serves of the appOS CLI, written as the Deploy workflow builds it (packages/appos-cli/scripts/site.mjs).
+public/appos-cli.tgz
+public/appos-cli.json
 next-env.d.ts

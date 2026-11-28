@@ -138,12 +138,10 @@ test("the plugin ships beside the CLI, in the package's plugin/, with no system 
   assert.equal(PLUGIN_DIR, plugin);
   assert.equal(MONITOR_PLUGIN_DIR, monitorPlugin);
   assert.ok(existsSync(join(PLUGIN_DIR, ".claude-plugin", "plugin.json")));
-  // The session's start is the one text (AUI-468): the plugin keeps no system prompt and no copy of the guide. Its one
-  // skill joins the board (AUI-489): it runs board connect, whose start is the boards' text.
-  assert.deepEqual(readdirSync(join(PLUGIN_DIR, "skills")), ["connect"]);
-  assert.doesNotMatch(readFileSync(join(PLUGIN_DIR, "skills", "connect", "SKILL.md"), "utf8"), /# Working on the board/);
+  // The session's start is the one text (AUI-468): the plugin keeps no system prompt, no copy of the guide, and (appos:
+  // every session follows its files) no skill to join with.
+  assert.deepEqual(readdirSync(PLUGIN_DIR).sort(), [".claude-plugin", "hooks", "monitors"]);
   assert.equal(existsSync(join(PLUGIN_DIR, "system-prompt.md")), false);
-  assert.equal((JSON.parse(readFileSync(join(PLUGIN_DIR, ".codex-plugin", "plugin.json"), "utf8")) as { skills?: string }).skills, undefined);
   // No board answering: the same guide a board serves (one text, AUI-486), then this CLI's own rule.
   assert.equal(startOf([]), `${GUIDE}\n\n${OWNER_WORDS_RULE}`);
 });
@@ -314,8 +312,8 @@ test("board agent --help is its usage, the launch and the subcommands; board age
 });
 
 test("a refusal's update command: the checkout's install script, or npm for the published package", () => {
-  assert.match(updateCommand(fileURLToPath(new URL("..", import.meta.url))), /^git -C \S+ pull && \S+\/packages\/cli\/scripts\/install\.sh$/);
-  assert.equal(updateCommand(dir), "npm install -g @agentbase/board@latest");
+  assert.match(updateCommand(fileURLToPath(new URL("..", import.meta.url))), /^git -C \S+ pull && pnpm -C \S+\/packages\/appos-cli\/ build$/);
+  assert.equal(updateCommand(dir), "npm i -g --allow-remote=all 'https://appos.assistant-ui.workers.dev/appos-cli.tgz'");
 });
 
 test("board agent --channels (AUI-455): the channel plugin and the development flag, the monitor off; not with -p; the board plugin as it was", async () => {
@@ -335,7 +333,6 @@ test("board agent --channels (AUI-455): the channel plugin and the development f
   assert.equal(`plugin:${manifest.name}@inline`, CHANNEL_ENTRY);
   assert.deepEqual(manifest.mcpServers.board, { command: "board", args: ["channel"] });
   assert.deepEqual(manifest.channels.map((c) => c.server), ["board"]);
-  assert.deepEqual(Object.keys((JSON.parse(readFileSync(join(plugin, ".mcp.json"), "utf8")) as { mcpServers: object }).mcpServers), ["board"]);
   // As board agent runs it: claude's environment has the monitor off and the channel on, and the file the channel notes
   // whether it was heard in (AUI-474). The channel runs the PATH's board: here this checkout's CLI.
   const bin = join(dir, "channel-claude");
@@ -612,17 +609,6 @@ function managed(settings: unknown, dropIns: Record<string, unknown> = {}): stri
   return folder;
 }
 const ALLOWLIST = { channelsEnabled: true, allowedChannelPlugins: [{ marketplace: "agentbase", plugin: "board-channel" }], prependPlugins: [] };
-
-test("the repository's marketplace has board-channel beside board, from the channel plugin's folder", () => {
-  const root = fileURLToPath(new URL("../../..", import.meta.url));
-  const market = JSON.parse(readFileSync(join(root, ".claude-plugin", "marketplace.json"), "utf8")) as { name: string; plugins: { name: string; source: string }[] };
-  assert.equal(market.name, "agentbase");
-  assert.deepEqual(market.plugins.map((p) => p.name), ["board", "board-channel"]);
-  const channel = market.plugins.find((p) => p.name === "board-channel")!;
-  assert.equal(join(root, channel.source), CHANNEL_PLUGIN_DIR.replace(/\/$/, ""));
-  assert.equal((JSON.parse(readFileSync(join(root, channel.source, ".claude-plugin", "plugin.json"), "utf8")) as { name: string }).name, "board-channel");
-  assert.equal(ALLOWED_CHANNEL_ENTRY, `plugin:board-channel@${market.name}`);
-});
 
 test("the allowlist is read from the managed settings: the object or string entry, in the file or a drop-in; anything else is no", () => {
   assert.equal(channelAllowlisted(managed(ALLOWLIST)), true);

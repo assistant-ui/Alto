@@ -36,6 +36,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      # The appOS CLI's own tests; its Board module's that start a board here need a Board checkout and are left out
+      # (packages/appos-cli/scripts/test.mjs).
+      - run: pnpm -C packages/appos-cli typecheck
+      - run: pnpm -C packages/appos-cli test
       # WebKit for the iPhone layout tests.
       - run: pnpm exec playwright install --with-deps chromium webkit
       # Starts the dev dashboard (:10031), the sandbox preview (:10032) and a
