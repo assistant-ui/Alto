@@ -57,6 +57,29 @@ test("Allow: the page says who wants what in which file, then sends the person b
   expect(back.searchParams.get("iss")).toBe(DASHBOARD);
 });
 
+test("a workspace: the page asks for your workspace, not a file, and Allow sends the person back with a code", async ({ page }) => {
+  test.setTimeout(90_000);
+  const handle = `ws-${Math.random().toString(36).slice(2, 8)}`;
+  await signInToCloud(page, handle);
+  // Their handle, claimed on first sign-in.
+  await expect.poll(async () => (await page.request.get("/api/cloud/me")).json().then((m: { handle?: string }) => m.handle)).toBe(handle);
+  await stubRedirect(page);
+  const client_id = await clientDoc({}, "Claude Code");
+  const { challenge } = await pkce();
+  const resource = `${DASHBOARD}/${handle}/mcp`;
+  await page.goto(`/oauth/authorize${authorizeQuery({ client_id, resource, code_challenge: challenge, state: "s-ws" })}`);
+  const card = page.locator(".consent-card");
+  await expect(card.getByRole("heading", { name: "Allow Claude Code?" })).toBeVisible();
+  await expect(card).toContainText("Claude Code wants to connect to your workspace: one address for the files you attach to it, with their tools.");
+  await expect(card).toContainText("It reaches no file until you attach one to it");
+  await expect(card).toContainText(resource);
+  await card.getByRole("button", { name: "Allow" }).click();
+  await page.waitForURL((u) => u.origin + u.pathname === REDIRECT);
+  const back = new URL(page.url());
+  expect(back.searchParams.get("code")).toMatch(/^ac\./);
+  expect(back.searchParams.get("state")).toBe("s-ws");
+});
+
 test("Deny sends access_denied back; nothing is granted", async ({ page }) => {
   test.setTimeout(90_000);
   const { address } = await setUp(page);

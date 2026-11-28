@@ -3472,7 +3472,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   #workspaceDeps(claims: { sub: string; client_id: string; gid: string; exp: number }, resource: string, attached: Attachment[], openFileServer: typeof import("./workspace-mcp").openFileServer) {
     const exports = this.ctx.exports;
     const workspace = exports.Workspace.getByName(claims.sub);
-    const drop = (a: Attachment) => workspace.detach(claims.gid, a.app, a.id).catch(() => {});
+    // A file that refused: off the workspace, and the grant linked there ends too (a file in Trash keeps it otherwise).
+    const drop = async (a: Attachment) => {
+      const gone: Attachment | undefined = await workspace.detach(claims.gid, a.app, a.id).catch(() => undefined);
+      if (gone) await unlinkFile(exports, gone, claims.gid);
+    };
     const bySlug = new Map(attached.map((a) => [a.slug, a]));
     const runnerOf = (a: Attachment) => {
       const ref = parseLiveWorkerId(a.id);
@@ -3483,14 +3487,18 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         const checked = await Promise.all(
           attached.map(async (a) => {
             const r = runnerOf(a);
-            const role: Role | null = r
+            // null: the file refuses, so it comes off; undefined: it didn't answer, so it is left out this time only.
+            const role: Role | null | undefined = r
               ? await r
                   .stub()
                   .platformAgentLinked({ app: a.app, className: r.ref.name, grant: a.grant, user: claims.sub, client: claims.client_id, resource, workspace: claims.gid })
-                  .catch(() => null)
+                  .catch((e: unknown) => {
+                    log("workspace-check-error", { message: e instanceof Error ? e.message : String(e) });
+                    return undefined;
+                  })
               : null;
             if (role === null) await drop(a);
-            return role === null ? null : { file: a.slug, name: a.name, app: a.app, kind: a.kind, role };
+            return role ? { file: a.slug, name: a.name, app: a.app, kind: a.kind, role } : null;
           }),
         );
         return checked.filter((f): f is WorkspaceFile => f !== null);
