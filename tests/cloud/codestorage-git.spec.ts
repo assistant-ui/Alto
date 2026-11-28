@@ -333,13 +333,21 @@ test("a gzip bomb is refused at the cap with the Worker's memory flat, to a fetc
   git(a, "push", "-q", withToken(url, token), "main");
   // The owner's file token: the agents' path hands back the app's own answer (the open web's turns every 4xx into its 401).
   const agent = await connect(await Shell.as(sub), url);
-  const send = async (route: string, body: Uint8Array, auth: string) => {
-    const res = await fetch(`${url}/${route}`, {
-      method: "POST",
-      headers: { authorization: auth, "git-protocol": "version=2", "content-type": `application/x-${route}-request`, "content-encoding": "gzip" },
-      body: body as BodyInit,
-    });
-    return { status: res.status, text: await res.text() };
+  const send = async (route: string, body: Uint8Array, auth: string): Promise<{ status: number; text: string; closed?: true }> => {
+    try {
+      const res = await fetch(`${url}/${route}`, {
+        method: "POST",
+        headers: { authorization: auth, "git-protocol": "version=2", "content-type": `application/x-${route}-request`, "content-encoding": "gzip" },
+        body: body as BodyInit,
+      });
+      return { status: res.status, text: await res.text() };
+    } catch (e) {
+      // The refusal may come, and the connection close, before this client has sent the whole bomb: node's fetch then
+      // fails as "terminated" (other side closed) instead of handing back the 413. That's the refusal too.
+      const why = `${String(e)} ${String((e as { cause?: unknown }).cause ?? "")}`;
+      if (!/terminated|other side closed|ECONNRESET|socket hang up/i.test(why)) throw e;
+      return { status: 0, text: "", closed: true };
+    }
   };
   // 1000 MB of zeros in under 1 MB. The platform hands upload-pack's body to the app as one part of up to 1 MB, and
   // streams a push's: either way, gunzipped a kilobyte at a time, it stops at the cap without ever being held. Inflated
@@ -348,8 +356,11 @@ test("a gzip bomb is refused at the cap with the Worker's memory flat, to a fetc
   expect(bomb.byteLength).toBeLessThan(MB);
   for (const [route, cap] of [["git-upload-pack", 8 * MB], ["git-receive-pack", PUSH_MAX]] as const) {
     const m = await memoryDuring(() => send(route, bomb, `Bearer ${agent.access}`));
-    expect(m.result.status, route).toBe(413);
-    expect(m.result.text).toContain(`at most ${cap} bytes`);
+    // Refused: a 413 that says why, or the connection closed on the rest of the bomb.
+    if (!m.result.closed) {
+      expect(m.result.status, route).toBe(413);
+      expect(m.result.text).toContain(`at most ${cap} bytes`);
+    }
     // Other tests share this workerd, so the margin is wide; a bomb inflated whole is four times this.
     expect(m.grew, `${route}: workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`).toBeLessThan(256);
   }

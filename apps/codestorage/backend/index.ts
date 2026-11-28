@@ -30,8 +30,9 @@ import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, 
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
 import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, NoPlaceForBody, readBody, readHead } from "./body";
-import { BUSY, HEAVY, heavy, negotiations, pushes, sending, type Place } from "./gate";
-import { objectsToSend, packOf, reached } from "./fetch";
+import { BUSY, HEAVY, heavy, inTurn, negotiations, NoTurn, pushes, sending, type Place } from "./gate";
+import { objectsToSend, packOf } from "./fetch";
+import { Reach, StillWalking } from "./reach";
 import { Budget, PackObjects, READ, ReadTooMuch, withBudget } from "./objects";
 import { advertise, asksForPack, hasCommands, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
@@ -192,12 +193,14 @@ function basicPassword(header: string | null): string | undefined {
 export class Repo extends DurableObject<Env> {
   #fs: SqlFs;
   #objects: PackObjects;
+  #reach: Reach;
   #repo?: Promise<GitRepo<SqlFs>>;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#fs = new SqlFs(ctx.storage.sql);
     this.#objects = new PackObjects(ctx.storage.sql, this.#fs, (fn) => this.#transaction(fn));
+    this.#reach = new Reach(ctx.storage.sql, this.#objects, (fn) => this.#transaction(fn));
     const sql = ctx.storage.sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS uploads (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (id, n))`);
@@ -224,7 +227,7 @@ export class Repo extends DurableObject<Env> {
   }
 
   #server(repo: GitRepo<SqlFs>) {
-    return { repo, fs: this.#fs, objects: this.#objects, transaction: <T>(fn: () => T): T => this.#transaction(fn) };
+    return { repo, fs: this.#fs, objects: this.#objects, reach: this.#reach, transaction: <T>(fn: () => T): T => this.#transaction(fn) };
   }
 
   /** The file's name, as Home, the picker and the Files app show it. */
@@ -257,6 +260,8 @@ export class Repo extends DurableObject<Env> {
         if (e instanceof MovedError) return error(409, "moved", e.message);
         if (e instanceof BodyTooLarge) return error(413, "too-big", e.message);
         if (e instanceof ReadTooMuch) return error(413, "too-much", e.message);
+        if (e instanceof NoTurn) return busy();
+        if (e instanceof StillWalking) return Response.json({ error: "busy", message: e.message }, { status: 503, headers: { "cache-control": "no-store", "retry-after": "2" } });
         return error(400, "bad-request", e instanceof Error ? e.message : String(e));
       }
     }
@@ -305,7 +310,8 @@ export class Repo extends DurableObject<Env> {
     const access = await this.#gitAccess(request, push);
     if (access instanceof Response) return access;
     const { user } = access;
-    const deadline = { totalMs: HEAVY.bodyMs, idleMs: HEAVY.idleMs };
+    // A fetch's negotiation is a few KB: it has a short deadline of its own, so a slow one holds its place briefly.
+    const deadline = { totalMs: push ? HEAVY.bodyMs : HEAVY.negotiationMs, idleMs: HEAVY.idleMs };
     /** A fetch's place for a negotiation past HEAVY.negotiationSmall, if it took one. */
     let negotiation: Place | undefined;
     const past = push ? undefined : { at: HEAVY.negotiationSmall, take: () => !!(negotiation = negotiations.now(user)) };
@@ -370,8 +376,9 @@ export class Repo extends DurableObject<Env> {
     // Calls about a commit by its id answer only for a commit a ref reaches: a deleted branch's commits (and what's in
     // them) are no one's to read, as git won't fetch them either.
     const commitArg = method === "GET" ? (["/last", "/activity", "/languages", "/tree", "/file"].includes(path) ? q("commit") : parts[0] === "commit" || parts[0] === "changes" ? parts[1] : parts[0] === "blob" ? q("commit") : undefined) : undefined;
-    // Found at once for an id that's no commit here, else walked once for the refs as they are (fetch.ts, Reach).
-    if (commitArg !== undefined && OID.test(commitArg) && !(await reached(repo, this.#objects, commitArg))) return error(404, "not-found", "No such commit on any branch or tag.");
+    // A row of what the refs reach, kept as they move (reach.ts); brought up to date in a turn if they moved otherwise.
+    const turn = <T>(fn: () => Promise<T>) => inTurn(caller.user, fn);
+    if (commitArg !== undefined && OID.test(commitArg) && !(await this.#reach.reached(repo, commitArg, turn))) return error(404, "not-found", "No such commit on any branch or tag.");
     // What the repository's pages show about one commit: each row's last commit, who made the history, the languages.
     if (method === "GET" && path === "/last") return json(OID.test(q("commit")) ? await repo.lastCommits(q("commit"), q("dir")) : {});
     if (method === "GET" && path === "/activity" && OID.test(q("commit"))) return json(await repo.activity(q("commit")));
@@ -459,7 +466,7 @@ export class Repo extends DurableObject<Env> {
       const { name, from } = (await request.json()) as { name?: unknown; from?: unknown };
       if (typeof name !== "string" || typeof from !== "string" || !OID.test(from)) return error(400, "bad-request", "Send { name, from }.");
       // From a commit a ref reaches: a deleted branch isn't made again by its id.
-      if (!(await reached(repo, this.#objects, from))) return error(404, "not-found", "No such commit on any branch or tag.");
+      if (!(await this.#reach.reached(repo, from, turn))) return error(404, "not-found", "No such commit on any branch or tag.");
       await repo.createBranch(name, from);
       return json({ ok: true }, 201);
     }

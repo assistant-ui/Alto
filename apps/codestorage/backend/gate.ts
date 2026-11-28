@@ -39,11 +39,13 @@ export const HEAVY = {
   streamIdleMs: 30_000,
   /**
    * A fetch's negotiation past `negotiationSmall` bytes (git's are a few KB a round; it may be up to 8 MB) is held in one
-   * of `negotiations` places, `negotiationsPerUser` a person's; without one it's refused busy at once.
+   * of `negotiations` places, `negotiationsPerUser` a person's; without one it's refused busy at once. A negotiation
+   * may take `negotiationMs` to arrive, so two people sending slowly hold the places for that long at most.
    */
   negotiationSmall: 64 * 1024,
   negotiations: 2,
   negotiationsPerUser: 1,
+  negotiationMs: 10_000,
 };
 
 /** A place held: gives it back; `renew()` starts its lease again. */
@@ -221,10 +223,28 @@ export const sending = new Slots(() => ({
 export const negotiations = new Slots(() => ({
   most: HEAVY.negotiations,
   perUser: HEAVY.negotiationsPerUser,
-  leaseMs: HEAVY.bodyMs + HEAVY.waitMs + HEAVY.leaseMs,
+  leaseMs: HEAVY.negotiationMs + 2 * HEAVY.waitMs + HEAVY.leaseMs,
   waitMs: 0,
   waitingPerUser: 0,
 }));
 
 /** What a request that didn't get its turn is told. */
 export const BUSY = "CodeStorage is busy with another push or clone here: try again in a moment.";
+
+/** No turn came in time. */
+export class NoTurn extends Error {
+  constructor() {
+    super(BUSY);
+  }
+}
+
+/** `fn` in `user`'s turn at the gate; NoTurn if none comes in time. */
+export async function inTurn<T>(user: string, fn: () => Promise<T>): Promise<T> {
+  const release = await heavy.enter(user);
+  if (!release) throw new NoTurn();
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}

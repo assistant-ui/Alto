@@ -16,6 +16,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { FETCH } from "../../apps/codestorage/backend/fetch";
 import { HEAVY, heavy, sending } from "../../apps/codestorage/backend/gate";
 import { keptBytes, PackObjects, READ, ReadTooMuch, TYPE_FILL } from "../../apps/codestorage/backend/objects";
+import { CHECKPOINT } from "../../apps/codestorage/backend/reach";
 import { Sha1 } from "../../apps/codestorage/backend/sha1";
 import { concat, DELIM, FLUSH, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
@@ -565,60 +566,144 @@ describe("a clone of many objects (from the review of AUI-449)", () => {
   });
 });
 
-describe("a call about a commit no ref reaches, of a history of many commits (from the review of AUI-449)", () => {
-  afterEach(() => vi.restoreAllMocks());
+/** A push that only makes a ref: refs/tags/`name` at `at`, an empty pack. git's report. */
+async function refPush(w: Worker, name: string, at: string) {
+  const head = Uint8Array.from([0x50, 0x41, 0x43, 0x4b, 0, 0, 0, 2, 0, 0, 0, 0]);
+  const empty = concat([head, createHash("sha1").update(head).digest()]);
+  const body = concat([pkt(`${ZERO_OID} ${at} refs/tags/${name}\0report-status\n`), FLUSH, empty]);
+  return (await w.call("/git-receive-pack", { method: "POST", body: body as BodyInit })).text();
+}
 
-  it("is answered at once for an id that's no commit here, and for any other once the history is walked, once while the refs stay", { timeout: 300_000 }, async () => {
-    // The review's: of 250k commits, GET /api/tree?commit=<an id> walked them all each time, 2.75 s, as often and as
+describe("what the refs reach, kept in the repository as they move (from the reviews of AUI-449)", () => {
+  const was = { budget: READ.budget, checkpoint: CHECKPOINT.commits, heavy: { ...HEAVY } };
+  afterEach(() => {
+    vi.restoreAllMocks();
+    READ.budget = was.budget;
+    CHECKPOINT.commits = was.checkpoint;
+    Object.assign(HEAVY, was.heavy);
+  });
+  /** A question about `oid`: the root folder at it. Its status, and how long it took. */
+  const ask = async (w: Worker, oid: string) => {
+    const t = performance.now();
+    const res = await w.call(`/api/tree?commit=${oid}`);
+    await res.text();
+    return { status: res.status, ms: performance.now() - t };
+  };
+  const FAST = 50;
+  const most = (rs: { ms: number }[]) => Math.max(...rs.map((r) => r.ms)).toFixed(1);
+
+  it("a question about a commit is a row looked up: an id that's no commit, one no ref reaches (by the app or by git), the deepest; a deleted ref's walk is its push's", { timeout: 300_000 }, async () => {
+    // The review's P4: of 250k commits, GET /api/tree?commit=<an id> walked them all each time, 2.75 s, as often and as
     // many at once as anyone asked; a git want of a commit no ref reaches, the same. (COMMITS=250000 for the review's.)
     const N = Number(process.env.COMMITS ?? 100_000);
     const { w, dir, head, revs } = await tiny(N);
     const side = text(dir, "commit-tree", `${head}^{tree}`, "-p", revs[N >> 1], "-m", "side");
     expect(await push(w, dir, ZERO_OID, side, [head], "side")).toContain("ok refs/heads/side");
-    expect(await push(w, dir, side, ZERO_OID, [], "side")).toContain("ok refs/heads/side");
-    const reads = vi.spyOn(PackObjects.prototype, "object");
-    const ask = async (oid: string) => {
-      const t = performance.now();
-      const res = await w.call(`/api/tree?commit=${oid}`);
-      await res.text();
-      return { status: res.status, ms: performance.now() - t };
-    };
-    const FAST = 50;
-    // An id that's no commit here: no walk, each time.
-    const randoms = [];
-    for (let k = 0; k < 3; k++) randoms.push(await ask(randomBytes(20).toString("hex")));
-    expect(randoms.map((r) => r.status)).toEqual([404, 404, 404]);
-    for (const r of randoms) expect(r.ms).toBeLessThan(FAST);
-    expect(reads).not.toHaveBeenCalled();
-    // A commit no ref reaches, 8 asking at once: the history walked once for them all.
+    // A ref deleted: what the refs reach is found again, in the push's turn.
     let t = performance.now();
-    const first = await Promise.all(Array.from({ length: 8 }, () => ask(side)));
-    const walked = performance.now() - t;
-    expect(first.map((r) => r.status)).toEqual(Array(8).fill(404));
-    expect(reads.mock.calls.length).toBeLessThanOrEqual(N + 1);
-    // From then on, while the refs stay: at once, by the app or by git, again and again.
-    reads.mockClear();
+    expect(await push(w, dir, side, ZERO_OID, [], "side")).toContain("ok refs/heads/side");
+    const deletion = performance.now() - t;
+    // Whole once the push is done: nothing left to walk. (A history past what one request's budget walks, some 200k of
+    // these commits, is finished by the next questions, each in a turn; for COMMITS past that, it's done here.)
+    const whole = () => w.rows(`SELECT left, length(pending) AS pending FROM git_reach_state`)[0];
+    if (N <= 100_000) expect(whole()).toEqual({ left: 0, pending: 0 });
+    let finishing = 0;
+    for (; finishing < 10 && whole().left; finishing++) await ask(w, revs[0]);
+    expect(whole()).toEqual({ left: 0, pending: 0 });
+    const reads = vi.spyOn(PackObjects.prototype, "object");
+    const randoms = [];
+    for (let k = 0; k < 3; k++) randoms.push(await ask(w, randomBytes(20).toString("hex")));
+    expect(randoms.map((r) => r.status)).toEqual([404, 404, 404]);
+    const atOnce = await Promise.all(Array.from({ length: 8 }, () => ask(w, side)));
+    expect(atOnce.map((r) => r.status)).toEqual(Array(8).fill(404));
     const again = [];
-    for (let k = 0; k < 3; k++) again.push(await ask(side));
+    for (let k = 0; k < 3; k++) again.push(await ask(w, side));
     expect(again.map((r) => r.status)).toEqual([404, 404, 404]);
-    for (const r of again) expect(r.ms).toBeLessThan(FAST);
     t = performance.now();
     expect((await fetchPack(w, [side], [head])).said).toContain(`ERR upload-pack: not our ref ${side}`);
     const byGit = performance.now() - t;
-    expect(byGit).toBeLessThan(FAST);
+    // Not one object read for any of them: no walk.
     expect(reads).not.toHaveBeenCalled();
-    // The deepest commit a ref reaches, too.
-    const deepest = await ask(revs[0]);
+    for (const r of [...randoms, ...atOnce, ...again, { ms: byGit }]) expect(r.ms).toBeLessThan(FAST);
+    const deepest = await ask(w, revs[0]);
     expect(deepest.status).toBe(200);
     expect(deepest.ms).toBeLessThan(FAST);
     console.log(
-      `${N} commits: an id that's no commit ${Math.max(...randoms.map((r) => r.ms)).toFixed(1)} ms at most; a commit no ref reaches, 8 at once ${walked.toFixed(0)} ms (one walk), then ${Math.max(...again.map((r) => r.ms)).toFixed(1)} ms (git: ${byGit.toFixed(1)} ms); the deepest commit ${deepest.ms.toFixed(1)} ms`,
+      `${N} commits: an id that's no commit ${most(randoms)} ms at most; a commit no ref reaches, 8 at once ${most(atOnce)} ms at most, then ${most(again)} ms (git: ${byGit.toFixed(1)} ms); the deepest commit ${deepest.ms.toFixed(1)} ms; the push deleting a ref, its walk included: ${deletion.toFixed(0)} ms (and ${finishing} questions after to finish it)`,
     );
-    // The refs move: what they reach is found again.
+    // The refs move again: what they reach moves with them.
     expect(await push(w, dir, ZERO_OID, side, [head], "back")).toContain("ok refs/heads/back");
-    expect((await ask(side)).status).toBe(200);
+    expect((await ask(w, side)).status).toBe(200);
     expect(await push(w, dir, side, ZERO_OID, [], "back")).toContain("ok refs/heads/back");
-    expect((await ask(side)).status).toBe(404);
+    expect((await ask(w, side)).status).toBe(404);
+  });
+
+  it("a push that only makes a ref, at a commit the refs reach already, walks nothing: the next question is a row too", { timeout: 300_000 }, async () => {
+    // The review's F1: a tag pushed at an old commit (1 ms, an empty pack) made the next question walk the whole history.
+    const N = Number(process.env.COMMITS ?? 100_000);
+    const { w, revs } = await tiny(N);
+    const first = await ask(w, revs[0]);
+    expect(first).toMatchObject({ status: 200 });
+    const after: { push: number; ms: number }[] = [];
+    for (let k = 0; k < 3; k++) {
+      const t = performance.now();
+      expect(await refPush(w, `t${k}`, revs[1000 + k])).toContain(`ok refs/tags/t${k}`);
+      const pushed = performance.now() - t;
+      const r = await ask(w, revs[0]);
+      expect(r.status).toBe(200);
+      after.push({ push: pushed, ms: r.ms });
+    }
+    for (const r of [first, ...after]) expect(r.ms).toBeLessThan(FAST);
+    console.log(`${N} commits: the oldest commit ${first.ms.toFixed(1)} ms; after each ref-only push (${after.map((r) => r.push.toFixed(0)).join(", ")} ms): ${after.map((r) => r.ms.toFixed(1)).join(", ")} ms`);
+  });
+
+  it("each repository's set is its own, in its own SQLite: two large ones asked in turn, or after a restart, are each a row", { timeout: 300_000 }, async () => {
+    // The review's F2: two histories of 265k commits evicted each other's walk from the isolate's 16 MB, so each
+    // question about an old commit walked again. (COMMITS2=265000 for the review's.)
+    const N = Number(process.env.COMMITS2 ?? 60_000);
+    const a = await tiny(N);
+    const b = await tiny(N + 1);
+    const asked: { ms: number }[] = [];
+    for (let k = 0; k < 3; k++) {
+      for (const r of [await ask(a.w, a.revs[0]), await ask(b.w, b.revs[0])]) {
+        expect(r.status).toBe(200);
+        asked.push(r);
+      }
+    }
+    // A LiveWorker started again, on the same SQLite: the set is there.
+    const restarted = await ask(liveWorker(a.w.db), a.revs[0]);
+    expect(restarted.status).toBe(200);
+    for (const r of [...asked, restarted]) expect(r.ms).toBeLessThan(FAST);
+    console.log(`two histories of ${N} commits: their oldest commits, asked in turn, ${most(asked)} ms at most; after a restart ${restarted.ms.toFixed(1)} ms`);
+  });
+
+  it("a repository from before the set: its first questions build it in a turn at the gate, in parts, each within its request's budget", { timeout: 300_000 }, async () => {
+    const N = 20_000;
+    const { w, dir, revs } = await tiny(N);
+    // As a repository was before the set was kept.
+    w.db.exec("DELETE FROM git_reach; DELETE FROM git_reach_todo; DELETE FROM git_reach_state");
+    const again = liveWorker(w.db);
+    // A walk takes its turn: while another holds the gate, the question is told the server is busy.
+    HEAVY.waitMs = 100;
+    const release = (await heavy.enter("someone"))!;
+    try {
+      expect((await again.call(`/api/tree?commit=${revs[0]}`)).status).toBe(503);
+    } finally {
+      release();
+    }
+    // A request's budget walks some 3000 of these commits: each question goes on from where the last stopped.
+    READ.budget = 128 * MB;
+    CHECKPOINT.commits = 1000;
+    const statuses: number[] = [];
+    for (let k = 0; k < 30 && statuses.at(-1) !== 200; k++) statuses.push((await again.call(`/api/tree?commit=${revs[0]}`)).status);
+    expect(statuses.at(-1)).toBe(200);
+    expect(statuses.length).toBeGreaterThan(2);
+    expect(new Set(statuses.slice(0, -1))).toEqual(new Set([503]));
+    // Whole: every commit, of one generation, nothing left to walk.
+    expect(w.rows(`SELECT COUNT(*) AS n, COUNT(DISTINCT gen) AS gens FROM git_reach`)[0]).toEqual({ n: N, gens: 1 });
+    expect(w.rows(`SELECT COUNT(*) AS n FROM git_reach_todo`)[0].n).toBe(0);
+    expect(new Set(w.rows(`SELECT oid FROM git_reach`).map((r) => Buffer.from(r.oid as Uint8Array).toString("hex")))).toEqual(new Set(text(dir, "rev-list", "main").split("\n")));
+    console.log(`${N} commits from before the set: ${statuses.length - 1} questions told to ask again, then answered`);
   });
 });
 

@@ -462,7 +462,7 @@ describe("heavy work, one at a time across the isolate's repositories", () => {
     }
   });
 
-  it("a fetch's negotiation past a few KB is read on only in one of a few places, one a person's; past them it's told busy at once, and a small one never waits", async () => {
+  it("a fetch's negotiation past a few KB is read on only in one of a few places, one a person's; past them it's told busy at once, a small one never waits, a slow one is cut off soon", async () => {
     // The review's (#148): a negotiation may be 8 MB gunzipped, read before any turn, as many at once as are sent.
     const db = new DatabaseSync(":memory:");
     const ada = liveWorker(db, "ada");
@@ -491,6 +491,14 @@ describe("heavy work, one at a time across the isolate's repositories", () => {
     // The held ones go on, are answered, and give their places back.
     for (const h of held) h.s.go();
     for (const h of held) expect(await answered(await h.res)).toContain("packfile");
+    expect(negotiations.size).toBe(0);
+    // One sent slowly has a deadline of its own, short (the review's: two people's, trickled for 120 s, held both
+    // places that long): cut off at it, in git's words, its place given back.
+    HEAVY.negotiationMs = 300;
+    const slow = stream(big, 32 * 1024, 3);
+    const t = performance.now();
+    expect(await answered(await liveWorker(db, "mallory").call("/git-upload-pack", { method: "POST", body: slow.body }))).toContain("ERR This request's body took more than 0.3 s to arrive.");
+    expect(performance.now() - t).toBeLessThan(1500);
     expect(negotiations.size).toBe(0);
   });
 

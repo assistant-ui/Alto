@@ -9,8 +9,9 @@
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
 import { GITDIR, OID, ZERO_OID, type Repo } from "../src/git";
-import { objectsToSend, packOf, reached, TooManyObjects } from "./fetch";
+import { objectsToSend, packOf, TooManyObjects } from "./fetch";
 import { ReadTooMuch, type PackObjects } from "./objects";
+import type { Reach } from "./reach";
 import type { SqlFs } from "./sqlfs";
 
 const enc = new TextEncoder();
@@ -80,6 +81,8 @@ export interface Server {
   fs: SqlFs;
   /** Where the repository's packed objects are (the repo reads them from it too). */
   objects: PackObjects;
+  /** What its refs reach (reach.ts): a push brings it up to date, a fetch of a commit that's no ref's tip asks it. Without it, only tips may be wanted. */
+  reach?: Reach;
   /** Runs `fn` in one SQLite transaction. */
   transaction<T>(fn: () => T): T;
 }
@@ -207,11 +210,11 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
   const refs = await s.repo.refs();
   const tips = new Set(refs.map(([oid]) => oid));
   for (const [oid, name] of refs) if (name.startsWith("refs/tags/") && (await s.repo.typeOf(oid)) === "tag") tips.add(await peeled(s, oid));
-  // A commit no ref reaches is known for one at once, once the refs as they are have been walked (fetch.ts, Reach).
+  // Else a row of what the refs reach, kept as they move (reach.ts); this runs in a turn already.
   for (const w of wants) {
     if (tips.has(w)) continue;
     try {
-      if (!(await reached(s.repo, s.objects, w))) return notOurs(w);
+      if (!s.reach || !(await s.reach.reached(s.repo, w, (fn) => fn()))) return notOurs(w);
     } catch (e) {
       return refused(e);
     }
@@ -357,6 +360,9 @@ export async function receivePack(s: Server, body: Uint8Array): Promise<Response
     }
   });
   await keepHeadBorn(s);
+  // What the refs reach brought up to date in this push's turn, charged to it: its new commits walked down to the set,
+  // or (a ref deleted or moved back) the set found again. Cut short, the next question goes on with it in a turn.
+  if (s.reach && [...results.values()].includes("ok")) await s.reach.update(s.repo).catch(() => undefined);
   const report = [pkt(`unpack ${unpack}\n`), ...commands.map((c) => pkt(results.get(c.ref) === "ok" ? `ok ${c.ref}\n` : `ng ${c.ref} ${results.get(c.ref)}\n`)), FLUSH];
   const parts = caps.includes("side-band-64k") ? [...sideband(concat(report), 1), FLUSH] : report;
   return result("receive-pack", parts);
