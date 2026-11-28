@@ -45,7 +45,9 @@ async function agent(server: URL, access: string) {
 
 test("an agent signed in to a Harvest file lists, posts, marks and hears posted, through either door", async () => {
   test.setTimeout(90_000);
-  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend });
+  // Its manifest's appos.mcp: the platform serves /mcp only for a build that declares it.
+  const { mcp } = JSON.parse(readFileSync(join(repoRoot, "apps/harvest/manifest.json"), "utf8")).appos;
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend, appos: { mcp } });
   const sub = `harvest-${uniq()}`;
   const shell = await Shell.as(sub);
   const owner = await Frame.open(shell, app, "1.0.0");
