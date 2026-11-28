@@ -17,9 +17,10 @@
 //   - only paths under /sw are Statewire's; other paths reach onRequest().
 // A class that mounts statewireHandlers itself passes appOSStatewireOptions(env)
 // for the same two checks.
-// WebSockets work in facets (hibernation included); the client uses SSE
-// (StatewireHttp), because browsers can't put the app token in WebSocket
-// headers and the SSE path carries it in Authorization.
+// WebSockets work in facets (hibernation included), and the shell relays one
+// with the app token (backend.connect: it sends the token as the
+// appos.bearer.* subprotocol); the client uses SSE (StatewireHttp) through
+// backend.fetch.
 import { StatewireDurableObject, statewireHandlers } from "@statewire/cloudflare";
 import { getStateHost } from "statewire/host";
 

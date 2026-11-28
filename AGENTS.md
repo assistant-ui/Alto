@@ -3,3 +3,19 @@
 ## PHILOSOPHY.md files
 
 A PHILOSOPHY.md is Simon's approved intent for the code in its folder: what it's for, what it's not, and the tradeoffs. Read the nearest one before changing an area. Don't edit it; propose changes to Simon.
+
+## Production logs
+
+The cloud worker (`appos-cloud`) writes one JSON line per event to Workers Logs (`log()` in cloud/worker.ts: `{"src":"appos-cloud","event":…}`). App code's console output and exceptions come through its Tail as `app-log` and `app-exception`, with the app's did. Read them with `cf o11y telemetry query` on the assistant-ui account (`CLOUDFLARE_ACCOUNT_ID` from cloud/wrangler.jsonc). That reads logs only, never anyone's files. Times are epoch milliseconds:
+
+```sh
+cf o11y telemetry query --body '{"queryId":"adhoc","view":"events","limit":20,
+  "timeframe":{"from":<ms>,"to":<ms>},
+  "parameters":{"filters":[
+    {"key":"$workers.scriptName","operation":"eq","type":"string","value":"appos-cloud"},
+    {"key":"$metadata.message","operation":"includes","type":"string","value":"exceeded CPU"}]}}'
+```
+
+- CPU-limit errors: the filter above. The AppRunner's line has the request's path in `$workers.event.request.path` (ids redacted), and the Tail's `app-exception` line has the app.
+- `{"key":"event","operation":"eq","type":"string","value":"app-invocation"}` in place of the message filter: each app-code invocation that ran out of CPU or memory, threw, or used half its CPU limit (`LIMITS.cpuMs`) or more, with `app`, `outcome`, `cpuMs`, `wallMs` and `route`.
+- Any other `log()` event works the same way: filter `event` on its name.

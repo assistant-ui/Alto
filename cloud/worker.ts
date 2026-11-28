@@ -87,6 +87,7 @@ import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules, isUnattached } fro
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
+import { invocationLine, type TracedInvocation } from "./invocation-log";
 import { RUNNER_RESET, isCodeReset, resetAnswer, toRunner } from "./runner-reset";
 import { BlobError, Blobs, type BlobObjects } from "./blobs";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
@@ -1104,13 +1105,18 @@ export class Gateway extends WorkerEntrypoint<Env> {
   }
 }
 
-/** Collects app code's console output into Workers Logs. */
+/**
+ * Collects app code's console output into Workers Logs, and an `app-invocation` line for each invocation that hit a
+ * limit, threw or came near the CPU limit (cloud/invocation-log.ts).
+ */
 export class Tail extends WorkerEntrypoint<Env> {
-  async tail(events: { logs?: { level: string; message: unknown }[]; exceptions?: { message: string }[] }[]) {
+  async tail(events: ({ logs?: { level: string; message: unknown }[]; exceptions?: { message: string }[] } & TracedInvocation)[]) {
     const { app } = this.ctx.props as { app: string };
     for (const e of events) {
       for (const l of e.logs ?? []) log("app-log", { app, level: l.level, message: l.message });
       for (const x of e.exceptions ?? []) log("app-exception", { app, message: x.message });
+      const invocation = invocationLine(e, LIMITS.cpuMs);
+      if (invocation) log("app-invocation", { app, ...invocation });
     }
   }
 }
