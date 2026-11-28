@@ -176,17 +176,24 @@ describe("what a request reads", () => {
       const m = process.memoryUsage();
       return m.heapUsed + m.arrayBuffers;
     };
-    // Twelve pushes, each a pack of one 4 MB file of random bytes (so it doesn't compress).
+    // Twelve pushes, each a pack of one 4 MB file of random bytes (so it doesn't compress). Made with git's plumbing in
+    // a bare repository, stored as they are: a work tree's add and commit hash again every file written that second
+    // (git's racy-clean check), and zlib's level only spends time on bytes that don't compress. Most of this test's
+    // time went to both, close to its 5 s on CI.
     const { db, call, gitFiles } = liveWorker();
     const dir = tmpDir();
-    sh(dir, ["init", "-q", "-b", "main"]);
+    const data = join(tmpDir(), "file.bin");
+    sh(dir, ["init", "-q", "--bare"]);
+    sh(dir, ["config", "core.compression", "0"]);
     let head = ZERO_OID;
     const files: string[] = [];
+    const tree: string[] = [];
     for (let i = 0; i < 12; i++) {
-      writeFileSync(join(dir, `file${i}.bin`), randomBytes(4 * MB));
-      sh(dir, ["add", "."]);
-      sh(dir, ["commit", "-qm", `File ${i}`]);
-      const next = sh(dir, ["rev-parse", "HEAD"]).toString().trim();
+      writeFileSync(data, randomBytes(4 * MB));
+      const blob = sh(dir, ["hash-object", "-w", "--", data]).toString().trim();
+      tree.push(`100644 blob ${blob}\tfile${i}.bin`);
+      const root = sh(dir, ["mktree"], `${tree.join("\n")}\n`).toString().trim();
+      const next = sh(dir, ["commit-tree", root, ...(head === ZERO_OID ? [] : ["-p", head]), "-m", `File ${i}`]).toString().trim();
       const pack = new Uint8Array(sh(dir, ["pack-objects", "--revs", "--stdout", "-q"], `${next}\n${head === ZERO_OID ? "" : `^${head}\n`}`));
       const body = concat([pkt(`${head} ${next} refs/heads/main\0report-status\n`), FLUSH, pack]);
       const res = await call("/git-receive-pack", { method: "POST", headers: { "content-type": "application/x-git-receive-pack-request" }, body: body as BodyInit });
