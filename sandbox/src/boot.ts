@@ -83,7 +83,7 @@ const DEV_REMOTE_ORIGINS = location.hostname.endsWith(".localhost")
       .filter(Boolean)
   : [];
 const BOOT_CACHE = "appos-boot";
-/** How long the boot page waits for appos:loaded:reply before it navigates anyway: a parent that never answers. */
+/** With `ack`, how long the boot page waits for appos:loaded:reply before it navigates anyway. */
 const LOADED_WAIT_MS = 1000;
 
 function say(text: string) {
