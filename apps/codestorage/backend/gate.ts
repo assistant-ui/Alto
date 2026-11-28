@@ -5,13 +5,14 @@
 // behind too many, is answered at once that the server is busy, to try again, instead of piling up.
 //
 // The gate is held only while there's work, never while waiting on a client: a push's body is read before it takes
-// its turn (within HEAVY.bodyMs, and never HEAVY.idleMs without a byte), in one of a few places for pushes in hand
-// (Slots: their bodies are what's held meanwhile). One person has one push in hand at a time (the rest of theirs
-// wait for it), and only a few of anyone's requests wait at once, so one person's slow pushes fill neither the places
-// nor the queue for everyone else. An answer made as it's sent (a clone's pack) is planned in a turn, then sent from
-// one of a few places for answers (`sending`), outside any turn, so a client that reads slowly holds up no one. A
-// fetch's negotiation is a few KB and is read before any turn; one far past that needs one of a few places
-// (`negotiations`) to be read on.
+// its turn (within HEAVY.bodyMs, never HEAVY.idleMs without a byte, and past its first HEAVY.graceMs at HEAVY.minRate
+// on average), in one of a few places for pushes in hand (Slots: their bodies are what's held meanwhile). One person
+// has one push in hand at a time (the rest of theirs wait for it), and only a few of anyone's requests wait at once, so
+// one person's slow pushes fill neither the places nor the queue for everyone else. An answer made as it's sent (a
+// clone's pack) is planned in a turn, then sent from one of a few places for answers (`sending`), outside any turn, so
+// a client that reads slowly holds up no one; it must be read as a push's body must come (HEAVY.minRate past
+// HEAVY.graceMs), and within HEAVY.streamMs in all. A fetch's negotiation is a few KB and is read before any turn; one
+// far past that needs one of a few places (`negotiations`) to be read on.
 //
 // Nothing here relies on its holder letting go: a request whose LiveWorker is aborted (its file deleted, or restarted
 // near its subrequest cap) never runs another line, its `finally` included. So each turn and each place is a lease,
@@ -40,10 +41,25 @@ export const HEAVY = {
   /** How long a push's body may take to arrive, and how long it may go without a byte. */
   bodyMs: 120_000,
   idleMs: 10_000,
-  /** Answers sent as they're made at once, one person's, and how long one may go unread before it's cut off. */
+  /**
+   * Past its first `graceMs`, a push's body must come, and an answer sent as it's made be read, at `minRate` bytes a
+   * second on average: each byte moved puts its deadline 1/minRate s later. Places are counted, not bytes, so without
+   * it a body trickled in a byte every few seconds held a place for all of `bodyMs`, and three people's held every
+   * push place. Now one that moves nothing loses its place at `graceMs`, one at half the rate at twice that, and
+   * holding a place for `bodyMs` takes some 7 MB. 64 KB/s is 0.5 Mbit/s, half of a poor 1 Mbit/s uplink (a 12 MB push
+   * needs 100 KB/s to come within `bodyMs` already); a pause, while git packs a large file, is paid for by what came
+   * before it.
+   */
+  minRate: 64 * 1024,
+  graceMs: 10_000,
+  /**
+   * Answers sent as they're made at once, one person's, how long one may go unread before it's cut off, and how long
+   * one may take in all: a clone of assistant-ui's whole history (some 300 MB, 380,000 objects) at 2 Mbit/s.
+   */
   streams: 4,
   streamsPerUser: 2,
   streamIdleMs: 30_000,
+  streamMs: 20 * 60_000,
   /**
    * A fetch's negotiation past `negotiationSmall` bytes (git's are a few KB a round; it may be up to 8 MB) is held in one
    * of `negotiations` places, `negotiationsPerUser` a person's; without one it's refused busy at once. A negotiation
@@ -222,7 +238,8 @@ export const largePushes = new Slots(() => ({
 
 /**
  * The isolate's places for answers being sent as they're made (a clone's pack): each holds what was planned for it
- * (some 30 bytes an object, fetch.ts) and a few parts, and its lease is renewed each time its client reads.
+ * (some 30 bytes an object, fetch.ts) and a few parts, and its lease is renewed each time its client reads, so long as
+ * it's read at HEAVY.minRate and within HEAVY.streamMs (index.ts, sentAsMade).
  */
 export const sending = new Slots(() => ({
   most: HEAVY.streams,

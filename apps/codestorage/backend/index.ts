@@ -29,7 +29,7 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
-import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, GIT_PUSH_SMALL, NoPlaceForBody, readBody, readHead } from "./body";
+import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, GIT_PUSH_SMALL, NoPlaceForBody, perSecond, readBody, readHead } from "./body";
 import { BUSY, HEAVY, heavy, inTurn, largePushes, negotiations, NoTurn, pushes, sending, type Place } from "./gate";
 import { objectsToSend, packOf } from "./fetch";
 import { Reach, StillWalking } from "./reach";
@@ -100,8 +100,8 @@ async function heavily(user: string, work: () => Promise<Response>, refused: () 
  * `user`'s answer made as it's sent (a clone's pack, a bundle): what's planned is worked out in its turn at the gate,
  * the rest in one of the isolate's places for answers being sent (gate.ts, `sending`), never in a turn, so a client
  * that reads slowly holds up no one. The place is a lease each read renews: an answer not read for
- * HEAVY.streamIdleMs (or whose LiveWorker was aborted) is cut off and its place freed. `refused` if there's no place
- * or turn.
+ * HEAVY.streamIdleMs (or whose LiveWorker was aborted), read slower than HEAVY.minRate past its first HEAVY.graceMs,
+ * or not read whole within HEAVY.streamMs, is cut off and its place freed. `refused` if there's no place or turn.
  */
 async function sentAsMade(user: string, work: () => Promise<Response>, refused: () => Response | Promise<Response> = busy): Promise<Response> {
   const place = await sending.take(user);
@@ -122,23 +122,41 @@ async function sentAsMade(user: string, work: () => Promise<Response>, refused: 
   let finished = false;
   let cut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const start = Date.now();
+  /** Bytes the client has read: each puts its deadline 1/HEAVY.minRate s later. */
+  let sent = 0;
   const done = () => {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
     place();
   };
-  /** The client read: its place renewed, and it has HEAVY.streamIdleMs to read again. */
+  const cutOff = (why: string) => {
+    if (finished) return;
+    done();
+    cut = true;
+    out?.error(new Error(why));
+    reader.cancel("too slow").catch(() => {});
+  };
+  /**
+   * The client read: its place renewed, and it has HEAVY.streamIdleMs to read again, or less if it falls behind
+   * HEAVY.minRate or HEAVY.streamMs before that; false if it's past either now (and cut off).
+   */
   const read = () => {
     place.renew();
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (finished) return;
-      done();
-      cut = true;
-      out?.error(new Error("This answer wasn't read for too long."));
-      reader.cancel("idle").catch(() => {});
-    }, HEAVY.streamIdleMs);
+    const total = start + HEAVY.streamMs;
+    const rated = start + HEAVY.graceMs + (sent * 1000) / HEAVY.minRate;
+    const left = Math.min(total, rated) - Date.now();
+    const why =
+      left > HEAVY.streamIdleMs
+        ? "This answer wasn't read for too long."
+        : rated < total
+          ? `This answer was read slower than ${perSecond(HEAVY.minRate)}.`
+          : `This answer took more than ${HEAVY.streamMs / 1000} s to send.`;
+    if (left <= 0) return (cutOff(why), false);
+    timer = setTimeout(() => cutOff(why), Math.min(left, HEAVY.streamIdleMs));
+    return true;
   };
   read();
   const body = new ReadableStream<Uint8Array>(
@@ -147,7 +165,7 @@ async function sentAsMade(user: string, work: () => Promise<Response>, refused: 
         out = controller;
       },
       async pull(controller) {
-        read();
+        if (!read()) return;
         try {
           const { done: end, value } = await reader.read();
           // Cut off while it was made: the stream has failed already.
@@ -155,7 +173,10 @@ async function sentAsMade(user: string, work: () => Promise<Response>, refused: 
           if (end) {
             done();
             controller.close();
-          } else controller.enqueue(value);
+          } else {
+            sent += value.byteLength;
+            controller.enqueue(value);
+          }
         } catch (e) {
           if (cut) return;
           done();
@@ -313,7 +334,7 @@ export class Repo extends DurableObject<Env> {
     if (access instanceof Response) return access;
     const { user } = access;
     // A fetch's negotiation is a few KB: it has a short deadline of its own, so a slow one holds its place briefly.
-    const deadline = { totalMs: push ? HEAVY.bodyMs : HEAVY.negotiationMs, idleMs: HEAVY.idleMs };
+    const deadline = { totalMs: push ? HEAVY.bodyMs : HEAVY.negotiationMs, idleMs: HEAVY.idleMs, minRate: HEAVY.minRate, graceMs: HEAVY.graceMs };
     /** A fetch's place for a negotiation past HEAVY.negotiationSmall, or a push's past GIT_PUSH_SMALL, if it took one. */
     let place: Place | undefined;
     const past = push
@@ -330,8 +351,9 @@ export class Repo extends DurableObject<Env> {
       } catch (e) {
         if (e instanceof NoPlaceForBody) return push ? refusePush(e.head, LARGE_BUSY, "busy") : refuseFetch(BUSY);
         if (e instanceof BodyTooSlow) {
-          // Past the large one's deadline, pushing again won't help a slow uplink; a smaller push will.
-          const next = e.placed ? "Push fewer commits at a time." : "Push again.";
+          // Past the large one's deadline, or slower than HEAVY.minRate, pushing again won't help a slow uplink; a
+          // smaller push will.
+          const next = e.smaller ? "Push fewer commits at a time." : "Push again.";
           return push ? refusePush(e.head, `${e.message.replace(/^This request's body/, "the push")} ${next}`, "too slow") : refuseFetch(e.message);
         }
         if (e instanceof BodyTooLarge && push) {

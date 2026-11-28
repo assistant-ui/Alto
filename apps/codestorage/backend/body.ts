@@ -60,25 +60,35 @@ export class BodyTooLarge extends Error {
 export class BadGzip extends Error {}
 
 /**
- * The body came too slowly: past its deadline in all, or too long without a byte. `head` is what came of it first (up
- * to 64 KB, as sent); `placed`: past the deadline a place set (Past.withinMs), so a smaller body is what would fit.
+ * The body came too slowly: past its deadline in all, slower than its rate, or too long without a byte. `head` is what
+ * came of it first (up to 64 KB, as sent); `smaller`: a smaller body is what would fit (it was past the deadline a
+ * place set, Past.withinMs, or slower than its rate).
  */
 export class BodyTooSlow extends Error {
   readonly head: Uint8Array;
-  readonly placed: boolean;
-  constructor(message: string, head: Uint8Array, placed = false) {
+  readonly smaller: boolean;
+  constructor(message: string, head: Uint8Array, smaller = false) {
     super(message);
     this.head = head;
-    this.placed = placed;
+    this.smaller = smaller;
   }
 }
 
-/** How long a body may take to arrive in all, and how long it may go without a byte. `late`: what's said past `totalMs`. */
+/**
+ * How long a body may take to arrive in all, and how long it may go without a byte. `late`: what's said past `totalMs`.
+ * `minRate`: past its first `graceMs`, it must have come at that many bytes a second on average (each byte that comes
+ * puts its deadline 1/minRate s later), so one trickled in is cut off soon, however steadily it comes.
+ */
 export interface Deadline {
   totalMs: number;
   idleMs: number;
   late?: string;
+  minRate?: number;
+  graceMs?: number;
 }
+
+/** `rate` bytes a second, as said. */
+export const perSecond = (rate: number) => (rate >= 1024 * 1024 ? `${+(rate / (1024 * 1024)).toFixed(1)} MB/s` : `${+(rate / 1024).toFixed(1)} KB/s`);
 
 /**
  * Past `at` bytes (gunzipped), a body is read on only if `take()` says it has a place for it, and then (`withinMs`)
@@ -99,12 +109,15 @@ export class NoPlaceForBody extends Error {
 const HEAD_KEPT = 64 * 1024;
 
 /**
- * `reader`'s next part, unless the body is past `deadline` (it started at `start`): then it's cancelled, and
- * BodyTooSlow (with `head`).
+ * `reader`'s next part, unless the body is past `deadline` (it started at `start`, and `came` bytes of it have): then
+ * it's cancelled, and BodyTooSlow (with `head`).
  */
-async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: number, deadline: Deadline | undefined, head: () => Uint8Array) {
+async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: number, deadline: Deadline | undefined, head: () => Uint8Array, came = 0) {
   if (!deadline) return reader.read();
-  const left = start + deadline.totalMs - Date.now();
+  const total = start + deadline.totalMs;
+  const rated = deadline.minRate ? start + (deadline.graceMs ?? 0) + (came * 1000) / deadline.minRate : Infinity;
+  const slower = rated < total;
+  const left = Math.min(total, rated) - Date.now();
   // Which deadline the timer is for, known as it's set: a timer may fire a millisecond before Date.now() says it's due.
   const past = left <= deadline.idleMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -116,8 +129,12 @@ async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: 
     clearTimeout(timer);
   }
   await reader.cancel("too slow").catch(() => {});
-  const why = past ? (deadline.late ?? `took more than ${deadline.totalMs / 1000} s to arrive`) : `went ${deadline.idleMs / 1000} s without a byte`;
-  throw new BodyTooSlow(`This request's body ${why}.`, head(), past && deadline.late !== undefined);
+  const why = !past
+    ? `went ${deadline.idleMs / 1000} s without a byte`
+    : slower
+      ? `came slower than ${perSecond(deadline.minRate!)}`
+      : (deadline.late ?? `took more than ${deadline.totalMs / 1000} s to arrive`);
+  throw new BodyTooSlow(`This request's body ${why}.`, head(), past && (slower || deadline.late !== undefined));
 }
 
 /**
@@ -232,13 +249,16 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
       throw new BadGzip("The body isn't valid gzip: it stops short, or its trailer doesn't match what it holds.");
     }
   };
+  /** Bytes that came, as sent: what a rate is of. */
+  let came = 0;
   try {
     for (;;) {
-      const { done, value } = await nextPart(reader, start, due, headOf);
+      const { done, value } = await nextPart(reader, start, due, headOf, came);
       if (done) {
         if (gunzip) gunzipped(new Uint8Array(), true);
         break;
       }
+      came += value.byteLength;
       if (head.byteLength < HEAD_KEPT) {
         const more = new Uint8Array(Math.min(HEAD_KEPT, head.byteLength + value.byteLength));
         more.set(head);
