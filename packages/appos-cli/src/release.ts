@@ -16,11 +16,14 @@ import { createHash, createPublicKey, sign, verify, type KeyObject } from "node:
  * The release keys this CLI trusts: Ed25519 public keys, base64 of their SPKI DER (`openssl pkey -pubout -outform DER
  * | base64`). Each one's fingerprint, the SHA-256 of those bytes, is beside it.
  *
- * None yet: the release key is made with the release workflow's secret, and its public half goes here then. Until
- * then no release verifies, so an installed CLI never updates itself (`appos update` says why), and a new one is
- * installed with the site's install line.
+ * A CLI from before a key was pinned here trusts none, so it never updates itself (`appos update` says why): it is
+ * installed again with the site's install line.
  */
-export const RELEASE_KEYS: readonly string[] = [];
+export const RELEASE_KEYS: readonly string[] = [
+  // The Deploy workflow's APPOS_CLI_RELEASE_KEY, made Nov 28, 2026.
+  // Fingerprint e231d773a7da9e4741dace4793c4fb4ac7c4474891e6d36040b41df806df09a3.
+  "MCowBQYDK2VwAyEAukeRa/6cE7UwdLIupxwQHpZsg6okn9Pu2NbcqYKDscM=",
+];
 
 /** The domain of a release signature: never a Board CLI release's (`board-cli-release/2`), nor anything else signed. */
 export const RELEASE_DOMAIN = "appos-cli-release/1";
@@ -47,7 +50,7 @@ export function signRelease(tgz: Uint8Array | { sha256: string }, release: Relea
 export const fingerprint = (key: string) => createHash("sha256").update(Buffer.from(key, "base64")).digest("hex");
 
 /** A public key in RELEASE_KEYS' form (base64 SPKI DER), from a public or private key object. */
-export const releaseKeyOf = (key: KeyObject): string => createPublicKey(key).export({ type: "spki", format: "der" }).toString("base64");
+export const releaseKeyOf = (key: KeyObject): string => (key.type === "public" ? key : createPublicKey(key)).export({ type: "spki", format: "der" }).toString("base64");
 
 /** Whether `signature` is a release signature of these exact bytes, as this release, by one of `keys`. */
 export function verifyRelease(tgz: Uint8Array, release: Release, signature: unknown, keys: readonly string[] = RELEASE_KEYS): boolean {

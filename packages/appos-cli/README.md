@@ -62,8 +62,8 @@ now; `APPOS_AUTO_UPDATE=0` turns the background one off. A release is signed by 
 workflow packs the CLI into `public/` (`scripts/site.mjs`), then signs it in a step of its own with the
 `APPOS_CLI_RELEASE_KEY` secret (an Ed25519 private key, PEM). The CLI installs only a release one of the public keys
 pinned in `src/release.ts` signed, over the package's exact bytes, its name, version, stamp and release build (the
-Deploy run's number), never an older one. Until a key is pinned there, no release verifies and the CLI doesn't update
-itself: install again with the line above.
+Deploy run's number), never an older one. A CLI from before the key was pinned there doesn't update itself: install
+again with the line above.
 
 ## Develop and test
 

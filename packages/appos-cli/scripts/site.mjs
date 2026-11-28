@@ -13,7 +13,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { sha256Of, signRelease, verifyRelease, releaseKeyOf } from "../src/release.ts";
+import { RELEASE_KEYS, fingerprint, sha256Of, signRelease, verifyRelease, releaseKeyOf } from "../src/release.ts";
 import { cliStamp } from "./stamp.mjs";
 import { createPrivateKey } from "node:crypto";
 
@@ -73,7 +73,9 @@ if (signOnly) {
     process.exit(0);
   }
   const key = sign(out, pem);
-  console.log(`Signed ${out}/appos-cli.json with the release key ${key}.`);
+  console.log(`Signed ${out}/appos-cli.json with the release key ${key} (fingerprint ${fingerprint(key)}).`);
+  // A key the CLIs don't pin signs a release none of them takes: said on the run, which still deploys.
+  if (!RELEASE_KEYS.includes(key)) console.log(`::warning::The release key ${key} isn't pinned in packages/appos-cli/src/release.ts: installed CLIs won't update to this release.`);
 } else {
   const { bytes, release } = pack();
   mkdirSync(out, { recursive: true });

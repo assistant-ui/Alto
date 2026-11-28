@@ -2,16 +2,16 @@
 // package, and an npm global install of the CLI installs a newer one at most once an hour, in the background. Never an
 // older one, never from another origin, never another package, never one without a release signature that verifies by
 // a key pinned in release.ts (the tests sign with a key of their own and pass it as the one trusted), and with no key
-// pinned, never one at all. A checkout's CLI doesn't update itself. scripts/site.mjs writes what the site serves.
+// pinned (a CLI from before the release key), never one at all. A checkout's CLI doesn't update itself. scripts/site.mjs writes what the site serves.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { test } from "node:test";
-import { RELEASE_DOMAIN, RELEASE_KEYS, releaseKeyOf, releaseMessage, sha256Of, signRelease, verifyRelease } from "./release.js";
+import { RELEASE_DOMAIN, RELEASE_KEYS, fingerprint, releaseKeyOf, releaseMessage, sha256Of, signRelease, verifyRelease } from "./release.js";
 import { PACKAGE, autoUpdate, fromSite, installLine, newsLine, offerOf, onDisk, packageOf, selfUpdate, siteOf, type Cli } from "./self-update.js";
 import { CLI_DIR, installOf, updateCommand } from "./update.js";
 
@@ -93,9 +93,20 @@ test("a release signature is its own domain: never a Board CLI release's, over t
   assert.equal(verifyRelease(tgz, release, signature, KEYS), true);
   assert.equal(verifyRelease(tgz, { ...release, build: 4 }, signature, KEYS), false);
   assert.equal(verifyRelease(tgz, { ...release, name: "@agentbase/board" }, signature, KEYS), false);
-  // No key is pinned until the release workflow has its secret: nothing verifies by the CLI's own keys.
-  assert.equal(RELEASE_KEYS.length, 0);
+  // The CLI's own keys: the release workflow's, which the tests' key isn't.
   assert.equal(verifyRelease(tgz, release, signature), false);
+});
+
+test("the pinned release keys: each an Ed25519 public key in SPKI DER, its fingerprint beside it in release.ts", () => {
+  assert.ok(RELEASE_KEYS.length >= 1);
+  const source = readFileSync(join(CLI_DIR, "src/release.ts"), "utf8");
+  for (const key of RELEASE_KEYS) {
+    const pub = createPublicKey({ key: Buffer.from(key, "base64"), format: "der", type: "spki" });
+    assert.equal(pub.asymmetricKeyType, "ed25519");
+    assert.equal(releaseKeyOf(pub), key);
+    assert.ok(source.includes(`Fingerprint ${fingerprint(key)}.`), `the fingerprint of ${key}`);
+  }
+  assert.equal(new Set(RELEASE_KEYS).size, RELEASE_KEYS.length);
 });
 
 test("npm's global install of appos-cli updates itself; a checkout's and anything else don't, and each says how to update", () => {
@@ -158,9 +169,11 @@ test("only a signed release installs: none pinned, unsigned, tampered, another k
     assert.equal(result.done === "failed" && result.refused, true);
     assert.match(result.done === "failed" ? result.why : "", why);
   };
-  // This CLI's own keys: none pinned yet, so no release verifies.
+  // A CLI with no key pinned (one from before the release key): no release verifies.
   const unpinned = siteServing({ cli: next });
-  await refused(unpinned.fetcher, /^no release key is pinned in this CLI yet/, RELEASE_KEYS);
+  await refused(unpinned.fetcher, /^no release key is pinned in this CLI yet/, []);
+  // This CLI's own keys: a release the tests' key signed isn't one of them.
+  await refused(siteServing({ cli: next }).fetcher, /doesn't verify/, RELEASE_KEYS);
   assert.equal(unpinned.asked.filter((u) => u.endsWith(".tgz")).length, 0, "not even downloaded");
   await refused(siteServing({ cli: next, signature: null }).fetcher, /^https:\/\/appos\.example serves it with no release signature/);
   const evil = tgzOf({ "package.json": JSON.stringify({ name: PACKAGE, version: "0.1.1" }), "dist/stamp.json": JSON.stringify({ stamp: 2_000 }), "dist/evil.js": "process.exit(1)\n" });
