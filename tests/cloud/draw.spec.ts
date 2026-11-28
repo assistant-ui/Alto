@@ -5,7 +5,8 @@
 // sandbox (browser route) and the cloud (the test fetch server).
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { packFiles } from "../../src/lib/pack";
 import { signBundle, webCryptoSigner, type Signer } from "../../src/lib/swbn/integrity";
@@ -18,10 +19,11 @@ import { innerBundle } from "../../src/lib/swbn/integrity";
 const DID = "did:web:simonfarshid.com:apps:draw";
 const PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkaPhfDwAEhgGAWnkDKAAAAABJRU5ErkJggg==";
 const ROOT = resolve(import.meta.dirname, "../..");
-const DIST = join(ROOT, "examples/draw/dist");
 
 test.describe.configure({ mode: "serial" });
 
+/** This worker's build of Draw: another worker (--repeat-each) builds it at the same time. */
+let dist: string;
 let signer: Signer;
 let swbn: Uint8Array;
 let hash: string;
@@ -44,8 +46,10 @@ async function runSigner(): Promise<Signer> {
 }
 
 test.beforeAll(async () => {
+  dist = mkdtempSync(join(tmpdir(), "appos-draw-"));
   execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "--config", "examples/draw/vite.config.ts", "--logLevel", "warn"], {
     cwd: ROOT,
+    env: { ...process.env, APPOS_DRAW_OUT: dist },
     stdio: "inherit",
   });
   signer = await runSigner();
@@ -54,7 +58,7 @@ test.beforeAll(async () => {
   // inner .wbn, so the same build signed with another run's key would
   // resolve to that run's copy.
   const wbn = packFiles([
-    ...walk(DIST).map((f) => ({ path: `/${relative(DIST, f)}`, body: readFileSync(f) })),
+    ...walk(dist).map((f) => ({ path: `/${relative(dist, f)}`, body: readFileSync(f) })),
     { path: "/test-run.txt", body: crypto.randomUUID() },
   ]);
   swbn = await signBundle(wbn, DID, [signer]);
@@ -101,6 +105,8 @@ const frame = (page: Page) => page.frameLocator(ACTIVE_FRAME);
 const canvas = (page: Page) => frame(page).getByTestId("canvas");
 
 async function stroke(page: Page, dx = 0) {
+  // Draw ignores the pointer until the board's strokes arrive, and after a reload the canvas shows before they do.
+  await expect(frame(page).getByTestId("status")).toHaveText("connected", { timeout: 20_000 });
   const c = canvas(page);
   await expect(c).toBeVisible();
   const box = (await c.boundingBox())!;
@@ -306,4 +312,5 @@ test("a link's build hash is a hint: unknown opens the newest build; malformed i
 test.afterAll(async () => {
   await alice?.close();
   await bob?.close();
+  if (dist) rmSync(dist, { recursive: true, force: true });
 });
