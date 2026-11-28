@@ -321,7 +321,7 @@ function wrap(Base, name) {
       const stamp = stampOf(request.headers);
       // The file's MCP server (appos.mcp; docs/backend.md, "MCP"): the platform's /mcp reaches onMcp(request), never
       // fetch(), and only with a caller the platform verified. The supervisor refuses it for a build that doesn't
-      // declare appos.mcp.
+      // declare appos.mcp, and every other spelling of the segment (/MCP, /mcp/x) before it gets here.
       if (new URL(request.url).pathname === "/mcp") {
         if (typeof this.onMcp !== "function") return Response.json({ error: "no-mcp", message: "This backend has no onMcp(request)." }, { status: 404 });
         if (!stamp) return Response.json({ error: "signed-out", message: "Sign in through appOS." }, { status: 401 });

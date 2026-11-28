@@ -189,7 +189,7 @@ export class Notes extends DurableObject {
 - `"mcp": true` makes each of the app's files an MCP server at its address plus `/mcp`: `https://…/<handle>/<file>/mcp`. The manifest is the registration.
 - Standard MCP (streamable HTTP), from any MCP server library. `statewireMcp` serves a Statewire host's MCP endpoint (`statewire/mcp`).
 - appOS does the rest: the agent signs in to that one file (the 401 and the metadata MCP clients read), the token is checked for that file, bodies are capped at 1 MB, and `onMcp` runs with the person in `env.appos.caller()`. The app never sees a token.
-- `/mcp` reaches `onMcp`, never `fetch()`, and only with someone signed in. A build without `mcp` has no `/mcp`.
+- `/mcp` reaches `onMcp`, never `fetch()`, and only with someone signed in. A build without `mcp` has no `/mcp`. The platform keeps that segment in every spelling (`/MCP`, `/mcp/x`): `fetch()` never sees it, and an agent's token for `…/mcp` reaches `/mcp` alone.
 - `GET <file>/agent`, with a token for the file, answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }`.
 
 ## From a CLI

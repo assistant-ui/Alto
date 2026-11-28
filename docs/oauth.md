@@ -48,7 +48,8 @@ answer CORS for any origin. The consent page's own calls are `POST /api/cloud/oa
 
 A resource is a file's address, or a URL under it: `<origin>/<handle>/<folders>/<name>[/<path inside>]`, for
 example `…/simon/Work/Q4%20plan/mcp` or `…/simon/engine.git`. Segments are compared decoded and segment by segment,
-ignoring case (as the Drive does). A token for `…/notes` works at `…/notes/mcp` and never at `…/notes-2`. One
+ignoring case (as the Drive does). A token for `…/notes` works at `…/notes/mcp` and never at `…/notes-2`; one for
+`…/notes/mcp`, the file's MCP server, works at exactly that path (docs/backend.md, "MCP"). One
 trailing slash is dropped. Queries, fragments, empty segments and dot segments are refused.
 
 The 401 and the resource metadata reflect the URL that was asked for and never look up the file. A file's

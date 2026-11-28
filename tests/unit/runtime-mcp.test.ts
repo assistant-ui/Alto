@@ -57,7 +57,7 @@ describe("/mcp", () => {
     expect(await at(await facet("Plain"), "/mcp", ada)).toMatchObject({ status: 404, body: { error: "no-mcp" } });
   });
 
-  it("is that path alone: paths under it and beside it are fetch()'s", async () => {
+  it("is that path alone here: the supervisor keeps the segment's other spellings (worker.ts isMcpPath), so these are fetch()'s", async () => {
     const f = await facet("Served");
     for (const path of ["/mcp/x", "/mcps", "/agent", "/"]) expect((await at(f, path, ada)).body).toEqual({ by: "fetch", path });
   });

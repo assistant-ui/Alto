@@ -341,13 +341,17 @@ file (2026-11-28, AUI-496).
   one instance, the file, with `appOSStatewireOptions`'s caller and origin checks.
 - **The route:** `<file address>/mcp`, and `/actor/<id>/mcp` on the page's and a CLI's backend paths. Who checks
   what, at the address:
-  - the edge (AppEntry `#asAgent`): the file token (signature, issuer, `aud` covering `/mcp`, the very file it was
-    issued for) and the 1 MB body cap; no token is the standard 401 with `resource_metadata` (docs/oauth.md);
+  - the edge (AppEntry `#asAgent`): the file token (signature, issuer, `aud` covering the path, the very file it was
+    issued for), and a `Content-Length` over 1 MB (413); no token is the standard 401 with `resource_metadata`
+    (docs/oauth.md). A token whose resource is the file's `…/mcp` reaches the path `/mcp` exactly and nothing else:
+    not `/mcp/x`, not `/MCP` or `/%6dcp` (401 `invalid_token`, as for any path outside a token's resource);
   - the supervisor (AppRunner `#handle`): the grant and the person's role, the stamp (`x-appos-user`, `-roles`,
-    `-via: mcp`, `-grant`), and the declaration: a build without `appos.mcp` answers `/mcp` with 404 `no-mcp`;
+    `-via: mcp`, `-grant`), the 1 MB cap on the body as it reads it (which stops a chunked one), and the
+    declaration. The first segment `mcp`, in any case or percent-encoding, and everything under it, is the
+    platform's: only `/mcp` itself in a build that declares `appos.mcp` goes on, and the rest is 404 `no-mcp`;
   - the runtime (cloud/runtime.ts): `/mcp` goes to `onMcp`, never `fetch()`, inside the caller's context
     (`env.appos.caller()`, `passport`); with no stamped user (the open web, a signed URL) it is 401, and a class
-    without `onMcp` is 404 `no-mcp`. `/mcp/…` and every other path are `fetch()`'s.
+    without `onMcp` is 404 `no-mcp`.
 - **Discovery:** `GET <file address>/agent`, signed in to the file (a token for the file's address; one for
   `…/mcp` covers only that), answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }` for a build that declares
   it, from the supervisor without waking the LiveWorker. Without the declaration `/agent` is the app's own path.

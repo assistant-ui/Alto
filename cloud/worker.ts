@@ -1407,9 +1407,11 @@ export class AppRunner extends DurableObject<Env> {
     }
     // The file's MCP server (appos.mcp; docs/backend.md, "MCP"): /mcp is the platform's. The runtime hands it to the
     // class's onMcp(request), and only for a build that declares it; GET /agent says where it is.
-    if (target.call === undefined && (target.path === "/mcp" || target.path === "/agent")) {
+    // Every spelling of that first segment, and what is under it, is the platform's too: only /mcp itself, in a
+    // build that declares it, goes on; nothing reaches fetch() there.
+    if (target.call === undefined && (isMcpPath(target.path) || target.path === "/agent")) {
       const mcp = this.#running()!.mcp === true;
-      if (target.path === "/mcp" && !mcp) return fail("no-mcp", "This app serves no MCP (appos.mcp).", 404);
+      if (isMcpPath(target.path) && !(mcp && target.path === "/mcp")) return fail("no-mcp", "This app serves no MCP here (appos.mcp, at /mcp).", 404);
       if (target.path === "/agent" && mcp) {
         if (request.method !== "GET") return fail("method", "GET.", 405);
         const address = await this.#addressOf(meta);
@@ -3204,6 +3206,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // What is under the file goes to its fetch() as the client wrote it; names starting with "_" are the platform's.
     if (hit.rest[0]?.startsWith("_")) return refused();
     const raw = pathname.split("/").slice(2 + hit.at + 1);
+    // A token for the file's MCP server (…/<name>/mcp, in any spelling) reaches that server alone: the path /mcp as the
+    // platform routes it, never fetch() under or beside it (docs/backend.md, "MCP").
+    const sub = aud.segments.slice(hit.at + 1);
+    if (sub.length === 1 && sub[0]!.toLowerCase() === "mcp" && !(raw.length === 1 && raw[0] === "mcp")) return refused();
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path: `/${raw.join("/")}` };
     // git's push at the repository itself (…/<name>.git/git-receive-pack): its pack may be far over 1 MB. The runner
     // takes it up to the limit the build declares for git (appos.openWeb.maxBody). Every other request: 1 MB.
@@ -3295,6 +3301,16 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     out.headers.set("Cache-Control", "no-store");
     out.headers.set("X-Content-Type-Options", "nosniff");
     return out;
+  }
+}
+
+/** Whether a path inside a file is under its MCP server's segment, /mcp, in any case or percent-encoding. */
+function isMcpPath(path: string): boolean {
+  const first = path.split("/")[1] ?? "";
+  try {
+    return decodeURIComponent(first).toLowerCase() === "mcp";
+  } catch {
+    return false;
   }
 }
 
