@@ -12,6 +12,18 @@
 // - `forgetKept(appId)`: everything an app kept here, with its origin's data (eraseAppData).
 //
 // Per app (its id), in the order its messages came, on this device only: nothing of it goes to the cloud.
+//
+// The page's device key (`appos:keep-key`, AUI-512; the Board's key that signs its owner's words for their agent),
+// apart from the rest:
+//
+// - `keepKey(appId, user, { key })`: the CryptoKey pair itself, as structured clone carries it, so its private key
+//   stays unextractable (nothing here can read it out). Only a pair as the page makes it (`isDeviceKey`). One per app
+//   and signed-in person, in place of the one before. The shell never signs with it, exports it or sends it anywhere.
+// - `askKey(appId, user)`: that pair, or null.
+// - `forgetKeys()`: every app's, every person's (sign-out). `forgetKept(appId)` takes the app's too.
+//
+// Kept this way, a shell that later signs for every app with a device key of its own (docs/appos-cli.md §8) can take
+// this one as it: the same key, so the device needs no new pairing.
 
 export const MAX_KEY = 256;
 /** The longest string kept (characters). */
@@ -26,8 +38,12 @@ export const MAX_ASK = 50;
 
 export type Kept = { value: string | Blob; size: number; at: number };
 
+export type KeptKey = { privateKey: CryptoKey; publicKey: CryptoKey; at: number };
+
 const DB = "appos-kept";
 const STORE = "kept";
+/** The pages' device keys, by app and person (version 2). */
+const KEYS = "keys";
 /** An app's keys: its id, then a character no page key has. */
 const SEP = "\u0000";
 
@@ -35,8 +51,10 @@ let opening: Promise<IDBDatabase> | undefined;
 function open(): Promise<IDBDatabase> {
   opening ??= new Promise<IDBDatabase>((resolve, reject) => {
     try {
-      const req = indexedDB.open(DB, 1);
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+      const req = indexedDB.open(DB, 2);
+      req.onupgradeneeded = () => {
+        for (const name of [STORE, KEYS]) if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);
+      };
       req.onsuccess = () => {
         // Let a newer tab upgrade the schema instead of blocking it.
         req.result.onversionchange = () => {
@@ -58,12 +76,12 @@ function open(): Promise<IDBDatabase> {
   return o;
 }
 
-/** One transaction; resolves with `fn`'s result once it's in. */
-async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => () => T): Promise<T> {
+/** One transaction on `store`; resolves with `fn`'s result once it's in. */
+async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => () => T, store = STORE): Promise<T> {
   const db = await open();
   return new Promise<T>((resolve, reject) => {
-    const tx = db.transaction(STORE, mode);
-    const result = fn(tx.objectStore(STORE));
+    const tx = db.transaction(store, mode);
+    const result = fn(tx.objectStore(store));
     tx.oncomplete = () => resolve(result());
     tx.onerror = () => reject(tx.error ?? new Error("IndexedDB failed."));
     tx.onabort = () => reject(tx.error ?? new Error("IndexedDB aborted."));
@@ -134,9 +152,55 @@ export function ask(appId: string, d: { keys?: unknown }): Promise<Record<string
   });
 }
 
-/** Forgets everything the app kept here (its data is being erased). */
+/** Forgets everything the app kept here, its device key too (its data is being erased). */
 export function forgetKept(appId: string): Promise<void> {
-  return inTurn(appId, () => run("readwrite", (s) => (s.delete(rangeOf(appId)), () => {}))).catch(() => {});
+  return Promise.all([
+    inTurn(appId, () => run("readwrite", (s) => (s.delete(rangeOf(appId)), () => {}))),
+    inTurn(keyTurn(appId), () => run("readwrite", (s) => (s.delete(rangeOf(appId)), () => {}), KEYS)),
+  ]).then(
+    () => {},
+    () => {},
+  );
+}
+
+/** A key pair as the Board's page makes its device key: ECDSA P-256, the private key unextractable and for signing. */
+export function isDeviceKey(v: unknown): v is CryptoKeyPair {
+  if (typeof CryptoKey === "undefined" || !v || typeof v !== "object") return false;
+  const { privateKey: k, publicKey: p } = v as Partial<CryptoKeyPair>;
+  const p256 = (key: CryptoKey) => key.algorithm.name === "ECDSA" && (key.algorithm as EcKeyAlgorithm).namedCurve === "P-256";
+  return k instanceof CryptoKey && p instanceof CryptoKey && k.type === "private" && !k.extractable && k.usages.includes("sign") && p.type === "public" && p256(k) && p256(p);
+}
+
+/** The device key's own turn, so its ask never waits behind a file being kept. */
+const keyTurn = (appId: string) => `${appId}${SEP}key`;
+
+/** The page's `appos:keep-key`: its device key, for this app and `user` (the signed-in person), in place of any before. Never rejects. */
+export function keepKey(appId: string, user: string, d: { key?: unknown }): Promise<void> {
+  const pair = d.key;
+  if (!isDeviceKey(pair)) return Promise.resolve();
+  const kept: KeptKey = { privateKey: pair.privateKey, publicKey: pair.publicKey, at: Date.now() };
+  return inTurn(keyTurn(appId), () => run("readwrite", (s) => (s.put(kept, appId + SEP + user), () => {}), KEYS)).catch(() => {});
+}
+
+/** The page's `appos:keep-key-ask`: the pair kept for this app and `user`, or null. Rejects when the storage can't be reached. */
+export function askKey(appId: string, user: string): Promise<CryptoKeyPair | null> {
+  return inTurn(keyTurn(appId), async () => {
+    const kept = await run(
+      "readonly",
+      (s) => {
+        const r = s.get(appId + SEP + user);
+        return () => r.result as KeptKey | undefined;
+      },
+      KEYS,
+    );
+    const pair = kept && { privateKey: kept.privateKey, publicKey: kept.publicKey };
+    return isDeviceKey(pair) ? pair : null;
+  });
+}
+
+/** Forgets every app's device key, for everyone (signing out). */
+export function forgetKeys(): Promise<void> {
+  return run("readwrite", (s) => (s.clear(), () => {}), KEYS).catch(() => {});
 }
 
 /** Test hook: forget the open connection (after swapping `indexedDB`). */
