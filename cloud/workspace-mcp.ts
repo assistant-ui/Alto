@@ -9,7 +9,7 @@
 // Every call goes to the file's own MCP server (its /mcp, onMcp), as the same person, through the grant linked on
 // that file (AppEntry #asWorkspace builds `open`): the file's checks apply, and this server never reaches a file it
 // wasn't handed. Standard MCP on the wire, both eras (createMcpHandler: 2026-07-28 per request, and 2025's stateless
-// fallback); answers are JSON, never a stream.
+// fallback); answers are JSON: a file's progress and log notifications don't come through.
 //
 // Merging by kind (every board as one `boards.*`, every mail account as one `mail.*`) is a Source over several files
 // (sourcesOf below). Today each file is a source of its own.
@@ -188,7 +188,8 @@ export const WORKSPACE_MCP_BODY = 1024 * 1024;
 export function workspaceMcp(request: Request, deps: WorkspaceDeps): Promise<Response> {
   const handler = createMcpHandler(() => workspaceServer(deps), {
     legacy: "stateless",
-    responseMode: "json",
+    // A single JSON body: the handlers here send nothing before their result ("json" would say so on every request).
+    responseMode: "auto",
     keepAliveMs: 0,
     maxRequestBodySize: WORKSPACE_MCP_BODY,
     onerror: (e) => deps.log?.("workspace-mcp-error", { message: e.message }),
