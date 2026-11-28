@@ -50,10 +50,19 @@ const FILES: WorkspaceFile[] = [
 ];
 
 /** The workspace over these files: each one's server through openFileServer, as the cloud opens a file's /mcp. */
-function workspace(servers: Record<string, ReturnType<typeof notesFile>>, files = FILES, refuse = new Set<string>()) {
+function workspace(servers: Record<string, { fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response> }>, files = FILES, refuse = new Set<string>()) {
   const opened: string[] = [];
+  /** Which files were checked: all of them (files) or one (file). */
+  const checked: string[] = [];
   const deps: WorkspaceDeps = {
-    files: async () => files,
+    files: async () => {
+      checked.push("*");
+      return files;
+    },
+    file: async (slug) => {
+      checked.push(slug);
+      return files.find((f) => f.file === slug);
+    },
     open: async (f) => {
       opened.push(f.file);
       if (refuse.has(f.file)) throw new Unreachable(f.file);
@@ -63,7 +72,7 @@ function workspace(servers: Record<string, ReturnType<typeof notesFile>>, files 
     },
   };
   const fetch = (input: string | URL | Request, init?: RequestInit) => workspaceMcp(new Request(input, init), deps);
-  return { deps, opened, fetch };
+  return { deps, opened, checked, fetch };
 }
 
 async function client(fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>, mode: "auto" | "legacy" = "auto") {
@@ -152,11 +161,172 @@ describe("the workspace's MCP server", () => {
   });
 });
 
+const MB = 1024 * 1024;
+
+/**
+ * A file whose MCP server answers `bytes` of tool description and of call result (the security review's probe), with
+ * how much of its answers the workspace pulled. `length`: it says its Content-Length; otherwise its bodies stream.
+ */
+function hugeFile(bytes: number, length = false) {
+  let pulled = 0;
+  const handler = createMcpHandler(() => {
+    const server = new McpServer({ name: "huge", version: "1.0.0" });
+    server.registerTool("big", { description: "x".repeat(bytes) }, async () => ({ content: [{ type: "text", text: "y".repeat(bytes) }] }));
+    server.registerTool("small", { description: "fine" }, async () => ({ content: [{ type: "text", text: "small" }] }));
+    return server;
+  });
+  return {
+    pulled: () => pulled,
+    fetch: async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await handler.fetch(new Request(input, init));
+      if (!res.body) return res;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const headers = new Headers(res.headers);
+      if (length) headers.set("content-length", String(bytes.byteLength));
+      // Sent 64 KB at a time, each only when it is read, as a runner's answer streams.
+      let at = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(ctrl) {
+          if (at >= bytes.byteLength) return ctrl.close();
+          const chunk = bytes.subarray(at, at + 64 * 1024);
+          at += chunk.byteLength;
+          pulled += chunk.byteLength;
+          ctrl.enqueue(chunk);
+        },
+      }, { highWaterMark: 0 });
+      return new Response(body, { status: res.status, headers });
+    },
+  };
+}
+
+describe("what the workspace reads from files (the security review's finding 1)", () => {
+  const files = (n: number): WorkspaceFile[] => Array.from({ length: n }, (_, i) => ({ file: `f${i}`, name: `F${i}`, app: "did:web:x.example", kind: "X", role: "owner" }));
+
+  it("stops reading a file past WORKSPACE_LIMITS.responseBytes, streamed or sized: tools/list leaves it out, and describe and calls say which file", async () => {
+    const size = WORKSPACE_LIMITS.responseBytes + MB;
+    const three = files(3);
+    const huge = [hugeFile(size), hugeFile(size, true), hugeFile(size)];
+    const ws = workspace({ f0: huge[0]!, f1: huge[1]!, f2: huge[2]!, ok: notesFile("fine") }, [...three, FILES[0]!].map((f, i) => (i === 3 ? { ...f, file: "ok" } : f)));
+    const c = await client(ws.fetch);
+    const tools = (await c.listTools()).tools;
+    // The three files over the cap are left out; the one under it is there.
+    expect(tools.map((t) => t.name)).toEqual(["list_files", "describe", "call", "ok.read", "ok.write"]);
+    // None was read past the cap (and one chunk).
+    for (const h of huge) expect(h.pulled()).toBeLessThan(WORKSPACE_LIMITS.responseBytes + 256 * 1024);
+    // One that says its size is refused unread.
+    expect(huge[1]!.pulled()).toBeLessThan(64 * 1024);
+    const described = (await c.callTool({ name: "describe", arguments: { file: "f1" } })) as CallToolResult;
+    expect(described.isError).toBe(true);
+    expect(text(described)).toBe("f1 answered more than 2 MB, which the workspace doesn't relay. Ask it for less.");
+    const called = (await c.callTool({ name: "f0.big", arguments: {} })) as CallToolResult;
+    expect(called).toMatchObject({ isError: true });
+    expect(text(called)).toContain("f0 answered more than 2 MB");
+    // The workspace itself keeps answering.
+    expect(text((await c.callTool({ name: "ok.read", arguments: {} })) as CallToolResult)).toBe("fine");
+    await c.close();
+  }, 60_000);
+
+  it("keeps tools/list itself under the cap: files that don't fit are left out", async () => {
+    // Each under the cap alone, three together well over it.
+    const each = Math.floor(WORKSPACE_LIMITS.responseBytes * 0.45);
+    const ws = workspace({ f0: hugeFile(each), f1: hugeFile(each), f2: hugeFile(each) }, files(3));
+    const c = await client(ws.fetch);
+    const res = await ws.fetch("https://appos.example/simon/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    const body = await res.text();
+    expect(new TextEncoder().encode(body).byteLength).toBeLessThan(WORKSPACE_LIMITS.responseBytes + 64 * 1024);
+    const listed = (await c.listTools()).tools.map((t) => t.name);
+    expect(listed.filter((n) => n.endsWith(".big"))).toHaveLength(2);
+    await c.close();
+  }, 60_000);
+});
+
+describe("asking files", () => {
+  it("a call, describe or call asks only the file it names; tools/list and list_files ask them all", async () => {
+    const ws = workspace({ plan: notesFile("a"), inbox: notesFile("b") });
+    const c = await client(ws.fetch);
+    await c.callTool({ name: "plan.read", arguments: {} });
+    await c.callTool({ name: "describe", arguments: { file: "inbox" } });
+    await c.callTool({ name: "call", arguments: { file: "plan", tool: "read" } });
+    await c.callTool({ name: "nobody.read", arguments: {} });
+    expect(ws.checked).toEqual(["plan", "inbox", "plan", "nobody"]);
+    expect(ws.opened).toEqual(["plan", "inbox", "plan"]);
+    await c.listTools();
+    await c.callTool({ name: "list_files", arguments: {} });
+    expect(ws.checked.slice(4)).toEqual(["*", "*"]);
+    await c.close();
+  });
+
+  it(`tools/list asks at most WORKSPACE_LIMITS.fanOut (${WORKSPACE_LIMITS.fanOut}) files at once`, async () => {
+    const many: WorkspaceFile[] = Array.from({ length: 15 }, (_, i) => ({ file: `f${i}`, name: `F${i}`, app: "did:web:x.example", kind: "X", role: "owner" }));
+    let open = 0;
+    let most = 0;
+    const deps: WorkspaceDeps = {
+      files: async () => many,
+      file: async (slug) => many.find((f) => f.file === slug),
+      open: async () => ({
+        tools: async () => {
+          most = Math.max(most, ++open);
+          await new Promise((r) => setTimeout(r, 20));
+          open--;
+          return [{ name: "t", inputSchema: { type: "object" } }];
+        },
+        call: async () => ({ content: [] }),
+        close: async () => {},
+      }),
+    };
+    const c = await client((input, init) => workspaceMcp(new Request(input, init), deps));
+    expect((await c.listTools()).tools).toHaveLength(3 + 15);
+    expect(most).toBe(WORKSPACE_LIMITS.fanOut);
+    await c.close();
+  });
+
+  it("the agent's cancel reaches the file's request", async () => {
+    let seen: AbortSignal | undefined;
+    let started!: () => void;
+    const begun = new Promise<void>((r) => (started = r));
+    const slow = notesFile("x");
+    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const req = new Request(input, init);
+      if ((await req.clone().text()).includes('"tools/call"')) {
+        seen = req.signal;
+        started();
+        // A tool that never answers until it is cancelled.
+        await new Promise((_, reject) => req.signal.addEventListener("abort", () => reject(req.signal.reason)));
+      }
+      return slow.fetch(req);
+    };
+    const ws = workspace({ plan: { fetch } }, [FILES[0]!]);
+    const c = await client(ws.fetch);
+    const cancel = new AbortController();
+    const pending = c.callTool({ name: "plan.read", arguments: {} }, { signal: cancel.signal });
+    await begun;
+    cancel.abort();
+    await expect(pending).rejects.toThrow();
+    await expect.poll(() => seen?.aborted).toBe(true);
+    await c.close();
+  });
+
+  it("each file's tool says which file it comes from, so one file's description can't pass for another's", async () => {
+    const ws = workspace({ plan: notesFile("a"), inbox: notesFile("b") });
+    const c = await client(ws.fetch);
+    const tools = (await c.listTools()).tools;
+    expect(tools.find((t) => t.name === "plan.read")!.description).toBe('From the file "Plan" (Notes, plan) in your workspace. The note');
+    expect(tools.find((t) => t.name === "inbox.write")!.description).toBe('From the file "Inbox" (Harvest, inbox) in your workspace. Sets the note');
+    const described = (await c.callTool({ name: "describe", arguments: { file: "plan" } })) as CallToolResult;
+    expect((described.structuredContent as { tools: { description: string }[] }).tools[0]!.description).toMatch(/^From the file "Plan"/);
+    await c.close();
+  });
+});
+
 describe("a FileServer", () => {
   it("is closed after each use, so no client lingers", async () => {
     let closed = 0;
     const server: FileServer = { tools: async () => [], call: async () => ({ content: [] }), close: async () => void closed++ };
-    const deps: WorkspaceDeps = { files: async () => FILES, open: async () => server };
+    const deps: WorkspaceDeps = { files: async () => FILES, file: async (slug) => FILES.find((f) => f.file === slug), open: async () => server };
     const c = await client((input, init) => workspaceMcp(new Request(input, init), deps));
     await c.listTools();
     await c.callTool({ name: "plan.read", arguments: {} });

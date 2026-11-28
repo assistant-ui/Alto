@@ -91,6 +91,10 @@ are refused (403 `browser`): pages never use tokens here.
   `Authorization` (a Basic login of the app's) untouched. A GET or HEAD at a URL the file's LiveWorker signed, with no
   `Authorization`, reaches the one path it names ("Signed URLs" in docs/backend.md). Any other bearer is
   `invalid_token`.
+- **No appOS token reaches app code**, under any scheme: in git's Basic (password or user) a file token is git's
+  sign-in, below; a workspace token goes to the workspace, which refuses it anywhere but `<handle>/mcp` and
+  `<handle>/agent`; any other token appOS signs (an app token, …) is `invalid_token`. So an app open to the web never
+  sees one, as a Basic login of its own or otherwise. (A Basic login of the app's own still reaches it.)
 - **An appOS file token** (`Authorization: Bearer …`, or as git's Basic password or user) passes only when every one
   of these holds. If any fails, the answer is the same `401 … error="invalid_token"`:
   - the signature, type and lifetime check out, and `iss` is this deployment's origin;
@@ -172,7 +176,12 @@ Object and AppEntry `#asWorkspace` in `cloud/worker.ts`. Tests: `tests/unit/work
   revoking it there, the person losing their role, or the file going to Trash cuts the agent off that file at once.
 - **Each call** goes to the file's own `/mcp` as the person (`Call.agent` with `workspace`), so the runner checks the
   linked grant and the person's role, caps the role and stamps `x-appos-via: mcp`, as for a file token, and lets it
-  reach `/mcp` only. A file that refuses comes off the workspace.
+  reach `/mcp` only. A file that refuses comes off the workspace. A call checks only the file it names, and the
+  agent's cancel reaches the file's request.
+- **Bounds:** the workspace reads at most 2 MB from one file for one request (`WORKSPACE_LIMITS.responseBytes`, every
+  response together: a larger Content-Length is refused unread, a longer body is cut there) and keeps `tools/list`
+  within that in all, asking 6 files at a time. A file past it is left out of `tools/list`, and `describe` or a call
+  says which file answered too much.
 - **Ending it:** `DELETE /api/cloud/workspace/agents`, or RFC 7009 with one of its tokens, ends the workspace grant
   and every grant it linked. A linked grant whose workspace grant is gone is never usable, if ending it on its file
   failed.

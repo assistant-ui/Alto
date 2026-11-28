@@ -19,6 +19,14 @@ export const WORKSPACE_LIMITS = {
   files: 50,
   /** A file's name in the workspace, which starts its tools' names. */
   slugChars: 32,
+  /**
+   * The most the workspace reads from one file's MCP server for one request to it (its tool list, or a call's
+   * answer, every response together), and the most tools/list answers in all. AppEntry is shared by everyone's
+   * requests, so no file's answer may fill it.
+   */
+  responseBytes: 2 * 1024 * 1024,
+  /** Files tools/list asks at once. */
+  fanOut: 6,
 } as const;
 
 /**
@@ -191,6 +199,27 @@ export class Unreachable extends Error {
   constructor(readonly file: string) {
     super(`${file} is no longer reachable from your workspace.`);
   }
+}
+
+/** A file's MCP server answered more than WORKSPACE_LIMITS.responseBytes: the workspace stopped reading it. */
+export class TooLarge extends Error {
+  constructor(readonly limit: number) {
+    super(`The answer is over ${Math.round(limit / (1024 * 1024))} MB.`);
+  }
+}
+
+/** `run` over `items`, at most `limit` at once, in their order. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await run(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 // --- Tool names

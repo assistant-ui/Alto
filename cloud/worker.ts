@@ -3113,7 +3113,7 @@ function clientBuild(raw: string): number | undefined {
  * password or user), a workspace token (a Bearer), another bearer, or something else (a Basic login for the app
  * itself: the open web's).
  */
-function credentialOf(auth: string | null): { kind: "appos" | "workspace"; token: string } | { kind: "bearer" } | { kind: "other" } | undefined {
+function credentialOf(auth: string | null): { kind: "appos" | "workspace"; token: string } | { kind: "bearer" } | { kind: "platform" } | { kind: "other" } | undefined {
   if (!auth) return undefined;
   const space = auth.indexOf(" ");
   const scheme = (space < 0 ? auth : auth.slice(0, space)).toLowerCase();
@@ -3122,20 +3122,30 @@ function credentialOf(auth: string | null): { kind: "appos" | "workspace"; token
     const type = peekTokenType(value);
     return type === FILE_TOKEN_TYPE ? { kind: "appos", token: value } : type === WORKSPACE_TOKEN_TYPE ? { kind: "workspace", token: value } : { kind: "bearer" };
   }
+  // Every other scheme may reach an app that its owner opened to the web, with Authorization as it came: never with
+  // one of appOS's own tokens in it. A file token in git's Basic is git's sign-in (appos git-credential); a workspace
+  // token is the workspace's, refused anywhere else; any other (an app token, …) is refused here.
+  let parts = [value, auth.trim()];
   if (scheme === "basic") {
-    let decoded = "";
     try {
-      decoded = new TextDecoder().decode(Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
+      const decoded = new TextDecoder().decode(Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
+      const colon = decoded.indexOf(":");
+      parts = colon < 0 ? [decoded] : [decoded.slice(colon + 1), decoded.slice(0, colon)];
     } catch {
-      return { kind: "other" };
-    }
-    const colon = decoded.indexOf(":");
-    for (const part of colon < 0 ? [decoded] : [decoded.slice(colon + 1), decoded.slice(0, colon)]) {
-      if (peekTokenType(part) === FILE_TOKEN_TYPE) return { kind: "appos", token: part };
+      parts = [value];
     }
   }
+  const types = parts.map((p) => peekTokenType(p.trim()));
+  const file = types.indexOf(FILE_TOKEN_TYPE);
+  if (file >= 0 && scheme === "basic") return { kind: "appos", token: parts[file]!.trim() };
+  const workspace = types.indexOf(WORKSPACE_TOKEN_TYPE);
+  if (workspace >= 0) return { kind: "workspace", token: parts[workspace]!.trim() };
+  if (types.some((t) => t?.startsWith(PLATFORM_TOKEN_PREFIX))) return { kind: "platform" };
   return { kind: "other" };
 }
+
+/** Every JWT appOS signs says a type starting with this (token.ts: app, file, workspace and authorization tokens). */
+const PLATFORM_TOKEN_PREFIX = "appos-";
 
 export class AppEntry extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
@@ -3270,7 +3280,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const credential = credentialOf(h.get("authorization"));
     if (credential?.kind === "appos") return this.#asAgent(request, url, pathname, credential.token, origin);
     if (credential?.kind === "workspace") return this.#asWorkspace(request, pathname, credential.token, origin);
-    if (credential?.kind === "bearer" || h.get("upgrade") !== null) return nothing(credential?.kind === "bearer");
+    if (credential?.kind === "bearer" || credential?.kind === "platform" || h.get("upgrade") !== null) return nothing(credential?.kind === "bearer" || credential?.kind === "platform");
     const address = parseGitAddress(pathname);
     if (!address || address.segments.length === 0) return nothing();
     const owner: string | null = await this.ctx.exports.Directory.getByName("all").userOf(address.handle);
@@ -3482,26 +3492,28 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       const ref = parseLiveWorkerId(a.id);
       return ref && ref.host === "cloud" ? { ref, stub: () => exports.AppRunner.getByName(instanceName(a.app, { kind: "actor", className: ref.name, name: ref.key, path: "/" })) } : undefined;
     };
+    /** One attached file, asked whether its linked grant still lets the agent in (no LiveWorker wakes for it). */
+    const check = async (a: Attachment): Promise<WorkspaceFile | null> => {
+      const r = runnerOf(a);
+      // null: the file refuses, so it comes off; undefined: it didn't answer, so it is left out this time only.
+      const role: Role | null | undefined = r
+        ? await r
+            .stub()
+            .platformAgentLinked({ app: a.app, className: r.ref.name, grant: a.grant, user: claims.sub, client: claims.client_id, resource, workspace: claims.gid })
+            .catch((e: unknown) => {
+              log("workspace-check-error", { message: e instanceof Error ? e.message : String(e) });
+              return undefined;
+            })
+        : null;
+      if (role === null) await drop(a);
+      return role ? { file: a.slug, name: a.name, app: a.app, kind: a.kind, role } : null;
+    };
     return {
-      files: async (): Promise<WorkspaceFile[]> => {
-        const checked = await Promise.all(
-          attached.map(async (a) => {
-            const r = runnerOf(a);
-            // null: the file refuses, so it comes off; undefined: it didn't answer, so it is left out this time only.
-            const role: Role | null | undefined = r
-              ? await r
-                  .stub()
-                  .platformAgentLinked({ app: a.app, className: r.ref.name, grant: a.grant, user: claims.sub, client: claims.client_id, resource, workspace: claims.gid })
-                  .catch((e: unknown) => {
-                    log("workspace-check-error", { message: e instanceof Error ? e.message : String(e) });
-                    return undefined;
-                  })
-              : null;
-            if (role === null) await drop(a);
-            return role ? { file: a.slug, name: a.name, app: a.app, kind: a.kind, role } : null;
-          }),
-        );
-        return checked.filter((f): f is WorkspaceFile => f !== null);
+      files: async (): Promise<WorkspaceFile[]> => (await Promise.all(attached.map(check))).filter((f): f is WorkspaceFile => f !== null),
+      // A call names one file: only that one is asked.
+      file: async (slug: string): Promise<WorkspaceFile | undefined> => {
+        const a = bySlug.get(slug);
+        return (a && (await check(a))) ?? undefined;
       },
       open: async (f: WorkspaceFile) => {
         const a = bySlug.get(f.file);
@@ -3519,6 +3531,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         };
         const toFile = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
           const req = new Request(input, init);
+          if (req.signal.aborted) throw req.signal.reason ?? new DOMException("Aborted", "AbortError");
           const body = req.method === "GET" || req.method === "HEAD" ? null : new Uint8Array(await req.arrayBuffer());
           if (body && body.byteLength > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
           // As an agent's own request: no credentials, nothing the platform sets.
@@ -3529,7 +3542,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
             headers.set(k, v);
           }
           headers.set("x-appos-call", JSON.stringify(call));
-          const res: Response = await toRunner(r.stub, () => new Request("https://appos-cloud.internal/v1/workspace/mcp", { method: req.method, headers, body, redirect: "manual" }));
+          // The agent's cancel (its signal, through the MCP client) reaches the file's request too.
+          const res: Response = await toRunner(r.stub, () => new Request("https://appos-cloud.internal/v1/workspace/mcp", { method: req.method, headers, body, redirect: "manual", signal: req.signal }));
           if (res.headers.get(AGENT_REFUSED) !== null) {
             refused = true;
             await res.body?.cancel().catch(() => {});

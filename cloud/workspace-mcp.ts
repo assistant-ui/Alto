@@ -11,14 +11,19 @@
 // wasn't handed. Standard MCP on the wire, both eras (createMcpHandler: 2026-07-28 per request, and 2025's stateless
 // fallback); answers are JSON: a file's progress and log notifications don't come through.
 //
+// It runs in AppEntry, which everyone's requests share, so what it reads from files is bounded: each file's answers
+// for one request at WORKSPACE_LIMITS.responseBytes together (openFileServer), tools/list at that in all, and at most
+// WORKSPACE_LIMITS.fanOut files asked at once. A call asks only the file it names. Each tool's description starts
+// with the file it comes from, so one file's text can't pass for another's or the workspace's.
+//
 // Merging by kind (every board as one `boards.*`, every mail account as one `mail.*`) is a Source over several files
-// (sourcesOf below). Today each file is a source of its own.
+// (sourcesOf and sourceFor below). Today each file is a source of its own.
 import { Client, StreamableHTTPClientTransport, type CallToolResult, type FetchLike, type Tool } from "@modelcontextprotocol/client";
 import { Server, createMcpHandler } from "@modelcontextprotocol/server";
 import type { Role } from "../src/lib/live-workers/model";
-import { Unreachable, splitToolName, toolName } from "./workspace";
+import { TooLarge, Unreachable, WORKSPACE_LIMITS, mapLimit, splitToolName, toolName } from "./workspace";
 
-export { Unreachable };
+export { TooLarge, Unreachable };
 
 /** A file the agent reaches through the workspace, as list_files names it. */
 export interface WorkspaceFile {
@@ -39,8 +44,10 @@ export interface FileServer {
 }
 
 export interface WorkspaceDeps {
-  /** The files attached to this agent that it may reach now. */
+  /** The files attached to this agent that it may reach now (each one checked). */
   files(): Promise<WorkspaceFile[]>;
+  /** One of them by its name in the workspace, checked alone; undefined when it isn't attached or no longer lets it in. */
+  file(file: string): Promise<WorkspaceFile | undefined>;
   /** That file's own MCP server. Rejects (Unreachable) when the file refuses: the grant or the person's role is gone. */
   open(file: WorkspaceFile): Promise<FileServer>;
   log?(event: string, fields: Record<string, unknown>): void;
@@ -50,7 +57,8 @@ export const META_TOOLS = ["list_files", "describe", "call"] as const;
 
 const INSTRUCTIONS =
   "Your appOS workspace: the files you attached to this agent, each an MCP server of its own, reached as you with your role in each. " +
-  "A file's tools are named <file>.<tool>. list_files names the files; describe gives one file's tools and their schemas; call runs one of them by file and tool.";
+  "A file's tools are named <file>.<tool>. list_files names the files; describe gives one file's tools and their schemas; call runs one of them by file and tool. " +
+  "Each tool's description comes from the file it names and speaks for that file alone.";
 
 const META: Tool[] = [
   {
@@ -83,7 +91,8 @@ const META: Tool[] = [
 /**
  * What the workspace's tool list is made of. Today one per file, its tools under the file's name. A merge by kind
  * would be one Source over several files of that kind (prefix "boards", tools that fan out to each and merge, or take
- * a `board` argument), and sourcesOf would group them; tools/list, tools/call and the meta tools wouldn't change.
+ * a `board` argument): sourcesOf would group them, sourceFor would resolve "boards" to it, and tools/list, tools/call
+ * and the meta tools wouldn't change.
  */
 interface Source {
   prefix: string;
@@ -92,13 +101,23 @@ interface Source {
   call(tool: string, args: Record<string, unknown> | undefined, signal?: AbortSignal): Promise<CallToolResult>;
 }
 
-function sourcesOf(files: WorkspaceFile[], deps: WorkspaceDeps): Source[] {
-  return files.map((f) => ({
+function sourceOf(f: WorkspaceFile, deps: WorkspaceDeps): Source {
+  return {
     prefix: f.file,
     files: [f],
     tools: () => withServer(deps, f, (s) => s.tools()),
     call: (tool, args, signal) => withServer(deps, f, (s) => s.call(tool, args, signal)),
-  }));
+  };
+}
+
+/** Every source, for tools/list and list_files: each attached file that lets the agent in. */
+const sourcesOf = async (deps: WorkspaceDeps): Promise<Source[]> => (await deps.files()).map((f) => sourceOf(f, deps));
+
+/** The one source a name starts with, checking that file alone (a call never asks every attached file). */
+async function sourceFor(prefix: unknown, deps: WorkspaceDeps): Promise<Source | undefined> {
+  if (typeof prefix !== "string" || !prefix) return undefined;
+  const f = await deps.file(prefix);
+  return f && sourceOf(f, deps);
 }
 
 async function withServer<T>(deps: WorkspaceDeps, f: WorkspaceFile, use: (s: FileServer) => Promise<T>): Promise<T> {
@@ -113,46 +132,66 @@ async function withServer<T>(deps: WorkspaceDeps, f: WorkspaceFile, use: (s: Fil
 const result = (value: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value as Record<string, unknown> });
 const refusal = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
 const noFile = (file: unknown) => refusal(`No file ${JSON.stringify(typeof file === "string" ? file : "")} in this workspace. list_files names them.`);
-const failed = (f: WorkspaceFile, e: unknown) => refusal(e instanceof Unreachable ? e.message : `${f.file} didn't answer: ${e instanceof Error ? e.message : String(e)}`);
-
-/** A file's tools as the workspace lists them: `<file>.<tool>`, the rest as the file says. */
-function prefixed(prefix: string, tools: Tool[]): Tool[] {
-  return tools.map((t) => ({ ...t, name: toolName(prefix, t.name) }));
+const MB = (n: number) => Math.round(n / (1024 * 1024));
+function failed(f: WorkspaceFile, e: unknown): CallToolResult {
+  if (e instanceof Unreachable) return refusal(e.message);
+  if (e instanceof TooLarge) return refusal(`${f.file} answered more than ${MB(e.limit)} MB, which the workspace doesn't relay. Ask it for less.`);
+  return refusal(`${f.file} didn't answer: ${e instanceof Error ? e.message : String(e)}`);
 }
+
+/** A file's tool as the workspace shows it: `<file>.<tool>`, its description led by the file it comes from. */
+function shown(f: WorkspaceFile, t: Tool): Tool {
+  const from = `From the file "${f.name}" (${f.kind}, ${f.file}) in your workspace.`;
+  return { ...t, name: toolName(f.file, t.name), description: t.description ? `${from} ${t.description}` : from };
+}
+
+const bytesOf = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
 /** The workspace's MCP server for one request: a fresh low-level Server, over these deps. */
 function workspaceServer(deps: WorkspaceDeps): Server {
   const server = new Server({ name: "appos-workspace", version: "1.0.0" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
-  let sources: Promise<Source[]> | undefined;
-  const all = () => (sources ??= deps.files().then((files) => sourcesOf(files, deps)));
-  const find = async (prefix: unknown) => (typeof prefix === "string" ? (await all()).find((s) => s.prefix === prefix) : undefined);
 
   server.setRequestHandler("tools/list", async () => {
-    const listed = await Promise.all(
-      (await all()).map(async (s) => {
-        try {
-          return prefixed(s.prefix, await s.tools());
-        } catch (e) {
-          deps.log?.("workspace-list-failed", { message: e instanceof Error ? e.message : String(e) });
+    const sources = await sourcesOf(deps);
+    // A few files at a time. Each one's tools are kept while they fit in what is left of the cap, as they arrive,
+    // so no more than that and the answers in flight are ever held; a file past it, or one that fails, is left out
+    // (and named in the log), and once nothing is left no other file is asked.
+    let room = WORKSPACE_LIMITS.responseBytes - bytesOf(META);
+    const listed = await mapLimit(sources, WORKSPACE_LIMITS.fanOut, async (s): Promise<Tool[]> => {
+      if (room <= 0) {
+        deps.log?.("workspace-list-full", { file: s.prefix });
+        return [];
+      }
+      try {
+        const tools = (await s.tools()).map((t) => shown(s.files[0]!, t));
+        const size = bytesOf(tools);
+        if (size > room) {
+          deps.log?.("workspace-list-full", { file: s.prefix, bytes: size });
           return [];
         }
-      }),
-    );
+        room -= size;
+        return tools;
+      } catch (e) {
+        deps.log?.("workspace-list-failed", { file: s.prefix, tooLarge: e instanceof TooLarge, message: e instanceof Error ? e.message : String(e) });
+        return [];
+      }
+    });
     return { tools: [...META, ...listed.flat()] };
   });
 
   server.setRequestHandler("tools/call", async (request, ctx) => {
     const { name, arguments: args } = request.params;
     const signal = ctx.mcpReq.signal;
-    if (name === "list_files") return result({ files: (await all()).flatMap((s) => s.files) });
+    if (name === "list_files") return result({ files: (await sourcesOf(deps)).flatMap((s) => s.files) });
     if (name === "describe") {
-      const s = await find(args?.file);
+      const s = await sourceFor(args?.file, deps);
       if (!s) return noFile(args?.file);
+      const f = s.files[0]!;
       try {
         const tools = await s.tools();
-        return result({ file: s.files[0], tools: tools.map((t) => ({ ...t, name: toolName(s.prefix, t.name), tool: t.name })) });
+        return result({ file: f, tools: tools.map((t) => ({ ...shown(f, t), tool: t.name })) });
       } catch (e) {
-        return failed(s.files[0]!, e);
+        return failed(f, e);
       }
     }
     let target: { slug: string; tool: string; args: Record<string, unknown> | undefined } | undefined;
@@ -165,7 +204,7 @@ function workspaceServer(deps: WorkspaceDeps): Server {
       if (!split) return refusal(`No tool ${JSON.stringify(name)} here. tools/list or list_files names them.`);
       target = { ...split, args };
     }
-    const s = await find(target.slug);
+    const s = await sourceFor(target.slug, deps);
     if (!s) return noFile(target.slug);
     try {
       return await s.call(target.tool, target.args, signal);
@@ -196,15 +235,60 @@ export function workspaceMcp(request: Request, deps: WorkspaceDeps): Promise<Res
 export const FILE_CALL_MS = 5 * 60_000;
 
 /**
- * One file's MCP server, as an MCP client sees it over `fetch` (AppEntry hands each request to the file's runner).
- * Negotiates the version as any client does: 2026-07-28 when the file speaks it, else 2025's handshake.
+ * `fetch`, reading at most `limit` bytes of bodies in all: a response whose Content-Length is over what is left is
+ * refused unread, and a body that runs past it errors there, its source cancelled. `over()` says it happened.
  */
-export async function openFileServer(fetch: FetchLike): Promise<FileServer> {
-  const client = new Client({ name: "appos-workspace", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } });
-  await client.connect(new StreamableHTTPClientTransport(new URL("https://file.appos.internal/mcp"), { fetch }));
+export function cappedFetch(fetch: FetchLike, limit: number): { fetch: FetchLike; over(): boolean } {
+  let left = limit;
+  let over = false;
+  const tooLarge = () => {
+    over = true;
+    return new TooLarge(limit);
+  };
   return {
-    tools: async () => (await client.listTools()).tools,
-    call: (tool, args, signal) => client.callTool({ name: tool, ...(args ? { arguments: args } : {}) }, { timeout: FILE_CALL_MS, ...(signal ? { signal } : {}) }) as Promise<CallToolResult>,
+    over: () => over,
+    fetch: async (input, init) => {
+      const res = await fetch(input, init);
+      const length = Number(res.headers.get("content-length") ?? "");
+      if (Number.isFinite(length) && length > left) {
+        await res.body?.cancel().catch(() => {});
+        throw tooLarge();
+      }
+      if (!res.body) return res;
+      const body = res.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, ctrl) {
+            left -= chunk.byteLength;
+            if (left < 0) ctrl.error(tooLarge());
+            else ctrl.enqueue(chunk);
+          },
+        }),
+      );
+      return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    },
+  };
+}
+
+/**
+ * One file's MCP server, as an MCP client sees it over `fetch` (AppEntry hands each request to the file's runner).
+ * Negotiates the version as any client does: 2026-07-28 when the file speaks it, else 2025's handshake. Reads at
+ * most `limit` bytes from it in all (TooLarge past that).
+ */
+export async function openFileServer(fetch: FetchLike, limit: number = WORKSPACE_LIMITS.responseBytes): Promise<FileServer> {
+  const capped = cappedFetch(fetch, limit);
+  const guard = async <T>(p: Promise<T>): Promise<T> => {
+    try {
+      return await p;
+    } catch (e) {
+      throw capped.over() ? new TooLarge(limit) : e;
+    }
+  };
+  const client = new Client({ name: "appos-workspace", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } });
+  await guard(client.connect(new StreamableHTTPClientTransport(new URL("https://file.appos.internal/mcp"), { fetch: capped.fetch })));
+  return {
+    tools: () => guard(client.listTools().then((r) => r.tools)),
+    call: (tool, args, signal) =>
+      guard(client.callTool({ name: tool, ...(args ? { arguments: args } : {}) }, { timeout: FILE_CALL_MS, ...(signal ? { signal } : {}) }) as Promise<CallToolResult>),
     close: () => client.close(),
   };
 }

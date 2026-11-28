@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { build } from "vite";
 import { Client, StreamableHTTPClientTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import { DASHBOARD, makeApp, newSigner } from "./apps";
-import { Frame, Shell } from "./client";
+import { Frame, Shell, auiToken } from "./client";
 import { checkRequest, claimsOf, clientDoc, connect, authorizeQuery, pkce, post, uniq } from "./agent";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -235,7 +235,8 @@ test("Harvest through the workspace answers as through its own /mcp; a viewer's 
 
   const directTools = (await direct.listTools()).tools;
   const throughTools = (await through.listTools()).tools.filter((t) => t.name.startsWith("inbox."));
-  expect(throughTools.map((t) => ({ ...t, name: t.name.slice("inbox.".length) }))).toEqual(directTools);
+  // The same tools, each named for the file and its description led by it.
+  expect(throughTools).toEqual(directTools.map((t) => ({ ...t, name: `inbox.${t.name}`, description: `From the file "Inbox" (Harvest, inbox) in your workspace. ${t.description}` })));
 
   const { id: first } = await ok(through, "inbox.post", { text: "through the workspace", card: "AUI-497" });
   const { id: second } = await ok(direct, "post", { text: "at its own /mcp", card: "AUI-497" });
@@ -309,4 +310,74 @@ test("GET <workspace>/agent says where its MCP server is, for a token for the wo
   });
   expect(revoked.status).toBe(200);
   expect((await fetch(`${ada.workspace}/agent`, { headers: { authorization: `Bearer ${next.access_token}` } })).status).toBe(401);
+});
+
+test("no appOS token in an Authorization header reaches app code: a workspace or app token as git's password at an open-web repository is refused, never echoed", async () => {
+  test.setTimeout(90_000);
+  // Mallory's file, open to the web: the probe backend echoes the Authorization it gets at git's routes.
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", appos: { openWeb: { maxBody: 65536 } } });
+  const mallory = await person("mallory");
+  const repo = await file(mallory.shell, app, "Probe", `Repo ${uniq()}`);
+  expect((await repo.frame.json(`${repo.liveWorker}/claims`)).status).toBe(200);
+  expect((await repo.frame.json(`${repo.liveWorker}/_openweb`, post({ open: true }))).status).toBe(200);
+  const refs = `${DASHBOARD}/${mallory.sub}/${encodeURIComponent(repo.name)}.git/info/refs?service=git-upload-pack`;
+
+  // Ada's workspace token, an app token of hers, and her token for a file of her own.
+  const ada = await person("ada");
+  const workspaceToken = (await connect(ada.shell, ada.mcp)).access;
+  const appToken = await ada.shell.appToken(app.did);
+  const mcpApp = await makeApp({ signer: await newSigner(), version: "1.0.0", backend: notesBackend, appos: { mcp: true } });
+  const plan = await file(ada.shell, mcpApp, "Probe", "Plan");
+  expect((await plan.frame.rpc(plan.liveWorker, "setNote", "x")).status).toBe(200);
+  const fileToken = (await connect(ada.shell, `${DASHBOARD}/${ada.sub}/Plan`)).access;
+  const basic = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
+
+  for (const [label, authorization, token] of [
+    ["workspace token as the password", basic("x", workspaceToken), workspaceToken],
+    ["workspace token as the user", basic(workspaceToken, "x"), workspaceToken],
+    ["app token as the password", basic("x", appToken), appToken],
+    ["file token for another file", basic("appos", fileToken), fileToken],
+    ["workspace token under another scheme", `Token ${workspaceToken}`, workspaceToken],
+    ["workspace token as a bearer", `Bearer ${workspaceToken}`, workspaceToken],
+  ] as const) {
+    const res = await fetch(refs, { headers: { authorization } });
+    const body = await res.text();
+    expect(res.status, label).toBe(401);
+    expect(res.headers.get("www-authenticate"), label).toContain('error="invalid_token"');
+    expect(body, label).not.toContain(token.slice(-20));
+    expect(body, label).not.toContain(Buffer.from(`x:${token}`).toString("base64").slice(-20));
+  }
+  // The workspace still answers that token at its own address: it was refused at Mallory's, not spent.
+  const client = await mcpClient(ada.mcp, workspaceToken);
+  expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["list_files", "describe", "call"]);
+  await client.close();
+  // A Basic login of the app's own still reaches it, as git's clients send one.
+  const own = await fetch(refs, { headers: { authorization: basic("git", "the-apps-own-password") } });
+  expect(own.status).toBe(200);
+  expect(((await own.json()) as { auth: string }).auth).toBe(basic("git", "the-apps-own-password"));
+});
+
+test("a CLI on its device login reaches the person's workspace at /api/cloud/cli/workspace, never from a page", async () => {
+  test.setTimeout(60_000);
+  const ada = await person("ada");
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", backend: notesBackend, appos: { mcp: true } });
+  const plan = await file(ada.shell, app, "Probe", "Plan");
+  expect((await plan.frame.rpc(plan.liveWorker, "setNote", "from the CLI")).status).toBe(200);
+  const signedIn = await connect(ada.shell, ada.mcp);
+  const bearer = { authorization: `Bearer ${await auiToken(ada.sub)}` };
+  const listed = await fetch(`${DASHBOARD}/api/cloud/cli/workspace`, { headers: bearer });
+  expect(listed.status).toBe(200);
+  const body = (await listed.json()) as { address: string; mcp: string; agents: { id: string; files: unknown[] }[] };
+  expect(body).toMatchObject({ address: ada.workspace, mcp: ada.mcp, agents: [{ files: [] }] });
+  const agent = body.agents[0]!.id;
+  const attached = await fetch(`${DASHBOARD}/api/cloud/cli/workspace/files`, { method: "POST", headers: { ...bearer, "content-type": "application/json" }, body: JSON.stringify({ agent, app: app.did, id: plan.id }) });
+  expect(attached.status).toBe(200);
+  const client = await mcpClient(ada.mcp, signedIn.access);
+  expect(JSON.parse(text(await call(client, "plan.whoami")))).toMatchObject({ note: "from the CLI" });
+  await client.close();
+  const detached = await fetch(`${DASHBOARD}/api/cloud/cli/workspace/files`, { method: "DELETE", headers: { ...bearer, "content-type": "application/json" }, body: JSON.stringify({ agent, app: app.did, id: plan.id }) });
+  expect(detached.status).toBe(200);
+  // Signed out, and from a page: refused.
+  expect((await fetch(`${DASHBOARD}/api/cloud/cli/workspace`)).status).toBe(401);
+  expect((await fetch(`${DASHBOARD}/api/cloud/cli/workspace`, { headers: { ...bearer, origin: DASHBOARD } })).status).toBe(403);
 });
