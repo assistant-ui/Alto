@@ -26,15 +26,16 @@
 //   Every mark, through any door, needs a note saying why unless it is keep;
 //   fixed needs a link too (items.ts parseMark).
 //   Through appOS, signed in, for agents: the file's address + /mcp, its MCP
-//     server (backend/mcp.ts): post, list and mark as tools; `posted`, an
+//     server (backend/mcp.ts), which the manifest declares (appos.mcp) and the
+//     platform hands to onMcp(): post, list and mark as tools; `posted`, an
 //     event for each new item through either door, and `marked`, one for each
 //     triage through any door (the page too).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { ANSWER_CHARS, Items, MAX_BYTES, PREVIEW_CHARS, STATES, isState, parseMark, parsePost, type By, type From, type Listed, type Mark } from "./items";
-import { harvestMcp } from "./mcp";
+import { harvestMcp, type Appos } from "./mcp";
 
 interface Env {
-  appos: { webhookUrl?(): Promise<string>; origins?: readonly string[] };
+  appos: Appos & { webhookUrl?(): Promise<string> };
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -82,8 +83,8 @@ export class Harvest extends DurableObject<Env> {
     return true;
   }
 
-  /** The MCP server (backend/mcp.ts), built on its first request. */
-  #mcpHandler(): (request: Request) => Promise<Response> {
+  /** The file's MCP server (backend/mcp.ts): the platform's /mcp, with who calls. Built on its first request. */
+  onMcp(request: Request): Promise<Response> {
     const listen = (set: Set<(item: Listed) => void>) => (listener: (item: Listed) => void) => {
       set.add(listener);
       return () => void set.delete(listener);
@@ -96,18 +97,17 @@ export class Harvest extends DurableObject<Env> {
         onPosted: listen(this.#posted),
         onMarked: listen(this.#marked),
       },
-      () => this.env.appos.origins,
+      this.env.appos,
     );
-    return this.#mcp;
+    return this.#mcp(request);
   }
 
   async fetch(request: Request): Promise<Response> {
-    // The platform names the caller; nothing else reaches fetch() (posts come through onWebhook).
+    // The platform names the caller; nothing else reaches fetch() (posts come through onWebhook, agents' MCP through onMcp).
     if (!request.headers.get("x-appos-user")) return error(401, "signed-out", "Sign in through appOS.");
     const roles = (request.headers.get("x-appos-roles") ?? "").split(",");
     const url = new URL(request.url);
     const path = url.pathname;
-    if (path === "/mcp") return this.#mcpHandler()(request);
     if (path === "/url" && request.method === "GET") {
       try {
         if (!this.env.appos.webhookUrl) throw new Error("This host gives no webhook URLs.");

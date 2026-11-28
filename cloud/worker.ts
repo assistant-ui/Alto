@@ -1405,6 +1405,17 @@ export class AppRunner extends DurableObject<Env> {
     if (!this.#running()!.backend?.classes.includes(meta.className)) {
       return fail("no-class", `This app's backend has no class ${meta.className}.`, 404);
     }
+    // The file's MCP server (appos.mcp; docs/backend.md, "MCP"): /mcp is the platform's. The runtime hands it to the
+    // class's onMcp(request), and only for a build that declares it; GET /agent says where it is.
+    if (target.call === undefined && (target.path === "/mcp" || target.path === "/agent")) {
+      const mcp = this.#running()!.mcp === true;
+      if (target.path === "/mcp" && !mcp) return fail("no-mcp", "This app serves no MCP (appos.mcp).", 404);
+      if (target.path === "/agent" && mcp) {
+        if (request.method !== "GET") return fail("method", "GET.", 405);
+        const address = await this.#addressOf(meta);
+        return json({ surface: "mcp", ...(address ? { mcp: `${address}/mcp` } : {}) });
+      }
+    }
 
     // What changed in who may come in reaches the app before this request does.
     await this.#deliverAccess();
