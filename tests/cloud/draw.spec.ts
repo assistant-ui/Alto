@@ -8,9 +8,10 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { packFiles } from "../../src/lib/pack";
-import { signBundle, type Signer } from "../../src/lib/swbn/integrity";
+import { signBundle, webCryptoSigner, type Signer } from "../../src/lib/swbn/integrity";
 import { ACTIVE_FRAME, clickApp, cloudAccount, dropFile, openRecentFiles, sideBar, sideFrame, signInToCloud } from "../e2e/helpers";
-import { DASHBOARD, didDocument, newSigner, sha512Hex } from "./apps";
+import { uniq } from "./agent";
+import { DASHBOARD, didDocument, sha512Hex } from "./apps";
 import { mockRoute } from "./client";
 import { innerBundle } from "../../src/lib/swbn/integrity";
 
@@ -29,12 +30,25 @@ function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
 }
 
+/**
+ * One key for the whole run: each repeat (--repeat-each) is its own worker, and a new key there would be refused, as
+ * the DID document the stack resolved first lists only the first ("does not list the key that signed this bundle").
+ * From the runner's pid, which every worker of a run shares; each repeat still signs a bundle of its own.
+ */
+async function runSigner(): Promise<Signer> {
+  const seed = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`draw-${process.ppid}`)));
+  const pkcs8 = new Uint8Array([...Buffer.from("302e020100300506032b657004220420", "hex"), ...seed]);
+  const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]);
+  const { x } = await crypto.subtle.exportKey("jwk", key);
+  return webCryptoSigner(key, new Uint8Array(Buffer.from(x!, "base64url")));
+}
+
 test.beforeAll(async () => {
   execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "--config", "examples/draw/vite.config.ts", "--logLevel", "warn"], {
     cwd: ROOT,
     stdio: "inherit",
   });
-  signer = await newSigner();
+  signer = await runSigner();
   if (process.env.DEBUG_CLOUD) console.log("[debug] signer", (await import("../../src/lib/swbn/keys")).formatKey(signer.key));
   // A file unique to this run: the cloud stores bundles by the hash of the
   // inner .wbn, so the same build signed with another run's key would
@@ -112,9 +126,10 @@ test("Alice signs in, installs Draw, draws; a second tab sees the same board", a
     route.fulfill({ contentType: "image/png", body: Buffer.from(PNG_1PX, "base64") }),
   );
   a1 = await alice.newPage();
-  await signIn(a1, "alice");
+  const name = `alice-${uniq()}`;
+  await signIn(a1, name);
   const avatar = (await account(a1)).locator("img");
-  await expect(avatar).toHaveAttribute("src", "https://avatars.mock.test/alice.png");
+  await expect(avatar).toHaveAttribute("src", `https://avatars.mock.test/${name}.png`);
   await expect.poll(() => avatar.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1);
   if (process.env.SCREENSHOT_DIR) await a1.screenshot({ path: join(process.env.SCREENSHOT_DIR, "accounts-signed-in.png") });
   await a1.goto("/");
@@ -165,7 +180,7 @@ test("Bob, signed out, opens a share link: it just runs; he signs in, joins and 
   await expect(b.locator(".app-tab.active")).toHaveAttribute("data-publisher", "by simonfarshid.com ✓");
   // Signed out: the app's own sheet asks to sign in.
   await frame(b).getByRole("button", { name: "Sign in to appOS Cloud" }).click();
-  await completeSignIn(b, "bob");
+  await completeSignIn(b, `bob-${uniq()}`);
   // Back on the link (its #k restored), onto the LiveWorker.
   await expect.poll(() => strokes(b), { timeout: 30_000 }).toBe(2);
   // On Home: a file in the appOS cloud.
@@ -272,7 +287,7 @@ test("Boards: Bob's boards and the ones he opened lately, from appOS (appos.file
 test("a wrong #k is refused", async ({ browser }) => {
   const carol = await newContext(browser);
   const c = await carol.newPage();
-  await signIn(c, "carol");
+  await signIn(c, `carol-${uniq()}`);
   await c.goto(link.replace(/#k=.*/, "#k=" + "A".repeat(32)));
   await expect(frame(c).getByRole("alert")).toHaveText(/no longer works/, { timeout: 20_000 });
   await carol.close();
