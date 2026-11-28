@@ -753,7 +753,7 @@ const deriveCandidates = (pkg, entries, items, notes) => {
     for (const t of twins) seen.add(t.symbol);
     const names = [...new Set(twins.map((t) => t.name))];
     const where = [...new Set(twins.map((t) => t.entry))];
-    if (names.length > 1)
+    if (names.length > 1 && !/^deprecated\b/i.test(pkg.description ?? ""))
       add(
         "merge",
         names,
@@ -870,16 +870,20 @@ const deriveCandidates = (pkg, entries, items, notes) => {
       );
   }
 
-  // A generated candidate another one already covers says nothing new.
+  return out;
+};
+
+// A generated candidate another one already covers says nothing new.
+const dedupe = (list) => {
   const covers = (d, c) =>
     d !== c &&
     d.action === c.action &&
     c.names.every((n) => d.names.includes(n)) &&
     (d.source === "review" ||
       d.names.length > c.names.length ||
-      out.indexOf(d) < out.indexOf(c));
-  return out.filter(
-    (c) => c.source === "review" || !out.some((d) => covers(d, c)),
+      list.indexOf(d) < list.indexOf(c));
+  return list.filter(
+    (c) => c.source === "review" || !list.some((d) => covers(d, c)),
   );
 };
 
@@ -1123,6 +1127,7 @@ for (const [name, list] of owners) {
     });
   }
 }
+for (const m of models) m.candidates = dedupe(m.candidates);
 const pages = new Map([[join(outDir, "README.md"), renderIndex(models)]]);
 for (const m of models) pages.set(join(outDir, `${m.slug}.md`), renderPage(m));
 
