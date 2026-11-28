@@ -12,7 +12,8 @@
 // backend/body.ts), then its tags, as `git push --tags` sends them.
 import "../src/buffer";
 import { execFileSync } from "node:child_process";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
+import { durableSql } from "../../../tests/unit/durable-sql";
 import { GIT_PUSH_MAX } from "../backend/body";
 import { FLUSH, advertise, concat, pkt, receivePack } from "../backend/smart-http";
 import { SqlFs, type Sql } from "../backend/sqlfs";
@@ -32,31 +33,22 @@ interface Counts {
 const counts: Counts = { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 };
 const zero = () => Object.assign(counts, { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 });
 
-/** A Durable Object's SQLite, as far as CodeStorage uses it, counting what each statement does. */
+/** A Durable Object's SQLite (tests/unit/durable-sql.ts), counting what each statement does. */
 function sqlite(): { sql: Sql; transaction<T>(fn: () => T): T } {
   const db = new DatabaseSync(":memory:");
-  const prepared = new Map<string, StatementSync>();
+  const durable = durableSql(db, { cache: true });
   const sql: Sql = {
     exec(query: string, ...bindings: unknown[]) {
       const t = performance.now();
-      let st = prepared.get(query);
-      if (!st) prepared.set(query, (st = db.prepare(query)));
-      let rows: Record<string, unknown>[] = [];
-      if (st.columns().length) {
-        rows = st.all(...(bindings as never[])) as Record<string, unknown>[];
-        counts.rowsRead += rows.length;
-      } else {
-        const r = st.run(...(bindings as never[]));
-        if (/^\s*(INSERT|UPDATE|REPLACE)/i.test(query)) {
-          counts.rowsWritten += Number(r.changes);
-          for (const b of bindings) if (b instanceof Uint8Array) counts.bytesWritten += b.byteLength;
-        }
+      const cursor = durable.exec(query, ...bindings);
+      counts.rowsRead += cursor.rowsRead;
+      if (/^\s*(INSERT|UPDATE|REPLACE)/i.test(query)) {
+        counts.rowsWritten += cursor.rowsWritten;
+        for (const b of bindings) if (b instanceof Uint8Array) counts.bytesWritten += b.byteLength;
       }
       counts.statements++;
       counts.ms += performance.now() - t;
-      // node:sqlite hands back Uint8Array; a Durable Object hands back ArrayBuffer.
-      for (const row of rows) for (const k in row) if (row[k] instanceof Uint8Array) row[k] = (row[k] as Uint8Array).slice().buffer;
-      return { toArray: () => rows };
+      return cursor;
     },
   };
   return {

@@ -9,6 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { durableSql } from "./durable-sql";
 import v8 from "node:v8";
 import vm from "node:vm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -42,15 +43,7 @@ const sh = (cwd: string, args: string[], input?: string) => execFileSync("git", 
 
 /** A repository's LiveWorker on an in-memory SQLite (or `db`, as after a restart), its owner calling; what's in its tables. */
 function liveWorker(db = new DatabaseSync(":memory:"), user = "ada") {
-  const sql = {
-    exec(query: string, ...bindings: unknown[]) {
-      const st = db.prepare(query);
-      const rows = st.columns().length ? (st.all(...(bindings as never[])) as Record<string, unknown>[]) : (st.run(...(bindings as never[])), []);
-      // A Durable Object hands back an ArrayBuffer where node:sqlite hands back a Uint8Array.
-      for (const row of rows) for (const k in row) if (row[k] instanceof Uint8Array) row[k] = (row[k] as Uint8Array).slice().buffer;
-      return { toArray: () => rows };
-    },
-  };
+  const sql = durableSql(db);
   const kv = new Map<string, unknown>();
   const storage = {
     sql,
@@ -548,7 +541,7 @@ describe("pkt-lines past PKT_LINES_MAX (from the review of AUI-483)", () => {
     }
   };
 
-  it("a body of nothing but empty pkt-lines is refused at the cap: by git's push, in its report; by its fetch, as ERR", async () => {
+  it("a body of nothing but empty pkt-lines: git's push reads them in place and is refused for no flush, in its report; its fetch at the cap, as ERR", async () => {
     // The review's: 12 MB of "0004" is 3 million lines, each an object while it was read (some 500 MB in node; a
     // 23 MB push, a gigabyte), with no flush to stop at.
     const empty = new TextEncoder().encode("0004".repeat((12 * MB) / 4));
@@ -558,7 +551,7 @@ describe("pkt-lines past PKT_LINES_MAX (from the review of AUI-483)", () => {
     const w = liveWorker();
     t = performance.now();
     const [push, held] = await heapDuring(async () => (await w.call("/git-receive-pack", { method: "POST", body: empty })).text());
-    expect(push).toContain(`unpack more than ${PKT_LINES_MAX} pkt-lines`);
+    expect(push).toContain("unpack bad pkt-line: no flush after the commands");
     expect(performance.now() - t).toBeLessThan(2000);
     // The body (12 MB) and the cap's lines, not millions of them.
     expect(held).toBeLessThan(80 * MB);
@@ -568,6 +561,22 @@ describe("pkt-lines past PKT_LINES_MAX (from the review of AUI-483)", () => {
     const [fetched] = await heapDuring(async () => (await w.call("/git-upload-pack", { method: "POST", body: delims, headers: { "git-protocol": "version=2" } })).text());
     expect(fetched).toContain(`ERR more than ${PKT_LINES_MAX} pkt-lines`);
     expect(negotiations.size).toBe(0);
+  }, 60_000);
+
+  it("a push of pkt-lines that aren't text before its flush makes no string of them (from the re-review of AUI-483)", async () => {
+    // Each line was decoded as it was read, U+FFFD for every byte: twice the body again in strings (about 60 MB alive
+    // for a 23 MB push).
+    const line = pkt(new Uint8Array(65516 - 4).fill(0xff));
+    const lines = Math.floor((16 * MB) / line.byteLength);
+    const body = new Uint8Array(line.byteLength * lines + 4);
+    for (let i = 0; i < lines; i++) body.set(line, i * line.byteLength);
+    body.set(FLUSH, body.byteLength - 4);
+    const w = liveWorker();
+    const [push, held] = await heapDuring(async () => (await w.call("/git-receive-pack", { method: "POST", body })).text());
+    expect(push).toContain("unpack ok");
+    // The body and its copy as the request's bytes, and no strings of it.
+    expect(held).toBeLessThan(body.byteLength * 2.5);
+    expect((await (await w.call("/api/refs")).json()).branches).toEqual({});
   }, 60_000);
 });
 

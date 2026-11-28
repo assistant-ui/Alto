@@ -4,7 +4,8 @@
 // against the real thing: tests/cloud/codestorage-git.spec.ts.
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { concat, pkt, readLines, sideband, validRef, FLUSH, DELIM } from "../../apps/codestorage/backend/smart-http";
+import { concat, pkt, pushCommands, readLines, sideband, validRef, FLUSH, DELIM, PUSH_REFS_MAX } from "../../apps/codestorage/backend/smart-http";
+import { DO_MAX_BINDINGS, durableSql } from "./durable-sql";
 import { sqlAnswers } from "../../apps/codestorage/backend/answers";
 import { frameFiles, runs, unframeFiles } from "../../apps/codestorage/src/batch";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
@@ -17,19 +18,20 @@ const dec = (b?: Uint8Array) => (b ? new TextDecoder().decode(b) : undefined);
 const ada = { name: "Ada", email: "ada@example.com" };
 const changes = (o: Record<string, string | null>): Changes => new Map(Object.entries(o).map(([p, t]) => [p, t === null ? null : enc(t)]));
 
-/** A Durable Object's SQLite, as far as SqlFs uses it. */
-function sqlite(): Sql {
-  const db = new DatabaseSync(":memory:");
-  return {
-    exec(query: string, ...bindings: unknown[]) {
-      const st = db.prepare(query);
-      const rows = st.columns().length ? (st.all(...(bindings as never[])) as Record<string, unknown>[]) : (st.run(...(bindings as never[])), []);
-      return { toArray: () => rows };
-    },
-  };
-}
+/** A Durable Object's SQLite (./durable-sql). */
+const sqlite = (): Sql => durableSql(new DatabaseSync(":memory:"));
 
 describe("SqlFs", () => {
+  it("runs on SQLite as a Durable Object's: more than 100 bound parameters a statement is refused, BLOBs come back as ArrayBuffer", () => {
+    const sql = sqlite();
+    sql.exec(`CREATE TABLE t (b BLOB)`);
+    sql.exec(`INSERT INTO t VALUES (?)`, new Uint8Array([1, 2]));
+    expect(sql.exec(`SELECT b FROM t`).toArray()[0]!.b).toBeInstanceOf(ArrayBuffer);
+    const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
+    expect(sql.exec(`SELECT count(*) AS n FROM t WHERE b NOT IN (${marks(DO_MAX_BINDINGS)})`, ...Array.from({ length: DO_MAX_BINDINGS }, (_, i) => i)).toArray()).toEqual([{ n: 1 }]);
+    expect(() => sql.exec(`SELECT count(*) FROM t WHERE b NOT IN (${marks(DO_MAX_BINDINGS + 1)})`, ...Array.from({ length: DO_MAX_BINDINGS + 1 }, (_, i) => i))).toThrow("too many SQL variables");
+  });
+
   it("keeps files, in parts past 1 MB, with folders implied by them", async () => {
     const fs = new SqlFs(sqlite());
     const big = new Uint8Array(2.5 * 1024 * 1024).map((_, i) => i % 255);
@@ -153,6 +155,34 @@ describe("git's pkt-lines", () => {
     expect(lines.map((l) => (l.kind === "data" ? l.text : l.kind))).toEqual(["command=fetch", "agent=git/2.54", "delim", "want x", "done", "flush"]);
     expect(dec(body.subarray(end))).toBe("PACK...");
     expect(() => readLines(enc("zzzz"))).toThrow("bad pkt-line");
+  });
+
+  it("a push's commands are read in place: only lines shaped like commands are decoded, the caps from the first", () => {
+    const [a, b, z] = ["a".repeat(40), "b".repeat(40), "0".repeat(40)];
+    const junk = new Uint8Array(1000).fill(0xff);
+    const body = concat([pkt(`shallow ${a}\n`), pkt(junk), pkt(`${z} ${a} refs/heads/main\0report-status side-band-64k\n`), enc("0004"), DELIM, pkt(`${a} ${b} refs/tags/v1\0ignored\n`), FLUSH, enc("PACK...")]);
+    const got = pushCommands(body);
+    expect(got.commands).toEqual([
+      { old: z, new: a, ref: "refs/heads/main" },
+      { old: a, new: b, ref: "refs/tags/v1" },
+    ]);
+    expect(got.caps).toEqual(["report-status", "side-band-64k"]);
+    expect(dec(body.subarray(got.end!))).toBe("PACK...");
+    // No flush: refused whole; its start (a refusal's report) is what came before, never an error.
+    const open = concat([pkt(`${z} ${a} refs/heads/main\0report-status\n`), pkt(`${z} ${b} refs/heads/next\n`).subarray(0, 50)]);
+    expect(() => pushCommands(open)).toThrow("bad pkt-line");
+    expect(pushCommands(open, false)).toEqual({ commands: [{ old: z, new: a, ref: "refs/heads/main" }], caps: ["report-status"], end: null });
+    expect(pushCommands(enc("zzzz"), false).end).toBeNull();
+    expect(() => pushCommands(enc("0004".repeat(10)))).toThrow("no flush after the commands");
+  });
+
+  it(`a push of more than PUSH_REFS_MAX refs is refused; lines that aren't commands don't count`, () => {
+    const line = pkt(`${"0".repeat(40)} ${"a".repeat(40)} refs/heads/b\n`);
+    const many = new Uint8Array(line.byteLength * (PUSH_REFS_MAX + 1) + 4);
+    for (let i = 0; i <= PUSH_REFS_MAX; i++) many.set(line, i * line.byteLength);
+    many.set(FLUSH, many.byteLength - 4);
+    expect(() => pushCommands(many)).toThrow(`more than ${PUSH_REFS_MAX} refs in one push`);
+    expect(pushCommands(concat([enc("0004".repeat(PUSH_REFS_MAX * 2)), line, FLUSH])).commands).toHaveLength(1);
   });
 
   it("split side-band data into lines of at most 65520 bytes, the band first", () => {

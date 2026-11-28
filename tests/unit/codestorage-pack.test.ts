@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { durableSql } from "./durable-sql";
 import v8 from "node:v8";
 import vm from "node:vm";
 import { Zlib, zlibSync } from "fflate";
@@ -39,16 +40,8 @@ afterAll(() => tmp.forEach((d) => rmSync(d, { recursive: true, force: true })));
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Grace", GIT_AUTHOR_EMAIL: "grace@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com" };
 const sh = (cwd: string, args: string[], input?: string | Uint8Array) => execFileSync("git", args, { cwd, env: GIT_ENV, input, maxBuffer: 64 * MB });
 
-function sqlite(): Sql {
-  const db = new DatabaseSync(":memory:");
-  return {
-    exec(query: string, ...bindings: unknown[]) {
-      const st = db.prepare(query);
-      const rows = st.columns().length ? (st.all(...(bindings as never[])) as Record<string, unknown>[]) : (st.run(...(bindings as never[])), []);
-      return { toArray: () => rows };
-    },
-  };
-}
+/** A Durable Object's SQLite (./durable-sql). */
+const sqlite = (): Sql => durableSql(new DatabaseSync(":memory:"));
 
 // --- Packs by hand
 

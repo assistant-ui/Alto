@@ -21,6 +21,7 @@ import { CHECKPOINT } from "../../apps/codestorage/backend/reach";
 import { Sha1 } from "../../apps/codestorage/backend/sha1";
 import { concat, DELIM, FLUSH, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
+import { durableSql } from "./durable-sql";
 import { GITDIR, Repo as GitRepo, ZERO_OID } from "../../apps/codestorage/src/git";
 
 vi.mock("cloudflare:workers", () => ({
@@ -49,19 +50,7 @@ const sh = (cwd: string, args: string[], input?: string | Uint8Array) => execFil
 const text = (cwd: string, ...args: string[]) => sh(cwd, args).toString().trim();
 const blobId = (b: Uint8Array) => createHash("sha1").update(`blob ${b.byteLength}\0`).update(b).digest("hex");
 
-function sqlOf(db: DatabaseSync): Sql {
-  return {
-    exec(query: string, ...bindings: unknown[]) {
-      // As a Durable Object's SQLite: at most 100 bound a statement.
-      if (bindings.length > 100) throw new Error("too many SQL variables");
-      const st = db.prepare(query);
-      const rows = st.columns().length ? (st.all(...(bindings as never[])) as Record<string, unknown>[]) : (st.run(...(bindings as never[])), []);
-      // A Durable Object hands back an ArrayBuffer where node:sqlite hands back a Uint8Array.
-      for (const row of rows) for (const k in row) if (row[k] instanceof Uint8Array) row[k] = (row[k] as Uint8Array).slice().buffer;
-      return { toArray: () => rows };
-    },
-  };
-}
+const sqlOf = (db: DatabaseSync): Sql => durableSql(db);
 
 /** A repository's LiveWorker on node:sqlite (`db`, as after a restart), its owner calling. */
 function liveWorker(db = new DatabaseSync(":memory:")) {

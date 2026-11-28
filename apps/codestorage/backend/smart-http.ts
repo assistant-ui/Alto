@@ -38,14 +38,40 @@ export function pkt(data: string | Uint8Array): Uint8Array {
 export const FLUSH = enc.encode("0000");
 export const DELIM = enc.encode("0001");
 
-export type Line = { kind: "data"; text: string; bytes: Uint8Array } | { kind: "flush" } | { kind: "delim" };
+/** A data line's `text` is its bytes decoded (its newline off) when first asked for: a line nobody reads costs no string. */
+export type Line = { kind: "data"; readonly text: string; bytes: Uint8Array } | { kind: "flush" } | { kind: "delim" };
 
 /**
- * The most pkt-lines read of one request, flushes, delimiters and empty lines among them: each is an object while it's
- * read, so a body of nothing but `0004` (4 bytes a line) would make millions of them. A push of every ref of
- * assistant-ui's mirror is some 11,700 lines; git's fetch of all of them, as many wants.
+ * The most pkt-lines read of one fetch, flushes, delimiters and empty lines among them: each is an object while it's
+ * read, so a body of nothing but `0004` (4 bytes a line) would make millions of them. git's fetch of every ref of
+ * assistant-ui's mirror is some 11,700 wants. A push's commands are read in place instead (pushCommands).
  */
 export const PKT_LINES_MAX = 100_000;
+/** The most refs one push may update: each is a command, an object and a write while it's taken in. */
+export const PUSH_REFS_MAX = 100_000;
+
+/** A pkt-line's length (itself included) from its four hex digits at `at`; -1 when they aren't four hex digits. */
+function pktLength(bytes: Uint8Array, at: number): number {
+  let n = 0;
+  for (let i = at; i < at + 4; i++) {
+    const c = bytes[i]!;
+    const d = c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1;
+    if (d < 0) return -1;
+    n = n * 16 + d;
+  }
+  return n;
+}
+
+function dataLine(bytes: Uint8Array): Line {
+  let text: string | undefined;
+  return {
+    kind: "data",
+    bytes,
+    get text() {
+      return (text ??= dec.decode(bytes).replace(/\n$/, ""));
+    },
+  };
+}
 
 /** The most of a push's body read for a refusal's report (its commands, as many as fit). */
 const REPORT_HEAD = 64 * 1024;
@@ -58,8 +84,7 @@ export function readLines(bytes: Uint8Array, at = 0, most = PKT_LINES_MAX): { li
   const lines: Line[] = [];
   while (at + 4 <= bytes.byteLength) {
     if (lines.length >= most) throw new GitError(`more than ${most} pkt-lines`);
-    const len = parseInt(dec.decode(bytes.subarray(at, at + 4)), 16);
-    if (Number.isNaN(len)) throw new GitError("bad pkt-line");
+    const len = pktLength(bytes, at);
     if (len === 0) return { lines: [...lines, { kind: "flush" }], end: at + 4 };
     if (len === 1) {
       lines.push({ kind: "delim" });
@@ -67,24 +92,61 @@ export function readLines(bytes: Uint8Array, at = 0, most = PKT_LINES_MAX): { li
       continue;
     }
     if (len < 4 || at + len > bytes.byteLength) throw new GitError("bad pkt-line");
-    const data = bytes.subarray(at + 4, at + len);
-    lines.push({ kind: "data", bytes: data, text: dec.decode(data).replace(/\n$/, "") });
+    lines.push(dataLine(bytes.subarray(at + 4, at + len)));
     at += len;
   }
   return { lines, end: at };
 }
 
-/** The whole pkt-lines at the start of `bytes`, up to a flush, a line cut off, or one that isn't a pkt-line. */
-function wholeLines(bytes: Uint8Array): Line[] {
-  const lines: Line[] = [];
-  for (let at = 0; at + 4 <= bytes.byteLength; ) {
-    const len = parseInt(dec.decode(bytes.subarray(at, at + 4)), 16);
-    if (!(len >= 4) || at + len > bytes.byteLength) break;
-    const data = bytes.subarray(at + 4, at + len);
-    lines.push({ kind: "data", bytes: data, text: dec.decode(data).replace(/\n$/, "") });
+export interface Command {
+  old: string;
+  new: string;
+  ref: string;
+}
+
+/** Whether a pkt-line's data starts as a command does: 40 hex digits, a space, 40 more and a space. */
+function commandShaped(bytes: Uint8Array, at: number, end: number): boolean {
+  if (end - at < 83 || bytes[at + 40] !== 32 || bytes[at + 81] !== 32) return false;
+  for (let i = at; i < at + 81; i++) {
+    const c = bytes[i]!;
+    if (i !== at + 40 && !((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) return false;
+  }
+  return true;
+}
+
+/**
+ * A push's commands (`<old> <new> <ref>`, the first with the capabilities after a NUL) and where its pack starts,
+ * read in place up to the first flush. Only a line shaped like a command is decoded: lines of anything else (shallow,
+ * empty, not text at all) make no string and no object, and only commands count toward PUSH_REFS_MAX. `end` is null
+ * when the body stops before a flush. GitError for a line that isn't a pkt-line, past PUSH_REFS_MAX commands, and for
+ * no flush when `whole`. Not `whole` (the start of a body, for a refusal's report): what came before a line cut off or
+ * not a pkt-line, never an error.
+ */
+export function pushCommands(body: Uint8Array, whole = true): { commands: Command[]; caps: string[]; end: number | null } {
+  const commands: Command[] = [];
+  let caps: string[] = [];
+  const stop = (why: string) => {
+    if (whole) throw new GitError(why);
+    return { commands, caps, end: null };
+  };
+  for (let at = 0; ; ) {
+    if (at + 4 > body.byteLength) return stop("bad pkt-line: no flush after the commands");
+    const len = pktLength(body, at);
+    if (len === 0) return { commands, caps, end: at + 4 };
+    if (len === 1) {
+      at += 4;
+      continue;
+    }
+    if (len < 4 || at + len > body.byteLength) return stop("bad pkt-line");
+    if (commandShaped(body, at + 4, at + len)) {
+      if (commands.length >= PUSH_REFS_MAX) throw new GitError(`more than ${PUSH_REFS_MAX} refs in one push`);
+      const [line, capText] = dec.decode(body.subarray(at + 4, at + len)).replace(/\n$/, "").split("\0");
+      if (capText !== undefined && commands.length === 0) caps = capText.trim().split(" ");
+      const m = /^([0-9a-f]{40}) ([0-9a-f]{40}) (.+)$/.exec(line);
+      if (m) commands.push({ old: m[1], new: m[2], ref: m[3] });
+    }
     at += len;
   }
-  return lines;
 }
 
 /** `data` on side-band channel `band` (1 the pack or report, 2 progress, 3 an error). */
@@ -156,7 +218,7 @@ export function refuseFetch(message: string): Response {
 /** Whether `head`, the start of a POST git-receive-pack, holds all its commands (they end at a flush). */
 export function hasCommands(head: Uint8Array): boolean {
   try {
-    return readLines(head).lines.at(-1)?.kind === "flush";
+    return pushCommands(head, false).end !== null;
   } catch {
     return false;
   }
@@ -168,18 +230,10 @@ export function hasCommands(head: Uint8Array): boolean {
  * -> main (<reason>)"), on side-band if the push asked for it.
  */
 export function refusePush(body: Uint8Array, message: string, reason: string): Response {
-  // Its start only: a refusal may be of a whole body.
-  const head = body.subarray(0, REPORT_HEAD);
-  let lines: Line[] = [];
-  try {
-    lines = readLines(head).lines;
-  } catch {
-    // Its commands run past the head (a push of thousands of refs, as --mirror's): the whole lines in it, the first
-    // with the capabilities, so git reads the report on the side-band it asked for.
-    lines = wholeLines(head);
-  }
-  const caps = lines.flatMap((l) => (l.kind === "data" && l.text.includes("\0") ? l.text.split("\0")[1].trim().split(" ") : []));
-  const refs = lines.flatMap((l) => (l.kind === "data" ? /^[0-9a-f]{40} [0-9a-f]{40} ([^\0]+)/.exec(l.text)?.slice(1) ?? [] : []));
+  // Its start only: a refusal may be of a whole body. Its commands may run past it (a push of thousands of refs, as
+  // --mirror's): those in it, the first with the capabilities, so git reads the report on the side-band it asked for.
+  const { commands, caps } = pushCommands(body.subarray(0, REPORT_HEAD), false);
+  const refs = commands.map((c) => c.ref);
   const report = [pkt(`unpack ${message}\n`), ...refs.map((ref) => pkt(`ng ${ref} ${reason}\n`)), FLUSH];
   return result("receive-pack", caps.includes("side-band-64k") ? [...sideband(concat(report), 1), FLUSH] : report);
 }
@@ -338,34 +392,18 @@ function writeRef(fs: SqlFs, ref: string, oid: string | null) {
   }
 }
 
-interface Command {
-  old: string;
-  new: string;
-  ref: string;
-}
-
 /** POST git-receive-pack: the commands, the pack, and the report. */
 export async function receivePack(s: Server, body: Uint8Array): Promise<Response> {
-  let parsed: ReturnType<typeof readLines>;
+  let parsed: ReturnType<typeof pushCommands>;
   try {
-    parsed = readLines(body);
+    parsed = pushCommands(body);
   } catch (e) {
     return refusePush(body, e instanceof Error ? e.message : String(e), "bad request");
   }
-  const { lines, end } = parsed;
-  const commands: Command[] = [];
-  let caps: string[] = [];
-  for (const l of lines) {
-    if (l.kind !== "data") continue;
-    const [line, capText] = l.text.split("\0");
-    if (capText !== undefined) caps = capText.trim().split(" ");
-    if (line.startsWith("shallow ")) continue;
-    const m = /^([0-9a-f]{40}) ([0-9a-f]{40}) (.+)$/.exec(line);
-    if (m) commands.push({ old: m[1], new: m[2], ref: m[3] });
-  }
+  const { commands, caps } = parsed;
   const results = new Map<string, string>();
   let unpack = "ok";
-  const pack = body.subarray(end);
+  const pack = body.subarray(parsed.end!);
   if (commands.some((c) => c.new !== ZERO_OID)) {
     try {
       await storePack(s, pack);
