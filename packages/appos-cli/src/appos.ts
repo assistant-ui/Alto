@@ -1,12 +1,17 @@
 /**
  * `appos`: the appOS CLI's front door (docs/appos-cli.md). The commands every app shares are the CLI's own; an app's
  * commands go by the app's command name: `appos board …` is the Board's, its built-in module (cli.ts, the Board CLI's
- * commands as they were), which the `board` shim also runs (setup.ts).
+ * commands as they were), which the `board` shim also runs (setup.ts); `appos <command> …` of a file attached here on
+ * MCP calls its tools (surface.ts, mcp-app.ts).
  *
  * The first command on a machine that ran the Board CLI copies its config folder (config.ts migrateConfig).
  */
+import { Usage } from "./args.ts";
+import { SignedOut } from "./auth.ts";
 import { migrateConfig } from "./config.ts";
 import { main as board } from "./cli.ts";
+import { runMcp } from "./mcp-app.ts";
+import { commandOf, files, isBoard, lookupFile, saveFiles, surfaceOf, type FileEntry } from "./surface.ts";
 import { setup, setupDone } from "./setup.ts";
 import { CLI_VERSION } from "./update.ts";
 
@@ -45,9 +50,17 @@ export const APPS = new Set(["board"]);
 
 export const HELP = `appos: the appOS CLI. One install attaches a coding agent (Claude Code) to appOS apps, the Board first.
 
-  appos attach <url|address>      Attach a file (a board's URL or its address in appOS) here, signing you in when
-                                  needed. The first time, it installs the appos plugin in Claude Code for every
-                                  session, and a board command (when the name is free).
+  appos attach <url|address> [--as <name>] [--on-demand]
+                                  Attach a file (its URL or its address in appOS) here, signing you in when needed.
+                                  A board goes to the Board's commands; a file of an app with an MCP server runs as
+                                  its app's name (--as: another), its tools as appos <name> <tool> --<arg> <value>.
+                                  The first time, it installs the appos plugin in Claude Code for every session, and
+                                  a board command (when the name is free).
+  appos files [--json]            The files attached here that aren't boards (appos board boards lists those).
+  appos detach <name>             Let a file go (a board: appos board detach <PREFIX>).
+  appos <name> [--help]           The tools of the file attached as <name>, with their arguments.
+  appos <name> <tool> --<arg> <value> … [--json]
+                                  Call one: a number, a boolean or JSON where its schema says so, else the text.
   appos setup [--no-plugin] [--no-shim]
                                   Install the appos plugin in Claude Code and the board command again.
   appos board <command> …         The Board's commands (board help lists them). Also: board <command> ….
@@ -83,16 +96,107 @@ export async function appos(argv: string[], io: Out = std): Promise<number> {
       return 0;
     }
   }
-  if (APPS.has(command)) return board(rest, io);
+  try {
+    if (APPS.has(command)) return await board(rest, io);
+    if (command === "files") return listFiles(rest, io);
+    if (command === "attach") {
+      const attached = await attachFile(rest, io);
+      if (attached !== undefined) return await afterAttach(attached, io);
+    }
+    if (command === "detach" && rest[0] && files()[rest[0]]) {
+      const all = files();
+      delete all[rest[0]];
+      saveFiles(all);
+      io.out(`Detached ${rest[0]}.`);
+      return 0;
+    }
+    const file = files()[command];
+    if (file) {
+      if (file.surface === "mcp") return await runMcp(file, rest, io);
+      io.err(`appos: ${command} serves its commands at ${file.endpoint}, which this CLI doesn't run yet (only the Board's).`);
+      return 1;
+    }
+  } catch (error) {
+    if (error instanceof Usage || error instanceof SignedOut) {
+      io.err(error.message);
+      return 2;
+    }
+    io.err(`appos: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
   if (!OWN.has(command)) {
     io.err(`appos: unknown command ${JSON.stringify(command).slice(0, 80)}. An app's commands go by its name (appos board ${command} …). appos help lists the rest.`);
     return 2;
   }
-  const code = await board(argv, io);
-  // The first attach here sets up Claude Code and the board command (APPOS_NO_SETUP=1: not, for a test or a script).
+  return afterAttach(await board(argv, io), io, command);
+}
+
+/** After an attach that worked, the first one here sets up Claude Code and the board command. */
+async function afterAttach(code: number, io: Out, command = "attach"): Promise<number> {
+  // APPOS_NO_SETUP=1: not, for a test or a script.
   if (command === "attach" && code === 0 && !setupDone() && process.env.APPOS_NO_SETUP !== "1") {
     const { notes } = await setup();
     for (const note of notes) io.out(note);
   }
   return code;
+}
+
+/** Names the CLI keeps for itself: never a file's command (docs/appos-cli.md, "Names"). */
+const TAKEN = new Set([...OWN, ...APPS, "help", "version", "setup", "files", "update", "inbox", "dismiss", "pair", "push", "dev", "publish", "keygen", "sign", "origin", "promote", "git-setup"]);
+
+/**
+ * `appos attach <url>` for a file that isn't a board: its surface (GET <file>/agent), kept in files.json by its
+ * command. A board, or a URL this can't tell is anything else: undefined, and the Board module attaches it as before.
+ */
+async function attachFile(argv: string[], io: Out): Promise<number | undefined> {
+  const url = argv.find((a) => !a.startsWith("--") && argv[argv.indexOf(a) - 1] !== "--as");
+  if (!url || !/^https?:\/\//.test(url)) return undefined;
+  const as = argv[argv.indexOf("--as") + 1];
+  const named = argv.includes("--as") ? as : undefined;
+  if (argv.includes("--as") && (!as || as.startsWith("--"))) throw new Usage("--as takes a name: appos attach <url> --as <name>.");
+  // Signed out of the file's host: the Board module's sign-in (appos login <host>), then once more.
+  const signedIn = async <T>(work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work();
+    } catch (error) {
+      if (!(error instanceof SignedOut)) throw error;
+      if ((await board(["login", new URL(url).origin], io)) !== 0) throw error;
+      return work();
+    }
+  };
+  // Not one this can look up (a dev board, a host from before the lookup): the Board module's attach says what it is.
+  const found = await signedIn(() => lookupFile(url)).catch((error: unknown) => {
+    if (error instanceof SignedOut) throw error;
+    return undefined;
+  });
+  if (!found || isBoard(found.app)) return undefined;
+  const surface = await signedIn(() => surfaceOf(found.url));
+  if (!surface) throw new Usage(`That file's app serves no agent surface (GET <file>/agent): nothing for an agent to attach to.`);
+  if (surface.surface === "cli" && surface.command === "board") return undefined;
+  const command = named ?? (surface.surface === "cli" ? surface.command : undefined) ?? commandOf(found.app);
+  if (!command) throw new Usage(`That file's app has no name to run it by here: attach it with --as <name>.`);
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(command)) throw new Usage(`${JSON.stringify(command).slice(0, 40)} isn't a name: lowercase letters, digits and dashes, starting with a letter.`);
+  const all = files();
+  if (TAKEN.has(command)) throw new Usage(`${command} is one of appos's own commands: attach it with --as <name>.`);
+  if (all[command] && all[command]!.url !== found.url) throw new Usage(`${command} is attached already, to another file: attach this one with --as <name>, or appos detach ${command} first.`);
+  const entry: FileEntry = {
+    url: found.url,
+    app: found.app,
+    command,
+    surface: surface.surface,
+    endpoint: surface.surface === "mcp" ? surface.mcp : surface.cli,
+    follow: argv.includes("--on-demand") ? "on-demand" : "always",
+    attachedAt: all[command]?.attachedAt ?? Date.now(),
+  };
+  saveFiles({ ...all, [command]: entry });
+  io.out(`Attached it as ${command}${entry.follow === "on-demand" ? " (on demand)" : ""}. Its tools: appos ${command} --help`);
+  return 0;
+}
+
+function listFiles(argv: string[], io: Out): number {
+  const all = Object.values(files());
+  if (argv.includes("--json")) io.out(JSON.stringify({ files: all }));
+  else if (!all.length) io.out("No files attached here but boards (appos board boards lists those).");
+  else for (const f of all) io.out(`${f.command}  ${f.surface}  ${f.follow}  ${f.url}`);
+  return 0;
 }

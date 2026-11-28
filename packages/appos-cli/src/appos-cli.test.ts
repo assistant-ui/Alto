@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { appos } from "./appos.js";
 import { migrateConfig } from "./config.js";
 import { boardCliSession, joinedOf, markJoined } from "./join.js";
-import { PLUGIN_ID, SHIM, installPlugin, installShim, setup, setupDone, type Run } from "./setup.js";
+import { PLUGIN_ID, SHIM, installPlugin, installShim, otherAppos, setup, setupDone, type Run } from "./setup.js";
 import { CLI_DIR, CLI_VERSION } from "./update.js";
 
 const temp = (name: string) => mkdtempSync(join(tmpdir(), `appos-cli-${name}-`));
@@ -148,4 +148,15 @@ test("the board shim: beside appos when board is free, never over a board that i
   assert.ok(!existsSync(join(bin2, "board")));
   // No appos on the PATH: nowhere to put it.
   assert.match(installShim({ PATH: temp("empty") }).note, /No folder for a board command/);
+});
+
+test("setup says when another appos comes first on the PATH, which the plugin's hooks would run", () => {
+  const first = temp("first");
+  writeFileSync(join(first, "appos"), "#!/bin/sh\necho dev\n");
+  chmodSync(join(first, "appos"), 0o755);
+  const bin = temp("bin3");
+  symlinkSync(BIN, join(bin, "appos"));
+  assert.match(otherAppos({ PATH: `${first}:${bin}` }, join(bin, "appos"))!, /^Another appos comes first on your PATH \(.+\/appos\), so the plugin's hooks and monitor would run it/);
+  assert.equal(otherAppos({ PATH: `${bin}:${first}` }, join(bin, "appos")), undefined);
+  assert.match(otherAppos({ PATH: temp("none") }, join(bin, "appos"))!, /appos isn't on the PATH/);
 });
