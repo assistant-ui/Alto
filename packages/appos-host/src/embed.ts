@@ -10,7 +10,8 @@
 //   host -> boot  appos:open { hash }        the origin may hold it already
 //   boot -> host  appos:need-bundle
 //   host -> boot  appos:load { bundle, hash }   (unsigned: appos:load-url { bundle, url, hash })
-//   boot -> host  appos:loaded { identity }, then navigates to the app
+//   boot -> host  appos:loaded { identity }
+//   host -> boot  appos:loaded:reply           then the boot page navigates to the app
 //   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
 //   host -> frame appos:color-scheme { scheme }  after appos:ready, after each
 //                 app page's appos:location, and on every change
@@ -317,6 +318,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           return;
         case "appos:loaded":
           expectAppLoad = true;
+          send({ type: "appos:loaded:reply" });
           return;
         case "appos:location":
           // A new app page (or a route change): it may have missed a change.

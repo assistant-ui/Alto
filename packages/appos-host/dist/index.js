@@ -1356,6 +1356,7 @@ function embedApp(iframe, options) {
 					return;
 				case "appos:loaded":
 					expectAppLoad = true;
+					send({ type: "appos:loaded:reply" });
 					return;
 				case "appos:location":
 					send(colorSchemeMessage(scheme));

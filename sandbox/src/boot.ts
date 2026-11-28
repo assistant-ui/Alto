@@ -31,7 +31,9 @@ import { identitySummary, verifyBundle, verifyStored } from "../../src/lib/swbn/
 //   `takeover: true` accepts a bundle signed by keys this origin hasn't
 //   trusted before (the user chose to replace the app); the origin's data
 //   is erased first.
-//   boot   -> parent  appos:loaded { hash, primaryPath, cached, identity }, then navigates
+//   boot   -> parent  appos:loaded { hash, primaryPath, cached, identity }
+//   parent -> boot    appos:loaded:reply   the parent took it; the boot page
+//                     navigates to the app then (or after LOADED_WAIT_MS)
 //   boot   -> parent  appos:error { message, code }   code "keys-changed" can be
 //                     retried with takeover
 //   parent -> boot    appos:stage { bundle, hash, apply, current? }  an update
@@ -79,6 +81,8 @@ const DEV_REMOTE_ORIGINS = location.hostname.endsWith(".localhost")
       .filter(Boolean)
   : [];
 const BOOT_CACHE = "appos-boot";
+/** How long the boot page waits for appos:loaded:reply before it navigates anyway: a parent that never answers. */
+const LOADED_WAIT_MS = 1000;
 
 function say(text: string) {
   status.textContent = text;
@@ -98,6 +102,28 @@ const pageLoaded =
     : new Promise((r) => addEventListener("load", r, { once: true }));
 
 let busy = false;
+/** Resolves the wait in navigate() when the parent answers appos:loaded. */
+let loadedTaken: (() => void) | undefined;
+
+/**
+ * Says appos:loaded, then goes to the app once the parent has taken it. A
+ * message that reaches a busy parent after this page is gone comes with no
+ * source, and the parent drops it: the frame would stay hidden and the
+ * launch would lose its identity.
+ */
+async function navigate(origin: string, loaded: Record<string, unknown>, to: string) {
+  await registration;
+  // The parent treats the next iframe load event as the app's, so this
+  // page's own load event must already be behind us.
+  await pageLoaded;
+  const taken = new Promise<void>((r) => {
+    loadedTaken = r;
+    setTimeout(r, LOADED_WAIT_MS);
+  });
+  reply(origin, { type: "appos:loaded", ...loaded });
+  await taken;
+  location.replace(to);
+}
 
 /** A same-origin app path to land on, or undefined. */
 function landingPath(path: unknown): string | undefined {
@@ -116,18 +142,7 @@ async function go(
   identity: VerifiedIdentity,
   path?: string,
 ) {
-  await registration;
-  // The parent treats the next iframe load event as the app's, so this
-  // page's own load event must already be behind us.
-  await pageLoaded;
-  reply(origin, {
-    type: "appos:loaded",
-    hash,
-    primaryPath,
-    cached,
-    identity: identitySummary(identity),
-  });
-  location.replace(path ?? primaryPath);
+  await navigate(origin, { hash, primaryPath, cached, identity: identitySummary(identity) }, path ?? primaryPath);
 }
 
 /** An unsigned bundle at `url` may run here for `parent`: its own origin, and this origin's label. */
@@ -141,10 +156,7 @@ async function urlBundleAllowed(url: unknown, parent: string): Promise<string> {
 }
 
 async function goUrl(origin: string, hash: string, primaryPath: string, cached: boolean, url: string, path?: string) {
-  await registration;
-  await pageLoaded;
-  reply(origin, { type: "appos:loaded", hash, primaryPath, cached, identity: { id: url, method: "url" } });
-  location.replace(path ?? primaryPath);
+  await navigate(origin, { hash, primaryPath, cached, identity: { id: url, method: "url" } }, path ?? primaryPath);
 }
 
 function fail(origin: string, error: unknown) {
@@ -214,7 +226,7 @@ async function eraseAppData() {
 /** Who may drive this page: an appOS shell, or an embedding site (frame-policy.ts). */
 const parent = parentFrame();
 /** What an embedding site may ask: open or load a bundle. Takeover, updates, URL apps and erase are appOS's. */
-const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url", "appos:color-scheme"]);
+const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url", "appos:loaded:reply", "appos:color-scheme"]);
 
 /** Light or dark: shown here, and kept for the app's first paint (inject.ts reads it). */
 function setColorScheme(scheme: unknown) {
@@ -234,6 +246,10 @@ window.addEventListener("message", async (event) => {
   if (!parent.trusted && !EMBED_MESSAGES.has((event.data as { type?: string } | null)?.type ?? "")) return;
   if ((event.data as { type?: unknown } | null)?.type === "appos:color-scheme") {
     setColorScheme((event.data as { scheme?: unknown }).scheme);
+    return;
+  }
+  if ((event.data as { type?: unknown } | null)?.type === "appos:loaded:reply") {
+    loadedTaken?.();
     return;
   }
   const data = event.data as {
@@ -279,10 +295,7 @@ window.addEventListener("message", async (event) => {
       const db = await openStore();
       await writeRemote(db, { base, start: startPath });
       db.close();
-      await registration;
-      await pageLoaded;
-      reply(event.origin, { type: "appos:loaded", hash: `remote:${base}`, primaryPath: startPath, cached: false });
-      location.replace(path ?? startPath);
+      await navigate(event.origin, { hash: `remote:${base}`, primaryPath: startPath, cached: false }, path ?? startPath);
     } catch (error) {
       fail(event.origin, error);
     }

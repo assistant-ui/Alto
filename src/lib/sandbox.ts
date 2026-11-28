@@ -469,8 +469,9 @@ export function launch(
         break;
       }
       case "appos:loaded":
-        // The boot page is about to navigate to the app.
+        // The boot page navigates to the app once it hears back.
         expectAppLoad = true;
+        post({ type: "appos:loaded:reply" });
         if (data.identity) onIdentity?.(data.identity);
         if (persist && data.hash && data.primaryPath) {
           void updateApp(app.id, {
