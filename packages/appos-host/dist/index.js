@@ -1328,13 +1328,15 @@ function embedApp(iframe, options) {
 			if (bundle.signed) send({
 				type: "appos:load",
 				bundle: copy,
-				hash: bundle.hash
+				hash: bundle.hash,
+				ack: true
 			}, [copy]);
 			else send({
 				type: "appos:load-url",
 				bundle: copy,
 				url: bundle.id,
-				hash: bundle.hash
+				hash: bundle.hash,
+				ack: true
 			}, [copy]);
 		};
 		const onMessage = (event) => {
@@ -1348,7 +1350,8 @@ function embedApp(iframe, options) {
 					send(colorSchemeMessage(scheme));
 					send({
 						type: "appos:open",
-						hash: bundle.hash
+						hash: bundle.hash,
+						ack: true
 					});
 					return;
 				case "appos:need-bundle":

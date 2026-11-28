@@ -97,6 +97,35 @@ test("an app shows, verified, when the shell reads its appos:loaded late", async
   await expect(activeTab(page)).toHaveAttribute("data-publisher", "by appos-test.example.com ✓");
 });
 
+test("a parent that doesn't ask for appos:loaded:reply (no ack) gets the app without waiting for one", async ({ page }) => {
+  // Sites on an appos-host from before the reply never send one: their apps must not wait the boot page's 1 s.
+  await page.goto("/dev");
+  const signer = await newSigner();
+  const did = didKeyFor(signer.key.raw);
+  const bytes = await signBundle(todoWbn(), did, [signer]);
+  const ms = await page.evaluate(
+    ({ origin, bytes }) =>
+      new Promise<number>((resolve) => {
+        const iframe = document.createElement("iframe");
+        let loads = 0;
+        let loadedAt = 0;
+        // The boot page's own load, then the app's.
+        iframe.addEventListener("load", () => ++loads === 2 && resolve(performance.now() - loadedAt));
+        addEventListener("message", (e) => {
+          if (e.origin !== origin) return;
+          if (e.data.type === "appos:loaded") loadedAt = performance.now();
+          if (e.data.type !== "appos:ready") return;
+          const buf = new Uint8Array(bytes).buffer;
+          iframe.contentWindow!.postMessage({ type: "appos:load", bundle: buf, hash: "x" }, origin, [buf]);
+        });
+        iframe.src = `${origin}/__appos/boot.html`;
+        document.body.append(iframe);
+      }),
+    { origin: originForLabel(await labelForId(did)), bytes: [...bytes] },
+  );
+  expect(ms).toBeLessThan(900);
+});
+
 test("updates of a did:web app keep its data; a co-signed key rotation is accepted", async ({ page }) => {
   const did = "did:web:appos-test.example.com:apps:rotate";
   const first = await newSigner();

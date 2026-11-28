@@ -446,26 +446,26 @@ export function launch(
 
     switch (data?.type) {
       case "appos:ready":
-        // First, so the boot page keeps it for the app's first paint.
+        // First, so the boot page keeps it for the app's first paint. `ack`: this shell answers appos:loaded.
         sendScheme();
         hash ??= await sha256Hex(app.bundle);
         if (disposed) return;
         if (app.remote) {
           // An app from a URL: the boot page checks the origin is its URL's.
-          post({ type: "appos:remote", url: app.remote.url, start: app.remote.start, path: startPath });
+          post({ type: "appos:remote", url: app.remote.url, start: app.remote.start, path: startPath, ack: true });
         } else if (takeover) {
           path = "boot-transfer";
           const bundle = app.bundle.slice(0);
-          post({ type: "appos:load", bundle, hash, path: startPath, takeover: true }, [bundle]);
+          post({ type: "appos:load", bundle, hash, path: startPath, takeover: true, ack: true }, [bundle]);
         } else {
-          post({ type: "appos:open", hash, path: startPath });
+          post({ type: "appos:open", hash, path: startPath, ack: true });
         }
         break;
       case "appos:need-bundle": {
         path = "boot-transfer";
         // Copy, so the stored bundle is not detached by the transfer.
         const bundle = app.bundle.slice(0);
-        post({ type: "appos:load", bundle, hash, path: startPath }, [bundle]);
+        post({ type: "appos:load", bundle, hash, path: startPath, ack: true }, [bundle]);
         break;
       }
       case "appos:loaded":
