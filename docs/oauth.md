@@ -97,7 +97,8 @@ are refused (403 `browser`): pages never use tokens here.
     exactly the token's `aud`. That person must still hold a role there. If they don't, the grant is revoked on the
     spot and what it has open closes;
   - the path inside the file doesn't start with `_` (the platform's names).
-- **What the app gets:** its class's `fetch()` at the path inside the file, with the query, and the platform's stamp:
+- **What the app gets:** its class's `fetch()` at the path inside the file (`/mcp` is `onMcp()`'s, for a build that
+  declares `appos.mcp`, and such a build's `GET /agent` the platform's: docs/backend.md, "MCP"), with the query, and the platform's stamp:
   `x-appos-user`, `x-appos-roles` (the lowest of the grant's role, the person's role now and the token's),
   `x-appos-via` (`mcp`, `cli` or `git`, as the grant says, never the token or a header) and `x-appos-grant`. An
   address never reaches the platform's own calls (`_openweb`, `_delete`, `_members`, `_links`, `_agents`, `_rpc`, …),

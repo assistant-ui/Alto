@@ -41,9 +41,10 @@ export class Notes extends DurableObject {
 
 - `env.appos.identity` is `{ app, user, roles }`: the app's DID, the user the cloud verified, and their roles in this LiveWorker (`owner`, `editor` or `viewer`). Apps never handle keys or sign-in tokens.
 - `env.appos.passport` is the same user as a Passport-style auth provider: `await env.appos.passport.validate(request)` answers `{ provider: "appos", sub, scopes, claims: { app, roles, via? } }` (`scopes` are the roles), or `null` when nobody the platform vouches for sent it. `env.appos.origins` lists the shell origins whose pages reach the LiveWorker.
-- Agents reach the same LiveWorker at its file's address: an MCP client at `https://…/<handle>/<file>/mcp`, for example. They sign in through appOS's own OAuth server, and the person allows each agent for each file. A `fetch()` handler then sees that person, with `caller().via` set to `"mcp"`, `"cli"` or `"git"`, and never a token. Serve MCP from `fetch()` with any MCP server library; appOS handles the sign-in.
+- Agents reach the same LiveWorker at its file's address, `https://…/<handle>/<file>/…`. They sign in through appOS's own OAuth server, and the person allows each agent for each file. The LiveWorker then sees that person, with `caller().via` set to `"mcp"`, `"cli"` or `"git"`, and never a token.
+- To make each file an MCP server, declare `"mcp": true` and write `onMcp(request)` ([LiveWorkers](08-live-workers.md#mcp)).
 - `env.appos.schedule(ms, data)` runs `onSchedule(data)` later. `env.appos.notify({ title })` shows a notification in the account menu.
-- Methods are callable from the app. Names starting with `_`, and `fetch`, `alarm`, the `webSocket*` handlers, `onSchedule`, `onUpgrade`, `onWebhook` and `onAccess`, are not.
+- Methods are callable from the app. Names starting with `_`, and `fetch`, `alarm`, the `webSocket*` handlers, `onSchedule`, `onUpgrade`, `onWebhook`, `onAccess` and `onMcp`, are not.
 
 ## Use it from the app
 

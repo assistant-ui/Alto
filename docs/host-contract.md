@@ -64,7 +64,9 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
 | `host` | `call(name, payload)` → the host's JSON answer: the host's own services for this app, by name. Undefined where the host offers none (the cloud offers none), so an app checks for it. A host that offers calls attaches the LiveWorker with `info.hostCalls: true` and answers `platform.hostCall(name, payload)`; names and payloads are between that host and the app, JSON only. For a name it does not offer, a host answers `{ refused: "unknown_call", message: "This host has no <name>." }` and never throws, so an app can tell a missing service from a failed one (the Board app answers its own caller `capability_off`) |
 
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
-  `onWebhook(request)`. `onUpgrade` runs once per move to a higher build, before anything else reaches that build,
+  `onWebhook(request)`, and `onMcp(request)` for every request at `/mcp`: the platform module hands it there (never
+  to `fetch()`), with the caller, and only with a verified one. A host answers `/mcp` with 404 `no-mcp` for a build
+  that doesn't declare `appos.mcp`, and `GET /agent` for one that does (docs/backend.md, "MCP"). Kit version 11. `onUpgrade` runs once per move to a higher build, before anything else reaches that build,
   whichever request comes first; `from` is the build that last ran. A host keeps that build in its own durable state
   (not with the request that moved it) and runs the hook again before the next call when it throws. A LiveWorker's
   first build runs none.
@@ -165,7 +167,7 @@ nothing.
   - A CLI can't make a LiveWorker or start one that never ran (409 `not-started`).
 - **Errors** are `{ error, message }` with these codes on every host: `signed-out`, `bad-token`,
   `wrong-origin`, `browser`, `not-member`, `no-actor`, `not-started`, `bundle-unknown`, `storage-full`,
-  `too-big`, `rate-limited`.
+  `too-big`, `rate-limited`, `no-mcp`.
 
 ## 4. Webhooks
 
@@ -261,5 +263,7 @@ Still to do there, each against this page and none of it in an app:
 - the auth adapter (`singleUserAuth`, with a page that approves device codes behind the host's own sign-in)
   and the CLI token route and URL;
 - `_members`, `_invite`, `_join`, `_profiles`, Trash (`_restore`, `_purge`).
+- MCP: kit version 11's platform module already hands `/mcp` to `onMcp`; the host's part is the `appos.mcp` check
+  (404 `no-mcp`) and `GET /agent`.
 - names and folders (docs/backend.md, "Files and folders"): `title` and `folder` on `GET /files`, the host's folders, and
   rename, move and folder changes with the same rules; until then the Files app lists its files at the top.

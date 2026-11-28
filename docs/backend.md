@@ -183,7 +183,7 @@ export class Notes extends DurableObject {
   app's); that is cooperative until agents get credentials of their own.
 - RPC: `POST …/_rpc { method, args }` calls a method of the class. Names
   starting with `_`, `constructor`, `fetch`, `alarm`, `webSocket*`,
-  `onSchedule`, `onUpgrade`, `onWebhook` and `onAccess` can't be called
+  `onSchedule`, `onUpgrade`, `onWebhook`, `onAccess` and `onMcp` can't be called
   (`RESERVED_METHODS`, cloud/runtime.ts).
 - The class has no bindings. `fetch()` goes through the gateway when the
   manifest lists hosts, and fails when it says `none`.
@@ -328,6 +328,32 @@ Rules:
 MCP clients, CLIs and git sign in to one file at a time through appOS's own OAuth server. The person consents on
 appOS's page, and the token works only for that file. Endpoints, clients, tokens and grants: docs/oauth.md. A grant
 lives on the file's runner, next to its roles, so revoking it or losing your role ends it from the next request on.
+
+### MCP
+
+Standard MCP on the wire; the platform owns sign-in, who calls, discovery and limits. Declared per app, served per
+file (2026-11-28, AUI-496).
+
+- **Declare:** `"appos": { "mcp": true }`, with `appos.actors` (`parseBackend`, `Deployed.mcp`). The manifest is the
+  registration: no registry, nothing to sign up for. Anything but `true` fails the deploy.
+- **Serve:** the class's `onMcp(request)`, a fetch handler for MCP's streamable HTTP from any library. Statewire's
+  MCP host (`statewire/mcp`) mounts with `statewireMcp(() => Host(this), this.env)` from `appos-statewire/server`:
+  one instance, the file, with `appOSStatewireOptions`'s caller and origin checks.
+- **The route:** `<file address>/mcp`, and `/actor/<id>/mcp` on the page's and a CLI's backend paths. Who checks
+  what, at the address:
+  - the edge (AppEntry `#asAgent`): the file token (signature, issuer, `aud` covering `/mcp`, the very file it was
+    issued for) and the 1 MB body cap; no token is the standard 401 with `resource_metadata` (docs/oauth.md);
+  - the supervisor (AppRunner `#handle`): the grant and the person's role, the stamp (`x-appos-user`, `-roles`,
+    `-via: mcp`, `-grant`), and the declaration: a build without `appos.mcp` answers `/mcp` with 404 `no-mcp`;
+  - the runtime (cloud/runtime.ts): `/mcp` goes to `onMcp`, never `fetch()`, inside the caller's context
+    (`env.appos.caller()`, `passport`); with no stamped user (the open web, a signed URL) it is 401, and a class
+    without `onMcp` is 404 `no-mcp`. `/mcp/…` and every other path are `fetch()`'s.
+- **Discovery:** `GET <file address>/agent`, signed in to the file (a token for the file's address; one for
+  `…/mcp` covers only that), answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }` for a build that declares
+  it, from the supervisor without waking the LiveWorker. Without the declaration `/agent` is the app's own path.
+- Harvest is the first (apps/harvest/backend/src/mcp.ts); tests/cloud/mcp-app is a second, on the MCP SDK's
+  server. Tests: tests/unit/runtime-mcp.test.ts, tests/unit/harvest-mcp.test.ts, tests/cloud/mcp.spec.ts,
+  tests/cloud/harvest-mcp.spec.ts.
 
 ### Webhooks
 
