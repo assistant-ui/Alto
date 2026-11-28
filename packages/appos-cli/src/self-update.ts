@@ -367,7 +367,7 @@ export async function selfUpdate(
  * why not (Refused: never taken).
  */
 async function download(offer: Offer, mine: Cli, mark: number, fetcher: typeof fetch, keys: readonly string[]): Promise<Verified> {
-  if (!keys.length) throw new Refused(`no release key is pinned in this CLI yet, so no release of it verifies`);
+  if (!keys.length) throw new Refused(`no release key is pinned in this CLI yet (no release of it can verify)`);
   if (!offer.signature || offer.build === undefined) throw new Refused(`${offer.from} serves it with no release signature`);
   if (offer.build < mark) throw new Refused(`${offer.from} serves it as release build ${offer.build}, older than build ${mark}, which this CLI was updated to`);
   const response = await fetcher(offer.url, { redirect: "error" });
