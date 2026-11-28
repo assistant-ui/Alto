@@ -36,6 +36,8 @@ import { answerOf, approvalReason, byAgent, checkAgentMessage, checkAnswer, chec
 import { isUpdateRequired, updateLine, type UpdateRequiredData } from "./update.ts";
 import { INBOX_LANE, InboxClient, inboxBrief, type InboxLaneEvent, type InboxPlacement } from "./inbox.ts";
 import { markStream, pluginKey, unmarkStream } from "./listening.ts";
+import { ALIVE_MS, MISSED_MAX, alive, logLine, recapLine, startLog, writeRecap } from "./replay.ts";
+import { inboxOf, itemLine } from "./agent-inbox.ts";
 
 const DEBOUNCE_MS = 200;
 /** A reader's own ping (`board ping`): proof it hears the lane, never news for an agent. */
@@ -201,6 +203,15 @@ const peopleOf = (board: Attached): Promise<Names | undefined> => board.client.d
 
 export const positionKey = (board: Attached) => board.client.identity.agent ?? "member";
 
+/** What a lane row is about, as the board's open names its items (apps/board/src/engine/open.ts idOf). */
+const rowId = (e: Pick<BoardEvent, "type" | "task" | "data">): string | undefined => {
+  const data = (e.data ?? {}) as { step?: string; message?: { id?: string } };
+  if (e.type === "step.outcome") return `${e.task}:${data.step}`;
+  if (e.type === "message") return data.message?.id;
+  if (e.type === "task.assigned") return e.task;
+  return undefined;
+};
+
 /**
  * `updated`: on a board's 426 update-required, waits for this CLI on disk to speak the board's contract (update.ts waitForUpdate);
  * true ends the stream with "restart" (the caller starts it again as the new CLI). Without it the board stops.
@@ -233,12 +244,25 @@ export async function stream(
     open?: boolean;
     /** The board plugin's monitor runs it: marked under the session's plugin key too (listening.ts pluginKey). */
     plugin?: boolean;
+    /**
+     * The session whose own stream this is, for its restarts (replay.ts, docs/appos-cli.md section 7): it keeps the
+     * lines it prints; one that starts again after another ran in the session prints the old one's last lines first
+     * ([replay]), then what came while it was down (missed, or a recap past MISSED_MAX), then what waits, every start.
+     */
+    replay?: string;
   },
 ): Promise<void | "restart"> {
   // The person's own Inbox (inbox.ts) is one more lane, under its own name: its new entries, whole, for their agent.
   const lanesOf = ({ boards, inbox }: Lanes): Attached[] => [...boards, ...(inbox ? [{ prefix: INBOX_LANE, entry: inbox.entry, client: inbox }] : [])];
   const given = lanesOf({ boards, ...(options.inbox && { inbox: options.inbox }) });
-  const write = options.write ?? ((line: string) => void process.stdout.write(`${line}\n`));
+  const print = options.write ?? ((line: string) => void process.stdout.write(`${line}\n`));
+  // A session's own stream keeps what it prints (replay.ts); one that ran before in the session is a restart.
+  const replaying = options.json ? undefined : options.replay;
+  const restarted = replaying ? startLog(replaying) : undefined;
+  if (restarted) for (const line of restarted.block) print(line);
+  const write = replaying ? (line: string) => (print(line), logLine(replaying, line)) : print;
+  const living = replaying ? setInterval(() => alive(replaying), ALIVE_MS) : undefined;
+  living?.unref?.();
   // Briefs in lane order; one may wait for the message it replies to. Lines go out in order, one flush after another.
   let pending: Promise<Brief | undefined>[] = [];
   const placements = inboxPlacements();
@@ -276,7 +300,13 @@ export async function stream(
     const inbox = board.client instanceof InboxClient;
     // What already waits on the agent, asked until a read starts: once a session (none named: each stream).
     const { agent, session } = board.client.identity;
-    let ask = !!options.open && !options.json && !!agent && !(session && openedIn(board.prefix, key, session));
+    // A session's own stream that keeps its restarts (replay) hands over what waits at every start (docs/appos-cli.md).
+    let ask = !!options.open && !options.json && !!agent && (!!replaying || !(session && openedIn(board.prefix, key, session)));
+    // A restart: what came after the position while the stream was down is read first, before anything else.
+    let catchUp = !!restarted && typeof from === "number" && !inbox;
+    // What it said as missed that still waits isn't handed over again below it (the board's open leaves out only
+    // what its own read replays).
+    const saidMissed = new Set<string>();
     // Down: when the lane last had a connection, the last thing that kept it from one, and whether that was said.
     const downMs = options.downMs ?? DOWN_MS;
     const maxAgeMs = options.maxAgeMs ?? STREAM_MAX_MS;
@@ -311,6 +341,29 @@ export async function stream(
           // People's names for message events, read again on each connection (an Inbox has only its owner).
           const names = inbox ? undefined : await Promise.race([peopleOf(board), given.then(() => undefined)]);
           if (attempt.signal.aborted) throw new Error(lastError || "stopped");
+          if (catchUp && typeof from === "number") {
+            catchUp = false;
+            const got = await board.client.events(from, 0, attempt.signal);
+            const rows = got.events.filter((e) => e.type !== PING);
+            for (const row of rows) {
+              replies.seen(row);
+              const id = rowId(row);
+              if (id) saidMissed.add(id);
+            }
+            const briefs = (await Promise.all(rows.map(async (row) => brief(row, board.prefix, names, await replies.context(row, true))))).filter((b): b is Brief => !!b);
+            if (briefs.length > MISSED_MAX) {
+              // Past MISSED_MAX: a recap file in their place, one line, and the position at the newest.
+              const waiting = await inboxOf([board]).then((i) => i.found.map(itemLine), () => []);
+              const downMs = Date.now() - restarted!.stoppedAt;
+              const path = writeRecap(replaying!, { downMs, waiting, missed: briefs.flatMap((b) => lines([b]).map((line) => ({ board: board.prefix, line }))) });
+              pending.push(Promise.resolve({ seq: got.seq, board: board.prefix, type: "missed.recap", text: recapLine(downMs, briefs.length, path), next: `read ${path}` }));
+            } else for (const b of briefs) pending.push(Promise.resolve({ ...b, missed: true } as Brief));
+            if (got.started) {
+              from = got.seq;
+              reached.set(board.prefix, { seq: got.seq, key });
+              timer ??= setTimeout(flush, DEBOUNCE_MS);
+            }
+          }
           const following = board.client.follow(
             from,
             {
@@ -331,7 +384,7 @@ export async function stream(
                   // Each as the lane's row would be briefed, ahead of what this read replays; the rest counted in one line.
                   // Checked as an event heard now (AUI-465): its signature within a day by this machine's clock, and the
                   // same words handed over before (an earlier session's) said to be a repeat.
-                  const rows = (start.open ?? []).slice(0, budget);
+                  const rows = (start.open ?? []).filter((row) => !saidMissed.has(rowId(row) ?? "")).slice(0, budget);
                   budget -= rows.length;
                   for (const row of rows) {
                     if (inbox) pending.push(placements.briefOf(row as unknown as InboxLaneEvent, board.client as InboxClient, true) as Promise<Brief | undefined>);
@@ -496,6 +549,7 @@ export async function stream(
   } finally {
     clearInterval(watch);
     clearInterval(beats);
+    clearInterval(living);
     if (!options.json) unmarkStream(marks);
   }
   if (timer) {

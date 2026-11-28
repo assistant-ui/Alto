@@ -2384,7 +2384,8 @@ async function run(command: string, args: Args, io: Out, argv: string[] = [comma
           // It starts with what already waits on its agent, once a session (AUI-451).
           ...(own && { identity: identityOf(), attached: () => ({ boards: attached(), inbox: inboxClient(identityOf()) }), open: true }),
           // The board plugin's monitor: marked as the plugin's, so board connect knows it runs (listening.ts pluginKey).
-          ...(session && { plugin: true }),
+          // And it keeps its lines for a restart in the session (replay.ts): APPOS_REPLAY=0 turns that off.
+          ...(session && { plugin: true, ...(process.env.APPOS_REPLAY !== "0" && { replay: session }) }),
         });
       } catch (error) {
         paused?.say(error instanceof Error ? error.message : String(error));

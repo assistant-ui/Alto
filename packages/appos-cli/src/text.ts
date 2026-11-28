@@ -272,6 +272,8 @@ export type Brief = {
   seq: number;
   board: string;
   type: string;
+  /** It came while the stream was down, and is said now (replay.ts). */
+  missed?: true;
   task?: string;
   text: string;
   next?: string;

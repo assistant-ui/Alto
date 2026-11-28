@@ -2,7 +2,8 @@
 // Runs the CLI's tests (dist/**/*.test.js, built by `pnpm test` first). The Board module's tests that run a board on
 // this machine need the Board's engine, from a Board checkout named in APPOS_BOARD_APP (src/dev/board-app.ts): without
 // it they are left out, and this says how many. They run with APPOS_DORMANT=1, the Board CLI's rule that a session is
-// dormant until it joins, which they were written for (join.ts); appos's own tests (appos-*.test.js) run without it.
+// dormant until it joins, and APPOS_REPLAY=0, a stream that keeps no lines for a restart (replay.ts), which they were
+// written for; appos's own tests (appos-*.test.js) run without them.
 //   node scripts/test.mjs [<file filter>]
 import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
@@ -34,7 +35,7 @@ const module = run.filter((file) => !own.includes(file));
 let failed = false;
 for (const [files, env] of [
   [own, {}],
-  [module, { APPOS_DORMANT: "1" }],
+  [module, { APPOS_DORMANT: "1", APPOS_REPLAY: "0" }],
 ]) {
   if (!files.length) continue;
   const result = spawnSync(process.execPath, ["--test", "--test-timeout=60000", ...files], { stdio: "inherit", env: { ...process.env, ...env } });
