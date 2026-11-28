@@ -200,6 +200,7 @@ describe("proposals", () => {
     expect((await req(file, HOST, "POST", "/blueprints/harvest/garden", { garden: { at: 1 } })).status).toBe(200);
     expect((await req(file, PAGE, "POST", "/blueprints/harvest/garden", { garden: { at: 2 } })).status).toBe(403);
     expect((await req(file, PAGE, "GET", "/blueprints/harvest")).body.garden).toEqual({ at: 1 });
+    expect((await req(file, HOST, "GET", "/blueprints")).body.blueprints[0].garden).toEqual({ at: 1 });
   });
 });
 

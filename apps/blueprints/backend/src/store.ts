@@ -275,16 +275,20 @@ export class Store {
 
   // Reads.
 
-  /** Every blueprint, by title, with how many of its proposals wait for Simon and how many went back to their proposer. */
-  list(): (Omit<Blueprint, "text" | "garden"> & { pending: number; returned: number; summary: string })[] {
+  /**
+   * Every blueprint, by title, with how many of its proposals wait for Simon and how many went back to their proposer,
+   * and the gardener's record (its schedule reads it).
+   */
+  list(): (Omit<Blueprint, "text"> & { pending: number; returned: number; summary: string })[] {
     const open = new Map<string, { pending: number; returned: number }>();
     for (const r of this.#sql(`SELECT blueprint, status, count(*) AS n FROM proposals WHERE status IN ('pending', 'returned') GROUP BY blueprint, status`)) {
       const o = open.get(String(r.blueprint)) ?? { pending: 0, returned: 0 };
       o[r.status as "pending" | "returned"] = Number(r.n);
       open.set(String(r.blueprint), o);
     }
-    return this.#sql(`SELECT id, title, version, text, created, updated FROM blueprints ORDER BY title COLLATE NOCASE`).map((r) => {
+    return this.#sql(`SELECT id, title, version, text, created, updated, garden FROM blueprints ORDER BY title COLLATE NOCASE`).map((r) => {
       const text = String(r.text);
+      const garden = parse<Garden | undefined>(r.garden, undefined);
       return {
         id: String(r.id),
         title: String(r.title),
@@ -295,6 +299,7 @@ export class Store {
         updated: Number(r.updated),
         summary: summaryOf(text),
         ...(open.get(String(r.id)) ?? { pending: 0, returned: 0 }),
+        ...(garden && { garden }),
       };
     });
   }

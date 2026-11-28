@@ -14,7 +14,7 @@ import { blockDiff, counts, type BlockChange } from "../backend/src/diff";
 import type { Blueprint, Note, Proposal, VersionMeta } from "../backend/src/store";
 import { el, render } from "./markdown";
 
-type Listed = Omit<Blueprint, "text" | "garden"> & { pending: number; returned: number; summary: string };
+type Listed = Omit<Blueprint, "text"> & { pending: number; returned: number; summary: string };
 type Summary = Omit<Proposal, "text"> & { title: string };
 type Landing = { baseText: string; currentText: string; current: number; merged: string | null };
 type View = { proposal: Proposal; notes: Note[]; landing?: Landing; conflict: boolean; diff: string };
