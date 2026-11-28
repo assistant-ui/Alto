@@ -58,7 +58,7 @@ test("Connected agents: the owner sees each one and whose it is, and Revoke ends
   test.setTimeout(120_000);
   const me = `simon-${uniq()}`;
   const bob = `bob-${uniq()}`;
-  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Board" });
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Board", appos: { mcp: true } });
   const myShell = await Shell.as(me);
   const mine = await Frame.open(myShell, app, "1.0.0");
   const bobShell = await Shell.as(bob, { name: "Bob Builder" });
@@ -93,5 +93,5 @@ test("Connected agents: the owner sees each one and whose it is, and Revoke ends
   await expect(agents.getByRole("listitem")).toHaveCount(1);
   await expect(sheet.getByRole("status")).toContainText("Cursor can no longer act in this file.");
   expect((await fetch(`${fileUrl}/caller`, { headers: { authorization: `Bearer ${bobs.access}` } })).status).toBe(401);
-  expect((await fetch(`${fileUrl}/mcp/x`, { headers: { authorization: `Bearer ${claude.access}` } })).status).toBe(200);
+  expect((await fetch(`${fileUrl}/mcp`, { headers: { authorization: `Bearer ${claude.access}` } })).status).toBe(200);
 });

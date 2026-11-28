@@ -4,7 +4,7 @@ import { labelForId, didKeyFor } from "../../src/lib/swbn/identity";
 import { signBundle, webCryptoSigner, type Signer } from "../../src/lib/swbn/integrity";
 import { toMultikey } from "../../src/lib/swbn/keys";
 import { BundleBuilder } from "wbn";
-import { TODO_WBN, dropFile, iconlessBundle, openApp, originForLabel, appFrame, activeTab, appError, homeIcon, goHome, clickApp, openApps } from "./helpers";
+import { ACTIVE_FRAME, TODO_WBN, dropFile, iconlessBundle, openApp, originForLabel, appFrame, activeTab, appError, homeIcon, goHome, clickApp, openApps } from "./helpers";
 
 // Signed apps against whichever sandbox the dashboard uses (the deployed one
 // with VITE_APPOS_SANDBOX_ORIGIN). did:web documents are mocked by routing
@@ -69,6 +69,61 @@ test("a did:web app verifies through its DID document", async ({ page }) => {
   const info = page.getByRole("dialog", { name: "Todo" });
   await expect(info.getByText(WEB_DID)).toBeVisible();
   await expect(info.getByText("by appos-test.example.com ✓")).toBeVisible();
+});
+
+test("an app shows, verified, when the shell reads its appos:loaded late", async ({ page }) => {
+  // A shell busy at that moment (a click on Home) can read appos:loaded only after the boot page has gone to the
+  // app. Chrome then gives the message no source, and the shell drops it: the frame stayed hidden until the 8 s
+  // fallback and the publisher lost its ✓. Here the shell reads it 300 ms late, with no source if the boot page
+  // has gone by then.
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    addEventListener("message", (e) => {
+      if ((e.data as { type?: unknown } | null)?.type !== "appos:loaded" || !e.isTrusted) return;
+      e.stopImmediatePropagation();
+      let gone = false;
+      [...document.querySelectorAll("iframe")]
+        .find((f) => f.contentWindow === e.source)
+        ?.addEventListener("load", () => (gone = true), { once: true });
+      setTimeout(() => dispatchEvent(new MessageEvent("message", { data: e.data, origin: e.origin, source: gone ? null : e.source })), 300);
+    });
+  });
+  const signer = await newSigner();
+  await mockDid(page, WEB_DID, () => didDocument(WEB_DID, signer));
+  await page.goto("/");
+  await dropFile(page, "todo.swbn", await signBundle(todoWbn(), WEB_DID, [signer]));
+  await openApp(page);
+  await expect(page.locator(ACTIVE_FRAME)).toHaveClass(/loaded/, { timeout: 3000 });
+  await expect(activeTab(page)).toHaveAttribute("data-publisher", "by appos-test.example.com ✓");
+});
+
+test("a parent that doesn't ask for appos:loaded:reply (no ack) gets the app without waiting for one", async ({ page }) => {
+  // Sites on an appos-host from before the reply never send one: their apps must not wait the boot page's 1 s.
+  await page.goto("/dev");
+  const signer = await newSigner();
+  const did = didKeyFor(signer.key.raw);
+  const bytes = await signBundle(todoWbn(), did, [signer]);
+  const ms = await page.evaluate(
+    ({ origin, bytes }) =>
+      new Promise<number>((resolve) => {
+        const iframe = document.createElement("iframe");
+        let loads = 0;
+        let loadedAt = 0;
+        // The boot page's own load, then the app's.
+        iframe.addEventListener("load", () => ++loads === 2 && resolve(performance.now() - loadedAt));
+        addEventListener("message", (e) => {
+          if (e.origin !== origin) return;
+          if (e.data.type === "appos:loaded") loadedAt = performance.now();
+          if (e.data.type !== "appos:ready") return;
+          const buf = new Uint8Array(bytes).buffer;
+          iframe.contentWindow!.postMessage({ type: "appos:load", bundle: buf, hash: "x" }, origin, [buf]);
+        });
+        iframe.src = `${origin}/__appos/boot.html`;
+        document.body.append(iframe);
+      }),
+    { origin: originForLabel(await labelForId(did)), bytes: [...bytes] },
+  );
+  expect(ms).toBeLessThan(900);
 });
 
 test("updates of a did:web app keep its data; a co-signed key rotation is accepted", async ({ page }) => {

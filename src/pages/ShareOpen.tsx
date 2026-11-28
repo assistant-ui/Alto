@@ -13,7 +13,7 @@ import {
   LINK_ID,
   restoreReturnHash,
 } from "../lib/cloud";
-import { createLiveFile, findLiveWorkerLiveFile, findLinkLiveFile, liveFilesOf } from "../lib/live-files";
+import { findOrCreateLiveFile } from "../lib/live-files";
 import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { launchLinks, sandboxOrigin } from "../lib/sandbox";
 import { checkIdentity, labelForId, parseDid, updateFeedsFromDidDocument } from "../lib/swbn/identity";
@@ -159,10 +159,12 @@ export function ShareOpen() {
       const fileLink = data && id ? id : undefined;
       // Otherwise the link names a LiveWorker (a share link, or a link for someone who holds a role).
       if (!fileLink && id && !parseLiveWorkerId(id)) throw new Error("This link doesn't name a shared board.");
+      // Found or made in one step: this effect runs twice in development, and two at once made two files of one link.
       const liveFile = fileLink
-        ? ((await findLinkLiveFile(app.id, fileLink)) ?? (await createLiveFile(app, { link: fileLink, from: "link" })))
-        : ((id ? await findLiveWorkerLiveFile(app.id, id) : (await liveFilesOf(app.id))[0]) ??
-          (await createLiveFile(app, id ? { kind: "cloud", actor: id, from: "link" } : { from: "link" })));
+        ? await findOrCreateLiveFile(app, (files) => files.find((g) => g.kind === "local" && g.link === fileLink), { link: fileLink, from: "link" })
+        : id
+          ? await findOrCreateLiveFile(app, (files) => files.find((g) => g.kind === "cloud" && g.actor === id), { kind: "cloud", actor: id, from: "link" })
+          : await findOrCreateLiveFile(app, (files) => files[0], { from: "link" });
       if (dead) return;
       if (fileLink && data) setStartPath(liveFile.id, dataStartPath(data));
       else if (key && id) setStartPath(liveFile.id, liveWorkerStartPath(id, key));

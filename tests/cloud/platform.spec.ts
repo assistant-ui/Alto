@@ -284,6 +284,14 @@ test.describe("webhooks", () => {
       expect(res.status, bad).toBe(404);
       expect(((await res.json()) as { error: string }).error).toBe("not-found");
     }
+    // Refused before its body is read, a large one, chunked: the 404 arrives whole, and so does the next delivery.
+    const chunked = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < 6; i++) c.enqueue(new Uint8Array(256 * 1024).fill(7));
+        c.close();
+      },
+    });
+    expect((await fetch(wrongKey, { method: "POST", headers: { "x-test-signature": "sesame" }, body: chunked, duplex: "half" } as RequestInit)).status).toBe(404);
     // Never from a page, never a GET, never over 1 MB.
     expect((await post(url, { origin: "https://evil.example" })).status).toBe(403);
     expect((await fetch(url)).status).toBe(405);

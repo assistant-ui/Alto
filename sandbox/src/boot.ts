@@ -23,15 +23,19 @@ import { identitySummary, verifyBundle, verifyStored } from "../../src/lib/swbn/
 
 // Protocol with the appOS parent:
 //   boot   -> parent  appos:ready
-//   parent -> boot    appos:open { hash, path? }  (or appos:load { bundle })
+//   parent -> boot    appos:open { hash, path?, ack? }  (or appos:load { bundle })
 //   boot   -> parent  appos:need-bundle           if the stored hash differs
-//   parent -> boot    appos:load { bundle, hash, path?, takeover? }
+//   parent -> boot    appos:load { bundle, hash, path?, takeover?, ack? }
 //   `path` (optional) is where to land instead of the primary document; dev
 //   reloads use it to stay on the page the app was showing.
 //   `takeover: true` accepts a bundle signed by keys this origin hasn't
 //   trusted before (the user chose to replace the app); the origin's data
 //   is erased first.
-//   boot   -> parent  appos:loaded { hash, primaryPath, cached, identity }, then navigates
+//   `ack: true` (on appos:open, appos:load, appos:load-url, appos:remote):
+//   the parent answers appos:loaded with appos:loaded:reply.
+//   boot   -> parent  appos:loaded { hash, primaryPath, cached, identity }, then
+//                     navigates; with `ack`, only once the parent answers
+//   parent -> boot    appos:loaded:reply   the parent took it (or LOADED_WAIT_MS passed)
 //   boot   -> parent  appos:error { message, code }   code "keys-changed" can be
 //                     retried with takeover
 //   parent -> boot    appos:stage { bundle, hash, apply, current? }  an update
@@ -79,6 +83,8 @@ const DEV_REMOTE_ORIGINS = location.hostname.endsWith(".localhost")
       .filter(Boolean)
   : [];
 const BOOT_CACHE = "appos-boot";
+/** With `ack`, how long the boot page waits for appos:loaded:reply before it navigates anyway. */
+const LOADED_WAIT_MS = 1000;
 
 function say(text: string) {
   status.textContent = text;
@@ -98,6 +104,39 @@ const pageLoaded =
     : new Promise((r) => addEventListener("load", r, { once: true }));
 
 let busy = false;
+/** Resolves the wait in navigate() when the parent answers appos:loaded. */
+let loadedTaken: (() => void) | undefined;
+
+/** What appos:loaded tells the parent. */
+interface Loaded {
+  hash: string;
+  primaryPath: string;
+  cached: boolean;
+  identity?: unknown;
+}
+
+/**
+ * Says appos:loaded, then goes to the app (`path`, else its primary document).
+ * With `ack`, only once the parent has taken the message: one that reaches a
+ * busy parent after this page is gone comes with no source, and the parent
+ * drops it, so the frame would stay hidden and the launch would lose its
+ * identity. A parent that doesn't ask for it gets no wait.
+ */
+async function navigate(origin: string, loaded: Loaded, path: string | undefined, ack: boolean) {
+  await registration;
+  // The parent treats the next iframe load event as the app's, so this
+  // page's own load event must already be behind us.
+  await pageLoaded;
+  const taken = ack
+    ? new Promise<void>((r) => {
+        loadedTaken = r;
+        setTimeout(r, LOADED_WAIT_MS);
+      })
+    : undefined;
+  reply(origin, { type: "appos:loaded", ...loaded });
+  await taken;
+  location.replace(path ?? loaded.primaryPath);
+}
 
 /** A same-origin app path to land on, or undefined. */
 function landingPath(path: unknown): string | undefined {
@@ -108,28 +147,6 @@ function landingPath(path: unknown): string | undefined {
   return path;
 }
 
-async function go(
-  origin: string,
-  hash: string,
-  primaryPath: string,
-  cached: boolean,
-  identity: VerifiedIdentity,
-  path?: string,
-) {
-  await registration;
-  // The parent treats the next iframe load event as the app's, so this
-  // page's own load event must already be behind us.
-  await pageLoaded;
-  reply(origin, {
-    type: "appos:loaded",
-    hash,
-    primaryPath,
-    cached,
-    identity: identitySummary(identity),
-  });
-  location.replace(path ?? primaryPath);
-}
-
 /** An unsigned bundle at `url` may run here for `parent`: its own origin, and this origin's label. */
 async function urlBundleAllowed(url: unknown, parent: string): Promise<string> {
   const id = bundleUrlId(url);
@@ -138,13 +155,6 @@ async function urlBundleAllowed(url: unknown, parent: string): Promise<string> {
   if (from !== parent) throw new Error(`An unsigned bundle must come from the embedding site's own origin (${parent}), not ${from}.`);
   if (!label || label !== (await labelForUrl(id))) throw new Error(`${location.host} is not the origin of ${id}.`);
   return id;
-}
-
-async function goUrl(origin: string, hash: string, primaryPath: string, cached: boolean, url: string, path?: string) {
-  await registration;
-  await pageLoaded;
-  reply(origin, { type: "appos:loaded", hash, primaryPath, cached, identity: { id: url, method: "url" } });
-  location.replace(path ?? primaryPath);
 }
 
 function fail(origin: string, error: unknown) {
@@ -214,7 +224,7 @@ async function eraseAppData() {
 /** Who may drive this page: an appOS shell, or an embedding site (frame-policy.ts). */
 const parent = parentFrame();
 /** What an embedding site may ask: open or load a bundle. Takeover, updates, URL apps and erase are appOS's. */
-const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url", "appos:color-scheme"]);
+const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url", "appos:loaded:reply", "appos:color-scheme"]);
 
 /** Light or dark: shown here, and kept for the app's first paint (inject.ts reads it). */
 function setColorScheme(scheme: unknown) {
@@ -236,6 +246,10 @@ window.addEventListener("message", async (event) => {
     setColorScheme((event.data as { scheme?: unknown }).scheme);
     return;
   }
+  if ((event.data as { type?: unknown } | null)?.type === "appos:loaded:reply") {
+    loadedTaken?.();
+    return;
+  }
   const data = event.data as {
     type?: string;
     bundle?: unknown;
@@ -244,8 +258,10 @@ window.addEventListener("message", async (event) => {
     takeover?: unknown;
     apply?: unknown;
     current?: unknown;
+    ack?: unknown;
   };
   const path = landingPath(data?.path);
+  const ack = data?.ack === true;
   if (busy) return;
 
   if (data?.type === "appos:erase") {
@@ -279,10 +295,7 @@ window.addEventListener("message", async (event) => {
       const db = await openStore();
       await writeRemote(db, { base, start: startPath });
       db.close();
-      await registration;
-      await pageLoaded;
-      reply(event.origin, { type: "appos:loaded", hash: `remote:${base}`, primaryPath: startPath, cached: false });
-      location.replace(path ?? startPath);
+      await navigate(event.origin, { hash: `remote:${base}`, primaryPath: startPath, cached: false }, path, ack);
     } catch (error) {
       fail(event.origin, error);
     }
@@ -299,13 +312,15 @@ window.addEventListener("message", async (event) => {
         await verifyStored(await readSignedBundle(db, meta.bundleHash), meta.bundleHash, label, meta.identity);
         const identity = await recheck(db, meta.identity);
         db.close();
-        await go(event.origin, meta.hash, meta.primaryPath, true, identity, path);
+        const loaded = { hash: meta.hash, primaryPath: meta.primaryPath, cached: true, identity: identitySummary(identity) };
+        await navigate(event.origin, loaded, path, ack);
       } else {
         const unsigned = await readUrlBundle(db);
         db.close();
         if (unsigned?.hash === data.hash) {
           await urlBundleAllowed(unsigned.url, event.origin);
-          await goUrl(event.origin, unsigned.hash, unsigned.primaryPath, true, unsigned.url, path);
+          const identity = { id: unsigned.url, method: "url" };
+          await navigate(event.origin, { hash: unsigned.hash, primaryPath: unsigned.primaryPath, cached: true, identity }, path, ack);
           return;
         }
         busy = false;
@@ -379,7 +394,7 @@ window.addEventListener("message", async (event) => {
       const [hash, bundleHash, db] = await Promise.all([sha256Hex(bytes), sha512Hex(bytes), openStore()]);
       await writeUrlBundle(db, parsed, { url, hash, bundleHash, primaryPath: parsed.primaryPath }, bytes);
       db.close();
-      await goUrl(event.origin, hash, parsed.primaryPath, false, url, path);
+      await navigate(event.origin, { hash, primaryPath: parsed.primaryPath, cached: false, identity: { id: url, method: "url" } }, path, ack);
     } catch (error) {
       fail(event.origin, error);
     }
@@ -420,7 +435,8 @@ window.addEventListener("message", async (event) => {
       highest: verified.highest,
     });
     db.close();
-    await go(event.origin, hash, parsed.primaryPath, meta?.hash === hash, verified.identity, path);
+    const loaded = { hash, primaryPath: parsed.primaryPath, cached: meta?.hash === hash, identity: identitySummary(verified.identity) };
+    await navigate(event.origin, loaded, path, ack);
   } catch (error) {
     fail(event.origin, error);
   }

@@ -38,6 +38,8 @@ export interface Deployed {
   network: "none" | string[];
   /** appos.openWeb: its files' owners may open one to the open web, with this largest body (docs/backend.md, "Open to the web"). */
   openWeb?: OpenWebInfo;
+  /** appos.mcp: each file serves MCP at its address + /mcp, the LiveWorker's onMcp (docs/backend.md, "MCP"). */
+  mcp?: true;
   /** SHA-256 of the LiveWorkers' module text, hex; checked again before it runs ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -135,6 +137,7 @@ export async function verifyDeploy(
       ...(manifest.server && server ? { server: { ...manifest.server, codeHash: await sha256Hex(server.file) } } : {}),
       ...(manifest.update ? { update: manifest.update } : {}),
       ...(manifest.openWeb ? { openWeb: manifest.openWeb } : {}),
+      ...(manifest.mcp ? { mcp: true as const } : {}),
       network: manifest.network ?? "none",
       codeHash: liveWorkers ? await sha256Hex(liveWorkers.file) : "",
       deployedAt: now,

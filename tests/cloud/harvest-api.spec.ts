@@ -7,7 +7,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { makeApp, newSigner } from "./apps";
+import { DASHBOARD, makeApp, newSigner } from "./apps";
+import { post } from "./agent";
 import { Frame, Shell } from "./client";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -79,4 +80,41 @@ test("an agent posts, lists and marks through the file's webhook URL; the page s
 
   // The URL still takes POSTs only.
   expect((await fetch(url)).status).toBe(405);
+});
+
+test("at its address, the CLI reads through URLs the file signs: a long item shown again and again, past the webhook's 120 a minute", async () => {
+  test.setTimeout(90_000);
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend });
+  const sub = `harvest-${uniq()}`;
+  const shell = await Shell.as(sub);
+  const owner = await Frame.open(shell, app, "1.0.0");
+  const name = `Harvest ${uniq()}`;
+  const id = (await owner.json(`/actors/Harvest?name=${encodeURIComponent(name)}`, { method: "POST" })).body.id as string;
+  const url = (await owner.json(`/actor/${id}/url`)).body.url as string;
+  // The owner's handle, which the file's address starts with.
+  expect((await (await shell.fetch("/api/cloud/actors")).json()).handle).toBe(sub);
+
+  // A whole read: one webhook call answers a URL of the file's address, signed for that listing.
+  const address = `${DASHBOARD}/${sub}/${encodeURIComponent(name)}`;
+  const signed = (await (await fetch(url, post({ op: "list", whole: true, text: "" }))).json()) as { url: string };
+  expect(signed.url.startsWith(`${address}/read/`)).toBe(true);
+  expect(signed.url).toMatch(/\?appos-sig=\d+\.[A-Za-z0-9_-]{43}$/);
+  expect(await (await fetch(signed.url)).json()).toEqual({ items: [] });
+  // Nothing else at that address without its own signature: the address's answer for nothing.
+  expect((await fetch(`${address}/items?appos-sig=${new URL(signed.url).searchParams.get("appos-sig")}`)).status).toBe(401);
+  expect((await fetch(signed.url.split("?")[0]!)).status).toBe(401);
+
+  // 40,000 characters: 21 webhook calls a show 2,000 at a time, so 12 shows would be 252 and wait out the minute.
+  const text = `A long log\n${"line of the log\n".repeat(2500)}`;
+  const log = (await harvest(url, ["-", "--card", "AUI-504"], text)).out.trim();
+  for (let i = 0; i < 12; i++) {
+    const shown = await harvest(url, ["show", log, "--json"]);
+    expect(shown.err, `show ${i + 1}`).toBe("");
+    expect(JSON.parse(shown.out)).toMatchObject({ id: log, text, size: text.length, card: "AUI-504" });
+  }
+  const listed = await harvest(url, ["list"]);
+  expect(listed.err).toBe("");
+  expect(listed.out).toMatch(new RegExp(`^${log}  new  AUI-504  \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d\\n  A long log\\n  line of the log\\n`));
+  expect(listed.out.endsWith("  line of the log\n\n")).toBe(true);
+  expect(JSON.parse((await harvest(url, ["list", "--json"])).out)).toEqual([expect.objectContaining({ id: log, text })]);
 });

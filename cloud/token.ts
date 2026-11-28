@@ -260,3 +260,89 @@ export async function verifyFileToken(token: string, keys: VerifyingKey[], maxLi
   if (c.role !== "owner" && c.role !== "editor" && c.role !== "viewer") throw new TokenError("unknown role");
   return c as unknown as FileTokenClaims;
 }
+
+/**
+ * A workspace token (docs/oauth.md, "Workspace"): an agent's access to its person's workspace MCP server
+ * (<handle>/mcp), through the workspace grant they consented to. Its own type, so it never passes as a file token,
+ * nor a file token as it.
+ */
+export const WORKSPACE_TOKEN_TYPE = "appos-workspace+jwt";
+
+export interface WorkspaceTokenClaims {
+  /** The issuer: the dashboard's origin. */
+  iss: string;
+  /** The person, whose workspace it is. */
+  sub: string;
+  /** The workspace's resource: <origin>/<handle>, or <origin>/<handle>/mcp. */
+  aud: string;
+  client_id: string;
+  via: "mcp" | "cli";
+  /** The workspace grant it came from (the person's Workspace); revoking that ends it. */
+  gid: string;
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
+/** A workspace token's claims, verified, with every field the right shape; throws TokenError otherwise. */
+export async function verifyWorkspaceToken(token: string, keys: VerifyingKey[], maxLifetimeS: number, now = Date.now()): Promise<WorkspaceTokenClaims> {
+  const c = await verifyPlatformJwt(token, keys, WORKSPACE_TOKEN_TYPE, maxLifetimeS, now);
+  const str = (k: string) => typeof c[k] === "string" && (c[k] as string).length > 0;
+  if (!["iss", "sub", "aud", "client_id", "gid", "jti"].every(str)) throw new TokenError("missing claims");
+  if (c.via !== "mcp" && c.via !== "cli") throw new TokenError("unknown token kind");
+  return c as unknown as WorkspaceTokenClaims;
+}
+
+// --- appOS's tokens where an app could read them
+//
+// A request at a file's address reaches app code with what the client sent (a file open to the web gets its headers
+// and query; any file gets the query). None of it may carry one of appOS's own tokens, or an accounts token, however
+// it was written: the app would replay it (AppEntry #atAddress refuses such a request; docs/oauth.md).
+
+/** Something shaped like a JWT: three base64url parts (a JOSE header is at least `{"alg":…}`, 10 characters). */
+const JWT_SHAPE = /[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]*/g;
+/** A piece that may be base64 (standard or url-safe) of something holding a token. */
+const BASE64_PIECE = /^[A-Za-z0-9+/_-]{16,}={0,2}$/;
+
+/**
+ * Every JWT-shaped string in `text`, and in the base64 of each of its pieces (split on whitespace, commas and
+ * semicolons): `Basic <base64 of user:password>`, `Basic <base64 of x:Bearer <token>>`, base64url, a tab for the
+ * space, two headers joined with a comma.
+ */
+export function jwtsIn(text: string): string[] {
+  if (text.length > 64 * 1024) text = text.slice(0, 64 * 1024);
+  const out = [...text.matchAll(JWT_SHAPE)].map((m) => m[0]);
+  for (const piece of text.split(/[\s,;]+/)) {
+    if (!BASE64_PIECE.test(piece)) continue;
+    let decoded: string;
+    try {
+      const std = piece.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+      decoded = atob(std + "=".repeat((4 - (std.length % 4)) % 4));
+    } catch {
+      continue;
+    }
+    for (const m of decoded.matchAll(JWT_SHAPE)) out.push(m[0]);
+  }
+  return out;
+}
+
+/**
+ * Whether `jwt` is one of appOS's tokens or an accounts one, unverified: its header's type starts with "appos-"
+ * (app, file, workspace and authorization tokens), or its payload's issuer is one of `issuers` or under one that is a
+ * URL (accounts' own `at+jwt` access tokens, which a device-login CLI holds, name `<accounts>/api/auth`; anything this
+ * deployment signs). An app's own JWTs pass.
+ */
+export function isPlatformJwt(jwt: string, issuers: ReadonlySet<string>): boolean {
+  const parts = jwt.split(".");
+  if (parts.length !== 3) return false;
+  const header = parseJson(parts[0]!) as { typ?: unknown } | undefined;
+  if (!header || typeof header !== "object") return false;
+  if (typeof header.typ === "string" && header.typ.toLowerCase().startsWith("appos-")) return true;
+  const payload = parseJson(parts[1]!) as { iss?: unknown } | undefined;
+  if (typeof payload?.iss !== "string") return false;
+  const iss = payload.iss.replace(/\/+$/, "");
+  return issuers.has(iss) || [...issuers].some((i) => /^https?:\/\//.test(i) && iss.toLowerCase().startsWith(`${i.toLowerCase()}/`));
+}
+
+/** Whether `text` carries one of appOS's tokens or an accounts one anywhere jwtsIn looks. */
+export const carriesPlatformToken = (text: string, issuers: ReadonlySet<string>) => jwtsIn(text).some((t) => isPlatformJwt(t, issuers));

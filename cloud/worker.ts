@@ -19,6 +19,8 @@
 //   Inbox       one per user: notifications apps sent them
 //   Drive       one per user: their folders, and the name and folder of each file they own (drive.ts)
 //   Directory   one: handles, each person's unique name here (handles.ts)
+//   Workspace   one per user: the agents connected to their workspace MCP server (<handle>/mcp) and the files
+//               attached to each (workspace.ts)
 //   AiAccount   one per user: their AI key (encrypted) and each app's spend limit (ai-account.ts)
 //   ShareRoom   one per shared canvas frame: relays the owner's screen to guests (share.ts)
 //   LiveFile    one per live file: no owner, the link is the key; text + live sync (livefile.ts)
@@ -75,7 +77,7 @@ import {
   type Role,
 } from "../src/lib/live-workers/model";
 import { ShareRoom, shareRoute } from "./share";
-import { AgentGrants, isRefusal, type AgentGrant, type Refusal as AgentRefusal } from "./agents";
+import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "./agents";
 import { OAuthClients } from "./oauth-clients";
 import { oauthRoute } from "./oauth-routes";
 import { OAUTH, capRole, parseResource, parseResourcePath, resourceMetadataUrl, underResource, type Via as OAuthVia } from "./oauth";
@@ -87,7 +89,9 @@ import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules, isUnattached } fro
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
+import { invocationLine, type TracedInvocation } from "./invocation-log";
 import { RUNNER_RESET, isCodeReset, resetAnswer, toRunner } from "./runner-reset";
+import { cappedStream, drainRequest, readRequestCapped } from "./bodies";
 import { BlobError, Blobs, type BlobObjects } from "./blobs";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
@@ -97,14 +101,21 @@ import { SecretsError, verifySecrets } from "./secrets";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
 import { Directory as HandleDirectory, HandleError, cleanHandle } from "./handles";
 import { addressPath, parseGitAddress } from "../src/lib/address";
+import { Unreachable, WorkspaceFiles, parseWorkspaceResource, workspaceCovers, workspacePath, type Attachment } from "./workspace";
+// The MCP SDK comes in with the workspace's first request (#asWorkspace), not with every isolate's start.
+import type { ReadBudget, WorkspaceFile } from "./workspace-mcp";
 import { SIG_PARAM, canonicalPath, checkSig, importUrlKey, parseSig, signPath, signedAnswer, signedUrlLifetime } from "./signed-url";
 import { endable } from "./streams";
 import {
   FILE_TOKEN_TYPE,
   TOKEN_LIFETIME_S,
+  TOKEN_ISSUER,
   TokenError,
+  WORKSPACE_TOKEN_TYPE,
+  carriesPlatformToken,
   peekTokenType,
   verifyFileToken,
+  verifyWorkspaceToken,
   cleanImage,
   cleanName,
   generatePlatformKey,
@@ -142,6 +153,8 @@ export interface Env {
   APPOS_TEST_FACET_RESTART_AT?: string;
   /** Tests only: an app's store reads its feeds this often (ms) instead of FEED_POLL_MS. Refused in production. */
   APPOS_TEST_FEED_POLL_MS?: string;
+  /** Tests only: LINK_SETTLE_MS (ms). Refused in production. */
+  APPOS_TEST_LINK_SETTLE_MS?: string;
   /**
    * The hosted dashboard's origin. Its store-only app folders (dashboard/store.ts)
    * answer 401 to the public, so feeds and bundles there are read through
@@ -246,6 +259,19 @@ function nothingAtAddress(origin: string, pathname: string, invalid = false): Re
 
 /** Set by the runner on its own refusal of an agent's token (the edge answers it as nothing at the address). */
 const AGENT_REFUSED = "x-appos-agent-refused";
+/** Requests at an address whose body AppEntry streamed on to a runner, which reads it (cloud/bodies.ts). */
+const streamedOn = new WeakSet<Request>();
+/**
+ * A grant a workspace linked on a file is this old before the file's Share sheet may sweep it as hanging on nothing
+ * (AppRunner #withoutDeadLinks): an attach links the file first, then notes it in the workspace (tests:
+ * APPOS_TEST_LINK_SETTLE_MS).
+ */
+const LINK_SETTLE_MS = 60_000;
+function linkSettleMs(env: Env): number {
+  const test = env.APPOS_TEST_LINK_SETTLE_MS;
+  if (test && env.APPOS_ENV === "production") throw new Error("APPOS_TEST_LINK_SETTLE_MS is set in production");
+  return test ? Number(test) : LINK_SETTLE_MS;
+}
 function agentRefused(): Response {
   const r = fail("bad-token", "This token's grant is revoked or gone.", 401);
   r.headers.set(AGENT_REFUSED, "1");
@@ -273,7 +299,7 @@ function didFetcher(env: Env) {
   return (u: string) => fetchDidDocument(new URL(u, "https://cloud.invalid"), pf);
 }
 
-/** Reads at most `max` bytes; undefined if the body is bigger. */
+/** Reads at most `max` bytes of a response; undefined if it is bigger. A request's: readRequestCapped (cloud/bodies.ts). */
 async function readCapped(body: ReadableStream<Uint8Array> | null, max: number, declared?: string | null) {
   if (Number(declared) > max) return undefined;
   if (!body) return new Uint8Array();
@@ -300,14 +326,15 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, max: number, 
 }
 
 /**
- * A request's body as bytes for app code, capped at LIMITS.requestBytes (undefined above it; null without a body).
- * Never forward the stream itself: a Worker can't read its request once it has answered, so a body the app leaves
- * unread (Statewire's 423 to a stale /frames lease) fails the runtime's pump after the response ("Can't read from
- * request stream after response has been sent."). Read in full first, nothing is left to pump.
+ * A request's body as bytes for app code, capped at LIMITS.requestBytes (undefined above it, once the rest is read:
+ * cloud/bodies.ts; null without a body). Never forward the stream itself: a Worker can't read its request once it has
+ * answered, so a body the app leaves unread (Statewire's 423 to a stale /frames lease) fails the runtime's pump after
+ * the response ("Can't read from request stream after response has been sent."). Read in full first, nothing is left
+ * to pump.
  */
 async function bodyBytes(request: Request): Promise<BodyInit | null | undefined> {
   if (request.body === null) return null;
-  return (await readCapped(request.body, LIMITS.requestBytes, request.headers.get("content-length"))) as BodyInit | undefined;
+  return (await readRequestCapped(request, LIMITS.requestBytes)) as BodyInit | undefined;
 }
 
 /** GETs a public https URL: no redirects, capped, timed out. */
@@ -857,7 +884,7 @@ export class AppStore extends DurableObject<Env> {
     const url = new URL(request.url);
     const did = url.searchParams.get("did") ?? "";
     if (request.method === "POST" && url.pathname === "/put") {
-      const bytes = await readCapped(request.body, MAX_BUNDLE_BYTES, request.headers.get("content-length"));
+      const bytes = await readRequestCapped(request, MAX_BUNDLE_BYTES);
       if (!bytes) return fail("too-big", "The bundle is over 32 MB.", 413);
       try {
         const record = await this.put(bytes, did);
@@ -1037,6 +1064,133 @@ export class Directory extends DurableObject<Env> {
   }
 }
 
+// --- Workspace: one person's workspace MCP server (workspace.ts; docs/oauth.md, "Workspace")
+
+/** A workspace agent as the person's own pages list it: the grant (no secrets) and the files attached to it. */
+export type WorkspaceAgent = ReturnType<AgentGrants["list"]>[number] & { files: Attachment[] };
+
+/**
+ * One person's workspace: the agents they let in at <handle>/mcp (cloud/agents.ts grants, kept as a file keeps its
+ * own, every one theirs) and the files they attached to each. Each attachment names the grant linked on that file
+ * (AppRunner platformAgentLink), which the file checks on every forward; ending an agent here ends those too.
+ */
+export class Workspace extends DurableObject<Env> {
+  #grants() {
+    return new AgentGrants(this.ctx.storage.kv);
+  }
+  #files() {
+    return new WorkspaceFiles(this.ctx.storage.kv);
+  }
+
+  /** The consent page's Allow, for this Workspace's person. Grants that made room end with their files. */
+  async consent(input: { user: string; client: string; name: string; kind: "cimd" | "dcr"; via: "mcp" | "cli"; resource: string; redirect: string; challenge: string }): Promise<{ grant: string; secret: string }> {
+    const { evicted, ...made } = await this.#grants().consent({ ...input, role: "owner" });
+    for (const g of evicted) await this.#ended(g);
+    log("agent-consent", { workspace: true, via: input.via, kind: input.kind });
+    return made;
+  }
+
+  /** The token endpoint's authorization_code grant: the person's own workspace, so their role is the owner's. */
+  async redeem(input: { grant: string; secret: string; client: string; redirect: unknown; verifier: unknown; resource?: string }): Promise<{ user: string; via: "mcp" | "cli"; resource: string; refresh: string } | AgentRefusal> {
+    const r = await this.#grants().redeem({ ...input, roleOf: () => "owner" });
+    if (isRefusal(r)) {
+      if (r.revoked) await this.#ended(r.revoked);
+      return { error: r.error, description: r.description };
+    }
+    return { user: r.grant.user, via: r.grant.via === "cli" ? "cli" : "mcp", resource: r.grant.resource, refresh: r.refresh };
+  }
+
+  async refresh(input: { grant: string; secret: string; client: string; resource?: string }): Promise<{ user: string; via: "mcp" | "cli"; resource: string; refresh: string } | AgentRefusal> {
+    const r = await this.#grants().refresh({ ...input, roleOf: () => "owner" });
+    if (isRefusal(r)) {
+      if (r.revoked) await this.#ended(r.revoked);
+      return { error: r.error, description: r.description };
+    }
+    return { user: r.grant.user, via: r.grant.via === "cli" ? "cli" : "mcp", resource: r.grant.resource, refresh: r.refresh };
+  }
+
+  /** RFC 7009 with one of the grant's tokens as proof (cloud/agents.ts revokeWith). True when one went. */
+  async revokeWith(grant: string, client: string, proof: { secret: string } | { verified: true }): Promise<boolean> {
+    const g = await this.#grants().revokeWith(grant, client, proof);
+    if (!g) return false;
+    await this.#ended(g);
+    return true;
+  }
+
+  /**
+   * A workspace token's grant (AppEntry #asWorkspace): live, this person's, this client's, for exactly this resource.
+   * Answers the files attached to it, or null.
+   */
+  check(grant: string, user: string, client: string, resource: string): { files: Attachment[] } | null {
+    const g = this.#grants().check(grant, user, client, resource);
+    return g ? { files: this.#files().list(g.id) } : null;
+  }
+
+  /** The person's agents here and their files (their own pages: ShellEntry /workspace). */
+  agents(): WorkspaceAgent[] {
+    const files = this.#files();
+    return this.#grants()
+      .list()
+      .map((g) => ({ ...g, files: files.list(g.id) }));
+  }
+
+  /**
+   * The person ends an agent: its tokens are refused from the next request on, and its files' linked grants end.
+   * `unreachable`, tests only: as when its files' runners don't answer, their linked grants stay there.
+   */
+  async revoke(id: string, unreachable = false): Promise<boolean> {
+    const g = this.#grants().revoke(id);
+    if (!g) return false;
+    await this.#ended(g, unreachable && this.env.APPOS_ENV === "test");
+    return true;
+  }
+
+  /** The agent a person attaches a file to: a live, redeemed grant here, or undefined. */
+  agent(id: string): { id: string; client: string; name: string; kind: "cimd" | "dcr"; resource: string } | undefined {
+    const g = this.#grants().list().find((a) => a.id === id);
+    return g && { id: g.id, client: g.client, name: g.name, kind: g.kind, resource: g.resource };
+  }
+
+  /** Notes a file attached (its linked grant made on the file first); refused when the agent is gone or has too many. */
+  attach(id: string, file: Omit<Attachment, "slug" | "at">): Attachment | { error: string; message: string } {
+    if (!this.agent(id)) return { error: "no-agent", message: "No such agent in your workspace." };
+    return this.#files().attach(id, file);
+  }
+
+  /** Takes a file off an agent: answers it, for the caller to end its linked grant. */
+  detach(id: string, app: string, lw: string): Attachment | undefined {
+    return this.#files().detach(id, app, lw);
+  }
+
+  /**
+   * Whether the grant a file holds for this workspace (`grant`, linked from workspace grant `id`) still hangs on
+   * something: that agent here, live, with that file attached through that very grant. A file whose unlink never
+   * reached it (#ended, a detach) asks when it lists its agents, and ends the link when it doesn't.
+   */
+  holds(id: string, app: string, lw: string, grant: string): boolean {
+    if (!this.agent(id)) return false;
+    return this.#files()
+      .list(id)
+      .some((a) => a.app === app && a.id === lw && a.grant === grant);
+  }
+
+  /** An agent's grant ended: so do the grants linked on its files (best effort; each is usable only through it). */
+  async #ended(g: AgentGrant, unreachable = false) {
+    log("agent-revoked", { workspace: true, via: g.via });
+    const files = this.#files().drop(g.id);
+    if (!unreachable) for (const f of files) await unlinkFile(this.ctx.exports, f, g.id);
+  }
+}
+
+/** Ends the grant a workspace agent's attachment links on its file. */
+async function unlinkFile(exports: any, f: Attachment, workspaceGrant: string) {
+  const ref = parseLiveWorkerId(f.id);
+  if (!ref || ref.host !== "cloud") return;
+  await exports.AppRunner.getByName(instanceName(f.app, { kind: "actor", className: ref.name, name: ref.key, path: "/" }))
+    .platformAgentUnlink({ app: f.app, className: ref.name, grant: f.grant, workspace: workspaceGrant })
+    .catch((e: unknown) => log("workspace-unlink-error", { message: e instanceof Error ? e.message : String(e) }));
+}
+
 /** What appOS knows of a person besides their id: a display name and an avatar URL. Never an email. */
 export interface Profile {
   name?: string;
@@ -1104,13 +1258,18 @@ export class Gateway extends WorkerEntrypoint<Env> {
   }
 }
 
-/** Collects app code's console output into Workers Logs. */
+/**
+ * Collects app code's console output into Workers Logs, and an `app-invocation` line for each invocation that hit a
+ * limit, threw or came near the CPU limit (cloud/invocation-log.ts).
+ */
 export class Tail extends WorkerEntrypoint<Env> {
-  async tail(events: { logs?: { level: string; message: unknown }[]; exceptions?: { message: string }[] }[]) {
+  async tail(events: ({ logs?: { level: string; message: unknown }[]; exceptions?: { message: string }[] } & TracedInvocation)[]) {
     const { app } = this.ctx.props as { app: string };
     for (const e of events) {
       for (const l of e.logs ?? []) log("app-log", { app, level: l.level, message: l.message });
       for (const x of e.exceptions ?? []) log("app-exception", { app, message: x.message });
+      const invocation = invocationLine(e, LIMITS.cpuMs);
+      if (invocation) log("app-invocation", { app, ...invocation });
     }
   }
 }
@@ -1185,9 +1344,10 @@ export interface Call {
   /**
    * An agent's file token at the file's address (AppEntry #atAddress, docs/oauth.md): the grant it came from, and its
    * aud. `gitPush`: git's push at the repository (POST …/<name>.git/git-receive-pack), whose body may be as large as
-   * the build declares for git.
+   * the build declares for git. `workspace`: the workspace's forward for that workspace grant (AppEntry #asWorkspace),
+   * through the grant it linked here; `resource` is then the workspace's.
    */
-  agent?: { grant: string; client: string; role: Role; resource: string; exp: number; gitPush?: true };
+  agent?: { grant: string; client: string; role: Role; resource: string; exp: number; gitPush?: true; workspace?: string };
 }
 
 interface Meta {
@@ -1286,7 +1446,12 @@ export class AppRunner extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const started = Date.now();
     const hook = request.headers.get("x-appos-hook");
-    if (hook !== null) return this.#webhook(request, hook);
+    if (hook !== null) {
+      // Refused before its body is read (no such hook, the rate): read first, as below.
+      const res = await this.#webhook(request, hook);
+      await drainRequest(request);
+      return res;
+    }
     let call: Call;
     try {
       call = JSON.parse(request.headers.get("x-appos-call") ?? "");
@@ -1299,6 +1464,9 @@ export class AppRunner extends DurableObject<Env> {
       if (isCodeReset(e)) return resetAnswer();
       return fail(e instanceof UpgradeFailed ? "upgrade-failed" : "backend-error", e instanceof Error ? e.message : String(e), 500);
     });
+    // Answered before its body was looked at (a refusal, a Content-Length over a limit): the body is read first, so
+    // the edge's stream of it ends whole and the answer reaches the client (cloud/bodies.ts).
+    await drainRequest(request);
     log("request", {
       app: call.app,
       kind: call.target.kind,
@@ -1345,8 +1513,10 @@ export class AppRunner extends DurableObject<Env> {
         }
         return agentRefused();
       }
-      agent = this.#agents().check(call.agent.grant, user, call.agent.client, call.agent.resource);
+      agent = this.#agents().check(call.agent.grant, user, call.agent.client, call.agent.resource, call.agent.workspace);
       if (!agent) return agentRefused();
+      // The workspace reaches a file's MCP server and nothing else of it.
+      if (call.agent.workspace !== undefined && target.path !== "/mcp") return agentRefused();
       roles = [capRole(capRole(agent.role, roles[0]!), call.agent.role)];
     }
 
@@ -1399,6 +1569,19 @@ export class AppRunner extends DurableObject<Env> {
     if (!this.#running()!.backend?.classes.includes(meta.className)) {
       return fail("no-class", `This app's backend has no class ${meta.className}.`, 404);
     }
+    // The file's MCP server (appos.mcp; docs/backend.md, "MCP"): /mcp is the platform's. The runtime hands it to the
+    // class's onMcp(request), and only for a build that declares it; GET /agent says where it is.
+    // Every spelling of that first segment, and what is under it, is the platform's too: only /mcp itself, in a
+    // build that declares it, goes on; nothing reaches fetch() there.
+    if (target.call === undefined && (isMcpPath(target.path) || target.path === "/agent")) {
+      const mcp = this.#running()!.mcp === true;
+      if (isMcpPath(target.path) && !(mcp && target.path === "/mcp")) return fail("no-mcp", "This app serves no MCP here (appos.mcp, at /mcp).", 404);
+      if (target.path === "/agent" && mcp) {
+        if (request.method !== "GET") return fail("method", "GET.", 405);
+        const address = await this.#addressOf(meta);
+        return json({ surface: "mcp", ...(address ? { mcp: `${address}/mcp` } : {}) });
+      }
+    }
 
     // What changed in who may come in reaches the app before this request does.
     await this.#deliverAccess();
@@ -1441,22 +1624,12 @@ export class AppRunner extends DurableObject<Env> {
     const pushLimit = call.agent?.gitPush && writer && request.method === "POST" && target.path === "/git-receive-pack" ? this.#running()?.openWeb?.maxBody : undefined;
     const tooBig = (limit: number) => fail("too-big", limit === LIMITS.requestBytes ? "Request bodies are capped at 1 MB." : `Pushes to this file are capped at ${limit} bytes.`, 413);
     let body: BodyInit | null | undefined;
-    let over = false;
+    // Streamed, cut at the push's limit: past it, the rest is read before the 413 (cloud/bodies.ts).
+    let capped: ReturnType<typeof cappedStream> | undefined;
     if (pushLimit && pushLimit > LIMITS.requestBytes) {
       if (Number(request.headers.get("content-length")) > pushLimit) return tooBig(pushLimit);
-      let seen = 0;
-      body =
-        request.body?.pipeThrough(
-          new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, ctrl) {
-              seen += chunk.byteLength;
-              if (seen > pushLimit) {
-                over = true;
-                ctrl.error(new Error("The request body is over this file's limit."));
-              } else ctrl.enqueue(chunk);
-            },
-          }),
-        ) ?? null;
+      capped = request.body ? cappedStream(request.body, pushLimit) : undefined;
+      body = capped?.stream ?? null;
       // A streamed body goes once: attach the facet first, so #withFacet's one retry never needs it again.
       if (body) await this.#withFacet((facet) => facet.__apposSize());
     } else {
@@ -1469,12 +1642,14 @@ export class AppRunner extends DurableObject<Env> {
     try {
       res = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
     } catch (e) {
-      if (over && pushLimit) return tooBig(pushLimit);
+      await capped?.rest();
+      if (capped?.over()) return tooBig(pushLimit!);
       throw e;
     }
-    if (over && pushLimit) {
+    if (capped?.over()) {
       await res.body?.cancel().catch(() => {});
-      return tooBig(pushLimit);
+      await capped.rest();
+      return tooBig(pushLimit!);
     }
     if (write) this.#noteChange();
     // An agent's event stream ends when its token does (its WebSockets: docs/oauth.md, "At a file's address").
@@ -2570,7 +2745,7 @@ export class AppRunner extends DurableObject<Env> {
     const n = rate?.minute === minute ? rate.n + 1 : 1;
     this.#kv.put("hook-rate", { minute, n });
     if (n > LIMITS.webhooksPerMinute) return fail("rate-limited", "Too many webhook deliveries; try again in a minute.", 429, {});
-    const body = await readCapped(request.body, LIMITS.requestBytes, request.headers.get("content-length"));
+    const body = await readRequestCapped(request, LIMITS.requestBytes);
     if (!body) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
     const headers = new Headers();
     for (const [k, v] of request.headers) {
@@ -2661,24 +2836,11 @@ export class AppRunner extends DurableObject<Env> {
     const write = request.method !== "GET" && request.method !== "HEAD";
     if (write && (await this.#overQuota())) return fail("storage-full", `This live file is over its ${LIMITS.storageBytes >> 20} MB storage quota.`, 507);
     if (Number(request.headers.get("content-length")) > limit) return tooBig();
-    let over = false;
-    let body: ReadableStream<Uint8Array> | null = null;
-    if (write && request.body) {
-      let seen = 0;
-      body = request.body.pipeThrough(
-        new TransformStream<Uint8Array, Uint8Array>({
-          transform(chunk, ctrl) {
-            seen += chunk.byteLength;
-            if (seen > limit) {
-              over = true;
-              ctrl.error(new Error("The request body is over this file's limit."));
-            } else ctrl.enqueue(chunk);
-          },
-        }),
-      );
-      // A streamed body goes once: attach the facet first, so #withFacet's one retry never needs it again.
-      await this.#withFacet((facet) => facet.__apposSize());
-    }
+    // Streamed, cut at the build's limit: past it, the rest is read before the 413 (cloud/bodies.ts).
+    const capped = write && request.body ? cappedStream(request.body, limit) : undefined;
+    const body = capped?.stream ?? null;
+    // A streamed body goes once: attach the facet first, so #withFacet's one retry never needs it again.
+    if (capped) await this.#withFacet((facet) => facet.__apposSize());
     if (write) await this.#changesFirst();
     // What changed in who may come in reaches the app before this request does.
     await this.#deliverAccess();
@@ -2694,11 +2856,13 @@ export class AppRunner extends DurableObject<Env> {
     try {
       res = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, body, redirect: "manual" })));
     } catch (e) {
-      if (over) return tooBig();
+      await capped?.rest();
+      if (capped?.over()) return tooBig();
       throw e;
     }
-    if (over) {
+    if (capped?.over()) {
       await res.body?.cancel().catch(() => {});
+      await capped.rest();
       return tooBig();
     }
     if (write) this.#noteChange();
@@ -2781,15 +2945,90 @@ export class AppRunner extends DurableObject<Env> {
   async #agentsCall(request: Request, call: Call, user: string, isOwner: boolean): Promise<Response> {
     if (call.via || call.agent) return fail("forbidden", "Agents are managed in appOS's Share sheet.", 403);
     const agents = this.#agents();
-    if (request.method === "GET") return json({ agents: agents.list().filter((g) => isOwner || g.user === user) });
+    if (request.method === "GET") return json({ agents: await this.#withoutDeadLinks(agents.list().filter((g) => isOwner || g.user === user)) });
     if (request.method !== "DELETE") return fail("method", "GET or DELETE.", 405);
     const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
     const g = typeof body?.id === "string" ? agents.get(body.id) : undefined;
-    if (!g || g.codeUsed === undefined) return fail("no-agent", "No such agent.", 404);
+    if (!g || (g.codeUsed === undefined && g.workspace === undefined)) return fail("no-agent", "No such agent.", 404);
     if (!isOwner && g.user !== user) return fail("forbidden", "Only the file's owner revokes someone else's agent.", 403);
     agents.revoke(g.id);
     await this.#agentGone(g);
     return json({ revoked: g.id });
+  }
+
+  /**
+   * The Share sheet's agents less the links that hang on nothing: a grant a workspace linked here whose agent there
+   * ended, or whose attachment went, while this file couldn't be reached (Workspace #ended, a detach: unlinkFile is
+   * best effort). Each is asked of its person's Workspace and revoked here when it says so. A link younger than
+   * LINK_SETTLE_MS is left alone (a file is linked before the workspace notes it attached), and so is one whose
+   * Workspace doesn't answer. Only ever takes access away.
+   */
+  async #withoutDeadLinks(shown: AgentView[]): Promise<AgentView[]> {
+    const meta = this.#meta();
+    const settled = Date.now() - linkSettleMs(this.env);
+    const linked = shown.flatMap((v) => {
+      const g = v.workspace ? this.#agents().get(v.id) : undefined;
+      return g?.workspace !== undefined && g.at <= settled ? [g] : [];
+    });
+    if (!meta || !linked.length) return shown;
+    const lw = this.#id(meta);
+    const dead = new Set<string>();
+    await Promise.all(
+      linked.map(async (g) => {
+        const held: boolean = await this.ctx.exports.Workspace.getByName(g.user)
+          .holds(g.workspace!, meta.app, lw, g.id)
+          .catch(() => true);
+        if (held || !this.#agents().revoke(g.id)) return;
+        dead.add(g.id);
+        log("agent-link-swept", { app: meta.app });
+        await this.#agentGone(g);
+      }),
+    );
+    return shown.filter((v) => !dead.has(v.id));
+  }
+
+  /**
+   * The person attached this file to an agent of their workspace (ShellEntry /workspace): a grant linked from that
+   * workspace grant (cloud/agents.ts link), with their role here now, for the workspace's resource. Refused for someone
+   * with no role here, a file in Trash, and a build that serves no MCP (appos.mcp). Answers the linked grant and what
+   * the workspace shows of the file.
+   */
+  async platformAgentLink(input: { app: string; className: string; user: string; client: string; name: string; kind: "cimd" | "dcr"; resource: string; workspace: string }): Promise<{ grant: string; role: Role; name: string } | AgentRefusal> {
+    const meta = this.#agentFile(input.app, input.className);
+    const role = meta && this.#roleNow(input.user);
+    if (!meta || !role) return { error: "no-file", description: "You don't have access to this file." };
+    if (this.#running()?.mcp !== true) return { error: "no-mcp", description: "This file's app serves no MCP (appos.mcp), or the file hasn't run yet: open it in appOS once." };
+    const { app: _a, className: _c, ...rest } = input;
+    const { grant, evicted } = this.#agents().link({ ...rest, role });
+    for (const g of evicted) await this.#agentGone(g);
+    const [named] = await this.#drive(meta)
+      .names([{ app: meta.app, id: this.#id(meta) }])
+      .catch(() => [null]);
+    log("agent-link", { app: input.app });
+    return { grant: grant.id, role, name: (named as DriveFile | null)?.name ?? meta.className };
+  }
+
+  /**
+   * Whether the grant a workspace linked here still lets its agent in, and with which role: the lowest of the grant's
+   * and the person's role now; null when it doesn't (list_files leaves the file out). Wakes no LiveWorker.
+   */
+  platformAgentLinked(input: { app: string; className: string; grant: string; user: string; client: string; resource: string; workspace: string }): Role | null {
+    if (!this.#agentFile(input.app, input.className)) return null;
+    const now = this.#roleNow(input.user);
+    const g = now && this.#agents().check(input.grant, input.user, input.client, input.resource, input.workspace);
+    return now && g ? capRole(g.role, now) : null;
+  }
+
+  /** The workspace took this file off its agent, or ended the agent: the grant it linked here goes, with what it has open. */
+  async platformAgentUnlink(input: { app: string; className: string; grant: string; workspace: string }): Promise<boolean> {
+    // In Trash too: its agents go all the same.
+    const meta = this.#meta();
+    if (!meta || meta.app !== input.app || meta.className !== input.className) return false;
+    const g = this.#agents().get(input.grant);
+    if (!g || g.workspace !== input.workspace) return false;
+    this.#agents().revoke(g.id);
+    await this.#agentGone(g);
+    return true;
   }
 
   /**
@@ -2925,28 +3164,74 @@ function clientBuild(raw: string): number | undefined {
 }
 
 /**
- * What an Authorization header carries at a file's address: an appOS file token (as a Bearer, or as git's Basic
- * password or user), another bearer, or something else (a Basic login for the app itself: the open web's).
+ * What an Authorization header carries at a file's address. Only one well-formed credential counts as a sign-in: an
+ * appOS file token as `Bearer <token>` or as git's Basic password or user (`appos git-credential`), or a workspace
+ * token as `Bearer <token>` or in Basic (the workspace refuses it anywhere but its own paths). Any other bearer is
+ * nothing here. Past that, anything that carries one of appOS's tokens or an accounts one, however it is written
+ * (another scheme, a tab, two headers joined, `Bearer <token>` as a Basic password, base64url: token.ts jwtsIn), is
+ * "platform" and refused, since the rest ("other": an app's own Basic login, CodeStorage's git tokens) reaches an app
+ * its owner opened to the web as it came. `issuers`: whose JWTs are the platform's (isPlatformJwt).
  */
-function credentialOf(auth: string | null): { kind: "appos"; token: string } | { kind: "bearer" } | { kind: "other" } | undefined {
-  if (!auth) return undefined;
-  const space = auth.indexOf(" ");
-  const scheme = (space < 0 ? auth : auth.slice(0, space)).toLowerCase();
-  const value = space < 0 ? "" : auth.slice(space + 1).trim();
-  if (scheme === "bearer") return peekTokenType(value) === FILE_TOKEN_TYPE ? { kind: "appos", token: value } : { kind: "bearer" };
-  if (scheme === "basic") {
-    let decoded = "";
+function credentialOf(auth: string | null, issuers: ReadonlySet<string>): { kind: "appos" | "workspace"; token: string } | { kind: "bearer" } | { kind: "platform" } | { kind: "other" } | undefined {
+  if (auth === null) return undefined;
+  const one = /^([A-Za-z]+) ([^\s,]+)$/.exec(auth);
+  const scheme = one?.[1]!.toLowerCase();
+  const signIn = (token: string) => {
+    const type = peekTokenType(token);
+    return type === FILE_TOKEN_TYPE ? ({ kind: "appos", token } as const) : type === WORKSPACE_TOKEN_TYPE ? ({ kind: "workspace", token } as const) : undefined;
+  };
+  if (one && scheme === "bearer") {
+    const value = one[2]!;
+    const known = signIn(value);
+    if (known) return known;
+  } else if (one && scheme === "basic") {
+    let decoded: string | undefined;
     try {
-      decoded = new TextDecoder().decode(Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
+      decoded = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(one[2]!), (c) => c.charCodeAt(0)));
     } catch {
-      return { kind: "other" };
+      decoded = undefined;
     }
-    const colon = decoded.indexOf(":");
-    for (const part of colon < 0 ? [decoded] : [decoded.slice(colon + 1), decoded.slice(0, colon)]) {
-      if (peekTokenType(part) === FILE_TOKEN_TYPE) return { kind: "appos", token: part };
+    const colon = decoded?.indexOf(":") ?? -1;
+    if (decoded !== undefined && colon >= 0) {
+      const [user, password] = [decoded.slice(0, colon), decoded.slice(colon + 1)];
+      // The token is one of the two, whole; the other carries none of appOS's.
+      for (const [token, rest] of [
+        [password, user],
+        [user, password],
+      ]) {
+        const known = signIn(token!);
+        if (known && !carriesPlatformToken(rest!, issuers)) return known;
+      }
     }
   }
+  if (carriesPlatformToken(auth, issuers)) return { kind: "platform" };
+  // Any other bearer is never an app's: the open web's sign-in is git's Basic.
+  if (/^\s*bearer\b/i.test(auth)) return { kind: "bearer" };
   return { kind: "other" };
+}
+
+/**
+ * Whether anything else a request at an address carries, which app code would see (its query, its headers but
+ * Authorization, which credentialOf reads), holds one of appOS's tokens or an accounts one.
+ */
+function carriesPlatformElsewhere(request: Request, url: URL, issuers: ReadonlySet<string>): boolean {
+  if (url.search && carriesPlatformToken(safeDecode(url.search), issuers)) return true;
+  for (const [k, v] of url.searchParams) if (carriesPlatformToken(`${k} ${v}`, issuers)) return true;
+  for (const [k, v] of request.headers) if (k.toLowerCase() !== "authorization" && carriesPlatformToken(v, issuers)) return true;
+  return false;
+}
+
+/** Whose JWTs are the platform's (isPlatformJwt): app tokens' issuer, this deployment's origins, and accounts. */
+function platformIssuers(env: Env): ReadonlySet<string> {
+  return new Set([TOKEN_ISSUER, ...shellOrigins(env), ...(env.AUI_ISSUER ? [env.AUI_ISSUER] : [])].map((i) => i.replace(/\/+$/, "")));
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 export class AppEntry extends WorkerEntrypoint<Env> {
@@ -3072,16 +3357,29 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    * Nothing a client sent as x-appos-* goes on.
    */
   async #atAddress(request: Request, url: URL): Promise<Response> {
+    const res = await this.#atAddressFor(request, url);
+    // Answered here before its body was looked at (a refusal, a Content-Length over the limit): the body is read
+    // first, so the answer reaches the client on a connection that is still whole (cloud/bodies.ts). A body streamed
+    // on to a file's runner is the runner's to read.
+    if (!streamedOn.has(request)) await drainRequest(request);
+    return res;
+  }
+
+  async #atAddressFor(request: Request, url: URL): Promise<Response> {
     const h = request.headers;
     const origin = shellOrigins(this.env)[0] ?? "";
     const pathname = url.pathname.slice(`${API_PREFIX}at`.length);
     const nothing = (invalid = false) => nothingAtAddress(origin, pathname, invalid);
     if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null) return nothing();
+    // None of appOS's tokens (nor an accounts one) reaches app code in what it sees: the query, or a header.
+    const issuers = platformIssuers(this.env);
+    if (carriesPlatformElsewhere(request, url, issuers)) return nothing(true);
     // A signed URL (docs/backend.md, "Signed URLs"): GET or HEAD of the one path it names, nothing else with it.
     if (url.searchParams.has(SIG_PARAM)) return this.#signed(request, url, pathname, origin);
-    const credential = credentialOf(h.get("authorization"));
+    const credential = credentialOf(h.get("authorization"), issuers);
     if (credential?.kind === "appos") return this.#asAgent(request, url, pathname, credential.token, origin);
-    if (credential?.kind === "bearer" || h.get("upgrade") !== null) return nothing(credential?.kind === "bearer");
+    if (credential?.kind === "workspace") return this.#asWorkspace(request, pathname, credential.token, origin);
+    if (credential?.kind === "bearer" || credential?.kind === "platform" || h.get("upgrade") !== null) return nothing(credential?.kind === "bearer" || credential?.kind === "platform");
     const address = parseGitAddress(pathname);
     if (!address || address.segments.length === 0) return nothing();
     const owner: string | null = await this.ctx.exports.Directory.getByName("all").userOf(address.handle);
@@ -3098,6 +3396,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     }
     headers.set("x-appos-call", JSON.stringify(call));
     const write = request.method !== "GET" && request.method !== "HEAD";
+    if (write) streamedOn.add(request);
     const res: Response = await toRunner(
       () => this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)),
       () => new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
@@ -3187,11 +3486,25 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // What is under the file goes to its fetch() as the client wrote it; names starting with "_" are the platform's.
     if (hit.rest[0]?.startsWith("_")) return refused();
     const raw = pathname.split("/").slice(2 + hit.at + 1);
+    // A token for the file's MCP server (…/<name>/mcp, in any spelling) reaches that server alone: the path /mcp as the
+    // platform routes it, never fetch() under or beside it (docs/backend.md, "MCP").
+    const sub = aud.segments.slice(hit.at + 1);
+    if (sub.length === 1 && sub[0]!.toLowerCase() === "mcp" && !(raw.length === 1 && raw[0] === "mcp")) return refused();
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path: `/${raw.join("/")}` };
     // git's push at the repository itself (…/<name>.git/git-receive-pack): its pack may be far over 1 MB. The runner
-    // takes it up to the limit the build declares for git (appos.openWeb.maxBody). Every other request: 1 MB.
+    // takes it, streamed, up to the limit the build declares for git (appos.openWeb.maxBody) once it knows the role.
+    // Every other request's body is read here, up to 1 MB, and goes on whole.
     const gitPush = request.method === "POST" && parseGitAddress(pathname)?.route === "/git-receive-pack" && hit.rest.length === 1;
-    if (!gitPush && Number(request.headers.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    const write = request.method !== "GET" && request.method !== "HEAD";
+    let body: BodyInit | null = null;
+    if (write && gitPush) {
+      body = request.body;
+      streamedOn.add(request);
+    } else if (write && request.body) {
+      const bytes = await readRequestCapped(request, LIMITS.requestBytes);
+      if (!bytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+      body = bytes as BodyInit;
+    }
     // How it came (via) is the grant's to say (AppRunner #handle), not the token's.
     const call: Call = {
       app: hit.app,
@@ -3204,10 +3517,11 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // As the shell's: no credentials, nothing the platform sets.
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));
-    const write = request.method !== "GET" && request.method !== "HEAD";
+    // A body read here goes on with its own length.
+    if (body instanceof Uint8Array) for (const k of ["content-length", "transfer-encoding"]) headers.delete(k);
     const res: Response = await toRunner(
       () => this.ctx.exports.AppRunner.getByName(instanceName(hit.app, target)),
-      () => new Request(url, { method: request.method, headers, body: write ? request.body : null, redirect: "manual" }),
+      () => new Request(url, { method: request.method, headers, body, redirect: "manual" }),
     );
     if (res.headers.get(AGENT_REFUSED) !== null) {
       await res.body?.cancel().catch(() => {});
@@ -3222,6 +3536,148 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     out.headers.set("X-Content-Type-Options", "nosniff");
     out.headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
     return out;
+  }
+
+  /**
+   * An agent's workspace token at its person's workspace (docs/oauth.md, "Workspace"): /<handle>/mcp, the workspace's
+   * MCP server (cloud/workspace-mcp.ts), and GET /<handle>/agent, which says where it is. It passes only when every one
+   * of these holds; any that doesn't is the same 401 (invalid_token):
+   *   - it is a platform workspace token (signature, type, an hour at most), issued by this deployment (iss);
+   *   - its resource (aud) is a workspace on this origin, the path is that workspace's /mcp or /agent spelled exactly,
+   *     and a token for …/mcp is at /mcp;
+   *   - the handle is the token's person's now: no token reaches anyone else's workspace;
+   *   - their Workspace still holds the grant, for that client and exactly that resource.
+   * Each file is then reached at its own /mcp as that person, through the grant linked on it for this agent: the
+   * file's runner checks that grant and the person's role on every request, as for a file token, and caps the role.
+   */
+  async #asWorkspace(request: Request, pathname: string, token: string, origin: string): Promise<Response> {
+    const refused = () => nothingAtAddress(origin, pathname, true);
+    const { verifying } = await platformKeys(this.ctx.exports);
+    let claims;
+    try {
+      claims = await verifyWorkspaceToken(token, [verifying], OAUTH.accessS);
+    } catch (e) {
+      if (e instanceof TokenError) return refused();
+      throw e;
+    }
+    const aud = parseWorkspaceResource(claims.aud, origin);
+    const here = workspacePath(pathname);
+    if (!origin || claims.iss !== origin || !aud || !here || aud.handle !== here.handle || !workspaceCovers(aud, here.at)) return refused();
+    const owner: string | null = await this.ctx.exports.Directory.getByName("all").userOf(here.handle);
+    if (owner !== claims.sub) return refused();
+    const workspace = this.ctx.exports.Workspace.getByName(claims.sub);
+    const live: { files: Attachment[] } | null = await workspace.check(claims.gid, claims.sub, claims.client_id, aud.url);
+    if (!live) return refused();
+    if (Number(request.headers.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    let res: Response;
+    if (here.at === "agent") {
+      res = request.method === "GET" ? json({ surface: "mcp", mcp: `${origin}/${here.handle}/mcp` }) : fail("method", "GET.", 405);
+    } else {
+      const { workspaceMcp, openFileServer } = await import("./workspace-mcp");
+      res = await workspaceMcp(request, this.#workspaceDeps(claims, aud.url, live.files, openFileServer));
+    }
+    const out = new Response(res.body, res);
+    out.headers.delete("set-cookie");
+    for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
+    out.headers.set("Cache-Control", "no-store");
+    out.headers.set("X-Content-Type-Options", "nosniff");
+    out.headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+    return out;
+  }
+
+  /**
+   * What the workspace's MCP server reaches for one request (cloud/workspace-mcp.ts): the files attached to this agent
+   * that still let it in, and each one's own MCP server, reached at its runner as the workspace's forward (Call.agent
+   * with `workspace`). A file that refuses (its linked grant revoked, its person's role gone, in Trash) comes off.
+   */
+  #workspaceDeps(claims: { sub: string; client_id: string; gid: string; exp: number }, resource: string, attached: Attachment[], openFileServer: typeof import("./workspace-mcp").openFileServer) {
+    const exports = this.ctx.exports;
+    const workspace = exports.Workspace.getByName(claims.sub);
+    // A file that refused: off the workspace, and the grant linked there ends too (a file in Trash keeps it otherwise).
+    const drop = async (a: Attachment) => {
+      const gone: Attachment | undefined = await workspace.detach(claims.gid, a.app, a.id).catch(() => undefined);
+      if (gone) await unlinkFile(exports, gone, claims.gid);
+    };
+    const bySlug = new Map(attached.map((a) => [a.slug, a]));
+    const runnerOf = (a: Attachment) => {
+      const ref = parseLiveWorkerId(a.id);
+      return ref && ref.host === "cloud" ? { ref, stub: () => exports.AppRunner.getByName(instanceName(a.app, { kind: "actor", className: ref.name, name: ref.key, path: "/" })) } : undefined;
+    };
+    /** One attached file, asked whether its linked grant still lets the agent in (no LiveWorker wakes for it). */
+    const check = async (a: Attachment): Promise<WorkspaceFile | null> => {
+      const r = runnerOf(a);
+      // null: the file refuses, so it comes off; undefined: it didn't answer, so it is left out this time only.
+      const role: Role | null | undefined = r
+        ? await r
+            .stub()
+            .platformAgentLinked({ app: a.app, className: r.ref.name, grant: a.grant, user: claims.sub, client: claims.client_id, resource, workspace: claims.gid })
+            .catch((e: unknown) => {
+              log("workspace-check-error", { message: e instanceof Error ? e.message : String(e) });
+              return undefined;
+            })
+        : null;
+      if (role === null) await drop(a);
+      return role ? { file: a.slug, name: a.name, app: a.app, kind: a.kind, role } : null;
+    };
+    return {
+      files: async (): Promise<WorkspaceFile[]> => (await Promise.all(attached.map(check))).filter((f): f is WorkspaceFile => f !== null),
+      // A call names one file: only that one is asked.
+      file: async (slug: string): Promise<WorkspaceFile | undefined> => {
+        const a = bySlug.get(slug);
+        return (a && (await check(a))) ?? undefined;
+      },
+      open: async (f: WorkspaceFile, budget?: ReadBudget) => {
+        const a = bySlug.get(f.file);
+        const r = a && runnerOf(a);
+        if (!a || !r) throw new Unreachable(f.file);
+        let refused = false;
+        const target: InstanceTarget = { kind: "actor", className: r.ref.name, name: r.ref.key, path: "/mcp" };
+        const call: Call = {
+          app: a.app,
+          label: "",
+          user: claims.sub,
+          target,
+          client: {},
+          agent: { grant: a.grant, client: claims.client_id, role: a.role, resource, exp: claims.exp, workspace: claims.gid },
+        };
+        const toFile = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+          const req = new Request(input, init);
+          if (req.signal.aborted) throw req.signal.reason ?? new DOMException("Aborted", "AbortError");
+          const body = req.method === "GET" || req.method === "HEAD" ? null : new Uint8Array(await req.arrayBuffer());
+          if (body && body.byteLength > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+          // As an agent's own request: no credentials, nothing the platform sets.
+          const headers = new Headers();
+          for (const [k, v] of req.headers) {
+            const name = k.toLowerCase();
+            if (name === "authorization" || name === "cookie" || name.startsWith("x-appos-")) continue;
+            headers.set(k, v);
+          }
+          headers.set("x-appos-call", JSON.stringify(call));
+          // The agent's cancel (its signal, through the MCP client) reaches the file's request too.
+          const res: Response = await toRunner(r.stub, () => new Request("https://appos-cloud.internal/v1/workspace/mcp", { method: req.method, headers, body, redirect: "manual", signal: req.signal }));
+          if (res.headers.get(AGENT_REFUSED) !== null) {
+            refused = true;
+            await res.body?.cancel().catch(() => {});
+            await drop(a);
+          }
+          return res;
+        };
+        const guard = async <T>(p: Promise<T>): Promise<T> => {
+          try {
+            return await p;
+          } catch (e) {
+            throw refused ? new Unreachable(f.file) : e;
+          }
+        };
+        const server = await guard(openFileServer(toFile, undefined, budget));
+        return {
+          tools: () => guard(server.tools()),
+          call: (tool: string, args: Record<string, unknown> | undefined, signal?: AbortSignal) => guard(server.call(tool, args, signal)),
+          close: () => server.close(),
+        };
+      },
+      log,
+    };
   }
 
   /**
@@ -3278,6 +3734,16 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     out.headers.set("Cache-Control", "no-store");
     out.headers.set("X-Content-Type-Options", "nosniff");
     return out;
+  }
+}
+
+/** Whether a path inside a file is under its MCP server's segment, /mcp, in any case or percent-encoding. */
+function isMcpPath(path: string): boolean {
+  const first = path.split("/")[1] ?? "";
+  try {
+    return decodeURIComponent(first).toLowerCase() === "mcp";
+  } catch {
+    return false;
   }
 }
 
@@ -3396,6 +3862,65 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     return fail("not-found", "Not found", 404);
   }
 
+  /**
+   * The person's workspace (cloud/workspace.ts; docs/oauth.md, "Workspace"), as they manage it:
+   *   GET    /workspace                          { address, mcp, agents: [{ id, client, name, kind, via, resource, at, used?, files }] }
+   *   POST   /workspace/files { agent, app, id }  attaches one of their files to an agent: its runner links a grant
+   *                                              for that agent, with their role there now (none, no MCP: refused)
+   *   DELETE /workspace/files { agent, app, id }  takes it off, and that grant ends
+   *   DELETE /workspace/agents { id }            ends an agent: its tokens, and every grant it linked
+   */
+  async #workspace(request: Request, path: string, user: string): Promise<Response> {
+    const exports = this.ctx.exports;
+    const ws = exports.Workspace.getByName(user);
+    if (path === "/workspace" && request.method === "GET") {
+      const handle: string | null = await exports.Directory.getByName("all").handleOf(user);
+      const origin = shellOrigins(this.env)[0] ?? "";
+      return json({ ...(handle ? { address: `${origin}/${handle}`, mcp: `${origin}/${handle}/mcp` } : {}), agents: await ws.agents() });
+    }
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const str = (k: string) => (typeof body?.[k] === "string" ? (body[k] as string) : "");
+    if (path === "/workspace/agents" && request.method === "DELETE") {
+      // Tests only (`unreachable`): as when its files' runners don't answer (AppRunner #withoutDeadLinks).
+      const unreachable = this.env.APPOS_ENV === "test" && body?.unreachable === true;
+      return (await ws.revoke(str("id"), unreachable)) ? json({ revoked: str("id") }) : fail("no-agent", "No such agent in your workspace.", 404);
+    }
+    if (path !== "/workspace/files" || (request.method !== "POST" && request.method !== "DELETE")) return fail("not-found", "Not found", 404);
+    const agent: { id: string; client: string; name: string; kind: "cimd" | "dcr"; resource: string } | undefined = await ws.agent(str("agent"));
+    if (!agent) return fail("no-agent", "No such agent in your workspace.", 404);
+    const app = str("app");
+    const ref = parseLiveWorkerId(str("id"));
+    if (!parseDid(app) || !ref || ref.host !== "cloud") return fail("bad-request", "Send { agent, app, id }: the agent's id and a cloud file's app DID and id.", 400);
+    if (request.method === "DELETE") {
+      const gone: Attachment | undefined = await ws.detach(agent.id, app, str("id"));
+      if (!gone) return fail("not-attached", "That file isn't attached to this agent.", 404);
+      // Tests only: as when the file's runner doesn't answer, its linked grant stays there (AppRunner #withoutDeadLinks).
+      const unreachable = this.env.APPOS_ENV === "test" && body?.unreachable === true;
+      if (!unreachable) await unlinkFile(exports, gone, agent.id);
+      return json({ detached: gone });
+    }
+    const runner = exports.AppRunner.getByName(instanceName(app, { kind: "actor", className: ref.name, name: ref.key, path: "/" }));
+    const link: { grant: string; role: Role; name: string } | AgentRefusal = await runner.platformAgentLink({
+      app,
+      className: ref.name,
+      user,
+      client: agent.client,
+      name: agent.name,
+      kind: agent.kind,
+      resource: agent.resource,
+      workspace: agent.id,
+    });
+    if ("error" in link) return fail(link.error, link.description, link.error === "no-mcp" ? 409 : 404);
+    const made: Attachment | { error: string; message: string } = await ws.attach(agent.id, { app, id: str("id"), kind: ref.name, grant: link.grant, role: link.role, name: link.name });
+    if ("error" in made) {
+      // The agent went meanwhile, or has too many files: the grant just linked goes too.
+      await unlinkFile(exports, { app, id: str("id"), kind: ref.name, grant: link.grant, role: link.role, name: link.name, slug: "", at: 0 }, agent.id);
+      return fail(made.error, made.message, made.error === "too-many" ? 429 : 404);
+    }
+    log("workspace-attach", { app });
+    return json({ file: made });
+  }
+
   async fetch(request: Request): Promise<Response> {
     try {
       return await this.#route(request);
@@ -3455,7 +3980,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (sec && request.method === "POST") {
       const did = decodeURIComponent(sec[1]);
       if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
-      const raw = await readCapped(request.body, 256 * 1024, request.headers.get("content-length"));
+      const raw = await readRequestCapped(request, 256 * 1024);
       if (!raw) return fail("too-big", "Secrets are capped at 64 KB.", 413);
       try {
         const { secrets, iat } = await verifySecrets(JSON.parse(new TextDecoder().decode(raw)), did, { fetcher: didFetcher(this.env) });
@@ -3559,6 +4084,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // The person's file tree (cloud/drive.ts): the page's, or a CLI's on their device login.
     const drive = path === "/drive" || path.startsWith("/drive/") ? path : path === "/cli/drive" || path.startsWith("/cli/drive/") ? path.slice(4) : undefined;
     if (drive) return this.#drive(request, drive, user);
+    // The person's workspace (docs/oauth.md, "Workspace"): their page's, or a CLI's on their device login.
+    const workspace = path === "/workspace" || path.startsWith("/workspace/") ? path : path === "/cli/workspace" || path.startsWith("/cli/workspace/") ? path.slice(4) : undefined;
+    if (workspace) return this.#workspace(request, workspace, user);
     // /token: the shell's, per app. /cli/token: the same for a CLI signed in by
     // device login (the dashboard worker sends it here only without an Origin);
     // its token says via: "cli", which AppEntry refuses from any browser.
@@ -3677,7 +4205,7 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
 async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
   const account = exports.AiAccount.getByName(user);
   const body = async () => {
-    const raw = await readCapped(request.body, 4 * 1024 * 1024, request.headers.get("content-length"));
+    const raw = await readRequestCapped(request, 4 * 1024 * 1024);
     if (!raw) throw new SyntaxError("too big");
     return JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
   };

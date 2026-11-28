@@ -132,8 +132,9 @@ export class ServerRepo {
     const res = await this.res(`/file?commit=${commit}&path=${encodeURIComponent(path)}`);
     return res.status === 404 ? undefined : new Uint8Array(await res.arrayBuffer());
   }
-  async readBlob(oid: string): Promise<Uint8Array> {
-    return new Uint8Array(await (await this.res(`/blob/${oid}`)).arrayBuffer());
+  /** A blob of commit `commit`'s changes: the server gives only what a ref reaches. */
+  async readBlob(oid: string, commit: string): Promise<Uint8Array> {
+    return new Uint8Array(await (await this.res(`/blob/${oid}?commit=${commit}`)).arrayBuffer());
   }
 
   /** Sends bytes up in parts; then `finish` ("blob" or "bundle") on the server. */

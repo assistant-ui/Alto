@@ -1,6 +1,9 @@
 // Harvest (apps/harvest): agents post items to a file's webhook URL, a person
 // lists and triages them, an agent triages them through the same URL, and the
-// `harvest` CLI posts (with what it can find), lists and marks.
+// `harvest` CLI posts (with what it can find), lists and marks. It reads at a
+// URL the file signs for that read, so a long item is two calls, not one per
+// 2,000 characters of it (AUI-504).
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
@@ -8,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
-import { ANSWER_CHARS, Items, PREVIEW_CHARS, parsePost, type Item, type Listed, type Page } from "../../apps/harvest/backend/src/items";
+import { ANSWER_CHARS, Items, PREVIEW_CHARS, WHOLE_CHARS, parsePost, type Item, type Listed, type Page } from "../../apps/harvest/backend/src/items";
 import { keysFromDidDocument, updateFeedsFromDidDocument } from "../../src/lib/swbn/identity";
 import { parseSignedBundle, verifySignatures } from "../../src/lib/swbn/integrity";
 import { readManifest } from "../../src/lib/swbn/manifest";
@@ -22,7 +25,7 @@ vi.mock("cloudflare:workers", () => ({
     ) {}
   },
 }));
-const { Harvest } = await import("../../apps/harvest/backend/src/index");
+const { Harvest, READ_TTL } = await import("../../apps/harvest/backend/src/index");
 
 /** A Durable Object's SQL over node:sqlite. */
 function memorySql() {
@@ -30,10 +33,26 @@ function memorySql() {
   return { exec: (query: string, ...bindings: unknown[]) => ({ toArray: () => db.prepare(query).all(...(bindings as never[])) as Record<string, unknown>[] }) };
 }
 
-function harvest(webhookUrl = "https://hooks.example/h/abc") {
-  const ctx = { storage: { sql: memorySql() } };
-  return new Harvest(ctx as never, { appos: { webhookUrl: async () => webhookUrl } } as never);
+/** The request's caller, as the runtime's env.appos.caller() says it: a signed URL's GET runs as { roles: [], signed: true }. */
+const callers = new AsyncLocalStorage<{ roles: string[]; signed?: boolean }>();
+/** env.appos.signUrl as the platform answers it: a URL of `path` under the file's address, or undefined (no address). */
+type SignUrl = (path: string, options: { ttlSeconds: number }) => Promise<string | undefined>;
+/** Each file's platform, which a test (or serve()) gives a signer. */
+const platforms = new WeakMap<object, { signUrl?: SignUrl }>();
+
+/** A Harvest file; `sql` another's, for a second LiveWorker over the same items (one that can't sign, say). */
+function harvest(webhookUrl = "https://hooks.example/h/abc", sql = memorySql()) {
+  const ctx = { storage: { sql } };
+  const platform: { signUrl?: SignUrl } = {};
+  const appos = { webhookUrl: async () => webhookUrl, caller: () => callers.getStore(), signUrl: (path: string, options: { ttlSeconds: number }) => platform.signUrl?.(path, options) };
+  const file = new Harvest(ctx as never, { appos } as never);
+  platforms.set(file, platform);
+  return file;
 }
+
+/** A GET at a URL the file signed (here the file's address is the URL's origin), as the platform hands it to fetch(): the path inside the file, and nobody signed in. */
+const signedGet = (file: InstanceType<typeof Harvest>, url: string, method = "GET") =>
+  callers.run({ roles: [], signed: true }, () => file.fetch(new Request(`https://actor.local${new URL(url).pathname}`, { method })));
 
 const asOwner = (path: string, init: RequestInit = {}) =>
   new Request(`https://actor.local${path}`, { ...init, headers: { "x-appos-user": "simon", "x-appos-roles": "owner", ...(init.headers as Record<string, string>) } });
@@ -240,6 +259,94 @@ describe("a Harvest file", () => {
     expect(seen.slice(1).every((i) => [...i.text].length === i.size)).toBe(true);
   });
 
+  it("signs a URL for a whole read, a minute long, that reads that listing and nothing else", async () => {
+    const file = harvest();
+    const signedPaths: { path: string; ttl: number }[] = [];
+    platforms.get(file)!.signUrl = async (path, { ttlSeconds }) => {
+      signedPaths.push({ path, ttl: ttlSeconds });
+      return `https://harvest.example${path}?appos-sig=1.mac`;
+    };
+    const post = async (o: object) => ((await (await file.onWebhook(hook(JSON.stringify(o)))).json()) as { id: string }).id;
+    const call = async (o: object) => {
+      const text = await (await file.onWebhook(hook(JSON.stringify({ ...o, text: "" })))).text();
+      expect(text.length).toBeLessThanOrEqual(ANSWER_CHARS);
+      return JSON.parse(text);
+    };
+    const read = async (url: string) => {
+      const res = await signedGet(file, url);
+      expect(res.status).toBe(200);
+      return (await res.json()) as { items: Listed[]; next?: string };
+    };
+    // Quotes, newlines and emoji, longer than one answer; one longer than a read carries; a short one with a card.
+    const long = `A long log\n${'"quoted" 🙂 line\n'.repeat(400)}`;
+    const huge = `A huge log\n${"z".repeat(WHOLE_CHARS + 5000)}`;
+    const a = await post({ text: long });
+    const b = await post({ text: huge });
+    const c = await post({ text: "Search is slow", card: "AUI-400" });
+
+    const whole = await call({ op: "list", whole: true });
+    expect(Object.keys(whole)).toEqual(["url"]);
+    expect(signedPaths).toEqual([{ path: expect.stringMatching(/^\/read\/[A-Za-z0-9_-]+$/), ttl: READ_TTL }]);
+    expect(READ_TTL).toBe(60);
+    const { items, next } = await read(whole.url);
+    expect(next).toBeUndefined();
+    expect(items.map((i) => i.id)).toEqual([c, b, a]);
+    // Each as op list gives it, its text whole (up to WHOLE_CHARS).
+    expect(items[0]).toEqual((await call({ op: "list", id: c })).items[0]);
+    expect(items[2]).toMatchObject({ text: long, size: [...long].length });
+    expect(items[1]).toMatchObject({ text: huge.slice(0, WHOLE_CHARS), size: huge.length });
+
+    // Filters ride in the signed path: one item (harvest show), a card, a status, none.
+    expect((await read((await call({ op: "list", id: a, whole: true })).url)).items.map((i) => i.id)).toEqual([a]);
+    expect((await read((await call({ op: "list", card: "AUI-400", whole: true })).url)).items.map((i) => i.id)).toEqual([c]);
+    await call({ op: "mark", id: b, status: "invalid", note: "A test log." });
+    expect((await read((await call({ op: "list", status: "invalid", whole: true })).url)).items.map((i) => [i.id, i.status])).toEqual([[b, "invalid"]]);
+    expect((await read((await call({ op: "list", id: "h_nothing", whole: true })).url)).items).toEqual([]);
+    // What op list refuses, whole or not.
+    expect((await file.onWebhook(hook(JSON.stringify({ op: "list", status: "maybe", whole: true, text: "" })))).status).toBe(400);
+
+    // At a signed URL: GET or HEAD of /read/<its query> only. Anything else is the address's answer for nothing (404).
+    const path = new URL(whole.url).pathname;
+    expect((await signedGet(file, whole.url, "HEAD")).status).toBe(200);
+    for (const [url, method] of [
+      [whole.url, "POST"],
+      ["https://x/items", "GET"],
+      [`https://x/items/${a}`, "GET"],
+      ["https://x/url", "GET"],
+      [`https://x${path}x!`, "GET"],
+      ["https://x/read/bm90IGpzb24", "GET"],
+      ["https://x/read/", "GET"],
+    ] as const)
+      expect((await signedGet(file, url, method)).status, `${method} ${url}`).toBe(404);
+    // Without a signature (nobody, not signed): as before, sign in.
+    expect((await file.fetch(new Request(`https://actor.local${path}`))).status).toBe(401);
+    // Signed in, /read is nothing either: the page reads /items.
+    expect((await file.fetch(asOwner(path))).status).toBe(404);
+  });
+
+  it("reads a long listing in pages, each signing the next; with no address to sign at, op list answers its page", async () => {
+    const file = harvest();
+    let signed = 0;
+    platforms.get(file)!.signUrl = async (path) => `https://harvest.example${path}?appos-sig=${++signed}.mac`;
+    for (let i = 0; i < 150; i++) await file.onWebhook(hook(`item ${i}`, "text/plain"));
+    const first = (await (await file.onWebhook(hook(JSON.stringify({ op: "list", whole: true, text: "" })))).json()) as { url: string };
+    const seen: Listed[] = [];
+    let pages = 0;
+    for (let url: string | undefined = first.url; url; pages++) {
+      const page = (await (await signedGet(file, url)).json()) as { items: Listed[]; next?: string };
+      seen.push(...page.items);
+      url = page.next;
+    }
+    expect(pages).toBe(2);
+    expect(seen.map((i) => i.text)).toEqual(Array.from({ length: 150 }, (_, i) => `item ${149 - i}`));
+
+    // A file with no address (or a host without signed URLs): the page, 2,000 characters at a time, as before.
+    platforms.get(file)!.signUrl = async () => undefined;
+    const page = (await (await file.onWebhook(hook(JSON.stringify({ op: "list", whole: true, text: "" })))).json()) as { items: Listed[]; next?: number };
+    expect(page.items[0]!.text).toBe("item 149");
+    expect(page.next).toEqual(expect.any(Number));
+  });
+
   it("adds the mark and state_by columns to a file from before triage, once, and keeps its items", () => {
     const sql = memorySql();
     const exec = (q: string, ...b: unknown[]) => sql.exec(q, ...b).toArray();
@@ -307,25 +414,46 @@ function run(args: string[], env: Record<string, string>, stdin?: string): Promi
 
 /**
  * A Harvest file behind a local HTTP server, as its webhook URL reaches it: POSTs only, the answer cut at 2,000
- * characters. `listIgnoresId`: list as Harvest's build 3 does, every item whatever `id` says.
+ * characters. And as its address reaches it at a URL it signed: GETs of /signed/<path>?appos-sig=<n> for a signature
+ * it gave and that hasn't expired, as nobody (`reads`). `signs: false`: a file with no address to sign at.
+ * `listIgnoresId`: list as Harvest's build 3 does, every item whatever `id` says (nor `whole`).
  */
-async function serve(file: InstanceType<typeof Harvest>, { listIgnoresId = false } = {}) {
+async function serve(file: InstanceType<typeof Harvest>, { listIgnoresId = false, signs = true } = {}) {
   const seen: Record<string, unknown>[] = [];
+  const reads: string[] = [];
+  /** Each signature given: its path and when it expires. */
+  const sigs = new Map<string, { path: string; until: number }>();
   const server = createServer(async (req: IncomingMessage, res) => {
+    if (req.method === "GET") {
+      const url = new URL(req.url ?? "/", "http://x");
+      const sig = sigs.get(url.searchParams.get("appos-sig") ?? "");
+      const path = url.pathname.replace(/^\/signed/, "");
+      if (!sig || sig.path !== path || sig.until < Date.now() || req.headers.authorization) return void res.writeHead(401).end();
+      reads.push(path);
+      const answer = await signedGet(file, `https://actor.local${path}`);
+      res.writeHead(answer.status, { "content-type": "application/json" });
+      return void res.end(await answer.text());
+    }
     if (req.method !== "POST") return void res.writeHead(405).end();
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     let body = Buffer.concat(chunks).toString("utf8");
     const call = JSON.parse(body) as Record<string, unknown>;
     seen.push(call);
-    if (listIgnoresId && call.op === "list") body = JSON.stringify({ ...call, id: undefined });
+    if (listIgnoresId && call.op === "list") body = JSON.stringify({ ...call, id: undefined, whole: undefined });
     const answer = await file.onWebhook(new Request("https://actor.local/_webhook", { method: "POST", headers: { "content-type": req.headers["content-type"] ?? "" }, body }));
     res.writeHead(answer.status, { "content-type": "application/json" });
     res.end((await answer.text()).slice(0, 2000));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as { port: number };
-  return { url: `http://127.0.0.1:${port}/hook`, seen, close: () => server.close() };
+  platforms.get(file)!.signUrl = async (path, { ttlSeconds }) => {
+    if (!signs || listIgnoresId) return undefined;
+    const sig = String(sigs.size + 1);
+    sigs.set(sig, { path, until: Date.now() + ttlSeconds * 1000 });
+    return `http://127.0.0.1:${port}/signed${path}?appos-sig=${sig}`;
+  };
+  return { url: `http://127.0.0.1:${port}/hook`, seen, reads, close: () => server.close() };
 }
 
 describe("the harvest CLI", () => {
@@ -433,8 +561,9 @@ describe("the harvest CLI", () => {
       const before = at.seen.length;
       const shown = JSON.parse((await run(["show", id, "--json"], env)).out) as Listed;
       expect(shown).toEqual({ id, created: expect.any(String), status: "fixed", card: "AUI-458", repo: expect.any(String), text, size: text.length, note: "Fixed in the step list.", links: ["AUI-458"], changed: expect.any(String), changedBy: "agent" });
-      // One list call for it (by id), then its text's parts.
-      expect(at.seen.slice(before).map((c) => [c.op, c.id])).toEqual([["list", id], ...Array.from({ length: at.seen.length - before - 1 }, () => ["get", id])]);
+      // One webhook call for a URL to read it (by id) at, then one GET there.
+      expect(at.seen.slice(before)).toEqual([{ op: "list", id, whole: true, text: "" }]);
+      expect(at.reads).toHaveLength(1);
       const printed = await run(["show", id], env);
       expect(printed.err).toBe("");
       expect(printed.out).toBe(`${id}  fixed  AUI-458  ${shown.created.slice(0, 16).replace("T", " ")}\n  A whole log\n  ${"x".repeat(5000)}\n  -> fixed: Fixed in the step list. (AUI-458)\n\n`);
@@ -444,6 +573,52 @@ describe("the harvest CLI", () => {
       expect((await run(["show"], env)).code).toBe(2);
     } finally {
       at.close();
+    }
+  });
+
+  it("shows and lists a long item in two calls, and prints it as reading it in parts does", async () => {
+    const sql = memorySql();
+    const file = harvest(undefined, sql);
+    const signing = await serve(file);
+    const parts = await serve(harvest(undefined, sql), { signs: false });
+    try {
+      // Longer than the CLI prints (MAX_TEXT): its first 64 Ki characters, then how long it is.
+      const huge = `A huge log\n${"y".repeat(WHOLE_CHARS + 3000)}`;
+      const big = `A long log\n${'"quoted" 🙂 line\n'.repeat(2000)}`;
+      const hugeId = (await run(["-"], { HARVEST_URL: signing.url }, huge)).out.trim();
+      const bigId = (await run(["-", "--card", "AUI-504"], { HARVEST_URL: signing.url }, big)).out.trim();
+      for (let i = 0; i < 5; i++) await file.onWebhook(hook(`Item ${i}: ${"words ".repeat(40)}`, "text/plain"));
+
+      for (const id of [hugeId, bigId]) {
+        const calls = signing.seen.length;
+        const reads = signing.reads.length;
+        const shown = await run(["show", id], { HARVEST_URL: signing.url });
+        expect(shown.err).toBe("");
+        expect([signing.seen.length - calls, signing.reads.length - reads]).toEqual([1, 1]);
+        // Through a Harvest that can't sign: one call per 2,000 characters, and the same words.
+        const before = parts.seen.length;
+        const old = await run(["show", id], { HARVEST_URL: parts.url });
+        expect(parts.seen.length - before).toBeGreaterThan(9);
+        if (id === bigId) expect(shown.out).toBe(old.out);
+      }
+      const hugeShown = JSON.parse((await run(["show", hugeId, "--json"], { HARVEST_URL: signing.url })).out) as Listed;
+      expect(hugeShown).toMatchObject({ text: huge.slice(0, WHOLE_CHARS), size: huge.length });
+      const printed = (await run(["show", hugeId], { HARVEST_URL: signing.url })).out;
+      expect(printed.endsWith(`${"y".repeat(100)}\n  [… cut: ${huge.length} characters in all]\n\n`)).toBe(true);
+
+      const calls = signing.seen.length;
+      const reads = signing.reads.length;
+      const listed = await run(["list"], { HARVEST_URL: signing.url });
+      expect([signing.seen.length - calls, signing.reads.length - reads]).toEqual([1, 1]);
+      const oldList = await run(["list"], { HARVEST_URL: parts.url });
+      // The same, but for where a text over 64 Ki characters stops: now at exactly that many.
+      const drop = (out: string) => out.split("\n\n").filter((block) => !block.startsWith(hugeId));
+      expect(drop(listed.out)).toEqual(drop(oldList.out));
+      expect(listed.out).toContain(`${"y".repeat(100)}\n  [… cut: ${huge.length} characters in all]\n\n`);
+      expect(JSON.parse((await run(["list", "--json", "--card", "AUI-504"], { HARVEST_URL: signing.url })).out)).toEqual(JSON.parse((await run(["list", "--json", "--card", "AUI-504"], { HARVEST_URL: parts.url })).out));
+    } finally {
+      signing.close();
+      parts.close();
     }
   });
 

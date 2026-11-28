@@ -208,6 +208,7 @@ test("canvas: the launcher searches Home, opens at the viewport centre, and keys
   await expect(launcher).toBeVisible();
   await expect(launcher.getByRole("searchbox")).toBeFocused();
   await expect(launcher.getByRole("button", { name: "Recent files", exact: true })).toBeVisible();
+  await expect(launcher.getByRole("button", { name: "Draw", exact: true })).toBeVisible();
   await page.screenshot({ path: join(dir, "canvas-launcher.png"), animations: "disabled" });
   await page.keyboard.type("dra");
   const found = launcher.locator(".home .app-grid");
@@ -227,10 +228,12 @@ test("canvas: the launcher searches Home, opens at the viewport centre, and keys
   await page.getByTestId("canvas").focus();
   await page.keyboard.press("ControlOrMeta+k");
   await expect(launcher).toBeVisible();
-  // The Recent files button, then the apps.
+  // The Recent files button, then the apps. The grid shows once, whole: the
+  // installed apps never land ahead of the built-ins under the arrow keys.
   const items = launcher.locator(".home-view, .app-icon");
   await expect(items.first()).toHaveText("Recent files");
   await expect(items.nth(1)).toBeVisible();
+  expect(await items.nth(1).locator(".app-label").textContent()).toBe("Todo");
   await page.keyboard.press("ArrowDown");
   await expect(items.first()).toBeFocused();
   await page.keyboard.press("ArrowRight");

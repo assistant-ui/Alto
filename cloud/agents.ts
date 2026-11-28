@@ -5,6 +5,12 @@
 //
 // Every change hashes what it needs first and then reads and writes the grant with no await in between, so two
 // requests on the same Durable Object never interleave inside one (the runtime runs synchronous code to completion).
+//
+// A grant can also come from the person's workspace (docs/oauth.md, "Workspace"): attaching a file to an agent
+// connected to their workspace links a grant here (`workspace`, that workspace grant's id) with no code and no refresh
+// token. No token is ever issued for it; only the workspace's own forward, which names the workspace grant, may use it
+// (check), and it lives until the workspace, the Share sheet or the person losing their role ends it. The same class
+// keeps the workspace's own grants, in the person's Workspace.
 import type { Role } from "../src/lib/live-workers/model";
 import { OAUTH, capRole, newGrantId, newSecret, sha256B64, timingSafeEqual, type Via } from "./oauth";
 
@@ -34,10 +40,18 @@ export interface AgentGrant {
    * (OAuth 2.1 §4.3.1). At most OAUTH.spentRefresh (the oldest go; a client refreshing hourly keeps 30 days).
    */
   spent?: { hash: string; until: number }[];
+  /**
+   * Linked from the person's workspace: the id of the workspace grant whose agent reaches this file through
+   * <handle>/mcp. Such a grant has no code and no refresh token, and is usable only through that workspace grant.
+   */
+  workspace?: string;
 }
 
 /** What a client may see of a grant, and the Share sheet shows: no secrets. */
-export type AgentView = Pick<AgentGrant, "id" | "user" | "client" | "name" | "kind" | "via" | "role" | "resource" | "at" | "used">;
+export type AgentView = Pick<AgentGrant, "id" | "user" | "client" | "name" | "kind" | "via" | "role" | "resource" | "at" | "used"> & {
+  /** It reaches the file through its person's workspace. */
+  workspace?: true;
+};
 
 export interface Kv {
   get<T>(key: string): T | undefined;
@@ -66,8 +80,12 @@ export class AgentGrants {
     this.kv.put(PREFIX + g.id, g);
   }
 
-  /** A grant whose code was redeemed and whose refresh token (or, without one, last access token) can still live. */
+  /**
+   * A grant whose code was redeemed and whose refresh token (or, without one, last access token) can still live. A
+   * workspace's linked grant lives until it is revoked.
+   */
   #live(g: AgentGrant): boolean {
+    if (g.workspace !== undefined) return true;
     const t = this.now();
     if (g.codeUsed === undefined) return g.code !== undefined && g.code.expiresAt > t;
     if (g.refresh) return g.refresh.expiresAt > t;
@@ -77,7 +95,7 @@ export class AgentGrants {
   /** Every live grant, as the Share sheet shows them. */
   list(): AgentView[] {
     return this.#all()
-      .filter((g) => g.codeUsed !== undefined && this.#live(g))
+      .filter((g) => (g.codeUsed !== undefined || g.workspace !== undefined) && this.#live(g))
       .sort((a, b) => a.at - b.at)
       .map(view);
   }
@@ -104,6 +122,28 @@ export class AgentGrants {
     const { challenge, redirect, ...rest } = input;
     this.#put({ ...rest, id, at: this.now(), code: { hash, challenge, redirect, expiresAt: this.now() + OAUTH.codeS * 1000 } });
     return { grant: id, secret, evicted };
+  }
+
+  /**
+   * The person attached this file to an agent connected to their workspace (workspace grant `workspace`): a linked
+   * grant for that agent, with their role here now. The same workspace grant again gets the one it has, with the role
+   * brought up to date. As consent, it makes room (`evicted`).
+   */
+  link(input: Pick<AgentGrant, "user" | "client" | "name" | "kind" | "role" | "resource"> & { workspace: string }): { grant: AgentGrant; evicted: AgentGrant[] } {
+    const all = this.#all();
+    const had = all.find((g) => g.workspace === input.workspace && g.user === input.user && g.client === input.client);
+    if (had) {
+      const next: AgentGrant = { ...had, role: input.role, resource: input.resource, name: input.name };
+      this.#put(next);
+      return { grant: next, evicted: [] };
+    }
+    const evicted = all.filter((g) => !this.#live(g));
+    const mine = all.filter((g) => g.user === input.user && this.#live(g)).sort((a, b) => (a.used ?? a.at) - (b.used ?? b.at));
+    evicted.push(...mine.slice(0, Math.max(0, mine.length - OAUTH.grantsPerUser + 1)));
+    for (const g of evicted) this.kv.delete(PREFIX + g.id);
+    const grant: AgentGrant = { ...input, id: newGrantId(), via: "mcp", at: this.now() };
+    this.#put(grant);
+    return { grant, evicted };
   }
 
   /**
@@ -170,12 +210,14 @@ export class AgentGrants {
 
   /**
    * Whether a token of grant `id` may be used now by `user` through `client` for `resource` (its aud): the grant is
-   * redeemed, still lives, and is that person's, that client's, for that resource. Notes the use (at most once a
-   * minute).
+   * redeemed, still lives, and is that person's, that client's, for that resource. `workspace`: the request is the
+   * workspace's forward for that workspace grant, and only a grant linked from it passes; without it, a linked grant
+   * never does. Notes the use (at most once a minute).
    */
-  check(id: string, user: string, client: string, resource: string): AgentGrant | undefined {
+  check(id: string, user: string, client: string, resource: string, workspace?: string): AgentGrant | undefined {
     const g = this.get(id);
-    if (!g || g.codeUsed === undefined || g.user !== user || g.client !== client || g.resource !== resource || !this.#live(g)) return undefined;
+    if (!g || g.user !== user || g.client !== client || g.resource !== resource || !this.#live(g)) return undefined;
+    if (g.workspace !== workspace || (workspace === undefined && g.codeUsed === undefined)) return undefined;
     if ((g.used ?? 0) < this.now() - 60_000) this.#put({ ...g, used: this.now() });
     return g;
   }
@@ -226,5 +268,6 @@ export function view(g: AgentGrant): AgentView {
     resource: g.resource,
     at: g.at,
     ...(g.used !== undefined ? { used: g.used } : {}),
+    ...(g.workspace !== undefined ? { workspace: true as const } : {}),
   };
 }

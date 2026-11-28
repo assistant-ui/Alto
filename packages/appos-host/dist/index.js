@@ -716,7 +716,7 @@ function parseOpenWeb(v) {
 	if (!Number.isSafeInteger(max) || max < 1) return { error: "appos.openWeb.maxBody must be a whole number of bytes." };
 	return { maxBody: Math.min(max, OPEN_WEB_MAX_BODY) };
 }
-/** Validates appos.actors, appos.server, appos.network and appos.openWeb; never throws. */
+/** Validates appos.actors, appos.server, appos.network, appos.openWeb and appos.mcp; never throws. */
 function parseBackend(appos) {
 	const out = {};
 	const net = appos.network;
@@ -748,6 +748,10 @@ function parseBackend(appos) {
 		const open = parseOpenWeb(appos.openWeb);
 		if ("error" in open) out.backendError = open.error;
 		else out.openWeb = open;
+	}
+	if ("mcp" in appos && !out.backendError) {
+		if (appos.mcp === true) out.mcp = true;
+		else out.backendError = "appos.mcp must be true: each file serves MCP at its address + /mcp (onMcp).";
 	}
 	return out;
 }
@@ -1324,13 +1328,15 @@ function embedApp(iframe, options) {
 			if (bundle.signed) send({
 				type: "appos:load",
 				bundle: copy,
-				hash: bundle.hash
+				hash: bundle.hash,
+				ack: true
 			}, [copy]);
 			else send({
 				type: "appos:load-url",
 				bundle: copy,
 				url: bundle.id,
-				hash: bundle.hash
+				hash: bundle.hash,
+				ack: true
 			}, [copy]);
 		};
 		const onMessage = (event) => {
@@ -1344,7 +1350,8 @@ function embedApp(iframe, options) {
 					send(colorSchemeMessage(scheme));
 					send({
 						type: "appos:open",
-						hash: bundle.hash
+						hash: bundle.hash,
+						ack: true
 					});
 					return;
 				case "appos:need-bundle":
@@ -1352,6 +1359,7 @@ function embedApp(iframe, options) {
 					return;
 				case "appos:loaded":
 					expectAppLoad = true;
+					send({ type: "appos:loaded:reply" });
 					return;
 				case "appos:location":
 					send(colorSchemeMessage(scheme));

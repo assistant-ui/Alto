@@ -30,6 +30,20 @@ claude mcp add --transport http appos "$APPOS_URL/__appos/mcp" \
   --header "Authorization: Bearer $APPOS_TOKEN"
 ```
 
+## Your workspace over MCP
+
+One MCP server for all the files you give an agent, at your handle: `https://appos.assistant-ui.workers.dev/<handle>/mcp`.
+
+```sh
+claude mcp add --transport http appos https://appos.assistant-ui.workers.dev/<handle>/mcp
+```
+
+- The agent signs in through appOS the first time, and you allow it once, for your workspace. It reaches no file until you attach one to it (`POST /api/cloud/workspace/files` for now; there is no page for it yet).
+- Each attached file's tools show up as `<file>.<tool>`, such as `friction.post` for a Harvest file named Friction. `list_files`, `describe` and `call` reach them by name, for clients that would rather not load every tool.
+- Every call runs in that file as you, with your role there. Each file's Share sheet lists the agent; revoke it there to take that file away.
+- Each tool's description starts with the file it comes from (`[friction] From the file "Friction" (Harvest) in your workspace.`). A file writes the rest, so attach only files whose tools you'd let your agent read.
+- `GET https://…/<handle>/agent` tells a CLI where the server is: `{ "surface": "mcp", "mcp": "…/<handle>/mcp" }`.
+
 ## Documents
 
 Markdown documents you and an agent both edit, such as specs. Each is a live file of the Markdown app in the appOS cloud: its link opens it in any appOS, and an open copy shows every write at once. The dev server runs these tools itself, so no appOS tab needs to be open: `list_documents`, `read_document`, `write_document`, `create_document`, `add_document`. The same calls are plain JSON at `$APPOS_URL/__appos/api/documents` with the same token.

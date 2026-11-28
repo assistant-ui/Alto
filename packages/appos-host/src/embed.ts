@@ -7,10 +7,11 @@
 //
 // Wire (sandbox/src/boot.ts has the boot side, src/lib/sandbox.ts appOS's):
 //   boot -> host  appos:ready
-//   host -> boot  appos:open { hash }        the origin may hold it already
+//   host -> boot  appos:open { hash, ack }   the origin may hold it already
 //   boot -> host  appos:need-bundle
-//   host -> boot  appos:load { bundle, hash }   (unsigned: appos:load-url { bundle, url, hash })
-//   boot -> host  appos:loaded { identity }, then navigates to the app
+//   host -> boot  appos:load { bundle, hash, ack }   (unsigned: appos:load-url { bundle, url, hash, ack })
+//   boot -> host  appos:loaded { identity }
+//   host -> boot  appos:loaded:reply         `ack`: the boot page waits for it, then navigates to the app
 //   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
 //   host -> frame appos:color-scheme { scheme }  after appos:ready, after each
 //                 app page's appos:location, and on every change
@@ -296,8 +297,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     post = send;
     const sendBundle = () => {
       const copy = bundle.bytes.slice(0);
-      if (bundle.signed) send({ type: "appos:load", bundle: copy, hash: bundle.hash }, [copy]);
-      else send({ type: "appos:load-url", bundle: copy, url: bundle.id, hash: bundle.hash }, [copy]);
+      if (bundle.signed) send({ type: "appos:load", bundle: copy, hash: bundle.hash, ack: true }, [copy]);
+      else send({ type: "appos:load-url", bundle: copy, url: bundle.id, hash: bundle.hash, ack: true }, [copy]);
     };
 
     const onMessage = (event: MessageEvent) => {
@@ -310,13 +311,14 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
           clearTimeout(silent);
           // First, so the boot page keeps it for the app's first paint.
           send(colorSchemeMessage(scheme));
-          send({ type: "appos:open", hash: bundle.hash });
+          send({ type: "appos:open", hash: bundle.hash, ack: true });
           return;
         case "appos:need-bundle":
           sendBundle();
           return;
         case "appos:loaded":
           expectAppLoad = true;
+          send({ type: "appos:loaded:reply" });
           return;
         case "appos:location":
           // A new app page (or a route change): it may have missed a change.

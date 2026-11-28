@@ -2,7 +2,8 @@
 // state each one is triaged to. The file is the one place they live.
 //
 // Two triage them: a person on the page (list), and an agent through the
-// webhook URL or the file's MCP server (listed and part to read). Every door
+// webhook URL or the file's MCP server (listed and part to read; whole, at a
+// URL the webhook signed). Every door
 // marks the same way (parseMark, mark): each status but keep says why, in a
 // note, and fixed also says where, in a link.
 
@@ -20,6 +21,12 @@ export const MAX_BYTES = 1024 * 1024;
 export const PREVIEW_CHARS = 4000;
 /** The most of a webhook answer its sender gets (docs/backend.md, "Webhooks"): what an agent's calls fit in. */
 export const ANSWER_CHARS = 2000;
+/** How much of each item's text a signed read carries (index.ts): the CLI prints up to this much (its MAX_TEXT). */
+export const WHOLE_CHARS = 64 * 1024;
+/** A signed read's page: whole items while its JSON fits in this, and always one. */
+export const READ_CHARS = 2_000_000;
+/** Rows whole() reads for one page. */
+const WHOLE_ROWS = 100;
 /** An agent's note on its mark, and its links (a PR, a card): short, so a list's answer has room for text. */
 export const NOTE_CHARS = 500;
 export const MAX_LINKS = 3;
@@ -251,6 +258,24 @@ export class Items {
     }
     // Every row read fit: there may be older ones.
     return rows.length === LISTED_ROWS ? { items, next: Number(rows[rows.length - 1]!.seq) } : { items };
+  }
+
+  /**
+   * A page of a signed read (index.ts): newest first, each text's first `chars` (code points, as `size` counts), as
+   * many items as fit in `budget` characters of JSON, and always one. `next` as listed()'s: pass it as `before`.
+   */
+  whole(query: Query, chars: number, budget: number): { items: Listed[]; next?: number } {
+    const rows = this.#select(query, chars, WHOLE_ROWS + 1);
+    const items: Listed[] = [];
+    let used = 0;
+    for (const [i, row] of rows.entries()) {
+      const item = listedOf(row);
+      used += JSON.stringify(item).length + 1;
+      // The next page starts with it.
+      if (i === WHOLE_ROWS || (items.length > 0 && used > budget)) return { items, next: Number(row.seq) + 1 };
+      items.push(item);
+    }
+    return { items };
   }
 
   /** An item's text from character `from` (code points, as `size` counts), as much as fits in `chars` of JSON. */

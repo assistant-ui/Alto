@@ -125,7 +125,7 @@ describe("an agent's request (docs/oauth.md)", () => {
     const a = new Agentish(ctx, {});
     a.__apposAttach({}, INFO);
     const grant = "G".repeat(16);
-    const out = await (await a.fetch(new Request("https://actor.invalid/mcp", { headers: { "x-appos-user": "ada", "x-appos-roles": "editor", "x-appos-via": "mcp", "x-appos-grant": grant } }))).json();
+    const out = await (await a.fetch(new Request("https://actor.invalid/notes", { headers: { "x-appos-user": "ada", "x-appos-roles": "editor", "x-appos-via": "mcp", "x-appos-grant": grant } }))).json();
     expect(out.caller).toEqual({ user: "ada", roles: ["editor"], role: "editor", via: "mcp" });
     expect(out.principal.claims).toEqual({ app: "did:key:zApp", roles: ["editor"], via: "mcp" });
     expect(tagged[0]).toEqual(["mine", "appos.user:ada", `appos.grant:${grant}`]);

@@ -97,9 +97,9 @@ test.describe("an agent's token", () => {
   });
 
   test("wrong audience: a token for file A is nothing at file B, at a sibling with a longer name, or outside its path", async () => {
-    const a = await ownedFile();
+    const a = await ownedFile({ mcp: true });
     const got = await connect(a.shell, `${a.address}/mcp`);
-    expect((await get(`${a.address}/mcp/x`, bearer(got.access))).status).toBe(200);
+    expect(await (await get(`${a.address}/mcp`, bearer(got.access))).json()).toMatchObject({ mcp: true, path: "/mcp" });
     const b = await ownedFile();
     const refusedAt = async (url: string) => {
       const r = await challenge(url, { headers: bearer(got.access) });
@@ -109,6 +109,8 @@ test.describe("an agent's token", () => {
     await refusedAt(`${b.address}/mcp`);
     await refusedAt(`${a.address}/echo`);
     await refusedAt(a.address);
+    // A token for the MCP server is for /mcp alone: not under it, and not another spelling of it.
+    for (const path of ["/mcp/x", "/MCP", "/Mcp/x", "/%6dcp", "/%4dCP/anything", "/mcp/"]) await refusedAt(`${a.address}${path}`);
     // Same owner, a file whose name only starts like it: its own address, never under A's.
     const longer = (await a.owner.json(`/actors/Probe?name=${encodeURIComponent(`${a.name}-2`)}`, { method: "POST" })).body.id as string;
     expect((await a.owner.json(`/actor/${longer}/claims`)).status).toBe(200);
@@ -118,6 +120,14 @@ test.describe("an agent's token", () => {
     const whole = await connect(a.shell, a.address);
     expect((await get(`${a.address}/echo`, bearer(whole.access))).status).toBe(200);
     expect((await get(`${a.address}/_members`, bearer(whole.access))).status).toBe(401);
+    // The file's token reaches its MCP server at /mcp, and every other spelling of that segment is the platform's
+    // too: never fetch().
+    expect((await (await get(`${a.address}/mcp`, bearer(whole.access))).json()).mcp).toBe(true);
+    for (const path of ["/mcp/x", "/MCP", "/Mcp/x", "/%6dcp", "/%4dCP/anything", "/mcp/"]) {
+      const r = await get(`${a.address}${path}`, bearer(whole.access));
+      expect(r.status, path).toBe(404);
+      expect(await r.json(), path).toMatchObject({ error: "no-mcp" });
+    }
   });
 
   test("expired, tampered, foreign and app tokens are all the same 401", async () => {

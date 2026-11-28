@@ -64,7 +64,9 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
 | `host` | `call(name, payload)` → the host's JSON answer: the host's own services for this app, by name. Undefined where the host offers none (the cloud offers none), so an app checks for it. A host that offers calls attaches the LiveWorker with `info.hostCalls: true` and answers `platform.hostCall(name, payload)`; names and payloads are between that host and the app, JSON only. For a name it does not offer, a host answers `{ refused: "unknown_call", message: "This host has no <name>." }` and never throws, so an app can tell a missing service from a failed one (the Board app answers its own caller `capability_off`) |
 
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
-  `onWebhook(request)`. `onUpgrade` runs once per move to a higher build, before anything else reaches that build,
+  `onWebhook(request)`, and `onMcp(request)` for every request at `/mcp`: the platform module hands it there (never
+  to `fetch()`), with the caller, and only with a verified one. A host answers `/mcp` with 404 `no-mcp` for a build
+  that doesn't declare `appos.mcp`, and `GET /agent` for one that does (docs/backend.md, "MCP"). Kit version 11. `onUpgrade` runs once per move to a higher build, before anything else reaches that build,
   whichever request comes first; `from` is the build that last ran. A host keeps that build in its own durable state
   (not with the request that moved it) and runs the hook again before the next call when it throws. A LiveWorker's
   first build runs none.
@@ -165,7 +167,7 @@ nothing.
   - A CLI can't make a LiveWorker or start one that never ran (409 `not-started`).
 - **Errors** are `{ error, message }` with these codes on every host: `signed-out`, `bad-token`,
   `wrong-origin`, `browser`, `not-member`, `no-actor`, `not-started`, `bundle-unknown`, `storage-full`,
-  `too-big`, `rate-limited`.
+  `too-big`, `rate-limited`, `no-mcp`.
 
 ## 4. Webhooks
 
@@ -233,6 +235,8 @@ behave as before.
 | `appos:badge` | app page → shell | `{ type: "appos:badge", count }`, `count` a whole number ≥ 0 | A count for the shell to show on the app's tile or tab (unread items); `0` clears it. The SDK sends it with `appos.setBadge(count)` (a `RangeError` for anything but a whole number ≥ 0). No reply. A shell may show it or ignore it; appOS takes it and shows nothing yet. |
 | `appos:error-report` | app page → shell | `{ type: "appos:error-report", report }`, `report` a plain object with a string `code` | An error the app's page reports so its shell can file it: the Board page sends one for each error the person was shown and each uncaught error, rejection and render error, deduplicated in the page (board-ui `page-errors.ts` has the report's fields; it carries codes, never what people typed). No reply. The shell decides where it goes: nomOS files it into its error list; appOS has no error store, so it logs it to the console and to the app's log (the Dev page). |
 | `appos:key` | app page → shell | `{ type: "appos:key", key, code, meta, ctrl, alt, shift }`: `key` and `code` as the `KeyboardEvent` has them, the rest booleans | A key with ⌘ or Ctrl held that the app didn't take, so the shell can act on its own shortcuts (back, forward, its menus) while focus is in the app. The sandbox's script sends it for every app: a trusted `keydown` with `metaKey` or `ctrlKey`, still not `defaultPrevented` once the app's own handlers ran (it looks a task later). Never plain typing: not for a key without ⌘ or Ctrl (⌥ alone types characters on a Mac), AltGr, a modifier on its own, a key repeat, or a key during composition. An app that handles a shortcut calls `preventDefault()` and the shell hears nothing. No reply. A shell may act on it or ignore it; appOS ignores it. |
+| `appos:keep` | app page → shell | `{ type: "appos:keep", key, value }`: `key` 1–256 characters without control characters; `value` a string, a `Blob`, or `null` | Keep `value` under `key` for this app, on this device, or drop it (`null`). An app runs on its own origin, another site than its shell, and WebKit (Safari, every iOS web view) keeps a cross-site frame's `localStorage` and IndexedDB in memory only: a reload finds them, a restart of Safari or of the app doesn't. The shell's page is first-party, so what it keeps lasts. The app tells it what must survive (the Board: its replies on their way, the files they wait to upload, its draft, its view's choices). The shell keeps it per app and sends it nowhere. A string up to 1M characters, a `Blob` up to 10 MB (50 MB of them per app), up to 500 keys: past a limit nothing is kept, and the value kept before under that key is dropped, so an older copy never comes back in its place. Messages are handled in the order they came. No reply. appOS keeps it in its own IndexedDB (`src/lib/kept.ts`) and forgets it with the app's data; nomOS's dashboard keeps it with its other device copies, which signing out clears. |
+| `appos:keep-ask` | app page → shell | `{ type: "appos:keep-ask", id, keys? }` | What the shell kept for this app: `{ values }`, every string (no `keys`), or the values of up to 50 `keys`, `Blob`s too. Answered after every `appos:keep` sent before it. A shell that can't keep anything on this device answers an error; one that doesn't know the message never answers, and the app keeps nothing with it. The app asks as it starts, sends nothing before the answer, and takes a value back only where its own storage had none. |
 | `markSpace` | shell → app, in the `appos:hello` reply | `markSpace?: number`, CSS px ≥ 0 | How much of the start of the app's header the shell's own chrome covers (a host page's mark over the frame), so the app pads its header by it. Absent means 0. The SDK reads it with `appos.markSpace()` (0 when absent, not a finite number ≥ 0, or outside a shell). A shell with no such chrome leaves it out; appOS does. |
 
 ## Where each host stands
@@ -261,5 +265,7 @@ Still to do there, each against this page and none of it in an app:
 - the auth adapter (`singleUserAuth`, with a page that approves device codes behind the host's own sign-in)
   and the CLI token route and URL;
 - `_members`, `_invite`, `_join`, `_profiles`, Trash (`_restore`, `_purge`).
+- MCP: kit version 11's platform module already hands `/mcp` to `onMcp`; the host's part is the `appos.mcp` check
+  (404 `no-mcp`) and `GET /agent`.
 - names and folders (docs/backend.md, "Files and folders"): `title` and `folder` on `GET /files`, the host's folders, and
   rename, move and folder changes with the same rules; until then the Files app lists its files at the top.

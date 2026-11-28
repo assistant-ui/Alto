@@ -61,7 +61,12 @@ export interface ManifestInfo {
      * web"), with the largest request body such a request may carry. Declaring it opens nothing.
      */
     openWeb?: OpenWebInfo;
-    /** Why appos.actors, appos.server, appos.network or appos.openWeb was refused. */
+    /**
+     * appos.mcp: true when each of the app's files serves an MCP server for agents at its address + /mcp, the
+     * LiveWorker's onMcp(request) (docs/backend.md, "MCP"). The manifest is the registration.
+     */
+    mcp?: true;
+    /** Why appos.actors, appos.server, appos.network, appos.openWeb or appos.mcp was refused. */
     backendError?: string;
     /**
      * appos.network: the hosts the LiveWorkers may fetch (https only), or "none".
@@ -113,8 +118,9 @@ export declare const OPEN_WEB_MAX_BODY: number;
 export declare function parseOpenWeb(v: unknown): OpenWebInfo | {
     error: string;
 };
-/** Validates appos.actors, appos.server, appos.network and appos.openWeb; never throws. */
-export declare function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server" | "openWeb">;
+type BackendFields = "backend" | "backendError" | "network" | "actors" | "server" | "openWeb" | "mcp";
+/** Validates appos.actors, appos.server, appos.network, appos.openWeb and appos.mcp; never throws. */
+export declare function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, BackendFields>;
 /** A channel name: lowercase, like "beta" or "dev". */
 export declare const CHANNEL_NAME: RegExp;
 /** The channel appos.update is. */

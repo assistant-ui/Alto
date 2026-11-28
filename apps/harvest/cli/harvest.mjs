@@ -16,8 +16,11 @@
 // A post's text is one quoted argument (or stdin): a bare first word that
 // reads like a command (`harvest show h_x`) is refused, not posted; after
 // `--` everything is text.
-// list, show and mark go to the same address: a webhook answers at most 2,000
-// characters, so list reads page by page (backend/index.ts).
+// list, show and mark go to the same address. A webhook answers at most 2,000
+// characters and takes 120 calls a minute, so list and show ask it for a URL
+// Harvest signs for that one read, good for a minute, and GET the whole of it
+// there: two calls whatever the size (backend/index.ts, `whole`). A Harvest
+// from before that answers the first page instead, and they read page by page.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -123,14 +126,18 @@ async function post(text, card) {
   process.stdout.write(`${got || id}\n`);
 }
 
+const nextMinute = (what) => {
+  process.stderr.write(`Harvest takes ${what} a minute: waiting for the next minute.\n`);
+  return new Promise((r) => setTimeout(r, 61_000 - (Date.now() % 60_000)));
+};
+
 /** A triage call. `text: ""` makes a Harvest from before triage refuse it (400) instead of keeping it as an item. */
 async function triage(call) {
   for (let tries = 0; ; tries++) {
     const res = await send(JSON.stringify({ ...call, text: "" }));
     const answer = await res.text();
     if (res.status === 429 && tries < 3) {
-      process.stderr.write("Harvest takes 120 calls a minute: waiting for the next minute.\n");
-      await new Promise((r) => setTimeout(r, 61_000 - (Date.now() % 60_000)));
+      await nextMinute("120 calls");
       continue;
     }
     let body;
@@ -157,6 +164,40 @@ function since(when, flag = "since") {
   return Number.isNaN(at) ? die(`--${flag} is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${when}.`, 2) : at;
 }
 
+/** A GET of a URL Harvest signed for a read: no sign-in, and not a webhook call. */
+async function signed(url) {
+  for (let tries = 0; ; tries++) {
+    let res;
+    try {
+      res = await fetch(url, { headers: { accept: "application/json" } });
+    } catch (e) {
+      die(`Couldn't reach Harvest: ${e.cause?.message ?? e.message}`);
+    }
+    const answer = await res.text();
+    if (res.status === 429 && tries < 3) {
+      await nextMinute("600 reads");
+      continue;
+    }
+    if (!res.ok) die(`Harvest answered ${res.status}: ${answer.slice(0, 300)}`);
+    try {
+      return JSON.parse(answer);
+    } catch {
+      die(`Harvest answered something that isn't JSON: ${answer.slice(0, 300)}`);
+    }
+  }
+}
+
+/** Every item of a signed read, page by page: each page's answer has the next one's URL. Texts come whole, up to MAX_TEXT. */
+async function readSigned(url) {
+  const items = [];
+  for (let next = url; next; ) {
+    const page = await signed(next);
+    items.push(...page.items);
+    next = page.next;
+  }
+  return items;
+}
+
 /** A text too long for one answer comes cut: read the rest, up to MAX_TEXT. */
 async function readRest(item) {
   while (chars(item.text) < Math.min(item.size, MAX_TEXT)) {
@@ -177,33 +218,37 @@ function print(items) {
 }
 
 async function list({ status, card, since: after, changedSince, json }) {
-  const items = [];
-  let before;
-  do {
-    const page = await triage({ op: "list", status, card, since: after, changedSince, before });
-    items.push(...page.items);
-    before = page.next;
-  } while (before !== undefined);
-  for (const item of items) await readRest(item);
+  const query = { op: "list", status, card, since: after, changedSince };
+  let page = await triage({ ...query, whole: true });
+  let items;
+  if (page.url) items = await readSigned(page.url);
+  else {
+    // A Harvest from before signed reads: its first page, then the rest 2,000 characters at a time.
+    items = [...page.items];
+    while (page.next !== undefined) {
+      page = await triage({ ...query, before: page.next });
+      items.push(...page.items);
+    }
+    for (const item of items) await readRest(item);
+  }
   if (json) return void process.stdout.write(`${JSON.stringify(items, null, 2)}\n`);
   if (!items.length) return void process.stderr.write("No items.\n");
   print(items);
 }
 
-/** One item by id. A Harvest from before list took `id` lists everything: then this reads pages until it finds it. */
+/** One item by id: a signed read of just it. */
 async function show(id, { json }) {
-  let before;
-  do {
-    const page = await triage({ op: "list", id, before });
-    const item = page.items.find((i) => i.id === id);
-    if (item) {
-      await readRest(item);
-      if (json) return void process.stdout.write(`${JSON.stringify(item, null, 2)}\n`);
-      return print([item]);
-    }
-    before = page.next;
-  } while (before !== undefined);
-  die(`No item ${id} in this Harvest.`);
+  let page = await triage({ op: "list", id, whole: true });
+  let item;
+  if (page.url) item = (await readSigned(page.url)).find((i) => i.id === id);
+  else {
+    // A Harvest from before signed reads. One from before list took `id` lists everything: then this reads pages until it finds it.
+    while (!(item = page.items.find((i) => i.id === id)) && page.next !== undefined) page = await triage({ op: "list", id, before: page.next });
+    if (item) await readRest(item);
+  }
+  if (!item) die(`No item ${id} in this Harvest.`);
+  if (json) return void process.stdout.write(`${JSON.stringify(item, null, 2)}\n`);
+  print([item]);
 }
 
 async function main(argv) {

@@ -7,7 +7,7 @@
 //
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "16";
+export const RUNTIME_VERSION = "17";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -22,6 +22,7 @@ export const RESERVED_METHODS = [
   "onUpgrade",
   "onWebhook",
   "onAccess",
+  "onMcp",
 ];
 
 /**
@@ -318,6 +319,14 @@ function wrap(Base, name) {
         return als.run({ user: undefined, roles: [], webhook: true }, () => this.onWebhook(clean));
       }
       const stamp = stampOf(request.headers);
+      // The file's MCP server (appos.mcp; docs/backend.md, "MCP"): the platform's /mcp reaches onMcp(request), never
+      // fetch(), and only with a caller the platform verified. The supervisor refuses it for a build that doesn't
+      // declare appos.mcp, and every other spelling of the segment (/MCP, /mcp/x) before it gets here.
+      if (new URL(request.url).pathname === "/mcp") {
+        if (typeof this.onMcp !== "function") return Response.json({ error: "no-mcp", message: "This backend has no onMcp(request)." }, { status: 404 });
+        if (!stamp) return Response.json({ error: "signed-out", message: "Sign in through appOS." }, { status: 401 });
+        return als.run(stamp, () => this.onMcp(request));
+      }
       const handler = super.fetch;
       if (typeof handler !== "function") return new Response("This backend has no fetch handler.", { status: 501 });
       // A GET or HEAD at a URL this LiveWorker signed (the supervisor's own header): no user.

@@ -31,6 +31,7 @@ import { serveVoice } from "./capabilities/voice";
 import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-scheme";
 import { forwardFramePinch } from "./frame-pinch";
 import { openExternal } from "./external-link";
+import { ask as askKept, forgetKept, keep } from "./kept";
 
 /** Where each live file was opened from, when it was a share link: sign-in comes back there. */
 export const launchLinks = new Map<string, string>();
@@ -290,9 +291,10 @@ export function eraseOrigin(app: Pick<InstalledApp, "key" | "sandbox">): Promise
   });
 }
 
-/** Erases an app origin's data, and forgets what the sandbox held, for live-files.ts. */
+/** Erases an app origin's data, and forgets what the sandbox held and what the shell kept for it, for live-files.ts. */
 export async function eraseAppData(app: Pick<InstalledApp, "id" | "key" | "sandbox">): Promise<void> {
   await eraseOrigin(app);
+  await forgetKept(app.id);
   await updateApp(app.id, { sandbox: undefined });
 }
 
@@ -446,31 +448,32 @@ export function launch(
 
     switch (data?.type) {
       case "appos:ready":
-        // First, so the boot page keeps it for the app's first paint.
+        // First, so the boot page keeps it for the app's first paint. `ack`: this shell answers appos:loaded.
         sendScheme();
         hash ??= await sha256Hex(app.bundle);
         if (disposed) return;
         if (app.remote) {
           // An app from a URL: the boot page checks the origin is its URL's.
-          post({ type: "appos:remote", url: app.remote.url, start: app.remote.start, path: startPath });
+          post({ type: "appos:remote", url: app.remote.url, start: app.remote.start, path: startPath, ack: true });
         } else if (takeover) {
           path = "boot-transfer";
           const bundle = app.bundle.slice(0);
-          post({ type: "appos:load", bundle, hash, path: startPath, takeover: true }, [bundle]);
+          post({ type: "appos:load", bundle, hash, path: startPath, takeover: true, ack: true }, [bundle]);
         } else {
-          post({ type: "appos:open", hash, path: startPath });
+          post({ type: "appos:open", hash, path: startPath, ack: true });
         }
         break;
       case "appos:need-bundle": {
         path = "boot-transfer";
         // Copy, so the stored bundle is not detached by the transfer.
         const bundle = app.bundle.slice(0);
-        post({ type: "appos:load", bundle, hash, path: startPath }, [bundle]);
+        post({ type: "appos:load", bundle, hash, path: startPath, ack: true }, [bundle]);
         break;
       }
       case "appos:loaded":
-        // The boot page is about to navigate to the app.
+        // The boot page navigates to the app once it hears back.
         expectAppLoad = true;
+        post({ type: "appos:loaded:reply" });
         if (data.identity) onIdentity?.(data.identity);
         if (persist && data.hash && data.primaryPath) {
           void updateApp(app.id, {
@@ -634,6 +637,22 @@ export function launch(
         // A ⌘/Ctrl key the app didn't take (the sandbox's script): a shell may act on it as its own
         // shortcut. appOS has none for it yet; it takes it and answers nothing.
         break;
+      case "appos:keep":
+        // What the app's page keeps on this device, kept here too (src/lib/kept.ts): WebKit keeps the storage of an
+        // app's origin, another site than the shell's, only while Safari or the app runs. No reply.
+        void keep(app.id, event.data as Record<string, unknown>);
+        break;
+      case "appos:keep-ask": {
+        // What this shell kept for the app: its strings, or the values of the keys named. Refused when this device's
+        // storage can't keep anything, so the page keeps nothing with the shell.
+        const msg = event.data as { id?: unknown; keys?: unknown };
+        const id = typeof msg.id === "string" ? msg.id : "";
+        askKept(app.id, msg).then(
+          (values) => post({ type: "appos:keep-ask:reply", id, values }),
+          () => post({ type: "appos:keep-ask:reply", id, error: "unavailable", message: "This device's storage can't keep it." }),
+        );
+        break;
+      }
       case "appos:open-settings": {
         const msg = event.data as { id?: unknown };
         window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));

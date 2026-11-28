@@ -1,6 +1,48 @@
 {
   "versions": [
     {
+      "version": "0.0.18",
+      "build": 18,
+      "src": "codestorage-0.0.18-18.swbn",
+      "hash": "b7f82c9d55f525f0ef94f7a9255ec1d88954667c9bfd5a5c5e88fa80bae0e19cd09f66945a26ba8abff5dee22ae4a123be9b627a103319aa5beda18ab8e352ab"
+    },
+    {
+      "version": "0.0.17",
+      "build": 17,
+      "src": "codestorage-0.0.17-17.swbn",
+      "hash": "704c643a955ee140d9b5a7e509d27507076bcff183e7238160dec1986dbcd9da2eaeb25759720f9c841b07e460f556ce3fde9a59846727063b4a1459075b7661"
+    },
+    {
+      "version": "0.0.16",
+      "build": 16,
+      "src": "codestorage-0.0.16-16.swbn",
+      "hash": "f548f27ac5df242c9eec69bcd2fff8947537df42914615b7a000890e81d1e6500f3387958a190f0a459791b9a16e6f249238524790ddea6b03989330ea82eac2"
+    },
+    {
+      "version": "0.0.15",
+      "build": 15,
+      "src": "codestorage-0.0.15-15.swbn",
+      "hash": "5c11dd413bb9741d7c0dfe7f8c60a31fc4359e81eecb0967c86d0e2ee027320ce43aa083953867fad34fc63848eb131334b2cc049f2477d96a80338489487ff9"
+    },
+    {
+      "version": "0.0.14",
+      "build": 14,
+      "src": "codestorage-0.0.14-14.swbn",
+      "hash": "443de241ae77e6fcfb0180c4de1be703490c5dbf1d624b0c50db399c154305213083d572589368818fa444ab3d2a0b8947cfbcfa2443b4c56ff0809495e7e873"
+    },
+    {
+      "version": "0.0.13",
+      "build": 13,
+      "src": "codestorage-0.0.13-13.swbn",
+      "hash": "194a502906fdaec5ca0985eca596c7dcf7fa173ef799a0a4462014eb22436f7512657d3d519468e412047a2eeccb9c692ca125ea0039d63f75655b2423572c58"
+    },
+    {
+      "version": "0.0.12",
+      "build": 12,
+      "src": "codestorage-0.0.12-12.swbn",
+      "hash": "32e40ec8074ab98a604cb69953dd6e06240b892cfa4c4a04d24904dd61beabaa14b83dd442dd331036cc7c9aa6acd31eaf3655dff60af7938191466b5ecdf1f0"
+    },
+    {
       "version": "0.0.11",
       "build": 11,
       "src": "codestorage-0.0.11-11.swbn",

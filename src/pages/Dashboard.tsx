@@ -409,8 +409,12 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
           )}
         </span>
       </div>
-      {/* The apps first; a search (the canvas launcher's "Search apps and files") finds files too. */}
-      {(view === "apps" || q) && appItems.length > 0 && <AppGrid items={appItems} className={view === "apps" ? "home-grid" : "home-found"} />}
+      {/* The apps first; a search (the canvas launcher's "Search apps and files") finds files too.
+          It waits for this device's apps: the built-ins alone would show first and then move
+          when the apps land ahead of them, under the launcher's arrow keys and Enter. */}
+      {(apps || error) && (view === "apps" || q) && appItems.length > 0 && (
+        <AppGrid items={appItems} className={view === "apps" ? "home-grid" : "home-found"} />
+      )}
       {apps && view === "apps" && !q && apps.size === 0 && <p className="home-empty">No apps yet. Drag an app file here.</p>}
       {apps && showFiles && shownFiles.length === 0 && !(q && appItems.length) && (
         <p className="home-empty">

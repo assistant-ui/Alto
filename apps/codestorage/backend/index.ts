@@ -18,13 +18,23 @@
 //
 // Tokens are stored as SHA-256 hashes, shown once, and stop working when
 // revoked or when their person loses access to the file.
+//
+// Heavy work (a push's pack, a fetch's, a bundle in or out, an upload made a
+// file) takes its turn at the isolate's gate (gate.ts), one at a time across
+// every repository the isolate runs; one whose turn doesn't come soon is told
+// the server is busy. Packed objects are read through the object store
+// (objects.ts), never a pack whole, and what a request reads is counted.
 import "../src/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
-import { BadGzip, BodyTooLarge, GIT_PUSH_MAX, readBody } from "./body";
-import { advertise, receivePack, refuseService, uploadPack } from "./smart-http";
+import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, GIT_PUSH_SMALL, NoPlaceForBody, perSecond, readBody, readHead, type Deadline } from "./body";
+import { BUSY, HEAVY, heavy, inTurn, largePushes, negotiations, NoTurn, pushes, sending, type Place } from "./gate";
+import { objectsToSend, packOf } from "./fetch";
+import { Reach, StillWalking } from "./reach";
+import { Budget, PackObjects, READ, ReadTooMuch, TooBigToRead, withBudget } from "./objects";
+import { advertise, asksForPack, hasCommands, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
 
 type Role = "owner" | "editor" | "viewer";
@@ -46,9 +56,9 @@ const MB = 1024 * 1024;
 const UPLOAD_PART = MB;
 /**
  * An upload's parts in all: a file, at most what one object may be (OBJECT_MAX, as a push takes), or a bundle, at most
- * what a push may bring (GIT_PUSH_MAX). Its parts are joined into one array to be taken in, and a bundle's pack is
- * held about four times over while it is stored and indexed, as a push's is; a bundle past that waits for imports
- * that stream.
+ * what a push may bring without the isolate's place for a large one (GIT_PUSH_SMALL). Its parts are joined into one
+ * array to be taken in, and a bundle's pack is held while it is stored and indexed, as a push's is; a bundle past that
+ * waits for imports that stream.
  */
 const UPLOAD_MAX = OBJECT_MAX;
 /**
@@ -58,13 +68,130 @@ const UPLOAD_MAX = OBJECT_MAX;
  */
 const UPLOADS_OPEN = 4;
 const UPLOAD_TTL = 60 * 60 * 1000;
-/** git's fetch sends wants and haves, a few kilobytes a round; even a long negotiation stays far under this. */
+/**
+ * git's fetch sends wants and haves, a few kilobytes a round; even a long negotiation stays far under this. One past
+ * HEAVY.negotiationSmall is read on only in one of the isolate's few places for it (gate.ts, `negotiations`).
+ */
 const GIT_FETCH_MAX = 8 * 1024 * 1024;
 /** The app's own calls (a file, a batch of small files): the shell carries 1 MB; this is what that may gunzip to. */
 const CALL_MAX = 8 * 1024 * 1024;
 
+/** The most of a push's body read to answer it busy: its commands, a few kilobytes. */
+const PUSH_HEAD_MAX = 64 * 1024;
+/** What a push past GIT_PUSH_SMALL is told while another that large is in hand (gate.ts, `largePushes`). */
+const LARGE_BUSY = `CodeStorage is taking in another push over ${GIT_PUSH_SMALL / MB} MB here: try again in a moment.`;
+
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const error = (status: number, code: string, message: string) => json({ error: code, message }, status);
+const busy = () => Response.json({ error: "busy", message: BUSY }, { status: 503, headers: { "cache-control": "no-store", "retry-after": "5" } });
+
+/** `user`'s `work` in its turn at the isolate's gate for heavy work (gate.ts); `refused` if its turn doesn't come. */
+async function heavily(user: string, work: () => Promise<Response>, refused: () => Response | Promise<Response> = busy): Promise<Response> {
+  const release = await heavy.enter(user);
+  if (!release) return refused();
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+/**
+ * `user`'s answer made as it's sent (a clone's pack, a bundle): what's planned is worked out in its turn at the gate,
+ * the rest in one of the isolate's places for answers being sent (gate.ts, `sending`), never in a turn, so a client
+ * that reads slowly holds up no one. The place is a lease each read renews: an answer not read for
+ * HEAVY.streamIdleMs (or whose LiveWorker was aborted), read slower than HEAVY.minRate past its first HEAVY.graceMs,
+ * or not read whole within HEAVY.streamMs, is cut off and its place freed. `refused` if there's no place or turn.
+ */
+async function sentAsMade(user: string, work: () => Promise<Response>, refused: () => Response | Promise<Response> = busy): Promise<Response> {
+  const place = await sending.take(user);
+  if (!place) return refused();
+  let res: Response;
+  try {
+    res = await heavily(user, work, refused);
+  } catch (e) {
+    place();
+    throw e;
+  }
+  if (!res.body) {
+    place();
+    return res;
+  }
+  const reader = res.body.getReader();
+  let out: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let finished = false;
+  let cut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const start = Date.now();
+  /** Bytes the client has read: each puts its deadline 1/HEAVY.minRate s later. */
+  let sent = 0;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    place();
+  };
+  const cutOff = (why: string) => {
+    if (finished) return;
+    done();
+    cut = true;
+    out?.error(new Error(why));
+    reader.cancel("too slow").catch(() => {});
+  };
+  /**
+   * The client read: its place renewed, and it has HEAVY.streamIdleMs to read again, or less if it falls behind
+   * HEAVY.minRate or HEAVY.streamMs before that; false if it's past either now (and cut off).
+   */
+  const read = () => {
+    place.renew();
+    clearTimeout(timer);
+    const total = start + HEAVY.streamMs;
+    const rated = start + HEAVY.graceMs + (sent * 1000) / HEAVY.minRate;
+    const left = Math.min(total, rated) - Date.now();
+    const why =
+      left > HEAVY.streamIdleMs
+        ? "This answer wasn't read for too long."
+        : rated < total
+          ? `This answer was read slower than ${perSecond(HEAVY.minRate)}.`
+          : `This answer took more than ${HEAVY.streamMs / 1000} s to send.`;
+    if (left <= 0) return (cutOff(why), false);
+    timer = setTimeout(() => cutOff(why), Math.min(left, HEAVY.streamIdleMs));
+    return true;
+  };
+  read();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        out = controller;
+      },
+      async pull(controller) {
+        if (!read()) return;
+        try {
+          const { done: end, value } = await reader.read();
+          // Cut off while it was made: the stream has failed already.
+          if (cut) return;
+          if (end) {
+            done();
+            controller.close();
+          } else {
+            sent += value.byteLength;
+            controller.enqueue(value);
+          }
+        } catch (e) {
+          if (cut) return;
+          done();
+          controller.error(e);
+        }
+      },
+      cancel(reason) {
+        done();
+        return reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return new Response(body, { status: res.status, headers: res.headers });
+}
 const bytes = (data: Uint8Array) => new Response(data as BodyInit, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const sha256 = async (text: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
@@ -88,36 +215,42 @@ function basicPassword(header: string | null): string | undefined {
 
 export class Repo extends DurableObject<Env> {
   #fs: SqlFs;
+  #objects: PackObjects;
+  #reach: Reach;
   #repo?: Promise<GitRepo<SqlFs>>;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#fs = new SqlFs(ctx.storage.sql);
+    this.#objects = new PackObjects(ctx.storage.sql, this.#fs, (fn) => this.#transaction(fn));
+    this.#reach = new Reach(ctx.storage.sql, this.#objects, (fn) => this.#transaction(fn));
     const sql = ctx.storage.sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS tokens (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS uploads (id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (id, n))`);
   }
 
   #git(): Promise<GitRepo<SqlFs>> {
-    return (this.#repo ??= GitRepo.open(this.#fs, sqlAnswers(this.ctx.storage.sql)));
+    return (this.#repo ??= GitRepo.open(this.#fs, sqlAnswers(this.ctx.storage.sql), this.#objects));
   }
 
   #rows(query: string, ...bindings: unknown[]) {
     return this.ctx.storage.sql.exec(query, ...bindings).toArray();
   }
 
-  #server(repo: GitRepo<SqlFs>) {
+  /** `fn` in one SQLite transaction. */
+  #transaction<T>(fn: () => T): T {
     const storage = this.ctx.storage as unknown as { transactionSync<T>(fn: () => T): T };
-    const transaction = <T>(fn: () => T): T => {
-      try {
-        return storage.transactionSync(fn);
-      } catch (e) {
-        // Rolled back: the files SqlFs keeps in mind may not be the ones in SQLite.
-        this.#fs.forget();
-        throw e;
-      }
-    };
-    return { repo, fs: this.#fs, transaction };
+    try {
+      return storage.transactionSync(fn);
+    } catch (e) {
+      // Rolled back: the files SqlFs keeps in mind may not be the ones in SQLite.
+      this.#fs.forget();
+      throw e;
+    }
+  }
+
+  #server(repo: GitRepo<SqlFs>) {
+    return { repo, fs: this.#fs, objects: this.#objects, reach: this.#reach, transaction: <T>(fn: () => T): T => this.#transaction(fn) };
   }
 
   /** The file's name, as Home, the picker and the Files app show it. */
@@ -127,10 +260,9 @@ export class Repo extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     try {
-      return await this.#fetch(request);
+      // What it reads counted against a budget of its own (objects.ts), an answer sent as it's made included.
+      return await withBudget(new Budget(READ.budget), () => this.#fetch(request));
     } finally {
-      // isomorphic-git's cache holds each pack a request read, whole: kept across requests, it would come to every
-      // pack the repository has. (A request still running reads them again.)
       (await this.#repo?.catch(() => undefined))?.reset();
     }
   }
@@ -149,7 +281,10 @@ export class Repo extends DurableObject<Env> {
         return await this.#api(request, url, path.slice(4), caller as Caller & { user: string });
       } catch (e) {
         if (e instanceof MovedError) return error(409, "moved", e.message);
-        if (e instanceof BodyTooLarge) return error(413, "too-big", e.message);
+        if (e instanceof BodyTooLarge || e instanceof TooBigToRead) return error(413, "too-big", e.message);
+        if (e instanceof ReadTooMuch) return error(413, "too-much", e.message);
+        if (e instanceof NoTurn) return busy();
+        if (e instanceof StillWalking) return Response.json({ error: "busy", message: e.message }, { status: 503, headers: { "cache-control": "no-store", "retry-after": "2" } });
         return error(400, "bad-request", e instanceof Error ? e.message : String(e));
       }
     }
@@ -158,10 +293,11 @@ export class Repo extends DurableObject<Env> {
 
   // --- Git
 
-  /** Who may use git here: a signed-in caller as themselves, else a token's person while they still have a role. */
-  async #gitAccess(request: Request, write: boolean): Promise<Response | Role | undefined> {
+  /** Who may use git here, and as whom: a signed-in caller as themselves, else a token's person while they still have a role. */
+  async #gitAccess(request: Request, write: boolean): Promise<Response | { role: Role | undefined; user: string }> {
     const caller = this.env.appos.caller();
     let role: Role | undefined = caller?.user ? caller.roles[0] : undefined;
+    let user = caller?.user ?? "";
     if (!caller?.user) {
       const token = basicPassword(request.headers.get("authorization"));
       const row = token?.startsWith(TOKEN_PREFIX) ? this.#rows(`SELECT id, user FROM tokens WHERE hash = ?`, await sha256(token))[0] : undefined;
@@ -172,13 +308,13 @@ export class Repo extends DurableObject<Env> {
         });
       }
       const m = await this.env.appos.members();
-      const user = row.user as string;
+      user = row.user as string;
       role = user === m.owner ? "owner" : m.roles[user];
       if (!role) return new Response("This token's person no longer has access to this repository.\n", { status: 403 });
       this.#rows(`UPDATE tokens SET used = ? WHERE id = ?`, Date.now(), row.id);
     }
     if (write && role !== "owner" && role !== "editor") return new Response(`${CANT_PUSH}\n`, { status: 403 });
-    return role;
+    return { role, user };
   }
 
   async #gitRoute(request: Request, url: URL, path: string): Promise<Response> {
@@ -189,24 +325,73 @@ export class Repo extends DurableObject<Env> {
       const access = await this.#gitAccess(request, false);
       if (access instanceof Response) return access;
       // A viewer's push stops here, with git's "remote error: …" (a 403 reads as a wrong token at an address).
-      if (service === "git-receive-pack" && access !== "owner" && access !== "editor") return refuseService("receive-pack", CANT_PUSH);
+      if (service === "git-receive-pack" && access.role !== "owner" && access.role !== "editor") return refuseService("receive-pack", CANT_PUSH);
       return advertise(this.#server(await this.#git()), service === "git-upload-pack" ? "upload-pack" : "receive-pack", request.headers.get("git-protocol") ?? "");
     }
     if (request.method !== "POST") return new Response("POST.\n", { status: 405 });
     const push = path === "/git-receive-pack";
-    const refused = await this.#gitAccess(request, push);
-    if (refused instanceof Response) return refused;
-    // Capped as it is read, gunzipped or not: a push at the limit the app declares for git (manifest.json,
-    // appos.openWeb.maxBody), a fetch's negotiation far below it.
-    let body: Uint8Array;
-    try {
-      body = await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX);
-    } catch (e) {
-      if (e instanceof BodyTooLarge || e instanceof BadGzip) return new Response(`${e.message}\n`, { status: e instanceof BadGzip ? 400 : 413, headers: { "content-type": "text/plain" } });
-      throw e;
+    const access = await this.#gitAccess(request, push);
+    if (access instanceof Response) return access;
+    const { user } = access;
+    // A fetch's negotiation is a few KB: it has a short deadline of its own, so a slow one holds its place briefly.
+    const deadline: Deadline = { totalMs: push ? HEAVY.bodyMs : HEAVY.negotiationMs, idleMs: HEAVY.idleMs, minRate: HEAVY.minRate, graceMs: HEAVY.graceMs };
+    /** A fetch's place for a negotiation past HEAVY.negotiationSmall, or a push's past GIT_PUSH_SMALL, if it took one. */
+    let place: Place | undefined;
+    const past = push
+      ? { at: GIT_PUSH_SMALL, take: () => !!(place = largePushes.now(user)), withinMs: HEAVY.largeBodyMs }
+      : { at: HEAVY.negotiationSmall, take: () => !!(place = negotiations.now(user)) };
+    // Capped as it is read, gunzipped or not: a push at GIT_PUSH_MAX (past GIT_PUSH_SMALL, only in the isolate's place
+    // for a large one, and then within HEAVY.largeBodyMs), a fetch's negotiation far below it (past a few KB, only in a
+    // place for it); and never slower than `deadline`. A push refused for its size is told so in git's words ("! [remote rejected] … (too big)"): the
+    // platform lets a little more than GIT_PUSH_MAX through (manifest.json, appos.openWeb.maxBody), so it's this that
+    // refuses it, not the platform's cut, which reads to git as a wrong token.
+    const read = async (): Promise<Uint8Array | Response> => {
+      try {
+        return await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX, deadline, past);
+      } catch (e) {
+        if (e instanceof NoPlaceForBody) return push ? refusePush(e.head, LARGE_BUSY, "busy") : refuseFetch(BUSY);
+        if (e instanceof BodyTooSlow) {
+          // Past the large one's deadline, or slower than HEAVY.minRate, pushing again won't help a slow uplink; a
+          // smaller push will.
+          const next = e.smaller ? "Push fewer commits at a time." : "Push again.";
+          return push ? refusePush(e.head, `${e.message.replace(/^This request's body/, "the push")} ${next}`, "too slow") : refuseFetch(e.message);
+        }
+        if (e instanceof BodyTooLarge && push) {
+          const sized = e.message === new BodyTooLarge(e.max).message;
+          return refusePush(e.head, sized ? `this push is over ${GIT_PUSH_MAX / MB} MB, the most one may bring here: push fewer commits at a time` : e.message, "too big");
+        }
+        if (e instanceof BodyTooLarge || e instanceof BadGzip) return new Response(`${e.message}\n`, { status: e instanceof BadGzip ? 400 : 413, headers: { "content-type": "text/plain" } });
+        throw e;
+      }
+    };
+    // A push takes a place for pushes in hand, then its body is read, then it takes its turn at the gate for the work.
+    // Refused either, its commands are read (within seconds) for git's report.
+    if (push) {
+      const refuse = async () => refusePush(await readHead(request, PUSH_HEAD_MAX, hasCommands, { totalMs: 5_000, idleMs: 5_000 }), BUSY, "busy");
+      const inHand = await pushes.take(user);
+      if (!inHand) return refuse();
+      // Its place lasts as long as the push may from here: the body's wait for its next part, then a turn's wait and
+      // the turn (gate.ts, `pushes`), so it's free again soon if this LiveWorker is aborted while the body comes.
+      deadline.onWait = (ms) => inHand.renew(ms + HEAVY.waitMs + HEAVY.leaseMs);
+      try {
+        const body = await read();
+        if (body instanceof Response) return body;
+        return await heavily(user, async () => receivePack(this.#server(await this.#git()), body), () => refusePush(body, BUSY, "busy"));
+      } finally {
+        place?.();
+        inHand();
+      }
     }
-    const server = this.#server(await this.#git());
-    return push ? receivePack(server, body) : uploadPack(server, body);
+    // A fetch's negotiation is a few kilobytes: read first, then a fetch of a pack takes its turn, refs don't. A
+    // negotiation's place is held until its answer is planned.
+    try {
+      const body = await read();
+      if (body instanceof Response) return body;
+      const answer = async () => uploadPack(this.#server(await this.#git()), body);
+      return await (asksForPack(body) ? sentAsMade(user, answer, () => refuseFetch(BUSY)) : answer());
+    } finally {
+      place?.();
+    }
   }
 
   // --- The app's calls
@@ -228,6 +413,12 @@ export class Repo extends DurableObject<Env> {
       return json({ head: await repo.defaultBranch(), branches, name: this.title() ?? null, description: await repo.description(), role: caller.roles[0] });
     }
     if (method === "GET" && path === "/log") return json((await repo.log(q("branch"), Math.min(Number(q("depth")) || 300, 1000), q("path") || undefined)).map(leanCommit));
+    // Calls about a commit by its id answer only for a commit a ref reaches: a deleted branch's commits (and what's in
+    // them) are no one's to read, as git won't fetch them either.
+    const commitArg = method === "GET" ? (["/last", "/activity", "/languages", "/tree", "/file"].includes(path) ? q("commit") : parts[0] === "commit" || parts[0] === "changes" ? parts[1] : parts[0] === "blob" ? q("commit") : undefined) : undefined;
+    // A row of what the refs reach, kept as they move (reach.ts); brought up to date in a turn if they moved otherwise.
+    const turn = <T>(fn: () => Promise<T>) => inTurn(caller.user, fn);
+    if (commitArg !== undefined && OID.test(commitArg) && !(await this.#reach.reached(repo, commitArg, turn))) return error(404, "not-found", "No such commit on any branch or tag.");
     // What the repository's pages show about one commit: each row's last commit, who made the history, the languages.
     if (method === "GET" && path === "/last") return json(OID.test(q("commit")) ? await repo.lastCommits(q("commit"), q("dir")) : {});
     if (method === "GET" && path === "/activity" && OID.test(q("commit"))) return json(await repo.activity(q("commit")));
@@ -239,10 +430,35 @@ export class Repo extends DurableObject<Env> {
       const data = OID.test(q("commit")) ? await repo.read(q("commit"), q("path")) : undefined;
       return data ? bytes(data) : error(404, "not-found", "No such file.");
     }
-    if (method === "GET" && parts[0] === "blob" && OID.test(parts[1] ?? "")) return bytes(await repo.readBlob(parts[1]));
+    // A blob of a commit's changes (the diff a commit's page shows), for a commit a ref reaches.
+    if (method === "GET" && parts[0] === "blob" && OID.test(parts[1] ?? "")) {
+      if (!OID.test(q("commit"))) return error(400, "bad-request", "Ask for a blob with the commit whose changes it's of (?commit=).");
+      const changes = await repo.changesIn(q("commit"));
+      if (!changes.some((c) => c.before === parts[1] || c.after === parts[1])) return error(404, "not-found", "No such blob in that commit's changes.");
+      return bytes(await repo.readBlob(parts[1]));
+    }
     if (method === "GET" && path === "/bundle") {
-      const bundle = await repo.exportBundle();
-      return bundle ? bytes(bundle) : new Response(null, { status: 204 });
+      // The whole repository as a git bundle: its refs, then the pack a clone gets, made as it's sent.
+      return sentAsMade(caller.user, async () => {
+        const refs = await repo.refs();
+        if (!refs.length) return new Response(null, { status: 204 });
+        const plan = await objectsToSend(repo, this.#objects, refs.map(([oid]) => oid), []);
+        const pack = packOf(repo, this.#objects, plan, false).stream.getReader();
+        const head = new TextEncoder().encode(`# v2 git bundle\n${refs.map(([oid, ref]) => `${oid} ${ref}\n`).join("")}\n`);
+        const body = new ReadableStream<Uint8Array>(
+          {
+            start: (controller) => controller.enqueue(head),
+            pull: async (controller) => {
+              const { done, value } = await pack.read();
+              if (done) controller.close();
+              else controller.enqueue(value);
+            },
+            cancel: (reason) => pack.cancel(reason),
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(body, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store" } });
+      });
     }
     if (path === "/name") {
       if (method === "GET") return json({ name: this.title() ?? null });
@@ -271,7 +487,7 @@ export class Repo extends DurableObject<Env> {
       for (const file of unframeFiles(await readBody(request, CALL_MAX))) oids.push(await repo.writeBlob(file));
       return json({ oids });
     }
-    if (method === "POST" && parts[0] === "upload" && parts.length === 3) return this.#upload(request, repo, parts[1], parts[2]);
+    if (method === "POST" && parts[0] === "upload" && parts.length === 3) return this.#upload(request, repo, parts[1], parts[2], caller.user);
     if (method === "POST" && path === "/commit") {
       const body = (await request.json()) as { branch?: unknown; expect?: unknown; message?: unknown; author?: Author; changes?: Record<string, unknown> };
       if (typeof body.branch !== "string" || typeof body.message !== "string" || !body.author?.name || !body.author.email || !body.changes) {
@@ -289,6 +505,8 @@ export class Repo extends DurableObject<Env> {
     if (method === "POST" && path === "/branch") {
       const { name, from } = (await request.json()) as { name?: unknown; from?: unknown };
       if (typeof name !== "string" || typeof from !== "string" || !OID.test(from)) return error(400, "bad-request", "Send { name, from }.");
+      // From a commit a ref reaches: a deleted branch isn't made again by its id.
+      if (!(await this.#reach.reached(repo, from, turn))) return error(404, "not-found", "No such commit on any branch or tag.");
       await repo.createBranch(name, from);
       return json({ ok: true }, 201);
     }
@@ -309,10 +527,10 @@ export class Repo extends DurableObject<Env> {
   /**
    * Uploads past the 1 MB a request through appOS carries: parts (`n` from 0, UPLOAD_MAX in all), then `blob` (a file
    * to commit) or `bundle` (fills an empty repository, as Move to server and Import a git bundle do; at most
-   * GIT_PUSH_MAX, else refused with nothing written). A refused upload's parts go; so do those of uploads past
+   * GIT_PUSH_SMALL, else refused with nothing written). A refused upload's parts go; so do those of uploads past
    * UPLOADS_OPEN and UPLOAD_TTL, and one whose parts aren't all there is refused.
    */
-  async #upload(request: Request, repo: GitRepo<SqlFs>, id: string, step: string): Promise<Response> {
+  async #upload(request: Request, repo: GitRepo<SqlFs>, id: string, step: string, user: string): Promise<Response> {
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return error(400, "bad-request", "Bad upload id.");
     const drop = () => this.#rows(`DELETE FROM uploads WHERE id = ?`, id);
     if (/^\d+$/.test(step)) {
@@ -337,26 +555,29 @@ export class Repo extends DurableObject<Env> {
       return json({ ok: true });
     }
     if (step !== "blob" && step !== "bundle") return error(404, "not-found", "Not found.");
-    if (step === "bundle" && this.#uploaded(id) > GIT_PUSH_MAX) {
+    if (step === "bundle" && this.#uploaded(id) > GIT_PUSH_SMALL) {
       drop();
-      return error(413, "too-big", `A bundle is at most ${GIT_PUSH_MAX / MB} MB here, as a push is. Clone it and push its history with git, a part at a time.`);
+      return error(413, "too-big", `A bundle is at most ${GIT_PUSH_SMALL / MB} MB here. Clone it and push its history with git, a part at a time.`);
     }
-    const rows = this.#rows(`SELECT n, data FROM uploads WHERE id = ? ORDER BY n`, id);
-    // Parts 0 to the last, each there: one dropped (or never sent) would make another file than the one sent.
-    if (!rows.length || rows.some((r, i) => Number(r.n) !== i)) {
+    // Joined and taken in at the gate for heavy work; refused its turn, the parts stay for the next try.
+    return heavily(user, async () => {
+      const rows = this.#rows(`SELECT n, data FROM uploads WHERE id = ? ORDER BY n`, id);
+      // Parts 0 to the last, each there: one dropped (or never sent) would make another file than the one sent.
+      if (!rows.length || rows.some((r, i) => Number(r.n) !== i)) {
+        drop();
+        return error(400, "missing-parts", `This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once): send it again.`);
+      }
+      const whole = new Uint8Array(rows.reduce((n, r) => n + (r.data as ArrayBuffer).byteLength, 0));
+      let at = 0;
+      for (const r of rows) {
+        whole.set(new Uint8Array(r.data as ArrayBuffer), at);
+        at += (r.data as ArrayBuffer).byteLength;
+      }
       drop();
-      return error(400, "missing-parts", `This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once): send it again.`);
-    }
-    const whole = new Uint8Array(rows.reduce((n, r) => n + (r.data as ArrayBuffer).byteLength, 0));
-    let at = 0;
-    for (const r of rows) {
-      whole.set(new Uint8Array(r.data as ArrayBuffer), at);
-      at += (r.data as ArrayBuffer).byteLength;
-    }
-    drop();
-    if (step === "blob") return json({ oid: await repo.writeBlob(whole) });
-    await repo.importBundle(whole);
-    return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
+      if (step === "blob") return json({ oid: await repo.writeBlob(whole) });
+      await repo.importBundle(whole);
+      return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
+    });
   }
 
   /** The bytes of an upload's parts so far. */

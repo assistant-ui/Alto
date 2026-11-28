@@ -40,6 +40,10 @@ export function didDocument(did: string, signers: Signer[], feed?: string) {
 export const PROBE_BACKEND = (version: string) => `
 import { DurableObject } from "cloudflare:workers";
 export class Probe extends DurableObject {
+  // The file's MCP server, for an app that declares appos.mcp (agents.spec.ts): who called, at what path.
+  onMcp(request) {
+    return Response.json({ mcp: true, path: new URL(request.url).pathname, caller: this.env.appos.caller() ?? null });
+  }
   async fetch(request) {
     const url = new URL(request.url);
     // Answers without reading the body, as Statewire's /frames does for a stale lease.

@@ -183,7 +183,7 @@ export class Notes extends DurableObject {
   app's); that is cooperative until agents get credentials of their own.
 - RPC: `POST …/_rpc { method, args }` calls a method of the class. Names
   starting with `_`, `constructor`, `fetch`, `alarm`, `webSocket*`,
-  `onSchedule`, `onUpgrade`, `onWebhook` and `onAccess` can't be called
+  `onSchedule`, `onUpgrade`, `onWebhook`, `onAccess` and `onMcp` can't be called
   (`RESERVED_METHODS`, cloud/runtime.ts).
 - The class has no bindings. `fetch()` goes through the gateway when the
   manifest lists hosts, and fails when it says `none`.
@@ -329,6 +329,71 @@ MCP clients, CLIs and git sign in to one file at a time through appOS's own OAut
 appOS's page, and the token works only for that file. Endpoints, clients, tokens and grants: docs/oauth.md. A grant
 lives on the file's runner, next to its roles, so revoking it or losing your role ends it from the next request on.
 
+### MCP
+
+Standard MCP on the wire; the platform owns sign-in, who calls, discovery and limits. Declared per app, served per
+file (2026-11-28, AUI-496).
+
+- **Declare:** `"appos": { "mcp": true }`, with `appos.actors` (`parseBackend`, `Deployed.mcp`). The manifest is the
+  registration: no registry, nothing to sign up for. Anything but `true` fails the deploy.
+- **Serve:** the class's `onMcp(request)`, a fetch handler for MCP's streamable HTTP from any library. Statewire's
+  MCP host (`statewire/mcp`) mounts with `statewireMcp(() => Host(this), this.env)` from `appos-statewire/server`:
+  one instance, the file, with `appOSStatewireOptions`'s caller and origin checks.
+- **The route:** `<file address>/mcp`, and `/actor/<id>/mcp` on the page's and a CLI's backend paths. Who checks
+  what, at the address:
+  - the edge (AppEntry `#asAgent`): the file token (signature, issuer, `aud` covering the path, the very file it was
+    issued for), and the body, read whole there up to 1 MB (413 past it, sized or chunked); no token is the standard 401 with `resource_metadata`
+    (docs/oauth.md). A token whose resource is the file's `…/mcp` reaches the path `/mcp` exactly and nothing else:
+    not `/mcp/x`, not `/MCP` or `/%6dcp` (401 `invalid_token`, as for any path outside a token's resource);
+  - the supervisor (AppRunner `#handle`): the grant and the person's role, the stamp (`x-appos-user`, `-roles`,
+    `-via: mcp`, `-grant`), and the
+    declaration. The first segment `mcp`, in any case or percent-encoding, and everything under it, is the
+    platform's: only `/mcp` itself in a build that declares `appos.mcp` goes on, and the rest is 404 `no-mcp`;
+  - the runtime (cloud/runtime.ts): `/mcp` goes to `onMcp`, never `fetch()`, inside the caller's context
+    (`env.appos.caller()`, `passport`); with no stamped user (the open web, a signed URL) it is 401, and a class
+    without `onMcp` is 404 `no-mcp`.
+- **Discovery:** `GET <file address>/agent`, signed in to the file (a token for the file's address; one for
+  `…/mcp` covers only that), answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }` for a build that declares
+  it, from the supervisor without waking the LiveWorker. Without the declaration `/agent` is the app's own path.
+- Harvest is the first (apps/harvest/backend/src/mcp.ts); tests/cloud/mcp-app is a second, on the MCP SDK's
+  server. Tests: tests/unit/runtime-mcp.test.ts, tests/unit/harvest-mcp.test.ts, tests/cloud/mcp.spec.ts,
+  tests/cloud/harvest-mcp.spec.ts.
+
+### Workspace MCP
+
+One MCP server per person over the files they give an agent: `<origin>/<handle>/mcp` (2026-11-28, AUI-497). Three
+layers: a file's MCP server (its app's tools for that file, above) → the workspace (one URL, the files attached to
+that agent) → appOS (sign-in, manifests, routing). Sign-in, grants and attaching: docs/oauth.md, "Workspace".
+
+- **Tools:** each attached file's own, named `<file>.<tool>`, where `<file>` is the file's name in the workspace
+  (its name in lowercase letters, digits and dashes, unique per agent, kept from when it was attached), plus three
+  for MCP clients that take one URL and no CLI: `list_files`, `describe { file }` (a file's tools and schemas) and
+  `call { file, tool, arguments }`. `tools/list` asks every attached file at once and leaves out one that fails.
+- **Calls:** each goes to the file's own `/mcp` (its `onMcp`) as the person, through the grant linked on the file, so
+  the app sees the same caller and role as at its own address. Apps do nothing for it. A call asks only the file it
+  names (`deps.file`), and the agent's cancel reaches the file.
+- **Bounds:** it runs in AppEntry, which every request shares, so it reads at most `WORKSPACE_LIMITS.responseBytes`
+  (2 MB) from one file for one request, every response together (`cappedFetch`); past it, the stream is cut and
+  whatever waits on that file fails at once (its abort signal), not at the call's timeout. `tools/list` reads at most
+  `listReadBytes` (8 MB) from all files together, kept or not, answers within 2 MB, and asks `fanOut` (6) files at a
+  time. A file past it is left out of `tools/list`; `describe` and calls answer an error that names it.
+- **Descriptions:** each file's tool description starts with `[<file>] From the file "<name>" (<kind>) in your
+  workspace.`: its name in the workspace (letters, digits and dashes), then its own name quoted as JSON, so a name with
+  a `"` in it can't close the quote. The server's instructions say each description speaks for its file alone. A file
+  still writes what follows, so one attached file can try to steer the agent; the prefix keeps it from passing for
+  another file or for the workspace.
+- **Wire:** `createMcpHandler` with a low-level `Server` (cloud/workspace-mcp.ts): 2026-07-28 per request and 2025's
+  stateless fallback, answered as JSON, so a file's progress and log notifications don't come through. The workspace
+  reaches each file as an MCP client (the SDK's `Client`, its version negotiated) over the file's runner. The SDK
+  loads with the workspace's first request in an isolate, not with every start.
+- **Merging by kind** (all boards as one `boards.*`, all mail accounts as one `mail.*`) is not built. Its seam is
+  `sourcesOf` in cloud/workspace-mcp.ts: one Source per file today, with its tools under the file's name; a kind
+  would be one Source over several files (`kind` is the file's class, which `list_files` gives), and `tools/list`,
+  `tools/call` and the meta tools stay as they are.
+- **CLI:** `GET <origin>/<handle>/agent`, with a token for the workspace (`<origin>/<handle>`), answers
+  `{ "surface": "mcp", "mcp": "<origin>/<handle>/mcp" }`, as a file's `/agent` does.
+- Tests: tests/unit/workspace-mcp.test.ts, tests/cloud/workspace-mcp.spec.ts.
+
 ### Webhooks
 
 The one way a plain URL reaches a backend, for services that can only call
@@ -405,7 +470,7 @@ nothing.
   `caller()` `{ roles: [], web: true }` and `identity.user` undefined (never the owner, as outside a request). The
   app checks who it is, for example tokens it gave its members, checked against `env.appos.members()`.
 - **Bodies** stream through to the build's `maxBody` (a larger `Content-Length` is 413 before the app runs; a
-  chunked body is cut off there and answered 413). The facet is attached before a streamed body goes, so the
+  chunked body is cut off there for the app and answered 413 once the rest has come). The facet is attached before a streamed body goes, so the
   supervisor's one retry never needs it again. Writes count against the storage quota (507).
 - **Answers** stream back with the app's status and headers, minus `Set-Cookie` and `x-appos-*`, with
   `Cache-Control: no-store` and `nosniff`.
@@ -881,6 +946,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 | | |
 |---|---|
 | Request body from a frame | 1 MB |
+| A body over its limit | read to its end and dropped before the 413 (up to 100 MB, 10 s), so the answer reaches the client rather than a reset (cloud/bodies.ts) |
 | CPU per invocation of app code | 5 s (`limits.cpuMs`). wrangler dev doesn't enforce or measure it, so in the cloud suites `_info`'s `test.longestCallMs` gives a LiveWorker's longest call in wall time, an upper bound on its CPU for a call that waits on nothing (a push, a parse): a spec checks it against `test.cpuMs` |
 | Subrequests | 10,000 for a LiveWorker's facet. They are charged to a request the facet still has open, so a stream it holds (SSE) is charged every call made while it is open; the supervisor restarts the facet after 9,000 `env.appos` calls, or after one call failed on the cap, which ends its streams (clients reconnect) |
 | Instance storage (facet SQLite) | 256 MB; above it, writes get 507 (checked every 25 writes). At 80% the owner gets one notice in their appOS Inbox and the log a `storage-warning` line (again after it drops under 70%) |

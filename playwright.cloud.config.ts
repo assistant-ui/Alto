@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-import { DEFAULT_PORT_BASE, portsFor, reservePortBase } from "./tests/cloud/ports.ts";
+import { DEFAULT_PORT_BASE, isFree, portsFor, reservePortBase } from "./tests/cloud/ports.ts";
 
 // The cloud suites (tests/cloud): the dashboard, sandbox and cloud workers
 // under `wrangler dev --env test`, against a mock accounts issuer
@@ -29,16 +29,29 @@ const ports = portsFor(base);
 const dashboard = `http://localhost:${ports.dashboard}`;
 
 // The run's own wrangler files, per base: its dev registry (so workers from
-// another run never bind to this one's) and its copies of the test configs.
+// another run never bind to this one's), its copies of the test configs, and
+// its builds: the dashboard's and the sandbox's have this run's ports baked
+// in, so two stacks from one worktree on different bases each serve their own
+// (one shared folder let the second stack's build break the first's app frames).
 const run = join(".wrangler", `test-${base}`);
 mkdirSync(join(import.meta.dirname, run, "registry"), { recursive: true });
+// A run that starts its own stack starts it on fresh storage: wrangler dev keeps it in the run's folder
+// (.wrangler/state beside the test configs), and what earlier runs left there adds up (the cloud keeps at most 50
+// builds of an app, so 50 draw.spec.ts repeats filled it). Not in a test worker, which loads this config too, and
+// not under servers already running on a pinned base, which the run reuses.
+if (!process.env.TEST_WORKER_INDEX && (await Promise.all([ports.dashboard, ports.sandbox].map(isFree))).every(Boolean)) {
+  rmSync(join(import.meta.dirname, run, ".wrangler", "state"), { recursive: true, force: true });
+}
+const dashboardBuild = join(import.meta.dirname, run, "dist-cloud-e2e");
+const sandboxBuild = join(import.meta.dirname, run, "sandbox-dist");
 
 /**
  * A wrangler config with its test ports moved to this run's (every
  * `localhost:<default port>` in it) and its paths made absolute, written to
- * the run's folder. Returns its path for `wrangler dev -c`.
+ * the run's folder; `assets`: the build it serves instead of the config's.
+ * Returns its path for `wrangler dev -c`.
  */
-function testConfig(src: string, name: string): string {
+function testConfig(src: string, name: string, assets?: string): string {
   const defaults = portsFor(DEFAULT_PORT_BASE);
   const to: Record<string, number> = { [defaults.dashboard]: ports.dashboard, [defaults.sandbox]: ports.sandbox, [defaults.accounts]: ports.accounts };
   const from = new RegExp(`localhost:(${Object.keys(to).join("|")})\\b`, "g");
@@ -47,7 +60,7 @@ function testConfig(src: string, name: string): string {
   const config = JSON.parse(text, (_, v) => (typeof v === "string" ? v.replace(from, (_, port: string) => `localhost:${to[port]}`) : v));
   config.main = resolve(dir, config.main);
   for (const c of [config, ...Object.values(config.env ?? {})] as { assets?: { directory?: string } }[]) {
-    if (c.assets?.directory) c.assets.directory = resolve(dir, c.assets.directory);
+    if (c.assets?.directory) c.assets.directory = assets ?? resolve(dir, c.assets.directory);
   }
   const out = join(run, name);
   const file = join(import.meta.dirname, out);
@@ -69,7 +82,7 @@ export default defineConfig({
   fullyParallel: true,
   use: { baseURL: dashboard, ...devices["Desktop Chrome"] },
   projects: [
-    { name: "api", testMatch: /(api|platform|share|livefile|live-workers|acl|upgrades|open-web|codestorage-git|codestorage-pack|drive|auth|oauth|agents|mcp|git-credential|signed-url)\.spec\.ts$/ },
+    { name: "api", testMatch: /(api|platform|share|livefile|live-workers|acl|upgrades|open-web|codestorage-git|codestorage-pack|codestorage-gate|drive|auth|oauth|agents|mcp|git-credential|signed-url)\.spec\.ts$/ },
     { name: "e2e", testMatch: /(draw|path-ui|next|share-ui|share-sheet-ui|store-ui|markdown-link|accounts-ui|home-ui|delete-ui|host-files-ui|signout-ui|renewal-ui|open-web-ui|codestorage-ui|harvest-ui|oauth-ui|agents-ui)\.spec\.ts$/ },
     // Home on a phone: long press for a file's menu, files whose app isn't here (WebKit, iPhone screen and touch).
     { name: "phone", testMatch: /(delete-ui|host-files-ui|oauth-ui|agents-ui)\.spec\.ts$/, use: { ...devices["iPhone 15"] } },
@@ -85,14 +98,15 @@ export default defineConfig({
     },
     // The dashboard first, so the cloud's readiness check can go through it (and the cloud's STORE_FILES binding finds it).
     {
-      command: `VITE_APPOS_SANDBOX_PORT=${ports.sandbox} pnpm exec vite build --outDir dist-cloud-e2e --emptyOutDir --logLevel warn && pnpm exec wrangler dev -c ${testConfig("wrangler.dashboard.jsonc", "dashboard.json")} ${wranglerDev(ports.dashboard, ports.dashboardInspector)}`,
+      command: `VITE_APPOS_SANDBOX_PORT=${ports.sandbox} pnpm exec vite build --outDir ${dashboardBuild} --emptyOutDir --logLevel warn && pnpm exec wrangler dev -c ${testConfig("wrangler.dashboard.jsonc", "dashboard.json", dashboardBuild)} ${wranglerDev(ports.dashboard, ports.dashboardInspector)}`,
       url: `${dashboard}/`,
       env,
       reuseExistingServer: true,
       timeout: 180_000,
     },
     {
-      command: `pnpm sandbox:build && pnpm exec wrangler dev -c sandbox/wrangler.jsonc -c ${testConfig("cloud/wrangler.jsonc", "cloud.json")} ${wranglerDev(ports.sandbox, ports.sandboxInspector)} --define 'import.meta.env.VITE_APPOS_TEST_PARENTS:${JSON.stringify(parents)}'`,
+      // The sandbox's two builds (package.json sandbox:build), into this run's folder.
+      command: `pnpm exec vite build -c sandbox/vite.config.ts --outDir ${sandboxBuild} --emptyOutDir && pnpm exec vite build -c sandbox/vite.sw.config.ts --outDir ${sandboxBuild} && pnpm exec wrangler dev -c ${testConfig("sandbox/wrangler.jsonc", "sandbox.json", sandboxBuild)} -c ${testConfig("cloud/wrangler.jsonc", "cloud.json")} ${wranglerDev(ports.sandbox, ports.sandboxInspector)} --define 'import.meta.env.VITE_APPOS_TEST_PARENTS:${JSON.stringify(parents)}'`,
       // Ready when the dashboard reaches it: the cloud's own 401 for a signed-out token request (503 until then).
       url: `${dashboard}/api/cloud/token`,
       env: { ...env, VITE_APPOS_TEST_PARENTS: parents },

@@ -5,6 +5,9 @@ server; each file's address is the protected resource. The person consents per f
 and revokes each agent in that file's Share sheet. App code never sees a token: the platform checks it and stamps
 the request as it stamps the shell's (`x-appos-user`, `-roles`, `-via`; `env.appos.caller()`, `env.appos.passport`).
 
+A person's workspace is a resource too: one URL, `<origin>/<handle>/mcp`, for the files they attach to an agent
+("Workspace" below).
+
 Card: AUI-408 (Simon approved the design on 2026-11-26). Code: `cloud/oauth.ts` (pure rules), `cloud/agents.ts`
 (a file's grants), `cloud/oauth-routes.ts` (the endpoints), `cloud/oauth-clients.ts` (registrations and client
 documents), `src/pages/Authorize.tsx` (the consent page). Tests: `tests/unit/oauth.test.ts`,
@@ -48,7 +51,8 @@ answer CORS for any origin. The consent page's own calls are `POST /api/cloud/oa
 
 A resource is a file's address, or a URL under it: `<origin>/<handle>/<folders>/<name>[/<path inside>]`, for
 example `…/simon/Work/Q4%20plan/mcp` or `…/simon/engine.git`. Segments are compared decoded and segment by segment,
-ignoring case (as the Drive does). A token for `…/notes` works at `…/notes/mcp` and never at `…/notes-2`. One
+ignoring case (as the Drive does). A token for `…/notes` works at `…/notes/mcp` and never at `…/notes-2`; one for
+`…/notes/mcp`, the file's MCP server, works at exactly that path (docs/backend.md, "MCP"). One
 trailing slash is dropped. Queries, fragments, empty segments and dot segments are refused.
 
 The 401 and the resource metadata reflect the URL that was asked for and never look up the file. A file's
@@ -87,6 +91,14 @@ are refused (403 `browser`): pages never use tokens here.
   `Authorization` (a Basic login of the app's) untouched. A GET or HEAD at a URL the file's LiveWorker signed, with no
   `Authorization`, reaches the one path it names ("Signed URLs" in docs/backend.md). Any other bearer is
   `invalid_token`.
+- **No appOS token reaches app code**, nor an accounts one, however it is written. Only one well-formed credential
+  signs in: `Bearer <token>`, or git's `Basic` with the token as its whole password or user. A file token is then
+  git's or an agent's sign-in (below); a workspace token goes to the workspace, which refuses it anywhere but
+  `<handle>/mcp` and `<handle>/agent`. Anything else that carries a JWT whose type starts with `appos-`, or whose
+  issuer is this deployment, its app tokens' (`appos-cloud`) or accounts' (the `at+jwt` a device-login CLI holds), is
+  `invalid_token`: in Authorization under any scheme, a tab for the space, two headers joined, `Bearer <token>` as a
+  Basic password, base64url; in the query (`?access_token=`); in any other header (`cloud/token.ts` `jwtsIn`). A
+  Basic login of the app's own, CodeStorage's git tokens and other issuers' JWTs still reach an app open to the web.
 - **An appOS file token** (`Authorization: Bearer …`, or as git's Basic password or user) passes only when every one
   of these holds. If any fails, the answer is the same `401 … error="invalid_token"`:
   - the signature, type and lifetime check out, and `iss` is this deployment's origin;
@@ -97,7 +109,8 @@ are refused (403 `browser`): pages never use tokens here.
     exactly the token's `aud`. That person must still hold a role there. If they don't, the grant is revoked on the
     spot and what it has open closes;
   - the path inside the file doesn't start with `_` (the platform's names).
-- **What the app gets:** its class's `fetch()` at the path inside the file, with the query, and the platform's stamp:
+- **What the app gets:** its class's `fetch()` at the path inside the file (`/mcp` is `onMcp()`'s, for a build that
+  declares `appos.mcp`, and such a build's `GET /agent` the platform's: docs/backend.md, "MCP"), with the query, and the platform's stamp:
   `x-appos-user`, `x-appos-roles` (the lowest of the grant's role, the person's role now and the token's),
   `x-appos-via` (`mcp`, `cli` or `git`, as the grant says, never the token or a header) and `x-appos-grant`. An
   address never reaches the platform's own calls (`_openweb`, `_delete`, `_members`, `_links`, `_agents`, `_rpc`, …),
@@ -105,7 +118,7 @@ are refused (403 `browser`): pages never use tokens here.
   and a CLI's URL refuse it. `caller()` and `passport` read the stamp; `caller()`
   leaves out the grant. `Authorization` and cookies never reach the app. Bodies are capped at 1 MB, as through the
   shell, except git's push at the repository (`POST …/<name>.git/git-receive-pack`): its pack streams to the app up to
-  the limit the build declares for git, `appos.openWeb.maxBody` (CodeStorage: 12 MB), whether or not the file is open
+  the limit the build declares for git, `appos.openWeb.maxBody` (CodeStorage: 25 MB), whether or not the file is open
   to the web, and is 413 past it. A build that declares none keeps 1 MB. SSE streams and WebSockets work.
 - **What comes back:** the app's status and body, without `Set-Cookie` or any `x-appos-*`, with `Cache-Control: no-store`,
   `nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`, since it is served at appOS's own origin. The
@@ -133,6 +146,62 @@ registered itself is marked unverified. The sheet reads and revokes them through
 Only appOS's own sheet calls it. A CLI's or an agent's token is refused (403), and an app frame never reaches it,
 because the shell's relay refuses it like `_delete` (`shellOnly`, src/lib/backend.ts). `_info` now also says `me`,
 the caller's own id, so the sheet can tell your agents from others'.
+
+## Workspace
+
+One URL per person for agents: `<origin>/<handle>/mcp`, an MCP server over the files the person attached to that
+agent, each reached at its own `/mcp` as them (2026-11-28, AUI-497). Three layers: a file's MCP server → the workspace
+→ appOS. Code: `cloud/workspace.ts` (pure rules), `cloud/workspace-mcp.ts` (the server), the `Workspace` Durable
+Object and AppEntry `#asWorkspace` in `cloud/worker.ts`. Tests: `tests/unit/workspace-mcp.test.ts`,
+`tests/cloud/workspace-mcp.spec.ts`.
+
+- **Resource:** `<origin>/<handle>` (the workspace: its MCP server and `GET …/agent`) or `<origin>/<handle>/mcp` (the
+  MCP server alone, as an MCP client names the URL it was given). Its metadata is at
+  `/.well-known/oauth-protected-resource/<handle>[/mcp]`, as for any address. The consent page shows "your
+  workspace", and only the handle's own person may allow an agent there: anyone else gets `invalid_target`, as for a
+  file not shared with them. git can't (`invalid_target`). A file named "mcp" at the top of a Drive keeps every URL
+  under it (`…/<handle>/mcp/mcp` is its MCP server), but its bare address as a resource is the workspace's.
+- **Grants and tokens:** a workspace grant lives in the person's `Workspace` (one per person), under the same rules as
+  a file's (`cloud/agents.ts`): codes once, refresh tokens rotating, a reused one revoking, at most 20 per person,
+  RFC 7009. Its codes and refresh tokens name `workspace` and the person where a file's name the file. Access tokens
+  are their own type, `appos-workspace+jwt` (`iss`, `sub`, `aud`, `client_id`, `via` `mcp` or `cli`, `gid`, `iat`,
+  `exp`, `jti`), so a file token never passes as one, nor one as a file token.
+- **At the address:** the edge takes a workspace token only at `/<handle>/mcp` and `/<handle>/agent`, spelled exactly
+  so, when `aud` is that workspace (a token for `…/mcp` reaches `/mcp` alone), the handle is the token's person's now,
+  and their `Workspace` still holds the grant for that client and that resource. Anything else is the address's
+  `401 invalid_token`, so one person's token never reaches another's workspace. Browsers are refused as at any
+  address, and bodies are capped at 1 MB. `GET <origin>/<handle>/agent` answers
+  `{ "surface": "mcp", "mcp": "<origin>/<handle>/mcp" }`.
+- **Attaching a file:** the person attaches a file they hold a role in to one of their workspace's agents (below). The
+  file's runner links a grant there for that agent (`AgentGrant.workspace`: the workspace grant's id, `via` `mcp`,
+  their role now, the workspace's resource), for a build that declares `appos.mcp` only. A linked grant has no code
+  and no refresh token, so no token is ever issued for it: a file token naming it is refused, and only the
+  workspace's forward for its own workspace grant may use it. The file's Share sheet lists it (`workspace: true`);
+  revoking it there, the person losing their role, or the file going to Trash cuts the agent off that file at once.
+- **Each call** goes to the file's own `/mcp` as the person (`Call.agent` with `workspace`), so the runner checks the
+  linked grant and the person's role, caps the role and stamps `x-appos-via: mcp`, as for a file token, and lets it
+  reach `/mcp` only. A file that refuses comes off the workspace. A call checks only the file it names, and the
+  agent's cancel reaches the file's request.
+- **Bounds:** the workspace reads at most 2 MB from one file for one request (`WORKSPACE_LIMITS.responseBytes`, every
+  response together: a larger Content-Length is refused unread, a longer body or event stream is cut there, and what
+  waits on that file fails at once). `tools/list` reads at most 8 MB from all files together (`listReadBytes`, kept or
+  not), answers within 2 MB, and asks 6 files at a time. A file past it is left out of `tools/list`, and `describe` or
+  a call says which file answered too much.
+- **Ending it:** `DELETE /api/cloud/workspace/agents`, or RFC 7009 with one of its tokens, ends the workspace grant
+  and every grant it linked. A linked grant whose workspace grant or attachment is gone (ending it on its file failed:
+  the file didn't answer) is never usable, and the file's Share sheet ends it the next time it lists its agents, once
+  its Workspace says it hangs on nothing (a link under a minute old is left: an attach links the file first).
+- **The person's calls** (ShellEntry, with their session; a device-login CLI's at `/api/cloud/cli/workspace…`):
+
+| | |
+|---|---|
+| `GET /api/cloud/workspace` | `{ address, mcp, agents: [{ id, client, name, kind, via, role, resource, at, used?, files: [{ app, id, kind, grant, role, name, slug, at }] }] }` |
+| `POST /api/cloud/workspace/files { agent, app, id }` | Attaches a file. 404 for a file they have no role in, 409 `no-mcp` for one whose build serves no MCP (or never ran), 429 past 50. |
+| `DELETE /api/cloud/workspace/files { agent, app, id }` | Detaches it; its linked grant ends. |
+| `DELETE /api/cloud/workspace/agents { id }` | Ends the agent, its tokens and its files' linked grants. |
+
+- **Not yet:** a page for attaching (the API is all there is), and merging same-kind files into one set of tools
+  (docs/backend.md, "Workspace MCP").
 
 ## git
 

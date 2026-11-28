@@ -10,7 +10,8 @@
 // refreshes the token itself. Version negotiation between client and host
 // is Statewire's own (Statewire-Version and Statewire-Protocol headers), on
 // top of the cloud's upgrade rules.
-import { StatewireHttp, type Statewire } from "statewire";
+import { type Statewire } from "statewire";
+import { StatewireHttp } from "statewire/http";
 import { backend, explain, CloudError, type LiveWorker } from "appos-client";
 
 type HttpOptions = Parameters<typeof StatewireHttp>[0];

@@ -2,7 +2,7 @@
 // LiveWorker's own SQLite, as isomorphic-git reads and writes them. Each file
 // is one row plus its bytes in parts of at most 1 MB (a SQLite value holds at
 // most 2 MB), so a pack can be larger than one value (a push brings at most
-// 12 MB, GIT_PUSH_MAX in body.ts). Directories aren't stored: a file's parents
+// 24 MB, GIT_PUSH_MAX in body.ts). Directories aren't stored: a file's parents
 // exist while it does. Writes go straight to SQLite; the sync methods let a
 // caller read and update refs in one transaction.
 //
@@ -17,7 +17,8 @@ export interface Sql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 
-const PART = 1024 * 1024;
+/** How a file is cut into rows: part `idx` holds its bytes from idx × PART. */
+export const PART = 1024 * 1024;
 const fail = (code: string, path: string) => Object.assign(new Error(`${code}: ${path}`), { code });
 const clean = (p: string) => `/${p}`.replace(/\/+/g, "/").replace(/\/$/, "") || "/";
 const utf8 = (opts: unknown) => opts === "utf8" || (opts as { encoding?: string } | undefined)?.encoding === "utf8";
@@ -120,8 +121,9 @@ export class SqlFs {
     const index = this.index;
     if (index.files.has(path)) this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
     let idx = 0;
+    // Each part a view of `bytes`, not a copy: SQLite takes its bytes as the statement runs.
     for (let at = 0; at < bytes.byteLength || idx === 0; at += PART, idx++) {
-      this.sql.exec(`INSERT INTO git_parts (path, idx, data) VALUES (?, ?, ?)`, path, idx, bytes.slice(at, at + PART));
+      this.sql.exec(`INSERT INTO git_parts (path, idx, data) VALUES (?, ?, ?)`, path, idx, bytes.subarray(at, at + PART));
     }
     this.sql.exec(`INSERT OR REPLACE INTO git_files (path, size, parts) VALUES (?, ?, ?)`, path, bytes.byteLength, idx);
     index.set(path, bytes.byteLength);
@@ -133,6 +135,16 @@ export class SqlFs {
     this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
     this.sql.exec(`DELETE FROM git_files WHERE path = ?`, path);
     return true;
+  }
+
+  /** A file's size, or undefined when there's none. */
+  sizeSync(p: string): number | undefined {
+    return this.index.files.get(clean(p));
+  }
+
+  /** The names directly in a folder (none when nothing is under it). */
+  listSync(p: string): string[] {
+    return this.children(clean(p)) ?? [];
   }
 
   /** The names directly in a folder; undefined when nothing is under it. */
@@ -159,8 +171,9 @@ export class SqlFs {
       return utf8(opts) ? new TextDecoder().decode(data) : data;
     },
     writeFile: async (p: string, data: Uint8Array | string) => {
-      // A copy: isomorphic-git may reuse its buffers.
-      this.writeSync(p, typeof data === "string" ? data : new Uint8Array(data));
+      // Written before this returns, so no copy: isomorphic-git may reuse its buffers after, and a pushed pack is held
+      // once, not twice.
+      this.writeSync(p, data);
     },
     unlink: async (p: string) => {
       if (!this.deleteSync(p)) throw fail("ENOENT", clean(p));

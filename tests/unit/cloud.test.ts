@@ -138,6 +138,17 @@ describe("manifest backends", () => {
     expect(parseBackend({ actors }).openWeb).toBeUndefined();
   });
 
+  it("appos.mcp: an app with LiveWorkers says each of its files serves MCP (onMcp); true or absent", () => {
+    const actors = { Harvest: { main: "backend.js" } };
+    expect(parseBackend({ actors, mcp: true }).mcp).toBe(true);
+    for (const bad of [false, "/mcp", { path: "/mcp" }, 1]) {
+      expect(parseBackend({ actors, mcp: bad }).backendError, JSON.stringify(bad)).toMatch(/appos\.mcp/);
+    }
+    // Only LiveWorkers serve it: without appos.actors it means nothing; absent, nothing is declared.
+    expect(parseBackend({ mcp: true }).mcp).toBeUndefined();
+    expect(parseBackend({ actors }).mcp).toBeUndefined();
+  });
+
   it("reads AppOSUpdates feeds from a DID document, https only", () => {
     const did = "did:web:example.com";
     expect(

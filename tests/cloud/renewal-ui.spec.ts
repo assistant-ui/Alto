@@ -8,7 +8,16 @@ import { DASHBOARD, MOCK as ACCOUNTS } from "./apps";
 const AT = "aui-appos-test.at";
 const RT = "aui-appos-test.rt";
 
-const signIn = signInToCloud;
+/**
+ * Signed in, then off the page: the shell's own requests (Home's catalog and actors as it loads, its update scan)
+ * renew the sign-in like any other, and one that renewed beside a step here and answered after the next could put an
+ * access token back in the jar, so the renewal that step means to make never happens. Each step here is a request of
+ * the test's own, on the context's cookies (page.request).
+ */
+async function signIn(page: Page, who: string) {
+  await signInToCloud(page, who);
+  await page.goto("about:blank");
+}
 
 const cookie = async (context: BrowserContext, name: string) => (await context.cookies()).find((c) => c.name === name && c.value !== "")?.value;
 /** The browser's jar holds this refresh token and no access token: the next request renews. */
@@ -47,9 +56,12 @@ test("a tab that slept past a renewal sends its old cookies: nothing is spent an
   const first = (await cookie(context, RT))!;
   await context.clearCookies({ name: AT });
   expect((await session(page)).user).not.toBeNull();
+  const second = (await cookie(context, RT))!;
   await context.clearCookies({ name: AT });
   expect((await session(page)).user).not.toBeNull();
   const newest = (await cookie(context, RT))!;
+  // Two renewals: `first` and then `second` were spent.
+  expect([first, second]).not.toContain(newest);
   expect(await revoked(page, newest)).toBe(false);
 
   // The held request: the old cookies, sent now.

@@ -1,10 +1,16 @@
 // Harvest's MCP server (apps/harvest/backend/src/mcp.ts) at the file's /mcp, through the LiveWorker's fetch() as appOS
-// reaches it (the platform's x-appos-* headers): the official MCP client (SDK v2, negotiating 2026-07-28) lists the
+// reaches it (the platform's x-appos-* headers, and the platform module, cloud/runtime.ts, that hands /mcp to
+// onMcp with who calls): the official MCP client (SDK v2, negotiating 2026-07-28) lists the
 // tools, posts, lists and marks as a member; a viewer reads but can't write; `posted` reaches wait_for_events and
 // events/stream for items through either door (the webhook URL, the post tool).
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { backendModules } from "../../cloud/runtime";
 import { PREVIEW_CHARS, type Listed, type Page } from "../../apps/harvest/backend/src/items";
 import { LIST_CHARS, sinceOf } from "../../apps/harvest/backend/src/mcp";
 
@@ -16,15 +22,24 @@ vi.mock("cloudflare:workers", () => ({
     ) {}
   },
 }));
-const { Harvest } = await import("../../apps/harvest/backend/src/index");
+// Harvest's class as the platform runs it: wrapped by the platform module, which gives it env.appos.
+const dir = mkdtempSync(join(tmpdir(), "harvest-mcp-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const source = `export { Harvest } from ${JSON.stringify(resolve(import.meta.dirname, "../../apps/harvest/backend/src/index.ts"))};`;
+for (const [name, mod] of Object.entries(backendModules(source, ["Harvest"]))) writeFileSync(join(dir, name), mod.js);
+type Bare = typeof import("../../apps/harvest/backend/src/index").Harvest;
+const { Harvest } = (await import(/* @vite-ignore */ pathToFileURL(join(dir, "appos.js")).href)) as { Harvest: Bare };
 
 const MCP = "https://actor.local/mcp";
-type HarvestFile = InstanceType<typeof Harvest>;
+type HarvestFile = InstanceType<Bare>;
 
 function harvest(): HarvestFile {
   const db = new DatabaseSync(":memory:");
   const sql = { exec: (query: string, ...bindings: unknown[]) => ({ toArray: () => db.prepare(query).all(...(bindings as never[])) as Record<string, unknown>[] }) };
-  return new Harvest({ storage: { sql } } as never, { appos: { webhookUrl: async () => "https://hooks.example/h/abc", origins: ["https://appos.example"] } } as never);
+  const file = new Harvest({ storage: { sql } } as never, {} as never);
+  const info = { app: "did:web:appos.example:apps:harvest", owner: "simon", version: "1", instance: { className: "Harvest", name: "h1", owner: "simon" }, origins: ["https://appos.example"] };
+  (file as unknown as { __apposAttach(platform: object, info: object): boolean }).__apposAttach({ webhookUrl: async () => "https://hooks.example/h/abc" }, info);
+  return file;
 }
 
 const as = (user: string, role: string) => ({ "x-appos-user": user, "x-appos-roles": role, "x-appos-via": "mcp" });

@@ -73,6 +73,16 @@ describe("files", () => {
     expect((await g.liveFilesOf("a1")).length).toBe(3);
   });
 
+  it("two opens of one link at once (two tabs, React's double effect) find one file", async () => {
+    await seed([app("a1")], ["a1"]);
+    await g.createLiveFile(app("a1"), { from: "new" });
+    const open = () => g.findOrCreateLiveFile(app("a1"), (files) => files.find((f) => f.link === "n1"), { link: "n1", from: "link" });
+    const [one, two] = await Promise.all([open(), open()]);
+    expect(two.id).toBe(one.id);
+    expect((await g.liveFilesOf("a1")).filter((f) => f.link === "n1")).toHaveLength(1);
+    expect((await open()).id).toBe(one.id);
+  });
+
   it("deleting a local live file erases the origin only when it was the app's last local one", async () => {
     await seed([app("a1")], ["a1"]);
     await g.createLiveFile(app("a1"), { from: "new" });

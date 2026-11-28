@@ -92,7 +92,12 @@ export interface ManifestInfo {
    * web"), with the largest request body such a request may carry. Declaring it opens nothing.
    */
   openWeb?: OpenWebInfo;
-  /** Why appos.actors, appos.server, appos.network or appos.openWeb was refused. */
+  /**
+   * appos.mcp: true when each of the app's files serves an MCP server for agents at its address + /mcp, the
+   * LiveWorker's onMcp(request) (docs/backend.md, "MCP"). The manifest is the registration.
+   */
+  mcp?: true;
+  /** Why appos.actors, appos.server, appos.network, appos.openWeb or appos.mcp was refused. */
   backendError?: string;
   /**
    * appos.network: the hosts the LiveWorkers may fetch (https only), or "none".
@@ -193,9 +198,11 @@ export function parseOpenWeb(v: unknown): OpenWebInfo | { error: string } {
   return { maxBody: Math.min(max as number, OPEN_WEB_MAX_BODY) };
 }
 
-/** Validates appos.actors, appos.server, appos.network and appos.openWeb; never throws. */
-export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server" | "openWeb"> {
-  const out: Pick<ManifestInfo, "backend" | "backendError" | "network" | "actors" | "server" | "openWeb"> = {};
+type BackendFields = "backend" | "backendError" | "network" | "actors" | "server" | "openWeb" | "mcp";
+
+/** Validates appos.actors, appos.server, appos.network, appos.openWeb and appos.mcp; never throws. */
+export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, BackendFields> {
+  const out: Pick<ManifestInfo, BackendFields> = {};
   const net = appos.network;
   if (net === undefined || net === "none") out.network = "none";
   else if (
@@ -230,6 +237,11 @@ export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo,
     const open = parseOpenWeb(appos.openWeb);
     if ("error" in open) out.backendError = open.error;
     else out.openWeb = open;
+  }
+  // Only LiveWorkers serve MCP: each file's own, at its address.
+  if ("mcp" in appos && !out.backendError) {
+    if (appos.mcp === true) out.mcp = true;
+    else out.backendError = "appos.mcp must be true: each file serves MCP at its address + /mcp (onMcp).";
   }
   return out;
 }

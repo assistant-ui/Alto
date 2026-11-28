@@ -52,7 +52,7 @@ function listen(port: number): Promise<Server | undefined> {
 }
 
 /** Bindable, and nothing answers on it over IPv4 or IPv6 (localhost may be either). */
-async function isFree(port: number) {
+export async function isFree(port: number) {
   const server = await listen(port);
   if (!server) return false;
   await new Promise((resolve) => server.close(resolve));

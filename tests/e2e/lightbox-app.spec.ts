@@ -49,10 +49,12 @@ test.beforeAll(async () => {
   const key = join(dir, "key.pem");
   const keygen = execFileSync(process.execPath, [join(repo, "scripts/appos.mjs"), "keygen", key], { encoding: "utf8" });
   const did = /did:key:\S+/.exec(keygen)![0];
-  const env = { ...process.env, INIT_CWD: repo, APPOS_LIGHTBOX_DID: did, APPOS_LIGHTBOX_VERSION: "0.0.1", APPOS_LIGHTBOX_BUILD: "1" };
+  // Its own build folder: another worker (--repeat-each) builds the app at the same time with its own DID.
+  const built = join(dir, "dist");
+  const env = { ...process.env, INIT_CWD: repo, APPOS_LIGHTBOX_DID: did, APPOS_LIGHTBOX_VERSION: "0.0.1", APPOS_LIGHTBOX_BUILD: "1", APPOS_LIGHTBOX_OUT: built };
   execFileSync(process.execPath, [join(repo, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/lightbox/vite.config.ts", "--logLevel", "warn"], { cwd: repo, env });
   const out = join(dir, "lightbox.swbn");
-  execFileSync(process.execPath, [join(repo, "scripts/appos.mjs"), "sign", "apps/lightbox", "--key", key, "--out", out, "--no-build"], { cwd: repo, env });
+  execFileSync(process.execPath, [join(repo, "scripts/appos.mjs"), "sign", built, "--key", key, "--out", out, "--no-build"], { cwd: repo, env });
   bundle = readFileSync(out);
 
   server = createServer((req, res) => {

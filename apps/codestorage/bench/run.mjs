@@ -8,4 +8,4 @@ const load = async (path) => {
   return existsSync(file) ? (await runnerImport(file, { configFile: false, logLevel: "error" })).module : undefined;
 };
 const bench = await load("./bench.ts");
-await bench.default(process.argv.slice(2), { answers: await load("../backend/answers.ts"), batch: await load("../src/batch.ts") });
+await bench.default(process.argv.slice(2), { answers: await load("../backend/answers.ts"), batch: await load("../src/batch.ts"), objects: await load("../backend/objects.ts") });

@@ -2,9 +2,10 @@
 //
 //   claude mcp add --transport http harvest https://appos.assistant-ui.workers.dev/<handle>/<folders>/<name>/mcp
 //
-// The agent signs in to this one file through appOS's OAuth (docs/oauth.md), as any MCP client does: the platform
-// checks its token and stamps who calls (x-appos-user, -roles, -via), and this code never sees a token. A call acts
-// as the person the agent acts for, with their role here.
+// The manifest declares it (appos.mcp) and the platform serves it: the agent signs in to this one file through
+// appOS's OAuth (docs/oauth.md), as any MCP client does, the platform checks its token, caps the body and hands the
+// request to the LiveWorker's onMcp() with who calls, and this code never sees a token. A call acts as the person
+// the agent acts for, with their role here.
 //
 //   Tools   post { text, card? }                       owner, editor: a new item, as `harvest "<text>" --card` posts one
 //           list { status?, card?, since?, changedSince?, before? }
@@ -17,8 +18,8 @@
 //           marked   a triage, through any door (the page, the webhook URL, mark): the item as list shows it, with
 //                    its new status, changed and changedBy ("page" or "agent")
 //
-// One statewire host serves it (`statewire({ hosts })`): one instance, the file, whose commands post and mark as the
-// caller. Its state is empty: the items live in the file's SQLite (items.ts) and the page reads them over REST.
+// One statewire host serves it (appos-statewire's statewireMcp): one instance, the file, whose commands post and mark
+// as the caller. Its state is empty: the items live in the file's SQLite (items.ts) and the page reads them over REST.
 // Events live in memory, so after the LiveWorker restarts an older cursor answers `truncated` (list with `since`
 // and `changedSince` covers the gap).
 //
@@ -26,18 +27,11 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { StatewireReject, statewire, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
+import { statewireMcp, type AppOSAuth } from "appos-statewire/server";
+import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
 import { MAX_BYTES, PREVIEW_CHARS, STATES, parseMark, type From, type Items, type Listed, type Mark } from "./items";
-
-/** Who calls, as the platform stamped the request. */
-export interface Caller {
-  user: string;
-  roles: string[];
-  /** How an agent's token reaches the file: "mcp", "cli" or "git". None from the page. */
-  via?: string;
-}
 
 /** The file as the MCP server reads and writes it. Harvest (index.ts) gives it. */
 export interface HarvestFile {
@@ -56,9 +50,6 @@ export interface HarvestFile {
 export const LIST_CHARS = 80_000;
 /** The longest card key a post keeps (the CLI's --card: AUI-420). */
 export const CARD_CHARS = 100;
-/** Where the file's one statewire instance is served: a request at /mcp is passed on to PREFIX/INSTANCE/mcp. */
-const PREFIX = "/harvest";
-const INSTANCE = "file";
 
 const SINCE = /^(\d+)([mhdw])$/;
 const UNIT = { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 } as const;
@@ -71,8 +62,8 @@ export function sinceOf(when: string, now = Date.now()): number | undefined {
   return Number.isNaN(at) ? undefined : at;
 }
 
-const canTriage = (caller: Caller) => caller.roles.includes("owner") || caller.roles.includes("editor");
-const callerOf = (ctx: StatewireHost.Ctx) => ctx.caller.auth as Caller;
+const canTriage = (caller: AppOSAuth) => caller.roles.includes("owner") || caller.roles.includes("editor");
+const callerOf = (ctx: StatewireHost.Ctx) => ctx.caller.auth as AppOSAuth;
 
 /** An item as list answers it and `posted` carries it (items.ts Listed). */
 const ITEM = {
@@ -198,28 +189,8 @@ const HarvestHost = resource((file: HarvestFile) => {
 });
 
 /**
- * The file's MCP server as a fetch handler, for a request at /mcp (the file's address + /mcp, or the page's or a
- * CLI's backend path). Anyone with a role on the file gets in; who calls comes from the platform's headers only (the
- * supervisor sets them and strips any a client sent). `origins` is env.appos.origins: a browser's request must come
- * from the shell.
+ * The file's MCP server as a fetch handler, for onMcp's request (the file's address + /mcp, or /mcp on the page's
+ * or a CLI's backend path). Anyone with a role on the file gets in, as the platform names them. `env` is the
+ * LiveWorker's.
  */
-export function harvestMcp(file: HarvestFile, origins: () => readonly string[] | undefined = () => undefined): (request: Request) => Promise<Response> {
-  const handler = statewire({
-    hosts: { [PREFIX]: () => HarvestHost(file) },
-    authorize: ({ httpHeaders }): Caller => {
-      const user = httpHeaders["x-appos-user"];
-      if (!user) throw Response.json({ error: "signed-out", message: "Sign in through appOS." }, { status: 401 });
-      const roles = (httpHeaders["x-appos-roles"] ?? "").split(",").filter(Boolean);
-      const via = httpHeaders["x-appos-via"];
-      return { user, roles, ...(via && { via }) };
-    },
-    allowedOrigins: (origin) => {
-      const shell = origins();
-      return shell === undefined || shell.includes(origin);
-    },
-  });
-  return (request) => {
-    const url = new URL(request.url);
-    return handler(new Request(new URL(`${PREFIX}/${INSTANCE}/mcp${url.search}`, url), request));
-  };
-}
+export const harvestMcp = (file: HarvestFile, env: unknown): ((request: Request) => Promise<Response>) => statewireMcp(() => HarvestHost(file), env);

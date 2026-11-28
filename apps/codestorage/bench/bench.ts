@@ -12,7 +12,8 @@
 // backend/body.ts), then its tags, as `git push --tags` sends them.
 import "../src/buffer";
 import { execFileSync } from "node:child_process";
-import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
+import { durableSql } from "../../../tests/unit/durable-sql";
 import { GIT_PUSH_MAX } from "../backend/body";
 import { FLUSH, advertise, concat, pkt, receivePack } from "../backend/smart-http";
 import { SqlFs, type Sql } from "../backend/sqlfs";
@@ -32,31 +33,22 @@ interface Counts {
 const counts: Counts = { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 };
 const zero = () => Object.assign(counts, { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 });
 
-/** A Durable Object's SQLite, as far as CodeStorage uses it, counting what each statement does. */
+/** A Durable Object's SQLite (tests/unit/durable-sql.ts), counting what each statement does. */
 function sqlite(): { sql: Sql; transaction<T>(fn: () => T): T } {
   const db = new DatabaseSync(":memory:");
-  const prepared = new Map<string, StatementSync>();
+  const durable = durableSql(db, { cache: true });
   const sql: Sql = {
     exec(query: string, ...bindings: unknown[]) {
       const t = performance.now();
-      let st = prepared.get(query);
-      if (!st) prepared.set(query, (st = db.prepare(query)));
-      let rows: Record<string, unknown>[] = [];
-      if (st.columns().length) {
-        rows = st.all(...(bindings as never[])) as Record<string, unknown>[];
-        counts.rowsRead += rows.length;
-      } else {
-        const r = st.run(...(bindings as never[]));
-        if (/^\s*(INSERT|UPDATE|REPLACE)/i.test(query)) {
-          counts.rowsWritten += Number(r.changes);
-          for (const b of bindings) if (b instanceof Uint8Array) counts.bytesWritten += b.byteLength;
-        }
+      const cursor = durable.exec(query, ...bindings);
+      counts.rowsRead += cursor.rowsRead;
+      if (/^\s*(INSERT|UPDATE|REPLACE)/i.test(query)) {
+        counts.rowsWritten += cursor.rowsWritten;
+        for (const b of bindings) if (b instanceof Uint8Array) counts.bytesWritten += b.byteLength;
       }
       counts.statements++;
       counts.ms += performance.now() - t;
-      // node:sqlite hands back Uint8Array; a Durable Object hands back ArrayBuffer.
-      for (const row of rows) for (const k in row) if (row[k] instanceof Uint8Array) row[k] = (row[k] as Uint8Array).slice().buffer;
-      return { toArray: () => rows };
+      return cursor;
     },
   };
   return {
@@ -115,6 +107,7 @@ function pushBody(commands: [string, string, string][], pack: Uint8Array) {
 interface Optional {
   answers?: typeof import("../backend/answers");
   batch?: typeof import("../src/batch");
+  objects?: typeof import("../backend/objects");
 }
 
 async function main(argv: string[], optional: Optional = {}) {
@@ -140,7 +133,10 @@ async function main(argv: string[], optional: Optional = {}) {
   // --- Push: the history in `pushes` parts (one push of all of it is over the push limit).
   const { sql, transaction } = sqlite();
   const fs = new SqlFs(sql);
-  const repo = await Repo.open(fs);
+  // The server's object store, where the checkout has one (it reads every pack as a file without).
+  const store = (f: SqlFs) => (optional.objects ? new optional.objects.PackObjects(sql, f, transaction) : undefined);
+  const objects = store(fs)!;
+  const repo = await Repo.open(fs, undefined, objects);
   let from = ZERO_OID;
   let packTotal = 0;
   for (let i = 1; i <= pushes; i++) {
@@ -149,7 +145,7 @@ async function main(argv: string[], optional: Optional = {}) {
     packTotal += pack.byteLength;
     const objects = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
     const res = await timed(`push ${i}/${pushes}: ${mb(pack.byteLength)} pack, ${fmt(objects)} objects${pack.byteLength > GIT_PUSH_MAX ? ` (over the ${mb(GIT_PUSH_MAX)} push limit)` : ""}`, () =>
-      receivePack({ repo, fs, transaction }, pushBody([[from, to, "refs/heads/main"]], pack)).then((r) => r.text()),
+      receivePack({ repo, fs, objects, transaction }, pushBody([[from, to, "refs/heads/main"]], pack)).then((r) => r.text()),
     );
     if (!res.includes("ok refs/heads/main")) throw new Error(`push ${i} failed: ${res}`);
     from = to;
@@ -163,10 +159,10 @@ async function main(argv: string[], optional: Optional = {}) {
     const pack = new Uint8Array(gitOut(src, ["pack-objects", "--revs", "--stdout", "--delta-base-offset", "-q"], `${tags.map(([oid]) => oid).join("\n")}\n^${from}\n`));
     packTotal += pack.byteLength;
     const res = await timed(`push tags: ${fmt(tags.length)} refs, ${mb(pack.byteLength)} pack`, () =>
-      receivePack({ repo, fs, transaction }, pushBody(tags.map(([oid, ref]) => [ZERO_OID, oid, ref]), pack)).then((r) => r.text()),
+      receivePack({ repo, fs, objects, transaction }, pushBody(tags.map(([oid, ref]) => [ZERO_OID, oid, ref]), pack)).then((r) => r.text()),
     );
     if (!res.includes("ok refs/tags/")) throw new Error(`tags push failed: ${res.slice(0, 300)}`);
-    await timed(`git info/refs for a push (advertises ${fmt(tags.length + 1)} refs)`, () => advertise({ repo, fs, transaction }, "receive-pack", "").then((r) => r.arrayBuffer()), (b) => `${(b.byteLength / 1024).toFixed(1)} KB`);
+    await timed(`git info/refs for a push (advertises ${fmt(tags.length + 1)} refs)`, () => advertise({ repo, fs, objects, transaction }, "receive-pack", "").then((r) => r.arrayBuffer()), (b) => `${(b.byteLength / 1024).toFixed(1)} KB`);
   }
   console.log(`Pushed ${mb(packTotal)} of packs; the repository holds ${mb(fs.size)}.\n`);
 
@@ -189,8 +185,12 @@ async function main(argv: string[], optional: Optional = {}) {
     await timed(`${label} · Commits: 300 newest`, () => r.log("main", 300).then((l) => l.map(lean)), jsonSize);
     await timed(`${label} · a commit's changes`, () => r.changesIn(at), jsonSize);
   };
-  await pages("first visit", await Repo.open(new SqlFs(sql), answers), tip);
-  const again = await Repo.open(new SqlFs(sql), answers);
+  const opened = () => {
+    const f = new SqlFs(sql);
+    return Repo.open(f, answers, store(f));
+  };
+  await pages("first visit", await opened(), tip);
+  const again = await opened();
   await pages("restarted", again, tip);
   const next = await again.commit({
     branch: "main",

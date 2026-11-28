@@ -1,6 +1,18 @@
 {
   "versions": [
     {
+      "version": "0.0.6",
+      "build": 6,
+      "src": "harvest-0.0.6-6.swbn",
+      "hash": "e4b3bb18b212c7fc9ee9c0f43af1c0ced6d1f0b42f04e6e0969af8fed7cb9b249f4ca1d866fa1ae8f0cf14a9fd3f5d69002e70415b17038e2cbc922fb2034453"
+    },
+    {
+      "version": "0.0.5",
+      "build": 5,
+      "src": "harvest-0.0.5-5.swbn",
+      "hash": "01d1807f52f5d97bca0c242aa066ecc6a6ae2fd63a95f06c94618524e65d32976d670c829a96c078a1b5c1afaccbe5f8162978ccb79b5263315ea40e73fcbd89"
+    },
+    {
       "version": "0.0.4",
       "build": 4,
       "src": "harvest-0.0.4-4.swbn",

@@ -169,6 +169,30 @@ const same = await board.profiles();            // in the app
 - No user stands behind a delivery. The handler checks the sender itself, for example GitHub's signature.
 - The only other URL that reaches a LiveWorker is its own address once its owner opened it to the web ([Cloud backends](04-cloud.md#open-a-file-to-the-web)).
 
+## MCP
+
+```json
+{ "appos": { "actors": { "Notes": { "main": "backend.js" } }, "mcp": true } }
+```
+
+```js
+import { statewireMcp } from "appos-statewire/server";
+
+export class Notes extends DurableObject {
+  onMcp(request) {
+    this.mcp ??= statewireMcp(() => NotesHost(this), this.env); // or any MCP server library's fetch handler
+    return this.mcp(request);
+  }
+}
+```
+
+- `"mcp": true` makes each of the app's files an MCP server at its address plus `/mcp`: `https://…/<handle>/<file>/mcp`. The manifest is the registration.
+- Standard MCP (streamable HTTP), from any MCP server library. `statewireMcp` serves a Statewire host's MCP endpoint (`statewire/mcp`).
+- appOS does the rest: the agent signs in to that one file (the 401 and the metadata MCP clients read), the token is checked for that file, bodies are capped at 1 MB, and `onMcp` runs with the person in `env.appos.caller()`. The app never sees a token.
+- `/mcp` reaches `onMcp`, never `fetch()`, and only with someone signed in. A build without `mcp` has no `/mcp`. The platform keeps that segment in every spelling (`/MCP`, `/mcp/x`): `fetch()` never sees it, and an agent's token for `…/mcp` reaches `/mcp` alone.
+- `GET <file>/agent`, with a token for the file, answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }`.
+- A person's workspace (`https://…/<handle>/mcp`) serves the tools of every file they attach to an agent, as `<file>.<tool>`. Each call reaches `onMcp` the same way, with the same caller: nothing for the app to do ([Your workspace](05-agents.md#your-workspace-over-mcp)).
+
 ## From a CLI
 
 - A CLI signs its user in with the device grant on the appOS origin, trades the access token for an app token (`POST /api/cloud/cli/token`), and calls a LiveWorker at `…/api/cloud/cli/app/<DID>/actor/<id>/…`.
