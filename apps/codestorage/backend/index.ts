@@ -29,11 +29,11 @@ import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
-import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, NoPlaceForBody, readBody, readHead } from "./body";
-import { BUSY, HEAVY, heavy, inTurn, negotiations, NoTurn, pushes, sending, type Place } from "./gate";
+import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, GIT_PUSH_SMALL, NoPlaceForBody, readBody, readHead } from "./body";
+import { BUSY, HEAVY, heavy, inTurn, largePushes, negotiations, NoTurn, pushes, sending, type Place } from "./gate";
 import { objectsToSend, packOf } from "./fetch";
 import { Reach, StillWalking } from "./reach";
-import { Budget, PackObjects, READ, ReadTooMuch, withBudget } from "./objects";
+import { Budget, PackObjects, READ, ReadTooMuch, TooBigToRead, withBudget } from "./objects";
 import { advertise, asksForPack, hasCommands, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
 
@@ -56,9 +56,9 @@ const MB = 1024 * 1024;
 const UPLOAD_PART = MB;
 /**
  * An upload's parts in all: a file, at most what one object may be (OBJECT_MAX, as a push takes), or a bundle, at most
- * what a push may bring (GIT_PUSH_MAX). Its parts are joined into one array to be taken in, and a bundle's pack is
- * held about four times over while it is stored and indexed, as a push's is; a bundle past that waits for imports
- * that stream.
+ * what a push may bring without the isolate's place for a large one (GIT_PUSH_SMALL). Its parts are joined into one
+ * array to be taken in, and a bundle's pack is held while it is stored and indexed, as a push's is; a bundle past that
+ * waits for imports that stream.
  */
 const UPLOAD_MAX = OBJECT_MAX;
 /**
@@ -78,6 +78,8 @@ const CALL_MAX = 8 * 1024 * 1024;
 
 /** The most of a push's body read to answer it busy: its commands, a few kilobytes. */
 const PUSH_HEAD_MAX = 64 * 1024;
+/** What a push past GIT_PUSH_SMALL is told while another that large is in hand (gate.ts, `largePushes`). */
+const LARGE_BUSY = `CodeStorage is taking in another push over ${GIT_PUSH_SMALL / MB} MB here: try again in a moment.`;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const error = (status: number, code: string, message: string) => json({ error: code, message }, status);
@@ -258,7 +260,7 @@ export class Repo extends DurableObject<Env> {
         return await this.#api(request, url, path.slice(4), caller as Caller & { user: string });
       } catch (e) {
         if (e instanceof MovedError) return error(409, "moved", e.message);
-        if (e instanceof BodyTooLarge) return error(413, "too-big", e.message);
+        if (e instanceof BodyTooLarge || e instanceof TooBigToRead) return error(413, "too-big", e.message);
         if (e instanceof ReadTooMuch) return error(413, "too-much", e.message);
         if (e instanceof NoTurn) return busy();
         if (e instanceof StillWalking) return Response.json({ error: "busy", message: e.message }, { status: 503, headers: { "cache-control": "no-store", "retry-after": "2" } });
@@ -312,18 +314,30 @@ export class Repo extends DurableObject<Env> {
     const { user } = access;
     // A fetch's negotiation is a few KB: it has a short deadline of its own, so a slow one holds its place briefly.
     const deadline = { totalMs: push ? HEAVY.bodyMs : HEAVY.negotiationMs, idleMs: HEAVY.idleMs };
-    /** A fetch's place for a negotiation past HEAVY.negotiationSmall, if it took one. */
-    let negotiation: Place | undefined;
-    const past = push ? undefined : { at: HEAVY.negotiationSmall, take: () => !!(negotiation = negotiations.now(user)) };
-    // Capped as it is read, gunzipped or not: a push at the limit the app declares for git (manifest.json,
-    // appos.openWeb.maxBody), a fetch's negotiation far below it (past a few KB, only in a place for it); and never
-    // slower than `deadline`.
+    /** A fetch's place for a negotiation past HEAVY.negotiationSmall, or a push's past GIT_PUSH_SMALL, if it took one. */
+    let place: Place | undefined;
+    const past = push
+      ? { at: GIT_PUSH_SMALL, take: () => !!(place = largePushes.now(user)), withinMs: HEAVY.largeBodyMs }
+      : { at: HEAVY.negotiationSmall, take: () => !!(place = negotiations.now(user)) };
+    // Capped as it is read, gunzipped or not: a push at GIT_PUSH_MAX (past GIT_PUSH_SMALL, only in the isolate's place
+    // for a large one, and then within HEAVY.largeBodyMs), a fetch's negotiation far below it (past a few KB, only in a
+    // place for it); and never slower than `deadline`. A push refused for its size is told so in git's words ("! [remote rejected] … (too big)"): the
+    // platform lets a little more than GIT_PUSH_MAX through (manifest.json, appos.openWeb.maxBody), so it's this that
+    // refuses it, not the platform's cut, which reads to git as a wrong token.
     const read = async (): Promise<Uint8Array | Response> => {
       try {
         return await readBody(request, push ? GIT_PUSH_MAX : GIT_FETCH_MAX, deadline, past);
       } catch (e) {
-        if (e instanceof NoPlaceForBody) return refuseFetch(BUSY);
-        if (e instanceof BodyTooSlow) return push ? refusePush(e.head, `${e.message.replace(/^This request's body/, "the push")} Push again.`, "too slow") : refuseFetch(e.message);
+        if (e instanceof NoPlaceForBody) return push ? refusePush(e.head, LARGE_BUSY, "busy") : refuseFetch(BUSY);
+        if (e instanceof BodyTooSlow) {
+          // Past the large one's deadline, pushing again won't help a slow uplink; a smaller push will.
+          const next = e.placed ? "Push fewer commits at a time." : "Push again.";
+          return push ? refusePush(e.head, `${e.message.replace(/^This request's body/, "the push")} ${next}`, "too slow") : refuseFetch(e.message);
+        }
+        if (e instanceof BodyTooLarge && push) {
+          const sized = e.message === new BodyTooLarge(e.max).message;
+          return refusePush(e.head, sized ? `this push is over ${GIT_PUSH_MAX / MB} MB, the most one may bring here: push fewer commits at a time` : e.message, "too big");
+        }
         if (e instanceof BodyTooLarge || e instanceof BadGzip) return new Response(`${e.message}\n`, { status: e instanceof BadGzip ? 400 : 413, headers: { "content-type": "text/plain" } });
         throw e;
       }
@@ -332,14 +346,15 @@ export class Repo extends DurableObject<Env> {
     // Refused either, its commands are read (within seconds) for git's report.
     if (push) {
       const refuse = async () => refusePush(await readHead(request, PUSH_HEAD_MAX, hasCommands, { totalMs: 5_000, idleMs: 5_000 }), BUSY, "busy");
-      const place = await pushes.take(user);
-      if (!place) return refuse();
+      const inHand = await pushes.take(user);
+      if (!inHand) return refuse();
       try {
         const body = await read();
         if (body instanceof Response) return body;
         return await heavily(user, async () => receivePack(this.#server(await this.#git()), body), () => refusePush(body, BUSY, "busy"));
       } finally {
-        place();
+        place?.();
+        inHand();
       }
     }
     // A fetch's negotiation is a few kilobytes: read first, then a fetch of a pack takes its turn, refs don't. A
@@ -350,7 +365,7 @@ export class Repo extends DurableObject<Env> {
       const answer = async () => uploadPack(this.#server(await this.#git()), body);
       return await (asksForPack(body) ? sentAsMade(user, answer, () => refuseFetch(BUSY)) : answer());
     } finally {
-      negotiation?.();
+      place?.();
     }
   }
 
@@ -487,7 +502,7 @@ export class Repo extends DurableObject<Env> {
   /**
    * Uploads past the 1 MB a request through appOS carries: parts (`n` from 0, UPLOAD_MAX in all), then `blob` (a file
    * to commit) or `bundle` (fills an empty repository, as Move to server and Import a git bundle do; at most
-   * GIT_PUSH_MAX, else refused with nothing written). A refused upload's parts go; so do those of uploads past
+   * GIT_PUSH_SMALL, else refused with nothing written). A refused upload's parts go; so do those of uploads past
    * UPLOADS_OPEN and UPLOAD_TTL, and one whose parts aren't all there is refused.
    */
   async #upload(request: Request, repo: GitRepo<SqlFs>, id: string, step: string, user: string): Promise<Response> {
@@ -515,9 +530,9 @@ export class Repo extends DurableObject<Env> {
       return json({ ok: true });
     }
     if (step !== "blob" && step !== "bundle") return error(404, "not-found", "Not found.");
-    if (step === "bundle" && this.#uploaded(id) > GIT_PUSH_MAX) {
+    if (step === "bundle" && this.#uploaded(id) > GIT_PUSH_SMALL) {
       drop();
-      return error(413, "too-big", `A bundle is at most ${GIT_PUSH_MAX / MB} MB here, as a push is. Clone it and push its history with git, a part at a time.`);
+      return error(413, "too-big", `A bundle is at most ${GIT_PUSH_SMALL / MB} MB here. Clone it and push its history with git, a part at a time.`);
     }
     // Joined and taken in at the gate for heavy work; refused its turn, the parts stay for the next try.
     return heavily(user, async () => {

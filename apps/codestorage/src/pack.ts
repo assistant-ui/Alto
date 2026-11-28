@@ -5,7 +5,10 @@
 // again while it inflates (a header can lie); a delta's result size is checked
 // before it is applied, and again while it is. So a pack of a few hundred KB
 // that inflates to gigabytes is refused having held at most `max` of it.
-// (isomorphic-git's indexPack inflates every object whole first.)
+// (isomorphic-git's indexPack inflates every object whole first.) A whole
+// blob past `max` (up to `blobMax`: a real repository's GIF or video) is
+// named as it inflates, a window at a time, never held whole; so nothing may
+// build on one, since a delta needs its base whole.
 //
 // Nor may taking in one pack be more work than `budget` (PACK_BUDGET), counted
 // in bytes a delta copies, each time the work is done (an object made again
@@ -37,6 +40,7 @@
 import { zlibSync } from "fflate";
 import zlib from "pako/lib/zlib/inflate.js";
 import ZStream from "pako/lib/zlib/zstream.js";
+import { Sha1 } from "../backend/sha1";
 
 /** A pack git or a person sent that can't be taken in; the message says why, for git's "unpack" line. */
 export class PackError extends Error {}
@@ -93,10 +97,17 @@ export const DEPTH_MAX = 50;
 /** What a byte of a base from the repository costs to deflate, to be stored in the pack (fflate: about 90 MB/s of random data). */
 export const DEFLATE_COST = 32;
 
+/** What a byte of a blob too big to hold costs to name as it inflates, besides inflating it: sha1.ts runs at about 430 MB/s. */
+export const HASH_COST = 7;
+
+/** How much of a blob too big to hold is made at a time. */
+const WINDOW = 256 * 1024;
+
 /** Objects in buffers of their own, given back to a Pool once nothing holds them; smaller ones are left to the runtime. */
 const POOL_MIN = 64 * 1024;
 
 const TYPES: (ObjectType | undefined)[] = [undefined, "commit", "tree", "blob", "tag"];
+const BLOB = 3;
 const OFS_DELTA = 6;
 const REF_DELTA = 7;
 const enc = new TextEncoder();
@@ -106,6 +117,8 @@ const mb = (n: number, round: (x: number) => number) => `${round((n / MB) * 10) 
 const bad = (why: string) => new PackError(`bad pack: ${why}`);
 const tooBig = (what: string, size: number, max: number) => new PackError(`${what} of ${mb(size, Math.ceil)} is over the ${mb(max, Math.floor)} limit for one object`);
 const overBudget = () => new PackError("this pack is more work to take in than one push may be: push fewer commits at a time");
+const tooBigBase = (size: number, max: number) =>
+  new PackError(`a delta builds on a blob of ${mb(size, Math.ceil)}, over the ${mb(max, Math.floor)} limit for a delta's base: repack with git -c core.bigFileThreshold=${Math.floor(max / MB)}m repack -adF, then push again`);
 
 const CRC = new Int32Array(256).map((_, n) => {
   let c = n;
@@ -149,6 +162,12 @@ class Pool {
     this.mine.add(b);
     this.allocated += b.byteLength;
     return new Uint8Array(b, 0, n);
+  }
+
+  /** Lets go of every buffer waiting to be taken again. */
+  drain() {
+    this.free = [];
+    this.freeBytes = 0;
   }
 
   /** Gives back the buffer `view` is in, if it's one of these and nothing holds it. */
@@ -200,9 +219,12 @@ const past = new Uint8Array(1);
  * block makes). git never pads; more padding than that is refused, and what fits is blocks, counted (BLOCK_COST:
  * pako's own push() inflates to the end, so this drives its inflate() a block at a time, straight into `out`). It
  * reads no further than `end`: in a pack, its trailing checksum.
+ *
+ * With `sink`, the object is `size` bytes and `out` (from `from`) a window it's made in a part at a time, each part
+ * handed to `sink` as the window fills: so an object too big to hold is never held whole.
  */
-function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Array, from: number, block: () => void, end = pack.byteLength - 20): number {
-  const size = out.byteLength - from;
+function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Array, from: number, block: () => void, end = pack.byteLength - 20, sink?: { size: number; take(part: Uint8Array): void }): number {
+  const size = sink ? sink.size : out.byteLength - from;
   const slack = Math.floor(size / 8) + Math.floor(size / 64);
   const longest = size + slack + 64;
   const ahead = slack + 1024;
@@ -216,7 +238,14 @@ function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Arra
   strm.avail_in = 0;
   strm.output = out;
   strm.next_out = from;
-  strm.avail_out = size;
+  /** What the object makes past the room given so far. */
+  let left = size;
+  const room = () => {
+    const n = Math.min(left, out.byteLength - from);
+    left -= n;
+    return n;
+  };
+  strm.avail_out = room();
   // Never past `end`, nor past the longest its data may be.
   const stop = Math.min(end, at + longest);
   let fed = at;
@@ -240,9 +269,16 @@ function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Arra
     if (ended && !(strm.data_type & 64) && boundaries++) block();
     if (strm.total_in > strm.total_out + ahead) throw bad("an object's zlib data runs on without making what it reads");
     if (strm.avail_out === 0) {
-      strm.output = past;
-      strm.next_out = 0;
-      strm.avail_out = 1;
+      // The window full: to `sink`, and made again from its start while the object has more to make.
+      sink?.take(out.subarray(from, strm.next_out));
+      if (left) {
+        strm.next_out = from;
+        strm.avail_out = room();
+      } else {
+        strm.output = past;
+        strm.next_out = 0;
+        strm.avail_out = 1;
+      }
     }
     idle = ended || strm.total_in !== read || strm.total_out !== made ? 0 : idle + 1;
     if (idle >= 2 && strm.avail_in === 0 && fed >= stop) {
@@ -251,6 +287,8 @@ function inflateInto(strm: ZStream, pack: Uint8Array, at: number, out: Uint8Arra
   }
   if (strm.output === past && strm.next_out) throw bad("an object inflates past the size its header gives");
   if (strm.total_out !== size) throw bad("an object inflates to less than its header gives");
+  // The last of the window, if it ended before the window filled.
+  if (sink && strm.output === out) sink.take(out.subarray(from, strm.next_out));
   return strm.next_in;
 }
 
@@ -426,17 +464,26 @@ type Held = Base & { refs: number; whole?: Uint8Array };
 
 /**
  * The index of `pack`, and the pack to store with it: `pack` as it came, or (a thin pack) with each base its deltas
- * found outside it added at its end, whole. Every object, inflated or made from a delta, is at most `max` bytes, and no
- * chain of deltas deeper than DEPTH_MAX; a larger one, a deeper one, a pack that makes more than `budget` (see the
- * top), or one that's malformed throws PackError. A thin pack's deltas build on objects `external` finds, at most `max`
- * bytes of them in all. Besides the object being made and its base, objects stay in memory for deltas to build on up
+ * found outside it added at its end, whole. Every object, inflated or made from a delta, is at most `max` bytes, but a
+ * whole blob, which may be `blobMax` (default `max`): one past `max` is named as it inflates and never held, so a
+ * delta on it is refused. No chain of deltas is deeper than DEPTH_MAX; a larger object, a deeper chain, a pack that
+ * makes more than `budget` (see the top), or one that's malformed throws PackError. A thin pack's deltas build on
+ * objects `external` finds, at most `max` bytes of them in all, and only in a pack of at most `thinMax` bytes: a thin
+ * pack is made whole, so it's held twice over, with its bases besides. Besides the object being made and its base, objects stay in memory for deltas to build on up
  * to `keep` bytes (default `max`); one let go is made again when a delta needs it. `objects` is how many it holds,
  * `spent` what it made, as the budget counts it, and `allocated` the bytes of buffers it set aside for objects of
  * POOL_MIN and more.
  */
 export async function indexPack(
   pack: Uint8Array,
-  { max, external, keep = max, budget = PACK_BUDGET }: { max: number; external: (oid: string) => Promise<Base | undefined>; keep?: number; budget?: number },
+  {
+    max,
+    blobMax = max,
+    external,
+    thinMax = Infinity,
+    keep = max,
+    budget = PACK_BUDGET,
+  }: { max: number; blobMax?: number; external: (oid: string) => Promise<Base | undefined>; thinMax?: number; keep?: number; budget?: number },
 ): Promise<{ pack: Uint8Array; idx: Uint8Array; objects: number; spent: number; allocated: number; entries: PackEntries }> {
   if (pack.byteLength < 32 || pack[0] !== 0x50 || pack[1] !== 0x41 || pack[2] !== 0x43 || pack[3] !== 0x4b) throw bad("no PACK header");
   const head = new DataView(pack.buffer, pack.byteOffset, 12);
@@ -521,6 +568,8 @@ export async function indexPack(
   // Through the pack: each entry's header, its data inflated (to find where it ends, never past `max`), each whole
   // object named; each delta's base found (an ofs-delta's by its place, a ref-delta's later by its id), refused
   // already if it says it makes more than `max`.
+  /** Where a blob too big to hold is made, a part at a time. */
+  let window: Uint8Array | undefined;
   let n = 0;
   let deltas = 0;
   let at = 12;
@@ -567,7 +616,8 @@ export async function indexPack(
       refAt.push(at);
       at += 20;
     } else if (!TYPES[kind]) throw bad(`an object of unknown type ${kind}`);
-    if (size > max) throw tooBig(kind < OFS_DELTA ? `a ${TYPES[kind]}` : "a delta", size, max);
+    const limit = kind === BLOB ? Math.max(max, blobMax) : max;
+    if (size > limit) throw tooBig(kind < OFS_DELTA ? `a ${TYPES[kind]}` : "a delta", size, limit);
     spend(INFLATE_COST * size, 1);
     const data = at;
     // Its blocks counted as they're read, and kept for each time it's inflated again.
@@ -576,8 +626,15 @@ export async function indexPack(
       blocks[entry]++;
       spend(BLOCK_COST);
     };
-    // Each inflated into a buffer given back once it's named or checked: the walk keeps none of them.
-    if (kind < OFS_DELTA) {
+    // Each inflated into a buffer given back once it's named or checked: the walk keeps none of them. A blob too big to
+    // hold is named a window at a time as it inflates.
+    if (kind === BLOB && size > max) {
+      spend(HASH_COST * size);
+      const sha = new Sha1().update(enc.encode(`blob ${size}\0`));
+      window ??= new Uint8Array(WINDOW);
+      at = inflateInto(strm, pack, at, window, 0, block, end, { size, take: (part) => sha.update(part) });
+      ids.set(sha.digest(), n * 20);
+    } else if (kind < OFS_DELTA) {
       const [out, from] = objectBuffer(pool, TYPES[kind]!, size);
       at = inflateInto(strm, pack, at, out, from, block);
       await name(n, out);
@@ -685,6 +742,7 @@ export async function indexPack(
   let fixedBytes = 0;
   /** `oid` from the repository, if it holds it: at most OUTSIDE_MAX looks a pack, each counted, and at most `max` bytes of what they find. */
   const lookUp = async (oid: string): Promise<Held | undefined> => {
+    if (pack.byteLength > thinMax) throw new PackError(`${thinMax ? `a thin pack is at most ${mb(thinMax, Math.floor)} here` : "a thin pack isn't taken here"}: push it whole (without --thin)`);
     if (++lookups > OUTSIDE_MAX) throw new PackError(`this pack's deltas look for objects outside it more than ${OUTSIDE_MAX} times: push it whole (without --thin)`);
     spend(0, 1);
     const got = await external(oid);
@@ -743,6 +801,8 @@ export async function indexPack(
       let next: Held;
       if (kinds[e] < OFS_DELTA) {
         const [kind, size, data] = headerAt(starts[e]);
+        // Only a blob too big to hold is past `max` (the walk refused any other): a delta would need it whole.
+        if (size > max) throw tooBigBase(size, max);
         spendInflate(e, size, data);
         const [out, from] = objectBuffer(pool, TYPES[kind]!, size);
         inflateInto(strm, pack, data, out, from, counted);
@@ -910,6 +970,14 @@ export async function indexPack(
       return whole.subarray(at, at + 20);
     },
   };
+  // What the pool and the walk hold goes now: `entries` lives on while the pack is stored, and with it everything this
+  // call's closures share: the pool's free buffers (up to 2 × `max`), the objects kept and held for deltas (up to
+  // `keep`), a thin pack's bases from the repository, the window.
+  pool.drain();
+  kept.clear();
+  holding.clear();
+  fixes.clear();
+  window = undefined;
   return { pack: whole, idx: out, objects: u, spent, allocated: pool.allocated, entries };
 }
 

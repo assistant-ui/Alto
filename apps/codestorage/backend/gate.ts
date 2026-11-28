@@ -1,6 +1,6 @@
 // Heavy work one at a time, across every repository this isolate runs. A Worker has 128 MB, and one isolate runs many
-// LiveWorkers: each push's pack is held about four times over while it is taken in (backend/body.ts, GIT_PUSH_MAX),
-// a clone's pack is made whole, so about three at once, to one repository or to several, pass it. So that work waits
+// LiveWorkers: each push's pack is held whole while it is taken in (backend/body.ts, GIT_PUSH_MAX), with what indexing
+// it makes, so a few at once, to one repository or to several, pass it. So that work waits
 // its turn at this module's gate (every repository in the isolate shares it); a request that would wait too long, or
 // behind too many, is answered at once that the server is busy, to try again, instead of piling up.
 //
@@ -30,6 +30,13 @@ export const HEAVY = {
   /** Pushes in hand at once (their bodies arriving, waiting their turn or taken in), and one person's. */
   pushes: 3,
   pushesPerUser: 1,
+  /**
+   * Of those, pushes past GIT_PUSH_SMALL (backend/body.ts) at once: one, taken as its body passes it (never waited
+   * for), and held until it's taken in; without it, a push that large is refused busy. Once it's taken, the rest of the
+   * body must come within `largeBodyMs` (12 MB more in 30 s is 400 KB/s), so a slow sender holds it briefly.
+   */
+  largePushes: 1,
+  largeBodyMs: 30_000,
   /** How long a push's body may take to arrive, and how long it may go without a byte. */
   bodyMs: 120_000,
   idleMs: 10_000,
@@ -202,6 +209,15 @@ export const pushes = new Slots(() => ({
   leaseMs: HEAVY.bodyMs + HEAVY.waitMs + HEAVY.leaseMs,
   waitMs: HEAVY.waitMs,
   waitingPerUser: HEAVY.queuePerUser,
+}));
+
+/** The isolate's place for a push past GIT_PUSH_SMALL (body.ts), held from when its body passes it until it's taken in. */
+export const largePushes = new Slots(() => ({
+  most: HEAVY.largePushes,
+  perUser: HEAVY.largePushes,
+  leaseMs: HEAVY.largeBodyMs + HEAVY.waitMs + HEAVY.leaseMs,
+  waitMs: 0,
+  waitingPerUser: 0,
 }));
 
 /**

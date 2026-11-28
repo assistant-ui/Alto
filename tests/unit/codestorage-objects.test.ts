@@ -14,7 +14,8 @@ import vm from "node:vm";
 import { zlibSync } from "fflate";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { FETCH } from "../../apps/codestorage/backend/fetch";
-import { HEAVY, heavy, sending } from "../../apps/codestorage/backend/gate";
+import { GIT_PUSH_MAX, GIT_PUSH_SMALL } from "../../apps/codestorage/backend/body";
+import { HEAVY, heavy, largePushes, sending } from "../../apps/codestorage/backend/gate";
 import { keptBytes, PackObjects, READ, ReadTooMuch, TYPE_FILL } from "../../apps/codestorage/backend/objects";
 import { CHECKPOINT } from "../../apps/codestorage/backend/reach";
 import { Sha1 } from "../../apps/codestorage/backend/sha1";
@@ -151,6 +152,9 @@ function history(commits: number): string {
   return dir;
 }
 
+/** A file just past what the object store makes whole (OBJECT_MAX, src/git.ts). */
+const OBJECT_MAX_PLUS = 16 * MB + 1;
+
 const objectsOf = (dir: string, ...revs: string[]) => new Set(text(dir, "rev-list", "--objects", ...revs).split("\n").map((l) => l.split(" ")[0]).filter(Boolean));
 
 /** A history of `n` commits made by git fast-import, each a commit of its own (one file, once), pushed in parts of 20k. Its commits, oldest first. */
@@ -259,6 +263,129 @@ describe("a clone", () => {
     expect(Number(w.rows(`SELECT COUNT(*) AS n FROM git_objects`)[0].n)).toBe(objectsOf(src, head).size);
     expect(Number(w.rows(`SELECT COUNT(*) AS n FROM git_objects WHERE type IS NULL`)[0].n)).toBe(0);
     expect(gitTakes((await fetchPack(w, [head])).pack).oids).toEqual(objectsOf(src, head));
+  });
+});
+
+describe("a history with a file past what's held whole (assistant-ui's 17.4 MB demo.gif, AUI-483)", () => {
+  /** A repository whose first commit is small and whose second adds `size` random bytes (a GIF's don't compress) at `name`. */
+  function withBig(size: number, name = "packages/react/demo.gif") {
+    const src = history(5);
+    const before = text(src, "rev-parse", "HEAD");
+    sh(src, ["checkout", "-q", "-b", "big"]);
+    writeFileSync(join(src, name.replace(/\//g, "-")), randomBytes(size));
+    sh(src, ["add", "."]);
+    sh(src, ["commit", "-q", "-m", "update shop example and readme"]);
+    return { src, before, tip: text(src, "rev-parse", "HEAD") };
+  }
+
+  it("is pushed in a push past GIT_PUSH_SMALL (the isolate's one place for it), cloned back whole, and its pages answer", async () => {
+    const { src, before, tip } = withBig(17_412_537);
+    const w = liveWorker();
+    expect(await push(w, src, ZERO_OID, before, [])).toContain("ok refs/heads/main");
+    // The push that failed: a 16.6 MB pack, past the 12 MB a push brought, holding a blob past the 16 MB one could.
+    const report = await push(w, src, before, tip, [before]);
+    expect(report).toContain("unpack ok");
+    expect(report).toContain("ok refs/heads/main");
+    expect(largePushes.size).toBe(0);
+    // A clone gets it as it's stored, a part at a time (never its 17 MB entry whole, nor copies of it), and stock git
+    // finds the history whole. What's alive past what was before, less the isolate's caches and what's been taken in.
+    let taken = 0;
+    const alive = () => process.memoryUsage().heapUsed + process.memoryUsage().arrayBuffers - keptBytes() - taken;
+    gc();
+    const base = alive();
+    let peak = 0;
+    const look = () => {
+      gc();
+      peak = Math.max(peak, alive() - base);
+    };
+    const takeIn = async (res: Response) => {
+      const parts: Uint8Array[] = [];
+      for (const reader = res.body!.getReader(); ; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        taken += value.byteLength;
+        look();
+      }
+      return concat(parts);
+    };
+    // Looked at as each part of the pack is hashed, before it's sent, too.
+    const update = Sha1.prototype.update;
+    Sha1.prototype.update = function (this: Sha1, data: Uint8Array) {
+      look();
+      return update.call(this, data);
+    };
+    let pack: Uint8Array;
+    try {
+      ({ pack } = await fetchPack(w, [tip], [], [], takeIn));
+    } finally {
+      Sha1.prototype.update = update;
+    }
+    // Copied whole, its 17 MB was held at once (more, for a moment, as it was copied and sliced to be sent).
+    expect(peak).toBeLessThan(4 * MB);
+    const got = gitTakes(pack);
+    expect(got.oids).toEqual(objectsOf(src, tip));
+    sh(got.dir, ["update-ref", "refs/heads/main", tip]);
+    sh(got.dir, ["fsck", "--strict", "--no-dangling"]);
+    // The app's pages: the file is too big to show, said so; the commit's other calls answer as for any commit.
+    const file = await w.call(`/api/file?commit=${tip}&path=packages-react-demo.gif`);
+    expect(file.status).toBe(413);
+    expect(await file.json()).toEqual({ error: "too-big", message: "this file is 16.7 MB, more than CodeStorage shows (16 MB): clone the repository to get it" });
+    for (const page of ["/api/languages", "/api/activity", "/api/last", "/api/tree"]) expect((await w.call(`${page}?commit=${tip}`)).status, page).toBe(200);
+    expect((await w.call(`/api/changes/${tip}`)).status).toBe(200);
+  });
+
+  it("a tag on it, or a tree's entry naming it as a folder, doesn't stop a clone: a blob is sent as stored, never read", async () => {
+    // The review's: both made every clone of the repository fail ("ERR this file is 16.1 MB…").
+    const { src, before, tip } = withBig(OBJECT_MAX_PLUS);
+    const id = text(src, "rev-parse", `${tip}:packages-react-demo.gif`);
+    const w = liveWorker();
+    expect(await push(w, src, ZERO_OID, tip, [])).toContain("ok refs/heads/main");
+    const tag = concat([pkt(`${ZERO_OID} ${id} refs/tags/gif\0report-status\n`), FLUSH, new Uint8Array(sh(src, ["pack-objects", "--stdout", "-q"], ""))]);
+    expect(await (await w.call("/git-receive-pack", { method: "POST", body: tag as BodyInit })).text()).toContain("ok refs/tags/gif");
+    const both = await fetchPack(w, [tip, id]);
+    expect(both.error).toBe("");
+    expect(gitTakes(both.pack).oids).toEqual(objectsOf(src, tip));
+    // A tree whose "folder" is the blob (git mktree refuses it; hash-object --literally makes it).
+    const entry = concat([new TextEncoder().encode("40000 dir\0"), Buffer.from(id, "hex")]);
+    const tree = sh(src, ["hash-object", "-t", "tree", "-w", "--literally", "--stdin"], entry).toString().trim();
+    const odd = sh(src, ["commit-tree", tree, "-p", tip, "-m", "odd"]).toString().trim();
+    const body = concat([pkt(`${tip} ${odd} refs/heads/main\0report-status\n`), FLUSH, new Uint8Array(sh(src, ["pack-objects", "--stdout", "-q"], `${odd}\n${tree}\n`))]);
+    expect(await (await w.call("/git-receive-pack", { method: "POST", body: body as BodyInit })).text()).toContain("ok refs/heads/main");
+    const clone = await fetchPack(w, [odd]);
+    expect(clone.error).toBe("");
+    expect(gitTakes(clone.pack).oids).toEqual(new Set([...objectsOf(src, tip), odd, tree]));
+    void before;
+  });
+
+  it("a language's file past it counts by its size, not refused: the language bar of a commit holding one answers", async () => {
+    const { src, tip } = withBig(OBJECT_MAX_PLUS, "bundle.js");
+    const w = liveWorker();
+    expect(await push(w, src, ZERO_OID, tip, [])).toContain("ok refs/heads/main");
+    const langs = (await (await w.call(`/api/languages?commit=${tip}`)).json()) as { name: string; bytes: number }[];
+    expect(langs.find((l) => l.name === "JavaScript")?.bytes).toBe(OBJECT_MAX_PLUS);
+  });
+
+  it("a push past GIT_PUSH_SMALL while another holds the place, or past GIT_PUSH_MAX: refused in git's words, nothing moved", async () => {
+    const { src, before, tip } = withBig(GIT_PUSH_SMALL + MB);
+    const w = liveWorker();
+    expect(await push(w, src, ZERO_OID, before, [])).toContain("ok refs/heads/main");
+    const other = largePushes.now("someone else")!;
+    try {
+      const busy = await push(w, src, before, tip, [before]);
+      expect(busy).toContain(`unpack CodeStorage is taking in another push over ${GIT_PUSH_SMALL / MB} MB here: try again in a moment.`);
+      expect(busy).toContain("ng refs/heads/main busy");
+    } finally {
+      other();
+    }
+    const huge = withBig(GIT_PUSH_MAX + MB);
+    const w2 = liveWorker();
+    expect(await push(w2, huge.src, ZERO_OID, huge.before, [])).toContain("ok refs/heads/main");
+    const big = await push(w2, huge.src, huge.before, huge.tip, [huge.before]);
+    expect(big).toContain(`unpack this push is over ${GIT_PUSH_MAX / MB} MB, the most one may bring here: push fewer commits at a time`);
+    expect(big).toContain("ng refs/heads/main too big");
+    expect(((await (await w2.call("/api/refs")).json()) as { branches: Record<string, string> }).branches.main).toBe(huge.before);
+    expect(largePushes.size).toBe(0);
   });
 });
 
@@ -417,13 +544,13 @@ describe("reading", () => {
     expect((await (await w.call(`/api/file?commit=${commit}&path=tip.bin`)).arrayBuffer()).byteLength).toBe(64 * 1024);
   });
 
-  it("an object two packs hold is read from the one it's least deep in: a chain grown a thin push at a time stays a push deep", async () => {
+  it("an object two packs hold is read from the one it's least deep in: a chain grown a push at a time stays a push deep; a thin push is refused", async () => {
     const w = liveWorker();
     const src = tmpDir();
     sh(src, ["init", "-q", "-b", "main"]);
     let from = ZERO_OID;
     const pushed: string[] = [];
-    // 8 pushes of 10 commits each changing one 30 KB file, each but the first a thin pack on the one before.
+    // 8 pushes of 10 commits each changing one 30 KB file, each a whole pack (a thin one is refused, AUI-483).
     const lines = Array.from({ length: 1000 }, (_, i) => `line ${i} ${"y".repeat(20)}`);
     for (let p = 0; p < 8; p++) {
       for (let c = 0; c < 10; c++) {
@@ -433,7 +560,12 @@ describe("reading", () => {
         sh(src, ["commit", "-q", "-m", `${p}.${c}`]);
       }
       const head = text(src, "rev-parse", "HEAD");
-      expect(await push(w, src, from, head, pushed, "main", pushed.length ? ["--thin"] : [])).toContain("ok refs/heads/main");
+      if (pushed.length) {
+        const thin = await push(w, src, from, head, pushed, "main", ["--thin"]);
+        expect(thin).toContain("unpack a thin pack isn't taken here: push it whole (without --thin)");
+        expect(thin).toContain("ng refs/heads/main unpacker error");
+      }
+      expect(await push(w, src, from, head, pushed, "main")).toContain("ok refs/heads/main");
       pushed.push((from = head));
     }
     expect(Number(w.rows(`SELECT MAX(depth) AS d FROM git_objects`)[0].d)).toBeLessThanOrEqual(10);

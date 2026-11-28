@@ -115,6 +115,20 @@ const SINCE_MAX = 200;
  * indexing, not the pack) took the runtime about 36 MB above where it was (tests/cloud/codestorage-pack.spec.ts).
  */
 export const OBJECT_MAX = 16 * 1024 * 1024;
+/**
+ * The most a whole blob may be in a pack taken in: one past OBJECT_MAX (a real repository's GIF or video) is named as
+ * it inflates, never held whole (pack.ts), so it costs the push its pack's bytes and the work of inflating and hashing
+ * it, counted. GitHub refuses files past 100 MB too. Such a blob is sent to clones as it's stored, but no delta may
+ * build on it, and the app doesn't show it.
+ */
+export const BLOB_MAX = 100 * 1024 * 1024;
+/**
+ * The most a thin pack may be (one whose deltas build on objects the repository holds): none. One is made whole, so
+ * held twice over with its bases: a 12 MB one on a 16 MB base held some 110 MB, past what fits beside the other pushes
+ * an isolate has in hand. Nothing honest sends one: the server says no-thin, which git honours, and a bundle goes into
+ * an empty repository.
+ */
+export const THIN_MAX = 0;
 
 /**
  * Where a repository keeps its answers about commits (rows' last commits, activity, languages) across restarts: the
@@ -133,6 +147,8 @@ export interface Answers {
 export interface PackedObjects {
   /** Whether a pack holds `oid`. */
   has(oid: string): boolean;
+  /** `oid`'s size without making it, if a pack holds it whole. */
+  sizeOf?(oid: string): number | undefined;
   /** Its type, if a pack holds it. */
   typeOf(oid: string): ObjectType | undefined;
   /** Its type and bytes; throws if no pack holds it. */
@@ -396,7 +412,9 @@ export class Repo<F extends GitFs = GitFs> {
           const lang = languageFor(path);
           if (!lang) continue;
           files++;
-          bytes.set(lang, (bytes.get(lang) ?? 0) + (await this.readBlob(e.oid)).byteLength);
+          // Its size from its entry when it's stored whole: never made (a blob past OBJECT_MAX can't be).
+          const size = this.packed?.sizeOf?.(e.oid) ?? (await this.readBlob(e.oid)).byteLength;
+          bytes.set(lang, (bytes.get(lang) ?? 0) + size);
         }
       };
       await visit(commit, "");
@@ -744,15 +762,16 @@ export class Repo<F extends GitFs = GitFs> {
   /**
    * Stores a packfile as it came, with its index, so its objects are the repository's. A thin pack is stored whole:
    * the objects already here that its deltas build on are added to it (pack.ts). The index it stored (oidsOf in
-   * pack.ts lists its objects). A pack that's malformed, holds an object over OBJECT_MAX, chains deltas deeper than
-   * DEPTH_MAX or is more work than PACK_BUDGET throws PackError (pack.ts), having stored nothing.
+   * pack.ts lists its objects). A pack that's malformed, holds an object over OBJECT_MAX (a whole blob over BLOB_MAX),
+   * chains deltas deeper than DEPTH_MAX or is more work than PACK_BUDGET throws PackError (pack.ts), having stored
+   * nothing.
    */
-  async storePack(pack: Uint8Array): Promise<Uint8Array> {
+  async storePack(pack: Uint8Array, { thinMax = THIN_MAX }: { thinMax?: number } = {}): Promise<Uint8Array> {
     const external = async (oid: string) => {
       const o = await this.readObject(oid).catch(() => undefined);
       return o && { type: o.type as ObjectType, bytes: o.bytes };
     };
-    const { pack: whole, idx, entries } = await indexPack(pack, { max: OBJECT_MAX, external });
+    const { pack: whole, idx, entries } = await indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, thinMax, external });
     // The pack first: git and isomorphic-git find a pack by its index.
     const name = `pack-${hex(whole.subarray(whole.length - 20))}`;
     const file = `${GITDIR}/objects/pack/${name}`;

@@ -17,13 +17,24 @@
 import { Gunzip } from "fflate";
 
 /**
- * The most a push may bring: the limit the app declares for git, `appos.openWeb.maxBody` in apps/codestorage/
- * manifest.json (the platform lets a push through up to it). tests/unit/codestorage-body.test.ts keeps them equal.
- * Not the platform's 100 MB: while a pack is stored and indexed it is held about four times over (the body, the copy
- * writeFile makes, the copy read back to index it, the objects indexing inflates), with garbage on top. In workerd a
- * 12 MB push peaked about 62 MB above the isolate's baseline and a 16 MB one about 114 MB, of a Worker's 128 MB.
+ * The most a push may bring: past GIT_PUSH_SMALL, only in the isolate's one place for a large push (gate.ts), so one
+ * such body is held at a time. Not the platform's 100 MB: a push's body is held whole while its pack is indexed and
+ * stored (once: nothing copies it, and a blob past OBJECT_MAX is never held whole either, src/pack.ts), and twice over
+ * for a moment as its parts are joined. In node, a push of one random 11 MB file held 35 MB at most when its pack was
+ * copied as it was stored; now it holds 23 MB, and one of 23 MB holds 24 MB (each counted live after a GC). So a 24 MB
+ * push holds about what a 12 MB one did. Real histories need it: assistant-ui's has a 17.4 MB GIF, a 16.6 MB push alone.
+ *
+ * The app declares a little more for git, `appos.openWeb.maxBody` in apps/codestorage/manifest.json (the platform lets
+ * a push through up to it; tests/unit/codestorage-body.test.ts checks them): so a push past this one is refused here,
+ * in git's words, before the platform cuts it off (at a file's address it answers that with its 401).
  */
-export const GIT_PUSH_MAX = 12 * 1024 * 1024;
+export const GIT_PUSH_MAX = 24 * 1024 * 1024;
+
+/**
+ * What a push may bring without that place: the pack of most pushes, and of a history pushed in parts; a few of them
+ * at once are what the isolate's 128 MB holds.
+ */
+export const GIT_PUSH_SMALL = 12 * 1024 * 1024;
 
 /** How much gzip goes to the gunzip at a time. */
 const GZIP_STEP = 1024;
@@ -31,10 +42,14 @@ const GZIP_STEP = 1024;
 /** The most gzip the gunzip may take without giving a byte back. */
 const GZIP_IDLE_MAX = 128 * 1024;
 
-/** The body passed its cap, or its gzip ran past GZIP_IDLE_MAX without gunzipping to anything. */
+/**
+ * The body passed its cap, or its gzip ran past GZIP_IDLE_MAX without gunzipping to anything. `head` is what came of
+ * it first (up to 64 KB, as sent), for a refusal in git's words.
+ */
 export class BodyTooLarge extends Error {
-  // A plain field, not a parameter property, so node can import this file as it is (it strips types, nothing more).
+  // Plain fields, not parameter properties, so node can import this file as it is (it strips types, nothing more).
   readonly max: number;
+  head = new Uint8Array();
   constructor(max: number, message = `Request bodies here are at most ${max} bytes.`) {
     super(message);
     this.max = max;
@@ -44,29 +59,41 @@ export class BodyTooLarge extends Error {
 /** The body says gzip and isn't, stops short, or is more than one gzip member. */
 export class BadGzip extends Error {}
 
-/** The body came too slowly: past its deadline in all, or too long without a byte. `head` is what came of it first (up to 64 KB, as sent). */
+/**
+ * The body came too slowly: past its deadline in all, or too long without a byte. `head` is what came of it first (up
+ * to 64 KB, as sent); `placed`: past the deadline a place set (Past.withinMs), so a smaller body is what would fit.
+ */
 export class BodyTooSlow extends Error {
   readonly head: Uint8Array;
-  constructor(message: string, head: Uint8Array) {
+  readonly placed: boolean;
+  constructor(message: string, head: Uint8Array, placed = false) {
     super(message);
     this.head = head;
+    this.placed = placed;
   }
 }
 
-/** How long a body may take to arrive in all, and how long it may go without a byte. */
+/** How long a body may take to arrive in all, and how long it may go without a byte. `late`: what's said past `totalMs`. */
 export interface Deadline {
   totalMs: number;
   idleMs: number;
+  late?: string;
 }
 
-/** Past `at` bytes (gunzipped), a body is read on only if `take()` says it has a place for it. */
+/**
+ * Past `at` bytes (gunzipped), a body is read on only if `take()` says it has a place for it, and then (`withinMs`)
+ * the rest must come within that long, so a slow sender holds the place briefly.
+ */
 export interface Past {
   at: number;
   take(): boolean;
+  withinMs?: number;
 }
 
-/** The body passed what may be read without a place (Past), and there was none. */
-export class NoPlaceForBody extends Error {}
+/** The body passed what may be read without a place (Past), and there was none. `head` as BodyTooLarge's. */
+export class NoPlaceForBody extends Error {
+  head = new Uint8Array();
+}
 
 /** What the body's first 64 KB are kept for: a refusal in git's words needs a push's commands. */
 const HEAD_KEPT = 64 * 1024;
@@ -78,8 +105,10 @@ const HEAD_KEPT = 64 * 1024;
 async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: number, deadline: Deadline | undefined, head: () => Uint8Array) {
   if (!deadline) return reader.read();
   const left = start + deadline.totalMs - Date.now();
+  // Which deadline the timer is for, known as it's set: a timer may fire a millisecond before Date.now() says it's due.
+  const past = left <= deadline.idleMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), Math.max(0, Math.min(left, deadline.idleMs)))));
+  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), Math.max(0, past ? left : deadline.idleMs))));
   try {
     const got = await Promise.race([reader.read(), late]);
     if (got !== "late") return got;
@@ -87,8 +116,8 @@ async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: 
     clearTimeout(timer);
   }
   await reader.cancel("too slow").catch(() => {});
-  const why = Date.now() - start >= deadline.totalMs ? `took more than ${deadline.totalMs / 1000} s to arrive` : `went ${deadline.idleMs / 1000} s without a byte`;
-  throw new BodyTooSlow(`This request's body ${why}.`, head());
+  const why = past ? (deadline.late ?? `took more than ${deadline.totalMs / 1000} s to arrive`) : `went ${deadline.idleMs / 1000} s without a byte`;
+  throw new BodyTooSlow(`This request's body ${why}.`, head(), past && deadline.late !== undefined);
 }
 
 /**
@@ -139,6 +168,18 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
   /** Past `past.at`: whether it has a place, or had none (and is over). */
   let placed = false;
   let noPlace = false;
+  const start = Date.now();
+  /** `deadline`, made sooner once a place is taken (`past.withinMs`): the rest must come within it. */
+  const due = deadline && { ...deadline };
+  let tightened = false;
+  const tighten = () => {
+    tightened = true;
+    if (!due || !past?.withinMs) return;
+    const by = Date.now() - start + past.withinMs;
+    if (by >= due.totalMs) return;
+    due.totalMs = by;
+    due.late = `took more than ${past.withinMs / 1000} s to arrive past ${Math.round(past.at / (1024 * 1024))} MB`;
+  };
   /** Gzip fed since the gunzip last gave a byte back. */
   let idle = 0;
   const keep = (part: Uint8Array) => {
@@ -146,6 +187,7 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
     if (over || size + part.byteLength > max) over = true;
     else if (past && !placed && size + part.byteLength > past.at && !(placed = past.take())) over = noPlace = true;
     else if (part.byteLength) {
+      if (placed && !tightened) tighten();
       parts.push(part);
       size += part.byteLength;
     }
@@ -157,7 +199,6 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
     };
   }
   const reader = request.body.getReader();
-  const start = Date.now();
   /** The body's start as sent, for a refusal (BodyTooSlow). */
   let head = new Uint8Array();
   const headOf = () => head;
@@ -193,7 +234,7 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
   };
   try {
     for (;;) {
-      const { done, value } = await nextPart(reader, start, deadline, headOf);
+      const { done, value } = await nextPart(reader, start, due, headOf);
       if (done) {
         if (gunzip) gunzipped(new Uint8Array(), true);
         break;
@@ -210,11 +251,14 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
     }
   } catch (e) {
     await reader.cancel().catch(() => {});
+    if (e instanceof BodyTooLarge) e.head = head;
     throw e;
   }
   if (over) {
     await reader.cancel().catch(() => {});
-    throw noPlace ? new NoPlaceForBody(`Request bodies past ${past!.at} bytes need a place here, and none is free: try again in a moment.`) : new BodyTooLarge(max);
+    const e = noPlace ? new NoPlaceForBody(`Request bodies past ${past!.at} bytes need a place here, and none is free: try again in a moment.`) : new BodyTooLarge(max);
+    e.head = head;
+    throw e;
   }
   if (parts.length === 1) return parts[0]!;
   const out = new Uint8Array(size);

@@ -12,11 +12,11 @@ import { DatabaseSync } from "node:sqlite";
 import v8 from "node:v8";
 import vm from "node:vm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { GIT_PUSH_MAX } from "../../apps/codestorage/backend/body";
-import { BUSY, Gate, HEAVY, heavy, negotiations, pushes, Slots } from "../../apps/codestorage/backend/gate";
+import { GIT_PUSH_SMALL } from "../../apps/codestorage/backend/body";
+import { BUSY, Gate, HEAVY, heavy, largePushes, negotiations, pushes, Slots } from "../../apps/codestorage/backend/gate";
 import { MADE_KEPT, PARTS_KEPT } from "../../apps/codestorage/backend/objects";
 import { SqlFs } from "../../apps/codestorage/backend/sqlfs";
-import { concat, DELIM, FLUSH, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
+import { concat, DELIM, FLUSH, PKT_LINES_MAX, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
 import { OBJECT_MAX, ZERO_OID } from "../../apps/codestorage/src/git";
 
 vi.mock("cloudflare:workers", () => ({
@@ -97,17 +97,17 @@ function bundleOf(size: number): Uint8Array {
 }
 
 describe("an upload it can't take in whole", () => {
-  it("a bundle past the push limit: refused, its parts gone, nothing written; one under it fills the repository", async () => {
+  it("a bundle past what a push brings without the place for a large one: refused, its parts gone, nothing written; one under it fills the repository", async () => {
     const { call, gitFiles, uploads } = liveWorker();
     expect(await (await call("/api/refs")).json()).toMatchObject({ head: "main", branches: {} });
     const empty = gitFiles();
     // Its parts go up (each is 1 MB); the bundle is refused when it's to be taken in, before its parts are joined.
-    const big = bundleOf(GIT_PUSH_MAX + 64 * 1024);
-    expect(big.byteLength).toBeGreaterThan(GIT_PUSH_MAX);
+    const big = bundleOf(GIT_PUSH_SMALL + 64 * 1024);
+    expect(big.byteLength).toBeGreaterThan(GIT_PUSH_SMALL);
     expect((await upload(call, "bundle-big", big)).every((s) => s === 200)).toBe(true);
     const refused = await call("/api/upload/bundle-big/bundle", { method: "POST" });
     expect(refused.status).toBe(413);
-    expect(await refused.json()).toEqual({ error: "too-big", message: "A bundle is at most 12 MB here, as a push is. Clone it and push its history with git, a part at a time." });
+    expect(await refused.json()).toEqual({ error: "too-big", message: "A bundle is at most 12 MB here. Clone it and push its history with git, a part at a time." });
     expect(uploads()).toBe(0);
     expect(gitFiles()).toEqual(empty);
     expect(await (await call("/api/refs")).json()).toMatchObject({ branches: {} });
@@ -529,4 +529,81 @@ describe("heavy work, one at a time across the isolate's repositories", () => {
     await out.arrayBuffer();
     expect(await (await call("/api/upload/file-busy/blob", { method: "POST" })).json()).toMatchObject({ oid: expect.stringMatching(/^[0-9a-f]{40}$/) });
   });
+});
+
+describe("pkt-lines past PKT_LINES_MAX (from the review of AUI-483)", () => {
+  v8.setFlagsFromString("--expose-gc");
+  const gc = vm.runInNewContext("gc") as () => void;
+  /** `fn`'s result, and the most of the heap alive (after a GC) as it's sampled every few ms meanwhile. */
+  const heapDuring = async <T>(fn: () => Promise<T>): Promise<[T, number]> => {
+    gc();
+    const before = process.memoryUsage().heapUsed;
+    let peak = 0;
+    const timer = setInterval(() => (peak = Math.max(peak, process.memoryUsage().heapUsed - before)), 2);
+    try {
+      const got = await fn();
+      return [got, Math.max(peak, process.memoryUsage().heapUsed - before)];
+    } finally {
+      clearInterval(timer);
+    }
+  };
+
+  it("a body of nothing but empty pkt-lines is refused at the cap: by git's push, in its report; by its fetch, as ERR", async () => {
+    // The review's: 12 MB of "0004" is 3 million lines, each an object while it was read (some 500 MB in node; a
+    // 23 MB push, a gigabyte), with no flush to stop at.
+    const empty = new TextEncoder().encode("0004".repeat((12 * MB) / 4));
+    let t = performance.now();
+    expect(() => readLines(empty)).toThrow(`more than ${PKT_LINES_MAX} pkt-lines`);
+    expect(performance.now() - t).toBeLessThan(500);
+    const w = liveWorker();
+    t = performance.now();
+    const [push, held] = await heapDuring(async () => (await w.call("/git-receive-pack", { method: "POST", body: empty })).text());
+    expect(push).toContain(`unpack more than ${PKT_LINES_MAX} pkt-lines`);
+    expect(performance.now() - t).toBeLessThan(2000);
+    // The body (12 MB) and the cap's lines, not millions of them.
+    expect(held).toBeLessThan(80 * MB);
+    expect((await (await w.call("/api/refs")).json()).branches).toEqual({});
+    // A fetch's negotiation of delimiters (up to 8 MB): refused as git prints it ("remote error: …").
+    const delims = new TextEncoder().encode("0001".repeat((8 * MB) / 4 - 16));
+    const [fetched] = await heapDuring(async () => (await w.call("/git-upload-pack", { method: "POST", body: delims, headers: { "git-protocol": "version=2" } })).text());
+    expect(fetched).toContain(`ERR more than ${PKT_LINES_MAX} pkt-lines`);
+    expect(negotiations.size).toBe(0);
+  }, 60_000);
+});
+
+describe("the place for a large push (from the review of AUI-483)", () => {
+  const limits = { ...HEAVY };
+  afterEach(() => Object.assign(HEAVY, limits));
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("once a push holds it, the rest of its body must come within HEAVY.largeBodyMs: a slow one is refused and gives it back", async () => {
+    HEAVY.largeBodyMs = 300;
+    const commands = concat([pkt(`${ZERO_OID} ${"1".repeat(40)} refs/heads/main\0report-status\n`), FLUSH]);
+    let sent = 0;
+    // Fast to just past GIT_PUSH_SMALL, then 64 KB every 100 ms: would hold the place a minute for each 40 MB more.
+    const slow = new ReadableStream<Uint8Array>(
+      {
+        async pull(c) {
+          if (!sent) {
+            c.enqueue(commands);
+            sent = commands.byteLength;
+            return;
+          }
+          const fast = sent < GIT_PUSH_SMALL + MB;
+          if (!fast) await sleep(100);
+          const part = new Uint8Array(fast ? MB : 64 * 1024);
+          sent += part.byteLength;
+          c.enqueue(part);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const t = performance.now();
+    const res = await liveWorker(undefined, "mallory").call("/git-receive-pack", { method: "POST", body: slow, duplex: "half" } as RequestInit);
+    const said = new TextDecoder().decode(new Uint8Array(await res.arrayBuffer()));
+    expect(said).toContain(`unpack the push took more than 0.3 s to arrive past ${GIT_PUSH_SMALL / MB} MB. Push fewer commits at a time.`);
+    expect(said).toContain("ng refs/heads/main too slow");
+    expect(performance.now() - t).toBeLessThan(2000);
+    expect([largePushes.size, pushes.size]).toEqual([0, 0]);
+  }, 30_000);
 });

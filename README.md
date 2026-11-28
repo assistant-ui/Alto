@@ -284,10 +284,12 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   push is receive-pack, its pack stored as it came, refs moved by
   compare-and-swap in one transaction (`backend/smart-http.ts`). Bodies
   are read with a cap, gunzipped as they stream (`backend/body.ts`): a push
-  up to the 12 MB the manifest declares (what storing and indexing its pack
-  fits in a Worker's 128 MB), a fetch's negotiation and the app's own calls
-  up to 8 MB, an upload part 1 MB; past it, 413, so a small gzip bomb stops
-  at the cap.
+  up to 12 MB, or 24 MB one at a time (what storing and indexing its pack fits
+  in a Worker's 128 MB; past it, refused in git's words), a fetch's
+  negotiation and the app's own calls up to 8 MB, an upload part 1 MB; past
+  it, 413, so a small gzip bomb stops at the cap. A pushed file may be up to
+  100 MB: past 16 MB it's hashed as it inflates, never held whole, and clones
+  get it as it's stored; the app doesn't show it.
 - **Members, signed in:** a repository nobody opened to the web clones for
   its members through appOS's own sign-in. Once per machine,
   `node scripts/appos.mjs git-setup` (or `appos git-setup`) points git at

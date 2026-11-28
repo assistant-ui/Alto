@@ -48,6 +48,17 @@ export class ReadTooMuch extends Error {
   }
 }
 
+/**
+ * An object too big to make whole here: a blob past OBJECT_MAX, which a push may bring (src/git.ts, BLOB_MAX) and a
+ * clone gets as it's stored, but the app doesn't show. `fatal`, as ReadTooMuch: it's there, not missing.
+ */
+export class TooBigToRead extends Error {
+  readonly fatal = true;
+  constructor(size: number) {
+    super(`this file is ${(Math.ceil((size / MB) * 10) / 10).toFixed(1)} MB, more than CodeStorage shows (${OBJECT_MAX / MB} MB): clone the repository to get it`);
+  }
+}
+
 /** What one request may read, and what it has. */
 export class Budget {
   spent = 0;
@@ -198,6 +209,14 @@ export class PackObjects implements PackedObjects {
     return this.row(oid)?.type;
   }
 
+  /** `oid`'s size, from its entry's header, if it's stored whole (a delta's is known only once it's made). */
+  sizeOf(oid: string): number | undefined {
+    const row = this.row(oid);
+    if (!row || row.base) return undefined;
+    const head = entryAt(this.#range(this.#path(row.pack), row.at, row.at + Math.min(row.len, 32)), 0);
+    return head.kind < OFS_DELTA ? head.size : undefined;
+  }
+
   /** Where `oid`'s entry is, if a pack holds it. */
   row(oid: string): Row | undefined {
     if (this.#last?.[0] === oid) return this.#last[1];
@@ -269,6 +288,11 @@ export class PackObjects implements PackedObjects {
     }
     for (let k = chain.length - 1; k >= 0; k--) {
       const row = chain[k];
+      // A blob too big to make is refused on its header, before its entry is read.
+      if (!row.base) {
+        const size = entryAt(this.#range(this.#path(row.pack), row.at, row.at + Math.min(row.len, 32)), 0).size;
+        if (size > OBJECT_MAX) throw new TooBigToRead(size);
+      }
       const entry = this.entry(row);
       const head = entryAt(entry, 0);
       const block = () => this.spend(BLOCK_COST);
