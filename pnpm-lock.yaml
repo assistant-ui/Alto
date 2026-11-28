@@ -15,8 +15,8 @@ importers:
         specifier: 0.9.27
         version: 0.9.27(@types/react@19.3.0)(react@19.3.1)
       '@statewire/cloudflare':
-        specifier: 0.7.0
-        version: 0.7.0(@cloudflare/workers-types@5.20261124.2)(@types/react@19.3.0)(react@19.3.1)
+        specifier: 0.8.1
+        version: 0.8.1(@cloudflare/workers-types@5.20261124.2)(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)(toolport@0.2.0)
       '@xterm/addon-fit':
         specifier: 0.11.0
         version: 0.11.0
@@ -48,8 +48,8 @@ importers:
         specifier: 8.5.2
         version: 8.5.2(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       statewire:
-        specifier: 0.28.4
-        version: 0.28.4(@types/react@19.3.0)(react@19.3.1)
+        specifier: 0.31.0
+        version: 0.31.0(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)(toolport@0.2.0)
       wbn:
         specifier: 0.0.10
         version: 0.0.10
@@ -250,14 +250,14 @@ importers:
   packages/appos-statewire:
     dependencies:
       '@statewire/cloudflare':
-        specifier: 0.7.0
-        version: 0.7.0(@cloudflare/workers-types@5.20261124.2)(@types/react@19.3.0)(react@19.3.1)
+        specifier: 0.8.1
+        version: 0.8.1(@cloudflare/workers-types@5.20261124.2)(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)(toolport@0.2.0)
       appos-client:
         specifier: workspace:*
         version: link:../appos-client
       statewire:
-        specifier: 0.28.4
-        version: 0.28.4(@types/react@19.3.0)(react@19.3.1)
+        specifier: 0.31.0
+        version: 0.31.0(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)(toolport@0.2.0)
 
 packages:
 
@@ -1798,8 +1798,8 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@statewire/cloudflare@0.7.0':
-    resolution: {integrity: sha512-hdnk+ieV6m12wyEwGRRhJJYcxKSiyvHFTdAb3+RHviutblWPVNYHeZbwVIDEsMWbppIodnRBCD/be52me4GMNQ==}
+  '@statewire/cloudflare@0.8.1':
+    resolution: {integrity: sha512-Trl1R9iD5sNyhpmeIuBz5xDvyGFbBDhI/kDduat/VU4zz54SUonVO27PlUd4+G2dH3qMh7sNeBwwmOVuOrrxCA==}
     peerDependencies:
       '@cloudflare/workers-types': '>=4'
     peerDependenciesMeta:
@@ -3010,11 +3010,6 @@ packages:
   source-map-js@1.2.4:
     resolution: {integrity: sha512-J7ZjMvHd9O1fcT/5V09QWaaSl2BbWx3F6O08spde82Namf9UB0GxRVIPiNbVsdKkoizHiSpTodo3vp2bAy91MA==}
     engines: {node: '>=6.0.0'}
-
-  statewire@0.28.4:
-    resolution: {integrity: sha512-+uacl4IBDmDthr/5cUeyHLsQYXTvHrfhxCPSRGmB0e//S4Co9jKHSDdcKm0iOCa40N8mXtGCeSRzzr4/c6Yxmg==}
-    peerDependencies:
-      react: ^18 || ^19
 
   statewire@0.31.0:
     resolution: {integrity: sha512-ZPgEA0xS8bX0n+k4Y2MXidrrQ8RFxvcTIUd+wmgI6LBogZ1pVJG5HODcY7SWFTNOcNAb5DpVgm2YUo+SmGtMyw==}
@@ -4755,15 +4750,18 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@statewire/cloudflare@0.7.0(@cloudflare/workers-types@5.20261124.2)(@types/react@19.3.0)(react@19.3.1)':
+  '@statewire/cloudflare@0.8.1(@cloudflare/workers-types@5.20261124.2)(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)(toolport@0.2.0)':
     dependencies:
       '@assistant-ui/tap': 0.9.27(@types/react@19.3.0)(react@19.3.1)
-      statewire: 0.28.4(@types/react@19.3.0)(react@19.3.1)
+      statewire: 0.31.0(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)(toolport@0.2.0)
     optionalDependencies:
       '@cloudflare/workers-types': 5.20261124.2
     transitivePeerDependencies:
+      - '@modelcontextprotocol/server'
       - '@types/react'
       - react
+      - toolport
+      - ws
 
   '@swc/helpers@0.5.23':
     dependencies:
@@ -5821,13 +5819,6 @@ snapshots:
       simple-concat: 1.0.1
 
   source-map-js@1.2.4: {}
-
-  statewire@0.28.4(@types/react@19.3.0)(react@19.3.1):
-    dependencies:
-      '@assistant-ui/tap': 0.9.27(@types/react@19.3.0)(react@19.3.1)
-      react: 19.3.1
-    transitivePeerDependencies:
-      - '@types/react'
 
   statewire@0.31.0(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)(toolport@0.2.0):
     dependencies:
