@@ -105,8 +105,10 @@ const HEAD_KEPT = 64 * 1024;
 async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: number, deadline: Deadline | undefined, head: () => Uint8Array) {
   if (!deadline) return reader.read();
   const left = start + deadline.totalMs - Date.now();
+  // Which deadline the timer is for, known as it's set: a timer may fire a millisecond before Date.now() says it's due.
+  const past = left <= deadline.idleMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), Math.max(0, Math.min(left, deadline.idleMs)))));
+  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), Math.max(0, past ? left : deadline.idleMs))));
   try {
     const got = await Promise.race([reader.read(), late]);
     if (got !== "late") return got;
@@ -114,7 +116,6 @@ async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: 
     clearTimeout(timer);
   }
   await reader.cancel("too slow").catch(() => {});
-  const past = Date.now() - start >= deadline.totalMs;
   const why = past ? (deadline.late ?? `took more than ${deadline.totalMs / 1000} s to arrive`) : `went ${deadline.idleMs / 1000} s without a byte`;
   throw new BodyTooSlow(`This request's body ${why}.`, head(), past && deadline.late !== undefined);
 }
