@@ -32,10 +32,10 @@
 //     triage through any door (the page too).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { ANSWER_CHARS, Items, MAX_BYTES, PREVIEW_CHARS, STATES, isState, parseMark, parsePost, type By, type From, type Listed, type Mark } from "./items";
-import { harvestMcp, type Appos } from "./mcp";
+import { harvestMcp } from "./mcp";
 
 interface Env {
-  appos: Appos & { webhookUrl?(): Promise<string> };
+  appos: { webhookUrl?(): Promise<string> };
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -97,7 +97,7 @@ export class Harvest extends DurableObject<Env> {
         onPosted: listen(this.#posted),
         onMarked: listen(this.#marked),
       },
-      this.env.appos,
+      this.env,
     );
     return this.#mcp(request);
   }

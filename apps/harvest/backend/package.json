@@ -7,6 +7,7 @@
   "dependencies": {
     "@assistant-ui/tap": "0.9.27",
     "@modelcontextprotocol/server": "2.4.0",
+    "appos-statewire": "workspace:*",
     "react": "19.3.1",
     "statewire": "0.31.0",
     "toolport": "0.2.0"

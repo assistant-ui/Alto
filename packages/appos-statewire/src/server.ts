@@ -17,12 +17,17 @@
 //   - only paths under /sw are Statewire's; other paths reach onRequest().
 // A class that mounts statewireHandlers itself passes appOSStatewireOptions(env)
 // for the same two checks.
+//
+// A file's MCP server (appos.mcp; docs/backend.md, "MCP"): the platform hands
+// /mcp to the LiveWorker's onMcp(request), and statewireMcp serves a host's
+// MCP endpoint (statewire/mcp's useMcpServer) there, with the same two checks:
+//   onMcp(request) { return (this.mcp ??= statewireMcp(() => NotesHost(this), this.env))(request); }
 // WebSockets work in facets (hibernation included), and the shell relays one
 // with the app token (backend.connect: it sends the token as the
 // appos.bearer.* subprotocol); the client uses SSE (StatewireHttp) through
 // backend.fetch.
 import { StatewireDurableObject, statewireHandlers } from "@statewire/cloudflare";
-import { getStateHost } from "statewire/host";
+import { getStateHost, statewire, type StatewireHost } from "statewire/host";
 
 /**
  * A host resource's return value with the durable seam filled in: the
@@ -129,4 +134,22 @@ export function StatewireLiveWorker<Env = unknown>(
     },
   });
   return AppOSLiveWorker;
+}
+
+/** Where statewireMcp serves its one instance: onMcp's request goes on to PREFIX/ID/mcp. */
+const PREFIX = "/file";
+const ID = "this";
+
+/**
+ * A Statewire host as the file's MCP server, for the LiveWorker's onMcp(request) (appos.mcp): one instance, the file,
+ * whose MCP endpoint (useMcpServer) answers every request onMcp gets. Who calls is the person the platform verified
+ * (appOSStatewireOptions: `this.caller.auth` is AppOSAuth), and a page's request comes only from the shell's
+ * origins. Build it once per LiveWorker, on its first request (env.appos is ready then).
+ */
+export function statewireMcp(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown): (request: Request) => Promise<Response> {
+  const handler = statewire({ hosts: { [PREFIX]: () => host() }, ...appOSStatewireOptions(env) });
+  return (request) => {
+    const url = new URL(request.url);
+    return handler(new Request(new URL(`${PREFIX}/${ID}/mcp${url.search}`, url), request));
+  };
 }
