@@ -216,7 +216,13 @@ export class Blueprints extends DurableObject<Env> {
   #view(p: Proposal) {
     const landing = this.#store.landing(p);
     const open = p.status === "pending" || p.status === "returned";
-    const diff = !open ? unified(this.#store.versionText(p.blueprint, (p.version ?? 1) - 1) ?? landing.baseText, p.version ? (this.#store.versionText(p.blueprint, p.version) ?? p.text) : p.text) : landing.merged === null ? unified(landing.baseText, p.text) : unified(landing.currentText, landing.merged);
+    // Acknowledged: what it changed. Rejected or withdrawn: what it proposed, against its base. Open: what acknowledging
+    // it now would change (or, in conflict, what it proposed against its base).
+    const diff = p.version
+      ? unified(this.#store.versionText(p.blueprint, p.version - 1) ?? "", this.#store.versionText(p.blueprint, p.version) ?? p.text)
+      : !open || landing.merged === null
+        ? unified(landing.baseText, p.text)
+        : unified(landing.currentText, landing.merged);
     return { proposal: p, notes: this.#store.notes(p.id), landing: open ? landing : undefined, conflict: open && landing.merged === null, diff };
   }
 

@@ -127,7 +127,7 @@ export function unified(a: string, b: string, context = 2): string {
     const bStart = hunk.find((r) => r.mark !== "-")?.bi ?? rows[from]!.bi;
     const aLen = hunk.filter((r) => r.mark !== "+").length;
     const bLen = hunk.filter((r) => r.mark !== "-").length;
-    out.push(`@@ -${aLen ? aStart : aStart}${aLen === 1 ? "" : `,${aLen}`} +${bLen ? bStart : bStart}${bLen === 1 ? "" : `,${bLen}`} @@`);
+    out.push(`@@ -${aStart}${aLen === 1 ? "" : `,${aLen}`} +${bStart}${bLen === 1 ? "" : `,${bLen}`} @@`);
     for (const r of hunk) out.push(`${r.mark}${r.line}`);
   }
   return `${out.join("\n")}\n`;

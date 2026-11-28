@@ -182,6 +182,9 @@ describe("proposals", () => {
     expect(now.text).toContain("## How items are triaged");
     expect(now.text).toContain("fixed comes from agents");
     expect((await req(file, PAGE, "POST", `/proposals/${c.id}/reject`, { revision: 1, note: "Superseded." })).body.proposal.status).toBe("rejected");
+    // A closed proposal's diff: what it proposed against its base; an acknowledged one's: what it changed.
+    expect((await req(file, PAGE, "GET", `/proposals/${c.id}`)).body.diff).toBe("@@ -8,4 +8,4 @@\n ## Triage\n \n-- Keep, park or kill.\n+- Keep or kill.\n - Every status but keep says why.\n");
+    expect((await req(file, PAGE, "GET", `/proposals/${b.id}`)).body.diff).toContain("+## How items are triaged");
   });
 
   it("checks what it takes: a title, a reason, a real change, its own base", async () => {
