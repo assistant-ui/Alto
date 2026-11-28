@@ -1,0 +1,7 @@
+{
+  "name": "appos",
+  "version": "0.1.0",
+  "description": "Attaches every session to the appOS files you attached (appos attach): registers it, tracks its sub-agents, and brings it their events",
+  "author": { "name": "appOS" },
+  "repository": "https://github.com/assistant-ui/appOS"
+}

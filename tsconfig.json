@@ -31,5 +31,5 @@
     "vitest.config.ts",
     "playwright.config.ts"
   ],
-  "exclude": ["apps/riff"]
+  "exclude": ["apps/riff", "packages/appos-cli"]
 }

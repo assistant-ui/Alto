@@ -38,6 +38,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Every commit, without old files' contents: the CLI's build stamp is the time of the last commit that
+          # changed its code (packages/appos-cli/scripts/stamp.mjs), which a shallow clone can't see.
+          fetch-depth: 0
+          filter: blob:none
       # A newer commit on main has its own run queued or running: skip this
       # one instead of deploying an older build over it.
       - name: Still the head of main?
@@ -82,6 +86,22 @@ jobs:
       - name: Deploy sandbox (appos-sandbox)
         if: steps.head.outputs.stale != 'true' && steps.plan.outputs.backend != 'false'
         run: pnpm sandbox:deploy
+      # The appOS CLI the site serves (packages/appos-cli/scripts/site.mjs): its package, /appos-cli.tgz, and which
+      # release it is, /appos-cli.json, written to public/ for the dashboard's build. The release build is this
+      # workflow's run number, which only counts up.
+      - name: Pack the CLI (appos-cli)
+        if: steps.head.outputs.stale != 'true'
+        env:
+          APPOS_CLI_BUILD: ${{ github.run_number }}
+        run: node packages/appos-cli/scripts/site.mjs public
+      # The release signature, in a step of its own: the only one with the release key, and it runs no installed
+      # package (site.mjs --sign uses node's own crypto). With no key set, the release is unsigned and installed CLIs
+      # don't update themselves to it.
+      - name: Sign the CLI
+        if: steps.head.outputs.stale != 'true'
+        env:
+          APPOS_CLI_RELEASE_KEY: ${{ secrets.APPOS_CLI_RELEASE_KEY }}
+        run: node packages/appos-cli/scripts/site.mjs --sign public
       - name: Deploy dashboard (appos)
         if: steps.head.outputs.stale != 'true'
         run: pnpm deploy:dashboard
@@ -98,6 +118,7 @@ jobs:
             return 1
           }
           check https://appos.assistant-ui.workers.dev/
+          check https://appos.assistant-ui.workers.dev/appos-cli.json
           check https://ci-smoke.apps.auiusercontent.com/__appos/boot.html
           # The cloud's AppEntry, through the dashboard's binding (what the
           # backend handle uses; app origins have no path to it).

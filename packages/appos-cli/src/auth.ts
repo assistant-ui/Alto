@@ -1,0 +1,165 @@
+/**
+ * Sign-in. A board lives on a host, and the board's URL names it: the CLI signs in with that host and nobody else.
+ * Every appOS host serves the same door for a CLI (appOS docs/host-contract.md, "People" and "Clients"):
+ * - the device grant (`/api/auth/device/*`) on the host's own origin, so the person approves the code where the host
+ *   says (`aui-auth/cli` with the host's origin as client, audience and app);
+ * - the issuer whose userinfo names the person: the one the host's `/.well-known/oauth-protected-resource` lists
+ *   (RFC 9728, `authorization_servers`), else the host itself (a personal host is its own provider);
+ * - `POST <host>/api/cloud/cli/token`, which trades the device access token for an app token for one actor.
+ * Logins are kept per issuer and host in `~/.config/aui/credentials/` (0600); app tokens last an hour, so one is cached
+ * per board and replaced five minutes before it expires. The device access token lasts ten minutes and is renewed with
+ * the refresh token, which rotates on every use; `guardRefresh` keeps a renewal from ending a login it shouldn't.
+ *
+ * A local development board (`board dev-server`) takes no sign-in: the entry names the member to act as.
+ */
+import { cli } from "aui-auth/cli";
+import { cachedToken, hostIssuer, saveHostIssuer, saveToken, type BoardEntry } from "./config.ts";
+
+const REFRESH_BEFORE_MS = 5 * 60_000;
+const CLI_PATH = "/api/cloud/cli/";
+
+export const isLoopback = (url: string) => {
+  const host = new URL(url).hostname;
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+};
+
+/** A host's origin from a board's URL, or from the host's own URL. */
+export const hostOf = (url: string) => new URL(url).origin;
+
+/** Where a device access token becomes an app token: the CLI door beside the board's URL, else at the host's root. */
+export function tokenRoute(url: string): string {
+  const at = url.indexOf(CLI_PATH);
+  return `${at >= 0 ? url.slice(0, at) : hostOf(url)}${CLI_PATH}token`;
+}
+
+/** The issuer a host names (RFC 9728), or the host itself when it names none. Checked again at each sign-in. */
+export async function discoverIssuer(host: string, fetcher: typeof fetch = fetch): Promise<string> {
+  let issuer = host;
+  try {
+    const response = await fetcher(`${host}/.well-known/oauth-protected-resource`, { headers: { accept: "application/json" } });
+    if (response.ok && (response.headers.get("content-type") ?? "").includes("json")) {
+      const named = ((await response.json()) as { authorization_servers?: unknown }).authorization_servers;
+      const first = Array.isArray(named) && typeof named[0] === "string" ? new URL(named[0]) : undefined;
+      if (first && (first.protocol === "https:" || (first.protocol === "http:" && isLoopback(first.href)))) issuer = first.origin;
+    }
+  } catch {
+    // No answer, or not JSON: the host is its own provider.
+  }
+  saveHostIssuer(host, issuer);
+  return issuer;
+}
+
+/** How long a renewal that got no answer waits before its one retry. */
+export const REFRESH_RETRY_MS = 1000;
+/** The token endpoint's answers that end a login: the refresh token itself was refused. */
+const REFUSALS = new Set(["invalid_grant", "invalid_token", "access_denied"]);
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+/** Hosts whose renewal was refused in this process, so the next message can say so. */
+const refusedHosts = new Set<string>();
+
+function isRefresh(init?: RequestInit) {
+  const body = init?.body;
+  return (typeof body === "string" || body instanceof URLSearchParams) && new URLSearchParams(body.toString()).get("grant_type") === "refresh_token";
+}
+
+/**
+ * The fetch a host's sign-in renews through. aui-auth forgets the stored login when a renewal is answered with any 4xx
+ * twice, and accounts revokes every one of the person's logins with this host when a spent refresh token comes back
+ * after its 60-second grace. So:
+ * - only an OAuth refusal (400 or 401 with `invalid_grant`, `invalid_token` or `access_denied`) reads as one; any other
+ *   4xx (a route lost in a deploy, a proxy's page, the host's own client refused) answers as a 503, which keeps the login;
+ * - a renewal that got no answer, or a 5xx, is tried once more a second later: inside the grace the same refresh token
+ *   gets the same answer, so an answer lost on the way costs nothing.
+ */
+export function guardRefresh(host: string, fetcher: typeof fetch = fetch, sleep: (ms: number) => Promise<void> = pause): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!isRefresh(init)) return fetcher(input, init);
+    const once = () => fetcher(input, init).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+    let response = await once();
+    if (response instanceof Error || response.status >= 500) {
+      await sleep(REFRESH_RETRY_MS);
+      response = await once();
+    }
+    if (response instanceof Error) throw response;
+    if (response.ok) refusedHosts.delete(host);
+    if (response.ok || response.status >= 500 || [408, 425, 429].includes(response.status)) return response;
+    const code = ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
+    if ((response.status === 400 || response.status === 401) && typeof code === "string" && REFUSALS.has(code)) {
+      refusedHosts.add(host);
+      return response;
+    }
+    return Response.json(
+      { error: "temporarily_unavailable", error_description: `${host} answered a renewal with ${response.status}${typeof code === "string" ? ` ${code}` : ""}.` },
+      { status: 503 },
+    );
+  }) as typeof fetch;
+}
+
+/** The sign-in for one host (`aui-auth/cli`), its issuer as last discovered (or discovered now). */
+export async function auth(host: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>) {
+  const issuer = hostIssuer(host) ?? (await discoverIssuer(host, fetcher));
+  return cli({ issuer, clientId: host, audience: host, app: host, fetch: guardRefresh(host, fetcher, sleep), ...(sleep && { sleep }) });
+}
+
+/**
+ * Runs a renewal to the end even if the process is asked to stop meanwhile: a refresh token spent at accounts but not
+ * yet saved here would come back later, after the grace, and end every login the person has with the host. The signal
+ * is delivered once the new tokens are on disk.
+ */
+async function unstoppable<T>(work: () => Promise<T>): Promise<T> {
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  const caught: NodeJS.Signals[] = [];
+  const hold = (signal: NodeJS.Signals) => void caught.push(signal);
+  const alone = signals.filter((signal) => process.listenerCount(signal) === 0);
+  for (const signal of alone) process.on(signal, hold);
+  try {
+    return await work();
+  } finally {
+    for (const signal of alone) process.off(signal, hold);
+    if (caught[0]) process.kill(process.pid, caught[0]);
+  }
+}
+
+export class SignedOut extends Error {
+  constructor(host?: string, message = host ? `Not signed in to ${host}. Run: board login ${host}` : "Not signed in. Run: board login") {
+    super(message);
+  }
+}
+
+/** Signed out because the host refused to renew the login just now. */
+const ended = (host: string) => new SignedOut(host, `${host} ended this sign-in: it refused to renew it. Sign in again: board login ${host}`);
+
+/** The device login's access token for a host, renewed when due: what the host's own CLI routes take. */
+export async function deviceToken(host: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
+  const login = await auth(host, fetcher, sleep);
+  const access = await unstoppable(() => login.token());
+  if (!access) throw refusedHosts.has(host) ? ended(host) : new SignedOut(host);
+  return access;
+}
+
+/** The Authorization header's value for a board. */
+export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
+  if (entry.dev !== undefined) {
+    if (!isLoopback(entry.url)) throw new Error("A development sign-in only works for a board on this machine.");
+    return `dev:${entry.dev}`;
+  }
+  const cached = cachedToken(entry.url);
+  if (cached && cached.expiresAt - REFRESH_BEFORE_MS > Date.now()) return cached.token;
+  const host = hostOf(entry.url);
+  const access = await deviceToken(host, fetcher, sleep);
+  const response = await fetcher(tokenRoute(entry.url), {
+    method: "POST",
+    headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+    body: JSON.stringify({ url: entry.url }),
+  });
+  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: board login ${host}`);
+  if (!response.ok) throw new Error(`${host} refused a token for this board (${response.status}): ${(await response.text()).slice(0, 200)}`);
+  const body = (await response.json()) as { token?: string; expiresAt?: number | string; expires_in?: number };
+  if (!body.token) throw new Error(`${host}'s token answer has no token.`);
+  const expiresAt = typeof body.expiresAt === "number" ? body.expiresAt : typeof body.expiresAt === "string" ? Date.parse(body.expiresAt) : Date.now() + (body.expires_in ?? 3600) * 1000;
+  saveToken(entry.url, { token: body.token, expiresAt });
+  return body.token;
+}
+
+/** Forget a cached token (after a 401, so the next call trades for a new one). */
+export const forgetToken = (entry: BoardEntry) => saveToken(entry.url, undefined);

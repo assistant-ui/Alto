@@ -1,0 +1,16 @@
+{
+  "name": "appos-monitor",
+  "version": "0.1.0",
+  "description": "The appOS files' events from the session's start, for appos agent's run (the appos plugin's own monitor does the same once installed)",
+  "author": { "name": "appOS" },
+  "repository": "https://github.com/assistant-ui/appOS",
+  "experimental": {
+    "monitors": [
+      {
+        "name": "appos-events",
+        "command": "command -v appos >/dev/null && exec appos stream || exit 0",
+        "description": "Events from the appOS files this session follows, one JSON array per line."
+      }
+    ]
+  }
+}

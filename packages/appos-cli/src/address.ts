@@ -1,0 +1,101 @@
+/**
+ * A board by its file's address (AUI-432). appOS gives every file one: its owner's handle, its folders and its name on
+ * the host's origin, `https://appos.assistant-ui.workers.dev/simon/Work/Team.board` (the extension is optional; appOS
+ * docs/backend.md, "File paths"). The CLI talks to a board at its CLI URL (`<origin>/api/cloud/cli/app/<DID>/actor/<id>`),
+ * so `board attach` resolves an address to that first: `GET <origin>/api/cloud/cli/path?p=<path>` with the device
+ * login's access token answers `{ app, id, role }` to the file's owner and members, and 404 to anyone else.
+ *
+ * The CLI URL is the board's permalink (AUI-453): it names the board by its id, which a rename, a move or a new handle
+ * never changes, while the address then names nothing (appOS has no redirects). So boards.json keeps the CLI URL, never
+ * the address, and the CLI prints a board by its prefix and name.
+ */
+import { Usage } from "./args.ts";
+import { SignedOut, deviceToken } from "./auth.ts";
+import { boards, saveBoards } from "./config.ts";
+
+/** The Board's app in appOS: an address must name one of its files. */
+export const BOARD_APP = "did:web:assistant-ui.com:apps:board";
+
+export const NO_BOARD_THERE = "No board at that address you can open.";
+
+/**
+ * The address in a board URL: a path of a handle and a name at least, outside the host's /api/ (a CLI URL is under it)
+ * and the page's own /a/ (pageCliUrl; "a" is never a handle, which has 2 to 32 characters).
+ */
+export function addressOf(url: URL): string | undefined {
+  if (url.pathname.includes("/api/") || pageOf(url)) return undefined;
+  return url.pathname.split("/").filter(Boolean).length >= 2 ? url.pathname : undefined;
+}
+
+/** The app's DID and the LiveWorker's id in the address bar of a file appOS opened: `/a/<DID>/<id>`. */
+const pageOf = (url: URL) => /^\/a\/([^/]+)\/([^/]+)\/?$/.exec(url.pathname);
+
+/**
+ * The board's CLI URL from its page's URL (AUI-459): appOS opens a file at `<origin>/a/<DID>/<id>` (an invite
+ * link adds `?h=…#k=…`), which is `<origin>/api/cloud/cli/app/<DID>/actor/<id>` for the CLI, with no lookup. Not that
+ * form: undefined. That form of anything but a board (the person's workspace, another app's file): NO_BOARD_THERE.
+ */
+export function pageCliUrl(url: URL): string | undefined {
+  const page = pageOf(url);
+  if (!page) return undefined;
+  let did: string;
+  let id: string;
+  try {
+    did = decodeURIComponent(page[1]!);
+    id = decodeURIComponent(page[2]!);
+  } catch {
+    throw new Usage(NO_BOARD_THERE);
+  }
+  if (!did.startsWith("did:") || !/^[A-Za-z0-9._:-]+$/.test(id) || !/(^|-)Board-./.test(id)) throw new Usage(NO_BOARD_THERE);
+  return `${url.origin}/api/cloud/cli/app/${encodeURIComponent(did)}/actor/${id}`;
+}
+
+/**
+ * The board's CLI URL from its address. Not a board, or not one shared with the person: NO_BOARD_THERE, as appOS
+ * answers the same for a path that names nothing. A host that refuses the sign-in: SignedOut, which signs in again.
+ */
+export async function resolveAddress(url: URL, fetcher: typeof fetch = fetch): Promise<string> {
+  const path = addressOf(url);
+  if (!path) throw new Usage(NO_BOARD_THERE);
+  const host = url.origin;
+  const response = await fetcher(`${host}/api/cloud/cli/path?p=${encodeURIComponent(path)}`, {
+    headers: { authorization: `Bearer ${await deviceToken(host, fetcher)}`, accept: "application/json" },
+  });
+  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: board login ${host}`);
+  if (response.status === 404) throw new Usage(NO_BOARD_THERE);
+  if (!response.ok) throw new Error(`${host} didn't look the address up (${response.status}).`);
+  const file = (await response.json().catch(() => null)) as { app?: unknown; id?: unknown } | null;
+  // A board is a LiveWorker of the Board's class Board ("cloud-Board-…"); its workspace is the same app's Workspace.
+  const id = file?.id;
+  if (file?.app !== BOARD_APP || typeof id !== "string" || !/^[A-Za-z0-9._:-]+$/.test(id) || !/(^|-)Board-./.test(id)) throw new Usage(NO_BOARD_THERE);
+  return `${host}/api/cloud/cli/app/${encodeURIComponent(BOARD_APP)}/actor/${id}`;
+}
+
+const keptByAddress = (url: string) => {
+  try {
+    return addressOf(new URL(url)) !== undefined;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * A board kept here by its address (a boards.json written by hand; `board attach` keeps the CLI URL) is kept by its CLI
+ * URL from the next command on, once, saying nothing. One the host can't look up now (signed out, offline, no such
+ * board) stays as it is, for a later command to try again; it never asks for a sign-in.
+ */
+export async function keepByCliUrl(fetcher: typeof fetch = fetch): Promise<void> {
+  const stale = Object.entries(boards()).filter(([, entry]) => entry.dev === undefined && keptByAddress(entry.url));
+  if (!stale.length) return;
+  const found = await Promise.all(stale.map(async ([prefix, entry]) => ({ prefix, was: entry.url, url: await resolveAddress(new URL(entry.url), fetcher).catch(() => undefined) })));
+  const all = boards();
+  let changed = false;
+  for (const { prefix, was, url } of found) {
+    // Detached or attached again meanwhile: left as it is now.
+    const entry = all[prefix];
+    if (!url || entry?.url !== was) continue;
+    all[prefix] = { ...entry, url };
+    changed = true;
+  }
+  if (changed) saveBoards(all);
+}
