@@ -31,7 +31,17 @@ import { serveVoice } from "./capabilities/voice";
 import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-scheme";
 import { forwardFramePinch } from "./frame-pinch";
 import { openExternal } from "./external-link";
-import { ask as askKept, forgetKept, keep } from "./kept";
+import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
+
+/**
+ * Whose an app's device key is here (kept.ts keepKey): the person signed in to appOS, "" on a shell with no one
+ * signed in; null while the sign-in can't be read (the page then keeps its own and tells the shell nothing).
+ */
+async function keyOwner(): Promise<string | null> {
+  const a = await loadAccount();
+  if (a.status === "signed-in") return a.user.id;
+  return a.status === "loading" || (a.status === "unavailable" && a.unreachable) ? null : "";
+}
 
 /** Where each live file was opened from, when it was a share link: sign-in comes back there. */
 export const launchLinks = new Map<string, string>();
@@ -651,6 +661,26 @@ export function launch(
           (values) => post({ type: "appos:keep-ask:reply", id, values }),
           () => post({ type: "appos:keep-ask:reply", id, error: "unavailable", message: "This device's storage can't keep it." }),
         );
+        break;
+      }
+      case "appos:keep-key": {
+        // The page's device key (src/lib/kept.ts keepKey), for this app and the person signed in here: never used,
+        // exported or sent anywhere by the shell. No reply.
+        const msg = event.data as { key?: unknown };
+        void keyOwner().then((user) => (user === null ? undefined : keepKey(app.id, user, msg)));
+        break;
+      }
+      case "appos:keep-key-ask": {
+        // That key, to this frame only (post answers the app's own origin), or null; refused while the sign-in
+        // can't be read or storage can't be reached, so the page keeps its own and tells the shell nothing.
+        const msg = event.data as { id?: unknown };
+        const id = typeof msg.id === "string" ? msg.id : "";
+        keyOwner()
+          .then((user) => (user === null ? Promise.reject(new Error("The sign-in can't be read.")) : askKey(app.id, user)))
+          .then(
+            (key) => post({ type: "appos:keep-key-ask:reply", id, key }),
+            () => post({ type: "appos:keep-key-ask:reply", id, error: "unavailable", message: "This device's storage can't keep it." }),
+          );
         break;
       }
       case "appos:open-settings": {
