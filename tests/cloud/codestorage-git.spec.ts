@@ -64,7 +64,10 @@ async function setUp(sub = `ada-${uniq()}`) {
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "CodeStorage", classes: ["Repo"], backend, appos: { openWeb: { maxBody: PUSH_MAX } } });
   const shell = await Shell.as(sub);
   const owner = await Frame.open(shell, app, "1.0.0");
-  const repo = `/actor/${(await owner.json("/actors/Repo?name=Demo%20repo", { method: "POST" })).body.id as string}`;
+  // Its status said if it fails: once, in a full local cloud run, it came back with no JSON, and only that was known.
+  const created = await owner.json("/actors/Repo?name=Demo%20repo", { method: "POST" });
+  expect(created.status, `POST /actors/Repo: ${JSON.stringify(created.body)}`).toBe(201);
+  const repo = `/actor/${created.body.id as string}`;
   expect((await owner.json(`${repo}/api/refs`)).body).toMatchObject({ head: "main", branches: {}, role: "owner" });
   // The owner's handle, claimed as Home does: the address starts with it.
   await shell.fetch("/api/cloud/actors");
