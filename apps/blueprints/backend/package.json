@@ -1,0 +1,28 @@
+{
+  "name": "blueprints-backend",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Blueprints' LiveWorker (src/), which aui-build builds and apps/static-app.vite.ts bundles into the app's backend.js. Its MCP host (src/mcp.ts) is statewire 0.31's, as Harvest's is.",
+  "type": "module",
+  "dependencies": {
+    "@assistant-ui/tap": "0.9.27",
+    "@modelcontextprotocol/server": "2.4.0",
+    "appos-statewire": "workspace:*",
+    "react": "19.3.1",
+    "statewire": "0.31.0",
+    "toolport": "0.2.0"
+  },
+  "peerDependencies": {
+    "@cloudflare/workers-types": ">=4"
+  },
+  "peerDependenciesMeta": {
+    "@cloudflare/workers-types": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@assistant-ui/x-buildutils": "0.0.33",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/react": "19.3.0"
+  }
+}

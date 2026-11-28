@@ -1,0 +1,414 @@
+/* Blueprints: a page for reading. A serif text column, quiet chrome, no spinners and no motion.
+   Dark is the "dark" class appos-client puts on <html>. */
+:root {
+  --bg: #fbfaf7;
+  --fg: #1d1c1a;
+  --muted: #6f6b64;
+  --faint: #a29d94;
+  --rule: #e6e2da;
+  --sheet: #ffffff;
+  --brand: #1f3a5f;
+  --came: #e3f1e4;
+  --came-ink: #1d5a2a;
+  --came-rule: #6aa874;
+  --went: #f7e4e1;
+  --went-ink: #8c2f26;
+  --problem: #a3331f;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, "Source Serif 4", Georgia, serif;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+:root.dark {
+  --bg: #161615;
+  --fg: #e9e6e0;
+  --muted: #a19c93;
+  --faint: #6f6b64;
+  --rule: #2c2b29;
+  --sheet: #1f1e1c;
+  --brand: #9fb8d9;
+  --came: #1f3323;
+  --came-ink: #a8d8b0;
+  --came-rule: #4f8a5a;
+  --went: #3a2220;
+  --went-ink: #e6aaa2;
+  --problem: #e8907f;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.45 var(--sans);
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+a {
+  color: inherit;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.icon {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The header: a title, a way back, history. */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 40px 1fr 40px;
+  align-items: center;
+  min-height: 48px;
+  padding: env(safe-area-inset-top) 8px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
+}
+.bar h1 {
+  margin: 0;
+  font: 600 15px/20px var(--sans);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bar .back,
+.bar .tool {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.page {
+  flex: 1;
+  width: 100%;
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 24px 20px 48px;
+}
+
+/* Lists: the blueprints, what waits, versions. */
+.group {
+  margin: 0 0 32px;
+}
+.group h2 {
+  margin: 0 0 8px;
+  font: 600 12px/16px var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+  text-decoration: none;
+}
+.row-title {
+  font: 600 17px/24px var(--serif);
+}
+.row-line {
+  font: 16px/22px var(--serif);
+}
+.row-meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+.quiet .row-title,
+.quiet .row-line {
+  color: var(--muted);
+}
+.count {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--came);
+  color: var(--came-ink);
+  font: 500 12px/18px var(--sans);
+  vertical-align: 2px;
+}
+.note {
+  color: var(--muted);
+  font: 17px/26px var(--serif);
+}
+
+/* The blueprint itself. */
+.doc {
+  font: 19px/1.6 var(--serif);
+  hyphens: auto;
+  overflow-wrap: break-word;
+}
+.doc > :first-child {
+  margin-top: 0;
+}
+.doc p,
+.doc ul,
+.doc ol,
+.doc pre,
+.doc blockquote,
+.doc dl {
+  margin: 0 0 0.85em;
+}
+.doc h2 {
+  margin: 1.6em 0 0.5em;
+  font: 600 1.15em/1.3 var(--serif);
+}
+.doc h3,
+.doc h4 {
+  margin: 1.3em 0 0.4em;
+  font: 600 1em/1.35 var(--serif);
+}
+.doc ul,
+.doc ol {
+  padding-left: 1.3em;
+}
+.doc li {
+  margin: 0.2em 0;
+  padding-left: 0.15em;
+}
+.doc li[data-indent="1"] {
+  margin-left: 1.3em;
+}
+.doc li[data-indent="2"],
+.doc li[data-indent="3"],
+.doc li[data-indent="4"] {
+  margin-left: 2.6em;
+}
+.doc code {
+  font: 0.82em var(--mono);
+  padding: 0.08em 0.3em;
+  border-radius: 4px;
+  background: var(--rule);
+}
+.doc pre {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  overflow-x: auto;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.doc pre code {
+  padding: 0;
+  background: none;
+}
+.doc blockquote {
+  margin-left: 0;
+  padding-left: 1em;
+  border-left: 3px solid var(--rule);
+  color: var(--muted);
+}
+.doc hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 1.6em 0;
+}
+.doc a {
+  text-decoration-color: var(--faint);
+  text-underline-offset: 0.15em;
+}
+/* Label: value facts, as a small table. */
+.doc .facts {
+  display: grid;
+  grid-template-columns: minmax(5.5em, max-content) 1fr;
+  gap: 0.15em 1em;
+  font-size: 0.9em;
+}
+.doc .facts dt {
+  font: 600 0.78em/1.9 var(--sans);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.doc .facts dd {
+  margin: 0;
+}
+
+/* A change, where it lands: what comes, what goes, words changed. */
+.doc .came {
+  background: var(--came);
+  box-shadow: -10px 0 0 var(--came), -13px 0 0 var(--came-rule);
+  border-radius: 2px;
+}
+.doc .went {
+  color: var(--went-ink);
+  background: var(--went);
+  box-shadow: -10px 0 0 var(--went);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  border-radius: 2px;
+}
+.doc ins {
+  text-decoration: none;
+  background: var(--came);
+  color: var(--came-ink);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.doc del {
+  color: var(--went-ink);
+  background: var(--went);
+  text-decoration-thickness: 1px;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.colophon {
+  margin: 32px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.colophon.top {
+  margin: 0 0 20px;
+}
+
+/* The review: at the bottom, in thumb's reach, with Acknowledge first. */
+.review:empty {
+  display: none;
+}
+.review {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--bg);
+  border-top: 1px solid var(--rule);
+  padding: 0 0 env(safe-area-inset-bottom);
+}
+.sheet {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 12px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.about p {
+  margin: 0;
+}
+.reason {
+  font: 17px/24px var(--serif);
+}
+.meta {
+  margin-top: 2px !important;
+  font-size: 13px;
+  color: var(--muted);
+}
+.said {
+  margin-top: 6px !important;
+  font: 15px/21px var(--serif);
+  color: var(--muted);
+}
+.said .who {
+  font: 600 13px var(--sans);
+  color: var(--fg);
+}
+.problem {
+  margin-top: 6px !important;
+  color: var(--problem);
+  font-size: 14px;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.controls > .ask {
+  flex-basis: 100%;
+}
+.actions,
+.nav {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.actions button,
+.nav button {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  font-weight: 500;
+}
+.nav button {
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+  padding: 0 8px;
+}
+.actions .primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--bg);
+}
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ask-input {
+  width: 100%;
+  resize: vertical;
+  font: 16px/22px var(--serif);
+  color: var(--fg);
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.ask-input:focus {
+  outline: 2px solid var(--brand);
+  outline-offset: -1px;
+}
+
+@media (max-width: 560px) {
+  .page {
+    padding: 20px 18px 40px;
+  }
+  .doc {
+    font-size: 18px;
+  }
+  .sheet {
+    padding: 10px 16px;
+  }
+  .actions {
+    width: 100%;
+  }
+  .actions button {
+    flex: 1;
+    padding: 0 10px;
+  }
+}

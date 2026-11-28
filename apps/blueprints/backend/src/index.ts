@@ -1,0 +1,236 @@
+// Blueprints' LiveWorker (appos.actors.Blueprints): one file of blueprints, the specs of a person's software written as
+// it is now, and the proposals that change them (store.ts). Agents propose; only the owner, in person, decides.
+//
+// Who the owner is "in person" (`simon` below): the platform's x-appos-roles has `owner`, with no `x-appos-via` (an
+// agent's or a CLI's token: cli, mcp, git) and no `host` role (the host's own code acting for an agent: nomOS's
+// `nomos blueprints`). That is a page the owner opened, in appOS or in a host's own shell (nomOS's dashboard). Every
+// other caller with owner or editor is an agent, and may propose, revise, reply and withdraw, never decide.
+//
+//   Signed in, through appOS (the page, an agent's CLI token, a host's own calls):
+//     GET  /blueprints                        { blueprints, waiting }: each blueprint (no text), and the open proposals
+//     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, open, history }: open proposals with how each
+//                                             would land now (landing: baseText, merged or null for a conflict)
+//     GET  /proposals[?status=&blueprint=]    newest first; open ones unless a status (or all) is named
+//     GET  /proposals/<id>                    { proposal, notes, landing, diff }: diff is unified, from the text there
+//                                             is now to what acknowledging it would make (or from its base, in conflict)
+//     POST /proposals { blueprint?, text, reason, by?, base? }     an agent's proposal (owner or editor)
+//     POST /proposals/<id>/revise { text, reason, by?, base? }      its new text: pending again
+//     POST /proposals/<id>/reply { text, by? }                      words, no new text
+//     POST /proposals/<id>/withdraw { by? }
+//     POST /proposals/<id>/acknowledge { revision }                 the owner in person: the next version
+//     POST /proposals/<id>/reject { revision?, note? }              the owner in person
+//     POST /proposals/<id>/comment { revision?, text }              the owner in person: back to its proposer
+//     POST /blueprints/<id>/garden { garden }                       the gardener's record of its last look (an agent)
+//     GET  /changes?after=<seq>&limit=        { changes, head }: what happened, in order, for a host that tells its
+//                                             person (nomOS: blueprints.proposed and blueprints.decided on nom's stream)
+//   An agent names itself with `by` (or the x-blueprints-by header); without it, how it came ("an agent").
+//   Through appOS, for agents: the file's address + /mcp (mcp.ts), which the manifest declares (appos.mcp). A host
+//   whose platform predates appOS's MCP routing (nomOS's, host kit 9) hands /mcp to fetch(), which passes it on.
+import { DurableObject, type DurableObjectState } from "cloudflare:workers";
+import { blueprintsMcp } from "./mcp";
+import { Refusal, STATUSES, Store, byOf, type Change, type Proposal, type Status } from "./store";
+import { unified } from "./diff";
+
+interface Env {
+  appos: {
+    profiles?(): Promise<{ id: string; role: string; name?: string }[]>;
+  };
+}
+
+const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
+const fail = (status: number, code: string, message: string) => json({ error: code, message }, status);
+
+/** Who calls, as the platform stamped it. */
+export interface Who {
+  user: string;
+  roles: string[];
+  /** The owner in person: a page they opened, not an agent on their behalf. */
+  simon: boolean;
+  /** owner or editor (an agent of either may propose). */
+  writer: boolean;
+  /** How an agent came: a token's via, the host's own call, or "page". */
+  via: string;
+}
+
+export function whoOf(headers: Headers): Who | undefined {
+  const user = headers.get("x-appos-user");
+  if (!user) return undefined;
+  const roles = (headers.get("x-appos-roles") ?? "").split(",").map((r) => r.trim()).filter(Boolean);
+  const via = headers.get("x-appos-via")?.trim() || (roles.includes("host") ? "host" : "");
+  return { user, roles, simon: roles.includes("owner") && !roles.includes("host") && !via, writer: roles.includes("owner") || roles.includes("editor"), via: via || "page" };
+}
+
+const proposalPath = /^\/proposals\/(\d{1,12})(?:\/(revise|reply|withdraw|acknowledge|reject|comment))?$/;
+const blueprintPath = /^\/blueprints\/([a-z0-9][a-z0-9-]{0,39})(?:\/(garden))?$/;
+
+export class Blueprints extends DurableObject<Env> {
+  #store: Store;
+  #changed = new Set<(change: Change) => void>();
+  #mcp: ((request: Request) => Promise<Response>) | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const sql = ctx.storage.sql;
+    this.#store = new Store(
+      (query, ...bindings) => sql.exec(query, ...bindings).toArray(),
+      (change) => {
+        for (const l of this.#changed) l(change);
+      },
+    );
+  }
+
+  /** The file's name in appOS's Open sheet. */
+  title() {
+    return "Blueprints";
+  }
+
+  /** The file's MCP server (mcp.ts): the platform's /mcp, with who calls. Built on its first request. */
+  onMcp(request: Request): Promise<Response> {
+    this.#mcp ??= blueprintsMcp(
+      {
+        store: this.#store,
+        onChange: (listener) => {
+          this.#changed.add(listener);
+          return () => void this.#changed.delete(listener);
+        },
+        view: (p) => this.#view(p),
+      },
+      this.env,
+    );
+    return this.#mcp(request);
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const who = whoOf(request.headers);
+    if (!who) return fail(401, "signed-out", "Sign in through appOS.");
+    // A host from before appOS routed /mcp itself (its platform hands every path to fetch): the same server.
+    if (path === "/mcp") return this.onMcp(request);
+    try {
+      return await this.#route(request, url, path, who);
+    } catch (e) {
+      if (e instanceof Refusal) return fail(e.status, e.code, e.message);
+      throw e;
+    }
+  }
+
+  async #route(request: Request, url: URL, path: string, who: Who): Promise<Response> {
+    const store = this.#store;
+    const method = request.method;
+    const body = async () => {
+      const b = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!b || typeof b !== "object" || Array.isArray(b)) throw new Refusal(400, "bad-body", "Send a JSON object.");
+      return b;
+    };
+    const by = (b: Record<string, unknown>) => byOf(b.by ?? request.headers.get("x-blueprints-by"), who.via === "page" ? "you" : "an agent");
+    const writer = () => {
+      if (!who.writer) throw new Refusal(403, "forbidden", "Only the file's owner and editors propose here.");
+    };
+    const simon = () => {
+      if (!who.simon) throw new Refusal(403, "owner-only", "Only the owner decides, on the page: agents propose, and never acknowledge.");
+    };
+
+    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.proposals({ status: "open" }).map(summary) });
+    if (path === "/changes" && method === "GET") {
+      const after = Number(url.searchParams.get("after") ?? 0);
+      const limit = Number(url.searchParams.get("limit") ?? 100);
+      return json(store.changes(Number.isSafeInteger(after) && after >= 0 ? after : 0, Number.isSafeInteger(limit) ? limit : 100));
+    }
+    if (path === "/proposals" && method === "GET") {
+      const s = url.searchParams.get("status") ?? "open";
+      if (s !== "open" && s !== "all" && !(STATUSES as readonly string[]).includes(s)) return fail(400, "bad-status", `status is open, all or one of ${STATUSES.join(", ")}.`);
+      return json({ proposals: store.proposals({ status: s as Status, blueprint: url.searchParams.get("blueprint") ?? undefined }).map(summary) });
+    }
+    if (path === "/proposals" && method === "POST") {
+      writer();
+      const b = await body();
+      const p = store.propose({ blueprint: b.blueprint, text: b.text, reason: b.reason, base: b.base, by: by(b), via: who.via });
+      return json({ proposal: summary(p) }, 201);
+    }
+
+    const bp = blueprintPath.exec(path);
+    if (bp) {
+      const id = bp[1]!;
+      if (bp[2] === "garden") {
+        if (method !== "POST") return fail(405, "method", "POST.");
+        writer();
+        if (who.simon) return fail(403, "agents-only", "The gardener's record is the gardener's.");
+        return json({ garden: store.setGarden(id, (await body()).garden) });
+      }
+      if (method !== "GET") return fail(405, "method", "GET.");
+      const blueprint = store.get(id);
+      if (!blueprint) {
+        // A blueprint that waits for its first version: only its proposals.
+        const open = store.proposals({ status: "open", blueprint: id });
+        if (!open.length) return fail(404, "not-found", `No blueprint ${id}.`);
+        return json({ blueprint: null, id, open: open.map((p) => this.#view(p)), history: [] });
+      }
+      const v = url.searchParams.get("version");
+      const version = v === null ? blueprint.version : Number(v);
+      const text = store.versionText(id, version);
+      if (text === undefined || version < 1) return fail(404, "no-version", `${id} has versions 1 to ${blueprint.version}.`);
+      const { garden: _garden, ...rest } = blueprint;
+      return json({
+        blueprint: { ...rest, text: undefined },
+        id,
+        version,
+        text,
+        ...(version > 1 && { previous: store.versionText(id, version - 1) }),
+        open: store.proposals({ status: "open", blueprint: id }).map((p) => this.#view(p)),
+        history: store.history(id),
+        ...(blueprint.garden && { garden: blueprint.garden }),
+      });
+    }
+
+    const pp = proposalPath.exec(path);
+    if (pp) {
+      const id = Number(pp[1]);
+      const action = pp[2];
+      if (!action) {
+        if (method !== "GET") return fail(405, "method", "GET.");
+        const p = store.proposal(id);
+        return p ? json(this.#view(p)) : fail(404, "not-found", "No such proposal.");
+      }
+      if (method !== "POST") return fail(405, "method", "POST.");
+      const b = await body();
+      if (action === "revise" || action === "reply" || action === "withdraw") {
+        writer();
+        if (action === "revise") return json({ proposal: summary(store.revise(id, { text: b.text, reason: b.reason, base: b.base, by: by(b) })) });
+        if (action === "reply") return json({ note: store.reply(id, { text: b.text, by: by(b) }) });
+        return json({ proposal: summary(store.withdraw(id, by(b))) });
+      }
+      simon();
+      const name = await this.#ownerName(who.user);
+      if (action === "acknowledge") {
+        const { proposal, version } = store.acknowledge(id, b.revision, name);
+        return json({ proposal: summary(proposal), version });
+      }
+      if (action === "reject") return json({ proposal: summary(store.reject(id, { revision: b.revision, note: b.note, by: name })) });
+      return json({ proposal: summary(store.comment(id, { revision: b.revision, text: b.text, by: name })) });
+    }
+    return fail(404, "not-found", "Not found.");
+  }
+
+  /** A proposal with its conversation and how it would land now (store.ts landing), and its diff as the CLI prints it. */
+  #view(p: Proposal) {
+    const landing = this.#store.landing(p);
+    const open = p.status === "pending" || p.status === "returned";
+    const diff = !open ? unified(this.#store.versionText(p.blueprint, (p.version ?? 1) - 1) ?? landing.baseText, p.version ? (this.#store.versionText(p.blueprint, p.version) ?? p.text) : p.text) : landing.merged === null ? unified(landing.baseText, p.text) : unified(landing.currentText, landing.merged);
+    return { proposal: p, notes: this.#store.notes(p.id), landing: open ? landing : undefined, conflict: open && landing.merged === null, diff };
+  }
+
+  /** The owner's name as their account has it, for history ("acknowledged by …"). */
+  async #ownerName(user: string): Promise<string> {
+    try {
+      const me = (await this.env.appos.profiles?.())?.find((p) => p.id === user);
+      if (me?.name) return me.name.slice(0, 60);
+    } catch {
+      // A host without profiles.
+    }
+    return "the owner";
+  }
+}
+
+/** A proposal without its text: what lists carry. */
+export const summary = ({ text: _text, ...p }: Proposal) => p;
