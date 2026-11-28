@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "board": {
+      "command": "board",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

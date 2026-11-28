@@ -1,0 +1,8 @@
+[
+  {
+    "name": "board-events",
+    "command": "command -v board >/dev/null && exec board stream || exit 0",
+    "description": "Events from your boards, one JSON array per line.",
+    "when": "on-skill-invoke:board:connect"
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "name": "board-monitor",
+  "version": "0.1.0",
+  "description": "The board's events from the session's start: board agent loads it beside the board plugin, whose own monitor waits for a session to join",
+  "author": { "name": "Agentbase" },
+  "repository": "https://github.com/assistant-ui/board",
+  "experimental": {
+    "monitors": [
+      {
+        "name": "board-events",
+        "command": "command -v board >/dev/null && exec board stream || exit 0",
+        "description": "Events from your boards, one JSON array per line."
+      }
+    ]
+  }
+}

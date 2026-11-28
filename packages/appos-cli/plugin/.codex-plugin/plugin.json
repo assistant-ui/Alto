@@ -1,0 +1,7 @@
+{
+  "name": "board",
+  "version": "0.1.0",
+  "description": "Puts this session on your boards: it registers as your agent, its sub-agents show as runs on steps, and the board's events reach it as each turn ends",
+  "hooks": "./hooks/codex-hooks.json",
+  "mcpServers": "./.mcp.json"
+}

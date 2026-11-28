@@ -1,0 +1,44 @@
+{
+  "name": "@agentbase/board",
+  "version": "0.1.1",
+  "description": "The board CLI: Claude Code on your board (board agent), and the commands an agent reads and writes a board with",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "board": "./bin/board.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "!dist/**/*.test.js",
+    "plugin",
+    "monitor-plugin",
+    "channel-plugin"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json && node scripts/stamp.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "rm -rf dist && tsc -p tsconfig.json && node scripts/stamp.mjs && node --test --test-timeout=60000 \"dist/**/*.test.js\"",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "@clack/prompts": "1.9.0",
+    "aui-auth": "0.2.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "board-app": "workspace:*",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/assistant-ui/board.git",
+    "directory": "packages/cli"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
