@@ -84,21 +84,37 @@ export function liveFileTitle(g: Pick<LiveFile, "title">, app: Pick<AppSummary, 
   return g.title || app?.name || "Untitled";
 }
 
+type NewLiveFile = {
+  kind?: "local" | "cloud";
+  actor?: string;
+  actors?: string[];
+  link?: string;
+  live?: { id: string; key: string };
+  from: LiveFile["from"];
+  title?: string;
+};
+
 /** Makes a live file of `app`. The first live file of an app takes the app's id. */
-export async function createLiveFile(
+export function createLiveFile(app: Pick<InstalledApp, "id" | "bundleId" | "name">, opts: NewLiveFile): Promise<LiveFile> {
+  return findOrCreateLiveFile(app, () => undefined, opts);
+}
+
+/**
+ * The app's live file `pick` finds among its files (most recently opened first), else a new one as createLiveFile
+ * makes it. One transaction for both: two opens of one link at once (two tabs, or React's development double
+ * effect) find one file, never one each.
+ */
+export async function findOrCreateLiveFile(
   app: Pick<InstalledApp, "id" | "bundleId" | "name">,
-  opts: {
-    kind?: "local" | "cloud";
-    actor?: string;
-    actors?: string[];
-    link?: string;
-    live?: { id: string; key: string };
-    from: LiveFile["from"];
-    title?: string;
-  },
+  pick: (files: LiveFile[]) => LiveFile | undefined,
+  opts: NewLiveFile,
 ): Promise<LiveFile> {
-  const existing = (await listLiveFiles()).filter((g) => g.app === app.id);
-  const first = existing.length === 0 && !(await getLiveFile(app.id));
+  const files = await store("readwrite", LIVE_FILES);
+  const all = (await req(files.getAll())) as LiveFile[];
+  const existing = sortRecent(all.filter((g) => g.app === app.id));
+  const found = pick(existing);
+  if (found) return found;
+  const first = existing.length === 0 && !all.some((g) => g.id === app.id);
   const kind = opts.kind ?? "local";
   const liveFile: LiveFile = {
     id: first ? app.id : crypto.randomUUID(),
@@ -112,7 +128,7 @@ export async function createLiveFile(
     ...(first ? { primary: true } : {}),
     createdAt: Date.now(),
   };
-  await putLiveFile(liveFile);
+  await req(files.put(liveFile));
   // Opened again (a share link, the picker): back on Home.
   if (liveFile.actor) await unhide(liveFile.actor);
   notifyLiveFilesChanged();
@@ -122,16 +138,6 @@ export async function createLiveFile(
 /** The app's live file for a LiveWorker, if this device has one. */
 export async function findLiveWorkerLiveFile(appId: string, liveWorker: string): Promise<LiveFile | undefined> {
   return (await listLiveFiles()).find((g) => g.app === appId && g.kind === "cloud" && g.actor === liveWorker);
-}
-
-/** The app's local live file made from the file link named `link`, if this device has one. */
-export async function findLinkLiveFile(appId: string, link: string): Promise<LiveFile | undefined> {
-  return (await listLiveFiles()).find((g) => g.app === appId && g.kind === "local" && g.link === link);
-}
-
-/** The app's live file for a live file, if this device has one. */
-export async function findLiveTextFile(appId: string, fileId: string): Promise<LiveFile | undefined> {
-  return (await listLiveFiles()).find((g) => g.app === appId && g.live?.id === fileId);
 }
 
 export async function updateLiveFile(id: string, patch: Partial<Pick<LiveFile, "title" | "openedAt" | "hash" | "live">>) {

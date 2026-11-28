@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { liveFileInfo } from "../lib/cloud";
-import { createLiveFile, findLiveTextFile, updateLiveFile } from "../lib/live-files";
+import { findOrCreateLiveFile, updateLiveFile } from "../lib/live-files";
 import { launchLinks } from "../lib/sandbox";
 import { parseDid } from "../lib/swbn/identity";
 import { closeTab, getTabs } from "../lib/tabs";
@@ -37,8 +37,8 @@ export function FileOpen() {
       // The link without its key: what the app record remembers as its source.
       const where = `${window.location.origin}/f/${id}`;
       const app = await appForLink(info.app, info.hash ?? undefined, where);
-      const liveFile =
-        (await findLiveTextFile(app.id, id)) ?? (await createLiveFile(app, { live: { id, key }, from: "link" }));
+      // Found or made in one step: this effect runs twice in development.
+      const liveFile = await findOrCreateLiveFile(app, (files) => files.find((g) => g.live?.id === id), { live: { id, key }, from: "link" });
       if (liveFile.live?.key !== key) await updateLiveFile(liveFile.id, { live: { id, key } });
       if (dead) return;
       launchLinks.set(liveFile.id, where);
