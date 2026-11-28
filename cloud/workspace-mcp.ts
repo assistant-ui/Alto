@@ -16,7 +16,9 @@
 import { Client, StreamableHTTPClientTransport, type CallToolResult, type FetchLike, type Tool } from "@modelcontextprotocol/client";
 import { Server, createMcpHandler } from "@modelcontextprotocol/server";
 import type { Role } from "../src/lib/live-workers/model";
-import { splitToolName, toolName } from "./workspace";
+import { Unreachable, splitToolName, toolName } from "./workspace";
+
+export { Unreachable };
 
 /** A file the agent reaches through the workspace, as list_files names it. */
 export interface WorkspaceFile {
@@ -42,13 +44,6 @@ export interface WorkspaceDeps {
   /** That file's own MCP server. Rejects (Unreachable) when the file refuses: the grant or the person's role is gone. */
   open(file: WorkspaceFile): Promise<FileServer>;
   log?(event: string, fields: Record<string, unknown>): void;
-}
-
-/** The file refused the workspace's forward: its linked grant, or its person's role there, is gone. */
-export class Unreachable extends Error {
-  constructor(readonly file: string) {
-    super(`${file} is no longer reachable from your workspace.`);
-  }
 }
 
 export const META_TOOLS = ["list_files", "describe", "call"] as const;

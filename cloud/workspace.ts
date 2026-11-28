@@ -186,6 +186,13 @@ export class WorkspaceFiles {
   }
 }
 
+/** A file refused the workspace's forward: its linked grant, or its person's role there, is gone. */
+export class Unreachable extends Error {
+  constructor(readonly file: string) {
+    super(`${file} is no longer reachable from your workspace.`);
+  }
+}
+
 // --- Tool names
 
 /** A file's tool, as the workspace names it: the file's name in the workspace, a dot, the tool's own name. */

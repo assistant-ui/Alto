@@ -100,8 +100,9 @@ import { SecretsError, verifySecrets } from "./secrets";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
 import { Directory as HandleDirectory, HandleError, cleanHandle } from "./handles";
 import { addressPath, parseGitAddress } from "../src/lib/address";
-import { WORKSPACE_SECRET_APP, WorkspaceFiles, parseWorkspaceResource, workspaceCovers, workspacePath, type Attachment } from "./workspace";
-import { Unreachable, WORKSPACE_MCP_BODY, openFileServer, workspaceMcp, type WorkspaceFile } from "./workspace-mcp";
+import { Unreachable, WorkspaceFiles, parseWorkspaceResource, workspaceCovers, workspacePath, type Attachment } from "./workspace";
+// The MCP SDK comes in with the workspace's first request (#asWorkspace), not with every isolate's start.
+import type { WorkspaceFile } from "./workspace-mcp";
 import { SIG_PARAM, canonicalPath, checkSig, importUrlKey, parseSig, signPath, signedAnswer, signedUrlLifetime } from "./signed-url";
 import { endable } from "./streams";
 import {
@@ -3446,12 +3447,13 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const workspace = this.ctx.exports.Workspace.getByName(claims.sub);
     const live: { files: Attachment[] } | null = await workspace.check(claims.gid, claims.sub, claims.client_id, aud.url);
     if (!live) return refused();
-    if (Number(request.headers.get("content-length")) > WORKSPACE_MCP_BODY) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    if (Number(request.headers.get("content-length")) > LIMITS.requestBytes) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
     let res: Response;
     if (here.at === "agent") {
       res = request.method === "GET" ? json({ surface: "mcp", mcp: `${origin}/${here.handle}/mcp` }) : fail("method", "GET.", 405);
     } else {
-      res = await workspaceMcp(request, this.#workspaceDeps(claims, aud.url, live.files));
+      const { workspaceMcp, openFileServer } = await import("./workspace-mcp");
+      res = await workspaceMcp(request, this.#workspaceDeps(claims, aud.url, live.files, openFileServer));
     }
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
@@ -3467,7 +3469,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    * that still let it in, and each one's own MCP server, reached at its runner as the workspace's forward (Call.agent
    * with `workspace`). A file that refuses (its linked grant revoked, its person's role gone, in Trash) comes off.
    */
-  #workspaceDeps(claims: { sub: string; client_id: string; gid: string; exp: number }, resource: string, attached: Attachment[]) {
+  #workspaceDeps(claims: { sub: string; client_id: string; gid: string; exp: number }, resource: string, attached: Attachment[], openFileServer: typeof import("./workspace-mcp").openFileServer) {
     const exports = this.ctx.exports;
     const workspace = exports.Workspace.getByName(claims.sub);
     const drop = (a: Attachment) => workspace.detach(claims.gid, a.app, a.id).catch(() => {});
