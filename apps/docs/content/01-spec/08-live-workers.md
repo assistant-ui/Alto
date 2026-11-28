@@ -191,6 +191,7 @@ export class Notes extends DurableObject {
 - appOS does the rest: the agent signs in to that one file (the 401 and the metadata MCP clients read), the token is checked for that file, bodies are capped at 1 MB, and `onMcp` runs with the person in `env.appos.caller()`. The app never sees a token.
 - `/mcp` reaches `onMcp`, never `fetch()`, and only with someone signed in. A build without `mcp` has no `/mcp`. The platform keeps that segment in every spelling (`/MCP`, `/mcp/x`): `fetch()` never sees it, and an agent's token for `…/mcp` reaches `/mcp` alone.
 - `GET <file>/agent`, with a token for the file, answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }`.
+- A person's workspace (`https://…/<handle>/mcp`) serves the tools of every file they attach to an agent, as `<file>.<tool>`. Each call reaches `onMcp` the same way, with the same caller: nothing for the app to do ([Your workspace](05-agents.md#your-workspace-over-mcp)).
 
 ## From a CLI
 

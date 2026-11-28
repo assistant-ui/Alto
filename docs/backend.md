@@ -359,6 +359,30 @@ file (2026-11-28, AUI-496).
   server. Tests: tests/unit/runtime-mcp.test.ts, tests/unit/harvest-mcp.test.ts, tests/cloud/mcp.spec.ts,
   tests/cloud/harvest-mcp.spec.ts.
 
+### Workspace MCP
+
+One MCP server per person over the files they give an agent: `<origin>/<handle>/mcp` (2026-11-28, AUI-497). Three
+layers: a file's MCP server (its app's tools for that file, above) → the workspace (one URL, the files attached to
+that agent) → appOS (sign-in, manifests, routing). Sign-in, grants and attaching: docs/oauth.md, "Workspace".
+
+- **Tools:** each attached file's own, named `<file>.<tool>`, where `<file>` is the file's name in the workspace
+  (its name in lowercase letters, digits and dashes, unique per agent, kept from when it was attached), plus three
+  for MCP clients that take one URL and no CLI: `list_files`, `describe { file }` (a file's tools and schemas) and
+  `call { file, tool, arguments }`. `tools/list` asks every attached file at once and leaves out one that fails.
+- **Calls:** each goes to the file's own `/mcp` (its `onMcp`) as the person, through the grant linked on the file, so
+  the app sees the same caller and role as at its own address. Apps do nothing for it.
+- **Wire:** `createMcpHandler` with a low-level `Server` (cloud/workspace-mcp.ts): 2026-07-28 per request and 2025's
+  stateless fallback, answered as JSON, so a file's progress and log notifications don't come through. The workspace
+  reaches each file as an MCP client (the SDK's `Client`, its version negotiated) over the file's runner. The SDK
+  loads with the workspace's first request in an isolate, not with every start.
+- **Merging by kind** (all boards as one `boards.*`, all mail accounts as one `mail.*`) is not built. Its seam is
+  `sourcesOf` in cloud/workspace-mcp.ts: one Source per file today, with its tools under the file's name; a kind
+  would be one Source over several files (`kind` is the file's class, which `list_files` gives), and `tools/list`,
+  `tools/call` and the meta tools stay as they are.
+- **CLI:** `GET <origin>/<handle>/agent`, with a token for the workspace (`<origin>/<handle>`), answers
+  `{ "surface": "mcp", "mcp": "<origin>/<handle>/mcp" }`, as a file's `/agent` does.
+- Tests: tests/unit/workspace-mcp.test.ts, tests/cloud/workspace-mcp.spec.ts.
+
 ### Webhooks
 
 The one way a plain URL reaches a backend, for services that can only call
