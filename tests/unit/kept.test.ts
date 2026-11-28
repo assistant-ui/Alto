@@ -5,7 +5,7 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
-import { ask, forgetKept, keep, MAX_CHARS, MAX_FILE_BYTES, MAX_FILES_BYTES, MAX_KEY, resetKept } from "../../src/lib/kept";
+import { ask, askKey, forgetKept, forgetKeys, isDeviceKey, keep, keepKey, MAX_CHARS, MAX_FILE_BYTES, MAX_FILES_BYTES, MAX_KEY, resetKept } from "../../src/lib/kept";
 
 const QUEUE = "host:send-queue:board-1";
 const record = JSON.stringify({ v: 1, replies: [{ thread: "LIFE-7", clientId: "c_one", text: "Typed offline", at: 1, state: "sending" }] });
@@ -73,5 +73,80 @@ describe("the shell's copy of what an app keeps", () => {
     resetKept();
     await keep("board", { key: QUEUE, value: record });
     await expect(ask("board", {})).rejects.toBeTruthy();
+    await keepKey("board", "u_ada", { key: await pairOf() });
+    await expect(askKey("board", "u_ada")).rejects.toBeTruthy();
+  });
+});
+
+const pairOf = async (extractable = false, namedCurve = "P-256") =>
+  (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve }, extractable, ["sign", "verify"])) as CryptoKeyPair;
+const idOf = async (pair: CryptoKeyPair | null) => (pair ? Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("hex") : null);
+
+// The page's device key (AUI-512, `appos:keep-key`): the Board's key that signs its owner's words, kept as the
+// CryptoKey pair itself so the private key stays unextractable. Nothing here prints a key.
+describe("the shell's copy of an app's device key", () => {
+  it("keeps the pair for its app and person, gives it back still unextractable and still signing", async () => {
+    expect(await askKey("board", "u_ada")).toBe(null);
+    const pair = await pairOf();
+    void keepKey("board", "u_ada", { key: pair });
+    const back = await askKey("board", "u_ada");
+    expect(await idOf(back)).toBe(await idOf(pair));
+    expect(back!.privateKey.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey("pkcs8", back!.privateKey)).rejects.toBeTruthy();
+    const words = new TextEncoder().encode("words");
+    const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, back!.privateKey, words);
+    expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pair.publicKey, sig, words)).toBe(true);
+    // Another person signed in, or another app: nothing.
+    expect(await askKey("board", "u_grace")).toBe(null);
+    expect(await askKey("notes", "u_ada")).toBe(null);
+    expect(await askKey("boar", "u_ada")).toBe(null);
+    // Not among what the app keeps otherwise.
+    expect(await ask("board", {})).toEqual({});
+    // A newer one takes its place.
+    const next = await pairOf();
+    await keepKey("board", "u_ada", { key: next });
+    expect(await idOf(await askKey("board", "u_ada"))).toBe(await idOf(next));
+  });
+
+  it("takes only an unextractable ECDSA P-256 pair", async () => {
+    const pair = await pairOf();
+    await keepKey("board", "u_ada", { key: pair });
+    for (const key of [await pairOf(true), await pairOf(false, "P-384"), { privateKey: pair.publicKey, publicKey: pair.publicKey }, { privateKey: "k", publicKey: "k" }, "a string", null, undefined]) {
+      await keepKey("board", "u_ada", { key });
+    }
+    expect(await idOf(await askKey("board", "u_ada"))).toBe(await idOf(pair));
+    expect(isDeviceKey(pair)).toBe(true);
+    expect(isDeviceKey(await pairOf(true))).toBe(false);
+  });
+
+  it("goes with the app's data, and every one goes on sign-out", async () => {
+    await keepKey("board", "u_ada", { key: await pairOf() });
+    await keepKey("notes", "u_ada", { key: await pairOf() });
+    await forgetKept("board");
+    expect(await askKey("board", "u_ada")).toBe(null);
+    expect(await askKey("notes", "u_ada")).not.toBe(null);
+    await keepKey("board", "u_grace", { key: await pairOf() });
+    await forgetKeys();
+    expect(await askKey("notes", "u_ada")).toBe(null);
+    expect(await askKey("board", "u_grace")).toBe(null);
+  });
+
+  it("a device whose store was made before keys were kept keeps what it had and keeps keys too", async () => {
+    await new Promise<void>((resolve, reject) => {
+      const r = indexedDB.open("appos-kept", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("kept");
+      r.onsuccess = () => {
+        const tx = r.result.transaction("kept", "readwrite");
+        tx.objectStore("kept").put({ value: record, size: record.length * 2, at: 1 }, `board\u0000${QUEUE}`);
+        tx.oncomplete = () => (r.result.close(), resolve());
+        tx.onerror = () => reject(tx.error);
+      };
+      r.onerror = () => reject(r.error);
+    });
+    resetKept();
+    expect(await ask("board", {})).toEqual({ [QUEUE]: record });
+    const pair = await pairOf();
+    await keepKey("board", "u_ada", { key: pair });
+    expect(await idOf(await askKey("board", "u_ada"))).toBe(await idOf(pair));
   });
 });

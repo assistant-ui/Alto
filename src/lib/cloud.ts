@@ -9,6 +9,7 @@
 import { innerBundle } from "./swbn/integrity";
 import type { HostFile } from "./live-workers/hosts";
 import { FILE_KEY_HEADER } from "../livefile/protocol";
+import { forgetKeys } from "./kept";
 import { useEffect, useState } from "react";
 
 /** How long a signed-in request waits for its answer to start before it is sent again. */
@@ -153,6 +154,9 @@ export function restoreReturnHash() {
  */
 export function signOut(doc: Pick<Document, "createElement" | "body"> = document) {
   tokens.clear();
+  // The apps' device keys go with the sign-in (kept.ts): one small IndexedDB clear, in long before the logout's answer
+  // replaces this page. Each is kept by person besides, so a key never reaches someone else's sign-in either way.
+  void forgetKeys();
   try {
     sessionStorage.removeItem(RETURN_HASH);
   } catch {
