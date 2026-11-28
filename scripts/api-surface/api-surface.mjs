@@ -45,7 +45,7 @@ const rel = (p) => posix(relative(root, p));
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 const slugOf = (name) => name.replace(/^@/, "").replace(/\//g, "-");
 // Bump when the rendering changes: baselines hash the rendered declarations.
-const FORMAT = 4;
+const FORMAT = 5;
 const hash = (s) => createHash("sha256").update(s).digest("hex").slice(0, 12);
 
 // ---------- packages ----------
@@ -118,18 +118,28 @@ const stripComments = (s) => {
   return out;
 };
 
+// One line of declaration text; string literals keep their exact spelling.
 const squash = (s) =>
   stripComments(s)
-    .replace(/import\("[^"]+"\)\./g, "")
-    .replace(/\s+/g, " ")
-    .replace(/([([<]) /g, "$1")
-    .replace(/ ([)\]>])/g, "$1")
-    .replace(/[;,]\s*}/g, " }")
-    .replace(/,\s*([)\]>])/g, "$1")
+    .split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)/)
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part
+            .replace(/\s+/g, " ")
+            .replace(/([([<]) /g, "$1")
+            .replace(/ ([)\]>])/g, "$1")
+            .replace(/[;,]\s*}/g, " }")
+            .replace(/,\s*([)\]>])/g, "$1"),
+    )
+    .join("")
     .replace(/;$/, "")
     .trim();
 
-// Collapses the deepest `{…}` groups until `s` fits `max`, then cuts.
+// What a reader sees: `import("…").X` reads as `X` (hashes keep the module).
+const display = (s) => s.replace(/import\("[^"]+"\)\./g, "");
+
+// Folds the deepest `{…}` groups until `s` fits `max`; never cuts text.
 const shorten = (s, max) => {
   if (s.length <= max) return s;
   for (;;) {
@@ -165,7 +175,7 @@ const shorten = (s, max) => {
     s = out.replace(/{ …}|{…}/g, "{…}");
     if (deepest === 1) break;
   }
-  return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
+  return s;
 };
 
 // The first sentence, ending outside parentheses and code spans, never at "e.g.".
@@ -368,7 +378,7 @@ const extract = (pkg, pkgRoot) => {
     const base = commonDir(entries.map((e) => e.file));
     const items = [];
 
-    const describe = (entry, sym, path, parentId) => {
+    const describe = (entry, sym, path, parentId, originPath) => {
       const target =
         sym.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(sym) : sym;
       const name = path.at(-1);
@@ -384,11 +394,18 @@ const extract = (pkg, pkgRoot) => {
         : "";
       const rendered = nodes.map((n) => render(name, n));
       const kinds = [...new Set(rendered.map((r) => r.kind))];
-      const heads = [...new Set(rendered.map((r) => r.head))].filter(
-        (h) => !(kinds.length > 1 && h === `namespace ${name}`),
+      const raw = rendered.filter(
+        (r, i) =>
+          rendered.findIndex((o) => o.head === r.head) === i &&
+          !(kinds.length > 1 && r.kind === "namespace"),
       );
-      const members = rendered.flatMap((r) => r.members);
+      const decls = raw.map((r) => ({
+        kind: r.kind,
+        head: display(r.head),
+        members: r.members.map(display),
+      }));
       const qualified = path.join(".");
+      const original = originPath ?? [target.name];
       const tags = [
         ...new Set(target.getJsDocTags(checker).map((t) => t.name)),
       ].filter((t) =>
@@ -406,16 +423,18 @@ const extract = (pkg, pkgRoot) => {
           !(target.flags & SymbolFlags.Value),
         module,
         origin: owner && owner !== pkg.name ? owner : null,
-        heads,
-        members,
+        originName: original.join("."),
+        decls,
+        heads: decls.map((d) => d.head),
+        members: decls.flatMap((d) => d.members),
         doc: firstSentence(target.getDocumentationComment(checker)),
         tags,
         hash: hash(
-          `${kinds.join(",")}|${heads.join("\n")}|${members.join("\n")}`,
+          `${kinds.join(",")}|${raw.map((r) => [r.head, ...r.members].join("\n")).join("\n\n")}`,
         ),
       };
       items.push(item);
-      if (target.flags & SymbolFlags.Namespace && !item.origin) {
+      if (target.flags & SymbolFlags.Namespace) {
         const statics =
           SymbolFlags.Property | SymbolFlags.Method | SymbolFlags.Accessor;
         const inner = [...target.getExports().values()].filter(
@@ -424,7 +443,7 @@ const extract = (pkg, pkgRoot) => {
         for (const s of inner.sort((a, b) =>
           a.name.localeCompare(b.name, "en"),
         ))
-          describe(entry, s, [...path, s.name], item.id);
+          describe(entry, s, [...path, s.name], item.id, [...original, s.name]);
       }
     };
 
@@ -672,7 +691,11 @@ const build = ({ dir, pkg }) => {
       it.imported = parentImported && texts.some((t) => re.test(t));
     }
     it.documented = mentioned(it.name);
-    it.purpose = it.doc || noteKey(notes, "purposes", it) || "";
+    it.purpose =
+      it.doc ||
+      noteKey(notes, "purposes", it) ||
+      (it.origin && notesFor(slugOf(it.origin)).purposes?.[it.originName]) ||
+      "";
     it.purposeFrom = it.doc ? "jsdoc" : it.purpose ? "notes" : null;
     it.example = noteKey(notes, "examples", it) ?? null;
     it.concept =
@@ -732,9 +755,9 @@ const build = ({ dir, pkg }) => {
       members: items.length - top.length,
       types: top.filter((i) => i.typeOnly).length,
       values: top.filter((i) => !i.typeOnly).length,
-      withoutPurpose: top.filter((i) => !i.purpose && !i.origin).length,
+      withoutPurpose: top.filter((i) => !i.purpose).length,
       unimported: top.filter((i) => !i.imported).length,
-      undocumented: top.filter((i) => !i.documented && !i.origin).length,
+      undocumented: top.filter((i) => !i.documented).length,
       marked: top.filter((i) => i.marks.length).length,
     },
     candidates,
@@ -879,7 +902,7 @@ const deriveCandidates = (pkg, entries, items, notes) => {
       add(
         "rename",
         factories.map((i) => i.name),
-        "`createXxx` factory; repo rule: stateful units are tap resources",
+        "named like a `createXxx` factory, which AGENTS.md rules out for stateful units (tap resources instead); worth checking whether each holds state",
       );
   }
 
@@ -902,11 +925,14 @@ const dedupe = (list) => {
 
 // ---------- diff ----------
 
-const baselineItem = ({ id, kinds, heads, members, hash }) => ({
+const baselineItem = ({ id, kinds, decls, hash }) => ({
   id,
   kinds,
-  head: shorten(`${heads.join(" | ")}${members.length ? " {…}" : ""}`, 160),
-  members: members.map((m) => shorten(m, 120)),
+  head: shorten(
+    decls.map((d) => (d.members.length ? `${d.head} {…}` : d.head)).join(" | "),
+    160,
+  ),
+  members: decls.flatMap((d) => d.members.map((m) => shorten(m, 120))),
   hash,
 });
 
@@ -946,36 +972,24 @@ const renderItem = (it, pkgModel, depth = 0) => {
   const out = [];
   const kinds = it.kinds.join(" + ");
   const marks = it.marks.length ? ` · **${it.marks.join(", ")}**` : "";
-  const flags =
-    it.parent || it.origin
-      ? []
-      : [
-          ...(config.importers && !it.imported ? ["no importer"] : []),
-          ...(it.documented ? [] : ["undocumented"]),
-        ];
+  const flags = it.parent
+    ? []
+    : [
+        ...(config.importers && !it.imported ? ["no importer"] : []),
+        ...(it.documented ? [] : ["undocumented"]),
+      ];
   const unused = flags.length ? ` · _${flags.join(", ")}_` : "";
-  const purpose = it.purpose
-    ? ` — ${it.purpose}`
-    : it.origin
-      ? ""
-      : " — _no purpose line yet_";
+  const purpose = it.purpose ? ` — ${it.purpose}` : " — _no purpose line yet_";
   out.push(
     `${pad}- ${code(it.name.split(".").at(-1))} · ${kinds}${marks}${unused}${purpose}`,
   );
   if (it.alsoAt.length)
     out.push(`${pad}  Also exported as ${it.alsoAt.map(code).join(", ")}.`);
-  const heads = it.heads.map((h) => shorten(h, 200));
-  const sig = it.members.length
-    ? [
-        ...heads.slice(0, -1),
-        `${heads.at(-1)} {`,
-        ...it.members.slice(0, 40).map((m) => `  ${shorten(m, 140)}`),
-        ...(it.members.length > 40
-          ? [`  // … ${it.members.length - 40} more`]
-          : []),
-        "}",
-      ]
-    : heads;
+  const sig = it.decls.flatMap((d) =>
+    d.members.length
+      ? [`${d.head} {`, ...d.members.map((m) => `  ${m}`), "}"]
+      : [d.head],
+  );
   if (!it.kinds.every((k) => k === "namespace"))
     out.push(...fence(sig).map((l) => `${pad}  ${l}`));
   if (it.example)
@@ -1141,6 +1155,16 @@ for (const [name, list] of owners) {
   }
 }
 for (const m of models) m.candidates = dedupe(m.candidates);
+
+// A reviewed candidate naming something no package here exports has gone stale.
+const exported = new Set(
+  models.flatMap((m) => [m.name, ...m.items.map((i) => i.name)]),
+);
+for (const m of models)
+  for (const c of notesFor(m.slug).candidates ?? [])
+    for (const n of c.names)
+      if (!exported.has(n) && !exported.has(n.split(".")[0]))
+        m.staleNotes.push(`candidates: ${n}`);
 const pages = new Map([[join(outDir, "README.md"), renderIndex(models)]]);
 for (const m of models) pages.set(join(outDir, `${m.slug}.md`), renderPage(m));
 
