@@ -36,9 +36,15 @@ export async function drainReader(reader: ReadableStreamDefaultReader<Uint8Array
 
 /** A request's body nothing took (it was answered before its body was looked at), read to its end first. */
 export async function drainRequest(request: Request): Promise<void> {
-  const body = request.body;
-  if (!body || body.locked) return;
-  const reader = body.getReader();
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  try {
+    const body = request.body;
+    if (!body || body.locked) return;
+    reader = body.getReader();
+  } catch {
+    // Taken already (read whole, or handed on): nothing is left here to read.
+    return;
+  }
   if (Number(request.headers.get("content-length")) > DRAIN_BYTES) return reader.cancel().catch(() => {});
   await drainReader(reader);
 }

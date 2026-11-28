@@ -342,11 +342,11 @@ file (2026-11-28, AUI-496).
 - **The route:** `<file address>/mcp`, and `/actor/<id>/mcp` on the page's and a CLI's backend paths. Who checks
   what, at the address:
   - the edge (AppEntry `#asAgent`): the file token (signature, issuer, `aud` covering the path, the very file it was
-    issued for), and a `Content-Length` over 1 MB (413); no token is the standard 401 with `resource_metadata`
+    issued for), and the body, read whole there up to 1 MB (413 past it, sized or chunked); no token is the standard 401 with `resource_metadata`
     (docs/oauth.md). A token whose resource is the file's `…/mcp` reaches the path `/mcp` exactly and nothing else:
     not `/mcp/x`, not `/MCP` or `/%6dcp` (401 `invalid_token`, as for any path outside a token's resource);
   - the supervisor (AppRunner `#handle`): the grant and the person's role, the stamp (`x-appos-user`, `-roles`,
-    `-via: mcp`, `-grant`), the 1 MB cap on the body as it reads it (which stops a chunked one), and the
+    `-via: mcp`, `-grant`), and the
     declaration. The first segment `mcp`, in any case or percent-encoding, and everything under it, is the
     platform's: only `/mcp` itself in a build that declares `appos.mcp` goes on, and the rest is 404 `no-mcp`;
   - the runtime (cloud/runtime.ts): `/mcp` goes to `onMcp`, never `fetch()`, inside the caller's context
@@ -470,7 +470,7 @@ nothing.
   `caller()` `{ roles: [], web: true }` and `identity.user` undefined (never the owner, as outside a request). The
   app checks who it is, for example tokens it gave its members, checked against `env.appos.members()`.
 - **Bodies** stream through to the build's `maxBody` (a larger `Content-Length` is 413 before the app runs; a
-  chunked body is cut off there and answered 413). The facet is attached before a streamed body goes, so the
+  chunked body is cut off there for the app and answered 413 once the rest has come). The facet is attached before a streamed body goes, so the
   supervisor's one retry never needs it again. Writes count against the storage quota (507).
 - **Answers** stream back with the app's status and headers, minus `Set-Cookie` and `x-appos-*`, with
   `Cache-Control: no-store` and `nosniff`.
@@ -946,6 +946,7 @@ const { state, commands } = useStatewire({ transport: cloudTransport(board) }); 
 | | |
 |---|---|
 | Request body from a frame | 1 MB |
+| A body over its limit | read to its end and dropped before the 413 (up to 100 MB, 10 s), so the answer reaches the client rather than a reset (cloud/bodies.ts) |
 | CPU per invocation of app code | 5 s (`limits.cpuMs`). wrangler dev doesn't enforce or measure it, so in the cloud suites `_info`'s `test.longestCallMs` gives a LiveWorker's longest call in wall time, an upper bound on its CPU for a call that waits on nothing (a push, a parse): a spec checks it against `test.cpuMs` |
 | Subrequests | 10,000 for a LiveWorker's facet. They are charged to a request the facet still has open, so a stream it holds (SSE) is charged every call made while it is open; the supervisor restarts the facet after 9,000 `env.appos` calls, or after one call failed on the cap, which ends its streams (clients reconnect) |
 | Instance storage (facet SQLite) | 256 MB; above it, writes get 507 (checked every 25 writes). At 80% the owner gets one notice in their appOS Inbox and the log a `storage-warning` line (again after it drops under 70%) |
