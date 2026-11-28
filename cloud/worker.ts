@@ -102,14 +102,16 @@ import { Directory as HandleDirectory, HandleError, cleanHandle } from "./handle
 import { addressPath, parseGitAddress } from "../src/lib/address";
 import { Unreachable, WorkspaceFiles, parseWorkspaceResource, workspaceCovers, workspacePath, type Attachment } from "./workspace";
 // The MCP SDK comes in with the workspace's first request (#asWorkspace), not with every isolate's start.
-import type { WorkspaceFile } from "./workspace-mcp";
+import type { ReadBudget, WorkspaceFile } from "./workspace-mcp";
 import { SIG_PARAM, canonicalPath, checkSig, importUrlKey, parseSig, signPath, signedAnswer, signedUrlLifetime } from "./signed-url";
 import { endable } from "./streams";
 import {
   FILE_TOKEN_TYPE,
   TOKEN_LIFETIME_S,
+  TOKEN_ISSUER,
   TokenError,
   WORKSPACE_TOKEN_TYPE,
+  carriesPlatformToken,
   peekTokenType,
   verifyFileToken,
   verifyWorkspaceToken,
@@ -3109,43 +3111,75 @@ function clientBuild(raw: string): number | undefined {
 }
 
 /**
- * What an Authorization header carries at a file's address: an appOS file token (as a Bearer, or as git's Basic
- * password or user), a workspace token (a Bearer), another bearer, or something else (a Basic login for the app
- * itself: the open web's).
+ * What an Authorization header carries at a file's address. Only one well-formed credential counts as a sign-in: an
+ * appOS file token as `Bearer <token>` or as git's Basic password or user (`appos git-credential`), or a workspace
+ * token as `Bearer <token>` or in Basic (the workspace refuses it anywhere but its own paths). Any other bearer is
+ * nothing here. Past that, anything that carries one of appOS's tokens or an accounts one, however it is written
+ * (another scheme, a tab, two headers joined, `Bearer <token>` as a Basic password, base64url: token.ts jwtsIn), is
+ * "platform" and refused, since the rest ("other": an app's own Basic login, CodeStorage's git tokens) reaches an app
+ * its owner opened to the web as it came. `issuers`: whose JWTs are the platform's (isPlatformJwt).
  */
-function credentialOf(auth: string | null): { kind: "appos" | "workspace"; token: string } | { kind: "bearer" } | { kind: "platform" } | { kind: "other" } | undefined {
-  if (!auth) return undefined;
-  const space = auth.indexOf(" ");
-  const scheme = (space < 0 ? auth : auth.slice(0, space)).toLowerCase();
-  const value = space < 0 ? "" : auth.slice(space + 1).trim();
-  if (scheme === "bearer") {
-    const type = peekTokenType(value);
-    return type === FILE_TOKEN_TYPE ? { kind: "appos", token: value } : type === WORKSPACE_TOKEN_TYPE ? { kind: "workspace", token: value } : { kind: "bearer" };
-  }
-  // Every other scheme may reach an app that its owner opened to the web, with Authorization as it came: never with
-  // one of appOS's own tokens in it. A file token in git's Basic is git's sign-in (appos git-credential); a workspace
-  // token is the workspace's, refused anywhere else; any other (an app token, …) is refused here.
-  let parts = [value, auth.trim()];
-  if (scheme === "basic") {
+function credentialOf(auth: string | null, issuers: ReadonlySet<string>): { kind: "appos" | "workspace"; token: string } | { kind: "bearer" } | { kind: "platform" } | { kind: "other" } | undefined {
+  if (auth === null) return undefined;
+  const one = /^([A-Za-z]+) ([^\s,]+)$/.exec(auth);
+  const scheme = one?.[1]!.toLowerCase();
+  const signIn = (token: string) => {
+    const type = peekTokenType(token);
+    return type === FILE_TOKEN_TYPE ? ({ kind: "appos", token } as const) : type === WORKSPACE_TOKEN_TYPE ? ({ kind: "workspace", token } as const) : undefined;
+  };
+  if (one && scheme === "bearer") {
+    const value = one[2]!;
+    const known = signIn(value);
+    if (known) return known;
+  } else if (one && scheme === "basic") {
+    let decoded: string | undefined;
     try {
-      const decoded = new TextDecoder().decode(Uint8Array.from(atob(value), (c) => c.charCodeAt(0)));
-      const colon = decoded.indexOf(":");
-      parts = colon < 0 ? [decoded] : [decoded.slice(colon + 1), decoded.slice(0, colon)];
+      decoded = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(one[2]!), (c) => c.charCodeAt(0)));
     } catch {
-      parts = [value];
+      decoded = undefined;
+    }
+    const colon = decoded?.indexOf(":") ?? -1;
+    if (decoded !== undefined && colon >= 0) {
+      const [user, password] = [decoded.slice(0, colon), decoded.slice(colon + 1)];
+      // The token is one of the two, whole; the other carries none of appOS's.
+      for (const [token, rest] of [
+        [password, user],
+        [user, password],
+      ]) {
+        const known = signIn(token!);
+        if (known && !carriesPlatformToken(rest!, issuers)) return known;
+      }
     }
   }
-  const types = parts.map((p) => peekTokenType(p.trim()));
-  const file = types.indexOf(FILE_TOKEN_TYPE);
-  if (file >= 0 && scheme === "basic") return { kind: "appos", token: parts[file]!.trim() };
-  const workspace = types.indexOf(WORKSPACE_TOKEN_TYPE);
-  if (workspace >= 0) return { kind: "workspace", token: parts[workspace]!.trim() };
-  if (types.some((t) => t?.startsWith(PLATFORM_TOKEN_PREFIX))) return { kind: "platform" };
+  if (carriesPlatformToken(auth, issuers)) return { kind: "platform" };
+  // Any other bearer is never an app's: the open web's sign-in is git's Basic.
+  if (/^\s*bearer\b/i.test(auth)) return { kind: "bearer" };
   return { kind: "other" };
 }
 
-/** Every JWT appOS signs says a type starting with this (token.ts: app, file, workspace and authorization tokens). */
-const PLATFORM_TOKEN_PREFIX = "appos-";
+/**
+ * Whether anything else a request at an address carries, which app code would see (its query, its headers but
+ * Authorization, which credentialOf reads), holds one of appOS's tokens or an accounts one.
+ */
+function carriesPlatformElsewhere(request: Request, url: URL, issuers: ReadonlySet<string>): boolean {
+  if (url.search && carriesPlatformToken(safeDecode(url.search), issuers)) return true;
+  for (const [k, v] of url.searchParams) if (carriesPlatformToken(`${k} ${v}`, issuers)) return true;
+  for (const [k, v] of request.headers) if (k.toLowerCase() !== "authorization" && carriesPlatformToken(v, issuers)) return true;
+  return false;
+}
+
+/** Whose JWTs are the platform's (isPlatformJwt): app tokens' issuer, this deployment's origins, and accounts. */
+function platformIssuers(env: Env): ReadonlySet<string> {
+  return new Set([TOKEN_ISSUER, ...shellOrigins(env), ...(env.AUI_ISSUER ? [env.AUI_ISSUER] : [])].map((i) => i.replace(/\/+$/, "")));
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
 
 export class AppEntry extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
@@ -3275,9 +3309,12 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const pathname = url.pathname.slice(`${API_PREFIX}at`.length);
     const nothing = (invalid = false) => nothingAtAddress(origin, pathname, invalid);
     if (h.get("origin") !== null || h.get("sec-fetch-site") !== null || h.get("cookie") !== null) return nothing();
+    // None of appOS's tokens (nor an accounts one) reaches app code in what it sees: the query, or a header.
+    const issuers = platformIssuers(this.env);
+    if (carriesPlatformElsewhere(request, url, issuers)) return nothing(true);
     // A signed URL (docs/backend.md, "Signed URLs"): GET or HEAD of the one path it names, nothing else with it.
     if (url.searchParams.has(SIG_PARAM)) return this.#signed(request, url, pathname, origin);
-    const credential = credentialOf(h.get("authorization"));
+    const credential = credentialOf(h.get("authorization"), issuers);
     if (credential?.kind === "appos") return this.#asAgent(request, url, pathname, credential.token, origin);
     if (credential?.kind === "workspace") return this.#asWorkspace(request, pathname, credential.token, origin);
     if (credential?.kind === "bearer" || credential?.kind === "platform" || h.get("upgrade") !== null) return nothing(credential?.kind === "bearer" || credential?.kind === "platform");
@@ -3515,7 +3552,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         const a = bySlug.get(slug);
         return (a && (await check(a))) ?? undefined;
       },
-      open: async (f: WorkspaceFile) => {
+      open: async (f: WorkspaceFile, budget?: ReadBudget) => {
         const a = bySlug.get(f.file);
         const r = a && runnerOf(a);
         if (!a || !r) throw new Unreachable(f.file);
@@ -3558,7 +3595,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
             throw refused ? new Unreachable(f.file) : e;
           }
         };
-        const server = await guard(openFileServer(toFile));
+        const server = await guard(openFileServer(toFile, undefined, budget));
         return {
           tools: () => guard(server.tools()),
           call: (tool: string, args: Record<string, unknown> | undefined, signal?: AbortSignal) => guard(server.call(tool, args, signal)),

@@ -236,7 +236,7 @@ test("Harvest through the workspace answers as through its own /mcp; a viewer's 
   const directTools = (await direct.listTools()).tools;
   const throughTools = (await through.listTools()).tools.filter((t) => t.name.startsWith("inbox."));
   // The same tools, each named for the file and its description led by it.
-  expect(throughTools).toEqual(directTools.map((t) => ({ ...t, name: `inbox.${t.name}`, description: `From the file "Inbox" (Harvest, inbox) in your workspace. ${t.description}` })));
+  expect(throughTools).toEqual(directTools.map((t) => ({ ...t, name: `inbox.${t.name}`, description: `[inbox] From the file "Inbox" (Harvest) in your workspace. ${t.description}` })));
 
   const { id: first } = await ok(through, "inbox.post", { text: "through the workspace", card: "AUI-497" });
   const { id: second } = await ok(direct, "post", { text: "at its own /mcp", card: "AUI-497" });
@@ -332,29 +332,72 @@ test("no appOS token in an Authorization header reaches app code: a workspace or
   const fileToken = (await connect(ada.shell, `${DASHBOARD}/${ada.sub}/Plan`)).access;
   const basic = (user: string, password: string) => `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
 
-  for (const [label, authorization, token] of [
-    ["workspace token as the password", basic("x", workspaceToken), workspaceToken],
-    ["workspace token as the user", basic(workspaceToken, "x"), workspaceToken],
-    ["app token as the password", basic("x", appToken), appToken],
-    ["file token for another file", basic("appos", fileToken), fileToken],
-    ["workspace token under another scheme", `Token ${workspaceToken}`, workspaceToken],
-    ["workspace token as a bearer", `Bearer ${workspaceToken}`, workspaceToken],
-  ] as const) {
-    const res = await fetch(refs, { headers: { authorization } });
+  // Her accounts access token, as a device-login CLI holds it (an at+jwt from accounts, not one of appOS's types).
+  const accountsToken = await auiToken(ada.sub);
+  const b64 = (s: string) => Buffer.from(s).toString("base64");
+  const b64url = (s: string) => Buffer.from(s).toString("base64url");
+  const cases: [string, RequestInit, string, string][] = [
+    ["workspace token as the password", { headers: { authorization: basic("x", workspaceToken) } }, refs, workspaceToken],
+    ["workspace token as the user", { headers: { authorization: basic(workspaceToken, "x") } }, refs, workspaceToken],
+    ["app token as the password", { headers: { authorization: basic("x", appToken) } }, refs, appToken],
+    ["accounts token as the password", { headers: { authorization: basic("x", accountsToken) } }, refs, accountsToken],
+    ["accounts token as a bearer", { headers: { authorization: `Bearer ${accountsToken}` } }, refs, accountsToken],
+    ["file token for another file", { headers: { authorization: basic("appos", fileToken) } }, refs, fileToken],
+    ["workspace token under another scheme", { headers: { authorization: `Token ${workspaceToken}` } }, refs, workspaceToken],
+    ["workspace token as a bearer", { headers: { authorization: `Bearer ${workspaceToken}` } }, refs, workspaceToken],
+    ["scheme-less", { headers: { authorization: workspaceToken } }, refs, workspaceToken],
+    // The re-review's shapes: each got the token to the app before.
+    ["a tab for the space", { headers: { authorization: `Basic\t${b64(`x:${workspaceToken}`)}` } }, refs, workspaceToken],
+    ["two headers, Basic first", { headers: [["authorization", basic("git", "pw")], ["authorization", `Bearer ${workspaceToken}`]] }, refs, workspaceToken],
+    ["two headers, both Basic", { headers: [["authorization", basic("git", "pw")], ["authorization", basic("x", workspaceToken)]] }, refs, workspaceToken],
+    ["`Bearer <token>` as the Basic password", { headers: { authorization: basic("x", `Bearer ${workspaceToken}`) } }, refs, workspaceToken],
+    ["Basic in base64url", { headers: { authorization: `Basic ${b64url(`x:${workspaceToken}`)}` } }, refs, workspaceToken],
+    ["access_token in the query", {}, `${refs}&access_token=${workspaceToken}`, workspaceToken],
+    ["an app token in the query, percent-encoded", {}, `${refs}&t=${encodeURIComponent(appToken).replace(/\./g, "%2E")}`, appToken],
+    ["a token in another header", { headers: { "x-api-key": workspaceToken } }, refs, workspaceToken],
+  ];
+  for (const [label, init, url, token] of cases) {
+    const res = await fetch(url, init);
     const body = await res.text();
     expect(res.status, label).toBe(401);
     expect(res.headers.get("www-authenticate"), label).toContain('error="invalid_token"');
-    expect(body, label).not.toContain(token.slice(-20));
-    expect(body, label).not.toContain(Buffer.from(`x:${token}`).toString("base64").slice(-20));
+    for (const form of [token, b64(`x:${token}`), b64url(`x:${token}`), b64(`x:Bearer ${token}`)]) expect(body, label).not.toContain(form.slice(-24));
   }
   // The workspace still answers that token at its own address: it was refused at Mallory's, not spent.
   const client = await mcpClient(ada.mcp, workspaceToken);
   expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["list_files", "describe", "call"]);
   await client.close();
-  // A Basic login of the app's own still reaches it, as git's clients send one.
-  const own = await fetch(refs, { headers: { authorization: basic("git", "the-apps-own-password") } });
-  expect(own.status).toBe(200);
-  expect(((await own.json()) as { auth: string }).auth).toBe(basic("git", "the-apps-own-password"));
+  // A Basic login of the app's own still reaches it, as git's clients send one: a password, a CodeStorage-style git
+  // token, or a JWT some other issuer signed.
+  const foreignJwt = `${b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${b64url(JSON.stringify({ iss: "https://idp.example", sub: "git" }))}.c2lnbmF0dXJl`;
+  for (const password of ["the-apps-own-password", "cs_9f8e7d6c5b4a39281706f5e4d3c2b1a0", foreignJwt]) {
+    const own = await fetch(refs, { headers: { authorization: basic("git", password) } });
+    expect(own.status, password).toBe(200);
+    expect(((await own.json()) as { auth: string }).auth).toBe(basic("git", password));
+  }
+});
+
+test("a file whose answer streams past the cap fails the call at once, naming the file, and the workspace goes on", async () => {
+  test.setTimeout(90_000);
+  const ada = await person("ada");
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", backend: notesBackend, appos: { mcp: true } });
+  const flood = await file(ada.shell, app, "Probe", "Flood");
+  expect((await flood.frame.rpc(flood.liveWorker, "setFlood", true)).status).toBe(200);
+  const calm = await file(ada.shell, app, "Probe", "Calm");
+  expect((await calm.frame.rpc(calm.liveWorker, "setNote", "still here")).status).toBe(200);
+  const signedIn = await connect(ada.shell, ada.mcp);
+  const agent = (await workspaceOf(ada.shell)).agents[0]!.id;
+  for (const f of [flood, calm]) expect((await attach(ada.shell, agent, f)).status).toBe(200);
+  const client = await mcpClient(ada.mcp, signedIn.access);
+  expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["list_files", "describe", "call", "flood.whoami", "flood.flood", "calm.whoami"]);
+  const started = Date.now();
+  const r = await call(client, "flood.flood");
+  // Well inside the call's 5 minutes: the cap trips and the call fails there.
+  expect(Date.now() - started).toBeLessThan(30_000);
+  expect(r.isError).toBe(true);
+  expect(text(r)).toBe("flood answered more than 2 MB, which the workspace doesn't relay. Ask it for less.");
+  expect(JSON.parse(text(await call(client, "calm.whoami")))).toMatchObject({ note: "still here" });
+  await client.close();
 });
 
 test("a CLI on its device login reaches the person's workspace at /api/cloud/cli/workspace, never from a page", async () => {

@@ -373,13 +373,15 @@ that agent) → appOS (sign-in, manifests, routing). Sign-in, grants and attachi
   the app sees the same caller and role as at its own address. Apps do nothing for it. A call asks only the file it
   names (`deps.file`), and the agent's cancel reaches the file.
 - **Bounds:** it runs in AppEntry, which every request shares, so it reads at most `WORKSPACE_LIMITS.responseBytes`
-  (2 MB) from one file for one request, every response together (`cappedFetch`), keeps `tools/list` within that in
-  all, and asks `WORKSPACE_LIMITS.fanOut` (6) files at a time. A file past it is left out of `tools/list`; `describe`
-  and calls answer an error that names it.
-- **Descriptions:** each file's tool description starts with `From the file "<name>" (<kind>, <file>) in your
-  workspace.`, and the server's instructions say each description speaks for its file alone. A file still writes what
-  follows, so one attached file can try to steer the agent; the prefix keeps it from passing for another file or for
-  the workspace.
+  (2 MB) from one file for one request, every response together (`cappedFetch`); past it, the stream is cut and
+  whatever waits on that file fails at once (its abort signal), not at the call's timeout. `tools/list` reads at most
+  `listReadBytes` (8 MB) from all files together, kept or not, answers within 2 MB, and asks `fanOut` (6) files at a
+  time. A file past it is left out of `tools/list`; `describe` and calls answer an error that names it.
+- **Descriptions:** each file's tool description starts with `[<file>] From the file "<name>" (<kind>) in your
+  workspace.`: its name in the workspace (letters, digits and dashes), then its own name quoted as JSON, so a name with
+  a `"` in it can't close the quote. The server's instructions say each description speaks for its file alone. A file
+  still writes what follows, so one attached file can try to steer the agent; the prefix keeps it from passing for
+  another file or for the workspace.
 - **Wire:** `createMcpHandler` with a low-level `Server` (cloud/workspace-mcp.ts): 2026-07-28 per request and 2025's
   stateless fallback, answered as JSON, so a file's progress and log notifications don't come through. The workspace
   reaches each file as an MCP client (the SDK's `Client`, its version negotiated) over the file's runner. The SDK

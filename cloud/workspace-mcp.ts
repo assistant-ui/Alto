@@ -12,9 +12,11 @@
 // fallback); answers are JSON: a file's progress and log notifications don't come through.
 //
 // It runs in AppEntry, which everyone's requests share, so what it reads from files is bounded: each file's answers
-// for one request at WORKSPACE_LIMITS.responseBytes together (openFileServer), tools/list at that in all, and at most
-// WORKSPACE_LIMITS.fanOut files asked at once. A call asks only the file it names. Each tool's description starts
-// with the file it comes from, so one file's text can't pass for another's or the workspace's.
+// for one request at WORKSPACE_LIMITS.responseBytes together (openFileServer: past it, what is in flight fails at
+// once, a stream too), tools/list at listReadBytes read from all files together and responseBytes answered, and at
+// most WORKSPACE_LIMITS.fanOut files asked at once. A call asks only the file it names. Each tool's description
+// starts with the file it comes from ([<file>], then its name quoted), so one file's text can't pass for another's or
+// the workspace's.
 //
 // Merging by kind (every board as one `boards.*`, every mail account as one `mail.*`) is a Source over several files
 // (sourcesOf and sourceFor below). Today each file is a source of its own.
@@ -48,8 +50,11 @@ export interface WorkspaceDeps {
   files(): Promise<WorkspaceFile[]>;
   /** One of them by its name in the workspace, checked alone; undefined when it isn't attached or no longer lets it in. */
   file(file: string): Promise<WorkspaceFile | undefined>;
-  /** That file's own MCP server. Rejects (Unreachable) when the file refuses: the grant or the person's role is gone. */
-  open(file: WorkspaceFile): Promise<FileServer>;
+  /**
+   * That file's own MCP server. Rejects (Unreachable) when the file refuses: the grant or the person's role is gone.
+   * `budget`: what this request may still read from files in all, which its reads count against too (openFileServer).
+   */
+  open(file: WorkspaceFile, budget?: ReadBudget): Promise<FileServer>;
   log?(event: string, fields: Record<string, unknown>): void;
 }
 
@@ -97,7 +102,7 @@ const META: Tool[] = [
 interface Source {
   prefix: string;
   files: WorkspaceFile[];
-  tools(): Promise<Tool[]>;
+  tools(budget?: ReadBudget): Promise<Tool[]>;
   call(tool: string, args: Record<string, unknown> | undefined, signal?: AbortSignal): Promise<CallToolResult>;
 }
 
@@ -105,7 +110,7 @@ function sourceOf(f: WorkspaceFile, deps: WorkspaceDeps): Source {
   return {
     prefix: f.file,
     files: [f],
-    tools: () => withServer(deps, f, (s) => s.tools()),
+    tools: (budget) => withServer(deps, f, (s) => s.tools(), budget),
     call: (tool, args, signal) => withServer(deps, f, (s) => s.call(tool, args, signal)),
   };
 }
@@ -120,8 +125,8 @@ async function sourceFor(prefix: unknown, deps: WorkspaceDeps): Promise<Source |
   return f && sourceOf(f, deps);
 }
 
-async function withServer<T>(deps: WorkspaceDeps, f: WorkspaceFile, use: (s: FileServer) => Promise<T>): Promise<T> {
-  const server = await deps.open(f);
+async function withServer<T>(deps: WorkspaceDeps, f: WorkspaceFile, use: (s: FileServer) => Promise<T>, budget?: ReadBudget): Promise<T> {
+  const server = await deps.open(f, budget);
   try {
     return await use(server);
   } finally {
@@ -139,9 +144,13 @@ function failed(f: WorkspaceFile, e: unknown): CallToolResult {
   return refusal(`${f.file} didn't answer: ${e instanceof Error ? e.message : String(e)}`);
 }
 
-/** A file's tool as the workspace shows it: `<file>.<tool>`, its description led by the file it comes from. */
-function shown(f: WorkspaceFile, t: Tool): Tool {
-  const from = `From the file "${f.name}" (${f.kind}, ${f.file}) in your workspace.`;
+/**
+ * A file's tool as the workspace shows it: `<file>.<tool>`, its description led by the file it comes from: its name
+ * in the workspace (letters, digits and dashes only), then its own name quoted as JSON, so no name can close the
+ * quote and speak as the workspace.
+ */
+export function shown(f: WorkspaceFile, t: Tool): Tool {
+  const from = `[${f.file}] From the file ${JSON.stringify(f.name)} (${f.kind}) in your workspace.`;
   return { ...t, name: toolName(f.file, t.name), description: t.description ? `${from} ${t.description}` : from };
 }
 
@@ -155,15 +164,17 @@ function workspaceServer(deps: WorkspaceDeps): Server {
     const sources = await sourcesOf(deps);
     // A few files at a time. Each one's tools are kept while they fit in what is left of the cap, as they arrive,
     // so no more than that and the answers in flight are ever held; a file past it, or one that fails, is left out
-    // (and named in the log), and once nothing is left no other file is asked.
+    // (and named in the log). Every byte read counts against one budget for the whole list, kept or not: once it is
+    // spent, what is in flight stops and no other file is asked. One large file never hides the others.
     let room = WORKSPACE_LIMITS.responseBytes - bytesOf(META);
+    const budget: ReadBudget = { left: WORKSPACE_LIMITS.listReadBytes };
     const listed = await mapLimit(sources, WORKSPACE_LIMITS.fanOut, async (s): Promise<Tool[]> => {
-      if (room <= 0) {
+      if (room <= 0 || budget.left <= 0) {
         deps.log?.("workspace-list-full", { file: s.prefix });
         return [];
       }
       try {
-        const tools = (await s.tools()).map((t) => shown(s.files[0]!, t));
+        const tools = (await s.tools(budget)).map((t) => shown(s.files[0]!, t));
         const size = bytesOf(tools);
         if (size > room) {
           deps.log?.("workspace-list-full", { file: s.prefix, bytes: size });
@@ -234,23 +245,34 @@ export function workspaceMcp(request: Request, deps: WorkspaceDeps): Promise<Res
 /** How long a file's tool may take through the workspace (Harvest's wait_for_events waits). */
 export const FILE_CALL_MS = 5 * 60_000;
 
+/** What one request to the workspace may still read from files in all (tools/list: WORKSPACE_LIMITS.listReadBytes). */
+export interface ReadBudget {
+  left: number;
+}
+
 /**
- * `fetch`, reading at most `limit` bytes of bodies in all: a response whose Content-Length is over what is left is
- * refused unread, and a body that runs past it errors there, its source cancelled. `over()` says it happened.
+ * `fetch`, reading at most `limit` bytes of bodies in all, and no more than `budget` has left (shared with other
+ * files'): a response whose Content-Length is over what is left is refused unread, and a body that runs past it
+ * errors there, its source cancelled. Then `signal` aborts, so whatever is still waiting on this file (a call on a
+ * stream that will never finish) fails at once instead of at its timeout.
  */
-export function cappedFetch(fetch: FetchLike, limit: number): { fetch: FetchLike; over(): boolean } {
+export function cappedFetch(fetch: FetchLike, limit: number, budget?: ReadBudget): { fetch: FetchLike; over(): boolean; signal: AbortSignal } {
   let left = limit;
-  let over = false;
+  const tripped = new AbortController();
   const tooLarge = () => {
-    over = true;
-    return new TooLarge(limit);
+    const e = new TooLarge(limit);
+    if (!tripped.signal.aborted) tripped.abort(e);
+    return e;
   };
+  const room = () => Math.min(left, budget ? budget.left : Infinity);
   return {
-    over: () => over,
+    over: () => tripped.signal.aborted,
+    signal: tripped.signal,
     fetch: async (input, init) => {
+      if (tripped.signal.aborted) throw tripped.signal.reason;
       const res = await fetch(input, init);
       const length = Number(res.headers.get("content-length") ?? "");
-      if (Number.isFinite(length) && length > left) {
+      if (Number.isFinite(length) && length > room()) {
         await res.body?.cancel().catch(() => {});
         throw tooLarge();
       }
@@ -259,7 +281,8 @@ export function cappedFetch(fetch: FetchLike, limit: number): { fetch: FetchLike
         new TransformStream<Uint8Array, Uint8Array>({
           transform(chunk, ctrl) {
             left -= chunk.byteLength;
-            if (left < 0) ctrl.error(tooLarge());
+            if (budget) budget.left -= chunk.byteLength;
+            if (left < 0 || (budget && budget.left < 0)) ctrl.error(tooLarge());
             else ctrl.enqueue(chunk);
           },
         }),
@@ -272,13 +295,16 @@ export function cappedFetch(fetch: FetchLike, limit: number): { fetch: FetchLike
 /**
  * One file's MCP server, as an MCP client sees it over `fetch` (AppEntry hands each request to the file's runner).
  * Negotiates the version as any client does: 2026-07-28 when the file speaks it, else 2025's handshake. Reads at
- * most `limit` bytes from it in all (TooLarge past that).
+ * most `limit` bytes from it in all, and no more than `budget` has left: past that, every call on it fails at once
+ * with TooLarge.
  */
-export async function openFileServer(fetch: FetchLike, limit: number = WORKSPACE_LIMITS.responseBytes): Promise<FileServer> {
-  const capped = cappedFetch(fetch, limit);
+export async function openFileServer(fetch: FetchLike, limit: number = WORKSPACE_LIMITS.responseBytes, budget?: ReadBudget): Promise<FileServer> {
+  const capped = cappedFetch(fetch, limit, budget);
+  const tripped = new Promise<never>((_, reject) => capped.signal.addEventListener("abort", () => reject(new TooLarge(limit)), { once: true }));
+  tripped.catch(() => {});
   const guard = async <T>(p: Promise<T>): Promise<T> => {
     try {
-      return await p;
+      return await Promise.race([p, tripped]);
     } catch (e) {
       throw capped.over() ? new TooLarge(limit) : e;
     }
@@ -286,9 +312,9 @@ export async function openFileServer(fetch: FetchLike, limit: number = WORKSPACE
   const client = new Client({ name: "appos-workspace", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } });
   await guard(client.connect(new StreamableHTTPClientTransport(new URL("https://file.appos.internal/mcp"), { fetch: capped.fetch })));
   return {
-    tools: () => guard(client.listTools().then((r) => r.tools)),
+    tools: () => guard(client.listTools({}, { signal: capped.signal }).then((r) => r.tools)),
     call: (tool, args, signal) =>
-      guard(client.callTool({ name: tool, ...(args ? { arguments: args } : {}) }, { timeout: FILE_CALL_MS, ...(signal ? { signal } : {}) }) as Promise<CallToolResult>),
+      guard(client.callTool({ name: tool, ...(args ? { arguments: args } : {}) }, { timeout: FILE_CALL_MS, signal: signal ? AbortSignal.any([signal, capped.signal]) : capped.signal }) as Promise<CallToolResult>),
     close: () => client.close(),
   };
 }

@@ -25,6 +25,8 @@ export const WORKSPACE_LIMITS = {
    * requests, so no file's answer may fill it.
    */
   responseBytes: 2 * 1024 * 1024,
+  /** What one tools/list reads from all files together, whatever it keeps of it. */
+  listReadBytes: 8 * 1024 * 1024,
   /** Files tools/list asks at once. */
   fanOut: 6,
 } as const;
