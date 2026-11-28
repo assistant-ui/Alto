@@ -14,7 +14,8 @@
 //   pnpm markdown:publish
 //
 // Signed with ~/.config/appos/keys/appos-<app>.pem (also the nomOS secret
-// APPOS_<APP>_KEY), or --key <file>. Commit and push; CI deploys it.
+// APPOS_<APP>_KEY), or --key <file>. Commit and push; CI deploys it. Refuses
+// when origin/main already has this build number or a higher one: rebase first.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -39,18 +40,38 @@ const flag = (flagName) => {
 };
 const key = resolve(flag("--key") ?? join(homedir(), `.config/appos/keys/appos-${name}.pem`));
 const out = resolve(flag("--out") ?? FEED_DIR);
+
+const highestIn = (json) => (JSON.parse(json).versions ?? []).reduce((m, v) => (Number.isInteger(v?.build) && v.build > m ? v.build : m), 0);
+const file = join(out, "updates.json");
+const build = (existsSync(file) ? highestIn(readFileSync(file, "utf8")) : 0) + 1;
+
+// Builds are numbered from this tree's feed, so a branch made before another one published the app would sign a
+// second build with the same number. Into the repo's own feed, the newest main's feed has to agree first.
+if (out === FEED_DIR) {
+  const feed = `public/apps/${name}/updates.json`;
+  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 });
+  let main;
+  try {
+    git("fetch", "--quiet", "origin", "main");
+    try {
+      main = highestIn(git("show", `origin/main:${feed}`));
+    } catch {
+      main = 0; // The app's first build: main has no feed for it yet.
+    }
+  } catch {
+    console.warn(`${name}:publish: couldn't fetch origin/main, so build ${build} is numbered from this tree alone.`);
+  }
+  if (main !== undefined && main >= build) {
+    console.error(`${name}:publish: origin/main already has ${APPS[name]} build ${main}, and this tree would publish build ${build}. Rebase on origin/main first; then this publishes build ${main + 1}.`);
+    process.exit(1);
+  }
+}
+
 if (!existsSync(key)) {
   console.error(`${name}:publish: no key at ${key} (the nomOS secret ${ENV}_KEY holds it).`);
   process.exit(1);
 }
 
-function highestBuild() {
-  const file = join(out, "updates.json");
-  if (!existsSync(file)) return 0;
-  return (JSON.parse(readFileSync(file, "utf8")).versions ?? []).reduce((m, v) => (Number.isInteger(v?.build) && v.build > m ? v.build : m), 0);
-}
-
-const build = highestBuild() + 1;
 const version = `0.0.${build}`;
 const env = { ...process.env, INIT_CWD: repo, [`${ENV}_VERSION`]: version, [`${ENV}_BUILD`]: String(build) };
 const node = (a) => execFileSync(process.execPath, a, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });

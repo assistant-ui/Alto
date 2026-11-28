@@ -2,6 +2,13 @@
 // the cloud (playwright.cloud.config.ts starts it with this run's cloud.json) and the workerd processes it started,
 // sampled from `ps`. Every LiveWorker of the run shares them, so it measures spikes (a body inflated whole), not
 // exact bytes. For the cloud suites; macOS and Linux.
+//
+// One isolate's own memory can't be read here: Worker Loader isolates (app facets) aren't on workerd's inspector under
+// `wrangler dev`, and for a push the whole workerd's RSS is about 2.5x the isolate's heap and ArrayBuffers. For that
+// number, run a dedicated workerd with the backend as a plain Durable Object and read Runtime.getHeapUsage over CDP;
+// to collect garbage first, use Runtime.evaluate("gc()") with v8Flags --expose-gc (HeapProfiler.collectGarbage never
+// answers on workerd's inspector). CodeStorage's pack indexer checks its live memory in a unit test that needs none of
+// this (tests/unit/codestorage-pack.test.ts).
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { ports } from "./ports";
