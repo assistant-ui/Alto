@@ -6,12 +6,16 @@ import { listApps } from "../lib/apps";
 // person to let it act as them in one file. The cloud checks the request (POST /api/cloud/oauth/request) and keeps
 // it signed while the person decides; Allow or Deny (POST /api/cloud/oauth/decide) answers where to send them back.
 // The page never sees a code before the person allows, and never sends anyone to an address the client didn't
-// register.
+// register. A request for the person's own workspace (<handle>/mcp, docs/oauth.md "Workspace") names no file: the
+// agent reaches what they attach to it, each file with their role there.
 
 interface Checked {
   request: string;
   client: { id: string; name: string; kind: "cimd" | "dcr"; host?: string; url?: string; uri?: string; redirectHost: string; localhost: boolean };
-  file: { name: string; app: string; owner: string; path: string };
+  /** The file asked for; absent for a workspace. */
+  file?: { name: string; app: string; owner: string; path: string };
+  /** The person's own workspace, asked for instead of a file. */
+  workspace?: { owner: string; path: string };
   role: "owner" | "editor" | "viewer";
   via: "mcp" | "cli" | "git";
   user: { handle?: string; name?: string };
@@ -65,7 +69,7 @@ export function Authorize() {
     post<Checked>("request", { query: location.search }).then(
       async (req) => {
         // The app's name, from this device when it has the app.
-        const appName = (await listApps().catch(() => [])).find((a) => a.bundleId === req.file.app)?.name;
+        const appName = req.file && (await listApps().catch(() => [])).find((a) => a.bundleId === req.file!.app)?.name;
         if (!dead) setState({ step: "ask", req, ...(appName ? { appName } : {}) });
       },
       (e: Error & { body?: { redirect?: string; client?: { name: string } } }) => {
@@ -143,15 +147,27 @@ export function Authorize() {
     body = (
       <>
         <h1>Allow {req.client.name}?</h1>
-        <p className="consent-lede">
-          {req.client.name} wants to act as you in <strong>{req.file.name}</strong>
-          {appName ? ` (${appName})` : ""}: {WHAT[req.via]}.
-        </p>
+        {req.workspace ? (
+          <p className="consent-lede">
+            {req.client.name} wants to connect to <strong>your workspace</strong>: one address for the files you attach to it, with their tools.
+          </p>
+        ) : (
+          <p className="consent-lede">
+            {req.client.name} wants to act as you in <strong>{req.file?.name}</strong>
+            {appName ? ` (${appName})` : ""}: {WHAT[req.via]}.
+          </p>
+        )}
         <ul className="consent-facts">
           <li>
             <span>As</span>
             <span>
-              {me}, {ROLE[req.role]}. It can do what you can do in this file, and nothing in your other files.
+              {req.workspace ? (
+                <>{me}. It reaches no file until you attach one to it, and then does what you can do there.</>
+              ) : (
+                <>
+                  {me}, {ROLE[req.role]}. It can do what you can do in this file, and nothing in your other files.
+                </>
+              )}
             </span>
           </li>
           <li>
@@ -173,8 +189,8 @@ export function Authorize() {
             </span>
           </li>
           <li>
-            <span>File</span>
-            <span className="consent-path">{req.file.path}</span>
+            <span>{req.workspace ? "Address" : "File"}</span>
+            <span className="consent-path">{req.workspace ? req.workspace.path : req.file?.path}</span>
           </li>
         </ul>
         {req.client.localhost && (
@@ -190,7 +206,7 @@ export function Authorize() {
             Allow
           </button>
         </div>
-        <p className="consent-note">You can see and revoke it any time in the file's Share sheet.</p>
+        <p className="consent-note">{req.workspace ? "Each file you attach to it lists it in that file's Share sheet, where you can revoke it." : "You can see and revoke it any time in the file's Share sheet."}</p>
       </>
     );
   }

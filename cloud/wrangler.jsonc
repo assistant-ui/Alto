@@ -17,7 +17,8 @@
     { "tag": "v5", "new_sqlite_classes": ["HookRelay"] },
     { "tag": "v6", "new_sqlite_classes": ["SignInRenewals"] },
     { "tag": "v7", "new_sqlite_classes": ["Drive", "Directory"] },
-    { "tag": "v8", "new_sqlite_classes": ["OAuthClients"] }
+    { "tag": "v8", "new_sqlite_classes": ["OAuthClients"] },
+    { "tag": "v9", "new_sqlite_classes": ["Workspace"] }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
   // Blob storage for actors (env.appos.blobs, cloud/blobs.ts): each actor's files under a prefix of its own.
