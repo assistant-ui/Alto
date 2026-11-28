@@ -19,7 +19,6 @@
     "bundle": "node scripts/bundle.ts",
     "host:kit": "node scripts/host-kit.mjs",
     "host:build": "vite build -c packages/appos-host/vite.config.ts && tsc -p packages/appos-host/tsconfig.build.json",
-    "api-surface": "node scripts/api-surface/api-surface.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
