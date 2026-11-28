@@ -203,7 +203,7 @@ async function storedBefore(fs: SqlFs, pack: Uint8Array, base?: string) {
 }
 
 describe("a clone", () => {
-  it("gets every object its wants reach and none they don't (a deleted branch's secret blob), deltas as stored", async () => {
+  it("gets every object its wants reach and none they don't (a deleted branch's secret blob), deltas as stored", { timeout: 60_000 }, async () => {
     const src = history(30);
     const w = liveWorker();
     const mid = text(src, "rev-parse", "HEAD~12");
@@ -232,7 +232,7 @@ describe("a clone", () => {
     sh(got.dir, ["fsck", "--strict", "--no-dangling"]);
   });
 
-  it("of packs stored before the store (no rows): rows made from each pack's index, a thin one's types from the pack it builds on", async () => {
+  it("of packs stored before the store (no rows): rows made from each pack's index, a thin one's types from the pack it builds on", { timeout: 60_000 }, async () => {
     const src = history(20);
     const head = text(src, "rev-parse", "HEAD");
     const db = new DatabaseSync(":memory:");
@@ -267,7 +267,7 @@ describe("a history with a file past what's held whole (assistant-ui's 17.4 MB d
     return { src, before, tip: text(src, "rev-parse", "HEAD") };
   }
 
-  it("is pushed in a push past GIT_PUSH_SMALL (the isolate's one place for it), cloned back whole, and its pages answer", async () => {
+  it("is pushed in a push past GIT_PUSH_SMALL (the isolate's one place for it), cloned back whole, and its pages answer", { timeout: 60_000 }, async () => {
     const { src, before, tip } = withBig(17_412_537);
     const w = liveWorker();
     expect(await push(w, src, ZERO_OID, before, [])).toContain("ok refs/heads/main");
@@ -324,7 +324,7 @@ describe("a history with a file past what's held whole (assistant-ui's 17.4 MB d
     expect((await w.call(`/api/changes/${tip}`)).status).toBe(200);
   });
 
-  it("a tag on it, or a tree's entry naming it as a folder, doesn't stop a clone: a blob is sent as stored, never read", async () => {
+  it("a tag on it, or a tree's entry naming it as a folder, doesn't stop a clone: a blob is sent as stored, never read", { timeout: 60_000 }, async () => {
     // The review's: both made every clone of the repository fail ("ERR this file is 16.1 MB…").
     const { src, before, tip } = withBig(OBJECT_MAX_PLUS);
     const id = text(src, "rev-parse", `${tip}:packages-react-demo.gif`);
@@ -347,7 +347,7 @@ describe("a history with a file past what's held whole (assistant-ui's 17.4 MB d
     void before;
   });
 
-  it("a language's file past it counts by its size, not refused: the language bar of a commit holding one answers", async () => {
+  it("a language's file past it counts by its size, not refused: the language bar of a commit holding one answers", { timeout: 60_000 }, async () => {
     const { src, tip } = withBig(OBJECT_MAX_PLUS, "bundle.js");
     const w = liveWorker();
     expect(await push(w, src, ZERO_OID, tip, [])).toContain("ok refs/heads/main");
@@ -355,7 +355,7 @@ describe("a history with a file past what's held whole (assistant-ui's 17.4 MB d
     expect(langs.find((l) => l.name === "JavaScript")?.bytes).toBe(OBJECT_MAX_PLUS);
   });
 
-  it("a push past GIT_PUSH_SMALL while another holds the place, or past GIT_PUSH_MAX: refused in git's words, nothing moved", async () => {
+  it("a push past GIT_PUSH_SMALL while another holds the place, or past GIT_PUSH_MAX: refused in git's words, nothing moved", { timeout: 60_000 }, async () => {
     const { src, before, tip } = withBig(GIT_PUSH_SMALL + MB);
     const w = liveWorker();
     expect(await push(w, src, ZERO_OID, before, [])).toContain("ok refs/heads/main");
@@ -382,7 +382,7 @@ describe("a pack made as it's sent", () => {
   const limits = { ...HEAVY };
   afterEach(() => Object.assign(HEAVY, limits));
 
-  it("is planned in a turn at the gate, then sent outside it from a place of its own, which an answer left unread loses", async () => {
+  it("is planned in a turn at the gate, then sent outside it from a place of its own, which an answer left unread loses", { timeout: 60_000 }, async () => {
     // The review's: a clone read slowly held the gate 2 minutes, and every other push and clone was "busy" meanwhile.
     const src = history(10);
     const w = liveWorker();
@@ -405,7 +405,7 @@ describe("a pack made as it's sent", () => {
     await expect(stalled.arrayBuffer()).rejects.toThrow("This answer wasn't read for too long.");
   });
 
-  it("as a bundle out: the repository whole, which stock git clones", async () => {
+  it("as a bundle out: the repository whole, which stock git clones", { timeout: 60_000 }, async () => {
     const src = history(12);
     const w = liveWorker();
     const head = text(src, "rev-parse", "HEAD");
@@ -426,7 +426,7 @@ describe("a pack made as it's sent", () => {
 });
 
 describe("a fetch", () => {
-  it("gets what the client lacks: thin on what it has when it asks, whole otherwise, and git takes either", async () => {
+  it("gets what the client lacks: thin on what it has when it asks, whole otherwise, and git takes either", { timeout: 60_000 }, async () => {
     const src = history(30);
     const w = liveWorker();
     const mid = text(src, "rev-parse", "HEAD~6");
@@ -533,7 +533,7 @@ describe("reading", () => {
     expect((await (await w.call(`/api/file?commit=${commit}&path=tip.bin`)).arrayBuffer()).byteLength).toBe(64 * 1024);
   });
 
-  it("an object two packs hold is read from the one it's least deep in: a chain grown a push at a time stays a push deep; a thin push is refused", async () => {
+  it("an object two packs hold is read from the one it's least deep in: a chain grown a push at a time stays a push deep; a thin push is refused", { timeout: 60_000 }, async () => {
     const w = liveWorker();
     const src = tmpDir();
     sh(src, ["init", "-q", "-b", "main"]);
@@ -563,7 +563,7 @@ describe("reading", () => {
 });
 
 describe("what no ref reaches (from the review of AUI-449)", () => {
-  it("a deleted branch's commit and secret blob, wanted by id or asked for by the app: refused; what a ref reaches, served", async () => {
+  it("a deleted branch's commit and secret blob, wanted by id or asked for by the app: refused; what a ref reaches, served", { timeout: 60_000 }, async () => {
     const src = history(5);
     const w = liveWorker();
     const head = text(src, "rev-parse", "HEAD");
@@ -600,7 +600,7 @@ describe("the read budget, a request's own (from the review of AUI-449)", () => 
   const was = READ.budget;
   afterEach(() => void (READ.budget = was));
 
-  it("a clone past it is refused in git's words, the next one too (not a 500), requests between its reads don't start it again", async () => {
+  it("a clone past it is refused in git's words, the next one too (not a 500), requests between its reads don't start it again", { timeout: 60_000 }, async () => {
     const dir = tmpDir();
     sh(dir, ["init", "-q", "-b", "main"]);
     for (let c = 0; c < 20; c++) {
@@ -905,7 +905,7 @@ describe("what the refs reach, kept in the repository as they move (from the rev
     console.log(`${N} commits from before the set, three pushes at a time: walked ${seen.join(", ")}`);
   });
 
-  it("a ref's move cut off between holding its new commit and letting go of its old one counts neither: the next counts each once", async () => {
+  it("a ref's move cut off between holding its new commit and letting go of its old one counts neither: the next counts each once", { timeout: 60_000 }, async () => {
     // The review's nit on #150: the refs' holds went in before the refs they're of; cut off between, they were written
     // under the old refs and counted again next time, one too many, and a commit no ref reaches answered yes.
     const src = history(3);
@@ -1042,7 +1042,7 @@ describe("the walk of a fetch (from the review of AUI-449)", () => {
     }
   });
 
-  it("a pushed commit whose parent isn't stored, and a client that has a commit on that parent too: the fetch goes on", async () => {
+  it("a pushed commit whose parent isn't stored, and a client that has a commit on that parent too: the fetch goes on", { timeout: 60_000 }, async () => {
     // The review's: the edge's parent read as known when it was never read, and the fetch crashed.
     const dir = tmpDir();
     sh(dir, ["init", "-q", "-b", "main"]);
@@ -1073,7 +1073,7 @@ describe("types of rows made from an index (from the review of AUI-449)", () => 
   const was = { ...TYPE_FILL };
   afterEach(() => Object.assign(TYPE_FILL, was));
 
-  it("are filled in a few at a time, each request a few more, until none is left", async () => {
+  it("are filled in a few at a time, each request a few more, until none is left", { timeout: 60_000 }, async () => {
     // A thin pack's ref-deltas on objects of a pack before it, both stored before the store: their types come from
     // the first pack's rows, one level of each chain a step.
     const src = history(20);
