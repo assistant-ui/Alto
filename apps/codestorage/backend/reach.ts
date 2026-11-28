@@ -25,14 +25,18 @@
 // with; a question it hasn't reached the answer to by then is told to ask again (StillWalking). So a history of any
 // length is walked in parts.
 import { OID, type Repo } from "../src/git";
-import { ifThere, WALK_COST } from "./fetch";
+import { ifThere } from "./fetch";
 import { bytesOf, hexOf, READ, ReadTooMuch, type PackObjects } from "./objects";
 import type { Sql, SqlFs } from "./sqlfs";
 
 /** How many rows change between writes. */
 export const CHECKPOINT = { rows: 20_000 };
-/** What a commit read costs, in READ.budget's unit: its read (WALK_COST and its bytes), its rows looked up and written. */
-export const REACH_COST = WALK_COST + 4 * 1024;
+/**
+ * What a commit read costs besides its read's own (its row, inflate and bytes), in READ.budget's unit: its rows
+ * looked up and written, and the work around them. With its read's, about 21 µs in node, as READ.budget's unit runs
+ * (2.9 GB/s).
+ */
+export const REACH_COST = 52 * 1024;
 /** How much of its budget a request keeps from the work, to answer with. */
 const RESERVE = () => READ.budget / 4;
 
@@ -197,11 +201,19 @@ export class Reach {
     };
     try {
       if (tips.join() !== kept.join()) {
+        // The refs' own holds are written with the refs they're of, all or none: under the old refs they'd be counted
+        // again next time, and one hold too many keeps a commit no ref reaches answering yes.
+        of = tips;
         const was = new Set(kept);
         const now = new Set(tips);
-        for (const t of tips) if (!was.has(t)) hold(t);
-        for (const t of kept) if (!now.has(t)) release(t);
-        of = tips;
+        try {
+          for (const t of tips) if (!was.has(t)) hold(t);
+          for (const t of kept) if (!now.has(t)) release(t);
+        } catch (e) {
+          changed.clear();
+          of = kept;
+          throw e;
+        }
       }
       for (;;) {
         if (!gone.length && !todo.length) return true;

@@ -702,7 +702,7 @@ describe("what the refs reach, kept in the repository as they move (from the rev
     } finally {
       release();
     }
-    // A request's budget walks some 3000 of these commits: each question goes on from where the last stopped.
+    // A request's budget walks some 1600 of these commits: each question goes on from where the last stopped.
     READ.budget = 128 * MB;
     CHECKPOINT.rows = 1000;
     const statuses: number[] = [];
@@ -760,7 +760,7 @@ describe("what the refs reach, kept in the repository as they move (from the rev
     const { w, dir, revs } = await tiny(N);
     w.db.exec("DELETE FROM git_reached; DELETE FROM git_reached_state");
     const again = liveWorker(w.db);
-    // A request's budget walks some 3000 of these commits.
+    // A request's budget walks some 1600 of these commits.
     READ.budget = 128 * MB;
     CHECKPOINT.rows = 1000;
     const walked = () => Number(w.rows(`SELECT COALESCE(SUM(walked), 0) AS n FROM git_reached`)[0].n);
@@ -782,6 +782,37 @@ describe("what the refs reach, kept in the repository as they move (from the rev
     expect(seen.at(-1)).toBe(N + seen.length);
     expect((await ask(again, revs[0])).status).toBe(200);
     console.log(`${N} commits from before the set, three pushes at a time: walked ${seen.join(", ")}`);
+  });
+
+  it("a ref's move cut off between holding its new commit and letting go of its old one counts neither: the next counts each once", async () => {
+    // The review's nit on #150: the refs' holds went in before the refs they're of; cut off between, they were written
+    // under the old refs and counted again next time, one too many, and a commit no ref reaches answered yes.
+    const src = history(3);
+    const w = liveWorker();
+    const head = text(src, "rev-parse", "HEAD");
+    expect(await push(w, src, ZERO_OID, head, [])).toContain("ok refs/heads/main");
+    const [x, y] = ["x", "y"].map((m) => text(src, "commit-tree", `${head}^{tree}`, "-p", head, "-m", m));
+    expect(await push(w, src, ZERO_OID, x, [head], "c")).toContain("ok refs/heads/c");
+    // c moved from x to y, its push's work cut off at the second row it looks up: y's (held), then x's (to let go).
+    const prepare = w.db.prepare.bind(w.db);
+    let looked = 0;
+    (w.db as unknown as { prepare: unknown }).prepare = (q: string) => {
+      if (/^SELECT refs, walked FROM git_reached/.test(q) && ++looked === 2) throw new Error("cut off");
+      return prepare(q);
+    };
+    try {
+      expect(await push(w, src, x, y, [head], "c")).toContain("ok refs/heads/c");
+    } finally {
+      (w.db as unknown as { prepare: unknown }).prepare = prepare;
+    }
+    expect(looked).toBeGreaterThanOrEqual(2);
+    // The next question brings it up to date: y held once, x taken out; c deleted, y (c's alone) goes too.
+    expect((await w.call(`/api/commit/${x}`)).status).toBe(404);
+    expect((await w.call(`/api/commit/${y}`)).status).toBe(200);
+    expect(w.rows(`SELECT refs FROM git_reached WHERE oid = x'${y}'`)).toEqual([{ refs: 1 }]);
+    expect(await push(w, src, y, ZERO_OID, [], "c")).toContain("ok refs/heads/c");
+    expect((await w.call(`/api/commit/${y}`)).status).toBe(404);
+    expect((await w.call(`/api/commit/${head}`)).status).toBe(200);
   });
 
   it("never answers wrong while refs are made, moved back and forth and deleted, the set made in parts", { timeout: 300_000 }, async () => {
@@ -811,7 +842,7 @@ describe("what the refs reach, kept in the repository as they move (from the rev
       .filter(([mark]) => mark !== ":1")
       .map(([, oid]) => oid);
     expect(commits).toHaveLength(n);
-    // Every commit stored; main at the last. From here, half the time, a budget that walks some 25 commits a request.
+    // Every commit stored; main at the last. From here, half the time, a budget that walks some 12 commits a request.
     const w = liveWorker();
     CHECKPOINT.rows = 7;
     READ.budget = 1 * MB;
