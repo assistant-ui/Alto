@@ -72,6 +72,10 @@ class Kept<V> {
   #bytes = 0;
   constructor(private max: number) {}
 
+  get bytes() {
+    return this.#bytes;
+  }
+
   get(key: string): V | undefined {
     const e = this.#map.get(key);
     if (!e) return undefined;
@@ -96,6 +100,8 @@ class Kept<V> {
 }
 const parts = new Kept<Uint8Array>(PARTS_KEPT);
 const made = new Kept<Made>(MADE_KEPT);
+/** What the isolate keeps of parts and made objects, in bytes (at most PARTS_KEPT + MADE_KEPT). */
+export const keptBytes = () => parts.bytes + made.bytes;
 let stores = 0;
 
 /** An object, made. */

@@ -15,7 +15,7 @@ import { zlibSync } from "fflate";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { FETCH } from "../../apps/codestorage/backend/fetch";
 import { HEAVY, heavy, sending } from "../../apps/codestorage/backend/gate";
-import { PackObjects, READ, ReadTooMuch, TYPE_FILL } from "../../apps/codestorage/backend/objects";
+import { keptBytes, PackObjects, READ, ReadTooMuch, TYPE_FILL } from "../../apps/codestorage/backend/objects";
 import { Sha1 } from "../../apps/codestorage/backend/sha1";
 import { concat, DELIM, FLUSH, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
@@ -96,10 +96,16 @@ async function push(w: Worker, src: string, from: string, to: string, has: strin
 }
 
 /** A fetch (protocol v2) of `wants` by a client that has `haves`: its pack, out of side-band 1, and what came on 2 and 3. */
-async function fetchPack(w: Worker, wants: string[], haves: string[] = [], args: string[] = []) {
+async function fetchPack(
+  w: Worker,
+  wants: string[],
+  haves: string[] = [],
+  args: string[] = [],
+  read: (res: Response) => Promise<Uint8Array> = async (res) => new Uint8Array(await res.arrayBuffer()),
+) {
   const lines = [...wants.map((o) => `want ${o}`), ...haves.map((o) => `have ${o}`), ...args, "done"];
   const body = concat([pkt("command=fetch\n"), pkt("agent=git/2.50\n"), DELIM, ...lines.map((a) => pkt(`${a}\n`)), FLUSH]);
-  const all = new Uint8Array(await (await w.call("/git-upload-pack", { method: "POST", body: body as BodyInit })).arrayBuffer());
+  const all = await read(await w.call("/git-upload-pack", { method: "POST", body: body as BodyInit }));
   const bands: Uint8Array[][] = [[], [], [], []];
   let inPack = false;
   for (let at = 0; at < all.byteLength; ) {
@@ -510,32 +516,49 @@ describe("a clone of many objects (from the review of AUI-449)", () => {
     return { w, dir, head: prev };
   }
 
-  it("holds some 50 bytes an object while it's worked out and sent, and past FETCH.objects is refused in git's words", { timeout: 120_000 }, async () => {
+  it("holds under 10 MB for 40k objects while they're worked out and sent, and past FETCH.objects is refused in git's words", { timeout: 120_000 }, async () => {
     // The review's: 300k tiny commits took 7.7 s and held 178 MB more, the walk's sets of hex ids some 600 bytes a commit.
     const { w, dir, head } = await tiny(40_000);
-    gc();
-    const base = process.memoryUsage().heapUsed + process.memoryUsage().arrayBuffers;
+    // What's alive past what was before, less what the isolate's caches (bounded on their own) took on meanwhile and
+    // the answer this test has taken in so far.
+    let taken = 0;
+    const alive = () => process.memoryUsage().heapUsed + process.memoryUsage().arrayBuffers - keptBytes() - taken;
     let peak = 0;
+    const look = () => {
+      gc();
+      peak = Math.max(peak, alive() - base);
+    };
+    gc();
+    const base = alive();
     const digest = Sha1.prototype.update;
     let calls = 0;
     Sha1.prototype.update = function (this: Sha1, data: Uint8Array) {
-      if (++calls % 4 === 0) {
-        gc();
-        peak = Math.max(peak, process.memoryUsage().heapUsed + process.memoryUsage().arrayBuffers - base);
-      }
+      if (++calls % 4 === 0) look();
       return digest.call(this, data);
+    };
+    const takeIn = async (res: Response) => {
+      const parts: Uint8Array[] = [];
+      for (const reader = res.body!.getReader(); ; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        taken += value.byteLength;
+        look();
+      }
+      return concat(parts);
     };
     let got: Awaited<ReturnType<typeof fetchPack>>;
     const t = performance.now();
     try {
-      got = await fetchPack(w, [head]);
+      got = await fetchPack(w, [head], [], [], takeIn);
     } finally {
       Sha1.prototype.update = digest;
     }
-    console.log(`40k commits: clone ${Math.round(performance.now() - t)} ms, ${(peak / MB).toFixed(1)} MB more alive at most`);
-    // The 40k objects' plan and the pack as it's read, made 256 KB at a time; the store's kept parts and objects
-    // (24 MB) were in use before.
-    expect(peak).toBeLessThan(16 * MB);
+    const ms = Math.round(performance.now() - t);
+    console.log(`40k commits: clone ${ms} ms (${(taken / MB).toFixed(1)} MB), ${(peak / MB).toFixed(1)} MB more alive at most`);
+    // The 40k objects' plan (the walk's ids some 50 bytes an object) and what's being sent, made 256 KB at a time:
+    // some 6 MB here. Left out: the store's kept parts and objects (at most 24 MB) and the answer as this test keeps it.
+    expect(peak).toBeLessThan(10 * MB);
     expect(gitTakes(got.pack).oids).toEqual(objectsOf(dir, head));
     FETCH.objects = 10_000;
     expect((await fetchPack(w, [head])).said).toContain("ERR this fetch would send more than 10000 objects: fetch a branch at a time");
