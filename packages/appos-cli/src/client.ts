@@ -88,6 +88,9 @@ function servedOf(v: unknown): Served | undefined {
   };
 }
 
+/** An item of a board's agent inbox (apps/board/src/engine/agent-inbox.ts). Its `text` is the board's words. */
+export type InboxItem = { id: string; kind: "outcome" | "words" | "turn"; task: string; title: string; text: string; command: string; waitedOn?: string; stopped?: { agent?: string; at: string } };
+
 export class BoardClient {
   readonly entry: BoardEntry;
   readonly identity: Identity;
@@ -106,6 +109,9 @@ export class BoardClient {
       "x-board-cli-contract": String(CLI_CONTRACT),
       ...(this.identity.agent && { "x-board-agent": this.identity.agent }),
       ...(this.identity.session && { "x-board-session": this.identity.session }),
+      // The agent inbox's item this command handles (`appos … --re <item>`, appos.ts): the board marks it handled by
+      // the write (apps/board/src/engine/agent-inbox.ts).
+      ...(process.env.APPOS_RE && { "appos-re": process.env.APPOS_RE }),
       ...extra,
     };
   }
@@ -276,6 +282,10 @@ export class BoardClient {
   cliInstall = () => this.request<{ url?: unknown; cli?: unknown }>("GET", "cli-install");
   task =(key: string) => this.request<{ task: Task; log: LogEntry[] }>("GET", `tasks/${encodeURIComponent(key)}`);
   presence = () => this.request<Presence>("GET", "presence");
+  /** What waits on this agent (`GET agent-inbox`, the board's /agent/inbox); a board from before it: 404 (Refused). */
+  agentInbox = () => this.request<{ items: InboxItem[]; more?: number }>("GET", "agent-inbox");
+  /** An item that needs nothing, with why; or the items this agent stopped with (the Stop hook let go). */
+  inboxWrite = (body: { dismiss: { id: string; why: string } } | { stopped: string[] }) => this.request<{ dismissed?: string; stopped?: string[] }>("POST", "agent-inbox", body);
   /** Bosun's state of each open task that has a condition (a board without Bosun: none). */
   bosun = () => this.request<{ tasks: BosunState[] }>("GET", "bosun/states");
   conversation = (key: string) => this.request<Conversation>("GET", `conversations/${encodeURIComponent(key)}`);

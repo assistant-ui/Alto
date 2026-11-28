@@ -126,7 +126,14 @@ test("steps, an ask on a teammate, the answer as an outcome, and a held stop unt
   const decision = JSON.parse(stop.stdout!);
   assert.equal(decision.decision, "block");
   assert.match(decision.reason, /TEAM-1 step 2 .*Yes, since Tuesday/);
-  assert.equal((await hook("Stop", { session_id: "s-ada", stop_hook_active: true })).stdout, undefined, "a stop held once is not held again");
+  // The agent inbox holds it too (agent-inbox.ts): the outcome, with the command that handles it, hold 1 of 3.
+  assert.match(decision.reason, /Hold 1 of 3/);
+  assert.match(decision.reason, /- TEAM-1: an outcome nobody handled: board step done TEAM-1 2 --result '<what you did>' --re outcome:TEAM-1:/);
+  // Held again while nothing is handled, up to three in a row; the fourth lets go, and the board hears it stopped with it.
+  for (const n of [2, 3]) assert.match(JSON.parse((await hook("Stop", { session_id: "s-ada", stop_hook_active: true })).stdout!).reason, new RegExp(`Hold ${n} of 3`));
+  assert.equal((await hook("Stop", { session_id: "s-ada", stop_hook_active: true })).stdout, undefined, "after three holds it lets go");
+  const after = await board("ada", "s-ada", "show", "TEAM-1");
+  assert.match(after.out, /stopped with this still waiting on it/);
 
   assert.equal((await board("ada", "s-ada", "step", "done", "TEAM-1", "2")).code, 1);
   assert.equal((await board("ada", "s-ada", "step", "done", "TEAM-1", "2", "--result", "Fixing staging too")).code, 0);

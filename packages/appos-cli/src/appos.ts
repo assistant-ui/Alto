@@ -11,6 +11,8 @@ import { SignedOut } from "./auth.ts";
 import { migrateConfig } from "./config.ts";
 import { main as board } from "./cli.ts";
 import { runMcp } from "./mcp-app.ts";
+import { ITEM_ID, dismiss, inboxOf, inboxText } from "./agent-inbox.ts";
+import { attached } from "./boards.ts";
 import { commandOf, files, isBoard, lookupFile, saveFiles, surfaceOf, type FileEntry } from "./surface.ts";
 import { setup, setupDone } from "./setup.ts";
 import { CLI_VERSION } from "./update.ts";
@@ -57,6 +59,9 @@ export const HELP = `appos: the appOS CLI. One install attaches a coding agent (
                                   The first time, it installs the appos plugin in Claude Code for every session, and
                                   a board command (when the name is free).
   appos files [--json]            The files attached here that aren't boards (appos board boards lists those).
+  appos inbox [--json]            What waits on this agent on its boards, each with the command that handles it.
+  appos dismiss <item> '<why>'    An item that needs nothing: closed, and its owner sees why.
+  … --re <item>                   On any command: the write handles that item (the board marks it handled).
   appos detach <name>             Let a file go (a board: appos board detach <PREFIX>).
   appos <name> [--help]           The tools of the file attached as <name>, with their arguments.
   appos <name> <tool> --<arg> <value> … [--json]
@@ -76,8 +81,29 @@ export const HELP = `appos: the appOS CLI. One install attaches a coding agent (
 
 Config: ~/.config/appos (APPOS_CONFIG_DIR). The first command copies a Board CLI's ~/.config/board here.`;
 
-export async function appos(argv: string[], io: Out = std): Promise<number> {
+/**
+ * `--re <item>` on any command (docs/appos-cli.md, "Handled"): the agent inbox's item the command handles, sent as the
+ * `appos-re` header on its writes (client.ts). Taken out here, so no command sees it as its own flag.
+ */
+export function takeRe(argv: string[]): { argv: string[]; re?: string } {
+  const at = argv.findIndex((a) => a === "--re" || a.startsWith("--re="));
+  if (at === -1) return { argv };
+  const re = argv[at]!.startsWith("--re=") ? argv[at]!.slice(5) : argv[at + 1];
+  if (!re || !ITEM_ID.test(re)) throw new Usage("--re takes an item's id, as appos inbox lists it: --re words:m_123.");
+  return { argv: [...argv.slice(0, at), ...argv.slice(at + (argv[at]!.startsWith("--re=") ? 1 : 2))], re };
+}
+
+export async function appos(given: string[], io: Out = std): Promise<number> {
   const copied = migrateConfig();
+  let argv = given;
+  try {
+    const taken = takeRe(given);
+    argv = taken.argv;
+    if (taken.re) process.env.APPOS_RE = taken.re;
+  } catch (error) {
+    io.err((error as Error).message);
+    return 2;
+  }
   const [command = "help", ...rest] = argv;
   if (copied && command !== "hook" && command !== "stream" && command !== "monitor") io.err(`appos: copied the Board CLI's settings from ${copied} (it stays as it was).`);
   switch (command) {
@@ -99,6 +125,19 @@ export async function appos(argv: string[], io: Out = std): Promise<number> {
   try {
     if (APPS.has(command)) return await board(rest, io);
     if (command === "files") return listFiles(rest, io);
+    if (command === "inbox") {
+      const { found, more } = await inboxOf(attached());
+      io.out(rest.includes("--json") ? JSON.stringify({ items: found.map(({ board, item }) => ({ board: board.prefix, ...item })), more }) : inboxText(found, more));
+      return 0;
+    }
+    if (command === "dismiss") {
+      const [id, ...why] = rest;
+      if (!id || !ITEM_ID.test(id) || !why.join(" ").trim()) throw new Usage("Usage: appos dismiss <item> '<why it needs nothing>' (appos inbox lists the items).");
+      const board = await dismiss(attached(), id, why.join(" ").trim());
+      if (!board) throw new Usage(`No item ${id} waits on you on your boards (handled already, or another agent's).`);
+      io.out(`Dismissed ${id} on ${board.prefix}: its owner sees why.`);
+      return 0;
+    }
     if (command === "attach") {
       const attached = await attachFile(rest, io);
       if (attached !== undefined) return await afterAttach(attached, io);

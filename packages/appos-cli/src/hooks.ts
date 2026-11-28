@@ -62,6 +62,7 @@ import { HOOKS, NO_BOARD, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, startOf, u
 import { pluginKey, streamAlive } from "./listening.ts";
 import { pickLook, type Look } from "./names.ts";
 import { goodbye } from "./presence.ts";
+import { HOLDS, holdText, inboxOf, stoppedWith } from "./agent-inbox.ts";
 import { lines, newEvents } from "./stream.ts";
 import { UNVERIFIED_ANSWER, clip, stepText, word } from "./text.ts";
 import { approvalReason, checkAnswer, checking, inPerson, isYes, unverified } from "./trust.ts";
@@ -104,6 +105,8 @@ type HookState = SessionState & {
   boards?: string[];
   /** What the hooks say, as its boards served it (at its start, or when a hook first needed it): kept for the session. */
   prompts?: HookTexts;
+  /** The Stop hook's holds in a row with nothing handled (agent-inbox.ts), and the items they held for. */
+  holds?: { n: number; ids: string[] };
 };
 
 /** How many sub-agent ids a session remembers having started (a resumed one is never taken for a new launch). */
@@ -373,8 +376,20 @@ export async function hook(event: string, input: HookInput, options: HookOptions
     case "Stop": {
       if (!state) return { code: 0 };
       await Promise.allSettled(boards.map((b) => b.client.command("agent.idle", { agent })));
-      saveSessionState(session, { ...state, lastBeatAt: Date.now(), waiting: false });
-      if (input.stop_hook_active) return { code: 0 };
+      // The agent inbox (agent-inbox.ts): the stop waits while items do, up to HOLDS times in a row with nothing
+      // handled (a stop after a hold is one in a row; one with something handled since starts again at 1). Past that it
+      // lets go, and each board hears the agent stopped with what waits. Items it stopped with before don't hold it.
+      // Claude Code's sessions (docs/appos-cli.md: Claude Code only for now); a Codex one's Stop hands it news, as before.
+      const inbox = state.harness === "claude-code" ? await inboxOf(boards).catch(() => undefined) : undefined;
+      const holding = (inbox?.found ?? []).filter((f) => !f.item.stopped);
+      const ids = holding.map((f) => f.item.id);
+      const before = input.stop_hook_active ? state.holds : undefined;
+      const handled = !!before && before.ids.some((id) => !ids.includes(id));
+      const n = holding.length ? (before && !handled ? before.n + 1 : 1) : 0;
+      const hold = n > 0 && n <= HOLDS ? holdText(holding, 0, n) : undefined;
+      if (n > HOLDS) await stoppedWith(holding);
+      saveSessionState(session, { ...state, lastBeatAt: Date.now(), waiting: false, holds: hold ? { n, ids } : undefined } as HookState);
+      if (input.stop_hook_active) return hold ? { code: 0, stdout: JSON.stringify({ decision: "block", reason: [hold, OWNER_WORDS_LINE].join("\n\n") }) } : { code: 0 };
       // A session that hears the board only as its turns end (the Codex plugin) is handed its news here, read as this
       // session's own agent; its positions move once the news is on its way (moves).
       const moves: (() => void)[] = [];
@@ -415,6 +430,7 @@ export async function hook(event: string, input: HookInput, options: HookOptions
       const reasons = [
         ...(news.length ? [`${texts.news}\n${lines(news).join("\n")}`] : []),
         ...(open.length ? [`${texts.outcomes}\n${open.join("\n")}`] : []),
+        ...(hold ? [hold] : []),
       ];
       for (const save of moves) save();
       if (!reasons.length) return { code: 0 };
