@@ -1,0 +1,114 @@
+/**
+ * `appos <command> <tool> --<arg> <value>`: a tool of an attached file's MCP server (docs/appos-cli.md, "`mcp`"), with
+ * MCP's own client over streamable HTTP and this CLI's sign-in. `appos <command>` or `--help` lists the tools, each
+ * with its arguments. A value is read as its argument's schema types it: a number, a boolean, or JSON for an object or
+ * a list; any other is the text as typed.
+ */
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { Usage } from "./args.ts";
+import { bearer, forgetToken } from "./auth.ts";
+import type { FileEntry } from "./surface.ts";
+import { CLI_VERSION } from "./update.ts";
+
+type Out = { out: (text: string) => void; err: (text: string) => void };
+type Tool = { name: string; description?: string; inputSchema?: { properties?: Record<string, { type?: string | string[]; description?: string }>; required?: string[] } };
+type Result = { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
+
+/** A connected client of the file's MCP server, signed in as this CLI is. */
+async function connect(file: FileEntry, fetcher: typeof fetch): Promise<Client> {
+  const client = new Client({ name: "appos-cli", version: CLI_VERSION }, { versionNegotiation: { mode: "auto" } });
+  const token = await bearer({ url: file.url, name: file.command }, fetcher);
+  await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { fetch: fetcher, requestInit: { headers: { authorization: `Bearer ${token}` } } }));
+  return client;
+}
+
+/** The arguments typed after the tool, by its schema: `--name value` (or `--name=value`); a flag alone is true. */
+export function argumentsOf(argv: readonly string[], tool: Tool): Record<string, unknown> {
+  const properties = tool.inputSchema?.properties ?? {};
+  const out: Record<string, unknown> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const word = argv[i]!;
+    if (!word.startsWith("--")) throw new Usage(`${tool.name} takes its arguments as --<name> <value>; ${JSON.stringify(word).slice(0, 80)} isn't one.`);
+    const eq = word.indexOf("=");
+    const name = word.slice(2, eq === -1 ? undefined : eq);
+    const known = Object.keys(properties).find((p) => p === name || p === name.replaceAll("-", "_"));
+    if (!known) throw new Usage(`${tool.name} has no argument --${name}. It takes: ${Object.keys(properties).map((p) => `--${p}`).join(", ") || "none"}.`);
+    const types = [properties[known]!.type ?? "string"].flat();
+    const next = argv[i + 1];
+    let raw: string | undefined = eq === -1 ? undefined : word.slice(eq + 1);
+    if (raw === undefined && next !== undefined && !next.startsWith("--")) raw = argv[++i];
+    if (raw === undefined) {
+      if (!types.includes("boolean")) throw new Usage(`--${name} needs a value.`);
+      out[known] = true;
+      continue;
+    }
+    if (types.includes("string") && !types.some((t) => t !== "string" && t !== "null")) out[known] = raw;
+    else {
+      try {
+        out[known] = JSON.parse(raw);
+      } catch {
+        if (!types.includes("string")) throw new Usage(`--${name} is ${types.join(" or ")}: ${JSON.stringify(raw).slice(0, 80)} isn't.`);
+        out[known] = raw;
+      }
+    }
+  }
+  return out;
+}
+
+/** The tools, as `appos <command> --help` lists them. */
+export function toolsText(command: string, tools: readonly Tool[]): string {
+  if (!tools.length) return `${command} has no tools.`;
+  const lines = [`appos ${command} <tool> --<argument> <value>`, ""];
+  for (const tool of tools) {
+    const properties = tool.inputSchema?.properties ?? {};
+    const required = new Set(tool.inputSchema?.required ?? []);
+    const args = Object.keys(properties).map((p) => (required.has(p) ? `--${p} <${[properties[p]!.type ?? "value"].flat().join("|")}>` : `[--${p}]`));
+    lines.push(`  ${[tool.name, ...args].join(" ")}`);
+    if (tool.description) lines.push(`      ${tool.description.split("\n")[0]!.slice(0, 200)}`);
+  }
+  return lines.join("\n");
+}
+
+/** Runs `appos <command> …` on the file's MCP server; its exit code. */
+export async function runMcp(file: FileEntry, argv: readonly string[], io: Out, fetcher: typeof fetch = fetch): Promise<number> {
+  const json = argv.includes("--json");
+  const rest = argv.filter((a) => a !== "--json");
+  const help = rest.length === 0 || rest[0] === "--help" || rest[0] === "-h" || rest[0] === "help";
+  let client: Client;
+  try {
+    client = await connect(file, fetcher);
+  } catch (error) {
+    // A token the server refused (expired, revoked): once more with a new one.
+    forgetToken({ url: file.url, name: file.command });
+    try {
+      client = await connect(file, fetcher);
+    } catch {
+      throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
+    }
+  }
+  try {
+    const { tools } = (await client.listTools()) as { tools: Tool[] };
+    if (help) {
+      io.out(json ? JSON.stringify({ tools }) : toolsText(file.command, tools));
+      return 0;
+    }
+    const [name, ...given] = rest;
+    const tool = tools.find((t) => t.name === name);
+    if (!tool) throw new Usage(`${file.command} has no tool ${JSON.stringify(name).slice(0, 80)}. ${toolsText(file.command, tools)}`);
+    const wantsHelp = given.includes("--help");
+    if (wantsHelp) {
+      io.out(toolsText(file.command, [tool]));
+      return 0;
+    }
+    const result = (await client.callTool({ name: tool.name, arguments: argumentsOf(given, tool) })) as Result;
+    if (json) io.out(JSON.stringify(result));
+    else {
+      const texts = (result.content ?? []).map((c) => (c.type === "text" && typeof c.text === "string" ? c.text : JSON.stringify(c)));
+      if (texts.length) (result.isError ? io.err : io.out)(texts.join("\n"));
+      else if (result.structuredContent !== undefined) io.out(JSON.stringify(result.structuredContent, null, 2));
+    }
+    return result.isError ? 1 : 0;
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
