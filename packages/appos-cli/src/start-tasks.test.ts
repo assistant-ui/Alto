@@ -40,7 +40,7 @@ const startOf = async (id: string, env: NodeJS.ProcessEnv = {}) =>
   session((await hook("SessionStart", { session_id: id, cwd: "/work/repo", source: "startup" }, { harness: "codex", wake: "mcp", env })).stdout!);
 
 test("the Codex plugin's SessionStart context: a named agent's open tasks from its last session; a new session agent has none", async () => {
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-start-tasks-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-start-tasks-"));
   await board(undefined, "attach", server.url, "--dev-user", "ada", "--name", "Team", "--prefix", "TEAM");
   // nom's first session takes two tasks and leaves one waiting on Ada.
   assert.match(await startOf("s-nom-1", { BOARD_AGENT: "nom" }), /Your open tasks: none\./);

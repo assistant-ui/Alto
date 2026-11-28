@@ -19,7 +19,7 @@ let server: DevServer;
 const dirs = { ada: mkdtempSync(join(tmpdir(), "board-inbox-ada-")), ben: mkdtempSync(join(tmpdir(), "board-inbox-ben-")) };
 
 async function board(who: keyof typeof dirs, ...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dirs[who];
+  process.env.APPOS_CONFIG_DIR = dirs[who];
   const out: string[] = [];
   const err: string[] = [];
   const code = await main(argv, { out: (t) => out.push(t), err: (t) => err.push(t) });
@@ -144,7 +144,7 @@ test("only its owner reads an Inbox", async () => {
 });
 
 test("an entry's mode (Listen, Suggest, Build: picked beside Send) is kept: listed, told to the agent first, and on the placed copy", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const inbox = inboxClient({})!;
   const { entry } = await inbox.inboxCommand("inbox.post", { text: "Just thinking out loud: the offsite could be in March", board: "TEAM", task: "TEAM-1", mode: "listen" });
   assert.equal(entry.mode, "listen");
@@ -177,7 +177,7 @@ test("an entry that follows up another (written in that message's view on the pa
 });
 
 test("board stream: a follow-up of an entry placed before the stream started names the task that one went to", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const inbox = inboxClient({})!;
   const { entry: first } = await inbox.inboxCommand("inbox.post", { text: "Plan the offsite" });
   assert.equal((await board("ada", "place", first.id, "TEAM-1")).code, 0);
@@ -196,7 +196,7 @@ test("board stream: a follow-up of an entry placed before the stream started nam
 });
 
 test("board stream carries the Inbox's new entries, whole, with what to do; placing one is no news", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const lines: string[] = [];
   const stop = new AbortController();
   const inbox = inboxClient({})!;
@@ -220,7 +220,7 @@ test("board stream carries the Inbox's new entries, whole, with what to do; plac
 });
 
 test("board stream --board INBOX --json: the Inbox's lane alone, from a seq, each new entry whole once (a program keeping its own position)", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const inbox = inboxClient({})!;
   const head = (await inbox.inboxInfo()).head;
   const entry = JSON.parse((await board("ada", "inbox", "add", "Ask about the offsite", "--json")).out) as { id: string };
@@ -240,14 +240,14 @@ test("board stream --board INBOX --json: the Inbox's lane alone, from a seq, eac
 });
 
 test("board stream --board INBOX with no Inbox attached says how to attach one", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ben;
+  process.env.APPOS_CONFIG_DIR = dirs.ben;
   const out = await board("ben", "stream", "--board", "INBOX", "--json");
   assert.equal(out.code, 2);
   assert.match(out.err, /No Inbox of yours is attached here/);
 });
 
 test("board inbox remove takes an entry out for good; again, nothing changes", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const entry = JSON.parse((await board("ada", "inbox", "add", "(test) remove me", "--json")).out) as { id: string };
   const out = await board("ada", "inbox", "remove", entry.id);
   assert.equal(out.code, 0, out.err);

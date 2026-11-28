@@ -5,6 +5,7 @@
  * hook, `board leave`, `board agent` once claude exits) disconnects it at once on the board and in the workspace, and
  * after `board leave` its hooks and its stream are quiet.
  */
+import { boardApp } from "./dev/board-app.js";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,7 +29,7 @@ const BIN = fileURLToPath(new URL("../bin/board.js", import.meta.url));
 
 /** One command as the owner (no agent), or as a session (BOARD_SESSION) and maybe a named agent (BOARD_AGENT). */
 async function board(as: { session?: string; agent?: string } | undefined, ...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   delete process.env.BOARD_AGENT;
   delete process.env.BOARD_SESSION;
   if (as?.session) process.env.BOARD_SESSION = as.session;
@@ -46,7 +47,7 @@ const agentOf = async (id: string) => (await agents()).find((a) => a.id === id);
 const listening = async () =>
   (((await (await fetch(`${server.url}/inbox/api/workspace/session`, { headers: { authorization: "Bearer dev:ada" } })).json()) as { agents?: { id: string }[] }).agents ?? []).map((a) => a.id);
 const start = (session: string, env: NodeJS.ProcessEnv = {}) => {
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   return hook("SessionStart", { session_id: session, cwd: "/work/repo", source: "startup" }, { harness: "claude-code", env });
 };
 
@@ -64,7 +65,7 @@ after(async () => {
 
 test("a random name and look, apart from the owner's others; the lists are the board's own", async () => {
   // The protocol's own source (board-engine's, as the app exports it), loaded as the dev server loads the app.
-  const PROTOCOL = "board-app/protocol";
+  const PROTOCOL = boardApp("protocol")!;
   const p = (await import(PROTOCOL)) as { AGENT_ICONS: readonly string[]; AGENT_COLORS: readonly string[] };
   assert.deepEqual([...AGENT_ICONS], [...p.AGENT_ICONS]);
   assert.deepEqual([...AGENT_COLORS], [...p.AGENT_COLORS]);
@@ -93,7 +94,7 @@ test("a new session gets a random friendly name and look; a second one another; 
   assert.equal(renamed.code, 0, renamed.err);
   assert.match(renamed.out, /You're Docs writer now on LIFE\./);
   assert.equal((await agentOf("cc-1"))?.name, "Docs writer");
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   await hook("SessionStart", { session_id: "cc-1", cwd: "/work/repo", source: "resume" }, { harness: "claude-code" });
   assert.deepEqual(await agentOf("cc-1").then((a) => [a?.name, a?.icon]), ["Docs writer", one.icon]);
   assert.match((await board({ session: "cc-1" }, "rename")).err, /the new name/);
@@ -111,7 +112,7 @@ test("SessionEnd says goodbye: gone at once on the board and in the workspace; a
   await start("cc-3");
   await board({ session: "cc-3" }, "events", "--save");
   assert.ok((await listening()).includes("cc-3"));
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   await hook("SessionEnd", { session_id: "cc-3" }, { harness: "claude-code" });
   assert.ok(isOffline((await agentOf("cc-3")) ?? ({ goneAt: "x" } as unknown as Agent), clock));
   assert.ok(!(await listening()).includes("cc-3"));
@@ -122,7 +123,7 @@ test("SessionEnd says goodbye: gone at once on the board and in the workspace; a
   const filed = await board({ session: "sess-n3", agent: "bolt" }, "add", "Fix the agent picker", "--start", "--why", "Simon asked");
   assert.equal(filed.code, 0, filed.err);
   const key = /LIFE-\d+/.exec(filed.out)![0];
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   await hook("SessionEnd", { session_id: "sess-n3" }, { harness: "claude-code", env: { BOARD_AGENT: "bolt" } });
   const bolt = (await agentOf("bolt"))!;
   assert.ok(bolt.droppedAt && !bolt.goneAt, JSON.stringify(bolt));
@@ -132,7 +133,7 @@ test("SessionEnd says goodbye: gone at once on the board and in the workspace; a
 test("board leave: disconnected at once; its hooks and its stream are quiet until it registers again", async () => {
   await start("sess-n4", { BOARD_AGENT: "bolt" });
   const identity = { agent: "bolt", session: "sess-n4" };
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   const controller = new AbortController();
   const following = stream([], { signal: controller.signal, write: () => {}, beatMs: 20, retryMs: 20, watchMs: 10, identity, attached: () => ({ boards: attached(identity) }) });
   await new Promise((r) => setTimeout(r, 100));
@@ -145,7 +146,7 @@ test("board leave: disconnected at once; its hooks and its stream are quiet unti
   // Time passes, its stream would beat and its hooks would beat and register: nothing brings it back.
   clock += 5 * 60_000;
   await new Promise((r) => setTimeout(r, 150));
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   await hook("PostToolUse", { session_id: "sess-n4", tool_name: "Bash" }, { harness: "claude-code", env: { BOARD_AGENT: "bolt" } });
   await hook("Stop", { session_id: "sess-n4" }, { harness: "claude-code", env: { BOARD_AGENT: "bolt" } });
   assert.ok((await agentOf("bolt"))?.droppedAt);
@@ -173,9 +174,9 @@ test("board agent says goodbye for its sessions once claude exits, though no Ses
     ].join("\n"),
   );
   chmodSync(bin, 0o755);
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   const err: string[] = [];
-  const code = await runAgent(["-p", "hi"], { out: () => {}, err: (t) => err.push(t) }, { usage: "", env: { ...process.env, BOARD_CLAUDE: bin, BOARD_CONFIG_DIR: dir } });
+  const code = await runAgent(["-p", "hi"], { out: () => {}, err: (t) => err.push(t) }, { usage: "", env: { ...process.env, BOARD_CLAUDE: bin, APPOS_CONFIG_DIR: dir } });
   assert.equal(code, 128 + 9, err.join("\n"));
   // It was registered under this launch, and connected.
   const was = JSON.parse(readFileSync(join(dir, "cc-crash-state.json"), "utf8")) as { launch?: string; agent: string };

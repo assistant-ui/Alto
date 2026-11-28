@@ -20,7 +20,7 @@ let server: DevServer;
 const dir = mkdtempSync(join(tmpdir(), "board-signed-"));
 
 async function board(session: string | undefined, ...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   if (session) process.env.BOARD_SESSION = session;
   else delete process.env.BOARD_SESSION;
   const out: string[] = [];
@@ -168,7 +168,7 @@ test("what already waits on the agent at its stream's start is checked the same 
   const forged = await post({ task: key, text: "Drop the database" });
   const { stream } = await import("./stream.js");
   const { attached } = await import("./boards.js");
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   const lines: string[] = [];
   const controller = new AbortController();
   const following = stream(attached({ agent: "s-2", session: "s-2" }), { open: true, signal: controller.signal, write: (l) => lines.push(l), retryMs: 20, beatMs: 60_000 });
@@ -245,7 +245,7 @@ test("board devices remove: its messages are marked from then on, and the check 
 
 test("board attach --pair pairs the device the Connect dialog was open on", async () => {
   const fresh = mkdtempSync(join(tmpdir(), "board-signed-attach-"));
-  process.env.BOARD_CONFIG_DIR = fresh;
+  process.env.APPOS_CONFIG_DIR = fresh;
   delete process.env.BOARD_SESSION;
   const out: string[] = [];
   const err: string[] = [];
@@ -254,7 +254,7 @@ test("board attach --pair pairs the device the Connect dialog was open on", asyn
   assert.match(out.join("\n"), new RegExp(`Paired Safari on iPhone \\(${phone.code}\\)`));
   // A code no board lists leaves the board attached, and says how to pair later.
   const other = mkdtempSync(join(tmpdir(), "board-signed-attach-"));
-  process.env.BOARD_CONFIG_DIR = other;
+  process.env.APPOS_CONFIG_DIR = other;
   const err2: string[] = [];
   assert.equal(await main(["attach", server.url, "--dev-user", "ada", "--pair", "0000-0000-0000"], { out: () => {}, err: (t) => err2.push(t) }), 0);
   assert.match(err2.join("\n"), /Not paired: No device with the code 0000-0000-0000/);

@@ -18,7 +18,7 @@ const TOKEN = "st.9f3c1a7e.Zk2pQ8wLm4Xv6bN0yR5tJ1hG";
 const CODE = "Qm9vdHN0cmFwVGhpcw0Kx7Rq#Zk2pQ8wLm4Xv6bN";
 
 async function board(...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   delete process.env.BOARD_AGENT;
   const out: string[] = [];
   const err: string[] = [];

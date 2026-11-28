@@ -10,7 +10,7 @@ import type { Attached } from "./boards.js";
 import { Refused } from "./client.js";
 import { stream } from "./stream.js";
 
-process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-down-"));
+process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-down-"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 type Start = { seq: number; head: number };
 type Handlers = { onStart?: (s: Start) => void; onEvent: (e: unknown) => void };

@@ -30,7 +30,7 @@ after(() => server?.close());
 async function machine(workspace = false) {
   await server?.close();
   server = await startDevServer();
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-launch-events-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-launch-events-"));
   await board(undefined, "attach", server.url, "--dev-user", "ada", "--name", "Team", "--prefix", "TEAM");
   if (workspace) await board(undefined, "workspace", "attach", `${server.url}/inbox`, "--dev-user", "ada");
 }

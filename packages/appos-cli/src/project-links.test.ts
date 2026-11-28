@@ -16,7 +16,7 @@ let team: DevServer;
 const dir = mkdtempSync(join(tmpdir(), "board-project-links-"));
 
 async function board(...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   const out: string[] = [];
   const err: string[] = [];
   const code = await main(argv, { out: (t) => out.push(t), err: (t) => err.push(t) });

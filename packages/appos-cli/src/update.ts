@@ -44,34 +44,35 @@ export function contractOnDisk(file = PROTOCOL_FILE): number | undefined {
   }
 }
 
-/** A checkout's CLI (scripts/install.sh beside it) or the published package's (it ships no scripts). */
-export const fromCheckout = (cliDir = CLI_DIR) => existsSync(join(cliDir, "scripts/install.sh"));
+/** A checkout's CLI (scripts/ beside it) or the published package's (it ships no scripts). */
+export const fromCheckout = (cliDir = CLI_DIR) => existsSync(join(cliDir, "scripts/stamp.mjs"));
 
 /**
- * How this CLI was installed, so how it updates: from a checkout (git pull, then scripts/install.sh); into npm's global
- * folder, `<prefix>/lib/node_modules/@agentbase/board` (`<prefix>/node_modules/…` on Windows), which it updates itself
+ * How this CLI was installed, so how it updates: from a checkout (git pull, then its build); into npm's global
+ * folder, `<prefix>/lib/node_modules/appos-cli` (`<prefix>/node_modules/…` on Windows), which it updates itself
  * (self-update.ts); or anywhere else (npx, a project's node_modules), which npm install -g replaces.
  */
 export type Install = { kind: "checkout"; root: string } | { kind: "npm"; prefix: string } | { kind: "other" };
 export function installOf(cliDir = CLI_DIR, platform: NodeJS.Platform = process.platform): Install {
   if (fromCheckout(cliDir)) return { kind: "checkout", root: resolve(cliDir, "../..") };
-  const modules = dirname(dirname(cliDir));
-  if (basename(cliDir) !== "board" || basename(dirname(cliDir)) !== "@agentbase" || basename(modules) !== "node_modules") return { kind: "other" };
+  const modules = dirname(cliDir);
+  if (basename(cliDir) !== "appos-cli" || basename(modules) !== "node_modules") return { kind: "other" };
   if (platform === "win32") return { kind: "npm", prefix: dirname(modules) };
   return basename(dirname(modules)) === "lib" ? { kind: "npm", prefix: dirname(dirname(modules)) } : { kind: "other" };
 }
 
-/** BOARD_AUTO_UPDATE=0 (or off, false, no): this CLI doesn't update itself. `board update` still does, when asked. */
-export const autoUpdateOff = (env: NodeJS.ProcessEnv = process.env) => /^(0|off|false|no)$/i.test(env.BOARD_AUTO_UPDATE?.trim() ?? "");
+/** APPOS_AUTO_UPDATE=0 (or off, false, no): this CLI doesn't update itself. `appos update` still does, when asked. */
+export const autoUpdateOff = (env: NodeJS.ProcessEnv = process.env) => /^(0|off|false|no)$/i.test(env.APPOS_AUTO_UPDATE?.trim() ?? "");
 
 /** Whether this CLI keeps itself current (self-update.ts): installed in npm's global folder, and not turned off. */
 export const updatesItself = (cliDir = CLI_DIR, env: NodeJS.ProcessEnv = process.env) => installOf(cliDir).kind === "npm" && !autoUpdateOff(env);
 
-/** The command that updates this CLI: a checkout's install script; board update for npm's global install; else npm. */
+/** The command that updates this CLI: a checkout's pull and build; appos update for npm's global install; else the site's install line. */
 export function updateCommand(cliDir = CLI_DIR): string {
   const install = installOf(cliDir);
-  if (install.kind === "checkout") return `git -C ${install.root} pull && ${join(cliDir, "scripts/install.sh")}`;
-  return install.kind === "npm" ? "board update" : "npm install -g @agentbase/board@latest";
+  if (install.kind === "checkout") return `git -C ${install.root} pull && pnpm -C ${cliDir} build`;
+  const site = (process.env.APPOS_SITE || "https://appos.assistant-ui.workers.dev").replace(/\/+$/, "");
+  return install.kind === "npm" ? "appos update" : `npm i -g --allow-remote=all '${site}/appos-cli.tgz'`;
 }
 
 /** The board's 426 body, as a Refused carries it (apps/board/src/actor/client-gate.ts UpdateRequired). */
@@ -86,7 +87,7 @@ export function updateLine(e: Refusal, cliDir = CLI_DIR): string {
   const board = ((e.data ?? {}) as UpdateRequiredData).board;
   const which = board?.version ? `Board ${board.version}` : "this board";
   const needs = board?.contract !== undefined ? ` (contract ${board.contract}; this one, ${CLI_VERSION}, speaks ${CLI_CONTRACT})` : "";
-  return `board: update required: ${which} needs a newer board CLI${needs}. Update it: ${updateCommand(cliDir)}`;
+  return `appos: update required: ${which} needs a newer appOS CLI${needs}. Update it: ${updateCommand(cliDir)}`;
 }
 
 /** Waits until the CLI on disk speaks contract `needed` (checks every `everyMs`); false if `signal` aborts first. */
@@ -142,12 +143,12 @@ export function behind(latest: LatestCli, self: { version: string; stamp?: numbe
 
 let heard: LatestCli | undefined;
 
-/** Hears a board's answer: keeps what it says of the newest CLI when that is newer than this one. */
-export function hearLatest(headers: Headers): void {
-  if (heard) return;
-  const latest = parseLatest(headers.get("x-board-cli-latest"));
-  if (latest && behind(latest)) heard = latest;
-}
+/**
+ * Hears a board's answer. Its x-board-cli-latest names the Board CLI built beside it (@agentbase/board), not this
+ * package, so an appOS CLI keeps none of it: it hears of a newer self from the appOS site (self-update.ts), and a
+ * board's 426 still says when it is too old for one.
+ */
+export function hearLatest(_headers: Headers): void {}
 
 /** Forgets what this command heard (main runs once per command; its tests run many). */
 export const forgetHeard = () => void (heard = undefined);

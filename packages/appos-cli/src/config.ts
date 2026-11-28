@@ -1,5 +1,7 @@
 /**
- * What the client keeps on this machine, under `~/.config/board` (`BOARD_CONFIG_DIR` moves it):
+ * What the client keeps on this machine, under `~/.config/appos` (`APPOS_CONFIG_DIR` moves it). The first appos command
+ * on a machine that ran the Board CLI copies its `~/.config/board` here (migrateConfig) and leaves that folder as it
+ * was, as a backup and for a named agent that still runs the Board CLI:
  * - `boards.json`: the boards attached here, prefix → actor URL (its CLI URL, by its id: a rename or a move of its file
  *   doesn't change it; never its address, address.ts). The client's own list; no board stores another's address.
  * - `positions.json`: how far each agent has read each board's events lane. The client owns its position.
@@ -17,12 +19,41 @@
  *   AUI-465).
  * - `coding-agent.json`: the coding agent last picked in `board agent`'s picker, its default next time (AUI-488).
  */
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Harness } from "./protocol.ts";
 
-export const configDir = () => process.env.BOARD_CONFIG_DIR ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "board");
+const configHome = (env: NodeJS.ProcessEnv) => env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
+export const configDir = () => process.env.APPOS_CONFIG_DIR ?? join(configHome(process.env), "appos");
+
+/**
+ * What isn't copied from the Board CLI's folder: what only the running CLI there means (its streams' marks and the
+ * update lock), and its own update state, which is about @agentbase/board, not this package.
+ */
+const NOT_COPIED = new Set(["streams", "update.lock", "update-check.json", "update-news.json", "update-nudge.json"]);
+
+/**
+ * The first appos command on a machine copies the Board CLI's config folder (`~/.config/board`) to its own (migration
+ * step 2, docs/appos-cli.md): the boards attached, the sign-in's app tokens, the devices paired, the sessions. The old
+ * folder stays as it was. Only for the default folder (APPOS_CONFIG_DIR unset), and only while appos has none of its
+ * own yet; never again after. Undefined when nothing was copied, else the folder copied from.
+ */
+export function migrateConfig(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.APPOS_CONFIG_DIR) return undefined;
+  const to = join(configHome(env), "appos");
+  const from = join(configHome(env), "board");
+  // keys/ is appOS's developer keys (scripts/appos.mjs), there before this CLI: its folder counts as new without boards.json.
+  if (existsSync(join(to, "boards.json")) || existsSync(join(to, "migrated.json")) || !existsSync(join(from, "boards.json"))) return undefined;
+  try {
+    mkdirSync(to, { recursive: true, mode: 0o700 });
+    cpSync(from, to, { recursive: true, force: false, errorOnExist: false, filter: (src) => src === from || !NOT_COPIED.has(basename(src)) || dirname(src) !== from });
+    writeJson(join(to, "migrated.json"), { from, at: Date.now() });
+    return from;
+  } catch {
+    return undefined;
+  }
+}
 
 export function readJson<T>(file: string, fallback: T): T {
   try {

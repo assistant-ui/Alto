@@ -1,8 +1,7 @@
 [
   {
-    "name": "board-events",
-    "command": "command -v board >/dev/null && exec board stream || exit 0",
-    "description": "Events from your boards, one JSON array per line.",
-    "when": "on-skill-invoke:board:connect"
+    "name": "appos-events",
+    "command": "command -v appos >/dev/null && exec appos stream || exit 0",
+    "description": "Events from the appOS files this session follows, one JSON array per line."
   }
 ]

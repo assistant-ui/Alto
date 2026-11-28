@@ -74,7 +74,7 @@ before(() => {
   writeFileSync(bin, FAKE);
   chmodSync(bin, 0o755);
   process.env.BOARD_CODEX = bin;
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-codex-config-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-codex-config-"));
 });
 
 function home(hooks: { event: string; hash: string }[], config?: string) {

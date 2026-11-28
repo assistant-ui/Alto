@@ -39,7 +39,7 @@ before(async () => {
     const answer = await real(input, init);
     return edit ? Response.json(edit((await answer.json()) as Served)) : answer;
   }) as typeof fetch;
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-served-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-served-"));
   assert.equal((await board(undefined, "attach", server.url, "--dev-user", "ada", "--name", "Team", "--prefix", "TEAM")).code, 0);
 });
 after(async () => {
@@ -138,7 +138,7 @@ test("a session that starts while its board is down starts with the fallback, no
   const dir = mkdtempSync(join(tmpdir(), "board-down-"));
   writeFileSync(join(dir, "boards.json"), JSON.stringify({ boards: { DOWN: { url: "http://127.0.0.1:9", name: "Down", dev: "ada" } } }));
   // A session that has joined (board agent's: AUI-489, a session that hasn't is told nothing).
-  const env: NodeJS.ProcessEnv = { ...process.env, BOARD_CONFIG_DIR: dir, XDG_CONFIG_HOME: dir, BOARD_LAUNCH: "l-down" };
+  const env: NodeJS.ProcessEnv = { ...process.env, APPOS_CONFIG_DIR: dir, XDG_CONFIG_HOME: dir, BOARD_LAUNCH: "l-down" };
   for (const name of ["BOARD_SESSION", "BOARD_AGENT", "CLAUDE_CODE_SESSION_ID"]) delete env[name];
   const began = Date.now();
   const child = spawn(process.execPath, [fileURLToPath(new URL("../bin/board.js", import.meta.url)), "hook", "SessionStart", "--harness", "claude-code"], { env, stdio: ["pipe", "pipe", "inherit"] });

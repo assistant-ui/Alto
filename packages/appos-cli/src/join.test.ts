@@ -52,7 +52,7 @@ const additional = (stdout: string | undefined) => (stdout ? (JSON.parse(stdout)
 
 before(async () => {
   for (const k of SESSION_ENV) delete process.env[k];
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-join-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-join-"));
   process.env.BOARD_DEV_USER = "ada";
   server = await startDevServer();
   const setup = await board(["attach", server.url, "--name", "Team", "--prefix", "TEAM"]);
@@ -163,14 +163,14 @@ test("the skill in a dormant session joins it in one step: the whole start, its 
   assert.doesNotMatch(r.out, /invoke the skill|Start your Monitor tool now/);
   assert.equal(await onBoard(s), true);
   // Whatever goes wrong, the skill's command says it and never fails (a failed one leaves the session nothing to read).
-  const was = process.env.BOARD_CONFIG_DIR;
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-join-none-"));
+  const was = process.env.APPOS_CONFIG_DIR;
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-join-none-"));
   try {
     const none = await board(["connect", "--monitor"], env);
     assert.deepEqual([none.code, none.err], [0, ""]);
     assert.match(none.out, /No board is attached here/);
   } finally {
-    process.env.BOARD_CONFIG_DIR = was;
+    process.env.APPOS_CONFIG_DIR = was;
   }
 });
 
@@ -279,7 +279,7 @@ test("how a session with the plugin hears the board: its monitor, started by the
 
 /** The session's `board stream` as Claude Code runs the plugin's monitor: a process of its own, in the session's environment. */
 function monitor(session: string) {
-  const cwd = join(process.env.BOARD_CONFIG_DIR!, "work");
+  const cwd = join(process.env.APPOS_CONFIG_DIR!, "work");
   mkdirSync(cwd, { recursive: true });
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_SESSION_ID: session, CLAUDECODE: "1", BOARD_AUTO_UPDATE: "0", BOARD_STREAM_STARTS: "1" };
   for (const k of ["BOARD_AGENT", "CODEX_THREAD_ID", "BOARD_MONITOR", "BOARD_CHANNEL", "BOARD_LAUNCH", "BOARD_SESSION", "BOARD_STREAM_UNTIL"]) delete env[k];

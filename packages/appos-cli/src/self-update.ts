@@ -1,31 +1,27 @@
 /**
- * The board CLI keeps itself current (AUI-461, Simon: "add autoupdate to the cli"). Each Board build serves the CLI
- * packed beside it at `<board>/cli.tgz`, and `GET api/board/cli-install` answers a member with a signed URL of it, good
- * for an hour, and which CLI it is: `{ url, cli: { contract, version, stamp, build, signature } }`
- * (apps/board/src/actor/cli.ts). So a Board build is all it takes to ship a CLI change, with no npm release and no
- * version to bump:
- *   - At most once an hour, and when `board agent` starts, a command starts `board update --background` beside itself
- *     (detached: the command never waits for it). That asks each attached board which CLI it serves, takes the newest,
- *     and installs it when it is newer than the CLI on disk: by version, then by build stamp (scripts/stamp.mjs: when
- *     the CLI's code last changed; the version moves only with an npm release). Never an older one, whatever a board
- *     serves, and never one of an older CLI contract.
+ * The appOS CLI keeps itself current from the appOS site (docs/appos-cli.md, "Updates and versions"). The site serves
+ * the package at `/appos-cli.tgz` and which release it is at `/appos-cli.json`: `{ name, version, stamp?, build,
+ * sha256, signature, url? }` (scripts/site.mjs writes both as the Deploy workflow builds the site). So a deploy is all
+ * it takes to ship a CLI change:
+ *   - At most once an hour, and when `appos agent` starts, a command starts `appos update --background` beside itself
+ *     (detached: the command never waits for it). That asks the site which CLI it serves and installs it when it is
+ *     newer than the CLI on disk: by version, then by build stamp (scripts/stamp.mjs: when the CLI's code last
+ *     changed). Never an older one, whatever the site serves.
  *   - It installs the way npm's global install was made: `npm install --global --prefix <prefix> <package>`. A
- *     checkout's CLI updates with git pull and scripts/install.sh, and one from anywhere else (npx) with npm: neither
- *     updates itself (update.ts installOf).
- *   - Quiet: the next command says it in one line on stderr, "board updated to 0.1.1 (Nov 27, 2:05 PM)", and nothing is
- *     said otherwise. An install that fails is said once for that CLI, and tried again a day later.
- *   - `board update` does it now and says what it did. BOARD_AUTO_UPDATE=0 turns the background one off.
- *   - Safety: only a signed release (release.ts, AUI-465), with no way around it. The board says the release's build
- *     number and signature beside the CLI it names (`cli.build`, `cli.signature`), and the signature must verify, by a
- *     key pinned in release.ts, over the exact bytes npm is then given and the name, version, stamp and build the board
- *     said: so neither a board nor the host it runs on can put code of its own on this machine, nor hand back an older
- *     release: never one older than this CLI, and never a build below the one this machine last updated it to (its
- *     high-water mark, update-check.json `releases`). One with no signature isn't even downloaded. Refused, it is
- *     said once ("isn't installed", and why) and this CLI stays as it is; `board update` says it too; and the next
- *     newest offer is tried, so a board that serves junk can't hold the CLI back from another board's release. And
- *     still: the package comes from the attached board's own origin, over https (a board on this machine: its loopback
- *     URL), at its /cli.tgz, with no redirect; it is a package named @agentbase/board, of the version and stamp the
- *     board said; and npm installs it with no install scripts (the CLI needs none).
+ *     checkout's CLI updates with git pull and a build, and one from anywhere else (npx) with npm: neither updates
+ *     itself (update.ts installOf).
+ *   - Quiet: the next command says it in one line on stderr, "appos updated to 0.1.1 (Nov 27, 2:05 PM)", and nothing
+ *     is said otherwise. An install that fails is said once for that CLI, and tried again a day later.
+ *   - `appos update` does it now and says what it did. APPOS_AUTO_UPDATE=0 turns the background one off.
+ *   - Safety: only a signed release (release.ts), with no way around it. The site says the release's build number and
+ *     signature, and the signature must verify, by a key pinned in release.ts, over the exact bytes npm is then given
+ *     and the name, version, stamp and build the site said: so neither the site nor its host can put code of its own
+ *     on this machine, nor hand back an older release: never one older than this CLI, and never a build below the one
+ *     this machine last updated it to (its high-water mark, update-check.json `releases`). One with no signature isn't
+ *     even downloaded. Refused, it is said once ("isn't installed", and why) and this CLI stays as it is. And still:
+ *     the package comes from the site's own origin, over https (a site on this machine: its loopback URL), with no
+ *     redirect; it is a package named appos-cli, of the version and stamp the site said; and npm installs it with no
+ *     install scripts (the CLI needs none).
  *   - One update at a time: a lock in the config folder (update.lock), taken over once its holder is gone.
  */
 import { execFile, spawn } from "node:child_process";
@@ -34,17 +30,21 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { isLoopback } from "./auth.ts";
-import { BoardClient } from "./client.ts";
-import { boards, configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
+import { configDir, readJson, writeJson } from "./config.ts";
 import { RELEASE_KEYS, sha256Of, verifyRelease } from "./release.ts";
 import { CLI_DIR, autoUpdateOff, contractOnDisk, installOf, newerVersion, stampOnDisk, updateCommand } from "./update.ts";
 
-/** A board CLI: its version (package.json), build stamp (dist/stamp.json) and the CLI contract it speaks. */
+/** An appOS CLI: its version (package.json), build stamp (dist/stamp.json) and the Board CLI contract it speaks. */
 export type Cli = { version: string; stamp?: number; contract?: number };
 
 /** The package name this installs, and nothing else. */
-export const PACKAGE = "@agentbase/board";
-/** How often a command starts a check at most; one that `board agent` or a refusal forces, at most once a minute. */
+export const PACKAGE = "appos-cli";
+/** The appOS site this CLI updates from (APPOS_SITE: another, such as a site on this machine). */
+export const DEFAULT_SITE = "https://appos.assistant-ui.workers.dev";
+export const siteOf = (env: NodeJS.ProcessEnv = process.env) => (env.APPOS_SITE || DEFAULT_SITE).replace(/\/+$/, "");
+/** The line that installs this CLI from the site, on a machine without it. */
+export const installLine = (site = siteOf()) => `npm i -g --allow-remote=all '${site}/appos-cli.tgz'`;
+/** How often a command starts a check at most; one that `appos agent` or a refusal forces, at most once a minute. */
 export const CHECK_EVERY_MS = 3600_000;
 export const FORCED_EVERY_MS = 60_000;
 /** A failed install of one CLI is tried again (in the background) after a day. */
@@ -82,18 +82,18 @@ export function onDisk(cliDir = CLI_DIR): Cli | undefined {
   }
 }
 
-/** Whether a board's package URL is the board's own: its origin, https (or a board on this machine), its /cli.tgz. */
-export function fromBoard(raw: string, entry: Pick<BoardEntry, "url">): boolean {
+/** Whether the package URL the site names is the site's own: its origin, https (or a site on this machine), a .tgz. */
+export function fromSite(raw: string, site: string): boolean {
   let url: URL;
-  let board: URL;
+  let home: URL;
   try {
     url = new URL(raw);
-    board = new URL(entry.url);
+    home = new URL(site);
   } catch {
     return false;
   }
-  if (url.origin !== board.origin || url.username || url.password || !url.pathname.endsWith("/cli.tgz")) return false;
-  return url.protocol === "https:" || (url.protocol === "http:" && isLoopback(board.href));
+  if (url.origin !== home.origin || url.username || url.password || !url.pathname.endsWith(".tgz")) return false;
+  return url.protocol === "https:" || (url.protocol === "http:" && isLoopback(home.href));
 }
 
 // ── The package ──
@@ -135,43 +135,34 @@ export function packageOf(tgz: Uint8Array): (Cli & { name: string }) | undefined
   }
 }
 
-// ── What the boards serve ──
+// ── What the site serves ──
 
-/**
- * A board's offer: the CLI it serves, a signed URL of it and, for a release, its build number and signature
- * (release.ts), if it said them.
- */
-export type Offer = { prefix: string; url: string; cli: Cli; build?: number; signature?: string };
+/** The site's offer: the CLI it serves, the package's URL and, for a release, its build number and signature (release.ts). */
+export type Offer = { from: string; url: string; cli: Cli; build?: number; signature?: string };
 
 const timed = (ms: number): typeof fetch => (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(ms) });
 
-/** What one board serves, or why it isn't taken (a URL off the board's origin); undefined when it serves none. */
-async function offerOf(prefix: string, entry: BoardEntry, fetcher: typeof fetch): Promise<Offer | string | undefined> {
-  const answer = await new BoardClient(entry, {}, fetcher).cliInstall();
-  const cli = answer?.cli as (Partial<Cli> & { build?: unknown; signature?: unknown }) | undefined;
-  if (typeof answer?.url !== "string" || typeof cli?.version !== "string" || !/^\d+\.\d+\.\d+/.test(cli.version)) return undefined;
-  if (!fromBoard(answer.url, entry)) return `${prefix} serves its CLI from ${URL.canParse(answer.url) ? new URL(answer.url).origin : "something that isn't a URL"}, not from the board's own /cli.tgz over https: not taken.`;
+/** What the site serves (`<site>/appos-cli.json`), or why it isn't taken (a URL off the site's origin); undefined when it serves none. */
+export async function offerOf(site: string, fetcher: typeof fetch): Promise<Offer | string | undefined> {
+  const response = await fetcher(`${site}/appos-cli.json`, { redirect: "error", headers: { accept: "application/json" } });
+  if (!response.ok) return undefined;
+  const answer = (await response.json().catch(() => undefined)) as { name?: unknown; version?: unknown; stamp?: unknown; build?: unknown; signature?: unknown; url?: unknown } | undefined;
+  if (answer?.name !== PACKAGE || typeof answer.version !== "string" || !/^\d+\.\d+\.\d+/.test(answer.version)) return undefined;
+  const raw = typeof answer.url === "string" ? answer.url : "appos-cli.tgz";
+  const url = URL.canParse(raw, `${site}/`) ? new URL(raw, `${site}/`).href : raw;
+  if (!fromSite(url, site)) return `${site} serves its CLI from ${URL.canParse(url) ? new URL(url).origin : "something that isn't a URL"}, not from its own origin over https: not taken.`;
   const int = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n > 0 ? n : undefined);
-  const stamp = int(cli.stamp);
-  const contract = int(cli.contract);
-  const build = int(cli.build);
-  const signature = typeof cli.signature === "string" && cli.signature ? cli.signature.slice(0, 200) : undefined;
+  const stamp = int(answer.stamp);
+  const build = int(answer.build);
+  const signature = typeof answer.signature === "string" && answer.signature ? answer.signature.slice(0, 200) : undefined;
   return {
-    prefix,
-    url: answer.url,
-    cli: { version: cli.version.slice(0, 40), ...(stamp !== undefined && { stamp }), ...(contract !== undefined && { contract }) },
+    from: site,
+    url,
+    cli: { version: answer.version.slice(0, 40), ...(stamp !== undefined && { stamp }) },
     ...(build !== undefined && { build }),
     ...(signature && { signature }),
   };
 }
-
-/** The CLIs they serve that are newer than `mine`, newest first (of one CLI, the later release build first); never an older one. */
-export function newerOffers(offers: readonly Offer[], mine: Cli): Offer[] {
-  return offers.filter((offer) => newer(offer.cli, mine)).sort((a, b) => (newer(a.cli, b.cli) ? -1 : newer(b.cli, a.cli) ? 1 : (b.build ?? 0) - (a.build ?? 0)));
-}
-
-/** The newest CLI any of them serves, when it is newer than `mine`; never an older one. */
-export const pick = (offers: readonly Offer[], mine: Cli): Offer | undefined => newerOffers(offers, mine)[0];
 
 // ── One at a time ──
 
@@ -215,7 +206,6 @@ type Failed = Cli & { build?: number; at: number };
  */
 type CheckState = { at?: number; failed?: Failed[]; releases?: Record<string, { build: number; sha256: string; at: number }> };
 
-/** The failures kept (update-check.json from before kept one, not a list). */
 const failedIn = (state: CheckState): Failed[] => (Array.isArray(state.failed) ? state.failed.filter((f) => typeof f?.version === "string" && typeof f.at === "number") : []);
 const sameRelease = (a: Cli & { build?: number }, b: Offer) => a.version === b.cli.version && a.stamp === b.cli.stamp && a.build === b.build;
 
@@ -240,16 +230,16 @@ const detached: Spawner = (command, args) => {
 };
 
 /**
- * Starts `board update --background` beside this command when a check is due: an hour since the last (`force`, at
- * `board agent` start or when a board refused this CLI as too old: a minute). Only a CLI that updates itself, with a
- * board attached. Never waits, never throws; true when it started one.
+ * Starts `appos update --background` beside this command when a check is due: an hour since the last (`force`, at
+ * `appos agent` start or when a board refused this CLI as too old: a minute). Only a CLI that updates itself. Never
+ * waits, never throws; true when it started one.
  */
 export function autoUpdate(options: { force?: boolean; now?: number; env?: NodeJS.ProcessEnv; cliDir?: string; spawner?: Spawner } = {}): boolean {
   try {
     const cliDir = options.cliDir ?? CLI_DIR;
-    if (autoUpdateOff(options.env) || installOf(cliDir).kind !== "npm" || !Object.keys(boards()).length) return false;
+    if (autoUpdateOff(options.env) || installOf(cliDir).kind !== "npm") return false;
     if (!claimCheck(options.now, options.force ? FORCED_EVERY_MS : CHECK_EVERY_MS)) return false;
-    (options.spawner ?? detached)(process.execPath, [join(cliDir, "bin/board.js"), "update", "--background"]);
+    (options.spawner ?? detached)(process.execPath, [join(cliDir, "bin/appos.js"), "update", "--background"]);
     return true;
   } catch {
     return false;
@@ -266,9 +256,9 @@ export function newsLine(file = newsFile()): string | undefined {
   }
   const news = readJson<{ updated?: Cli; failed?: Cli & { why?: string }; refused?: Cli & { why?: string } }>(mine, {});
   rmSync(mine, { force: true });
-  if (news.updated?.version) return `board updated to ${cliName(news.updated)}`;
-  if (news.refused?.version) return `board: the newer board CLI ${cliName(news.refused)} isn't installed${news.refused.why ? `: ${news.refused.why}` : ""}. This CLI stays as it is.`;
-  if (news.failed?.version) return `board: installing the newer board CLI ${cliName(news.failed)} failed${news.failed.why ? `: ${news.failed.why}` : ""}. Try it again: board update`;
+  if (news.updated?.version) return `appos updated to ${cliName(news.updated)}`;
+  if (news.refused?.version) return `appos: the newer appOS CLI ${cliName(news.refused)} isn't installed${news.refused.why ? `: ${news.refused.why}` : ""}. This CLI stays as it is.`;
+  if (news.failed?.version) return `appos: installing the newer appOS CLI ${cliName(news.failed)} failed${news.failed.why ? `: ${news.failed.why}` : ""}. Try it again: appos update`;
   return undefined;
 }
 
@@ -291,7 +281,7 @@ export const runNpm: Npm = (args) =>
   });
 
 export type UpdateResult =
-  | { done: "updated"; from: Cli; to: Cli; board: string; release: { build: number; sha256: string }; notes: string[] }
+  | { done: "updated"; from: Cli; to: Cli; site: string; release: { build: number; sha256: string }; notes: string[] }
   | { done: "current"; cli: Cli; notes: string[] }
   | { done: "skipped"; why: string; notes: string[] }
   | { done: "failed"; to?: Cli; why: string; notes: string[]; refused?: true };
@@ -303,119 +293,106 @@ class Refused extends Error {}
 type Verified = { bytes: Uint8Array; to: Cli; build: number; sha256: string };
 
 /**
- * `board update`: installs the newest CLI an attached board serves when it is newer than the one on disk and a
- * release signed by one of `keys` (release.ts; tests pass their own). One that is refused or can't be downloaded
- * doesn't stop the next newest from being tried: a board serving junk can't hold the CLI back from another's release.
- * In the background (`background`) it says nothing itself: it leaves the news for the next command (newsLine), and a
- * CLI that failed to install, or was refused, waits a day before it is tried again.
+ * `appos update`: installs the CLI the site serves when it is newer than the one on disk and a release signed by one
+ * of `keys` (release.ts; tests pass their own). In the background (`background`) it says nothing itself: it leaves
+ * the news for the next command (newsLine), and a CLI that failed to install, or was refused, waits a day before it is
+ * tried again.
  */
-export async function selfUpdate(options: { background?: boolean; cliDir?: string; fetcher?: typeof fetch; npm?: Npm; now?: number; keys?: readonly string[] } = {}): Promise<UpdateResult> {
+export async function selfUpdate(
+  options: { background?: boolean; cliDir?: string; fetcher?: typeof fetch; npm?: Npm; now?: number; keys?: readonly string[]; site?: string } = {},
+): Promise<UpdateResult> {
   const cliDir = options.cliDir ?? CLI_DIR;
   const keys = options.keys ?? RELEASE_KEYS;
   const now = options.now ?? Date.now();
+  const site = (options.site ?? siteOf()).replace(/\/+$/, "");
   const notes: string[] = [];
   const install = installOf(cliDir);
-  if (install.kind === "checkout") return { done: "skipped", why: `This board CLI runs from a checkout (${install.root}), which doesn't update itself. Update it: ${updateCommand(cliDir)}`, notes };
-  if (install.kind === "other") return { done: "skipped", why: `This board CLI isn't npm's global install (it runs from ${cliDir}), so it doesn't update itself. Update it: ${updateCommand(cliDir)}`, notes };
-  const attachedHere = Object.entries(boards());
-  if (!attachedHere.length) return { done: "skipped", why: "No board is attached here to update from. Run: board attach <url>", notes };
+  if (install.kind === "checkout") return { done: "skipped", why: `This appOS CLI runs from a checkout (${install.root}), which doesn't update itself. Update it: ${updateCommand(cliDir)}`, notes };
+  if (install.kind === "other") return { done: "skipped", why: `This appOS CLI isn't npm's global install (it runs from ${cliDir}), so it doesn't update itself. Update it: ${updateCommand(cliDir)}`, notes };
   const release = takeLock(now);
-  if (!release) return { done: "skipped", why: "Another board command is updating this CLI now. Try again in a minute.", notes };
+  if (!release) return { done: "skipped", why: "Another appos command is updating this CLI now. Try again in a minute.", notes };
   try {
     const mine = onDisk(cliDir);
     if (!mine) return { done: "failed", why: `The CLI in ${cliDir} can't be read now (being installed?).`, notes };
     const fetcher = options.fetcher ?? timed(20_000);
-    const offers: Offer[] = [];
-    for (const answer of await Promise.all(attachedHere.map(([prefix, entry]) => offerOf(prefix, entry, fetcher).catch(() => undefined)))) {
-      if (typeof answer === "string") notes.push(answer);
-      else if (answer) offers.push(answer);
-    }
-    if (!offers.length) return { done: "skipped", why: `No attached board serves a board CLI to update from. Update it from npm: npm install -g ${PACKAGE}@latest`, notes };
-    const candidates = newerOffers(offers, mine);
-    if (!candidates.length) return { done: "current", cli: mine, notes };
+    const answer = await offerOf(site, fetcher).catch((error: unknown) => `${site} couldn't be reached: ${error instanceof Error ? error.message : String(error)}`);
+    if (typeof answer === "string") return { done: "skipped", why: answer, notes };
+    if (!answer) return { done: "skipped", why: `${site} serves no appOS CLI to update from.`, notes };
+    const offer = answer;
+    if (!newer(offer.cli, mine)) return { done: "current", cli: mine, notes };
     const state = readJson<CheckState>(checkFile(), {});
-    const failed = failedIn(state);
-    const failedOf = (offer: Offer) => failed.find((f) => sameRelease(f, offer));
-    // In the background, one that failed less than a day ago waits; the others are tried.
-    const tried = options.background ? candidates.filter((offer) => !(failedOf(offer) && now - failedOf(offer)!.at < RETRY_FAILED_MS)) : candidates;
-    if (!tried.length) return { done: "skipped", why: `Installing ${cliName(candidates[0]!.cli)} failed less than a day ago.`, notes };
+    const failed = failedIn(state).find((f) => sameRelease(f, offer));
+    // In the background, one that failed less than a day ago waits.
+    if (options.background && failed && now - failed.at < RETRY_FAILED_MS) return { done: "skipped", why: `Installing ${cliName(offer.cli)} failed less than a day ago.`, notes };
     const mark = state.releases?.[cliDir]?.build ?? 0;
-    const misses: { offer: Offer; why: string; refused: boolean }[] = [];
-    let verified: (Verified & { offer: Offer }) | undefined;
-    for (const offer of tried) {
-      try {
-        verified = { ...(await download(offer, mine, mark, fetcher, keys)), offer };
-        break;
-      } catch (error) {
-        misses.push({ offer, why: error instanceof Error ? error.message : String(error), refused: error instanceof Refused });
-      }
+    let verified: Verified | undefined;
+    let miss: { why: string; refused: boolean } | undefined;
+    try {
+      verified = await download(offer, mine, mark, fetcher, keys);
+    } catch (error) {
+      miss = { why: error instanceof Error ? error.message : String(error), refused: error instanceof Refused };
     }
-    const saidOf = (miss: { offer: Offer; why: string; refused: boolean }) => (miss.refused ? `${miss.why}, so it isn't installed, and this CLI stays ${cliName(mine)}.` : miss.why);
-    let installError: string | undefined;
     if (verified) {
       try {
         await install_(verified.bytes, verified.to, install.prefix, options.npm ?? runNpm, cliDir);
       } catch (error) {
-        installError = error instanceof Error ? error.message : String(error);
+        miss = { why: error instanceof Error ? error.message : String(error), refused: false };
       }
     }
-    // What was refused or failed is remembered (each waits a day in the background); what installed is the new mark.
-    const missed = [...misses.map((m) => m.offer), ...(installError ? [verified!.offer] : [])];
+    // What was refused or failed is remembered (it waits a day in the background); what installed is the new mark.
     const latest = readJson<CheckState>(checkFile(), {});
-    const keep = failedIn(latest).filter((f) => now - f.at < 2 * RETRY_FAILED_MS && !missed.some((o) => sameRelease(f, o)) && !(verified && !installError && sameRelease(f, verified.offer)));
+    const keep = failedIn(latest).filter((f) => now - f.at < 2 * RETRY_FAILED_MS && !sameRelease(f, offer));
     writeJson(checkFile(), {
       ...latest,
-      failed: [...keep, ...missed.map((o) => ({ ...o.cli, ...(o.build !== undefined && { build: o.build }), at: now }))].slice(-20),
-      ...(verified && !installError && { releases: { ...latest.releases, [cliDir]: { build: verified.build, sha256: verified.sha256, at: now } } }),
+      failed: [...keep, ...(miss ? [{ ...offer.cli, ...(offer.build !== undefined && { build: offer.build }), at: now }] : [])].slice(-20),
+      ...(verified && !miss && { releases: { ...latest.releases, [cliDir]: { build: verified.build, sha256: verified.sha256, at: now } } }),
     });
-    if (verified && !installError) {
-      for (const miss of misses) notes.push(`${cliName(miss.offer.cli)} from ${miss.offer.prefix} wasn't taken: ${saidOf(miss)}`);
+    if (verified && !miss) {
       if (options.background) writeJson(newsFile(), { updated: verified.to });
-      return { done: "updated", from: mine, to: verified.to, board: verified.offer.prefix, release: { build: verified.build, sha256: verified.sha256 }, notes };
+      return { done: "updated", from: mine, to: verified.to, site, release: { build: verified.build, sha256: verified.sha256 }, notes };
     }
-    // None installed: the newest one's why is the answer, the others' are notes. Said once for that CLI: a retry a day
-    // later that fails again says nothing more.
-    const first = installError ? { offer: verified!.offer, why: installError, refused: false } : misses[0]!;
-    for (const miss of misses) if (miss !== first) notes.push(`${cliName(miss.offer.cli)} from ${miss.offer.prefix} wasn't taken: ${saidOf(miss)}`);
-    if (options.background && !failedOf(first.offer)) writeJson(newsFile(), first.refused ? { refused: { ...first.offer.cli, why: first.why } } : { failed: { ...first.offer.cli, why: first.why } });
-    return { done: "failed", to: first.offer.cli, why: saidOf(first), notes, ...(first.refused && { refused: true as const }) };
+    const why = miss!.refused ? `${miss!.why}, so it isn't installed, and this CLI stays ${cliName(mine)}.` : miss!.why;
+    // Said once for that CLI: a retry a day later that fails again says nothing more.
+    if (options.background && !failed) writeJson(newsFile(), miss!.refused ? { refused: { ...offer.cli, why: miss!.why } } : { failed: { ...offer.cli, why: miss!.why } });
+    return { done: "failed", to: offer.cli, why, notes, ...(miss!.refused && { refused: true as const }) };
   } finally {
     release();
   }
 }
 
 /**
- * Downloads the board's package and checks it is a release signed by one of `keys` (release.ts) of the CLI and build
- * the board said, over these exact bytes, newer than this CLI and of no earlier build than `mark` (the release this
+ * Downloads the site's package and checks it is a release signed by one of `keys` (release.ts) of the CLI and build
+ * the site said, over these exact bytes, newer than this CLI and of no earlier build than `mark` (the release this
  * machine last updated to; a build is signed once, so the same build is the same package): the bytes to install, or
  * why not (Refused: never taken).
  */
 async function download(offer: Offer, mine: Cli, mark: number, fetcher: typeof fetch, keys: readonly string[]): Promise<Verified> {
-  if (!offer.signature || offer.build === undefined) throw new Refused(`${offer.prefix} serves it with no release signature`);
-  if (offer.build < mark) throw new Refused(`${offer.prefix} serves it as release build ${offer.build}, older than build ${mark}, which this CLI was updated to`);
+  if (!keys.length) throw new Refused(`no release key is pinned in this CLI yet, so no release of it verifies`);
+  if (!offer.signature || offer.build === undefined) throw new Refused(`${offer.from} serves it with no release signature`);
+  if (offer.build < mark) throw new Refused(`${offer.from} serves it as release build ${offer.build}, older than build ${mark}, which this CLI was updated to`);
   const response = await fetcher(offer.url, { redirect: "error" });
-  if (!response.ok) throw new Error(`${offer.prefix} answered ${response.status} for its CLI package`);
-  if (Number(response.headers.get("content-length") ?? 0) > MAX_PACKAGE_BYTES) throw new Error(`${offer.prefix}'s CLI package is too large`);
+  if (!response.ok) throw new Error(`${offer.from} answered ${response.status} for its CLI package`);
+  if (Number(response.headers.get("content-length") ?? 0) > MAX_PACKAGE_BYTES) throw new Error(`${offer.from}'s CLI package is too large`);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > MAX_PACKAGE_BYTES) throw new Error(`${offer.prefix}'s CLI package is too large`);
-  // Over these bytes, before anything reads inside them: the release the board said, signed by a key this CLI trusts.
+  if (bytes.byteLength > MAX_PACKAGE_BYTES) throw new Error(`${offer.from}'s CLI package is too large`);
+  // Over these bytes, before anything reads inside them: the release the site said, signed by a key this CLI trusts.
   const said = { name: PACKAGE, version: offer.cli.version, ...(offer.cli.stamp !== undefined && { stamp: offer.cli.stamp }), build: offer.build };
-  if (!verifyRelease(bytes, said, offer.signature, keys)) throw new Refused(`the release signature ${offer.prefix} serves with it doesn't verify (the package isn't the one signed, or no key this CLI trusts signed it)`);
+  if (!verifyRelease(bytes, said, offer.signature, keys)) throw new Refused(`the release signature ${offer.from} serves with it doesn't verify (the package isn't the one signed, or no key this CLI trusts signed it)`);
   const pkg = packageOf(bytes);
-  if (!pkg) throw new Error(`what ${offer.prefix} served isn't a package`);
-  if (pkg.name !== PACKAGE) throw new Error(`${offer.prefix} served ${pkg.name.slice(0, 80)}, not ${PACKAGE}`);
+  if (!pkg) throw new Error(`what ${offer.from} served isn't a package`);
+  if (pkg.name !== PACKAGE) throw new Error(`${offer.from} served ${pkg.name.slice(0, 80)}, not ${PACKAGE}`);
   const to: Cli = { version: pkg.version, ...(pkg.stamp !== undefined && { stamp: pkg.stamp }), ...(pkg.contract !== undefined && { contract: pkg.contract }) };
-  if (to.version !== offer.cli.version || to.stamp !== offer.cli.stamp) throw new Error(`${offer.prefix} served ${cliName(to)}, not the ${cliName(offer.cli)} it said`);
+  if (to.version !== offer.cli.version || to.stamp !== offer.cli.stamp) throw new Error(`${offer.from} served ${cliName(to)}, not the ${cliName(offer.cli)} it said`);
   // A signed release, but older than this CLI (or of an older contract): never installed.
-  if (!newer(to, mine)) throw new Refused(`${offer.prefix}'s package, ${cliName(to)}, is no newer than this CLI`);
+  if (!newer(to, mine)) throw new Refused(`${offer.from}'s package, ${cliName(to)}, is no newer than this CLI`);
   return { bytes, to, build: offer.build, sha256: sha256Of(bytes) };
 }
 
 /** Installs these bytes (download's, verified) where this CLI is, with no install scripts. */
 async function install_(bytes: Uint8Array, to: Cli, prefix: string, npm: Npm, cliDir: string): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), "board-update-"));
+  const dir = mkdtempSync(join(tmpdir(), "appos-update-"));
   try {
-    const file = join(dir, "board-cli.tgz");
+    const file = join(dir, "appos-cli.tgz");
     writeFileSync(file, bytes);
     // A local file, never the URL (npm 11 refuses a URL unless --allow-remote): --allow-file in case its default goes the same way.
     await npm(["install", "--global", "--prefix", prefix, "--allow-file=all", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error", file]);

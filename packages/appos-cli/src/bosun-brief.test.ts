@@ -54,7 +54,7 @@ async function alerts(): Promise<Line[]> {
 
 before(async () => {
   for (const name of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID", "BOARD_AGENT", "BOARD_SESSION", "CLAUDECODE"]) delete process.env[name];
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   server = await startDevServer({ now: () => clock });
   await board(false, "attach", server.url, "--dev-user", "ada", "--name", "Team", "--prefix", "TEAM");
   await board(true, "agent", "register", "--named", "helper");

@@ -154,7 +154,7 @@ before(async () => {
   bin = join(dir, "codex");
   writeFileSync(bin, FAKE);
   chmodSync(bin, 0o755);
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-codex-wake-config-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-codex-wake-config-"));
   server = await startDevServer();
   assert.equal(await main(["attach", server.url, "--dev-user", "ada", "--name", "Team", "--prefix", "TEAM"], io), 0);
 });

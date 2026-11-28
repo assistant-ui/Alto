@@ -38,7 +38,7 @@ function run(from: number | "now") {
 before(async () => {
   for (const name of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID", "BOARD_AGENT", "BOARD_SESSION", "CLAUDECODE"]) delete process.env[name];
   server = await startDevServer();
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   const io = { out: () => {}, err: () => {} };
   assert.equal(await main(["attach", server.url, "--dev-user", "ada", "--name", "Team", "--prefix", "TEAM"], io), 0);
   process.env.BOARD_AGENT = "upbot";

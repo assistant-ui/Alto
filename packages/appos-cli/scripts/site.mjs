@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+// What the appOS site serves of the CLI (docs/appos-cli.md, "Updates and versions"): the package, `appos-cli.tgz`,
+// and which release it is, `appos-cli.json` ({ name, version, stamp?, build?, sha256, signature? }), for the site's
+// install line and for installed CLIs to update from (src/self-update.ts). The Deploy workflow writes both into
+// public/ before it builds the site: first the package (no secret near the build), then the signature, in a step of
+// its own that runs no installed package (only this file and src/release.ts, on node's own crypto).
+//   node scripts/site.mjs <out dir>          packs, and signs too when APPOS_CLI_RELEASE_KEY is set
+//   node scripts/site.mjs --sign <out dir>   signs what is there: APPOS_CLI_RELEASE_KEY (the key's PEM)
+// The release build is APPOS_CLI_BUILD (the Deploy run's number: one per release, counting up). With no build or no
+// key the release is unsigned, and an installed CLI won't update itself to it.
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { sha256Of, signRelease, verifyRelease, releaseKeyOf } from "../src/release.ts";
+import { cliStamp } from "./stamp.mjs";
+import { createPrivateKey } from "node:crypto";
+
+const cli = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/** What goes in the package beside the compiled src. */
+const PACKAGE_FILES = ["bin/appos.js", "plugin", "monitor-plugin", "channel-plugin", ".claude-plugin", "README.md", "LICENSE"];
+
+/** The package's bytes and which CLI it is: built in a folder of its own, its package.json without scripts or devDependencies. */
+function pack() {
+  const work = mkdtempSync(join(tmpdir(), "appos-cli-pack-"));
+  try {
+    const dir = join(work, "package");
+    execFileSync("pnpm", ["exec", "tsc", "-p", "tsconfig.json", "--outDir", join(dir, "dist")], { cwd: cli, stdio: ["ignore", "inherit", "inherit"] });
+    const stamp = cliStamp();
+    writeFileSync(join(dir, "dist/stamp.json"), `${JSON.stringify(stamp === undefined ? {} : { stamp })}\n`);
+    for (const name of PACKAGE_FILES) cpSync(join(cli, name), join(dir, name), { recursive: true });
+    const { name, version, description, license, type, bin, files, dependencies, engines, repository } = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
+    writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name, version, description, license, type, bin, files, dependencies, engines, repository }, null, 2)}\n`);
+    const [packed] = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", work], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }));
+    return { bytes: readFileSync(join(work, packed.filename)), release: { name, version, ...(stamp !== undefined && { stamp }) } };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+const buildOf = (env) => {
+  const n = Number(env.APPOS_CLI_BUILD);
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+};
+
+/** Signs the release in `out` with the key's PEM, checking the signature before it is written. */
+function sign(out, pem) {
+  const file = join(out, "appos-cli.json");
+  const release = JSON.parse(readFileSync(file, "utf8"));
+  const bytes = readFileSync(join(out, "appos-cli.tgz"));
+  if (sha256Of(bytes) !== release.sha256) throw new Error("appos-cli.tgz isn't the package appos-cli.json names.");
+  if (release.build === undefined) throw new Error("No release build (APPOS_CLI_BUILD) to sign.");
+  const key = createPrivateKey(pem);
+  const said = { name: release.name, version: release.version, ...(release.stamp !== undefined && { stamp: release.stamp }), build: release.build };
+  const signature = signRelease(bytes, said, key);
+  if (!verifyRelease(bytes, said, signature, [releaseKeyOf(key)])) throw new Error("The signature doesn't verify.");
+  writeFileSync(file, `${JSON.stringify({ ...release, signature }, null, 2)}\n`);
+  return releaseKeyOf(key);
+}
+
+const args = process.argv.slice(2);
+const signOnly = args[0] === "--sign";
+const out = resolve(signOnly ? args[1] ?? "" : args[0] ?? "");
+if (!(signOnly ? args[1] : args[0])) {
+  console.error("Usage: node scripts/site.mjs [--sign] <out dir>");
+  process.exit(2);
+}
+const pem = process.env.APPOS_CLI_RELEASE_KEY?.trim();
+if (signOnly) {
+  if (!pem) {
+    console.log("APPOS_CLI_RELEASE_KEY isn't set: the release stays unsigned.");
+    process.exit(0);
+  }
+  const key = sign(out, pem);
+  console.log(`Signed ${out}/appos-cli.json with the release key ${key}.`);
+} else {
+  const { bytes, release } = pack();
+  mkdirSync(out, { recursive: true });
+  const build = buildOf(process.env);
+  writeFileSync(join(out, "appos-cli.tgz"), bytes);
+  writeFileSync(join(out, "appos-cli.json"), `${JSON.stringify({ ...release, ...(build !== undefined && { build }), sha256: sha256Of(bytes) }, null, 2)}\n`);
+  console.log(`Packed appos-cli ${release.version}${release.stamp ? ` (stamp ${release.stamp})` : ""}${build ? `, release build ${build}` : ""} into ${out}.`);
+  if (pem && build !== undefined) sign(out, pem);
+  if (!existsSync(join(out, "appos-cli.tgz"))) process.exit(1);
+}

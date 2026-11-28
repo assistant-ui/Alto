@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { boardApp } from "./dev/board-app.js";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ const dirs = { ada: mkdtempSync(join(tmpdir(), "board-ada-")), ben: mkdtempSync(
 
 /** Runs the CLI as a person (their own config directory), inside a harness session when one is named. */
 async function board(who: keyof typeof dirs, session: string | undefined, ...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dirs[who];
+  process.env.APPOS_CONFIG_DIR = dirs[who];
   if (session) process.env.BOARD_SESSION = session;
   else delete process.env.BOARD_SESSION;
   const out: string[] = [];
@@ -30,7 +31,7 @@ async function board(who: keyof typeof dirs, session: string | undefined, ...arg
   return { code, out: out.join("\n"), err: err.join("\n") };
 }
 const as = (who: keyof typeof dirs, session?: string) => {
-  process.env.BOARD_CONFIG_DIR = dirs[who];
+  process.env.APPOS_CONFIG_DIR = dirs[who];
   return attached({ ...(session && { agent: session, session }) });
 };
 
@@ -78,7 +79,7 @@ test("a flag a command doesn't take is refused with its usage, and nothing is wr
 });
 
 test("a hook registers the session; the guide and the session on the board are its context", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const result = await hook("SessionStart", { session_id: "s-ada", cwd: "/work/repo", source: "startup" }, { harness: "claude-code" });
   const context = JSON.parse(result.stdout!).hookSpecificOutput.additionalContext as string;
   assert.match(context, /# Working on the board/);
@@ -120,7 +121,7 @@ test("steps, an ask on a teammate, the answer as an outcome, and a held stop unt
   assert.ok(answeredIn);
   assert.match((await board("ben", undefined, "thread", "TEAM-1")).out, new RegExp(`${answeredIn[1]} .* \\(about step 2: "Is staging affected\\?"\\):\\n    Yes, since Tuesday`));
 
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const stop = await hook("Stop", { session_id: "s-ada" });
   const decision = JSON.parse(stop.stdout!);
   assert.equal(decision.decision, "block");
@@ -177,7 +178,7 @@ test("the MCP tools read events and tasks and write nothing", async () => {
 });
 
 test("an MCP server started with a bare environment (Codex) reads as the session started in its folder, never as the member (#181)", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const bare = { HOME: process.env.HOME, PATH: process.env.PATH } as NodeJS.ProcessEnv;
   const folder = "/work/codex-repo";
   // No session in its environment and none started there: events refuses, and keeps no member position.
@@ -199,7 +200,7 @@ test("an MCP server started with a bare environment (Codex) reads as the session
 });
 
 test("sub-agents are runs on the step their brief is for, and end when the sub-agent stops", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   await hook("PreToolUse", { session_id: "s-ada", tool_name: "Agent", tool_input: { description: "Find the redirect loop (TEAM-1)", prompt: "Look at the middleware.", subagent_type: "Explore" } });
   await hook("SubagentStart", { session_id: "s-ada", agent_id: "sub-1", agent_type: "Explore" });
   let shown = await board("ada", "s-ada", "show", "TEAM-1");
@@ -215,7 +216,7 @@ test("sub-agents are runs on the step their brief is for, and end when the sub-a
 });
 
 test("presence: waiting on a permission prompt, offline at 150 s, a handoff offer at 15 minutes, nothing moves", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const name = sessionState("s-ada")!.name;
   await hook("Notification", { session_id: "s-ada", notification_type: "permission_prompt" });
   assert.match((await board("ada", undefined, "presence")).out, new RegExp(`ada: away; agents: ${name} waiting on them`));
@@ -231,7 +232,7 @@ test("presence: waiting on a permission prompt, offline at 150 s, a handoff offe
   assert.match(tasks.out, /In progress \(mine\): 2/, "nothing moved");
 
   // A new session in the same directory is offered the tasks; adopting is a command, not automatic.
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const start = await hook("SessionStart", { session_id: "s-ada-2", cwd: "/work/repo", source: "startup" }, { harness: "codex" });
   assert.match(start.stdout!, /went away with TEAM-1, TEAM-2 In progress.*board agent adopt s-ada/);
   assert.match(start.stdout!, /Events reach this session by themselves/);
@@ -242,7 +243,7 @@ test("presence: waiting on a permission prompt, offline at 150 s, a handoff offe
 });
 
 test("an idle session that holds its stream stays present", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   await hook("SessionStart", { session_id: "s-idle", cwd: "/work/idle", source: "startup" }, { harness: "claude-code" });
   const controller = new AbortController();
   const following = stream(as("ada", "s-idle"), { signal: controller.signal, write: () => {}, beatMs: 25, retryMs: 20 });
@@ -252,16 +253,16 @@ test("an idle session that holds its stream stays present", async () => {
   controller.abort();
   await following;
   assert.match(present.out, new RegExp(`ada: away; agents: .*${sessionState("s-idle")!.name} connected`));
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   await hook("SessionEnd", { session_id: "s-idle" });
 });
 
 test("a named agent keeps its id across sessions", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ben;
+  process.env.APPOS_CONFIG_DIR = dirs.ben;
   const cwd = process.cwd();
   assert.equal((await board("ben", "s-ben-1", "agent", "register", "--named", "nom", "--bosun")).code, 0);
   await hook("SessionEnd", { session_id: "s-ben-1", cwd });
-  process.env.BOARD_CONFIG_DIR = dirs.ben;
+  process.env.APPOS_CONFIG_DIR = dirs.ben;
   const next = await hook("SessionStart", { session_id: "s-ben-2", cwd, source: "startup" }, { harness: "claude-code" });
   assert.match(JSON.parse(next.stdout!).hookSpecificOutput.additionalContext, /registered as nom \(named agent, gets Bosun events\)/);
   const list = await board("ben", "s-ben-2", "agent", "list");
@@ -287,7 +288,7 @@ test("a named agent's read position outlives its sessions; a session agent reads
     delete process.env.BOARD_AGENT;
   }
   // BOARD_AGENT in a session's environment makes it that named agent wherever it starts, Bosun and all.
-  process.env.BOARD_CONFIG_DIR = dirs.ben;
+  process.env.APPOS_CONFIG_DIR = dirs.ben;
   const elsewhere = await hook("SessionStart", { session_id: "s-ben-5", cwd: join(dirs.ben, "elsewhere"), source: "startup" }, { harness: "claude-code", env: { BOARD_AGENT: "nom" } });
   assert.match(JSON.parse(elsewhere.stdout!).hookSpecificOutput.additionalContext, /registered as nom \(named agent, gets Bosun events\)/);
   // A session agent has its own position: it starts where it first reads, not where nom is.
@@ -390,7 +391,7 @@ test("messages: the owner's reach the agent, a teammate's only once forwarded; t
 
 test("the client speaks the board app's protocol version and CLI contract, and everything it sends is in the protocol", async () => {
   // The protocol's own source (board-engine's zod, as the app exports it), loaded as the dev server loads the app.
-  const PROTOCOL = "board-app/protocol";
+  const PROTOCOL = boardApp("protocol")!;
   type Shape = { shape: Record<string, unknown> };
   const p = (await import(PROTOCOL)) as { BOARD_PROTOCOL: unknown; CLI_CONTRACT: number; COMMANDS: { command: string }[]; OPS: { op: string }[]; Agent: Shape; Board: Shape; BoardDocument: Shape; DocumentResponse: Shape };
   assert.deepEqual(p.BOARD_PROTOCOL, BOARD_PROTOCOL);
@@ -511,7 +512,7 @@ test("a stream keeps hearing the owner across an actor upgrade: the page's Inbox
   const controller = new AbortController();
   // Both attached before the upgrade: one with the client's connection age, one without (as a CLI before this fix).
   // The named agent's own lane (its id, as a session of it reads with BOARD_AGENT set).
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const named = () => attached({ agent: "upbot", session: "s-up" });
   const following = Promise.all([
     stream(named(), { from: "now", signal: controller.signal, write: (l) => fresh.push(l), retryMs: 20, beatMs: 60_000, maxAgeMs: 300 }),
@@ -615,13 +616,13 @@ test("an agent goes on a task that is already In progress: board start --agent, 
     assert.equal(refused.code, 1);
     assert.match(refused.err, /refused \(not_claimant\)/);
   } finally {
-    process.env.BOARD_CONFIG_DIR = dirs.ada;
+    process.env.APPOS_CONFIG_DIR = dirs.ada;
     saveNamed(cwd, undefined);
   }
 });
 
 test("a write whose outcome is unknown goes again with its one key: the board stores it once", async () => {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   const [board] = attached({});
   let posts = 0;
   // The first try's answer is lost after the board wrote it; the second meets a restarting host (503).
@@ -752,7 +753,7 @@ test("the plugin's hooks: a run bound by hand to a sub-agent the session started
     const state = sessionState("s-hand") as { runBeats?: Record<string, number>; handRuns?: unknown };
     saveSessionState("s-hand", { ...state, runBeats: {}, handRuns: undefined } as never);
   };
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   await hook("SessionStart", { session_id: "s-hand", cwd: "/work/hand", source: "startup" }, { harness: "claude-code" });
   await hook("PreToolUse", { session_id: "s-hand", tool_name: "Agent", tool_input: { description: "Install it", prompt: `Card: ${one}\nInstall it.` } });
   await hook("SubagentStart", { session_id: "s-hand", agent_id: "sub-h" });
@@ -784,7 +785,7 @@ test("the plugin's hooks: a sub-agent briefed for a card is a run that beats and
     const state = sessionState("s-ada") as { runBeats?: Record<string, number> };
     saveSessionState("s-ada", { ...state, runBeats: { ...state.runBeats, [id]: 0 } } as never);
   };
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   // A launch with the card marker in its brief: a run, with its first beat.
   await hook("PreToolUse", { session_id: "s-ada", tool_name: "Agent", tool_input: { description: "Write the guide", prompt: `Card: ${key}\nWrite the guide.` } });
   await hook("SubagentStart", { session_id: "s-ada", agent_id: "sub-a" });
@@ -841,7 +842,7 @@ test("board reply --attach uploads each file and posts it on the message; a file
   // before any upload. The file is sparse: its size, not its bytes.
   writeFileSync(join(dir, "huge.bin"), "");
   truncateSync(join(dir, "huge.bin"), 1024 ** 3 + 1);
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   assert.equal((await attached({})[0]!.client.info()).maxAttachmentBytes, 1024 ** 3);
   const huge = await board("ada", "s-ada", "reply", key, "Here", "--attach", `${join(dir, "notes.txt")},${join(dir, "huge.bin")}`);
   assert.equal(huge.code, 2);
@@ -1341,7 +1342,7 @@ test("a sub-agent's stop while its own background work runs keeps its run; a res
   };
   const say = (id: string, line: object) => appendFileSync(join(projects, "s-sub", "subagents", `agent-${id}.jsonl`), `${JSON.stringify(line)}\n`);
   const base = { session_id: "s-sub", transcript_path };
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   await hook("SessionStart", { session_id: "s-sub", cwd: "/work/lead", source: "startup" }, { harness: "claude-code" });
 
   // A launched for one: it starts a test run in the background and stops to wait for it.
@@ -1398,7 +1399,7 @@ test("one launch is one step: its hooks and a host binding it at the same time l
   writeFileSync(join(projects, "s-one", "subagents", "agent-sub-k.jsonl"), "");
   const base = { session_id: "s-one", transcript_path };
   const launch = { tool_name: "Agent", tool_use_id: "toolu_k", tool_input: { description: `Rotate the keys (${key})`, prompt: "Rotate them." } };
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   await hook("SessionStart", { session_id: "s-one", cwd: "/work/keys", source: "startup" }, { harness: "claude-code" });
   await hook("PreToolUse", { ...base, ...launch });
   const [teamBoard] = as("ada", "s-one");
@@ -1422,7 +1423,7 @@ test("every sub-agent of a running agent is accounted for (LIFE-3187): unmarked,
     return shown.flatMap((s) => s.data.runs ?? []).filter((r) => r.agent.startsWith("acct-"));
   };
   const refused = (out: string | undefined) => (out ? (JSON.parse(out) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } }).hookSpecificOutput : undefined);
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   await hook("SessionStart", { session_id: "s-coord", cwd: "/work/coord", source: "startup" }, { ...cc, env: { BOARD_AGENT: "coord" } });
   const base = { session_id: "s-coord" };
   // A named agent's launch that names no task: refused before it starts, with how to name one.

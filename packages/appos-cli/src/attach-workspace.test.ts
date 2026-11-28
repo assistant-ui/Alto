@@ -28,7 +28,7 @@ let listed: { id: string; name: string; role: string }[] = [];
 
 async function board(machine: string, ...argv: string[]) {
   process.env.XDG_CONFIG_HOME = machine;
-  process.env.BOARD_CONFIG_DIR = join(machine, "board");
+  process.env.APPOS_CONFIG_DIR = join(machine, "board");
   const out: string[] = [];
   const err: string[] = [];
   const code = await main(argv, { out: (t) => out.push(t), err: (t) => err.push(t) });

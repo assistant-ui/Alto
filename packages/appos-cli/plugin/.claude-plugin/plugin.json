@@ -1,7 +1,7 @@
 {
-  "name": "board",
+  "name": "appos",
   "version": "0.1.0",
-  "description": "Puts a session on your boards once it joins (board connect, or /board:connect): it registers as your agent, its sub-agents show as runs on steps, and the board's events reach it. Until then the session has the plugin and nothing happens",
-  "author": { "name": "Agentbase" },
-  "repository": "https://github.com/assistant-ui/board"
+  "description": "Attaches every session to the appOS files you attached (appos attach): registers it, tracks its sub-agents, and brings it their events",
+  "author": { "name": "appOS" },
+  "repository": "https://github.com/assistant-ui/appOS"
 }

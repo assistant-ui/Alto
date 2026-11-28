@@ -31,7 +31,7 @@ function pathWith(script?: string) {
   return dir;
 }
 // node beside them (this CLI's bin runs on it), and the system's own.
-const env = (path: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ PATH: `${path}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: temp("home"), BOARD_CONFIG_DIR: temp("config"), CLAUDE_CONFIG_DIR: temp("claude"), ...extra });
+const env = (path: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ PATH: `${path}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: temp("home"), APPOS_CONFIG_DIR: temp("config"), CLAUDE_CONFIG_DIR: temp("claude"), ...extra });
 const OLD = `[ "$1" = channel ] && { echo 'Unknown command "channel". See: board help' >&2; exit 2; }; exit 0`;
 
 test("no board on the PATH: nothing starts, and it says how to install it", () => {

@@ -60,7 +60,7 @@ async function started(env: NodeJS.ProcessEnv = { BOARD_CHANNEL: "on", BOARD_AGE
 
 before(async () => {
   for (const name of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID", "BOARD_AGENT", "BOARD_SESSION", "CLAUDECODE", "BOARD_CHANNEL", "BOARD_MONITOR"]) delete process.env[name];
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-channel-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-channel-"));
   server = await startDevServer();
   assert.equal((await board("attach", server.url, "--dev-user", "ada", "--name", "Team", "--prefix", "TEAM")).code, 0);
   process.env.BOARD_AGENT = "upbot";

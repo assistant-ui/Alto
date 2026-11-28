@@ -1,15 +1,15 @@
 {
-  "name": "board-monitor",
+  "name": "appos-monitor",
   "version": "0.1.0",
-  "description": "The board's events from the session's start: board agent loads it beside the board plugin, whose own monitor waits for a session to join",
-  "author": { "name": "Agentbase" },
-  "repository": "https://github.com/assistant-ui/board",
+  "description": "The appOS files' events from the session's start, for appos agent's run (the appos plugin's own monitor does the same once installed)",
+  "author": { "name": "appOS" },
+  "repository": "https://github.com/assistant-ui/appOS",
   "experimental": {
     "monitors": [
       {
-        "name": "board-events",
-        "command": "command -v board >/dev/null && exec board stream || exit 0",
-        "description": "Events from your boards, one JSON array per line."
+        "name": "appos-events",
+        "command": "command -v appos >/dev/null && exec appos stream || exit 0",
+        "description": "Events from the appOS files this session follows, one JSON array per line."
       }
     ]
   }

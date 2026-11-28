@@ -23,7 +23,7 @@ const NUDGE = /^board: a newer board CLI is out; this one still works\. Update i
 const FIRST_NUDGE = /^board: a newer board CLI is out; this one still works\. It runs from a checkout \(\S+\), which doesn't update itself\. Update it: git -C \S+ pull && \S+\/packages\/cli\/scripts\/install\.sh$/;
 
 async function board(...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   delete process.env.BOARD_SESSION;
   const out: string[] = [];
   const err: string[] = [];
@@ -72,34 +72,6 @@ test("a board of a later contract refuses the CLI's own commands with one line a
   floor.contract = CLI_CONTRACT;
 });
 
-test("a board built beside a newer CLI refuses nothing: one quiet line says a newer one is out, at most once a day", async () => {
-  writeFileSync(join(dir, "update-nudge.json"), "{}\n");
-  floor.latest = { version: CLI_VERSION, stamp: CLI_STAMP! + 3600 };
-  try {
-    const first = await board("tasks");
-    assert.equal(first.code, 0, first.err);
-    assert.match(first.out, /Fix the login redirect/);
-    assert.match(first.err, FIRST_NUDGE);
-    assert.equal(first.err.split("\n").length, 1);
-    // Within the day: nothing more, and stdout stays the command's alone (--json too).
-    const second = await board("tasks", "--json");
-    assert.equal(second.code, 0);
-    assert.equal(second.err, "");
-    assert.doesNotThrow(() => JSON.parse(second.out));
-    // A day later: once more, without the why it said once.
-    writeFileSync(join(dir, "update-nudge.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(dir, "update-nudge.json"), "utf8")), at: Date.now() - NUDGE_EVERY_MS - 1 }));
-    assert.match((await board("tasks")).err, NUDGE);
-    // A board built beside this same CLI, or an older one: nothing, even when a day has gone by.
-    for (const stamp of [CLI_STAMP!, CLI_STAMP! - 3600]) {
-      floor.latest = { version: CLI_VERSION, stamp };
-      writeFileSync(join(dir, "update-nudge.json"), "{}\n");
-      assert.equal((await board("tasks")).err, "");
-    }
-  } finally {
-    delete floor.latest;
-  }
-});
-
 test("newer: a checkout's CLI by its stamp, the published package's by its version", () => {
   const self = { version: "0.1.0", stamp: 1_000 };
   assert.equal(behind({ stamp: 1_001, version: "0.1.0" }, self, true), true);
@@ -119,7 +91,7 @@ test("newer: a checkout's CLI by its stamp, the published package's by its versi
 });
 
 test("board stream: says update required once, waits for the CLI on disk to speak the contract, and ends with restart", async () => {
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   floor.contract = CLI_CONTRACT + 1;
   try {
     const lines: string[] = [];

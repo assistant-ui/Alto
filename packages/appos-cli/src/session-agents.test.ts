@@ -18,7 +18,7 @@ const dir = mkdtempSync(join(tmpdir(), "board-session-agents-"));
 
 /** One command as the owner (no agent), bolt (a named agent: no harness session) or cc-1 (a Claude Code session). */
 async function board(as: "owner" | "bolt" | "cc-1", ...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   delete process.env.BOARD_AGENT;
   delete process.env.BOARD_SESSION;
   if (as === "bolt") process.env.BOARD_AGENT = "bolt";

@@ -35,7 +35,7 @@ after(async () => {
 });
 
 /** A machine with nothing attached yet. */
-const fresh = () => void (process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-late-attach-")));
+const fresh = () => void (process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-late-attach-")));
 
 /** Ada in person (the Board page), or one of her sessions' commands. */
 async function board(session: string | undefined, ...argv: string[]) {

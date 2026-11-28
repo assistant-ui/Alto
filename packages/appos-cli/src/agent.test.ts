@@ -27,7 +27,7 @@ import { updateCommand } from "./update.js";
 const plugin = fileURLToPath(new URL("../plugin", import.meta.url));
 const monitorPlugin = fileURLToPath(new URL("../monitor-plugin", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "board-agent-"));
-const saved = { BOARD_CLAUDE: process.env.BOARD_CLAUDE, BOARD_CONFIG_DIR: process.env.BOARD_CONFIG_DIR, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, BOARD_DEV_USER: process.env.BOARD_DEV_USER };
+const saved = { BOARD_CLAUDE: process.env.BOARD_CLAUDE, APPOS_CONFIG_DIR: process.env.APPOS_CONFIG_DIR, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, BOARD_DEV_USER: process.env.BOARD_DEV_USER };
 let server: DevServer;
 /** What claude gets before the arguments: the plugin and board-monitor (its monitor from the session's start, AUI-489), and nothing else. */
 const head = ["--plugin-dir", plugin, "--plugin-dir", monitorPlugin];
@@ -55,7 +55,7 @@ function fakeClaude(name: string, end: string): { bin: string; argv: () => strin
 
 /** Commands run on a machine: its board config and its logins (XDG_CONFIG_HOME, where aui-auth keeps them). */
 function use(machine: string): string {
-  process.env.BOARD_CONFIG_DIR = machine;
+  process.env.APPOS_CONFIG_DIR = machine;
   process.env.XDG_CONFIG_HOME = machine;
   return machine;
 }

@@ -1,6 +1,6 @@
 /**
  * The check of a signature (AUI-465; signing.ts, trust.ts), on its own: what makes one good, and each way one isn't.
- * Against a trust list in a temporary BOARD_CONFIG_DIR.
+ * Against a trust list in a temporary APPOS_CONFIG_DIR.
  */
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -27,7 +27,7 @@ const trust = (d: Device) => addDevice({ id: d.id, key: d.key, name: "Chrome on 
 
 let laptop: Device;
 beforeEach(async () => {
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-trust-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-trust-"));
   laptop = await device();
 });
 

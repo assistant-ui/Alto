@@ -1,5 +1,5 @@
 {
-  "description": "For a session that joined (board connect, /board:connect, board agent, a standing agent): registers it on your boards, tracks sub-agents as runs, sends heartbeats and presence. A session that hasn't is left alone.",
+  "description": "Registers each session on the appOS files attached here (appos attach), tracks its sub-agents as runs and sends heartbeats and presence.",
   "hooks": {
     "SessionStart": [
       {

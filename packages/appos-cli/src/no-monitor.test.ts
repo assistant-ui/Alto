@@ -28,7 +28,7 @@ async function board(...argv: string[]) {
 
 before(async () => {
   for (const name of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID", "BOARD_AGENT", "CLAUDECODE", "BOARD_SESSION", "BOARD_STREAM_GRACE_S", "CLAUDE_PID", "BOARD_STREAM_STARTS"]) delete process.env[name];
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-no-monitor-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-no-monitor-"));
   server = await startDevServer();
   const attach = await board("attach", server.url, "--dev-user", "ada", "--name", "Team", "--prefix", "TEAM");
   assert.equal(attach.code, 0, attach.out);

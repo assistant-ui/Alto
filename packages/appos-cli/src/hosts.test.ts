@@ -96,7 +96,7 @@ let provider: Awaited<ReturnType<typeof startIssuer>>;
 before(async () => {
   for (const name of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID", "BOARD_AGENT", "BOARD_SESSION", "CLAUDECODE"]) delete process.env[name];
   process.env.XDG_CONFIG_HOME = home;
-  process.env.BOARD_CONFIG_DIR = join(home, "board");
+  process.env.APPOS_CONFIG_DIR = join(home, "board");
   process.env.BOARD_DEV_USER = "ada";
   [local, behind, behindCloud, provider] = await Promise.all([startDevServer(), startDevServer(), startDevServer(), startIssuer("ada@cloud")]);
   [host, cloud] = await Promise.all([startHost(behind, "ada"), startHost(behindCloud, "ada@cloud", provider)]);

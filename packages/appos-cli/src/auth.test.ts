@@ -12,7 +12,7 @@ import { saveHostIssuer } from "./config.js";
 
 const home = mkdtempSync(join(tmpdir(), "board-auth-"));
 process.env.XDG_CONFIG_HOME = home;
-process.env.BOARD_CONFIG_DIR = join(home, "board");
+process.env.APPOS_CONFIG_DIR = join(home, "board");
 const HOST = "https://host.example";
 const ISSUER = "https://accounts.example";
 const ACTOR = `${HOST}/api/cloud/cli/app/did%3Aweb%3Aboard/actor/cloud-Board-abc`;

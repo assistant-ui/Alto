@@ -314,12 +314,8 @@ Other
                                    writable, the network on so its board commands work) and prints what the agent says;
                                    the arguments go to the app server then. docs/codex-integration.md compares it with
                                    the plugin.
-  board update                     Install the newest board CLI an attached board serves (each Board build serves its
-                                   own), when it is newer than this one; never an older one. The CLI does this itself,
-                                   in the background, at most once an hour and when board agent starts, and the next
-                                   command says so in one line: board updated to <version>. BOARD_AUTO_UPDATE=0 turns
-                                   that off. Only npm's global install updates itself; a checkout's CLI updates with
-                                   git pull and packages/cli/scripts/install.sh.
+  board update                     The same as appos update: install the appOS CLI the appOS site serves, when it is
+                                   newer than this one and a signed release; never an older one.
   board skill                      What an agent reads as its session starts, as the attached boards serve it: for an
                                    agent without the board plugin (inside a session: that session's own).
   board hook <Event>               What the plugins' hooks call (hook input on stdin).
@@ -2533,7 +2529,7 @@ async function installCommand(io: Out, args: Args): Promise<number> {
   return 0;
 }
 
-/** `board update` (self-update.ts): the newest CLI an attached board serves, now. --background says nothing. */
+/** `appos update` (self-update.ts): the CLI the appOS site serves, now. --background says nothing. */
 async function updateCli(io: Out, args: Args): Promise<number> {
   const background = has(args, "background");
   const result = await selfUpdate({ background });
@@ -2545,11 +2541,11 @@ async function updateCli(io: Out, args: Args): Promise<number> {
     io.out(JSON.stringify({ ok, ...result }));
     return ok ? 0 : 1;
   }
-  for (const note of result.notes) io.err(`board: ${note}`);
-  if (result.done === "updated") io.out(`board updated to ${cliName(result.to)}, from ${result.board}; it was ${cliName(result.from)}.`);
-  else if (result.done === "current") io.out(`board is up to date: ${cliName(result.cli)}. No attached board serves a newer one.`);
-  else if (result.done === "skipped") io.err(`board: ${result.why}`);
-  else io.err(`board: the update${result.to ? ` to ${cliName(result.to)}` : ""} failed: ${result.why}`);
+  for (const note of result.notes) io.err(`appos: ${note}`);
+  if (result.done === "updated") io.out(`appos updated to ${cliName(result.to)}, from ${result.site}; it was ${cliName(result.from)}.`);
+  else if (result.done === "current") io.out(`appos is up to date: ${cliName(result.cli)}. The appOS site serves no newer one.`);
+  else if (result.done === "skipped") io.err(`appos: ${result.why}`);
+  else io.err(`appos: the update${result.to ? ` to ${cliName(result.to)}` : ""} failed: ${result.why}`);
   return ok ? 0 : 1;
 }
 

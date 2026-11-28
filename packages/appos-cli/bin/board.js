@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// The Board module alone (what appos board runs), for its tests; not a command the package installs (appos.js is).
 import { main } from "../dist/cli.js";
 
 // A reader that stops early (`board tasks | head`) is not an error.

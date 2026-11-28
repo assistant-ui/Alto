@@ -1,18 +1,12 @@
 /**
- * Signed CLI releases (AUI-465). A Board build serves the CLI packed beside it, and a CLI installed with npm installs a
- * newer one from its boards by itself (self-update.ts). So a release's package is signed where it is built, with a
- * release key that never leaves the machine that publishes releases, and a CLI installs only a package one of the keys
- * below signed: a board, or the host it runs on, can serve the CLI but not change it.
- *   - What is signed: one line of JSON, `["board-cli-release/2", name, version, stamp, build, sha256]`: the package's
- *     name, version and build stamp (null when it has none), the release's build number (the Board build it was
- *     published with: one per release, counting up) and the SHA-256 of the .tgz's exact bytes. Ed25519.
- *   - Only a release is signed: scripts/pack.mjs signs when apps/board/scripts/publish.mjs builds (BOARD_CLI_RELEASE=1,
- *     BOARD_BUILD), from a clean checkout whose HEAD is on GitHub's main, with only the files git tracks, and the key at
- *     BOARD_CLI_RELEASE_KEY, else ~/.config/appos/keys/board-cli-release.pem (readable by whoever builds on that
- *     machine: accepted, the threat being a board or its host). Every other build's package is unsigned, and no CLI of
- *     this version updates itself to it.
- *   - Where: the Board serves the signature and the build beside the package, `cli.signature` and `cli.build` of GET
- *     api/board/cli-install (apps/board/src/actor/cli.ts).
+ * Signed CLI releases (docs/appos-cli.md, "Updates and versions"). The appOS site serves the CLI (`/appos-cli.tgz`) and
+ * which release it is (`/appos-cli.json`), and an installed CLI updates itself from there (self-update.ts). The site
+ * can serve the CLI but not change it: a release is signed where it is built, by the release workflow (the Deploy
+ * workflow's "Sign the CLI" step, with the APPOS_CLI_RELEASE_KEY secret), and a CLI installs only a package one of the
+ * keys below signed.
+ *   - What is signed: one line of JSON, `["appos-cli-release/1", name, version, stamp, build, sha256]`: the package's
+ *     name, version and build stamp (null when it has none), the release's build number (the Deploy run that made it:
+ *     one per release, counting up) and the SHA-256 of the .tgz's exact bytes. Ed25519.
  *   - A new key: add it here, ship a CLI with both, then sign with the new one. A key is dropped only once no CLI that
  *     still needs it is out.
  */
@@ -21,11 +15,15 @@ import { createHash, createPublicKey, sign, verify, type KeyObject } from "node:
 /**
  * The release keys this CLI trusts: Ed25519 public keys, base64 of their SPKI DER (`openssl pkey -pubout -outform DER
  * | base64`). Each one's fingerprint, the SHA-256 of those bytes, is beside it.
+ *
+ * None yet: the release key is made with the release workflow's secret, and its public half goes here then. Until
+ * then no release verifies, so an installed CLI never updates itself (`appos update` says why), and a new one is
+ * installed with the site's install line.
  */
-export const RELEASE_KEYS: readonly string[] = [
-  // board-cli-release (Nov 27, 2026): sha256 98a12dfad6273e940a53485835de9c31c0e7293d36249eb0c628973e3029689b
-  "MCowBQYDK2VwAyEAVHoD8lcFWOIDBO2TYZMT5HX8B4NZvrI9m8QyR/0JNYA=",
-];
+export const RELEASE_KEYS: readonly string[] = [];
+
+/** The domain of a release signature: never a Board CLI release's (`board-cli-release/2`), nor anything else signed. */
+export const RELEASE_DOMAIN = "appos-cli-release/1";
 
 /** Which release a package is, as its signature names it. */
 export type Release = { name: string; version: string; stamp?: number; build: number };
@@ -33,13 +31,14 @@ export type Release = { name: string; version: string; stamp?: number; build: nu
 /** The SHA-256 of a package's bytes, hex. */
 export const sha256Of = (tgz: Uint8Array) => createHash("sha256").update(tgz).digest("hex");
 
-/** The bytes a release signature signs (above). */
-export function releaseMessage(tgz: Uint8Array, release: Release): Buffer {
-  return Buffer.from(JSON.stringify(["board-cli-release/2", release.name, release.version, release.stamp ?? null, release.build, sha256Of(tgz)]));
+/** The bytes a release signature signs (above): the same for a package's bytes or its SHA-256. */
+export function releaseMessage(tgz: Uint8Array | { sha256: string }, release: Release): Buffer {
+  const sha256 = tgz instanceof Uint8Array ? sha256Of(tgz) : tgz.sha256;
+  return Buffer.from(JSON.stringify([RELEASE_DOMAIN, release.name, release.version, release.stamp ?? null, release.build, sha256]));
 }
 
 /** The release signature of a package (base64), with the release key's private half (PEM, or a key object). */
-export function signRelease(tgz: Uint8Array, release: Release, privateKey: string | KeyObject): string {
+export function signRelease(tgz: Uint8Array | { sha256: string }, release: Release, privateKey: string | KeyObject): string {
   if (!Number.isInteger(release.build) || release.build <= 0) throw new Error(`A release needs its build number (a whole number above 0), not ${String(release.build)}.`);
   return sign(null, releaseMessage(tgz, release), privateKey).toString("base64");
 }

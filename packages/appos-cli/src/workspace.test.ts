@@ -16,7 +16,7 @@ let server: DevServer;
 const dirs = { laptop: mkdtempSync(join(tmpdir(), "board-ws-laptop-")), desktop: mkdtempSync(join(tmpdir(), "board-ws-desktop-")) };
 
 async function board(where: keyof typeof dirs, ...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dirs[where];
+  process.env.APPOS_CONFIG_DIR = dirs[where];
   const out: string[] = [];
   const err: string[] = [];
   const code = await main(argv, { out: (t) => out.push(t), err: (t) => err.push(t) });

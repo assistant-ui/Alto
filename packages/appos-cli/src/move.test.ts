@@ -25,7 +25,7 @@ let two: DevServer;
 const dirs = { ada: mkdtempSync(join(tmpdir(), "board-move-ada-")), ben: mkdtempSync(join(tmpdir(), "board-move-ben-")) };
 
 async function board(who: keyof typeof dirs, agent: string | undefined, ...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dirs[who];
+  process.env.APPOS_CONFIG_DIR = dirs[who];
   if (agent) process.env.BOARD_AGENT = agent;
   else delete process.env.BOARD_AGENT;
   const out: string[] = [];
@@ -57,7 +57,7 @@ after(() => {
 
 /** Ada's "My agent can change settings for me" (Settings) on HOME, set in person: off, nom asks her; on (the default), it moves. */
 async function letAgent(on: boolean) {
-  process.env.BOARD_CONFIG_DIR = dirs.ada;
+  process.env.APPOS_CONFIG_DIR = dirs.ada;
   delete process.env.BOARD_AGENT;
   await boardFor({ board: "HOME" }, {}).client.command("settings.update", { patch: { agentForOwner: on ? null : false } });
 }

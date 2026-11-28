@@ -17,7 +17,7 @@ let server: DevServer;
 const dir = mkdtempSync(join(tmpdir(), "board-session-"));
 
 async function board(agent: string | undefined, ...argv: string[]) {
-  process.env.BOARD_CONFIG_DIR = dir;
+  process.env.APPOS_CONFIG_DIR = dir;
   if (agent) process.env.BOARD_AGENT = agent;
   else delete process.env.BOARD_AGENT;
   const out: string[] = [];

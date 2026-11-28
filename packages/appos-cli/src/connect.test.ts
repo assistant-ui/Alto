@@ -37,13 +37,13 @@ async function board(argv: string[], env: Record<string, string> = {}) {
 
 before(async () => {
   for (const k of SESSION_ENV) delete process.env[k];
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-connect-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-connect-"));
   process.env.BOARD_DEV_USER = "ada";
   server = await startDevServer();
   const setup = await board(["attach", server.url, "--name", "Team", "--prefix", "TEAM"]);
   assert.equal(setup.code, 0, setup.err);
   // Connect again from a machine with nothing attached: the URL attaches it.
-  process.env.BOARD_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-connect-"));
+  process.env.APPOS_CONFIG_DIR = mkdtempSync(join(tmpdir(), "board-connect-"));
 });
 after(() => server.close());
 
@@ -173,15 +173,15 @@ test("no one at a terminal: a host that wants a sign-in is named, never signed i
   const dir = mkdtempSync(join(tmpdir(), "board-connect-signedout-"));
   // A board kept with no dev user: its host wants a sign-in this machine doesn't have.
   writeFileSync(join(dir, "boards.json"), JSON.stringify({ boards: { OUT: { url: server.url, name: "Out" } } }));
-  const was = process.env.BOARD_CONFIG_DIR;
-  process.env.BOARD_CONFIG_DIR = dir;
+  const was = process.env.APPOS_CONFIG_DIR;
+  process.env.APPOS_CONFIG_DIR = dir;
   try {
     const r = await board(["connect"], { CLAUDE_CODE_SESSION_ID: "cc-out" });
     assert.equal(r.code, 2);
     assert.match(r.err, /A sign-in needs your owner at their own terminal: ask them to run board login http:\/\/127\.0\.0\.1:\d+ there/);
     assert.doesNotMatch(r.out + r.err, /confirm the code/, "no device sign-in started");
   } finally {
-    process.env.BOARD_CONFIG_DIR = was;
+    process.env.APPOS_CONFIG_DIR = was;
   }
 });
 
@@ -204,7 +204,7 @@ test("board stream --for: ends at its time with the paused line; with a host's e
 
 test("board stream --for stopped (a Monitor's stop, a SIGTERM): the paused line still comes, on stdout", async () => {
   const bin = fileURLToPath(new URL("../bin/board.js", import.meta.url));
-  const cwd = join(process.env.BOARD_CONFIG_DIR!, "work");
+  const cwd = join(process.env.APPOS_CONFIG_DIR!, "work");
   mkdirSync(cwd, { recursive: true });
   const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_SESSION_ID: "cc-1", BOARD_AUTO_UPDATE: "0", BOARD_STREAM_STARTS: "1" };
   for (const k of ["BOARD_AGENT", "CODEX_THREAD_ID", "BOARD_MONITOR", "BOARD_CHANNEL", "BOARD_STREAM_UNTIL"]) delete env[k];

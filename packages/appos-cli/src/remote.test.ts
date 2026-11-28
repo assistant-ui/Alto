@@ -22,7 +22,7 @@ import { CUT, MAX_LINE, printAnswer, printable, runOnBoard } from "./remote.js";
 function machine() {
   const home = mkdtempSync(join(tmpdir(), "board-remote-"));
   process.env.XDG_CONFIG_HOME = home;
-  process.env.BOARD_CONFIG_DIR = join(home, "board");
+  process.env.APPOS_CONFIG_DIR = join(home, "board");
   return home;
 }
 
