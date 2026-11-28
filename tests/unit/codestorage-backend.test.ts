@@ -574,8 +574,8 @@ describe("pkt-lines past PKT_LINES_MAX (from the review of AUI-483)", () => {
     const w = liveWorker();
     const [push, held] = await heapDuring(async () => (await w.call("/git-receive-pack", { method: "POST", body })).text());
     expect(push).toContain("unpack ok");
-    // The body and its copy as the request's bytes, and no strings of it.
-    expect(held).toBeLessThan(body.byteLength * 2.5);
+    // No strings of it (the body's bytes are outside the heap): some 3 MB, where decoding each line held 35 MB.
+    expect(held).toBeLessThan(body.byteLength / 2);
     expect((await (await w.call("/api/refs")).json()).branches).toEqual({});
   }, 60_000);
 });
