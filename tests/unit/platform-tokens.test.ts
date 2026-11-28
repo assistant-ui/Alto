@@ -11,7 +11,8 @@ const jwt = (header: object, payload: object) => `${b64url(JSON.stringify(header
 const ISSUERS = new Set(["https://appos.example", "appos-cloud", "https://accounts.example"]);
 const workspace = jwt({ alg: "EdDSA", typ: "appos-workspace+jwt", kid: "k" }, { iss: "https://appos.example", sub: "ada" });
 const app = jwt({ alg: "EdDSA", typ: "appos-app+jwt", kid: "k" }, { iss: "appos-cloud", sub: "ada" });
-const accounts = jwt({ alg: "ES256", typ: "at+jwt", kid: "k" }, { iss: "https://accounts.example/", sub: "ada" });
+const accounts = jwt({ alg: "ES256", typ: "at+jwt", kid: "k" }, { iss: "https://accounts.example/api/auth", sub: "ada" });
+const accountsBare = jwt({ alg: "ES256", typ: "at+jwt", kid: "k" }, { iss: "https://accounts.example/", sub: "ada" });
 const foreign = jwt({ alg: "HS256", typ: "JWT" }, { iss: "https://idp.example", sub: "git" });
 const foreignAt = jwt({ alg: "ES256", typ: "at+jwt" }, { iss: "https://idp.example", sub: "git" });
 
@@ -19,8 +20,11 @@ describe("isPlatformJwt", () => {
   it("is appOS's types and the issuers named, nothing else", () => {
     expect(isPlatformJwt(workspace, ISSUERS)).toBe(true);
     expect(isPlatformJwt(app, ISSUERS)).toBe(true);
-    // Accounts' own access tokens, as the device-login CLI holds them: by their issuer (a trailing slash or not).
+    // Accounts' own access tokens, as the device-login CLI holds them: by their issuer (<accounts>/api/auth, or bare).
     expect(isPlatformJwt(accounts, ISSUERS)).toBe(true);
+    expect(isPlatformJwt(accountsBare, ISSUERS)).toBe(true);
+    // Another host whose name only starts like the issuer's is not it.
+    expect(isPlatformJwt(jwt({ alg: "ES256", typ: "at+jwt" }, { iss: "https://accounts.example.evil/api/auth" }), ISSUERS)).toBe(false);
     expect(isPlatformJwt(jwt({ alg: "x", typ: "APPOS-file+jwt" }, {}), ISSUERS)).toBe(true);
     expect(isPlatformJwt(foreign, ISSUERS)).toBe(false);
     expect(isPlatformJwt(foreignAt, ISSUERS)).toBe(false);

@@ -328,8 +328,9 @@ export function jwtsIn(text: string): string[] {
 
 /**
  * Whether `jwt` is one of appOS's tokens or an accounts one, unverified: its header's type starts with "appos-"
- * (app, file, workspace and authorization tokens), or its payload's issuer is one of `issuers` (accounts' own
- * `at+jwt` access tokens, which a device-login CLI holds, and anything this deployment signs). An app's own JWTs pass.
+ * (app, file, workspace and authorization tokens), or its payload's issuer is one of `issuers` or under one that is a
+ * URL (accounts' own `at+jwt` access tokens, which a device-login CLI holds, name `<accounts>/api/auth`; anything this
+ * deployment signs). An app's own JWTs pass.
  */
 export function isPlatformJwt(jwt: string, issuers: ReadonlySet<string>): boolean {
   const parts = jwt.split(".");
@@ -338,7 +339,9 @@ export function isPlatformJwt(jwt: string, issuers: ReadonlySet<string>): boolea
   if (!header || typeof header !== "object") return false;
   if (typeof header.typ === "string" && header.typ.toLowerCase().startsWith("appos-")) return true;
   const payload = parseJson(parts[1]!) as { iss?: unknown } | undefined;
-  return typeof payload?.iss === "string" && issuers.has(payload.iss.replace(/\/+$/, ""));
+  if (typeof payload?.iss !== "string") return false;
+  const iss = payload.iss.replace(/\/+$/, "");
+  return issuers.has(iss) || [...issuers].some((i) => /^https?:\/\//.test(i) && iss.toLowerCase().startsWith(`${i.toLowerCase()}/`));
 }
 
 /** Whether `text` carries one of appOS's tokens or an accounts one anywhere jwtsIn looks. */
