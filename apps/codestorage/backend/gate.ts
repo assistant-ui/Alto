@@ -54,7 +54,7 @@ export const HEAVY = {
   graceMs: 10_000,
   /**
    * Answers sent as they're made at once, one person's, how long one may go unread before it's cut off, and how long
-   * one may take in all: a clone of assistant-ui's whole history (some 300 MB, 380,000 objects) at 2 Mbit/s.
+   * one may take in all: what a clone of assistant-ui holds (312 MB of packs, 380,000 objects) at about 2 Mbit/s.
    */
   streams: 4,
   streamsPerUser: 2,
