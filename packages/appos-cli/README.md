@@ -33,6 +33,27 @@ is left alone, so none registers twice or runs two streams: a named agent's (`BO
 agent registered in) and one the Board CLI's `board agent` started (`src/join.ts` boardCliSession). Named agents stay
 on the Board CLI until they come to appos (the spec's section 4).
 
+## Other apps
+
+`appos attach <url>` reads the file's `GET <file>/agent`. A board goes to the Board module. A file whose app serves
+MCP runs as its app's name (`--as` picks another): `appos harvest --help` lists its tools, `appos harvest <tool>
+--<arg> <value>` calls one (`src/surface.ts`, `src/mcp-app.ts`). `appos files` lists them.
+
+## What waits, and when it is handled
+
+`appos inbox` lists what waits on this agent on its boards (`GET <board>/agent/inbox`), each with a command made
+here. An item closes only with a write tied to it: the board's own rule, any command with `--re <item>` (sent as the
+`appos-re` header), or `appos dismiss <item> '<why>'`. The Stop hook holds the stop while items wait, up to three times
+in a row with nothing handled; then it lets go, and the board notes that the agent stopped with each
+(`src/agent-inbox.ts`). Claude Code sessions only.
+
+## Restarts
+
+A session's own stream (the plugin's monitor) keeps the lines it prints, timed, in `replay/<session>.json`. One that
+starts again in the session prints the old one's last lines of its last 30 s (at most 10) marked `[replay]`, then what
+came while it was down marked `"missed": true` (past 20: one line and a recap file in `~/.cache/appos/recaps/`, the
+position at the newest), then what waits, at every start (`src/replay.ts`). `APPOS_REPLAY=0` turns it off.
+
 ## Updates
 
 At most once an hour, and when `appos agent` starts, a command checks the site in the background and installs a newer
