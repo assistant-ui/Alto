@@ -400,8 +400,8 @@ export class Store {
     if (!ID.test(id)) refuse(400, "bad-id", "A blueprint's id is lowercase letters, digits and dashes, up to 40 (harvest, appos-cloud).");
     const bp = this.get(id);
     const base = o.base === undefined || o.base === null ? (bp?.version ?? 0) : Number(o.base);
-    if (!Number.isSafeInteger(base) || base < 0 || base > (bp?.version ?? 0)) refuse(400, "bad-base", `base is a version of ${id} (1 to ${bp?.version ?? 0}), or 0 for a new blueprint.`);
     if (!bp && base !== 0) refuse(404, "not-found", `There is no blueprint ${id} yet: propose it whole, with base 0.`);
+    if (!Number.isSafeInteger(base) || base < 0 || base > (bp?.version ?? 0)) refuse(400, "bad-base", `base is a version of ${id} (1 to ${bp?.version ?? 0}), or 0 for a new blueprint.`);
     if (!bp && this.#count() >= MAX_BLUEPRINTS) refuse(507, "full", `This file holds at most ${MAX_BLUEPRINTS} blueprints.`);
     if (this.versionText(id, base) === text) refuse(400, "no-change", `That is ${id} as it is${base ? ` in version ${base}` : ""}: nothing would change.`);
     if (this.#open(id) >= MAX_OPEN) refuse(429, "too-many", `${id} has ${MAX_OPEN} open proposals already: let Simon get through them, or revise one.`);
@@ -554,16 +554,20 @@ export class Store {
   }
 }
 
-/** The first paragraph after the title, on one line: what the list shows under each blueprint. */
+/** What the list shows under each blueprint, on one line: its Goal, else the first paragraph after the title. */
 export function summaryOf(text: string): string {
+  const goal = /^Goal:[ \t]+(.+)$/m.exec(text)?.[1];
+  if (goal) return clip(oneLine(goal.replace(/[`*_]/g, "")));
   for (const block of text.split(/\n\s*\n/)) {
     const b = block.trim();
     if (!b || b.startsWith("#") || /^(Code|Importance):/m.test(b.split("\n")[0]!) || b.startsWith("```")) continue;
-    const line = oneLine(b.replace(/^[-*+]\s+/gm, "").replace(/[`*_]/g, ""));
-    return line.length > 200 ? `${line.slice(0, 199).trimEnd()}…` : line;
+    if (b.split("\n").every((l) => /^[A-Z][\w /-]{0,30}:\s/.test(l))) continue;
+    return clip(oneLine(b.replace(/^[-*+]\s+/gm, "").replace(/[`*_]/g, "")));
   }
   return "";
 }
+
+const clip = (line: string) => (line.length > 200 ? `${line.slice(0, 199).trimEnd()}…` : line);
 
 function proposalOf(r: Record<string, unknown>): Proposal {
   return {

@@ -28,7 +28,7 @@
 //   whose platform predates appOS's MCP routing (nomOS's, host kit 9) hands /mcp to fetch(), which passes it on.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { blueprintsMcp } from "./mcp";
-import { Refusal, STATUSES, Store, byOf, type Change, type Proposal, type Status } from "./store";
+import { Refusal, STATUSES, Store, byOf, titleOf, type Change, type Proposal, type Status } from "./store";
 import { unified } from "./diff";
 
 interface Env {
@@ -232,5 +232,5 @@ export class Blueprints extends DurableObject<Env> {
   }
 }
 
-/** A proposal without its text: what lists carry. */
-export const summary = ({ text: _text, ...p }: Proposal) => p;
+/** A proposal without its text: what lists carry, with the title its text gives. */
+export const summary = ({ text, ...p }: Proposal) => ({ ...p, title: titleOf(text) ?? p.blueprint });

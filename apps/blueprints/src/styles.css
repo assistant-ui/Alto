@@ -254,6 +254,11 @@ button:disabled {
 }
 .doc .facts dd {
   margin: 0;
+  hyphens: manual;
+}
+.doc code,
+.doc pre {
+  hyphens: manual;
 }
 
 /* A change, where it lands: what comes, what goes, words changed. */
@@ -283,6 +288,16 @@ button:disabled {
   text-decoration-thickness: 1px;
   border-radius: 3px;
   padding: 0 1px;
+}
+.doc del + ins {
+  margin-left: 0.25em;
+}
+/* A list item's bullet sits where a block's rule would: the tint alone marks it. */
+.doc li.came {
+  box-shadow: -4px 0 0 var(--came);
+}
+.doc li.went {
+  box-shadow: -4px 0 0 var(--went);
 }
 .colophon {
   margin: 32px 0 0;
@@ -395,6 +410,13 @@ button:disabled {
 }
 
 @media (max-width: 560px) {
+  .doc .facts {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .doc .facts dd {
+    margin-bottom: 0.5em;
+  }
   .page {
     padding: 20px 18px 40px;
   }

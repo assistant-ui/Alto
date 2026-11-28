@@ -15,7 +15,7 @@ import type { Blueprint, Note, Proposal, VersionMeta } from "../backend/src/stor
 import { el, render } from "./markdown";
 
 type Listed = Omit<Blueprint, "text" | "garden"> & { pending: number; returned: number; summary: string };
-type Summary = Omit<Proposal, "text">;
+type Summary = Omit<Proposal, "text"> & { title: string };
 type Landing = { baseText: string; currentText: string; current: number; merged: string | null };
 type View = { proposal: Proposal; notes: Note[]; landing?: Landing; conflict: boolean; diff: string };
 type Page = { blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null; id: string; version?: number; text?: string; previous?: string; open: View[]; history: VersionMeta[] };
@@ -131,7 +131,7 @@ async function showList() {
     link(
       `/b/${p.blueprint}?p=${p.id}`,
       { className: "row" },
-      el("span", { className: "row-title" }, titles.get(p.blueprint) ?? (p.base === 0 ? `New: ${p.blueprint}` : p.blueprint)),
+      el("span", { className: "row-title" }, titles.get(p.blueprint) ?? p.title, p.base === 0 ? el("span", { className: "count" }, "new") : undefined),
       el("span", { className: "row-line" }, p.reason),
       el("span", { className: "row-meta" }, `${p.by} · `, time(p.updated), p.revision > 1 ? " · revised" : ""),
     );
