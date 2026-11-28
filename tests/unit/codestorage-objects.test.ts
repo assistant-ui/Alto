@@ -335,6 +335,29 @@ describe("a history with a file past what's held whole (assistant-ui's 17.4 MB d
     expect((await w.call(`/api/changes/${tip}`)).status).toBe(200);
   });
 
+  it("a tag on it, or a tree's entry naming it as a folder, doesn't stop a clone: a blob is sent as stored, never read", async () => {
+    // The review's: both made every clone of the repository fail ("ERR this file is 16.1 MB…").
+    const { src, before, tip } = withBig(OBJECT_MAX_PLUS);
+    const id = text(src, "rev-parse", `${tip}:packages-react-demo.gif`);
+    const w = liveWorker();
+    expect(await push(w, src, ZERO_OID, tip, [])).toContain("ok refs/heads/main");
+    const tag = concat([pkt(`${ZERO_OID} ${id} refs/tags/gif\0report-status\n`), FLUSH, new Uint8Array(sh(src, ["pack-objects", "--stdout", "-q"], ""))]);
+    expect(await (await w.call("/git-receive-pack", { method: "POST", body: tag as BodyInit })).text()).toContain("ok refs/tags/gif");
+    const both = await fetchPack(w, [tip, id]);
+    expect(both.error).toBe("");
+    expect(gitTakes(both.pack).oids).toEqual(objectsOf(src, tip));
+    // A tree whose "folder" is the blob (git mktree refuses it; hash-object --literally makes it).
+    const entry = concat([new TextEncoder().encode("40000 dir\0"), Buffer.from(id, "hex")]);
+    const tree = sh(src, ["hash-object", "-t", "tree", "-w", "--literally", "--stdin"], entry).toString().trim();
+    const odd = sh(src, ["commit-tree", tree, "-p", tip, "-m", "odd"]).toString().trim();
+    const body = concat([pkt(`${tip} ${odd} refs/heads/main\0report-status\n`), FLUSH, new Uint8Array(sh(src, ["pack-objects", "--stdout", "-q"], `${odd}\n${tree}\n`))]);
+    expect(await (await w.call("/git-receive-pack", { method: "POST", body: body as BodyInit })).text()).toContain("ok refs/heads/main");
+    const clone = await fetchPack(w, [odd]);
+    expect(clone.error).toBe("");
+    expect(gitTakes(clone.pack).oids).toEqual(new Set([...objectsOf(src, tip), odd, tree]));
+    void before;
+  });
+
   it("a language's file past it counts by its size, not refused: the language bar of a commit holding one answers", async () => {
     const { src, tip } = withBig(OBJECT_MAX_PLUS, "bundle.js");
     const w = liveWorker();

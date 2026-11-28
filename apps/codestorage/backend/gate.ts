@@ -32,9 +32,11 @@ export const HEAVY = {
   pushesPerUser: 1,
   /**
    * Of those, pushes past GIT_PUSH_SMALL (backend/body.ts) at once: one, taken as its body passes it (never waited
-   * for), and held until it's taken in; without it, a push that large is refused busy.
+   * for), and held until it's taken in; without it, a push that large is refused busy. Once it's taken, the rest of the
+   * body must come within `largeBodyMs` (12 MB more in 30 s is 400 KB/s), so a slow sender holds it briefly.
    */
   largePushes: 1,
+  largeBodyMs: 30_000,
   /** How long a push's body may take to arrive, and how long it may go without a byte. */
   bodyMs: 120_000,
   idleMs: 10_000,
@@ -213,7 +215,7 @@ export const pushes = new Slots(() => ({
 export const largePushes = new Slots(() => ({
   most: HEAVY.largePushes,
   perUser: HEAVY.largePushes,
-  leaseMs: HEAVY.bodyMs + HEAVY.waitMs + HEAVY.leaseMs,
+  leaseMs: HEAVY.largeBodyMs + HEAVY.waitMs + HEAVY.leaseMs,
   waitMs: 0,
   waitingPerUser: 0,
 }));

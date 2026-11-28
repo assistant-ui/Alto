@@ -40,10 +40,24 @@ export const DELIM = enc.encode("0001");
 
 export type Line = { kind: "data"; text: string; bytes: Uint8Array } | { kind: "flush" } | { kind: "delim" };
 
-/** pkt-lines from `at` up to and including the first flush (or the end); where they stopped. */
-export function readLines(bytes: Uint8Array, at = 0): { lines: Line[]; end: number } {
+/**
+ * The most pkt-lines read of one request, flushes, delimiters and empty lines among them: each is an object while it's
+ * read, so a body of nothing but `0004` (4 bytes a line) would make millions of them. A push of every ref of
+ * assistant-ui's mirror is some 11,700 lines; git's fetch of all of them, as many wants.
+ */
+export const PKT_LINES_MAX = 100_000;
+
+/** The most of a push's body read for a refusal's report (its commands, as many as fit). */
+const REPORT_HEAD = 64 * 1024;
+
+/**
+ * pkt-lines from `at` up to and including the first flush (or the end); where they stopped. GitError past `most` of
+ * them (PKT_LINES_MAX), or for one that isn't a pkt-line.
+ */
+export function readLines(bytes: Uint8Array, at = 0, most = PKT_LINES_MAX): { lines: Line[]; end: number } {
   const lines: Line[] = [];
   while (at + 4 <= bytes.byteLength) {
+    if (lines.length >= most) throw new GitError(`more than ${most} pkt-lines`);
     const len = parseInt(dec.decode(bytes.subarray(at, at + 4)), 16);
     if (Number.isNaN(len)) throw new GitError("bad pkt-line");
     if (len === 0) return { lines: [...lines, { kind: "flush" }], end: at + 4 };
@@ -149,11 +163,13 @@ export function hasCommands(head: Uint8Array): boolean {
 }
 
 /**
- * POST git-receive-pack refused before its pack is read, from its commands (`head`, its body's start): git's report
- * with `message` as the unpack line and `reason` for each ref ("! [remote rejected] main -> main (<reason>)"), on
- * side-band if the push asked for it.
+ * POST git-receive-pack refused before its pack is read, from its commands (in its body's first 64 KB, `body` whole
+ * or its start): git's report with `message` as the unpack line and `reason` for each ref ("! [remote rejected] main
+ * -> main (<reason>)"), on side-band if the push asked for it.
  */
-export function refusePush(head: Uint8Array, message: string, reason: string): Response {
+export function refusePush(body: Uint8Array, message: string, reason: string): Response {
+  // Its start only: a refusal may be of a whole body.
+  const head = body.subarray(0, REPORT_HEAD);
   let lines: Line[] = [];
   try {
     lines = readLines(head).lines;
@@ -170,7 +186,12 @@ export function refusePush(head: Uint8Array, message: string, reason: string): R
 
 /** POST git-upload-pack, protocol v2: ls-refs or fetch. */
 export async function uploadPack(s: Server, body: Uint8Array): Promise<Response> {
-  const { lines } = readLines(body);
+  let lines: Line[];
+  try {
+    lines = readLines(body).lines;
+  } catch (e) {
+    return refuseFetch(e instanceof Error ? e.message : String(e));
+  }
   const command = lines.find((l): l is Extract<Line, { kind: "data" }> => l.kind === "data" && l.text.startsWith("command="))?.text.slice(8);
   const delim = lines.findIndex((l) => l.kind === "delim");
   const args = (delim < 0 ? [] : lines.slice(delim + 1)).flatMap((l) => (l.kind === "data" ? [l.text] : []));
@@ -325,7 +346,13 @@ interface Command {
 
 /** POST git-receive-pack: the commands, the pack, and the report. */
 export async function receivePack(s: Server, body: Uint8Array): Promise<Response> {
-  const { lines, end } = readLines(body);
+  let parsed: ReturnType<typeof readLines>;
+  try {
+    parsed = readLines(body);
+  } catch (e) {
+    return refusePush(body, e instanceof Error ? e.message : String(e), "bad request");
+  }
+  const { lines, end } = parsed;
   const commands: Command[] = [];
   let caps: string[] = [];
   for (const l of lines) {

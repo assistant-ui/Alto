@@ -411,6 +411,21 @@ describe("indexing a pack", () => {
     expect(oidsOf(one.idx)).toContain(hex(ids[0]));
   });
 
+  it("a thin pack past `thinMax` is refused before any base is looked for: one is held twice over, with its bases (AUI-483)", async () => {
+    const base = new Uint8Array(randomBytes(64 * 1024));
+    const id = await sha1(concat([enc(`blob ${base.byteLength}\0`), base]));
+    let looked = 0;
+    const external = async () => (looked++, { type: "blob" as const, bytes: base });
+    const onIt: [number[], Uint8Array] = [[...header(7, 6), ...id], zlibSync(new Uint8Array([...varint(base.byteLength), 1, 1, 7]))];
+    const filler: [number[], Uint8Array] = [header(BLOB, MB), zlibSync(new Uint8Array(randomBytes(MB)), { level: 0 })];
+    const pack = await packOf([filler, onIt]);
+    await expect(indexPack(pack, { max: OBJECT_MAX, external, thinMax: MB })).rejects.toThrow(new PackError("a thin pack is at most 1 MB here: push it whole (without --thin)"));
+    expect(looked).toBe(0);
+    // Up to it, made whole as before; and a whole pack past it is no thin one.
+    expect(oidsOf((await indexPack(pack, { max: OBJECT_MAX, external, thinMax: 2 * MB })).idx)).toContain(hex(id));
+    expect((await indexPack(await packOf([filler, filler]), { max: OBJECT_MAX, external, thinMax: MB })).objects).toBe(1);
+  });
+
   it("makes a delta on an id that a later delta in the pack makes, from an object outside it", async () => {
     const outside = enc("hello, world\n".repeat(10));
     const blob = async (b: Uint8Array) => hex(await sha1(concat([enc(`blob ${b.byteLength}\0`), b])));

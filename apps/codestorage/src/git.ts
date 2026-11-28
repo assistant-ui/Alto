@@ -122,6 +122,12 @@ export const OBJECT_MAX = 16 * 1024 * 1024;
  * build on it, and the app doesn't show it.
  */
 export const BLOB_MAX = 100 * 1024 * 1024;
+/**
+ * The most a thin pack may be (one whose deltas build on objects the repository holds): it's made whole, so held
+ * twice over with its bases. What a push brings without the isolate's place for a large one (GIT_PUSH_SMALL,
+ * backend/body.ts, kept equal by tests/unit/codestorage-body.test.ts). The server says no-thin, so git sends none.
+ */
+export const THIN_MAX = 12 * 1024 * 1024;
 
 /**
  * Where a repository keeps its answers about commits (rows' last commits, activity, languages) across restarts: the
@@ -764,7 +770,7 @@ export class Repo<F extends GitFs = GitFs> {
       const o = await this.readObject(oid).catch(() => undefined);
       return o && { type: o.type as ObjectType, bytes: o.bytes };
     };
-    const { pack: whole, idx, entries } = await indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, external });
+    const { pack: whole, idx, entries } = await indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, thinMax: THIN_MAX, external });
     // The pack first: git and isomorphic-git find a pack by its index.
     const name = `pack-${hex(whole.subarray(whole.length - 20))}`;
     const file = `${GITDIR}/objects/pack/${name}`;

@@ -317,6 +317,11 @@ export async function objectsToSend(repo: Repo<SqlFs>, store: PackObjects, wants
   for (const w of wants) {
     let i = oids.addHex(w);
     for (let k = 0; k < 16; k++) {
+      // A blob (a tag's, or one wanted by id) is sent as it's stored, never read: one past OBJECT_MAX can't be.
+      if (store.typeOf(oids.hex(i)) === "blob") {
+        send(i);
+        break;
+      }
       const o = await objectOf(repo, store, oids.hex(i));
       spend(WALK_COST);
       if (o.type === "commit") {
@@ -364,6 +369,8 @@ export async function objectsToSend(repo: Repo<SqlFs>, store: PackObjects, wants
       const t = stack.pop()!;
       if (flags()[t] & (mark | skip)) continue;
       flags()[t] |= mark;
+      // A tree's entry that says it's a tree but names a blob: marked, not read (see the wants above).
+      if (store.typeOf(oids.hex(t)) === "blob") continue;
       const o = await objectOf(repo, store, oids.hex(t));
       spend(WALK_COST);
       if (o.type !== "tree") continue;

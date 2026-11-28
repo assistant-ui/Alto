@@ -468,7 +468,8 @@ type Held = Base & { refs: number; whole?: Uint8Array };
  * whole blob, which may be `blobMax` (default `max`): one past `max` is named as it inflates and never held, so a
  * delta on it is refused. No chain of deltas is deeper than DEPTH_MAX; a larger object, a deeper chain, a pack that
  * makes more than `budget` (see the top), or one that's malformed throws PackError. A thin pack's deltas build on
- * objects `external` finds, at most `max` bytes of them in all. Besides the object being made and its base, objects stay in memory for deltas to build on up
+ * objects `external` finds, at most `max` bytes of them in all, and only in a pack of at most `thinMax` bytes: a thin
+ * pack is made whole, so it's held twice over, with its bases besides. Besides the object being made and its base, objects stay in memory for deltas to build on up
  * to `keep` bytes (default `max`); one let go is made again when a delta needs it. `objects` is how many it holds,
  * `spent` what it made, as the budget counts it, and `allocated` the bytes of buffers it set aside for objects of
  * POOL_MIN and more.
@@ -479,9 +480,10 @@ export async function indexPack(
     max,
     blobMax = max,
     external,
+    thinMax = Infinity,
     keep = max,
     budget = PACK_BUDGET,
-  }: { max: number; blobMax?: number; external: (oid: string) => Promise<Base | undefined>; keep?: number; budget?: number },
+  }: { max: number; blobMax?: number; external: (oid: string) => Promise<Base | undefined>; thinMax?: number; keep?: number; budget?: number },
 ): Promise<{ pack: Uint8Array; idx: Uint8Array; objects: number; spent: number; allocated: number; entries: PackEntries }> {
   if (pack.byteLength < 32 || pack[0] !== 0x50 || pack[1] !== 0x41 || pack[2] !== 0x43 || pack[3] !== 0x4b) throw bad("no PACK header");
   const head = new DataView(pack.buffer, pack.byteOffset, 12);
@@ -740,6 +742,7 @@ export async function indexPack(
   let fixedBytes = 0;
   /** `oid` from the repository, if it holds it: at most OUTSIDE_MAX looks a pack, each counted, and at most `max` bytes of what they find. */
   const lookUp = async (oid: string): Promise<Held | undefined> => {
+    if (pack.byteLength > thinMax) throw new PackError(`a thin pack is at most ${mb(thinMax, Math.floor)} here: push it whole (without --thin)`);
     if (++lookups > OUTSIDE_MAX) throw new PackError(`this pack's deltas look for objects outside it more than ${OUTSIDE_MAX} times: push it whole (without --thin)`);
     spend(0, 1);
     const got = await external(oid);
@@ -967,9 +970,14 @@ export async function indexPack(
       return whole.subarray(at, at + 20);
     },
   };
-  // What the pool holds goes now: `entries` lives on while the pack is stored, and with it everything this call's
-  // closures share, the pool's free buffers (up to 2 × `max`) among them.
+  // What the pool and the walk hold goes now: `entries` lives on while the pack is stored, and with it everything this
+  // call's closures share: the pool's free buffers (up to 2 × `max`), the objects kept and held for deltas (up to
+  // `keep`), a thin pack's bases from the repository, the window.
   pool.drain();
+  kept.clear();
+  holding.clear();
+  fixes.clear();
+  window = undefined;
   return { pack: whole, idx: out, objects: u, spent, allocated: pool.allocated, entries };
 }
 

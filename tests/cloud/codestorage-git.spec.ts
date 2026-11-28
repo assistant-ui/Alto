@@ -368,8 +368,10 @@ test("a gzip bomb is refused at the cap with the Worker's memory flat, to a fetc
     // Other tests share this workerd, so the margin is wide; a bomb inflated whole is four times this.
     expect(m.grew, `${route}: workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`).toBeLessThan(256);
   }
-  // From the open web, with the repository's own token: refused too (as the address's 401).
-  expect((await send("git-upload-pack", bomb, `Basic ${btoa(`git:${token}`)}`)).status).toBe(401);
+  // From the open web, with the repository's own token: refused too (as the address's 401, or the connection closed on
+  // the rest of the bomb, as above).
+  const web = await send("git-upload-pack", bomb, `Basic ${btoa(`git:${token}`)}`);
+  if (!web.closed) expect(web.status).toBe(401);
   // The repository serves git as before, and nothing moved.
   const b = join(dir, `bomb-clone-${uniq()}`);
   git(dir, "clone", "-q", withToken(url, token), b);

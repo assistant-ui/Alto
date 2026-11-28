@@ -68,16 +68,21 @@ export class BodyTooSlow extends Error {
   }
 }
 
-/** How long a body may take to arrive in all, and how long it may go without a byte. */
+/** How long a body may take to arrive in all, and how long it may go without a byte. `late`: what's said past `totalMs`. */
 export interface Deadline {
   totalMs: number;
   idleMs: number;
+  late?: string;
 }
 
-/** Past `at` bytes (gunzipped), a body is read on only if `take()` says it has a place for it. */
+/**
+ * Past `at` bytes (gunzipped), a body is read on only if `take()` says it has a place for it, and then (`withinMs`)
+ * the rest must come within that long, so a slow sender holds the place briefly.
+ */
 export interface Past {
   at: number;
   take(): boolean;
+  withinMs?: number;
 }
 
 /** The body passed what may be read without a place (Past), and there was none. `head` as BodyTooLarge's. */
@@ -104,7 +109,7 @@ async function nextPart(reader: ReadableStreamDefaultReader<Uint8Array>, start: 
     clearTimeout(timer);
   }
   await reader.cancel("too slow").catch(() => {});
-  const why = Date.now() - start >= deadline.totalMs ? `took more than ${deadline.totalMs / 1000} s to arrive` : `went ${deadline.idleMs / 1000} s without a byte`;
+  const why = Date.now() - start >= deadline.totalMs ? (deadline.late ?? `took more than ${deadline.totalMs / 1000} s to arrive`) : `went ${deadline.idleMs / 1000} s without a byte`;
   throw new BodyTooSlow(`This request's body ${why}.`, head());
 }
 
@@ -156,6 +161,18 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
   /** Past `past.at`: whether it has a place, or had none (and is over). */
   let placed = false;
   let noPlace = false;
+  const start = Date.now();
+  /** `deadline`, made sooner once a place is taken (`past.withinMs`): the rest must come within it. */
+  const due = deadline && { ...deadline };
+  let tightened = false;
+  const tighten = () => {
+    tightened = true;
+    if (!due || !past?.withinMs) return;
+    const by = Date.now() - start + past.withinMs;
+    if (by >= due.totalMs) return;
+    due.totalMs = by;
+    due.late = `took more than ${past.withinMs / 1000} s to arrive past ${Math.round(past.at / (1024 * 1024))} MB`;
+  };
   /** Gzip fed since the gunzip last gave a byte back. */
   let idle = 0;
   const keep = (part: Uint8Array) => {
@@ -163,6 +180,7 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
     if (over || size + part.byteLength > max) over = true;
     else if (past && !placed && size + part.byteLength > past.at && !(placed = past.take())) over = noPlace = true;
     else if (part.byteLength) {
+      if (placed && !tightened) tighten();
       parts.push(part);
       size += part.byteLength;
     }
@@ -174,7 +192,6 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
     };
   }
   const reader = request.body.getReader();
-  const start = Date.now();
   /** The body's start as sent, for a refusal (BodyTooSlow). */
   let head = new Uint8Array();
   const headOf = () => head;
@@ -210,7 +227,7 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
   };
   try {
     for (;;) {
-      const { done, value } = await nextPart(reader, start, deadline, headOf);
+      const { done, value } = await nextPart(reader, start, due, headOf);
       if (done) {
         if (gunzip) gunzipped(new Uint8Array(), true);
         break;

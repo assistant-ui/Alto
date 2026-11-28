@@ -316,10 +316,12 @@ export class Repo extends DurableObject<Env> {
     const deadline = { totalMs: push ? HEAVY.bodyMs : HEAVY.negotiationMs, idleMs: HEAVY.idleMs };
     /** A fetch's place for a negotiation past HEAVY.negotiationSmall, or a push's past GIT_PUSH_SMALL, if it took one. */
     let place: Place | undefined;
-    const past = push ? { at: GIT_PUSH_SMALL, take: () => !!(place = largePushes.now(user)) } : { at: HEAVY.negotiationSmall, take: () => !!(place = negotiations.now(user)) };
+    const past = push
+      ? { at: GIT_PUSH_SMALL, take: () => !!(place = largePushes.now(user)), withinMs: HEAVY.largeBodyMs }
+      : { at: HEAVY.negotiationSmall, take: () => !!(place = negotiations.now(user)) };
     // Capped as it is read, gunzipped or not: a push at GIT_PUSH_MAX (past GIT_PUSH_SMALL, only in the isolate's place
-    // for a large one), a fetch's negotiation far below it (past a few KB, only in a place for it); and never slower
-    // than `deadline`. A push refused for its size is told so in git's words ("! [remote rejected] … (too big)"): the
+    // for a large one, and then within HEAVY.largeBodyMs), a fetch's negotiation far below it (past a few KB, only in a
+    // place for it); and never slower than `deadline`. A push refused for its size is told so in git's words ("! [remote rejected] … (too big)"): the
     // platform lets a little more than GIT_PUSH_MAX through (manifest.json, appos.openWeb.maxBody), so it's this that
     // refuses it, not the platform's cut, which reads to git as a wrong token.
     const read = async (): Promise<Uint8Array | Response> => {
