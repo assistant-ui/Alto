@@ -64,4 +64,4 @@ export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobEx
 export { fileBlobObjects } from "./file-blobs";
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 14;
+export const KIT_VERSION = 15;

@@ -417,6 +417,49 @@ describe("Harvest's MCP events and who caused them", () => {
     await ok(other, "post", { text: "Next" });
     expect(seen(await heard(again, resumed.cursor, 1))).toEqual([["posted", "Next", "new"]]);
   });
+
+  it("tells what changed while no MCP server listened once one does, in order: a kept item put back in New, a post, a page's mark, a return to New", async () => {
+    const db = new DatabaseSync(":memory:");
+    const before = harvest(db);
+    const nom = await connect(before, as("simon", "owner"), "s1");
+    const { cursor } = (await ok(nom, "wait_for_events", { cursor: "x.0" })) as Got;
+    const { id: going } = await ok(nom, "post", { text: "Going" });
+    await ok(nom, "mark", { id: going, status: "in-progress" });
+    const { id: kept } = await ok(nom, "post", { text: "Kept" });
+    const { id: lapsed } = await ok(nom, "post", { text: "Lapsed" });
+    await ok(nom, "mark", { id: lapsed, status: "in-progress" });
+    // As build 10 left it, kept.
+    db.prepare(`UPDATE items SET state = 'keep', mark = ? WHERE id = ?`).run(JSON.stringify({ state: "keep", note: "Worth doing.", links: [], at: 1 }), kept);
+    db.prepare(`UPDATE items SET back_at = 1 WHERE id = ?`).run(lapsed);
+
+    // The LiveWorker starts again on the same SQLite, as an upgrade does: no MCP server until the first MCP request.
+    const after = harvest(db);
+    await after.onWebhook(hook({ text: "Hooked" }));
+    await after.fetch(new Request(`https://actor.local/items/${going}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state: "park", note: "Later." }) }));
+    await after.onSchedule();
+    expect(db.prepare(`SELECT json_extract(told, '$.event') AS event FROM untold ORDER BY seq`).all().map((r) => r.event)).toEqual(["marked", "posted", "marked", "marked"]);
+
+    const again = await connect(after, as("simon", "owner"), "s1");
+    const got = await heard(again, cursor, 4);
+    expect(got.events.map((e) => [e.name, e.data.text, e.data.status, (e.data as Marked).from, e.data.changedBy, e.data.note])).toEqual([
+      ["marked", "Kept", "new", "keep", "harvest", "Was kept (Keep is gone): Worth doing."],
+      ["posted", "Hooked", "new", undefined, undefined, undefined],
+      ["marked", "Going", "park", "in-progress", "page", "Later."],
+      ["marked", "Lapsed", "new", "in-progress", "harvest", "An hour in progress with no mark."],
+    ]);
+    // Told once: nothing waits, and a later change goes out as it happens.
+    expect(db.prepare(`SELECT count(*) AS n FROM untold`).all()).toEqual([{ n: 0 }]);
+    await after.onWebhook(hook({ text: "Live" }));
+    expect(seen(await heard(again, got.cursor, 1))).toEqual([["posted", "Live", "new"]]);
+  });
+
+  it("keeps the newest 1,000 changes while no MCP server listens, as many as the server keeps of an event", async () => {
+    const db = new DatabaseSync(":memory:");
+    const file = harvest(db);
+    for (let i = 0; i < 1001; i++) await file.onWebhook(hook({ text: `item ${i}` }));
+    const rows = db.prepare(`SELECT json_extract(told, '$.item.text') AS text FROM untold ORDER BY seq`).all().map((r) => r.text);
+    expect([rows.length, rows[0], rows.at(-1)]).toEqual([1000, "item 1", "item 1000"]);
+  });
 });
 
 describe("until", () => {

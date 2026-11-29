@@ -5,6 +5,8 @@
 // `pnpm docs:publish` (scripts/docs-publish.mjs).
 import { readdirSync, readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
 import { Marked } from "marked";
 import { defineConfig, type Plugin } from "vite";
 import { DOCUMENT_TOOL_DEFS, TOOL_DEFS } from "../../src/lib/tool-defs.ts";
@@ -214,7 +216,8 @@ function docs(): Plugin {
 export default defineConfig({
   root,
   base: "/",
-  plugins: [docs()],
+  // React and Tailwind v4, as the store apps build (apps/static-app.vite.ts): the page draws with appos-ui.
+  plugins: [react(), tailwindcss(), docs()],
   server: { port: 10062, strictPort: true, host: "127.0.0.1" },
   build: { outDir: resolve(root, "dist"), emptyOutDir: true },
 });

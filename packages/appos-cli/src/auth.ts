@@ -2,17 +2,19 @@
  * Sign-in. A board lives on a host, and the board's URL names it: the CLI signs in with that host and nobody else.
  * Every appOS host serves the same door for a CLI (appOS docs/host-contract.md, "People" and "Clients"):
  * - the device grant (`/api/auth/device/*`) on the host's own origin, so the person approves the code where the host
- *   says (`aui-auth/cli` with the host's origin as client, audience and app);
+ *   says (`aui-auth/cli` with the host's origin as client and app, and as audience, except on a personal host: `auth`);
  * - the issuer whose userinfo names the person: the one the host's `/.well-known/oauth-protected-resource` lists
  *   (RFC 9728, `authorization_servers`), else the host itself (a personal host is its own provider);
  * - `POST <host>/api/cloud/cli/token`, which trades the device access token for an app token for one actor.
- * Logins are kept per issuer and host in `~/.config/aui/credentials/` (0600); app tokens last an hour, so one is cached
- * per board and replaced five minutes before it expires. The device access token lasts ten minutes and is renewed with
- * the refresh token, which rotates on every use; `guardRefresh` keeps a renewal from ending a login it shouldn't.
+ * Logins are kept in `~/.config/aui/credentials/` (0600), per issuer and host, and on a personal host per app (`auth`);
+ * app tokens last an hour, so one is cached per board and replaced five minutes before it expires. The device access
+ * token lasts ten minutes and is renewed with the refresh token, which rotates on every use; `guardRefresh` keeps a
+ * renewal from ending a login it shouldn't.
  *
  * A local development board (`board dev-server`) takes no sign-in: the entry names the member to act as.
  */
-import { cli } from "aui-auth/cli";
+import { existsSync } from "node:fs";
+import { cli, defaultCredentialsFile } from "aui-auth/cli";
 import { cachedToken, hostIssuer, saveHostIssuer, saveToken, type BoardEntry } from "./config.ts";
 
 const REFRESH_BEFORE_MS = 5 * 60_000;
@@ -25,6 +27,22 @@ export const isLoopback = (url: string) => {
 
 /** A host's origin from a board's URL, or from the host's own URL. */
 export const hostOf = (url: string) => new URL(url).origin;
+
+/** The Board's app in appOS. */
+export const BOARD_APP = "did:web:assistant-ui.com:apps:board";
+
+/** The app a URL names: an actor's CLI URL's (`…/api/cloud/cli/app/<DID>/…`) or a page's (`/a/<DID>/…`); else the Board. */
+export function appIn(url: string): string {
+  const path = new URL(url).pathname;
+  const named = /\/api\/cloud\/cli\/app\/([^/]+)/.exec(path) ?? /^\/a\/([^/]+)\//.exec(path);
+  try {
+    const did = named ? decodeURIComponent(named[1]!) : "";
+    if (did.startsWith("did:")) return did;
+  } catch {
+    // Not a DID: the Board's.
+  }
+  return BOARD_APP;
+}
 
 /** Where a device access token becomes an app token: the CLI door beside the board's URL, else at the host's root. */
 export function tokenRoute(url: string): string {
@@ -95,10 +113,39 @@ export function guardRefresh(host: string, fetcher: typeof fetch = fetch, sleep:
   }) as typeof fetch;
 }
 
-/** The sign-in for one host (`aui-auth/cli`), its issuer as last discovered (or discovered now). */
-export async function auth(host: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>) {
+/**
+ * The sign-in (`aui-auth/cli`) for the host of a URL, and the app the URL names (`appIn`), the host's issuer as last
+ * discovered (or discovered now). In the cloud one sign-in serves every app on the host. A host that is its own provider
+ * (a personal host) signs a CLI in as an agent for one app (appOS docs/host-contract.md, "People"), so there the CLI
+ * keeps one sign-in per app and names the app as the grant's resource, which the host's approve page shows. The one
+ * sign-in kept for such a host before still answers for an app that has none of its own, until it gets one (the host
+ * refuses it for any app but its own: `bearer`). Signing out ends the sign-in that answers for the app.
+ */
+export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>) {
+  const host = hostOf(url);
   const issuer = hostIssuer(host) ?? (await discoverIssuer(host, fetcher));
-  return cli({ issuer, clientId: host, audience: host, app: host, fetch: guardRefresh(host, fetcher, sleep), ...(sleep && { sleep }) });
+  const options = { issuer, clientId: host, app: host, fetch: guardRefresh(host, fetcher, sleep), ...(sleep && { sleep }) };
+  const hostWide = cli({ ...options, audience: host });
+  if (issuer !== host) return hostWide;
+  const app = appIn(url);
+  const file = defaultCredentialsFile(issuer, `${host} ${app}`);
+  const own = cli({ ...options, audience: app, file });
+  const current = () => (existsSync(file) ? own : hostWide);
+  return {
+    login: (...args: Parameters<typeof own.login>) => own.login(...args),
+    token: () => current().token(),
+    whoami: () => current().whoami(),
+    logout: () => current().logout(),
+  };
+}
+
+/**
+ * What to sign in at for a URL (`board login <it>`): its host, where one sign-in serves every app (a host that names
+ * another provider) or for the Board; else, on a personal host, the URL itself, whose app the sign-in is for.
+ */
+export function signInAt(url: string): string {
+  const host = hostOf(url);
+  return (hostIssuer(host) ?? host) !== host || appIn(url) === BOARD_APP ? host : url;
 }
 
 /**
@@ -127,13 +174,13 @@ export class SignedOut extends Error {
 }
 
 /** Signed out because the host refused to renew the login just now. */
-const ended = (host: string) => new SignedOut(host, `${host} ended this sign-in: it refused to renew it. Sign in again: board login ${host}`);
+const ended = (url: string) => new SignedOut(hostOf(url), `${hostOf(url)} ended this sign-in: it refused to renew it. Sign in again: board login ${signInAt(url)}`);
 
-/** The device login's access token for a host, renewed when due: what the host's own CLI routes take. */
-export async function deviceToken(host: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
-  const login = await auth(host, fetcher, sleep);
+/** The device login's access token for a URL's host and app (`auth`), renewed when due: what the host's CLI routes take. */
+export async function deviceToken(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
+  const login = await auth(url, fetcher, sleep);
   const access = await unstoppable(() => login.token());
-  if (!access) throw refusedHosts.has(host) ? ended(host) : new SignedOut(host);
+  if (!access) throw refusedHosts.has(hostOf(url)) ? ended(url) : new SignedOut(signInAt(url));
   return access;
 }
 
@@ -146,13 +193,17 @@ export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, s
   const cached = cachedToken(entry.url);
   if (cached && cached.expiresAt - REFRESH_BEFORE_MS > Date.now()) return cached.token;
   const host = hostOf(entry.url);
-  const access = await deviceToken(host, fetcher, sleep);
+  const access = await deviceToken(entry.url, fetcher, sleep);
   const response = await fetcher(tokenRoute(entry.url), {
     method: "POST",
     headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
     body: JSON.stringify({ url: entry.url }),
   });
-  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: board login ${host}`);
+  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: board login ${signInAt(entry.url)}`);
+  // A personal host's sign-in is for one app: the one kept for the host before may be another app's.
+  if (response.status === 403 && ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "wrong-app") {
+    throw new SignedOut(host, `Not signed in to ${host} for this app. Run: board login ${signInAt(entry.url)}`);
+  }
   if (!response.ok) throw new Error(`${host} refused a token for this board (${response.status}): ${(await response.text()).slice(0, 200)}`);
   const body = (await response.json()) as { token?: string; expiresAt?: number | string; expires_in?: number };
   if (!body.token) throw new Error(`${host}'s token answer has no token.`);

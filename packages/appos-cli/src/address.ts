@@ -10,11 +10,11 @@
  * the address, and the CLI prints a board by its prefix and name.
  */
 import { Usage } from "./args.ts";
-import { SignedOut, deviceToken } from "./auth.ts";
+import { BOARD_APP, SignedOut, deviceToken } from "./auth.ts";
 import { boards, saveBoards } from "./config.ts";
 
-/** The Board's app in appOS: an address must name one of its files. */
-export const BOARD_APP = "did:web:assistant-ui.com:apps:board";
+// An address must name one of the Board's files.
+export { BOARD_APP };
 
 export const NO_BOARD_THERE = "No board at that address you can open.";
 

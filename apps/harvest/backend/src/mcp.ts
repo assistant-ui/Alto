@@ -26,6 +26,8 @@
 // as the caller. Its state is empty: the items live in the file's SQLite (items.ts) and the page reads them over REST.
 // Events live there too (appos-statewire's mcpEventStore), so a cursor resumes after the LiveWorker restarts or
 // upgrades. A post or a mark names its caller (`by`), so the MCP session that made it doesn't hear it back.
+// A change made while this server isn't built (it is built on the file's first MCP request, and a restart or an
+// upgrade starts the file without it), a migration's too, waits in the file's SQLite and goes out once it is (index.ts).
 //
 // Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
@@ -35,21 +37,23 @@ import { statewireMcp, type AppOSAuth } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents, type StatewireMcp } from "statewire/mcp";
 import { tool } from "toolport";
-import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, STATES, originOf, parseMark, type From, type Items, type Listed, type Mark, type Marked } from "./items";
+import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, STATES, originOf, parseMark, type From, type Items, type Listed, type Mark, type Told } from "./items";
 
 /** The file as the MCP server reads and writes it. Harvest (index.ts) gives it. */
 export interface HarvestFile {
   items: Items;
   /** Where the events are kept (appos-statewire's mcpEventStore). */
   events: StatewireMcp.EventStore;
-  /** Adds an item, and tells onPosted's listeners when it is new, with `by`. */
+  /** Adds an item, and tells onTold's listeners when it is new, with `by`. */
   add(post: { text: string; from: From }, by: StatewireHost.Caller): { id: string; added: boolean };
-  /** Each new item, through either door, with the caller of the command that posted it; returns the function that stops it. */
-  onPosted(listener: (item: Listed, by?: StatewireHost.Caller) => void): () => void;
-  /** An agent's triage (items.ts Items.mark), and tells onMarked's listeners, with `by`. false when there is no such item. */
+  /** An agent's triage (items.ts Items.mark), and tells onTold's listeners, with `by`. false when there is no such item. */
   mark(id: string, mark: Omit<Mark, "at">, by: StatewireHost.Caller): boolean;
-  /** Each status change, through any door, and each return to New, with the caller of the command that marked it; returns the function that stops it. */
-  onMarked(listener: (item: Marked, by?: StatewireHost.Caller) => void): () => void;
+  /**
+   * Each change in the order it happened: a new item through either door, a status change through any door, a return
+   * to New, with the caller of the command that made it. A new listener first hears what changed while none listened.
+   * Returns the function that stops it.
+   */
+  onTold(listener: (told: Told, by?: StatewireHost.Caller) => void): () => void;
 }
 
 /** A page of `list` holds whole items while its JSON fits in this, which an agent reads into its context. An item longer than that comes alone and cut (`size` says how long it is). */
@@ -104,14 +108,13 @@ const HarvestHost = resource((file: HarvestFile) => {
     description: `A new item arrived, posted here or through the file's webhook URL: the item as list shows it, with its text's first ${PREVIEW_CHARS} characters (list has the rest).`,
     payload: ITEM,
   });
-  const { emit } = posted;
-  useEffect(() => file.onPosted((item, by) => emit(item, by && { by })), [file, emit]);
   const marked = useMcpEvent({
     description: `An item's status was set, on the page, through the file's webhook URL or with mark, or Harvest put it back to New (in-progress an hour with no mark, or a snooze over: changedBy "harvest"): the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters, and from, the status before.`,
-    payload: { ...ITEM, properties: { ...ITEM.properties, from: { type: "string", enum: STATES, description: "Its status before." } }, required: [...ITEM.required, "from"] },
+    payload: { ...ITEM, properties: { ...ITEM.properties, from: { type: "string", enum: [...STATES, "keep"], description: "Its status before (keep: an item kept before Keep went away, back in New)." } }, required: [...ITEM.required, "from"] },
   });
+  const { emit: emitPosted } = posted;
   const { emit: emitMarked } = marked;
-  useEffect(() => file.onMarked((item, by) => emitMarked(item, by && { by })), [file, emitMarked]);
+  useEffect(() => file.onTold((told, by) => (told.event === "posted" ? emitPosted(told.item, by && { by }) : emitMarked(told.item, by && { by }))), [file, emitPosted, emitMarked]);
 
   const commands = useStatewireCommands({
     /** A new item, its card and where it came from (repo, commit, run, cwd) the caller's word. Answers its id. */

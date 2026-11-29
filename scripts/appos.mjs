@@ -35,7 +35,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { homedir, hostname } from "node:os";
+import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { ReadStream, isatty } from "node:tty";
 import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
@@ -1098,10 +1098,11 @@ const GIT_LOCK_WAIT_MS = GIT_CONSENT_MS + 2 * 60_000;
 const GIT_LOCK_REUSED_MS = 60 * 60_000;
 /** A lock with no pid yet (its helper died between creating it and writing it) is taken over past this. */
 const GIT_LOCK_BLANK_MS = 10_000;
-/** A registration that never led to a token is registered again after this (appOS drops an unused one after a day). */
-const GIT_UNUSED_CLIENT_MS = 20 * 3600_000;
-/** The redirect URI it registers. appOS lets a native client's loopback URI take any port (RFC 8252 §7.3). */
-const GIT_REDIRECT = "http://127.0.0.1/callback";
+/**
+ * The helper's client_id: appOS's own git client, built into its OAuth server (cloud/oauth.ts, APPOS_CLIENTS), whose
+ * redirect URI is http://127.0.0.1/callback at any port (RFC 8252 §7.3).
+ */
+const GIT_CLIENT_ID = "appos-git";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 class GitError extends Error {}
@@ -1349,45 +1350,6 @@ function entryFrom(target, as, clientId, body) {
   };
 }
 
-/**
- * The OAuth client this helper is to appOS. $APPOS_GIT_CLIENT_ID names a client metadata document; without it the
- * helper registers itself once per appOS (RFC 7591), which appOS's consent page shows as unverified.
- */
-async function gitClient(as) {
-  if (process.env.APPOS_GIT_CLIENT_ID) return { client_id: process.env.APPOS_GIT_CLIENT_ID };
-  const file = join(gitDir(), "clients.json");
-  const all = readJson(file) ?? {};
-  const known = all[as.issuer];
-  if (typeof known?.client_id === "string" && (known.used || Date.now() - known.registered < GIT_UNUSED_CLIENT_MS)) return { ...known, file };
-  if (!as.registration_endpoint) throw new GitError(`${as.issuer} takes no registrations; set APPOS_GIT_CLIENT_ID to a client metadata document.`);
-  const name = hostname().replace(/\.local$/i, "");
-  const res = await gitFetch(as.registration_endpoint, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({
-      client_name: name ? `git on ${name}` : "git",
-      redirect_uris: [GIT_REDIRECT],
-      grant_types: ["authorization_code", "refresh_token"],
-      response_types: ["code"],
-      token_endpoint_auth_method: "none",
-      application_type: "native",
-      appos_via: "git",
-    }),
-  });
-  const body = await res.json().catch(() => null);
-  if (!res.ok || typeof body?.client_id !== "string") throw new GitError(`appOS didn't register this helper: ${body?.error_description ?? res.status}`);
-  const record = { client_id: body.client_id, registered: Date.now() };
-  writePrivate(file, `${JSON.stringify({ ...(readJson(file) ?? {}), [as.issuer]: record })}\n`);
-  return { ...record, file };
-}
-
-/** Notes that a registration led to a token: appOS keeps it from then on. */
-function markUsed(client, issuer) {
-  const all = client.file && !client.used ? readJson(client.file) : undefined;
-  if (all?.[issuer]?.client_id !== client.client_id) return;
-  writePrivate(client.file, `${JSON.stringify({ ...all, [issuer]: { ...all[issuer], used: true } })}\n`);
-}
-
 const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const sameSecret = (a, b) => typeof a === "string" && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -1495,7 +1457,6 @@ function canOpenBrowser() {
 
 /** Signs in to one file: the person allows git on appOS's page, then the code becomes tokens. */
 async function gitSignIn(target, as) {
-  const client = await gitClient(as);
   const verifier = b64url(crypto.randomBytes(32));
   const state = b64url(crypto.randomBytes(24));
   const back = await loopback(state, as.issuer);
@@ -1504,7 +1465,7 @@ async function gitSignIn(target, as) {
     const url = new URL(as.authorization_endpoint);
     const query = {
       response_type: "code",
-      client_id: client.client_id,
+      client_id: GIT_CLIENT_ID,
       redirect_uri: redirect,
       code_challenge: b64url(crypto.createHash("sha256").update(verifier).digest()),
       code_challenge_method: "S256",
@@ -1517,10 +1478,9 @@ async function gitSignIn(target, as) {
     if (canOpenBrowser()) openInBrowser(url.href);
     else pasted = pastedRedirect(back);
     const code = await back.code.finally(() => pasted.close());
-    const t = await gitTokenRequest(as, { grant_type: "authorization_code", code, client_id: client.client_id, redirect_uri: redirect, code_verifier: verifier, resource: target.resource });
+    const t = await gitTokenRequest(as, { grant_type: "authorization_code", code, client_id: GIT_CLIENT_ID, redirect_uri: redirect, code_verifier: verifier, resource: target.resource });
     if (!t.ok) throw new GitError(`appOS didn't sign git in: ${t.description || t.error}`);
-    markUsed(client, as.issuer);
-    return entryFrom(target, as, client.client_id, t.body);
+    return entryFrom(target, as, GIT_CLIENT_ID, t.body);
   } finally {
     back.close();
   }

@@ -129,7 +129,8 @@ or a hook after it prove nothing: a session can die at any moment, and an agent 
 
 ## 8. Trust
 
-- **Sign-in:** device login per host, as today. Per-file OAuth grants (docs/oauth.md) come later, once they work
+- **Sign-in:** device login per host, and per app on a personal host, where a login is an agent's for one app
+  (docs/host-contract.md, "People"). Per-file OAuth grants (docs/oauth.md) come later, once they work
   over SSH.
 - **One trust list per machine,** for every app: `~/.config/appos/devices.json`. No backend adds to it.
 - **Devices:** the appOS shell you write from holds a WebCrypto key it can't export and signs your messages for

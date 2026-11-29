@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { defaultCredentialsFile } from "aui-auth/cli";
-import { SignedOut, bearer, discoverIssuer, forgetToken, tokenRoute } from "./auth.js";
+import { BOARD_APP, SignedOut, auth, bearer, deviceToken, discoverIssuer, forgetToken, tokenRoute } from "./auth.js";
 import { BoardClient } from "./client.js";
 import { saveHostIssuer } from "./config.js";
 
@@ -86,13 +86,14 @@ test("the token route is beside the board's URL; the issuer is the one the host 
 
 // A host whose renewals this test plays: device access tokens that live seconds, a refresh token that rotates on use.
 const REFRESH = `${HOST}/api/auth/device/token`;
-const credentials = () => {
+const credentialsAt = (file: string) => {
   try {
-    return JSON.parse(readFileSync(defaultCredentialsFile(ISSUER, HOST), "utf8")) as { tokens: { accessToken: string; refreshToken: string } };
+    return JSON.parse(readFileSync(file, "utf8")) as { tokens: { accessToken: string; refreshToken: string } };
   } catch {
     return null;
   }
 };
+const credentials = () => credentialsAt(defaultCredentialsFile(ISSUER, HOST));
 const signInShortLived = (refreshToken: string) => {
   forgetToken({ url: ACTOR, name: "" });
   const file = defaultCredentialsFile(ISSUER, HOST);
@@ -196,4 +197,61 @@ test("a renewal under way finishes and is saved before a stop signal ends the pr
   const [, signal] = (await once(child, "exit")) as [number | null, NodeJS.Signals | null];
   assert.equal(signal, "SIGTERM", "the signal still ends it");
   assert.equal(credentials()?.tokens.refreshToken, "r1", "after the rotated refresh token was saved");
+});
+
+// A personal host (its own provider): a CLI there signs in as an agent for one app, so it keeps one sign-in per app.
+const MINI = "https://mini.example";
+const BOARD_ACTOR = `${MINI}/api/cloud/cli/app/${encodeURIComponent(BOARD_APP)}/actor/Board-abc`;
+const HARVEST = "did:web:apps.example:harvest";
+const HARVEST_ACTOR = `${MINI}/api/cloud/cli/app/${encodeURIComponent(HARVEST)}/actor/Harvest-abc`;
+function personalHost() {
+  const asked: string[] = [];
+  let n = 0;
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const form = new URLSearchParams(typeof init?.body === "string" || init?.body instanceof URLSearchParams ? init.body.toString() : "");
+    if (url === `${MINI}/api/auth/device/code`) {
+      asked.push(form.get("resource") ?? "");
+      return Response.json({ device_code: `dc-${asked.length}`, user_code: "BCDF-GHJK", verification_uri: `${MINI}/device`, expires_in: 600, interval: 0 });
+    }
+    if (url === `${MINI}/api/auth/device/token`) return Response.json({ access_token: `device-for-${form.get("resource")}-${++n}`, refresh_token: `r${n}`, token_type: "Bearer", expires_in: 600 });
+    if (url === `${MINI}/api/auth/device/revoke`) return new Response(null, { status: 200 });
+    if (url === `${MINI}/api/auth/oauth2/userinfo`) return Response.json({ sub: "u1", name: "Ada" });
+    // The sign-in from before is the Board's: the host refuses it for another app.
+    if (url === `${MINI}/api/cloud/cli/token` && new Headers(init?.headers).get("authorization") === "Bearer device-before" && String(init?.body).includes("Harvest")) return Response.json({ error: "wrong-app", message: "This sign-in is for Board only." }, { status: 403 });
+    if (url === `${MINI}/api/cloud/cli/token`) return Response.json({ token: `app-for-${new Headers(init?.headers).get("authorization")}`, expiresAt: Date.now() + 3_600_000 });
+    return new Response("unexpected", { status: 500 });
+  }) as typeof fetch;
+  return { asked, fetcher };
+}
+
+test("on a personal host each app has its own sign-in, which names the app; the host's one from before answers until then", async () => {
+  saveHostIssuer(MINI, MINI);
+  const { asked, fetcher } = personalHost();
+  // Signed in the way a CLI was before: one sign-in for the host.
+  const before = defaultCredentialsFile(MINI, MINI);
+  mkdirSync(dirname(before), { recursive: true });
+  writeFileSync(before, JSON.stringify({ user: { sub: "u1", name: "Ada" }, tokens: { accessToken: "device-before", refreshToken: "r", idToken: null, accessTokenExpiresAt: Date.now() + 3_600_000 } }));
+  assert.equal(await bearer({ url: BOARD_ACTOR, name: "" }, fetcher, quick), "app-for-Bearer device-before");
+  // ...for its own app; another app's URL is told to sign in for that app.
+  await assert.rejects(bearer({ url: HARVEST_ACTOR, name: "" }, fetcher, quick), (error) => error instanceof SignedOut && error.message === `Not signed in to ${MINI} for this app. Run: board login ${HARVEST_ACTOR}`);
+
+  // A sign-in for the Board (the host alone names it) asks for the Board, and is kept beside the one from before.
+  await (await auth(MINI, fetcher, quick)).login(() => {});
+  await (await auth(HARVEST_ACTOR, fetcher, quick)).login(() => {});
+  assert.deepEqual(asked, [BOARD_APP, HARVEST]);
+  forgetToken({ url: BOARD_ACTOR, name: "" });
+  forgetToken({ url: HARVEST_ACTOR, name: "" });
+  assert.equal(await bearer({ url: BOARD_ACTOR, name: "" }, fetcher, quick), `app-for-Bearer device-for-${BOARD_APP}-1`);
+  assert.equal(await bearer({ url: HARVEST_ACTOR, name: "" }, fetcher, quick), `app-for-Bearer device-for-${HARVEST}-2`);
+  assert.ok(credentialsAt(before), "the sign-in from before stays");
+
+  // Signing out of an app ends its own sign-in, then the one from before; the other app's goes on.
+  await (await auth(BOARD_ACTOR, fetcher, quick)).logout();
+  assert.ok(credentialsAt(before), "the sign-in from before answers again");
+  await (await auth(BOARD_ACTOR, fetcher, quick)).logout();
+  assert.equal(await (await auth(BOARD_ACTOR, fetcher, quick)).whoami(), null);
+  assert.equal(credentialsAt(before), null);
+  assert.equal((await (await auth(HARVEST_ACTOR, fetcher, quick)).whoami())?.name, "Ada");
+  await assert.rejects(deviceToken(BOARD_ACTOR, fetcher, quick), (error) => error instanceof SignedOut && error.message === `Not signed in to ${MINI}. Run: board login ${MINI}`);
 });

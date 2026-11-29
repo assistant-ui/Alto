@@ -3,7 +3,9 @@
 // token, DPoP key and who signed in, and the default host, kept in the shell's
 // IndexedDB on the dashboard origin. App frames run on their own origins and
 // never read them; requests to a host go from this page (host-client.ts).
-// Every saved host is registered with the LiveWorker router.
+// Every saved host is registered with the LiveWorker router, and its sign-in
+// metadata read again, for whether it says it's always on (a server, not a
+// device: the New dialog's rule, hosts.ts isServerHost).
 //
 // The appOS cloud can be the default too, as "cloud", but its account is the
 // appOS Cloud sign-in (src/lib/cloud.ts), not added or removed here.
@@ -75,7 +77,12 @@ function register({ hosts, default: def }: SavedHosts) {
   unregister.clear();
   for (const h of hosts) {
     try {
-      unregister.set(h.id, registerLiveWorkerHost(new LiveWorkerHostClient(h)));
+      const client = new LiveWorkerHostClient(h);
+      unregister.set(h.id, registerLiveWorkerHost(client));
+      discoverHost(client.origin).then(
+        (signIn) => void (client.alwaysOn = signIn.alwaysOn),
+        () => {},
+      );
     } catch {
       /* a stored host this build can't read: left out */
     }

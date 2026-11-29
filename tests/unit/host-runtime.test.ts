@@ -252,6 +252,26 @@ describe("a host with one account (singleUserAuth)", () => {
     expect((await refresh(refreshed.refresh_token)).status).toBe(400);
   });
 
+  it("a CLI that names its app (the grant's resource) is approved for that app only", async () => {
+    const { auth, fetcher } = make();
+    const file = join(mkdtempSync(join(tmpdir(), "appos-auth-")), "credentials.json");
+    const client = cli({ issuer: ORIGIN, clientId: ORIGIN, audience: APP, app: ORIGIN, fetch: fetcher, file, sleep: async () => {} });
+    await client.login(async (authorization) => {
+      const code = (authorization as { userCode: string }).userCode;
+      expect(await auth.pending(code)).toMatchObject({ app: APP });
+      expect(await auth.approve(code, { agent: "nom", app: "did:web:apps.example:harvest" })).toBe(false);
+      expect(await auth.approve(code, NOM)).toBe(true);
+    });
+    expect(await auth.verify((await client.token())!)).toMatchObject({ login: { agent: "nom", app: APP } });
+    // A CLI from before names the host's origin, which is no app: the owner picks one.
+    const post = (body: Record<string, string>) => fetcher(`${ORIGIN}/api/auth/device/code`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) });
+    for (const resource of [ORIGIN, "did:nope", ""]) {
+      const made = (await (await post({ resource })).json()) as { user_code: string };
+      expect(await auth.pending(made.user_code)).not.toHaveProperty("app");
+      expect(await auth.approve(made.user_code, { agent: "nom", app: "did:web:apps.example:harvest" })).toBe(true);
+    }
+  });
+
   it("each login is its own: listed, revoked by id (its access tokens with it), the others untouched", async () => {
     const { auth, fetcher, kv } = make();
     const post = (path: string, body: Record<string, string>) => fetcher(`${ORIGIN}/api/auth${path}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) });

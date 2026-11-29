@@ -193,23 +193,24 @@ async function attachFile(argv: string[], io: Out): Promise<number | undefined> 
   const as = argv[argv.indexOf("--as") + 1];
   const named = argv.includes("--as") ? as : undefined;
   if (argv.includes("--as") && (!as || as.startsWith("--"))) throw new Usage("--as takes a name: appos attach <url> --as <name>.");
-  // Signed out of the file's host: the Board module's sign-in (appos login <host>), then once more.
-  const signedIn = async <T>(work: () => Promise<T>): Promise<T> => {
+  // Signed out of the file's host (on a personal host, for its app): the Board module's sign-in (appos login <url>), then
+  // once more.
+  const signedIn = async <T>(at: string, work: () => Promise<T>): Promise<T> => {
     try {
       return await work();
     } catch (error) {
       if (!(error instanceof SignedOut)) throw error;
-      if ((await board(["login", new URL(url).origin], io)) !== 0) throw error;
+      if ((await board(["login", at], io)) !== 0) throw error;
       return work();
     }
   };
   // Not one this can look up (a dev board, a host from before the lookup): the Board module's attach says what it is.
-  const found = await signedIn(() => lookupFile(url)).catch((error: unknown) => {
+  const found = await signedIn(url, () => lookupFile(url)).catch((error: unknown) => {
     if (error instanceof SignedOut) throw error;
     return undefined;
   });
   if (!found || isBoard(found.app)) return undefined;
-  const surface = await signedIn(() => surfaceOf(found.url));
+  const surface = await signedIn(found.url, () => surfaceOf(found.url));
   if (!surface) throw new Usage(`That file's app serves no agent surface (GET <file>/agent): nothing for an agent to attach to.`);
   if (surface.surface === "cli" && surface.command === "board") return undefined;
   const command = named ?? (surface.surface === "cli" ? surface.command : undefined) ?? commandOf(found.app);

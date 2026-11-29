@@ -81,7 +81,7 @@ test("shows the hosts, then a host's files; rename, delete, and double-click ope
 
   // List view: kind, size and opened columns.
   await files.getByRole("button", { name: "List" }).click();
-  await expect(files.locator(".pane.list")).toBeVisible();
+  await expect(here).toHaveAttribute("data-layout", "list");
 
   // On a wide screen the file opens beside Files, in the side window.
   await here.getByRole("option", { name: /Todo/ }).dblclick();

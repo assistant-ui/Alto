@@ -149,6 +149,12 @@ export function capRole(cap: Role, now: Role): Role {
 
 // --- Clients
 
+/**
+ * Where appOS knows a client from: "cimd", a Client ID Metadata Document on the client_id URL's own host; "dcr", it
+ * registered itself here; "appos", appOS's own (APPOS_CLIENTS).
+ */
+export type ClientKind = "cimd" | "dcr" | "appos";
+
 export interface ClientInfo {
   client_id: string;
   client_name: string;
@@ -156,8 +162,7 @@ export interface ClientInfo {
   logo_uri?: string;
   redirect_uris: string[];
   grant_types: string[];
-  /** "cimd": the document came from the client_id URL's own host; "dcr": the client registered itself here. */
-  kind: "cimd" | "dcr";
+  kind: ClientKind;
   /**
    * A native client (application_type "native", or none given and only loopback redirect URIs): it takes a free port
    * when it runs, so a loopback redirect URI matches at any port (RFC 8252 §7.3). A web client's match exactly.
@@ -166,6 +171,23 @@ export interface ClientInfo {
   /** appOS's extension: how this client reaches files ("mcp" when absent). */
   appos_via?: Via;
 }
+
+/**
+ * appOS's own clients, built in with fixed ids: the consent page shows them as appOS's, and Deny returns to them. Its
+ * own hosts can't publish a metadata document (clientOf), and its own tools don't register themselves. The git
+ * credential helper (scripts/appos.mjs, docs/oauth.md "git") is a native client on a loopback port.
+ */
+export const APPOS_CLIENTS: Readonly<Record<string, ClientInfo>> = {
+  "appos-git": {
+    client_id: "appos-git",
+    client_name: "git",
+    redirect_uris: ["http://127.0.0.1/callback"],
+    grant_types: ["authorization_code", "refresh_token"],
+    kind: "appos",
+    native: true,
+    appos_via: "git",
+  },
+};
 
 export class OAuthError extends Error {
   constructor(

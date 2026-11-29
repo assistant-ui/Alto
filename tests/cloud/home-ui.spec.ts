@@ -22,7 +22,7 @@ interface LiveWorker {
 }
 
 /** A host that connects at once and keeps the LiveWorkers it lists; POST /actors/<Class>?home makes its home file once. */
-async function mockHost(page: Page, host: string, liveWorkers: LiveWorker[], forApp?: string, titles: Record<string, string> = {}) {
+async function mockHost(page: Page, host: string, liveWorkers: LiveWorker[], forApp?: string, titles: Record<string, string> = {}, meta: Record<string, unknown> = {}) {
   const seen: string[] = [];
   const cors = (route: Route) => ({
     "access-control-allow-origin": route.request().headers()["origin"] ?? "*",
@@ -32,7 +32,7 @@ async function mockHost(page: Page, host: string, liveWorkers: LiveWorker[], for
   await page.route(`${host}/**`, async (route) => {
     const r = route.request();
     const url = new URL(r.url());
-    if (url.pathname === "/.well-known/oauth-authorization-server") return route.fulfill({ headers: cors(route), json: hostMetadata(host) });
+    if (url.pathname === "/.well-known/oauth-authorization-server") return route.fulfill({ headers: cors(route), json: hostMetadata(host, meta) });
     if (url.pathname === "/appos-host/authorize") {
       const back = new URL(url.searchParams.get("redirect_uri")!);
       back.searchParams.set("state", url.searchParams.get("state")!);
@@ -474,10 +474,13 @@ test("the shell's New: a folder or a new one, by keyboard too; the next dialog s
 
 test("the shell's New warns before an app that wants a server makes a file on a device: Create on server, or here anyway", { tag: "@e2e" }, async ({ page }) => {
   const repos = await app("Repos", { placement: "server", extension: "repo" });
-  // mini.test is a device by its name (a special-use name, like .local); the cloud is a server.
+  // mini.test doesn't say it's always on, so it's a device; box.test says so in its sign-in metadata, so it's a server
+  // like the cloud.
   await mockHost(page, "https://mini.test", []);
+  await mockHost(page, "https://box.test", [], undefined, {}, { appos_always_on: true });
   await signInToCloud(page, `pla-${Math.random().toString(36).slice(2, 10)}`);
   await addHost(page, "https://mini.test");
+  await addHost(page, "https://box.test");
   await install(page, repos.name, {}, repos);
   await (await openApps(page)).getByRole("button", { name: "Repos", exact: true }).click();
   await expect(page.locator(".app-pane.active iframe.app-frame")).toBeVisible();
@@ -488,6 +491,9 @@ test("the shell's New warns before an app that wants a server makes a file on a 
   const dialog = page.getByRole("dialog", { name: "New Repos file" });
   const note = dialog.getByRole("note");
   await expect(here(dialog)).toHaveText("appOS cloud");
+  await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await toHost(dialog, "box.test");
   await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeVisible();
   await expect(note).toHaveCount(0);
   // On a device: the warning; the default is Create on server, and Create here anyway is there too.

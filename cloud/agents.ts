@@ -12,7 +12,7 @@
 // (check), and it lives until the workspace, the Share sheet or the person losing their role ends it. The same class
 // keeps the workspace's own grants, in the person's Workspace.
 import type { Role } from "../src/lib/live-workers/model";
-import { OAUTH, capRole, newGrantId, newSecret, sha256B64, timingSafeEqual, type Via } from "./oauth";
+import { OAUTH, capRole, newGrantId, newSecret, sha256B64, timingSafeEqual, type ClientKind, type Via } from "./oauth";
 
 export interface AgentGrant {
   id: string;
@@ -21,7 +21,7 @@ export interface AgentGrant {
   /** The client: its client_id, and the name the consent page showed. */
   client: string;
   name: string;
-  kind: "cimd" | "dcr";
+  kind: ClientKind;
   via: Via;
   /** Their role when they consented: the most the agent may ever do here. */
   role: Role;

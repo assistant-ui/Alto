@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.0.12",
+      "build": 12,
+      "src": "harvest-0.0.12-12.swbn",
+      "hash": "7f4846563abd7af6c69f837cb583a17dcf73443f3cc1950214c53c3189a3b1ca65e11cc91977480c220742f98efc29cbb949e9aa2659f6fd0cd2817008916cce"
+    },
+    {
       "version": "0.0.11",
       "build": 11,
       "src": "harvest-0.0.11-11.swbn",

@@ -47,7 +47,7 @@
 //     event for each new item through either door, and `marked`, one for each
 //     status change through any door (the page too, and the returns to New).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { ANSWER_CHARS, Items, MAX_BYTES, PREVIEW_CHARS, READ_CHARS, STATES, WHOLE_CHARS, isState, parseMark, parsePost, type By, type From, type Listed, type Mark, type Marked, type Query } from "./items";
+import { ANSWER_CHARS, Items, MAX_BYTES, PREVIEW_CHARS, READ_CHARS, STATES, WHOLE_CHARS, isState, parseMark, parsePost, type By, type From, type Listed, type Mark, type Query, type Told } from "./items";
 import { mcpEventStore } from "appos-statewire/server";
 import type { StatewireHost } from "statewire/host";
 import { harvestMcp } from "./mcp";
@@ -73,6 +73,9 @@ interface Env {
  */
 export const READ_TTL = 60;
 
+/** The most changes kept while no MCP server listens: what it keeps of an event (statewire's last 1,000). */
+const UNTOLD = 1000;
+
 /** A listing as a signed read's path names it: its query as base64url JSON, one segment, so the signature covers it. */
 const READ_PATH = /^\/read\/([A-Za-z0-9_-]{1,2000})$/;
 /** The longest query a read's URL carries; a longer one (a very long card) is listed 2,000 characters at a time. */
@@ -88,34 +91,62 @@ const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) 
 
 export class Harvest extends DurableObject<Env> {
   #items: Items;
-  /** Who hears each new item and each status change: the MCP server's `posted` and `marked`, with the caller of the command that made it. */
-  #posted = new Set<(item: Listed, by?: Caller) => void>();
-  #marked = new Set<(item: Marked, by?: Caller) => void>();
+  readonly #sql: (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
+  /** Who hears each change: the MCP server, which tells it as `posted` or `marked`, with the caller of the command that made it. */
+  #listeners = new Set<(told: Told, by?: Caller) => void>();
   #mcp: ((request: Request) => Promise<Response>) | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const sql = ctx.storage.sql;
-    this.#items = new Items((query, ...bindings) => sql.exec(query, ...bindings).toArray());
+    this.#sql = (query, ...bindings) => sql.exec(query, ...bindings).toArray();
+    this.#items = new Items(this.#sql);
+    // What a change had to tell while no MCP server listened: the server is built on the file's first MCP request,
+    // and a restart or an upgrade starts the file without one. Told in order once it listens (#listen).
+    this.#sql(`CREATE TABLE IF NOT EXISTS untold (seq INTEGER PRIMARY KEY AUTOINCREMENT, told TEXT NOT NULL)`);
+    for (const id of this.#items.unkept) this.#tell("marked", id, "return to New", { from: "keep" });
   }
 
-  /** Tells `listeners` of item `id` as list shows it (and `more`), and the caller who made the change. The change is kept either way: a listener's failure never fails it. */
-  #tell<T extends Listed>(listeners: Set<(item: T, by?: Caller) => void>, id: string, what: string, more?: Omit<T, keyof Listed>, by?: Caller) {
-    const item = listeners.size ? this.#items.listedOne(id, PREVIEW_CHARS) : undefined;
-    if (item)
-      for (const listener of listeners) {
-        try {
-          listener({ ...item, ...more } as T, by);
-        } catch (e) {
-          console.error(`harvest: telling the MCP server of a ${what} failed`, e);
-        }
+  /**
+   * Tells the MCP server of item `id` as list shows it (and `more`) under `event`, and the caller who made the change;
+   * with no server listening, keeps it until one does: the newest UNTOLD, as the server keeps the last 1,000 of each
+   * event. The change is kept either way: a listener's failure never fails it.
+   */
+  #tell<E extends Told["event"]>(event: E, id: string, what: string, more?: Omit<Extract<Told, { event: E }>["item"], keyof Listed>, by?: Caller) {
+    const listed = this.#items.listedOne(id, PREVIEW_CHARS);
+    if (!listed) return;
+    const told = { event, item: { ...listed, ...more } } as Told;
+    if (!this.#listeners.size) {
+      this.#sql(`INSERT INTO untold (told) VALUES (?)`, JSON.stringify(told));
+      return void this.#sql(`DELETE FROM untold WHERE seq <= (SELECT max(seq) FROM untold) - ?`, UNTOLD);
+    }
+    for (const listener of this.#listeners) {
+      try {
+        listener(told, by);
+      } catch (e) {
+        console.error(`harvest: telling the MCP server of a ${what} failed`, e);
       }
+    }
+  }
+
+  /** A listener of every change, which first hears, in order, what waited untold; returns the function that stops it. */
+  #listen(listener: (told: Told, by?: Caller) => void): () => void {
+    this.#listeners.add(listener);
+    for (const row of this.#sql(`SELECT seq, told FROM untold ORDER BY seq`)) {
+      this.#sql(`DELETE FROM untold WHERE seq = ?`, row.seq);
+      try {
+        listener(JSON.parse(String(row.told)) as Told);
+      } catch (e) {
+        console.error("harvest: telling the MCP server of a change that waited failed", e);
+      }
+    }
+    return () => void this.#listeners.delete(listener);
   }
 
   /** A new item through either door (the webhook, MCP's post, by its caller); the MCP server hears it when it is new. */
   #add(post: { text: string; id?: string; from: From }, caller?: Caller): { id: string; added: boolean } {
     const added = this.#items.add(post);
-    if (added.added) this.#tell(this.#posted, added.id, "post", undefined, caller);
+    if (added.added) this.#tell("posted", added.id, "post", undefined, caller);
     return added;
   }
 
@@ -123,7 +154,7 @@ export class Harvest extends DurableObject<Env> {
   #mark(id: string, mark: Omit<Mark, "at">, by: By, caller?: Caller): boolean {
     const from = this.#items.mark(id, mark, by);
     if (from === undefined) return false;
-    this.#tell(this.#marked, id, "mark", { from }, caller);
+    this.#tell("marked", id, "mark", { from }, caller);
     if (mark.state === "in-progress" || mark.state === "snoozed") void this.#arm().catch((e) => console.error("harvest: scheduling the next return to New failed", e));
     return true;
   }
@@ -136,26 +167,19 @@ export class Harvest extends DurableObject<Env> {
 
   /** Every item due goes back to New, and the MCP server hears each; then the next one is scheduled. Twice is harmless. */
   async onSchedule() {
-    for (const { id, from } of this.#items.back()) this.#tell<Marked>(this.#marked, id, "return to New", { from });
+    for (const { id, from } of this.#items.back()) this.#tell("marked", id, "return to New", { from });
     await this.#arm();
   }
 
   /** The file's MCP server (backend/mcp.ts): the platform's /mcp, with who calls. Built on its first request. */
   onMcp(request: Request): Promise<Response> {
-    const listen =
-      <T>(set: Set<(item: T, by?: Caller) => void>) =>
-      (listener: (item: T, by?: Caller) => void) => {
-        set.add(listener);
-        return () => void set.delete(listener);
-      };
     this.#mcp ??= harvestMcp(
       {
         items: this.#items,
         events: mcpEventStore(this.ctx.storage.sql),
         add: (post, caller) => this.#add(post, caller),
         mark: (id, mark, caller) => this.#mark(id, mark, "agent", caller),
-        onPosted: listen(this.#posted),
-        onMarked: listen(this.#marked),
+        onTold: (listener) => this.#listen(listener),
       },
       this.env,
     );

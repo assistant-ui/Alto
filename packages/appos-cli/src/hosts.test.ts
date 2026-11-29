@@ -12,13 +12,14 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { after, before, test } from "node:test";
 import { defaultCredentialsFile } from "aui-auth/cli";
+import { BOARD_APP } from "./auth.js";
 import { attached } from "./boards.js";
 import { main } from "./cli.js";
 import { startDevServer, type DevServer } from "./dev/server.js";
 import { stream } from "./stream.js";
 
 const home = mkdtempSync(join(tmpdir(), "board-hosts-"));
-const ACTOR = "/api/cloud/cli/app/did%3Adev%3Aboard/actor/Board-one";
+const ACTOR = `/api/cloud/cli/app/${encodeURIComponent(BOARD_APP)}/actor/Board-one`;
 
 type Host = { origin: string; url: string; seen: string[]; close: () => Promise<void> };
 
@@ -113,8 +114,8 @@ test("attach signs in with the board's own host: the device grant, userinfo and 
   assert.match(attachedThere.out, new RegExp(`Signed in to ${host.origin} as ada\\.`));
   assert.match(attachedThere.out, /Attached There \(THERE\) as ada, owner\./);
   for (const route of ["POST /api/auth/device/code", "POST /api/auth/device/token", "GET /api/auth/oauth2/userinfo", "POST /api/cloud/cli/token"]) assert.ok(host.seen.includes(route), `${route}: ${host.seen.join(", ")}`);
-  // The login is the host's own: kept under its origin as issuer and client.
-  assert.ok(existsSync(defaultCredentialsFile(host.origin, host.origin)));
+  // The login is the host's own, for the Board: kept under its origin as issuer and client, and the app.
+  assert.ok(existsSync(defaultCredentialsFile(host.origin, `${host.origin} ${BOARD_APP}`)));
   assert.deepEqual(JSON.parse(readFileSync(join(home, "board", "hosts.json"), "utf8")), { [host.origin]: { issuer: host.origin } });
 });
 
@@ -168,7 +169,7 @@ test("the same commands on every board: add, list, reply, and one stream for all
 
 test("signing out of one host leaves the others signed in", async () => {
   assert.equal((await board("logout", host.origin)).out, `Signed out of ${host.origin}.`);
-  assert.ok(!existsSync(defaultCredentialsFile(host.origin, host.origin)));
+  assert.ok(!existsSync(defaultCredentialsFile(host.origin, `${host.origin} ${BOARD_APP}`)));
   const who = await board("whoami");
   assert.match(who.out, new RegExp(`${host.origin}: not signed in\\. Run: board login ${host.origin}`));
   assert.match(who.out, new RegExp(`${cloud.origin}: signed in as ada@cloud\\.`));

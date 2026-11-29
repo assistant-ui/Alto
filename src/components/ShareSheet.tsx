@@ -30,7 +30,7 @@ interface Agent {
   id: string;
   user: string;
   name: string;
-  kind: "cimd" | "dcr";
+  kind: "cimd" | "dcr" | "appos";
   via: "mcp" | "cli" | "git";
   resource: string;
   at: number;

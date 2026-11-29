@@ -14,6 +14,7 @@
 // workspace tokens (WORKSPACE_TOKEN_TYPE). Only the workspace's own person may allow an agent there.
 import { liveWorkerId, parseLiveWorkerId, type Role } from "../src/lib/live-workers/model";
 import {
+  APPOS_CLIENTS,
   OAUTH,
   OAuthError,
   clientDocTtl,
@@ -32,6 +33,7 @@ import {
   serverMetadata,
   viaFor,
   type ClientInfo,
+  type ClientKind,
   type Via,
 } from "./oauth";
 import { instanceName } from "./routing";
@@ -193,9 +195,10 @@ function withCors(res: Response, cors: Record<string, string>) {
   return res;
 }
 
-/** The client a client_id names: its metadata document (fetched, or remembered), or a registration here. */
+/** The client a client_id names: appOS's own, its metadata document (fetched, or remembered), or a registration here. */
 async function clientOf(id: unknown, deps: OAuthDeps): Promise<ClientInfo> {
   if (typeof id !== "string" || !id) throw new OAuthError("invalid_client", "client_id is missing.");
+  if (Object.hasOwn(APPOS_CLIENTS, id)) return APPOS_CLIENTS[id]!;
   const doc = clientDocUrl(id);
   if (doc) {
     // appOS's own origins never publish a client: anyone who can put a file there would borrow appOS's name.
@@ -223,7 +226,7 @@ async function clientOf(id: unknown, deps: OAuthDeps): Promise<ClientInfo> {
     const info: ClientInfo | null = await deps.exports.OAuthClients.getByName("dcr").registered(id);
     if (info) return info;
   }
-  throw new OAuthError("invalid_client", "appOS doesn't know this client: its client_id is neither an https URL of its metadata document nor one appOS registered.");
+  throw new OAuthError("invalid_client", "appOS doesn't know this client: its client_id is neither appOS's own, an https URL of its metadata document, nor one appOS registered.");
 }
 
 /**
@@ -254,7 +257,7 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
   // A client that registered itself is nobody appOS can vouch for: its redirect URI gets a code once the person allows
   // it, never an error the page would send them to without asking (RFC 9700 §4.11.2).
   const back = (error: string, message: string) =>
-    pageError(error, message, 400, client.kind === "cimd" ? { redirect: redirectWith(redirect, { error, error_description: message, state }, origin), client: { name: client.client_name } } : {});
+    pageError(error, message, 400, client.kind !== "dcr" ? { redirect: redirectWith(redirect, { error, error_description: message, state }, origin), client: { name: client.client_name } } : {});
   if (q.get("response_type") !== "code") return back("unsupported_response_type", 'appOS answers response_type "code" only.');
   if (q.get("code_challenge_method") !== "S256" || !isChallenge(q.get("code_challenge"))) {
     return back("invalid_request", "appOS needs PKCE: a code_challenge with code_challenge_method S256.");
@@ -350,6 +353,9 @@ async function authorizeWorkspace(
   });
 }
 
+/** A client kind as an authorization request carries it (`ckind`). */
+const kindOf = (v: string): ClientKind => (v === "dcr" || v === "appos" ? v : "cimd");
+
 /** The person's answer on the consent page: where to send them back, with a code or access_denied (and iss). */
 async function decide(body: Record<string, unknown> | null, user: string, deps: OAuthDeps): Promise<Response> {
   const { origin, exports } = deps;
@@ -376,7 +382,7 @@ async function decide(body: Record<string, unknown> | null, user: string, deps: 
       user,
       client: str("cid"),
       name: str("cname"),
-      kind: str("ckind") === "dcr" ? "dcr" : "cimd",
+      kind: kindOf(str("ckind")),
       via: str("via") === "cli" ? "cli" : "mcp",
       resource: str("res"),
       redirect: str("ru"),
@@ -393,7 +399,7 @@ async function decide(body: Record<string, unknown> | null, user: string, deps: 
     user,
     client: str("cid"),
     name: str("cname"),
-    kind: str("ckind") === "dcr" ? "dcr" : "cimd",
+    kind: kindOf(str("ckind")),
     via: str("via") as Via,
     resource: str("res"),
     redirect: str("ru"),

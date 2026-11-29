@@ -108,8 +108,11 @@ export interface Listed {
   until?: string;
 }
 
-/** An item as the `marked` event carries it: as listed, and the status it had before. */
-export type Marked = Listed & { from: State };
+/** An item as the `marked` event carries it: as listed, and the status it had before (keep: an item kept before Keep went away, in build 11, back in New). */
+export type Marked = Listed & { from: State | "keep" };
+
+/** A change as the MCP server's events tell it: `posted` a new item, `marked` a status change. */
+export type Told = { event: "posted"; item: Listed } | { event: "marked"; item: Marked };
 
 export interface Query {
   /** Only this item (harvest show). */
@@ -193,6 +196,8 @@ export function parseMark(o: Record<string, unknown>, now = Date.now()): Omit<Ma
 
 export class Items {
   readonly #sql: Sql;
+  /** The items this start moved from keep back to New. */
+  readonly unkept: string[] = [];
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -230,8 +235,10 @@ export class Items {
       const state: State = r.state === "keep" || !isState(r.state) ? "new" : r.state;
       const note = old?.note ? `Was kept (Keep is gone): ${old.note}` : "Was kept (Keep is gone).";
       const mark = JSON.stringify({ state, note, links: Array.isArray(old?.links) ? old.links : [], at: now } satisfies Mark);
-      if (r.state === "keep") sql(`UPDATE items SET state = 'new', state_at = ?, state_by = 'harvest', back_at = NULL, mark = ? WHERE id = ?`, now, mark, r.id);
-      else sql(`UPDATE items SET mark = ? WHERE id = ?`, mark, r.id);
+      if (r.state === "keep") {
+        sql(`UPDATE items SET state = 'new', state_at = ?, state_by = 'harvest', back_at = NULL, mark = ? WHERE id = ?`, now, mark, r.id);
+        this.unkept.push(String(r.id));
+      } else sql(`UPDATE items SET mark = ? WHERE id = ?`, mark, r.id);
     }
   }
 
