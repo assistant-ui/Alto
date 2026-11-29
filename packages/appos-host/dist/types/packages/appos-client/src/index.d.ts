@@ -5,6 +5,21 @@ export declare class CloudError extends Error {
     readonly details: Record<string, unknown>;
     constructor(code: string, message: string, status?: number, details?: Record<string, unknown>);
 }
+/** What is selected in an app (appos.setSelection): the words, and where they are. */
+export interface Selection {
+    /** Where the text is: the file's address, or the app's own link to the document in it. No spaces. */
+    address: string;
+    /** The first and last line of it there, counting from 1. */
+    lines?: [number, number];
+    text: string;
+}
+/** What is selected in the app that shows this page, with that app as the shell names it (appos.onSelection). */
+export interface EmbeddedSelection extends Selection {
+    app: {
+        did: string;
+        name: string;
+    };
+}
 /**
  * The file this frame runs: one instance of the app. Local live files of one
  * app share its origin's storage, so keep each one's data under its id.
@@ -130,6 +145,25 @@ declare function openFiles(options?: {
     ids: string[];
     workspace?: string;
 } | null>;
+/**
+ * Shows the page at `path` of the app with DID `app` in `slot`, a box of this page's that is the page's place: as wide
+ * as the slot, and as tall as the page's content (the slot's height is set to it). The shell runs the page as a frame of
+ * its own app, laid over the slot, so it keeps its own storage, files and grants, and this page never reaches into it.
+ * The app has to list `path` in its manifest's appos.embeddable. `remove()` takes it away. Outside a shell, nothing.
+ */
+declare function embed(slot: HTMLElement, app: string, path: string): {
+    remove(): void;
+};
+/**
+ * Tells the pages this one shows (appos.embed) what is selected here, as it changes: the words, the address of what
+ * they are in, and their lines there. null: nothing is selected. Nothing comes back.
+ */
+declare function setSelection(selection: Selection | null): void;
+/**
+ * For a page another app shows (appos.embed): `fn` hears what is selected in that app, now and each time it changes
+ * (null for nothing), with the app. Never called in a page no app shows. Returns the unsubscribe.
+ */
+declare function onSelection(fn: (selection: EmbeddedSelection | null) => void): () => void;
 declare function ready(): Promise<{
     version: string;
     build?: number;
@@ -582,6 +616,12 @@ export declare const appos: {
      * Outside a shell it does nothing.
      */
     setBadge(count: number): void;
+    /** Another app's page in this one: embed(slot, did, path); see appos.embeddable in that app's manifest. */
+    embed: typeof embed;
+    /** What is selected here, for the pages this one shows: setSelection({ address, lines?, text }) or null. */
+    setSelection: typeof setSelection;
+    /** In a page another app shows: what is selected in that app, now and as it changes. */
+    onSelection: typeof onSelection;
     /**
      * How many CSS px of the shell's own chrome (a host page's mark, say) cover the start of the app's header, from
      * the shell's hello: pad the header's start by it. 0 when the shell says nothing (appOS itself) or outside a shell.

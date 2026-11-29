@@ -18,6 +18,11 @@ stored. The Files app (`apps/files`, in the App Store) lists every app's
 files by host, through `appos.files.all()`, which only its DID gets
 (`src/lib/files-app.ts`).
 
+An app can show another app's page inside its own (`appos.embed(slot, did, path)`, a page that app lists in
+`appos.embeddable`) and tell it what is selected (`appos.setSelection`, heard there with `appos.onSelection`): the
+Board's composer in Blueprints, quoting the lines selected. The shell runs the page as a frame of its own app over the
+slot (`src/lib/embeds.ts`); the Docs app's "App files" page has the rules.
+
 Lightbox (`apps/lightbox`, in the App Store) lays out every screen of an
 app as live frames on one canvas, by surface, on a desktop and a phone, light
 and dark, and pins feedback anywhere (C, then click). Its files are scene

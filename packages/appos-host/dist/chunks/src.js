@@ -185,12 +185,127 @@ var hello;
 var getHello = () => hello ??= ask("appos:hello").then((h) => {
 	if (h.removed?.length) for (const fn of removedListeners) fn(h.removed);
 	removedSeen = h.removed ?? [];
+	if (h.embedded) shownBy(h.selection ?? null);
 	return h;
 }, (e) => (hello = void 0, Promise.reject(e)));
 var removedListeners = [];
 var removedSeen;
 /** "0.0.1 (12)" for apps with builds, else the version. */
 var labelOf = (h) => h.build === void 0 ? h.version : `${h.version} (${h.build})`;
+var embedSeq = 0;
+/**
+* Shows the page at `path` of the app with DID `app` in `slot`, a box of this page's that is the page's place: as wide
+* as the slot, and as tall as the page's content (the slot's height is set to it). The shell runs the page as a frame of
+* its own app, laid over the slot, so it keeps its own storage, files and grants, and this page never reaches into it.
+* The app has to list `path` in its manifest's appos.embeddable. `remove()` takes it away. Outside a shell, nothing.
+*/
+function embed(slot, app, path) {
+	if (typeof app !== "string" || !app || typeof path !== "string" || !path.startsWith("/")) throw new TypeError("appos.embed takes an element, an app's DID and a path starting with /.");
+	if (window.parent === window) return { remove() {} };
+	const id = `embed-${++embedSeq}`;
+	let sent = "";
+	let frame = 0;
+	const send = () => {
+		frame = 0;
+		const r = slot.getBoundingClientRect();
+		const rect = {
+			x: r.left,
+			y: r.top,
+			width: r.width,
+			height: r.height
+		};
+		const key = JSON.stringify(rect);
+		if (key === sent) return;
+		sent = key;
+		tell("appos:embed", {
+			id,
+			app,
+			path,
+			rect
+		});
+	};
+	const later = () => void (frame ||= requestAnimationFrame(send));
+	const sizes = new ResizeObserver(later);
+	sizes.observe(slot);
+	sizes.observe(document.documentElement);
+	addEventListener("scroll", later, {
+		capture: true,
+		passive: true
+	});
+	addEventListener("resize", later);
+	const onSize = (e) => {
+		const d = e.data;
+		if (e.source !== window.parent || d?.type !== "appos:embed-size" || d.id !== id || typeof d.height !== "number") return;
+		slot.style.height = `${d.height}px`;
+	};
+	addEventListener("message", onSize);
+	send();
+	return { remove() {
+		if (frame) cancelAnimationFrame(frame);
+		sizes.disconnect();
+		removeEventListener("scroll", later, { capture: true });
+		removeEventListener("resize", later);
+		removeEventListener("message", onSize);
+		tell("appos:embed-end", { id });
+	} };
+}
+/**
+* Tells the pages this one shows (appos.embed) what is selected here, as it changes: the words, the address of what
+* they are in, and their lines there. null: nothing is selected. Nothing comes back.
+*/
+function setSelection(selection) {
+	if (selection !== null && (typeof selection?.address !== "string" || typeof selection.text !== "string")) throw new TypeError("appos.setSelection takes { address, lines?, text } or null.");
+	tell("appos:selection", { selection: selection && {
+		address: selection.address,
+		...selection.lines && { lines: [selection.lines[0], selection.lines[1]] },
+		text: selection.text
+	} });
+}
+var shownSelection = null;
+var shown = false;
+var selectionListeners = /* @__PURE__ */ new Set();
+/** This frame is a page another app shows: its selection from now on, and the page's height for the slot. */
+function shownBy(first) {
+	if (shown) return;
+	shown = true;
+	shownSelection = first;
+	for (const fn of [...selectionListeners]) fn(shownSelection);
+	addEventListener("message", (e) => {
+		const d = e.data;
+		if (e.source !== window.parent || d?.type !== "appos:selection") return;
+		shownSelection = d.selection ?? null;
+		for (const fn of [...selectionListeners]) fn(shownSelection);
+	});
+	reportHeight();
+}
+/** The page's height is its body's: sent as it changes, for the slot. A page that is shown keeps its body as tall as what it shows. */
+function reportHeight() {
+	let last = -1;
+	const send = () => {
+		const body = document.body;
+		if (!body) return;
+		const height = Math.ceil(body.getBoundingClientRect().bottom + scrollY + (parseFloat(getComputedStyle(body).marginBottom) || 0));
+		if (height === last) return;
+		last = height;
+		tell("appos:embed-size", { height });
+	};
+	const watch = () => {
+		new ResizeObserver(send).observe(document.body);
+		send();
+	};
+	if (document.body) watch();
+	else addEventListener("DOMContentLoaded", watch, { once: true });
+}
+/**
+* For a page another app shows (appos.embed): `fn` hears what is selected in that app, now and each time it changes
+* (null for nothing), with the app. Never called in a page no app shows. Returns the unsubscribe.
+*/
+function onSelection(fn) {
+	selectionListeners.add(fn);
+	if (shown) queueMicrotask(() => selectionListeners.has(fn) && fn(shownSelection));
+	else if (window.parent !== window) getHello().catch(() => {});
+	return () => void selectionListeners.delete(fn);
+}
 var current;
 var upgradeListeners = [];
 async function ready() {
@@ -1309,6 +1424,12 @@ var appos = {
 		if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("appos.setBadge takes a whole number, 0 or more.");
 		tell("appos:badge", { count });
 	},
+	/** Another app's page in this one: embed(slot, did, path); see appos.embeddable in that app's manifest. */
+	embed,
+	/** What is selected here, for the pages this one shows: setSelection({ address, lines?, text }) or null. */
+	setSelection,
+	/** In a page another app shows: what is selected in that app, now and as it changes. */
+	onSelection,
 	/**
 	* How many CSS px of the shell's own chrome (a host page's mark, say) cover the start of the app's header, from
 	* the shell's hello: pad the header's start by it. 0 when the shell says nothing (appOS itself) or outside a shell.

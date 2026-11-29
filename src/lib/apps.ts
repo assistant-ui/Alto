@@ -47,6 +47,8 @@ export interface InstalledApp {
   home?: true;
   /** The signed manifest's appos.permissions: what its frame is delegated (swbn/manifest.ts). */
   permissions?: FramePermission[];
+  /** The signed manifest's appos.embeddable: its pages other apps may show inside theirs (src/lib/embeds.ts). */
+  embeddable?: string[];
   /** The signed manifest's appos.multiple: the picker picks several files, saved as a workspace (src/lib/picker.ts). */
   multiple?: true;
   /** The signed manifest's appos.extension: shown after its files' names, never part of them. */
@@ -311,6 +313,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
     extension: ready.manifest.extension,
     placement: ready.manifest.placement,
     permissions: ready.manifest.permissions,
+    embeddable: ready.manifest.embeddable,
   };
   await req((await store("readwrite")).put(app));
   notifyAppsChanged();
@@ -377,6 +380,7 @@ export async function replaceBundle(
     extension: ready.manifest.extension,
     placement: ready.manifest.placement,
     permissions: ready.manifest.permissions,
+    embeddable: ready.manifest.embeddable,
     // A re-push or a newer install supersedes what updates had found.
     updates: (existing.updates || followChannel(existing, ready.manifest)) && {
       ...existing.updates,

@@ -81,6 +81,8 @@ export interface ManifestInfo {
   placement?: "server";
   /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
   permissions?: FramePermission[];
+  /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
+  embeddable?: string[];
   /** appos.actors as the code to run (module and classes), when well formed. */
   backend?: BackendInfo;
   /** appos.actors. */
@@ -114,6 +116,16 @@ export type FramePermission = keyof typeof FRAME_PERMISSIONS;
 export function parsePermissions(v: unknown): FramePermission[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out = [...new Set(v.filter((p): p is FramePermission => typeof p === "string" && Object.hasOwn(FRAME_PERMISSIONS, p)))];
+  return out.length ? out : undefined;
+}
+
+/** A page's path as appos.embeddable lists it: on the app's origin, never the sandbox's own (/__appos/). */
+const EMBEDDABLE_PATH = /^\/(?!\/|\\|__appos\/)[^?#\s]{0,255}$/;
+
+/** appos.embeddable: the paths it lists, once each, at most 16; anything else is ignored. */
+export function parseEmbeddable(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = [...new Set(v.filter((p): p is string => typeof p === "string" && EMBEDDABLE_PATH.test(p)))].slice(0, 16);
   return out.length ? out : undefined;
 }
 
@@ -312,6 +324,8 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
     if (m.appos && typeof m.appos === "object") {
       const permissions = parsePermissions(m.appos.permissions);
       if (permissions) out.permissions = permissions;
+      const embeddable = parseEmbeddable(m.appos.embeddable);
+      if (embeddable) out.embeddable = embeddable;
     }
     if (m.version !== undefined) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
     if (m.appos && typeof m.appos === "object" && "build" in m.appos) {

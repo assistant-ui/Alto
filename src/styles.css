@@ -1373,6 +1373,32 @@ input.sharing-manual {
   visibility: visible;
 }
 
+/* Other apps' pages an app shows (src/lib/embeds.ts): over its frame, clipped to it, each over the slot the app keeps
+   for it. Hidden until loaded, and with the frame's pane. */
+.app-embeds {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.app-embed {
+  position: absolute;
+  border: none;
+  background: transparent;
+  color-scheme: light dark;
+  pointer-events: auto;
+  visibility: hidden;
+}
+
+.app-embed.loaded {
+  visibility: visible;
+}
+
+.app-host:not(.active) .app-embed,
+.app-pane:not(.active):not(.windowed) .app-embed {
+  visibility: hidden !important;
+}
+
 h1,
 h2 {
   letter-spacing: -0.02em;

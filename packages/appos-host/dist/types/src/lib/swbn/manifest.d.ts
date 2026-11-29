@@ -50,6 +50,8 @@ export interface ManifestInfo {
     placement?: "server";
     /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
     permissions?: FramePermission[];
+    /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
+    embeddable?: string[];
     /** appos.actors as the code to run (module and classes), when well formed. */
     backend?: BackendInfo;
     /** appos.actors. */
@@ -81,6 +83,8 @@ export declare const FRAME_PERMISSIONS: {
 export type FramePermission = keyof typeof FRAME_PERMISSIONS;
 /** appos.permissions: the known names, once each; anything else is ignored (a newer appOS may know it). */
 export declare function parsePermissions(v: unknown): FramePermission[] | undefined;
+/** appos.embeddable: the paths it lists, once each, at most 16; anything else is ignored. */
+export declare function parseEmbeddable(v: unknown): string[] | undefined;
 /**
  * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
  * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.

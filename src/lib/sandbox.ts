@@ -32,6 +32,7 @@ import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-
 import { forwardFramePinch } from "./frame-pinch";
 import { openExternal } from "./external-link";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
+import { serveEmbeds, type EmbedOf } from "./embeds";
 
 /**
  * Whose an app's device key is here (kept.ts keepKey): the person signed in to appOS, "" on a shell with no one
@@ -65,8 +66,8 @@ async function updateFromCloud(appId: string, did: string, name: string, hash: s
   return { version: result.version, ...(result.build !== undefined ? { build: result.build } : {}) };
 }
 
-/** What the appos-client SDK in an app's frame asks its shell. */
-async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, msg: Record<string, unknown>): Promise<Record<string, unknown>> {
+/** What the appos-client SDK in an app's frame asks its shell. `embed`: the frame is a page another app shows. */
+async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, msg: Record<string, unknown>, embed?: EmbedOf): Promise<Record<string, unknown>> {
   // The newest copy: an update may have replaced the bundle since launch.
   const current = (await getApp(app.id)) ?? app;
   const did = current.bundleId;
@@ -96,6 +97,8 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
             }
           : {}),
         removed: await takeRemoved(app.id),
+        // A page another app shows (src/lib/embeds.ts): which app, and what is selected there now.
+        ...(embed ? { embedded: { app: embed.by }, selection: embed.selection.get() } : {}),
       };
     case "appos:new-grain": {
       // appos.newLiveFile(): the shell's New dialog (host, folder, name) when the app has LiveWorkers and a host to
@@ -356,6 +359,8 @@ export interface LaunchOptions {
   liveFile?: LiveFile;
   /** The frame is a canvas window: its pinches zoom the canvas (src/canvas/pinch.ts). */
   pinchToCanvas?: boolean;
+  /** The frame is a page another app shows (src/lib/embeds.ts): who, the selection there, and where its height goes. */
+  embed?: EmbedOf;
 }
 
 /** Show the frame anyway if the app never reports back. */
@@ -388,7 +393,7 @@ export function launch(
   iframe: HTMLIFrameElement,
   app: InstalledApp,
   { onError, onAppLoaded, onHide, onLocation, onIdentity, onAccess }: LaunchHandlers,
-  { startPath, persist = true, takeover = false, liveFile, pinchToCanvas = false }: LaunchOptions = {},
+  { startPath, persist = true, takeover = false, liveFile, pinchToCanvas = false, embed }: LaunchOptions = {},
 ): () => void {
   const origin = sandboxOrigin(app.key);
   const start = takeOpenStart();
@@ -437,7 +442,14 @@ export function launch(
     iframe.src = `${origin}/__appos/boot.html`;
   };
 
+  // The pages of other apps this frame shows (src/lib/embeds.ts), from its first appos:embed; none for a shown page.
+  let embeds: ReturnType<typeof serveEmbeds> | undefined;
+  // A shown page hears the selection of the app that shows it as it changes.
+  const offSelection = embed?.selection.subscribe(() => iframe.contentWindow?.postMessage({ type: "appos:selection", selection: embed.selection.get() }, origin));
+
   const onLoad = () => {
+    // A new document: what the last one showed goes.
+    embeds?.reset();
     if (expectAppLoad) reveal();
   };
   const onMessage = async (event: MessageEvent) => {
@@ -639,6 +651,19 @@ export function launch(
         }
         break;
       }
+      case "appos:embed":
+      case "appos:embed-end":
+      case "appos:selection":
+        // Another app's page shown in this one, and what is selected here (src/lib/embeds.ts). One level only.
+        if (embed || app.remote) break;
+        (embeds ??= serveEmbeds(iframe, app, origin, launch)).handle(data as Record<string, unknown>);
+        break;
+      case "appos:embed-size": {
+        // A shown page's height (its body's), for the slot the app that shows it keeps.
+        const height = (data as { height?: unknown }).height;
+        if (embed && typeof height === "number" && Number.isFinite(height)) embed.onSize(Math.round(Math.min(100_000, Math.max(0, height))));
+        break;
+      }
       case "appos:badge":
         // appos.setBadge(count): a shell may show it on the app's tile or tab. appOS doesn't yet; it
         // takes it and answers nothing (docs/host-contract.md, "The shell and an app's page").
@@ -714,7 +739,7 @@ export function launch(
         const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;
         const reply = (body: Record<string, unknown>) =>
           post({ type: `${msg.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
-        void cloudRequest(app, liveFile, msg).then(reply, (e: unknown) =>
+        void cloudRequest(app, liveFile, msg, embed).then(reply, (e: unknown) =>
           reply({
             ...(e instanceof CloudError ? e.details : {}),
             error: (e as { code?: string })?.code ?? "error",
@@ -754,6 +779,8 @@ export function launch(
     unmark();
     offApps();
     offScheme();
+    offSelection?.();
+    embeds?.dispose();
     for (const close of backendPorts) close();
     clearTimeout(timer);
     window.removeEventListener("message", onMessage);

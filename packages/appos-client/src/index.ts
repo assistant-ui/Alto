@@ -14,6 +14,11 @@
 // token and sends them on. The app never sees a token or a key.
 //
 // Light or dark comes from the shell too (theme.ts): appos.theme.get().
+//
+// Another app's page can live in this one (appos.embed), and this one tells it what is selected (appos.setSelection):
+//   const composer = appos.embed(slot, "did:web:…:board", "/composer");   // the Board's composer, in `slot`
+//   appos.setSelection({ address, lines: [12, 14], text });               // it quotes what is selected here
+// The shown page reads it with appos.onSelection(fn).
 import { updateRequiredText, upgradeSheet } from "./update-text";
 import { theme } from "./theme";
 
@@ -108,6 +113,23 @@ interface Hello {
   removed?: string[];
   /** CSS px of the shell's own chrome over the start of the app's header; absent is 0 (appos.markSpace()). */
   markSpace?: number;
+  /** This frame is a page another app shows (appos.embed): which app. */
+  embedded?: { app: { did: string; name: string } };
+  /** What is selected in that app now. */
+  selection?: EmbeddedSelection | null;
+}
+
+/** What is selected in an app (appos.setSelection): the words, and where they are. */
+export interface Selection {
+  /** Where the text is: the file's address, or the app's own link to the document in it. No spaces. */
+  address: string;
+  /** The first and last line of it there, counting from 1. */
+  lines?: [number, number];
+  text: string;
+}
+/** What is selected in the app that shows this page, with that app as the shell names it (appos.onSelection). */
+export interface EmbeddedSelection extends Selection {
+  app: { did: string; name: string };
 }
 
 /**
@@ -242,6 +264,7 @@ const getHello = () =>
     (h) => {
       if (h.removed?.length) for (const fn of removedListeners) void fn(h.removed);
       removedSeen = h.removed ?? [];
+      if (h.embedded) shownBy(h.selection ?? null);
       return h;
     },
     (e) => ((hello = undefined), Promise.reject(e)),
@@ -252,6 +275,115 @@ let removedSeen: string[] | undefined;
 
 /** "0.0.1 (12)" for apps with builds, else the version. */
 const labelOf = (h: Pick<Hello, "version" | "build">) => (h.build === undefined ? h.version : `${h.version} (${h.build})`);
+
+// --- Another app's page in this one (appos.embed), and the selection it quotes (appos.setSelection, onSelection)
+
+let embedSeq = 0;
+
+/**
+ * Shows the page at `path` of the app with DID `app` in `slot`, a box of this page's that is the page's place: as wide
+ * as the slot, and as tall as the page's content (the slot's height is set to it). The shell runs the page as a frame of
+ * its own app, laid over the slot, so it keeps its own storage, files and grants, and this page never reaches into it.
+ * The app has to list `path` in its manifest's appos.embeddable. `remove()` takes it away. Outside a shell, nothing.
+ */
+function embed(slot: HTMLElement, app: string, path: string): { remove(): void } {
+  if (typeof app !== "string" || !app || typeof path !== "string" || !path.startsWith("/")) throw new TypeError("appos.embed takes an element, an app's DID and a path starting with /.");
+  if (window.parent === window) return { remove() {} };
+  const id = `embed-${++embedSeq}`;
+  let sent = "";
+  let frame = 0;
+  // Where the slot is in this frame's viewport, sent when it changes (its size, a scroll, the layout around it).
+  const send = () => {
+    frame = 0;
+    const r = slot.getBoundingClientRect();
+    const rect = { x: r.left, y: r.top, width: r.width, height: r.height };
+    const key = JSON.stringify(rect);
+    if (key === sent) return;
+    sent = key;
+    tell("appos:embed", { id, app, path, rect });
+  };
+  const later = () => void (frame ||= requestAnimationFrame(send));
+  const sizes = new ResizeObserver(later);
+  sizes.observe(slot);
+  sizes.observe(document.documentElement);
+  addEventListener("scroll", later, { capture: true, passive: true });
+  addEventListener("resize", later);
+  const onSize = (e: MessageEvent) => {
+    const d = e.data as { type?: unknown; id?: unknown; height?: unknown } | null;
+    if (e.source !== window.parent || d?.type !== "appos:embed-size" || d.id !== id || typeof d.height !== "number") return;
+    slot.style.height = `${d.height}px`;
+  };
+  addEventListener("message", onSize);
+  send();
+  return {
+    remove() {
+      if (frame) cancelAnimationFrame(frame);
+      sizes.disconnect();
+      removeEventListener("scroll", later, { capture: true });
+      removeEventListener("resize", later);
+      removeEventListener("message", onSize);
+      tell("appos:embed-end", { id });
+    },
+  };
+}
+
+/**
+ * Tells the pages this one shows (appos.embed) what is selected here, as it changes: the words, the address of what
+ * they are in, and their lines there. null: nothing is selected. Nothing comes back.
+ */
+function setSelection(selection: Selection | null): void {
+  if (selection !== null && (typeof selection?.address !== "string" || typeof selection.text !== "string")) throw new TypeError("appos.setSelection takes { address, lines?, text } or null.");
+  tell("appos:selection", { selection: selection && { address: selection.address, ...(selection.lines && { lines: [selection.lines[0], selection.lines[1]] }), text: selection.text } });
+}
+
+let shownSelection: EmbeddedSelection | null = null;
+let shown = false;
+const selectionListeners = new Set<(s: EmbeddedSelection | null) => void>();
+
+/** This frame is a page another app shows: its selection from now on, and the page's height for the slot. */
+function shownBy(first: EmbeddedSelection | null) {
+  if (shown) return;
+  shown = true;
+  shownSelection = first;
+  for (const fn of [...selectionListeners]) fn(shownSelection);
+  addEventListener("message", (e: MessageEvent) => {
+    const d = e.data as { type?: unknown; selection?: EmbeddedSelection | null } | null;
+    if (e.source !== window.parent || d?.type !== "appos:selection") return;
+    shownSelection = d.selection ?? null;
+    for (const fn of [...selectionListeners]) fn(shownSelection);
+  });
+  reportHeight();
+}
+
+/** The page's height is its body's: sent as it changes, for the slot. A page that is shown keeps its body as tall as what it shows. */
+function reportHeight() {
+  let last = -1;
+  const send = () => {
+    const body = document.body;
+    if (!body) return;
+    const height = Math.ceil(body.getBoundingClientRect().bottom + scrollY + (parseFloat(getComputedStyle(body).marginBottom) || 0));
+    if (height === last) return;
+    last = height;
+    tell("appos:embed-size", { height });
+  };
+  const watch = () => {
+    new ResizeObserver(send).observe(document.body);
+    send();
+  };
+  if (document.body) watch();
+  else addEventListener("DOMContentLoaded", watch, { once: true });
+}
+
+/**
+ * For a page another app shows (appos.embed): `fn` hears what is selected in that app, now and each time it changes
+ * (null for nothing), with the app. Never called in a page no app shows. Returns the unsubscribe.
+ */
+function onSelection(fn: (selection: EmbeddedSelection | null) => void): () => void {
+  selectionListeners.add(fn);
+  if (shown) queueMicrotask(() => selectionListeners.has(fn) && fn(shownSelection));
+  else if (window.parent !== window) void getHello().catch(() => {});
+  return () => void selectionListeners.delete(fn);
+}
 
 // --- Versions: one origin, one active version per device
 
@@ -1397,6 +1529,12 @@ export const appos = {
     if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("appos.setBadge takes a whole number, 0 or more.");
     tell("appos:badge", { count });
   },
+  /** Another app's page in this one: embed(slot, did, path); see appos.embeddable in that app's manifest. */
+  embed,
+  /** What is selected here, for the pages this one shows: setSelection({ address, lines?, text }) or null. */
+  setSelection,
+  /** In a page another app shows: what is selected in that app, now and as it changes. */
+  onSelection,
   /**
    * How many CSS px of the shell's own chrome (a host page's mark, say) cover the start of the app's header, from
    * the shell's hello: pad the header's start by it. 0 when the shell says nothing (appOS itself) or outside a shell.

@@ -146,3 +146,23 @@ await appos.openLiveFile(otherId);          // another of its files, in its tab
 - A cloud file is a LiveWorker someone shared: open it with `appos.liveWorkers.open(file.actor)`. See [LiveWorkers](08-live-workers.md).
 - Deleting an app's last local file erases its origin's storage. Deleting one of several tells the app at its next launch (`onLiveFileRemoved`), since only it knows where that file's data is.
 - An app that lists its own files uses `appos.files.list()` and opens one with `appos.files.open(address)` ([List and Recent](#list-and-recent)). `appos.openLiveFile(id)` opens one by the id `liveFile()` gave it, as App info does. An id that isn't one of the app's files gets `no-file`.
+
+## One app's page in another
+
+An app can show a page of another app inside its own: the Board's composer in Blueprints, say. The other app owns the page; the app that shows it only gives it a place and tells it what is selected.
+
+```js
+// In the app that shows it: a box for it, and what is selected here.
+const composer = appos.embed(slot, "did:web:appos.assistant-ui.workers.dev:apps:board", "/composer");
+appos.setSelection({ address, lines: [12, 14], text });   // or null
+composer.remove();
+
+// In the page that is shown: what is selected in the app that shows it, now and as it changes.
+appos.onSelection((s) => s && quote(s.text, s.address, s.lines, s.app.name));
+```
+
+- The app lists the pages it offers in its manifest: `"appos": { "embeddable": ["/composer"] }`. No other page of it shows.
+- The shell runs the page as a frame of its own app, with its own storage, files and grants (the person's last-opened file of it on this device, never a new one), over the slot. The app that shows it never holds that frame: it can't read it, navigate it or cover it.
+- The slot keeps its width; its height becomes the page's (its body's). A shown page keeps its body as tall as what it shows.
+- A selection is the words (at most 20,000 characters), the address of what they are in, and their first and last line there. The shell adds the app it came from, and gives it only to the pages that app shows.
+- One level: a shown page shows no other app's. Shown pages go with the document that showed them.

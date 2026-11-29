@@ -650,6 +650,14 @@ function parsePermissions(v) {
 	const out = [...new Set(v.filter((p) => typeof p === "string" && Object.hasOwn(FRAME_PERMISSIONS, p)))];
 	return out.length ? out : void 0;
 }
+/** A page's path as appos.embeddable lists it: on the app's origin, never the sandbox's own (/__appos/). */
+var EMBEDDABLE_PATH = /^\/(?!\/|\\|__appos\/)[^?#\s]{0,255}$/;
+/** appos.embeddable: the paths it lists, once each, at most 16; anything else is ignored. */
+function parseEmbeddable(v) {
+	if (!Array.isArray(v)) return void 0;
+	const out = [...new Set(v.filter((p) => typeof p === "string" && EMBEDDABLE_PATH.test(p)))].slice(0, 16);
+	return out.length ? out : void 0;
+}
 /**
 * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
 * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
@@ -812,6 +820,8 @@ function readManifest(wbn) {
 		if (m.appos && typeof m.appos === "object") {
 			const permissions = parsePermissions(m.appos.permissions);
 			if (permissions) out.permissions = permissions;
+			const embeddable = parseEmbeddable(m.appos.embeddable);
+			if (embeddable) out.embeddable = embeddable;
 		}
 		if (m.version !== void 0) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
 		if (m.appos && typeof m.appos === "object" && "build" in m.appos) {
