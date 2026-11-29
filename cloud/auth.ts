@@ -7,6 +7,7 @@
 //   - a personal host (a Mac): its one account (singleUserAuth below), with no accounts service at all.
 // Nothing above this file knows which one it is.
 import { createVerifier } from "aui-auth/verify";
+import { parseDid } from "../src/lib/swbn/identity";
 import { fromBase64, toBase64Url } from "../src/lib/swbn/keys";
 import { cleanImage, cleanName } from "./token";
 import { handleFrom } from "./handles";
@@ -125,11 +126,15 @@ export interface SingleUserAuth extends AuthAdapter {
   /** The person an access token names, with its login; null for a token that isn't good here or a login that ended. */
   verify(accessToken: string): Promise<(Person & { login: Login }) | null>;
   handle(request: Request): Promise<Response | null>;
-  /** The device login a code belongs to, for the host's approve page ("<device> wants to sign in"); null: no such code. */
-  pending(userCode: string): Promise<{ deviceName?: string; expiresAt: number } | null>;
+  /**
+   * The device login a code belongs to, for the host's approve page ("<device> wants to sign in to <app>"): the app is
+   * the one the CLI asked for (the grant's `resource`, a DID), when it named one. Null: no such code.
+   */
+  pending(userCode: string): Promise<{ deviceName?: string; app?: string; expiresAt: number } | null>;
   /**
    * The host calls this once it has checked the person is the account's owner, with what they approved: the agent's
-   * name and the one app. False: no such code, or expired, or an agent name that isn't one (AGENT_NAME).
+   * name and the one app. False: no such code, or expired, an agent name that isn't one (AGENT_NAME), or another app
+   * than the one the CLI asked for.
    */
   approve(userCode: string, grant: { agent: string; app: string }): Promise<boolean>;
   /** The logins that can still be used, oldest first. */
@@ -152,7 +157,7 @@ const sha = async (s: string) => toBase64Url(new Uint8Array(await crypto.subtle.
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 const oauthError = (status: number, error: string) => json({ error, error_description: error }, status);
 
-type Device = { userCode: string; deviceName?: string; expiresAt: number; approved?: { agent: string; app: string } };
+type Device = { userCode: string; deviceName?: string; app?: string; expiresAt: number; approved?: { agent: string; app: string } };
 /** A login as kept: its current refresh token's hash beside it. */
 type Kept = Login & { refresh: string };
 const view = ({ refresh: _, ...login }: Kept): Login => login;
@@ -164,7 +169,8 @@ const view = ({ refresh: _, ...login }: Kept): Login => login;
  *   POST /api/auth/device/revoke   ends a login
  *   GET  /api/auth/oauth2/userinfo who the access token is
  *   GET  /api/auth/jwks            the key its tokens are signed with
- * Every login is an agent's, for one app (Login): the owner names both when approving. Access tokens are EdDSA JWTs
+ * Every login is an agent's, for one app (Login): the owner names both when approving, the app being the one the CLI
+ * asked for when it named one (`resource` at /device/code: the app's DID). Access tokens are EdDSA JWTs
  * (typ at+jwt) for `origin`, ten minutes long, naming their login (`sid`), and good only while it lives; refresh
  * tokens rotate and are kept as hashes. The same client code signs in against it as against accounts (aui-auth/cli
  * with issuer = app = the host's origin).
@@ -270,13 +276,13 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
     verify,
     async pending(code) {
       const d = Object.values(await devices()).find((x) => x.userCode === code.trim().toUpperCase());
-      return d ? { ...(d.deviceName ? { deviceName: d.deviceName } : {}), expiresAt: d.expiresAt } : null;
+      return d ? { ...(d.deviceName ? { deviceName: d.deviceName } : {}), ...(d.app ? { app: d.app } : {}), expiresAt: d.expiresAt } : null;
     },
     async approve(code, grant) {
       if (!AGENT_NAME.test(grant.agent) || !grant.app || grant.app.length > 512) return false;
       const all = await devices();
       const hit = Object.entries(all).find(([, d]) => d.userCode === code.trim().toUpperCase());
-      if (!hit) return false;
+      if (!hit || (hit[1].app && hit[1].app !== grant.app)) return false;
       all[hit[0]] = { ...hit[1], approved: { agent: grant.agent, app: grant.app } };
       await store.put("auth:devices", all);
       return true;
@@ -322,7 +328,10 @@ export function singleUserAuth(options: SingleUserOptions): SingleUserAuth {
         const deviceCode = rand(32);
         const code = userCode();
         const deviceName = form.get("device_name")?.trim().slice(0, 64) || undefined;
-        all[await sha(deviceCode)] = { userCode: code, ...(deviceName ? { deviceName } : {}), expiresAt: now() + DEVICE_S * 1000 };
+        // The app the CLI signs in for, as RFC 8707 names a token's resource; a CLI from before names the host's origin.
+        const resource = form.get("resource") ?? "";
+        const app = resource.length <= 512 && parseDid(resource) ? resource : undefined;
+        all[await sha(deviceCode)] = { userCode: code, ...(deviceName ? { deviceName } : {}), ...(app ? { app } : {}), expiresAt: now() + DEVICE_S * 1000 };
         await store.put("auth:devices", all);
         const page = options.verificationUri ?? `${origin}/device`;
         return json({ device_code: deviceCode, user_code: code, verification_uri: page, verification_uri_complete: `${page}?user_code=${code}`, expires_in: DEVICE_S, interval: 2 });
