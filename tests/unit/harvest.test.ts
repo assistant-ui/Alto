@@ -416,7 +416,8 @@ async function signedIn() {
   return { file, at, home, run: (args: string[], env?: Record<string, string>, stdin?: string) => run(home, args, env, stdin), close: () => (at.close(), rmSync(home, { recursive: true, force: true })) };
 }
 
-describe("the harvest CLI", () => {
+// Each test runs the CLI a dozen times or more, each a Node process: more than vitest's 5 s on a busy runner.
+describe("the harvest CLI", { timeout: 60_000 }, () => {
   it("posts its text with provenance through the file's MCP post, signed in, and prints the item's id", async () => {
     const t = await signedIn();
     try {
