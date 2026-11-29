@@ -1,27 +1,28 @@
-// Blueprints' page: for reading. The list of blueprints (and what waits for you), one blueprint as a typographic page
-// with a waiting change shown inline where it lands, and its history. A change is acknowledged in one tap; rejecting
-// and commenting take a line. Quiet: no spinners, nothing moves on its own; it reads again only when you come back
-// to it. Everything is read from and written to the file's LiveWorker (backend/src/index.ts); nothing is kept here.
+// Blueprints' page: for reading. The list of blueprints (philosophies and specs), what waits for you, and the feed of
+// agents' edits; one blueprint as a typographic page; every change as a plain file diff. A proposal is acknowledged in
+// one tap; rejecting and commenting take a line. An edit is in effect already: a comment sends it back to the agent
+// that made it. Quiet: no spinners, nothing moves on its own; it reads again only when you come back to it. Everything
+// is read from and written to the file's LiveWorker (backend/src/index.ts); nothing is kept here.
 //
 // Routes (the page's own paths, so a shell can open one: appos:navigate):
-//   /                    the blueprints, and the changes that wait for you
-//   /b/<id>              a blueprint; ?p=<n> puts that proposal in front
-//   /b/<id>/history      its versions (who proposed each, why, when you acknowledged it) and what wasn't taken
-//   /b/<id>/v/<n>        version n, with what it changed from the one before
+//   /                    what waits for you, the newest edits, the blueprints
+//   /b/<id>              a blueprint, read whole; ?p=<n> puts that change in front, as its diff
+//   /b/<id>/history      its versions (who made each, why, when) and what wasn't taken
+//   /b/<id>/v/<n>        version n, as its diff from the one before
 //   /r                   hunch reviews: trust per principle, the philosophy edits waiting, the reviews (reviews.ts)
 //   /r/<n>               one review: its hunches, your agree or disagree on each, and the hunches it missed
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "appos-client";
-import { blockDiff, counts, type BlockChange } from "../backend/src/diff";
+import { unified } from "../backend/src/diff";
 import type { Blueprint, Note, Proposal, VersionMeta } from "../backend/src/store";
+import { diffView, tally } from "./diffview";
 import { el, render } from "./markdown";
 import { reviewRow, showReview, showReviews, type Page as ReviewPage } from "./reviews";
 import type { ReviewSummary } from "../backend/src/reviews";
 
-type Listed = Omit<Blueprint, "text"> & { pending: number; returned: number; summary: string };
+type Listed = Omit<Blueprint, "text"> & { pending: number; returned: number; reads: number; summary: string };
 type Summary = Omit<Proposal, "text"> & { title: string };
-type Landing = { baseText: string; currentText: string; current: number; merged: string | null };
-type View = { proposal: Proposal; notes: Note[]; landing?: Landing; conflict: boolean; diff: string };
+type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string };
 type Page = { blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null; id: string; version?: number; text?: string; previous?: string; open: View[]; history: VersionMeta[]; reviews?: number };
 
 const bar = document.querySelector<HTMLElement>(".bar")!;
@@ -36,8 +37,8 @@ let failed: string | undefined;
 let asking: { kind: "comment" | "reject"; text: string } | undefined;
 /** An action on its way: its button shows it, nothing spins. */
 let busy = false;
-let marks: HTMLElement[] = [];
-let markAt = -1;
+let hunks: HTMLElement[] = [];
+let hunkAt = -1;
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
@@ -137,39 +138,47 @@ const reviewPage: ReviewPage = { call, post, header, link, time, main: page, foo
 // The list.
 
 async function showList() {
-  const [{ blueprints, waiting }, { reviews }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[] }>("/blueprints"), call<{ reviews: ReviewSummary[] }>("/reviews")]);
+  const [{ blueprints, waiting, edits }, { reviews }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; edits: Summary[] }>("/blueprints"), call<{ reviews: ReviewSummary[] }>("/reviews")]);
   const unjudged = reviews.filter((r) => r.waiting);
   const titles = new Map(blueprints.map((b) => [b.id, b.title]));
   const pending = waiting.filter((p) => p.status === "pending");
   const returned = waiting.filter((p) => p.status === "returned");
   header("Blueprints");
   review.replaceChildren();
-  const row = (p: Summary) =>
+  const row = (p: Summary, meta?: string) =>
     link(
       `/b/${p.blueprint}?p=${p.id}`,
       { className: "row" },
-      el("span", { className: "row-title" }, titles.get(p.blueprint) ?? p.title, p.base === 0 ? el("span", { className: "count" }, "new") : undefined),
+      el("span", { className: "row-title" }, titles.get(p.blueprint) ?? p.title, p.base === 0 && p.status === "pending" ? el("span", { className: "count" }, "new") : undefined),
       el("span", { className: "row-line" }, p.reason),
-      el("span", { className: "row-meta" }, `${p.by} · `, time(p.updated), p.revision > 1 ? " · revised" : ""),
+      el("span", { className: "row-meta" }, `${p.by} · `, time(p.updated), meta ?? (p.revision > 1 ? " · revised" : "")),
     );
-  page.replaceChildren(
-    ...(pending.length ? [el("section", { className: "group" }, el("h2", {}, "Waiting for you"), ...pending.map(row))] : []),
-    el(
-      "section",
-      { className: "group" },
-      ...(pending.length || returned.length ? [el("h2", {}, "Blueprints")] : []),
-      ...(blueprints.length
-        ? blueprints.map((b) =>
-            link(
-              `/b/${b.id}`,
-              { className: "row" },
-              el("span", { className: "row-title" }, b.title, b.pending ? el("span", { className: "count" }, b.pending === 1 ? "1 change" : `${b.pending} changes`) : undefined),
-              b.summary ? el("span", { className: "row-line" }, b.summary) : undefined,
-              el("span", { className: "row-meta" }, `Version ${b.version} · `, time(b.updated)),
+  const group = (title: string, list: Listed[]) =>
+    list.length
+      ? [
+          el(
+            "section",
+            { className: "group" },
+            el("h2", {}, title),
+            ...list.map((b) =>
+              link(
+                `/b/${b.id}`,
+                { className: "row" },
+                el("span", { className: "row-title" }, b.title, b.pending ? el("span", { className: "count" }, b.pending === 1 ? "1 waits" : `${b.pending} wait`) : undefined),
+                b.summary ? el("span", { className: "row-line" }, b.summary) : undefined,
+                el("span", { className: "row-meta" }, `Version ${b.version} · `, time(b.updated)),
+              ),
             ),
-          )
-        : [el("p", { className: "note" }, "No blueprints yet. They come as proposals from agents, for you to acknowledge.")]),
-    ),
+          ),
+        ]
+      : [];
+  const applied = edits.filter((p) => p.status === "applied");
+  page.replaceChildren(
+    ...(pending.length ? [el("section", { className: "group" }, el("h2", {}, "Waiting for you"), ...pending.map((p) => row(p, p.kind === "spec" ? " · a constraint" : undefined)))] : []),
+    ...(applied.length ? [el("section", { className: "group" }, el("h2", {}, "Changes"), ...applied.slice(0, 12).map((p) => row(p, ` · version ${p.version}`)))] : []),
+    ...group("Philosophy", blueprints.filter((b) => b.kind === "philosophy")),
+    ...group("Specs", blueprints.filter((b) => b.kind === "spec")),
+    ...(blueprints.length ? [] : [el("p", { className: "note" }, "No blueprints yet. Agents write specs and propose philosophies here.")]),
     ...(reviews.length
       ? [
           el(
@@ -181,76 +190,104 @@ async function showList() {
           ),
         ]
       : []),
-    ...(returned.length ? [el("section", { className: "group quiet" }, el("h2", {}, "Sent back with your comment"), ...returned.map(row))] : []),
+    ...(returned.length ? [el("section", { className: "group quiet" }, el("h2", {}, "Sent back with your comment"), ...returned.map((p) => row(p, ` · waits for ${p.by}`)))] : []),
   );
 }
 
-// A blueprint.
+// A blueprint, and a change in front.
 
-let current: { page: Page; focus?: number } | undefined;
+let current: { page: Page; front?: View } | undefined;
 
 async function showBlueprint(id: string, focus?: number) {
   const data = await call<Page>(`/blueprints/${id}`);
-  current = { page: data, ...(focus !== undefined && { focus }) };
+  // The change asked for: an open one, or any other (an edit in the feed, one from its history).
+  let front = data.open.find((v) => v.proposal.id === focus);
+  if (focus !== undefined && !front) {
+    const v = await call<View>(`/proposals/${focus}`);
+    if (v.proposal.blueprint === id) front = v;
+  }
+  current = { page: data, ...(front && { front }) };
   drawBlueprint();
 }
 
-/** The proposal in front: the one asked for, else the oldest waiting for you. */
-function inFront(data: Page, focus?: number): View | undefined {
-  const pending = data.open.filter((v) => v.proposal.status === "pending").sort((a, b) => a.proposal.id - b.proposal.id);
-  return pending.find((v) => v.proposal.id === focus) ?? pending[0];
-}
+const kindLine = (kind: "philosophy" | "spec" | undefined) => (kind === "philosophy" ? "A philosophy: only you change it." : "A spec: agents edit it, and you see each change.");
 
 function drawBlueprint() {
   if (!current) return;
-  const { page: data, focus } = current;
-  const front = inFront(data, focus);
+  const { page: data, front } = current;
   const title = data.blueprint?.title ?? front?.proposal.text.match(/^#\s+(.+)$/m)?.[1] ?? data.id;
   header(title, "/", data.blueprint ? link(`/b/${data.id}/history`, { className: "tool", "aria-label": "History", title: "History" }, icon("history")) : undefined);
-  const text = data.text ?? "";
-  let changes: BlockChange[];
-  if (!front) changes = blockDiff(text, text);
-  else if (!data.blueprint) changes = blockDiff(front.proposal.text, front.proposal.text);
-  else if (front.landing?.merged != null) changes = blockDiff(front.landing.currentText, front.landing.merged);
-  else changes = blockDiff(front.landing?.baseText ?? "", front.proposal.text);
-  const { article, marks: m } = render(changes);
-  marks = m;
-  markAt = -1;
-  const returned = data.open.filter((v) => v.proposal.status === "returned");
-  page.replaceChildren(
-    article,
-    el(
-      "p",
-      { className: "colophon" },
-      data.blueprint ? `Version ${data.blueprint.version}, acknowledged ` : "Not acknowledged yet",
-      data.blueprint ? time(data.blueprint.updated) : "",
-      returned.length ? ` · ${returned.length === 1 ? "1 change went" : `${returned.length} changes went`} back with your comment` : "",
-      data.reviews ? " · " : "",
-      data.reviews ? link("/r", {}, data.reviews === 1 ? "1 review judged against it" : `${data.reviews} reviews judged against it`) : "",
-    ),
-  );
+  const returned = data.open.filter((v) => v.proposal.status === "returned" && v !== front);
+  if (front) {
+    const d = diffView(front.diff);
+    hunks = d.hunks;
+    hunkAt = -1;
+    page.replaceChildren(d.node);
+  } else {
+    hunks = [];
+    page.replaceChildren(
+      render(data.text ?? ""),
+      el(
+        "p",
+        { className: "colophon" },
+        `${kindLine(data.blueprint?.kind)} Version ${data.blueprint?.version ?? 0}, `,
+        data.blueprint ? time(data.blueprint.updated) : "",
+        returned.length ? ` · ${returned.length === 1 ? "1 change went" : `${returned.length} changes went`} back with your comment` : "",
+        data.reviews ? " · " : "",
+        data.reviews ? link("/r", {}, data.reviews === 1 ? "1 review judged against it" : `${data.reviews} reviews judged against it`) : "",
+      ),
+    );
+  }
   drawReview(front, data);
 }
 
 function drawReview(front: View | undefined, data: Page) {
-  if (!front) return review.replaceChildren();
-  const p = front.proposal;
   const pending = data.open.filter((v) => v.proposal.status === "pending").sort((a, b) => a.proposal.id - b.proposal.id);
-  const at = pending.indexOf(front);
-  const fresh = !data.blueprint;
+  if (!front) {
+    // Reading it whole: what waits for you is one tap away.
+    if (!pending.length) return review.replaceChildren();
+    const first = pending[0]!.proposal;
+    return review.replaceChildren(
+      el(
+        "div",
+        { className: "sheet" },
+        el("div", { className: "about" }, el("p", { className: "kicker" }, pending.length === 1 ? "A change waits for you" : `${pending.length} changes wait for you`), el("p", { className: "reason" }, first.reason)),
+        el("div", { className: "controls" }, el("div", { className: "actions" }, el("button", { type: "button", className: "primary", onclick: () => focusOn(first.id) }, "Review"))),
+      ),
+    );
+  }
+  const p = front.proposal;
+  const at = pending.findIndex((v) => v.proposal.id === p.id);
+  const fresh = p.base === 0 && p.status === "pending";
+  const edit = p.version !== undefined && (p.status === "applied" || p.status === "returned");
   const conflict = front.conflict && !fresh;
-  const { added, removed } = fresh ? { added: 0, removed: 0 } : counts(front.landing?.merged != null ? front.landing.currentText : (front.landing?.baseText ?? ""), front.landing?.merged ?? p.text);
+  const { added, removed } = tally(front.diff);
   const said = front.notes.filter((n) => n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
   const field = asking;
-  const actions = field
-    ? renderAsk(p, field)
-    : el(
-        "div",
-        { className: "actions" },
-        el("button", { type: "button", className: "primary", disabled: busy || conflict, onclick: () => void acknowledge(p) }, busy ? "Acknowledging" : "Acknowledge"),
-        el("button", { type: "button", disabled: busy, onclick: () => ask("comment") }, "Comment"),
-        el("button", { type: "button", disabled: busy, onclick: () => ask("reject") }, "Reject"),
-      );
+  const buttons =
+    p.status === "pending"
+      ? [
+          el("button", { type: "button", className: "primary", disabled: busy || conflict, onclick: () => void acknowledge(p) }, busy ? "Acknowledging" : "Acknowledge"),
+          el("button", { type: "button", disabled: busy, onclick: () => ask("comment") }, "Comment"),
+          el("button", { type: "button", disabled: busy, onclick: () => ask("reject") }, "Reject"),
+        ]
+      : edit
+        ? [el("button", { type: "button", disabled: busy, onclick: () => ask("comment") }, "Comment")]
+        : [];
+  const actions = field ? renderAsk(p, field) : buttons.length ? el("div", { className: "actions" }, ...buttons) : undefined;
+  const what = edit
+    ? p.status === "returned"
+      ? `Edit, version ${p.version}, back with ${p.by} for your comment`
+      : `Edit, version ${p.version}, in effect`
+    : p.status === "pending"
+      ? p.kind === "philosophy"
+        ? fresh
+          ? "New philosophy: waits for you"
+          : "Philosophy change: waits for you"
+        : "Constraint change: waits for you"
+      : p.status === "returned"
+        ? `Proposal, back with ${p.by} for your comment`
+        : `Proposal, ${p.status}`;
   review.replaceChildren(
     el(
       "div",
@@ -258,15 +295,16 @@ function drawReview(front: View | undefined, data: Page) {
       el(
         "div",
         { className: "about" },
-        el("p", { className: "reason" }, fresh ? `New blueprint: ${p.reason}` : p.reason),
+        el("p", { className: "kicker" }, what),
+        el("p", { className: "reason" }, p.reason),
         el(
           "p",
           { className: "meta" },
           `${p.by} · `,
           time(p.updated),
           p.revision > 1 ? ` · revision ${p.revision}` : "",
-          fresh ? "" : ` · ${changeWords(added, removed)}`,
-          pending.length > 1 ? ` · ${at + 1} of ${pending.length}` : "",
+          ` · ${changeWords(added, removed)}`,
+          pending.length > 1 && at >= 0 ? ` · ${at + 1} of ${pending.length}` : "",
         ),
         conflict ? el("p", { className: "problem" }, `Written against version ${p.base}, and a newer version changed the same lines. Comment to send it back for a rewrite.`) : undefined,
         ...said.slice(-3).map((n) => el("p", { className: `said ${n.who}` }, el("span", { className: "who" }, n.who === "owner" ? "You" : n.by), `: ${n.kind === "revised" ? `revised: ${n.text ?? ""}` : (n.text ?? "")}`)),
@@ -276,12 +314,13 @@ function drawReview(front: View | undefined, data: Page) {
         "div",
         { className: "controls" },
         actions,
-        !field && (marks.length > 1 || pending.length > 1)
+        !field
           ? el(
               "div",
               { className: "nav" },
-              marks.length > 1 ? el("button", { type: "button", onclick: nextMark }, "Next change") : undefined,
-              pending.length > 1 ? el("button", { type: "button", onclick: () => focusOn(pending[(at + 1) % pending.length]!.proposal.id) }, "Next proposal") : undefined,
+              hunks.length > 1 ? el("button", { type: "button", onclick: nextHunk }, "Next change") : undefined,
+              pending.length > 1 && at >= 0 ? el("button", { type: "button", onclick: () => focusOn(pending[(at + 1) % pending.length]!.proposal.id) }, "Next proposal") : undefined,
+              link(`/b/${data.id}`, { className: "button" }, "Read it whole"),
             )
           : undefined,
       ),
@@ -292,7 +331,7 @@ function drawReview(front: View | undefined, data: Page) {
 const changeWords = (added: number, removed: number) => [added && `${added} line${added === 1 ? "" : "s"} added`, removed && `${removed} removed`].filter(Boolean).join(", ") || "no line changes";
 
 function renderAsk(p: Proposal, field: { kind: "comment" | "reject"; text: string }): HTMLElement {
-  const label = field.kind === "comment" ? "What should change? It goes back to whoever proposed it." : "Why not? (optional)";
+  const label = field.kind === "comment" ? `What should change? It goes back to ${p.by}.` : "Why not? (optional)";
   const input = el("textarea", { className: "ask-input", "aria-label": label, placeholder: label, rows: 3, maxlength: 4000 });
   input.value = field.text;
   const send = el("button", { type: "submit", className: "primary", disabled: busy || (field.kind === "comment" && !field.text.trim()) }, field.kind === "comment" ? "Send back" : "Reject");
@@ -332,30 +371,33 @@ function cancelAsk() {
 }
 function focusOn(id: number) {
   history.replaceState(null, "", `${location.pathname}?p=${id}`);
-  if (current) current.focus = id;
+  const v = current?.page.open.find((x) => x.proposal.id === id);
+  if (current && v) current.front = v;
   asking = undefined;
   failed = undefined;
   window.scrollTo(0, 0);
   drawBlueprint();
 }
-function nextMark() {
-  if (!marks.length) return;
-  markAt = (markAt + 1) % marks.length;
-  marks[markAt]!.scrollIntoView({ block: "center" });
+function nextHunk() {
+  if (!hunks.length) return;
+  hunkAt = (hunkAt + 1) % hunks.length;
+  hunks[hunkAt]!.scrollIntoView({ block: "center" });
 }
 
-/** An action, then the blueprint read again: the next proposal comes to the front, or none. */
+/** An action, then the blueprint read again. */
 async function act(p: Proposal, path: string, body: unknown) {
   busy = true;
   failed = undefined;
   drawBlueprint();
+  const id = current?.page.id ?? p.blueprint;
   try {
     await post(`/proposals/${p.id}/${path}`, body);
     asking = undefined;
-    if (current) delete current.focus;
-    history.replaceState(null, "", location.pathname);
     busy = false;
-    await showBlueprint(current?.page.id ?? p.blueprint);
+    // A decision on a proposal: the blueprint as it is now. A comment: that change, with your comment.
+    const stay = path === "comment";
+    if (!stay) history.replaceState(null, "", location.pathname);
+    await showBlueprint(id, stay ? p.id : undefined);
     window.scrollTo(0, 0);
   } catch (e) {
     busy = false;
@@ -363,7 +405,7 @@ async function act(p: Proposal, path: string, body: unknown) {
     // It may have changed meanwhile (revised, decided elsewhere): read it again, keep the words typed.
     try {
       const keep = asking;
-      await showBlueprint(current?.page.id ?? p.blueprint, p.id);
+      await showBlueprint(id, p.id);
       asking = keep;
     } catch {
       // The failure above says enough.
@@ -393,7 +435,7 @@ async function showHistory(id: string) {
           { className: "row" },
           el("span", { className: "row-title" }, `Version ${v.version}`),
           v.reason ? el("span", { className: "row-line" }, v.reason) : undefined,
-          el("span", { className: "row-meta" }, v.by ? `Proposed by ${v.by} · acknowledged ` : "Acknowledged ", time(v.at)),
+          el("span", { className: "row-meta" }, v.by ? `${v.by} · ` : "", time(v.at)),
         ),
       ),
     ),
@@ -403,9 +445,7 @@ async function showHistory(id: string) {
             "section",
             { className: "group quiet" },
             el("h2", {}, "Not taken"),
-            ...notTaken.map((p) =>
-              el("div", { className: "row" }, el("span", { className: "row-line" }, p.reason), el("span", { className: "row-meta" }, `${p.by} · ${p.status === "rejected" ? "rejected" : "withdrawn"} `, time(p.decided ?? p.updated))),
-            ),
+            ...notTaken.map((p) => link(`/b/${id}?p=${p.id}`, { className: "row" }, el("span", { className: "row-line" }, p.reason), el("span", { className: "row-meta" }, `${p.by} · ${p.status === "rejected" ? "rejected" : "withdrawn"} `, time(p.decided ?? p.updated)))),
           ),
         ]
       : []),
@@ -417,10 +457,11 @@ async function showVersion(id: string, version: number) {
   const meta = data.history.find((v) => v.version === version);
   header(`${data.blueprint?.title ?? id}, version ${version}`, `/b/${id}/history`);
   review.replaceChildren();
-  const { article } = render(blockDiff(data.previous ?? data.text ?? "", data.text ?? ""));
+  const d = diffView(unified(data.previous ?? "", data.text ?? ""));
+  hunks = d.hunks;
   page.replaceChildren(
-    meta ? el("p", { className: "colophon top" }, meta.reason ?? "", meta.by ? ` · proposed by ${meta.by}` : "", " · acknowledged ", time(meta.at)) : el("span"),
-    article,
+    meta ? el("p", { className: "colophon top" }, meta.reason ?? "", meta.by ? ` · ${meta.by} · ` : " · ", time(meta.at), meta.proposal ? " · " : "", meta.proposal ? link(`/b/${id}?p=${meta.proposal}`, {}, "its conversation") : "") : el("span"),
+    d.node,
   );
 }
 

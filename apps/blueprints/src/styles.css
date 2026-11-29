@@ -10,9 +10,10 @@
   --brand: #1f3a5f;
   --came: #e3f1e4;
   --came-ink: #1d5a2a;
-  --came-rule: #6aa874;
+  --came-mark: #b4dcb8;
   --went: #f7e4e1;
   --went-ink: #8c2f26;
+  --went-mark: #efbdb6;
   --problem: #a3331f;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, "Source Serif 4", Georgia, serif;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -29,9 +30,10 @@
   --brand: #9fb8d9;
   --came: #1f3323;
   --came-ink: #a8d8b0;
-  --came-rule: #4f8a5a;
+  --came-mark: #2f5a38;
   --went: #3a2220;
   --went-ink: #e6aaa2;
+  --went-mark: #6a3430;
   --problem: #e8907f;
   color-scheme: dark;
 }
@@ -261,43 +263,96 @@ button:disabled {
   hyphens: manual;
 }
 
-/* A change, where it lands: what comes, what goes, words changed. */
-.doc .came {
-  background: var(--came);
-  box-shadow: -10px 0 0 var(--came), -13px 0 0 var(--came-rule);
-  border-radius: 2px;
+/* A constraint: a hard rule, marked as one, with where it comes from. */
+.doc .constraint {
+  border-left: 3px solid var(--brand);
+  padding-left: 10px;
 }
-.doc .went {
-  color: var(--went-ink);
-  background: var(--went);
-  box-shadow: -10px 0 0 var(--went);
-  text-decoration: line-through;
-  text-decoration-thickness: 1px;
-  border-radius: 2px;
+.doc li.constraint {
+  list-style: none;
+  margin-left: -10px;
 }
-.doc ins {
-  text-decoration: none;
+.constraint-label {
+  font: 600 11px/1 var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--brand);
+  vertical-align: 2px;
+}
+.constraint-source {
+  color: var(--muted);
+  font-size: 0.88em;
+}
+
+/* A change: a plain file diff, its lines red and green with both line numbers, changed words darker. */
+.diff {
+  font: 13px/20px var(--mono);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--sheet);
+  overflow: hidden;
+}
+.hunk + .hunk {
+  border-top: 1px solid var(--rule);
+}
+.hunk-head {
+  padding: 4px 10px;
+  font: 12px/18px var(--sans);
+  color: var(--muted);
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
+}
+.line {
+  display: grid;
+  grid-template-columns: 3ch 3ch 1.5ch 1fr;
+  gap: 0 6px;
+  padding: 0 10px 0 6px;
+}
+.line .ln {
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+}
+.line .sign {
+  user-select: none;
+}
+.line .text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.line.add {
   background: var(--came);
+}
+.line.add .sign,
+.line.add .text {
   color: var(--came-ink);
-  border-radius: 3px;
-  padding: 0 1px;
 }
-.doc del {
-  color: var(--went-ink);
+.line.del {
   background: var(--went);
-  text-decoration-thickness: 1px;
-  border-radius: 3px;
-  padding: 0 1px;
 }
-.doc del + ins {
-  margin-left: 0.25em;
+.line.del .sign,
+.line.del .text {
+  color: var(--went-ink);
 }
-/* A list item's bullet sits where a block's rule would: the tint alone marks it. */
-.doc li.came {
-  box-shadow: -4px 0 0 var(--came);
+.line mark {
+  color: inherit;
+  border-radius: 2px;
 }
-.doc li.went {
-  box-shadow: -4px 0 0 var(--went);
+.line.add mark {
+  background: var(--came-mark);
+}
+.line.del mark {
+  background: var(--went-mark);
+}
+.nav .button {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 8px;
+  color: var(--muted);
+  text-decoration: none;
+  font-weight: 500;
 }
 .colophon {
   margin: 32px 0 0;

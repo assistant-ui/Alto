@@ -1,7 +1,5 @@
-// The page's Markdown: what a blueprint uses (headings, paragraphs, lists, code, quotes, rules, and `Label: value`
-// facts), built as DOM nodes, never HTML strings, so nothing in a blueprint runs. A block carries how a proposal
-// changes it (backend/src/diff.ts blockDiff): come, gone, or changed word by word.
-import { blockKind, wordDiff, type BlockChange, type WordRun } from "../backend/src/diff";
+// The page's Markdown: what a blueprint uses (headings, paragraphs, lists, code, quotes, rules, `Label: value` facts and
+// `Constraint: … Source: …` lines), built as DOM nodes, never HTML strings, so nothing in a blueprint runs.
 
 type Child = Node | string | false | undefined;
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -38,13 +36,80 @@ export function inline(text: string): Node[] {
   return out;
 }
 
-/** A word diff's runs, each run's inline Markdown inside its mark. */
-function runs(list: WordRun[]): Node[] {
-  return list.map((r) => (r.op === "same" ? el("span", {}, ...inline(r.text)) : el(r.op, {}, ...inline(r.text))));
+const FENCE = /^\s*(```|~~~)/;
+const ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+/;
+const HEADING = /^#{1,6}\s/;
+const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+const FACT = /^([A-Z][\w /-]{0,30}):\s+(.+)$/;
+const CONSTRAINT = /^Constraint:\s+(.*?)\s*(?:\bSource:\s*(.*))?$/;
+
+/**
+ * A Markdown text's blocks: a heading, a paragraph, a list item (with the lines that continue it), a code block, a
+ * quote, a rule. Blank lines only separate them.
+ */
+function blocks(text: string): string[] {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  let cur: string[] = [];
+  let kind: "para" | "item" | "quote" | undefined;
+  const flush = () => {
+    if (cur.length) out.push(cur.join("\n"));
+    cur = [];
+    kind = undefined;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (FENCE.test(line)) {
+      flush();
+      const mark = FENCE.exec(line)![1]!;
+      const code = [line];
+      while (++i < lines.length) {
+        code.push(lines[i]!);
+        if (lines[i]!.trim().startsWith(mark)) break;
+      }
+      out.push(code.join("\n"));
+      continue;
+    }
+    if (!line.trim()) {
+      flush();
+      continue;
+    }
+    if (HEADING.test(line) || RULE.test(line)) {
+      flush();
+      out.push(line);
+      continue;
+    }
+    if (ITEM.test(line)) {
+      flush();
+      cur = [line];
+      kind = "item";
+      continue;
+    }
+    if (line.startsWith(">")) {
+      if (kind !== "quote") flush();
+      cur.push(line);
+      kind = "quote";
+      continue;
+    }
+    if (kind === "quote" || /^Constraint:\s/.test(line)) flush();
+    if (!kind) kind = "para";
+    cur.push(line);
+  }
+  flush();
+  return out;
 }
 
-const ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+/;
-const FACT = /^([A-Z][\w /-]{0,30}):\s+(.+)$/;
+/** What a block is: a heading's level, a list item (its indent), a quote, code, a rule, a paragraph. */
+function blockKind(block: string): string {
+  if (FENCE.test(block)) return "code";
+  const h = /^(#{1,6})\s/.exec(block);
+  if (h) return `h${h[1]!.length}`;
+  if (RULE.test(block)) return "rule";
+  const item = ITEM.exec(block);
+  if (item) return `item${item[1]!.length}`;
+  if (block.startsWith(">")) return "quote";
+  return "para";
+}
 
 /** A block's text without its Markdown prefix (a heading's #s, a list item's marker), on one line. */
 function body(block: string): string {
@@ -58,66 +123,51 @@ function body(block: string): string {
 /** Lines that are all `Label: value` facts. */
 const facts = (block: string) => {
   const lines = block.split("\n");
-  return lines.every((l) => FACT.test(l)) ? lines.map((l) => FACT.exec(l)!.slice(1, 3) as [string, string]) : null;
+  return lines.every((l) => FACT.test(l) && !CONSTRAINT.test(l)) ? lines.map((l) => FACT.exec(l)!.slice(1, 3) as [string, string]) : null;
 };
 
-/** One block as an element, its content `content` (its own inline Markdown, or a word diff's runs). */
-function blockElement(block: string, content?: Node[]): HTMLElement {
+/** A constraint's line: marked as one, its rule, and where it comes from. */
+function constraint(text: string): Node[] | null {
+  const m = CONSTRAINT.exec(text);
+  if (!m) return null;
+  const space = () => document.createTextNode(" ");
+  return [el("span", { className: "constraint-label" }, "Constraint"), space(), ...inline(m[1]!), ...(m[2] ? [space(), el("span", { className: "constraint-source" }, "Source: ", ...inline(m[2]))] : [])];
+}
+
+function blockElement(block: string): HTMLElement {
   const kind = blockKind(block);
-  const text = () => content ?? inline(body(block));
   if (kind === "code") {
     const lines = block.split("\n");
-    const code = lines.slice(1, lines[lines.length - 1]!.trim().match(/^(```|~~~)/) ? -1 : undefined).join("\n");
-    return el("pre", {}, el("code", {}, content ? el("span", {}, ...content) : code));
+    return el("pre", {}, el("code", {}, lines.slice(1, lines[lines.length - 1]!.trim().match(/^(```|~~~)/) ? -1 : undefined).join("\n")));
   }
   if (kind === "rule") return el("hr");
-  if (kind.startsWith("h")) {
-    const level = Math.min(4, Number(kind.slice(1)) + 1);
-    return el(`h${level}` as "h2", {}, ...text());
-  }
+  if (kind.startsWith("h")) return el(`h${Math.min(4, Number(kind.slice(1)) + 1)}` as "h2", {}, ...inline(body(block)));
+  const rule = constraint(body(block));
   if (kind.startsWith("item")) {
     const m = ITEM.exec(block)!;
     const ordered = /\d/.test(m[2]!);
-    const li = el("li", { "data-indent": Math.min(4, Math.floor(m[1]!.length / 2)) || undefined, ...(ordered && { value: parseInt(m[2]!, 10) }) }, ...text());
+    const li = el("li", { "data-indent": Math.min(4, Math.floor(m[1]!.length / 2)) || undefined, ...(ordered && { value: parseInt(m[2]!, 10) }), ...(rule && { className: "constraint" }) }, ...(rule ?? inline(body(block))));
     li.dataset.list = ordered ? "ol" : "ul";
     return li;
   }
-  if (kind === "quote") return el("blockquote", {}, el("p", {}, ...text()));
-  const f = !content && facts(block);
+  if (kind === "quote") return el("blockquote", {}, el("p", {}, ...inline(body(block))));
+  if (rule) return el("p", { className: "constraint" }, ...rule);
+  const f = facts(block);
   if (f) return el("dl", { className: "facts" }, ...f.flatMap(([label, value]) => [el("dt", {}, label), el("dd", {}, ...inline(value))]));
-  return el("p", {}, ...text());
+  return el("p", {}, ...inline(body(block)));
 }
 
-/**
- * A text's blocks as the page shows them, each with how it changes: `same`, `ins` (it comes), `del` (it goes), or
- * `change` (its words). The title (the first `# ` line) is left out: the page shows it in its header. Adjacent list
- * items go into one list.
- */
-export function render(changes: BlockChange[], { skipTitle = true }: { skipTitle?: boolean } = {}): { article: HTMLElement; marks: HTMLElement[] } {
+/** A text as the page shows it. The title (the first `# ` line) is left out: the page shows it in its header. */
+export function render(text: string): HTMLElement {
   const article = el("article", { className: "doc" });
-  const marks: HTMLElement[] = [];
   let list: HTMLElement | undefined;
-  let titled = !skipTitle;
-  let prevChanged = false;
-  for (const c of changes) {
-    const block = c.op === "change" ? c.to : c.text;
-    if (!titled && c.op !== "del" && /^#\s/.test(block)) {
+  let titled = false;
+  for (const block of blocks(text)) {
+    if (!titled && /^#\s/.test(block)) {
       titled = true;
-      if (c.op === "same") continue;
+      continue;
     }
-    let node: HTMLElement;
-    if (c.op === "change") {
-      const kind = blockKind(c.to);
-      node = blockElement(c.to, runs(wordDiff(kind === "code" ? c.from : body(c.from), kind === "code" ? c.to : body(c.to))));
-      node.classList.add("changed");
-    } else {
-      node = blockElement(block);
-      if (c.op !== "same") node.classList.add(c.op === "ins" ? "came" : "went");
-    }
-    const changed = c.op !== "same";
-    // The first block of each run of changes is where "next change" goes.
-    if (changed && !prevChanged) marks.push(node);
-    prevChanged = changed;
+    const node = blockElement(block);
     if (node.tagName === "LI") {
       const type = node.dataset.list!;
       if (!list || list.tagName.toLowerCase() !== type) {
@@ -130,5 +180,5 @@ export function render(changes: BlockChange[], { skipTitle = true }: { skipTitle
     list = undefined;
     article.append(node);
   }
-  return { article, marks };
+  return article;
 }

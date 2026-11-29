@@ -1,25 +1,31 @@
-// Blueprints' LiveWorker (appos.actors.Blueprints): one file of blueprints, the specs of a person's software written as
-// it is now, and the proposals that change them (store.ts). Agents propose; only the owner, in person, decides.
+// Blueprints' LiveWorker (appos.actors.Blueprints): one file of blueprints, a person's philosophies and the specs of
+// their software written as it is now, and the changes agents make to them (store.ts). An agent's change to a spec
+// applies at once; to a philosophy or a constraint, it waits for the owner. Only the owner, in person, decides.
 //
 // Who the owner is "in person" (`simon` below): the platform's x-appos-roles has `owner`, with no `x-appos-via` (an
 // agent's or a CLI's token: cli, mcp, git) and no `host` role (the host's own code acting for an agent: nomOS's
 // `nomos blueprints`). That is a page the owner opened, in appOS or in a host's own shell (nomOS's dashboard). Every
-// other caller with owner or editor is an agent, and may propose, revise, reply and withdraw, never decide.
+// other caller with owner or editor is an agent, and may edit, revise, reply and withdraw, never decide.
 //
 //   Signed in, through appOS (the page, an agent's CLI token, a host's own calls):
-//     GET  /blueprints                        { blueprints, waiting }: each blueprint (no text), and the open proposals
-//     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, open, history }: open proposals with how each
-//                                             would land now (landing: baseText, merged or null for a conflict)
+//     GET  /blueprints                        { blueprints, waiting, edits }: each blueprint (no text), the open
+//                                             changes, and the newest edits (the owner's feed)
+//     GET  /blueprints/<id>[?version=n]       { blueprint, text, version, open, history }: open changes with how each
+//                                             would land now (landing: baseText, merged or null for a conflict). A
+//                                             read without a version is a use, which the gardener's schedule counts.
 //     GET  /proposals[?status=&blueprint=]    newest first; open ones unless a status (or all) is named
-//     GET  /proposals/<id>                    { proposal, notes, landing, diff }: diff is unified, from the text there
-//                                             is now to what acknowledging it would make (or from its base, in conflict)
-//     POST /proposals { blueprint?, text, reason, by?, base? }     an agent's proposal (owner or editor)
-//     POST /proposals/<id>/revise { text, reason, by?, base? }      its new text: pending again
+//     GET  /proposals/<id>                    { proposal, notes, landing, diff }: diff is unified, from the text before
+//                                             to the text it makes (or from its base, in conflict)
+//     POST /edits { blueprint?, kind?, text, reason, by?, base? }   an agent's change (owner or editor): a spec's
+//                                             applies at once, a philosophy's or a constraint's waits; a new one names
+//                                             its kind
+//     POST /proposals/<id>/revise { text, reason, by?, base? }      its new text: pending again, or applied again
 //     POST /proposals/<id>/reply { text, by? }                      words, no new text
 //     POST /proposals/<id>/withdraw { by? }
 //     POST /proposals/<id>/acknowledge { revision }                 the owner in person: the next version
 //     POST /proposals/<id>/reject { revision?, note? }              the owner in person
-//     POST /proposals/<id>/comment { revision?, text }              the owner in person: back to its proposer
+//     POST /proposals/<id>/comment { revision?, text }              the owner in person: back to its author
+//     POST /blueprints/<id>/code { code }                           the code it describes (an agent)
 //     POST /blueprints/<id>/garden { garden }                       the gardener's record of its last look (an agent)
 //     GET  /reviews[?blueprint=]              { reviews, trust }: hunch reviews (reviews.ts), newest first, and trust per
 //                                             principle over its last reviews
@@ -30,12 +36,12 @@
 //     GET  /changes?after=<seq>&limit=        { changes, head }: what happened, in order, for a host that tells its
 //                                             person (nomOS: blueprints.proposed, .decided, .reviewed and
 //                                             .review-answered on nom's stream)
-//   An agent names itself with `by` (or the x-blueprints-by header); without it, how it came ("an agent").
-//   Through appOS, for agents: the file's address + /mcp (mcp.ts), which the manifest declares (appos.mcp). A host
-//   whose platform predates appOS's MCP routing (nomOS's, host kit 9) hands /mcp to fetch(), which passes it on.
+//   An agent names itself with `by`; without it, how it came ("an agent").
+//   Through appOS, for agents: the file's address + /mcp (mcp.ts, the platform hands it to onMcp), which the manifest
+//   declares (appos.mcp).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { blueprintsMcp } from "./mcp";
-import { Refusal, STATUSES, Store, byOf, titleOf, type Change, type Proposal, type Status } from "./store";
+import { Refusal, STATUSES, Store, byOf, isEdit, titleOf, type Change, type Proposal, type Status } from "./store";
 import { unified } from "./diff";
 import { Reviews, principleKey, principlesOf } from "./reviews";
 
@@ -54,7 +60,7 @@ export interface Who {
   roles: string[];
   /** The owner in person: a page they opened, not an agent on their behalf. */
   simon: boolean;
-  /** owner or editor (an agent of either may propose). */
+  /** owner or editor (an agent of either may edit). */
   writer: boolean;
   /** How an agent came: a token's via, the host's own call, or "page". */
   via: string;
@@ -69,7 +75,7 @@ export function whoOf(headers: Headers): Who | undefined {
 }
 
 const proposalPath = /^\/proposals\/(\d{1,12})(?:\/(revise|reply|withdraw|acknowledge|reject|comment))?$/;
-const blueprintPath = /^\/blueprints\/([a-z0-9][a-z0-9-]{0,39})(?:\/(garden))?$/;
+const blueprintPath = /^\/blueprints\/([a-z0-9][a-z0-9-]{0,39})(?:\/(code|garden))?$/;
 const reviewPath = /^\/reviews\/(\d{1,12})(?:\/(answer|miss))?$/;
 
 export class Blueprints extends DurableObject<Env> {
@@ -116,8 +122,6 @@ export class Blueprints extends DurableObject<Env> {
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const who = whoOf(request.headers);
     if (!who) return fail(401, "signed-out", "Sign in through appOS.");
-    // A host from before appOS routed /mcp itself (its platform hands every path to fetch): the same server.
-    if (path === "/mcp") return this.onMcp(request);
     try {
       return await this.#route(request, url, path, who);
     } catch (e) {
@@ -134,15 +138,15 @@ export class Blueprints extends DurableObject<Env> {
       if (!b || typeof b !== "object" || Array.isArray(b)) throw new Refusal(400, "bad-body", "Send a JSON object.");
       return b;
     };
-    const by = (b: Record<string, unknown>) => byOf(b.by ?? request.headers.get("x-blueprints-by"), who.via === "page" ? "you" : "an agent");
+    const by = (b: Record<string, unknown>) => byOf(b.by, who.via === "page" ? "you" : "an agent");
     const writer = () => {
-      if (!who.writer) throw new Refusal(403, "forbidden", "Only the file's owner and editors propose here.");
+      if (!who.writer) throw new Refusal(403, "forbidden", "Only the file's owner and editors change blueprints here.");
     };
     const simon = () => {
-      if (!who.simon) throw new Refusal(403, "owner-only", "Only the owner decides, on the page: agents propose, and never acknowledge.");
+      if (!who.simon) throw new Refusal(403, "owner-only", "Only the owner decides, on the page: agents edit and propose, and never acknowledge.");
     };
 
-    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.proposals({ status: "open" }).map(summary) });
+    if (path === "/blueprints" && method === "GET") return json({ blueprints: store.list(), waiting: store.proposals({ status: "open" }).map(summary), edits: store.edits().map(summary) });
     if (path === "/changes" && method === "GET") {
       const after = Number(url.searchParams.get("after") ?? 0);
       const limit = Number(url.searchParams.get("limit") ?? 100);
@@ -179,21 +183,22 @@ export class Blueprints extends DurableObject<Env> {
       if (rp[2] === "answer") return json(this.#reviews.answer(id, { hunch: b.hunch, agree: b.agree, note: b.note, by: name }));
       return json({ miss: this.#reviews.miss(id, { text: b.text, principle: b.principle, by: name }) }, 201);
     }
-    if (path === "/proposals" && method === "POST") {
+    if (path === "/edits" && method === "POST") {
       writer();
       const b = await body();
-      const p = store.propose({ blueprint: b.blueprint, text: b.text, reason: b.reason, base: b.base, by: by(b), via: who.via });
+      const p = store.edit({ blueprint: b.blueprint, kind: b.kind, text: b.text, reason: b.reason, base: b.base, by: by(b), via: who.via });
       return json({ proposal: summary(p) }, 201);
     }
 
     const bp = blueprintPath.exec(path);
     if (bp) {
       const id = bp[1]!;
-      if (bp[2] === "garden") {
+      if (bp[2]) {
         if (method !== "POST") return fail(405, "method", "POST.");
         writer();
-        if (who.simon) return fail(403, "agents-only", "The gardener's record is the gardener's.");
-        return json({ garden: store.setGarden(id, (await body()).garden) });
+        if (who.simon) return fail(403, "agents-only", "Agents keep these: the code it describes, and the gardener's record.");
+        const b = await body();
+        return json(bp[2] === "code" ? { code: store.setCode(id, b.code) } : { garden: store.setGarden(id, b.garden) });
       }
       if (method !== "GET") return fail(405, "method", "GET.");
       const blueprint = store.get(id);
@@ -207,6 +212,7 @@ export class Blueprints extends DurableObject<Env> {
       const version = v === null ? blueprint.version : Number(v);
       const text = store.versionText(id, version);
       if (text === undefined || version < 1) return fail(404, "no-version", `${id} has versions 1 to ${blueprint.version}.`);
+      if (v === null) store.read(id);
       const { garden: _garden, ...rest } = blueprint;
       return json({
         blueprint: { ...rest, text: undefined },
@@ -250,12 +256,12 @@ export class Blueprints extends DurableObject<Env> {
     return fail(404, "not-found", "Not found.");
   }
 
-  /** A proposal with its conversation and how it would land now (store.ts landing), and its diff as the CLI prints it. */
+  /** A change with its conversation, how a proposal would land now (store.ts landing), and its unified diff. */
   #view(p: Proposal) {
     const landing = this.#store.landing(p);
-    const open = p.status === "pending" || p.status === "returned";
-    // Acknowledged: what it changed. Rejected or withdrawn: what it proposed, against its base. Open: what acknowledging
-    // it now would change (or, in conflict, what it proposed against its base).
+    const open = (p.status === "pending" || p.status === "returned") && !isEdit(p);
+    // An edit, or an acknowledged proposal: what it changed. Rejected or withdrawn: what it proposed, against its base.
+    // A proposal that waits: what acknowledging it now would change (or, in conflict, what it proposed against its base).
     const diff = p.version
       ? unified(this.#store.versionText(p.blueprint, p.version - 1) ?? "", this.#store.versionText(p.blueprint, p.version) ?? p.text)
       : !open || landing.merged === null
