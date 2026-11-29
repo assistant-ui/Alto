@@ -15,12 +15,13 @@
  *
  * One module for every CLI that signs in with an appOS host: this one, the harvest CLI (apps/harvest/cli) and the Board
  * CLI (assistant-ui/board packages/cli, whose copy its `pnpm sync:appos` makes from here). Change it here. It needs
- * nothing of its CLI but config.ts's folder and JSON files (`configDir`, `readJson`, `writeJson`).
+ * nothing of its CLI but config.ts's folder, its JSON files and a board's entry (`configDir`, `readJson`, `writeJson`,
+ * `BoardEntry`).
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { cli, defaultCredentialsFile } from "aui-auth/cli";
-import { configDir, readJson, writeJson } from "./config.ts";
+import { configDir, readJson, writeJson, type BoardEntry } from "./config.ts";
 
 const REFRESH_BEFORE_MS = 5 * 60_000;
 const CLI_PATH = "/api/cloud/cli/";
@@ -229,7 +230,7 @@ export async function deviceToken(url: string, fetcher: typeof fetch = fetch, sl
 }
 
 /** The Authorization header's value for a board. */
-export async function bearer(entry: { url: string; dev?: string }, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
+export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>): Promise<string> {
   if (entry.dev !== undefined) {
     if (!isLoopback(entry.url)) throw new Error("A development sign-in only works for a board on this machine.");
     return `dev:${entry.dev}`;
@@ -257,4 +258,4 @@ export async function bearer(entry: { url: string; dev?: string }, fetcher: type
 }
 
 /** Forget a cached token (after a 401, so the next call trades for a new one). */
-export const forgetToken = (entry: { url: string }) => saveToken(entry.url, undefined);
+export const forgetToken = (entry: BoardEntry) => saveToken(entry.url, undefined);
