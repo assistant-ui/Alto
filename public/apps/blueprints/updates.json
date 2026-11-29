@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.0.4",
+      "build": 4,
+      "src": "blueprints-0.0.4-4.swbn",
+      "hash": "28699cc37e5ca39837f771f70305059609178f2c65a64e773c3f85f8d79a064fc902319fad2b3005892396c3abe90b60e817eab922a95f3ecf0bad2bea961c3e"
+    },
+    {
       "version": "0.0.3",
       "build": 3,
       "src": "blueprints-0.0.3-3.swbn",
