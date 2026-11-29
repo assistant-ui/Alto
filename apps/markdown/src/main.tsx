@@ -60,9 +60,11 @@ function nameFile() {
 function setEditing(on: boolean) {
   if (editing && !on) void flush();
   editing = on;
-  // A text box already showing takes the text (one that opens starts with it).
-  if (editor && editor.value !== text) editor.value = text;
-  editor?.focus();
+  // A text box already showing takes the text (one that opens starts with it, focused: editorRef).
+  if (on && editor) {
+    if (editor.value !== text) editor.value = text;
+    editor.focus();
+  }
   redraw();
 }
 
@@ -239,6 +241,12 @@ async function start() {
 }
 
 const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(r));
+// The same functions every time, so React calls them only as the element comes and goes.
+const editorRef = (el: HTMLTextAreaElement | null) => {
+  editor = el;
+  el?.focus();
+};
+const pickerRef = (el: HTMLInputElement | null) => void (picker = el);
 
 function Markdown() {
   const v = useSyncExternalStore(subscribe, () => view);
@@ -261,7 +269,7 @@ function Markdown() {
           {v.editing ? "Done" : "Edit"}
         </Button>
         <input
-          ref={(el) => void (picker = el)}
+          ref={pickerRef}
           type="file"
           accept=".md,.markdown,.txt,text/markdown,text/plain"
           hidden
@@ -276,10 +284,7 @@ function Markdown() {
         {v.started &&
           (v.editing ? (
             <textarea
-              ref={(el) => {
-                editor = el;
-                el?.focus();
-              }}
+              ref={editorRef}
               className="editor"
               defaultValue={v.text}
               spellCheck
