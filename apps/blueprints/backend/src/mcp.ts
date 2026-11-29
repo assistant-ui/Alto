@@ -51,8 +51,8 @@ export interface BlueprintsFile {
   view(p: Proposal): unknown;
 }
 
-const callerOf = (ctx: StatewireHost.Ctx) => ctx.caller.claims as AppOSClaims;
-const canWrite = (caller: AppOSClaims) => caller.roles.includes("owner") || caller.roles.includes("editor");
+const claimsOf = (ctx: StatewireHost.Ctx) => ctx.caller.claims as AppOSClaims;
+const canWrite = (claims: AppOSClaims) => claims.roles.includes("owner") || claims.roles.includes("editor");
 
 /** The caller of the command whose store call runs now: the store tells of its changes synchronously, inside it. */
 let caller: StatewireHost.Caller | undefined;
@@ -105,37 +105,37 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
 
   const commands = useStatewireCommands({
     edit(blueprint: string | undefined, kind: string | undefined, text: string, reason: string, by?: string, base?: number) {
-      if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors change blueprints here.", { code: "forbidden" });
+      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors change blueprints here.", { code: "forbidden" });
       return run(() => {
         const p = file.store.edit({ blueprint, kind, text, reason, base, by: byOf(by, "an agent"), via: "mcp" });
         return { proposal: p.id, status: p.status, ...(p.version !== undefined && { version: p.version }) };
       }, this.caller);
     },
     revise(id: number, text: string, reason: string, by?: string, base?: number) {
-      if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors revise here.", { code: "forbidden" });
+      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors revise here.", { code: "forbidden" });
       return run(() => {
         const p = file.store.revise(id, { text, reason, base, by: byOf(by, "an agent") });
         return { proposal: p.id, revision: p.revision, status: p.status };
       }, this.caller);
     },
     reply(id: number, text: string, by?: string) {
-      if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors reply here.", { code: "forbidden" });
+      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors reply here.", { code: "forbidden" });
       return run(() => ({ note: file.store.reply(id, { text, by: byOf(by, "an agent") }).id }), this.caller);
     },
     withdraw(id: number, by?: string) {
-      if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors withdraw here.", { code: "forbidden" });
+      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors withdraw here.", { code: "forbidden" });
       return run(() => ({ proposal: file.store.withdraw(id, byOf(by, "an agent")).id, status: "withdrawn" }), this.caller);
     },
     proposeConstraint(blueprint: string, id: number | undefined, text: string | undefined, remove: boolean | undefined, reason: string, by?: string) {
-      if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors propose constraints here.", { code: "forbidden" });
+      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors propose constraints here.", { code: "forbidden" });
       return run(() => ({ proposal: file.store.constrain({ blueprint, id, text, remove, reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
     },
     remove(id: string, reason: string, by?: string) {
-      if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors propose removing a blueprint here.", { code: "forbidden" });
+      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors propose removing a blueprint here.", { code: "forbidden" });
       return run(() => ({ proposal: file.store.remove(id, { reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
     },
     setCode(id: string, code: unknown) {
-      if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors bind code here.", { code: "forbidden" });
+      if (!canWrite(claimsOf(this))) throw new StatewireReject("Only the file's owner and editors bind code here.", { code: "forbidden" });
       return run(() => ({ code: file.store.setCode(id, code) }), this.caller);
     },
   });
