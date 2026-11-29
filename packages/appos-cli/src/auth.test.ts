@@ -217,6 +217,8 @@ function personalHost() {
     if (url === `${MINI}/api/auth/device/token`) return Response.json({ access_token: `device-for-${form.get("resource")}-${++n}`, refresh_token: `r${n}`, token_type: "Bearer", expires_in: 600 });
     if (url === `${MINI}/api/auth/device/revoke`) return new Response(null, { status: 200 });
     if (url === `${MINI}/api/auth/oauth2/userinfo`) return Response.json({ sub: "u1", name: "Ada" });
+    // The sign-in from before is the Board's: the host refuses it for another app.
+    if (url === `${MINI}/api/cloud/cli/token` && new Headers(init?.headers).get("authorization") === "Bearer device-before" && String(init?.body).includes("Harvest")) return Response.json({ error: "wrong-app", message: "This sign-in is for Board only." }, { status: 403 });
     if (url === `${MINI}/api/cloud/cli/token`) return Response.json({ token: `app-for-${new Headers(init?.headers).get("authorization")}`, expiresAt: Date.now() + 3_600_000 });
     return new Response("unexpected", { status: 500 });
   }) as typeof fetch;
@@ -231,7 +233,8 @@ test("on a personal host each app has its own sign-in, which names the app; the 
   mkdirSync(dirname(before), { recursive: true });
   writeFileSync(before, JSON.stringify({ user: { sub: "u1", name: "Ada" }, tokens: { accessToken: "device-before", refreshToken: "r", idToken: null, accessTokenExpiresAt: Date.now() + 3_600_000 } }));
   assert.equal(await bearer({ url: BOARD_ACTOR, name: "" }, fetcher, quick), "app-for-Bearer device-before");
-  assert.equal(await bearer({ url: HARVEST_ACTOR, name: "" }, fetcher, quick), "app-for-Bearer device-before");
+  // ...for its own app; another app's URL is told to sign in for that app.
+  await assert.rejects(bearer({ url: HARVEST_ACTOR, name: "" }, fetcher, quick), (error) => error instanceof SignedOut && error.message === `Not signed in to ${MINI} for this app. Run: board login ${HARVEST_ACTOR}`);
 
   // A sign-in for the Board (the host alone names it) asks for the Board, and is kept beside the one from before.
   await (await auth(MINI, fetcher, quick)).login(() => {});
@@ -243,7 +246,9 @@ test("on a personal host each app has its own sign-in, which names the app; the 
   assert.equal(await bearer({ url: HARVEST_ACTOR, name: "" }, fetcher, quick), `app-for-Bearer device-for-${HARVEST}-2`);
   assert.ok(credentialsAt(before), "the sign-in from before stays");
 
-  // Signing out of an app ends its sign-in and the one from before; the other app's goes on.
+  // Signing out of an app ends its own sign-in, then the one from before; the other app's goes on.
+  await (await auth(BOARD_ACTOR, fetcher, quick)).logout();
+  assert.ok(credentialsAt(before), "the sign-in from before answers again");
   await (await auth(BOARD_ACTOR, fetcher, quick)).logout();
   assert.equal(await (await auth(BOARD_ACTOR, fetcher, quick)).whoami(), null);
   assert.equal(credentialsAt(before), null);

@@ -118,8 +118,8 @@ export function guardRefresh(host: string, fetcher: typeof fetch = fetch, sleep:
  * discovered (or discovered now). In the cloud one sign-in serves every app on the host. A host that is its own provider
  * (a personal host) signs a CLI in as an agent for one app (appOS docs/host-contract.md, "People"), so there the CLI
  * keeps one sign-in per app and names the app as the grant's resource, which the host's approve page shows. The one
- * sign-in kept for such a host before still answers for an app that has none of its own, until it gets one; signing out
- * of an app ends that one too.
+ * sign-in kept for such a host before still answers for an app that has none of its own, until it gets one (the host
+ * refuses it for any app but its own: `bearer`). Signing out ends the sign-in that answers for the app.
  */
 export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (ms: number) => Promise<void>) {
   const host = hostOf(url);
@@ -135,13 +135,7 @@ export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (
     login: (...args: Parameters<typeof own.login>) => own.login(...args),
     token: () => current().token(),
     whoami: () => current().whoami(),
-    logout: async () => {
-      try {
-        await own.logout();
-      } finally {
-        await hostWide.logout();
-      }
-    },
+    logout: () => current().logout(),
   };
 }
 
@@ -205,7 +199,11 @@ export async function bearer(entry: BoardEntry, fetcher: typeof fetch = fetch, s
     headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
     body: JSON.stringify({ url: entry.url }),
   });
-  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: board login ${host}`);
+  if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: board login ${signInAt(entry.url)}`);
+  // A personal host's sign-in is for one app: the one kept for the host before may be another app's.
+  if (response.status === 403 && ((await response.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "wrong-app") {
+    throw new SignedOut(host, `Not signed in to ${host} for this app. Run: board login ${signInAt(entry.url)}`);
+  }
   if (!response.ok) throw new Error(`${host} refused a token for this board (${response.status}): ${(await response.text()).slice(0, 200)}`);
   const body = (await response.json()) as { token?: string; expiresAt?: number | string; expires_in?: number };
   if (!body.token) throw new Error(`${host}'s token answer has no token.`);
