@@ -77,7 +77,7 @@ export function newApp({ repo, name, title = name[0].toUpperCase() + name.slice(
   const pkgFile = join(repo, "package.json");
   const pkg = JSON.parse(readFileSync(pkgFile, "utf8"));
   const entries = Object.entries(pkg.scripts);
-  const after = entries.findIndex(([s]) => s === "baseline:publish") + 1 || entries.length;
+  const after = entries.findIndex(([s]) => s === "baseline:dev") + 1 || entries.length;
   entries.splice(after, 0, [`${name}:dev`, `vite -c apps/${name}/vite.config.ts`], [`${name}:publish`, `node scripts/app-publish.mjs ${name}`]);
   pkg.scripts = Object.fromEntries(entries);
   writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`);

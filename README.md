@@ -87,7 +87,7 @@ and nothing else:
 - **The look:** `appos-ui`.
 
 `pnpm app:new <name> [<Title>]` copies it to `apps/<name>` under the new name, makes the app's signing key and its
-`did:web` document, and adds `pnpm <name>:dev` and `pnpm <name>:publish`. Only what the baseline uses is shared:
+`did:web` document, and adds `pnpm <name>:dev` and `pnpm <name>:publish` (the baseline itself is never published). Only what the baseline uses is shared:
 `appos-client`, `appos-statewire`, `appos-ui`, `appos-cli`, `apps/static-app.vite.ts` and `scripts/app-publish.mjs`.
 An app picks up a change to them on its next publish.
 

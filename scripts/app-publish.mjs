@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Publishes a build of an app built with apps/static-app.vite.ts (the baseline app, every app made from it with
+// Publishes a build of an app built with apps/static-app.vite.ts (every app made from the baseline with
 // `pnpm app:new`, and Blueprints, CodeStorage, Files, Harvest, Lightbox and Markdown) to its public feed,
 // public/apps/<app>/, which the dashboard Worker serves at
 // https://appos.assistant-ui.workers.dev/apps/<app>/updates.json.
@@ -8,7 +8,6 @@
 // so /a/<DID>/… links find the app on devices that don't have it.
 //
 //   pnpm <app>:publish            the next build, version 0.0.<build>:
-//   pnpm baseline:publish
 //   pnpm blueprints:publish
 //   pnpm codestorage:publish
 //   pnpm files:publish

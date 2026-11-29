@@ -128,7 +128,7 @@ describe("app:new", () => {
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     cpSync(join(repo, "apps/baseline"), join(root, "apps/baseline"), { recursive: true, filter: (src) => !/\/(node_modules|dist)$/.test(src) });
     for (const app of ["harvest", "blueprints"]) cpSync(join(repo, `apps/${app}/vite.config.ts`), join(root, `apps/${app}/vite.config.ts`));
-    writeFileSync(join(root, "package.json"), `${JSON.stringify({ name: "appos", scripts: { "baseline:dev": "x", "baseline:publish": "y", "later:dev": "z" } }, null, 2)}\n`);
+    writeFileSync(join(root, "package.json"), `${JSON.stringify({ name: "appos", scripts: { "baseline:dev": "x", "later:dev": "z" } }, null, 2)}\n`);
     return root;
   }
 
@@ -157,7 +157,7 @@ describe("app:new", () => {
     const did = JSON.parse(readFileSync(join(root, "public/apps/notes/did.json"), "utf8"));
     expect([did.id, did.verificationMethod[0].publicKeyMultibase.startsWith("z6Mk"), did.service[0].serviceEndpoint]).toEqual([manifest.appos.did, true, manifest.appos.update]);
     expect(statSync(key).mode & 0o777).toBe(0o600);
-    expect(Object.keys(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts)).toEqual(["baseline:dev", "baseline:publish", "notes:dev", "notes:publish", "later:dev"]);
+    expect(Object.keys(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts)).toEqual(["baseline:dev", "notes:dev", "notes:publish", "later:dev"]);
 
     // Once only: the name, its key and its scripts are taken now.
     expect(() => newApp({ repo: root, name: "notes", key: join(root, "keys/other.pem") })).toThrow(/exists already/);
