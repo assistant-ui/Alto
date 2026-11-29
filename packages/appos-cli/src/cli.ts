@@ -451,10 +451,14 @@ const userName = (user: unknown) => {
   return String(u.name ?? u.email ?? u.sub ?? "?");
 };
 
-/** Signs in with one host: its issuer is looked up again, then the device grant runs on the host's origin. */
-async function login(io: Out, host: string): Promise<void> {
+/**
+ * Signs in with the host of a URL, for the app it names (auth.ts `auth`): the host's issuer is looked up again, then the
+ * device grant runs on the host's origin.
+ */
+async function login(io: Out, url: string): Promise<void> {
+  const host = hostOf(url);
   await discoverIssuer(host);
-  const user = await (await auth(host)).login((authorization) => {
+  const user = await (await auth(url)).login((authorization) => {
     const a = authorization as unknown as Record<string, string | undefined>;
     io.out(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and confirm the code ${a.userCode ?? a.user_code}. Waiting…`);
   });
@@ -475,12 +479,15 @@ async function signingIn<T>(io: Out, host: string, work: () => Promise<T>, human
   }
 }
 
-/** The hosts a sign-in command is for: the URL's, else those of the attached boards that sign in (`--board`: one). */
+/**
+ * What a sign-in command is for: the URL given (its host, and on a personal host the app it names), else the hosts of
+ * the attached boards that sign in (`--board`: one).
+ */
 function hostsFor(args: Args): string[] {
   const raw = args._[0];
   if (raw) {
     try {
-      return [hostOf(raw)];
+      return [new URL(raw).pathname === "/" ? hostOf(raw) : raw];
     } catch {
       throw new Usage(`"${raw}" is not a URL.`);
     }
@@ -2042,7 +2049,7 @@ async function run(command: string, args: Args, io: Out, argv: string[] = [comma
       const hosts = hostsFor(args);
       for (const host of hosts) {
         await (await auth(host)).logout();
-        for (const entry of Object.values(boards())) if (hostOf(entry.url) === host) forgetToken(entry);
+        for (const entry of Object.values(boards())) if (hostOf(entry.url) === hostOf(host)) forgetToken(entry);
         io.out(`Signed out of ${host}.`);
       }
       if (!hosts.length) io.out("No attached board signs in here.");
