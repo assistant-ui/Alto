@@ -166,8 +166,10 @@ const same = await board.profiles();            // in the app
 ## Webhooks
 
 - `await env.appos.webhookUrl()` gives a public URL for this LiveWorker. A `POST` to it runs `onWebhook(request)`.
+- Only once the file's owner opened it to the web: the app's page asks with `appos.requestOpenWeb()`, and its manifest declares `"openWeb": true` ([Cloud backends](04-cloud.md#open-a-file-to-the-web)). Before that, `webhookUrl()` throws `not-allowed: the file's owner hasn't allowed connections from the open web to it…`.
+- Closing the file to the web ends the URL for good. Opened again, the file gets a new one.
 - No user stands behind a delivery. The handler checks the sender itself, for example GitHub's signature.
-- The only other URL that reaches a LiveWorker is its own address once its owner opened it to the web ([Cloud backends](04-cloud.md#open-a-file-to-the-web)).
+- The only other public URLs to a LiveWorker are its own address and the URLs it signs, under the same grant.
 
 ## MCP
 
