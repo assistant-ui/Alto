@@ -8,7 +8,7 @@ import { SubjectTimeline } from "@/components/timeline/subject-timeline";
 import { TranscriptPanel } from "@/components/transcript-panel";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger } from "@/components/ui/sidebar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "appos-ui";
 import { type EmbeddedSession, parentOrigin, readEmbedMessage } from "@/lib/embed";
 import { buildTimeline, type TranscriptTarget } from "@/lib/timeline";
 import { cn } from "@/lib/utils";

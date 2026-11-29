@@ -1,5 +1,5 @@
 import { Loader2, Mic } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "appos-ui";
 import type { TranscriptionStatus } from "@/hooks/use-transcription";
 import { formatOffset } from "@/lib/format";
 import { cn } from "@/lib/utils";

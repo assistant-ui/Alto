@@ -28,7 +28,7 @@ test.beforeAll(() => {
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-test("Park and Kill ask for a reason first and show it under the item; Keep goes at once", async ({ page }) => {
+test("Park and Kill ask for a reason first and show it under the item; Keep goes at once", { tag: "@e2e" }, async ({ page }) => {
   test.setTimeout(120_000);
   await signInToCloud(page, `simon-${uniq()}`);
   await dropFile(page, "harvest.swbn", bundle);

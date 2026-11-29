@@ -1,280 +1,89 @@
-@font-face {
-  font-family: "Shantell Sans";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("/shantell-sans-latin-500.woff2") format("woff2");
-}
+/* Markdown's look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
+@import "appos-ui/styles.css";
 
-/* appOS's tokens (src/styles.css in the shell). */
-:root {
-  --bg: #ffffff;
-  --fg: #0a0a0a;
-  --muted: #6b6b6b;
-  --border: #e6e6e6;
-  --subtle: #fafafa;
-  --code-bg: #f5f5f4;
-  --link: #0b6bde;
-  --hand: "Shantell Sans", ui-rounded, system-ui, sans-serif;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a0a0a;
-    --fg: #ededed;
-    --muted: #8f8f8f;
-    --border: #262626;
-    --subtle: #111111;
-    --code-bg: #161616;
-    --link: #3b8eff;
-  }
-}
-
-* {
-  box-sizing: border-box;
-}
-html,
-body {
-  margin: 0;
-  height: 100%;
-}
-body {
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  color: var(--fg);
-  font: 16px/1.65 var(--sans);
-  -webkit-font-smoothing: antialiased;
-  -webkit-text-size-adjust: 100%;
-}
-
-.bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-}
-.actions {
-  display: flex;
-  gap: 4px;
-}
-.status {
-  flex: 1;
-  min-width: 0;
-  text-align: right;
-  color: var(--muted);
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-button {
-  font: 500 14px/1 var(--hand);
-  color: var(--fg);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  padding: 7px 11px;
-  cursor: pointer;
-}
-button:hover {
-  background: var(--subtle);
-  border-color: var(--border);
-}
-button.primary {
-  border-color: var(--border);
-  min-width: 64px;
-}
-button.primary[aria-pressed="true"] {
-  background: var(--fg);
-  color: var(--bg);
-  border-color: var(--fg);
-}
-button:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 1px;
-}
-
-.main {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-}
-
+/* The text box: the document's Markdown, in the mono face, where the document's text stands. */
 .editor {
-  flex: 1;
-  width: 100%;
-  max-width: 820px;
-  margin: 0 auto;
-  padding: 28px 24px 40vh;
-  border: 0;
-  outline: none;
-  resize: none;
-  background: transparent;
-  color: var(--fg);
-  font: 14px/1.7 var(--mono);
+  @apply mx-auto w-full max-w-2xl flex-1 resize-none bg-transparent px-gutter pt-5 pb-[40vh] font-mono text-message outline-none;
   tab-size: 2;
 }
 
-/* The rendered document. */
+/* The rendered document, read as Blueprints reads a blueprint: body text with room between lines. */
 .doc {
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 32px 24px 96px;
-  overflow-wrap: break-word;
+  @apply mx-auto w-full max-w-2xl px-gutter pt-5 pb-12 text-message break-words;
 }
-.doc > :first-child {
-  margin-top: 0;
+.doc > * + * {
+  @apply mt-3;
 }
-.doc h1,
-.doc h2,
-.doc h3,
-.doc h4,
-.doc h5,
-.doc h6 {
-  font-family: var(--hand);
-  font-weight: 500;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-  margin: 1.8em 0 0.5em;
-  scroll-margin-top: 16px;
+.doc :is(h1, h2, h3, h4, h5, h6) {
+  @apply scroll-mt-4;
 }
 .doc h1 {
-  font-size: 2.1em;
-  margin-top: 0.4em;
+  @apply text-heading;
 }
 .doc h2 {
-  font-size: 1.45em;
-  padding-bottom: 0.25em;
-  border-bottom: 1px solid var(--border);
+  @apply pt-4 text-title;
 }
-.doc h3 {
-  font-size: 1.2em;
+.doc :is(h3, h4, h5, h6) {
+  @apply pt-2 font-semibold;
 }
-.doc h4,
-.doc h5,
-.doc h6 {
-  font-size: 1em;
+.doc :is(ul, ol) {
+  @apply space-y-1 pl-5;
 }
-.doc p,
-.doc ul,
-.doc ol,
-.doc blockquote,
-.doc pre,
-.doc .table {
-  margin: 0 0 1em;
+.doc ul {
+  @apply list-disc;
 }
-.doc ul,
 .doc ol {
-  padding-left: 1.5em;
+  @apply list-decimal;
 }
-.doc li + li,
-.doc li > ul,
-.doc li > ol {
-  margin-top: 0.25em;
-}
-.doc li > ul,
-.doc li > ol {
-  margin-bottom: 0;
+.doc li > :is(ul, ol) {
+  @apply mt-1;
 }
 .doc li:has(> input[type="checkbox"]) {
-  list-style: none;
-  margin-left: -1.3em;
+  @apply -ml-5 list-none;
 }
 .doc input[type="checkbox"] {
-  margin: 0 0.4em 0 0;
-  vertical-align: -1px;
+  @apply mr-1.5 align-[-1px] accent-foreground;
 }
 .doc a {
-  color: var(--link);
-  text-decoration: none;
-}
-.doc a:hover {
-  text-decoration: underline;
+  @apply underline decoration-foreground/30 underline-offset-2;
 }
 .doc strong {
-  font-weight: 650;
+  @apply font-semibold;
 }
 .doc blockquote {
-  padding: 0 1em;
-  color: var(--muted);
-  border-left: 3px solid var(--border);
+  @apply rounded-xl bg-muted/60 px-3.5 py-2 text-foreground/80;
 }
 .doc hr {
-  border: 0;
-  border-top: 1px solid var(--border);
-  margin: 2em 0;
+  @apply my-6 h-px border-0 bg-foreground/[0.08];
 }
 .doc img {
-  max-width: 100%;
-  border-radius: 8px;
+  @apply max-w-full rounded-surface;
 }
 .doc code {
-  font: 0.875em/1.5 var(--mono);
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 0.1em 0.35em;
+  @apply rounded bg-foreground/[0.07] px-1 py-px font-mono text-[0.9em];
 }
 .doc pre {
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 14px 16px;
-  overflow-x: auto;
+  @apply overflow-x-auto rounded-surface bg-muted px-3 py-2.5 font-mono text-meta;
 }
 .doc pre code {
-  font-size: 13px;
-  line-height: 1.6;
-  background: none;
-  border: 0;
-  padding: 0;
+  @apply bg-transparent p-0 text-[length:inherit];
 }
 .doc .table {
-  overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  /* block: Tailwind's own .table class would make it display: table. */
+  @apply block overflow-x-auto rounded-surface border;
 }
 .doc table {
-  border-collapse: collapse;
-  width: 100%;
-  font-size: 0.94em;
+  @apply w-full border-collapse text-body;
 }
-.doc th,
-.doc td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-  vertical-align: top;
+.doc :is(th, td) {
+  @apply border-b px-3 py-2 text-left align-top;
 }
 .doc th {
-  font-weight: 600;
-  background: var(--subtle);
+  @apply bg-muted/60 font-medium;
 }
 .doc tr:last-child td {
-  border-bottom: 0;
+  @apply border-b-0;
 }
-.doc th + th,
-.doc td + td {
-  border-left: 1px solid var(--border);
-}
-
-@media (max-width: 560px) {
-  .doc {
-    padding: 22px 16px 72px;
-  }
-  .editor {
-    padding: 20px 16px 40vh;
-  }
-  .doc h1 {
-    font-size: 1.75em;
-  }
+.doc :is(th + th, td + td) {
+  @apply border-l;
 }

@@ -51,6 +51,16 @@ bundle; URLs relative to the catalog). "Get" runs the normal install
 manifest's feed. Each `bundle` must be its feed's newest build
 (`tests/unit/catalog.test.ts`).
 
+A catalog app's build can also go live by upload, with no commit:
+`curl --data-binary @<app>.swbn https://appos.assistant-ui.workers.dev/api/cloud/store/<DID>`.
+The signature is the credential: the cloud checks it against the app's DID
+and takes only a build newer than the live one, committed or uploaded. The
+hosted worker then lists the newest five uploads in the app's feed, beside
+its committed builds, and serves the newest build at the app's `bundle` path
+(`dashboard/store-uploads.ts`). Only apps with a backend (`appos.actors` or
+`appos.server`) can upload, since the cloud stores the build as it stores
+any app backend.
+
 ## Develop
 
 ```sh

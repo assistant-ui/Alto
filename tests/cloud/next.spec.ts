@@ -30,7 +30,7 @@ test.beforeAll(() => {
   });
 });
 
-test("a signed-in person's route handler runs in the cloud, its model call served by appOS's AI gateway with their key", async ({ page }) => {
+test("a signed-in person's route handler runs in the cloud, its model call served by appOS's AI gateway with their key", { tag: "@e2e" }, async ({ page }) => {
   await signInToCloud(page, `next-${Date.now()}`);
 
   // Her AI key, in Settings: kept in her account, shown only by its end.

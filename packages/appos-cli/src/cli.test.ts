@@ -137,7 +137,12 @@ test("steps, an ask on a teammate, the answer as an outcome, and a held stop unt
 
   assert.equal((await board("ada", "s-ada", "step", "done", "TEAM-1", "2")).code, 1);
   assert.equal((await board("ada", "s-ada", "step", "done", "TEAM-1", "2", "--result", "Fixing staging too")).code, 0);
-  assert.equal((await hook("Stop", { session_id: "s-ada" })).stdout, undefined);
+  // Handled: the outcome holds the stop no more. Step 1 is still the agent's own, under way, so by the board's turn the
+  // task is its agent's turn again (the Board's agent inbox, AUI-515), and the stop is held for that, from 1 again.
+  const turn = JSON.parse((await hook("Stop", { session_id: "s-ada" })).stdout!).reason as string;
+  assert.match(turn, /^Before you stop: 1 item waits on you .* Hold 1 of 3/);
+  assert.match(turn, /\n- TEAM-1: it is your turn: board show TEAM-1, then work it: the first write with --re turn:TEAM-1:\w+\n/);
+  assert.doesNotMatch(turn, /an outcome nobody handled/);
 });
 
 test("events: the stream replays from the agent's own position, reconnects, and stays under 500 characters a line", async () => {

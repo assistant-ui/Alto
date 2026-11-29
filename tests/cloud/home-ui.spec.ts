@@ -106,7 +106,7 @@ const liveFileLiveWorker = (page: Page, liveFileId: string) =>
 
 const files = (page: Page) => page.locator(".home .file-row");
 
-test("Home lists files from two hosts in one list; opening one opens its app on that LiveWorker", async ({ page }) => {
+test("Home lists files from two hosts in one list; opening one opens its app on that LiveWorker", { tag: "@e2e" }, async ({ page }) => {
   await mockHost(page, "https://home.test", [{ id: "Probe-h1", name: "Probe", role: "owner" }]);
   await mockHost(page, "https://work.test", [{ id: "Probe-w1", name: "Probe", role: "owner" }]);
   await addHost(page, "https://home.test");
@@ -133,7 +133,7 @@ test("Home lists files from two hosts in one list; opening one opens its app on 
   await expect(page).toHaveURL(new RegExp(`/apps/${liveFile}$`));
 });
 
-test("an appos.home app opens its home file on the default host: made on the first open, the same one after", async ({ page }) => {
+test("an appos.home app opens its home file on the default host: made on the first open, the same one after", { tag: "@e2e" }, async ({ page }) => {
   const home = await mockHost(page, "https://home.test", []);
   const work = await mockHost(page, "https://work.test", []);
   await addHost(page, "https://home.test");
@@ -164,7 +164,7 @@ test("an appos.home app opens its home file on the default host: made on the fir
   await expect(files(page).first()).toHaveAttribute("data-host", "work.test");
 });
 
-test("screenshots of Home with files from two hosts", async ({ page }) => {
+test("screenshots of Home with files from two hosts", { tag: "@e2e" }, async ({ page }) => {
   const dir = process.env.APPOS_SHOTS;
   test.skip(!dir, "APPOS_SHOTS=<dir> saves them");
   mkdirSync(dir!, { recursive: true });
@@ -230,7 +230,7 @@ async function toHost(dialog: Locator, host: string) {
   await expect(here(dialog)).toHaveText(host);
 }
 
-test("the shell's picker: one kind of the app's files, each named by the file itself, with the person's role", async ({ page }) => {
+test("the shell's picker: one kind of the app's files, each named by the file itself, with the person's role", { tag: "@e2e" }, async ({ page }) => {
   const boards = { name: "Boards", ...(await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Boards", classes: ["Board", "Inbox"], appos: { multiple: true } })) };
   const seen = await mockHost(
     page,
@@ -269,7 +269,7 @@ test("the shell's picker: one kind of the app's files, each named by the file it
   await expect(picker).toBeHidden();
 });
 
-test("the shell's picker: this app's files on every host; the app gets only the pick; several make a workspace on Home", async ({ page }) => {
+test("the shell's picker: this app's files on every host; the app gets only the pick; several make a workspace on Home", { tag: "@e2e" }, async ({ page }) => {
   const notes = await app("Notes", { multiple: true });
   const other = await app("Other");
   await mockHost(page, "https://home.test", [{ id: "Probe-h1", name: "Probe", role: "owner" }], notes.did);
@@ -349,7 +349,7 @@ test("the shell's picker: this app's files on every host; the app gets only the 
   await expect(page).toHaveURL(new RegExp(`/apps/${ws.workspace}$`));
 });
 
-test("the shell's New and Open in the cloud: a folder, a name; Open browses the folders; the app gets only its file", async ({ page }) => {
+test("the shell's New and Open in the cloud: a folder, a name; Open browses the folders; the app gets only its file", { tag: "@e2e" }, async ({ page }) => {
   const notes = await app("Notes");
   const who = `dia-${Math.random().toString(36).slice(2, 10)}`;
   await signInToCloud(page, who);
@@ -387,7 +387,7 @@ test("the shell's New and Open in the cloud: a folder, a name; Open browses the 
   expect(await reply).toEqual({ type: "appos:files-open:reply", id: "pick-1", ids: [made.actor] });
 });
 
-test("the shell's New: a folder or a new one, by keyboard too; the next dialog starts there; a host without folders shows its files at the top", async ({ page }) => {
+test("the shell's New: a folder or a new one, by keyboard too; the next dialog starts there; a host without folders shows its files at the top", { tag: "@e2e" }, async ({ page }) => {
   const notes = await app("Notes", { extension: "note" });
   await mockHost(page, "https://mini.test", [{ id: "Probe-m1", name: "Probe", role: "owner" }], notes.did, { "Probe-m1": "Dotfiles" });
   await signInToCloud(page, `dia-${Math.random().toString(36).slice(2, 10)}`);
@@ -472,7 +472,7 @@ test("the shell's New: a folder or a new one, by keyboard too; the next dialog s
   expect(await reply).toEqual({ type: "appos:files-open:reply", id: "pick-1", ids: [made.actor] });
 });
 
-test("the shell's New warns before an app that wants a server makes a file on a device: Create on server, or here anyway", async ({ page }) => {
+test("the shell's New warns before an app that wants a server makes a file on a device: Create on server, or here anyway", { tag: "@e2e" }, async ({ page }) => {
   const repos = await app("Repos", { placement: "server", extension: "repo" });
   // mini.test is a device by its name (a special-use name, like .local); the cloud is a server.
   await mockHost(page, "https://mini.test", []);
@@ -566,7 +566,7 @@ const openedLiveWorkers = (page: Page) =>
       }),
   );
 
-test("appos.files.list(), recent() and open(address): only the app's own files the person can reach, what they are, never another app's", async ({ page }) => {
+test("appos.files.list(), recent() and open(address): only the app's own files the person can reach, what they are, never another app's", { tag: "@e2e" }, async ({ page }) => {
   const notes = await app("Notes", { extension: "md" });
   // No LiveWorkers: its files are on this device.
   const other = await app("Other", { actors: {} });

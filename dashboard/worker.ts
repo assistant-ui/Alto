@@ -18,6 +18,7 @@ import aui from "../aui.json";
 import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath } from "./store";
+import { COMMITTED_BUILD, catalogFile, feedPath, topBuild, uploadSrc, withUploads, type Feed, type Upload } from "./store-uploads";
 import { renewOnce, type RenewalStore } from "./renewal";
 import { parseGitAddress } from "../src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
@@ -30,6 +31,8 @@ interface Env {
     /** The record of sign-in renewals (cloud/renewals.ts, through ShellEntry): see dashboard/renewal.ts. */
     renewalGet?(id: string): Promise<string | null>;
     renewalPut?(id: string, value: string): Promise<void>;
+    /** An app's builds uploaded to the App Store, newest first (dashboard/store-uploads.ts). */
+    storeFeed?(did: string): Promise<Upload[]>;
   };
   /** The cloud's AppEntry: app backend requests from this page's handle bridge. */
   CLOUD_APP?: { fetch(request: Request): Promise<Response> };
@@ -49,6 +52,8 @@ const isFilesPath = (p: string) => p === "/api/cloud/files" || p.startsWith("/ap
 const isSecretsPath = (p: string) => p.startsWith("/api/cloud/secrets/");
 /** A webhook delivery to a LiveWorker: the path's key is the credential, from the sending service. */
 const isHookPath = (p: string) => p.startsWith("/api/cloud/hook/");
+/** A build uploaded to the App Store (dashboard/store-uploads.ts): its signature is the credential. */
+const isStoreUploadPath = (p: string) => p.startsWith("/api/cloud/store/");
 
 /** Production signs in only once the origin client's key is in place. */
 function signInReady(env: Env) {
@@ -144,7 +149,7 @@ async function storeFile(request: Request, env: Env, ctx: Ctx): Promise<Response
       { status: 403 },
     );
   } else {
-    res = await env.ASSETS.fetch(request);
+    res = await appFile(request, env);
   }
   return withCookies(new Response(res.body, res), setCookies);
 }
@@ -154,6 +159,55 @@ function withCookies(res: Response, cookies: string[]): Response {
   const out = new Response(res.body, res);
   for (const c of cookies) out.headers.append("Set-Cookie", c);
   return out;
+}
+
+/** A catalog app's committed feed (public/apps/), or none. */
+async function committedFeed(env: Env, did: string, origin: string): Promise<Feed> {
+  const res = await env.ASSETS.fetch(new Request(new URL(feedPath(did)!, origin)));
+  // A missing file falls back to the SPA's index.html: no feed.
+  return res.ok && (res.headers.get("Content-Type") ?? "").includes("json") ? ((await res.json()) as Feed) : { versions: [] };
+}
+
+/**
+ * A static file, with the App Store's uploaded builds (dashboard/store-uploads.ts): a catalog app's feed lists them
+ * beside its committed builds, and its bundle path serves the newest build of either. When the cloud doesn't answer,
+ * the committed files alone.
+ */
+async function appFile(request: Request, env: Env): Promise<Response> {
+  const file = request.method === "GET" ? catalogFile(new URL(request.url).pathname) : undefined;
+  if (!file || !env.CLOUD?.storeFeed) return env.ASSETS.fetch(request);
+  const uploads = await env.CLOUD.storeFeed(file.did).catch((e: unknown) => {
+    console.error("store feed", file.did, e instanceof Error ? e.message : String(e));
+    return [];
+  });
+  if (uploads.length === 0) return env.ASSETS.fetch(request);
+  const committed = await committedFeed(env, file.did, request.url);
+  if (file.kind === "feed") return Response.json(withUploads(committed, uploads, file.did));
+  if (uploads[0]!.build <= topBuild(committed)) return env.ASSETS.fetch(request);
+  const res = await env.CLOUD.fetch(new Request(new URL(uploadSrc(file.did, uploads[0]!.hash), request.url)));
+  return res.ok ? new Response(res.body, { headers: { "Content-Type": "application/webbundle" } }) : env.ASSETS.fetch(request);
+}
+
+/**
+ * POST /api/cloud/store/<DID>: a build for a catalog app (`curl --data-binary @<app>.swbn`). No session and no
+ * cookies go along: the cloud checks the bundle's signature against the app's DID, and takes it only above the
+ * newest build its committed feed lists, which goes along, and above the last upload.
+ */
+async function storeUpload(request: Request, env: Env): Promise<Response> {
+  if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
+  if (request.method !== "POST") return Response.json({ error: "method" }, { status: 405 });
+  const url = new URL(request.url);
+  let did = "";
+  try {
+    did = decodeURIComponent(url.pathname.slice("/api/cloud/store/".length));
+  } catch {
+    /* not a DID */
+  }
+  if (!feedPath(did)) return Response.json({ error: "not-in-store", message: "The App Store doesn't list this app." }, { status: 404 });
+  const headers = new Headers({ [COMMITTED_BUILD]: String(topBuild(await committedFeed(env, did, url.origin))) });
+  const length = request.headers.get("content-length");
+  if (length) headers.set("content-length", length);
+  return env.CLOUD.fetch(new Request(new URL(`/api/cloud/store/${encodeURIComponent(did)}`, url.origin), { method: "POST", headers, body: request.body }));
 }
 
 /**
@@ -470,7 +524,7 @@ export class StoreFiles extends WorkerEntrypoint<Env> {
     if (request.method !== "GET" || !isStorePath(url.pathname) || url.pathname.toLowerCase() === "/apps/catalog.json") {
       return new Response("Not found\n", { status: 404 });
     }
-    const res = await this.env.ASSETS.fetch(new Request(url.href));
+    const res = await appFile(new Request(url.href), this.env);
     // A missing file falls back to the SPA's index.html: that is not a feed or a bundle.
     if (!res.ok || (res.headers.get("Content-Type") ?? "").startsWith("text/html")) return new Response("Not found\n", { status: 404 });
     return res;
@@ -487,7 +541,7 @@ export default {
       pathname.startsWith("/api/auth/") ||
       // Bundles by hash are public (share links open apps for anyone).
       // So are live files: the link is the capability (cloud/livefile.ts).
-      (pathname.startsWith("/api/cloud/") && !pathname.startsWith("/api/cloud/bundles/") && !isFilesPath(pathname) && !isSecretsPath(pathname));
+      (pathname.startsWith("/api/cloud/") && !pathname.startsWith("/api/cloud/bundles/") && !isFilesPath(pathname) && !isSecretsPath(pathname) && !isStoreUploadPath(pathname));
     if (needsSignIn && !signInReady(env)) {
       // The dashboard shows no sign-in (and apps no cloud) until then.
       res = Response.json({ error: "sign-in-not-configured" }, { status: 503 });
@@ -507,6 +561,8 @@ export default {
       res = await hook(request, env);
     } else if (isSecretsPath(pathname)) {
       res = await secrets(request, env);
+    } else if (isStoreUploadPath(pathname)) {
+      res = await storeUpload(request, env);
     } else if (isFilesPath(pathname)) {
       res = await files(request, env);
       if (res.status === 101) return res;
@@ -539,7 +595,7 @@ export default {
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
     } else {
-      res = await env.ASSETS.fetch(request);
+      res = await appFile(request, env);
     }
     const out = new Response(res.body, res);
     const h = out.headers;

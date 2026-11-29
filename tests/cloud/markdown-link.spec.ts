@@ -37,7 +37,7 @@ async function withMarkdown(page: Page) {
   await expect(homeIcon(page, "Markdown")).toBeVisible();
 }
 
-test("Copy link shares the document live; a second browser opens it and edits sync", async ({ browser }) => {
+test("Copy link shares the document live; a second browser opens it and edits sync", { tag: "@e2e" }, async ({ browser }) => {
   const ownerCtx = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
   const owner = await ownerCtx.newPage();
   await withMarkdown(owner);
