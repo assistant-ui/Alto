@@ -1452,7 +1452,8 @@ function loopback(state, issuer) {
  * and stdout), and it counts as the loopback's own redirect would (`back.answer`). Lines that aren't this sign-in's
  * answer are said so and read again. No terminal (git run by an editor): the loopback alone. Its close() stops reading.
  */
-function pastedRedirect(back, port) {
+function pastedRedirect(back) {
+  const { port } = back;
   let fd;
   try {
     fd = openSync("/dev/tty", "r+");
@@ -1514,7 +1515,7 @@ async function gitSignIn(target, as) {
     console.error(`appOS: allow git to use ${target.resource} on this page:\n\n  ${url.href}\n`);
     let pasted = { close() {} };
     if (canOpenBrowser()) openInBrowser(url.href);
-    else pasted = pastedRedirect(back, back.port);
+    else pasted = pastedRedirect(back);
     const code = await back.code.finally(() => pasted.close());
     const t = await gitTokenRequest(as, { grant_type: "authorization_code", code, client_id: client.client_id, redirect_uri: redirect, code_verifier: verifier, resource: target.resource });
     if (!t.ok) throw new GitError(`appOS didn't sign git in: ${t.description || t.error}`);
