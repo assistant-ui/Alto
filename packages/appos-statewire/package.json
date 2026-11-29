@@ -12,6 +12,6 @@
     "appos-client": "workspace:*"
   },
   "peerDependencies": {
-    "statewire": "0.32.0"
+    "statewire": "0.33.0"
   }
 }
