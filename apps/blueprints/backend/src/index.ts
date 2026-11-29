@@ -50,8 +50,8 @@
 //   Through appOS, for agents: the file's address + /mcp (mcp.ts, the platform hands it to onMcp), which the manifest
 //   declares (appos.mcp).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { mcpEventStore } from "appos-statewire/server";
-import { blueprintsHost } from "./mcp";
+import { fileEvents, type FileEvents } from "appos-statewire/server";
+import { blueprintsHost, callerNow, eventOf } from "./mcp";
 import { Refusal, STATUSES, Store, byOf, ruleText, seenOf, titleOf, type Change, type Proposal, type Status } from "./store";
 import { unified } from "./diff";
 import { Reviews, UNWRITTEN, principleKey } from "./reviews";
@@ -93,14 +93,19 @@ export class Blueprints extends DurableObject<Env> {
   #store: Store;
   #reviews: Reviews;
   #changed = new Set<(change: Change) => void>();
+  /** The file's MCP events: each change raises its own (mcp.ts eventOf), told by the host once it is up, kept before. */
+  #events: FileEvents;
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const sql = ctx.storage.sql;
+    this.#events = fileEvents(sql);
     this.#store = new Store(
       (query, ...bindings) => sql.exec(query, ...bindings).toArray(),
       (change) => {
+        const event = eventOf(change);
+        if (event) this.#events.emit(event, change as unknown as Record<string, unknown>, callerNow());
         for (const l of this.#changed) l(change);
       },
     );
@@ -117,7 +122,7 @@ export class Blueprints extends DurableObject<Env> {
     this.#host ??= blueprintsHost(
       {
         store: this.#store,
-        events: mcpEventStore(this.ctx.storage.sql),
+        events: this.#events,
         onChange: (listener) => {
           this.#changed.add(listener);
           return () => void this.#changed.delete(listener);

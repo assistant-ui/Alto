@@ -9,16 +9,18 @@
 // Who calls is the person the platform verified, with their role on the file (appos-statewire's checks); nobody gets
 // in without one.
 import { DurableObject } from "cloudflare:workers";
-import { mcpEventStore } from "appos-statewire/server";
+import { fileEvents } from "appos-statewire/server";
 import { baselineHost, Store } from "./host";
 
 export class Baseline extends DurableObject {
   #notes = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
+  /** The file's MCP events, kept in its SQLite: made with the file, so none is lost before the host is built. */
+  #events = fileEvents(this.ctx.storage.sql);
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   /** The file's Statewire host, built on its first request (env.appos is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= baselineHost({ notes: this.#notes, events: mcpEventStore(this.ctx.storage.sql) }, this.env);
+    this.#host ??= baselineHost({ notes: this.#notes, events: this.#events }, this.env);
     return this.#host(request);
   }
 

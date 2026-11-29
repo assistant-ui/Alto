@@ -111,17 +111,24 @@ For shared state, use Statewire through `appos-statewire`. Each file is one Stat
 
 ```js
 // backend.js
-import { mcpEventStore, statewireFile } from "appos-statewire/server";
+import { fileEvents, statewireFile } from "appos-statewire/server";
 const NotesHost = resource((file) => {
-  const [state] = useStatewireState(() => ({ notes: file.all() }));
+  const [state] = useStatewireState(() => ({ notes: file.notes.all() }));
+  const added = useMcpEvent({ description: "A new note.", payload: NOTE });
+  useEffect(() => file.events.attach({ added: added.emit }), [file, added.emit]);
   const commands = useStatewireCommands({
-    add(text) { state.notes.push(file.add(text)); },
+    add(text) {
+      const note = file.notes.add(text);
+      state.notes.push(note);
+      file.events.emit("added", note, this.caller); // kept for agents, even before the host is built
+    },
   });
-  const mcp = useMcpServer({ state, commands }, { name: "notes", tools: { /* … */ }, eventStore: mcpEventStore(file.sql) });
+  const mcp = useMcpServer({ state, commands }, { name: "notes", tools: { /* … */ }, events: { added }, eventStore: file.events.store });
   return { state, commands, mcp };
 });
 export class Notes extends DurableObject {
-  #serve(request) { return (this.host ??= statewireFile(() => NotesHost(new Store(this.ctx.storage.sql)), this.env))(request); }
+  #file = { notes: new Store(this.ctx.storage.sql), events: fileEvents(this.ctx.storage.sql) };
+  #serve(request) { return (this.host ??= statewireFile(() => NotesHost(this.#file), this.env))(request); }
   onMcp(request) { return this.#serve(request); }   // agents: <file>/mcp
   fetch(request) { return this.#serve(request); }   // the page: /sw (any other path is 404)
 }

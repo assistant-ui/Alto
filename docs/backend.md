@@ -345,9 +345,12 @@ file (2026-11-28, AUI-496).
   MCP host (`statewire/mcp`) mounts with `statewireFile(() => Host(this), this.env)` from `appos-statewire/server`:
   one instance, the file, with `appOSStatewireOptions`'s caller and origin checks, whose state the page reads at `/sw`
   (the baseline app, `apps/baseline`).
-- **Events:** `useMcpServer({ eventStore: mcpEventStore(ctx.storage.sql) })` keeps them in the file's SQLite, so a
-  cursor resumes after a restart or an upgrade. A command passes its caller, `emit(payload, { by: this.caller })`, and
-  the MCP session (`Mcp-Session-Id`) whose request ran it doesn't hear it back; everyone else does.
+- **Events:** `fileEvents(ctx.storage.sql)`, made in the constructor, keeps them in the file's SQLite
+  (`useMcpServer({ eventStore: events.store })`), so a cursor resumes after a restart or an upgrade. Every change
+  raises its event with `events.emit(name, payload, by)`, through any door: with the host up, its server tells it;
+  before (a route of the class's own, a schedule, a migration), it goes straight into the file's events, and the server
+  has it once it starts. A command passes its caller as `by`, and the MCP session (`Mcp-Session-Id`) whose request ran
+  it doesn't hear it back; everyone else does.
 - **The route:** `<file address>/mcp`, and `/actor/<id>/mcp` on the page's and a CLI's backend paths. Who checks
   what, at the address:
   - the edge (AppEntry `#asAgent`): the file token (signature, issuer, `aud` covering the path, the very file it was
@@ -945,17 +948,27 @@ page's live state and the file's MCP server. The baseline app (`apps/baseline`) 
 
 ```ts
 // backend
-import { mcpEventStore, statewireFile } from "appos-statewire/server";
+import { fileEvents, statewireFile } from "appos-statewire/server";
 const NotesHost = resource((file: NotesFile) => {
   const [state] = useStatewireState(() => ({ notes: file.notes.all() }));   // read from the LiveWorker's SQLite
-  const commands = useStatewireCommands({ add(text: string) { state.notes.push(file.notes.add(text)); } });
-  const mcp = useMcpServer({ state, commands }, { name: "notes", tools: { /* … */ }, eventStore: file.events });
+  const added = useMcpEvent({ description: "A new note.", payload: NOTE });
+  useEffect(() => file.events.attach({ added: added.emit }), [file, added.emit]);
+  const commands = useStatewireCommands({
+    add(text: string) {
+      const note = file.notes.add(text);
+      state.notes.push(note);
+      file.events.emit("added", note, this.caller);
+    },
+  });
+  const mcp = useMcpServer({ state, commands }, { name: "notes", tools: { /* … */ }, events: { added }, eventStore: file.events.store });
   return { state, commands, mcp };
 });
 export class Notes extends DurableObject {
+  #notes = new Store(this.ctx.storage.sql);
+  #events = fileEvents(this.ctx.storage.sql);
   #host?: (request: Request) => Promise<Response>;
   #serve(request: Request) {
-    this.#host ??= statewireFile(() => NotesHost({ notes: new Store(this.ctx.storage.sql), events: mcpEventStore(this.ctx.storage.sql) }), this.env);
+    this.#host ??= statewireFile(() => NotesHost({ notes: this.#notes, events: this.#events }), this.env);
     return this.#host(request);
   }
   onMcp(request: Request) { return this.#serve(request); }   // agents, at <file>/mcp

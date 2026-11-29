@@ -15,9 +15,10 @@
 //     no Origin.
 //
 // The file's data lives in the LiveWorker's own SQLite (ctx.storage.sql); the host's state is what the page shows,
-// read from there when the host is built. Its MCP events (useMcpEvent) live there too, with
-// mcpEventStore(ctx.storage.sql), so a cursor resumes after a restart or an upgrade. A command passes its caller,
-// emit(payload, { by: this.caller }), and the MCP session whose request ran it doesn't hear it back.
+// read from there when the host is built. Its MCP events (useMcpEvent) live there too: fileEvents(ctx.storage.sql), made
+// in the constructor, keeps them, so a cursor resumes after a restart or an upgrade, and every change raises its event
+// through it, so one made while the host isn't built yet is kept too. A command passes its caller,
+// events.emit(name, payload, this.caller), and the MCP session whose request ran it doesn't hear it back.
 import { statewire, type StatewireHost } from "statewire/host";
 import type { StatewireMcp } from "statewire/mcp";
 
@@ -96,40 +97,94 @@ export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts
   };
 }
 
-/** The part of a LiveWorker's SQLite (ctx.storage.sql) that mcpEventStore uses. */
+/** The part of a LiveWorker's SQLite (ctx.storage.sql) that fileEvents uses. */
 export interface Sql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 
+/** How many occurrences of each event statewire's MCP server keeps; an event written while it isn't up keeps as many. */
+const KEPT = 1000;
+
+/** useMcpEvent's emit, whatever its payload's type. */
+type Emit = (data: never, options?: { by: StatewireHost.Caller }) => void;
+
+/** The file's MCP events (fileEvents). */
+export interface FileEvents {
+  /** Where the MCP server keeps them: useMcpServer's `eventStore`. */
+  store: StatewireMcp.EventStore;
+  /**
+   * Raises the event `name` for a change to the file, through any door: a command, a route of the class's own, a
+   * schedule. With the file's host up, its MCP server tells it (`by`: the caller whose MCP session skips it); before
+   * the host is built (it is built on the file's first /sw or /mcp request, and a restart or an upgrade starts the file
+   * without it), it goes straight into the file's SQLite, in order, and the server has it once it starts.
+   */
+  emit(name: string, data: Record<string, unknown>, by?: StatewireHost.Caller): void;
+  /** The host's emitters by event name (useMcpEvent's `emit`), from a useEffect in the host; returns the detach. */
+  attach(emitters: Readonly<Record<string, Emit>>): () => void;
+}
+
 /**
- * The file's MCP events, kept in the LiveWorker's SQLite for useMcpServer's `eventStore`: a restart or an upgrade
- * keeps every cursor, and what an MCP session caused (`by`) still skips that session. Its epoch is made once, with
- * the tables.
+ * The file's MCP events, kept in the LiveWorker's SQLite: a restart or an upgrade keeps every cursor, and what an MCP
+ * session caused (`by`) still skips that session. Its epoch is made once, with the tables. Make one per LiveWorker,
+ * in its constructor, and raise every event through its emit, so none is lost while the host isn't built.
  */
-export function mcpEventStore(sql: Sql): StatewireMcp.EventStore {
+export function fileEvents(sql: Sql): FileEvents {
   const all = (query: string, ...bindings: unknown[]) => sql.exec(query, ...bindings).toArray();
   all("CREATE TABLE IF NOT EXISTS mcp_events (seq INTEGER PRIMARY KEY, name TEXT NOT NULL, timestamp TEXT NOT NULL, data TEXT NOT NULL, by TEXT)");
   all("CREATE TABLE IF NOT EXISTS mcp_events_kept (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   all("INSERT OR IGNORE INTO mcp_events_kept (key, value) VALUES ('epoch', ?)", crypto.randomUUID());
   const epoch = String(all("SELECT value FROM mcp_events_kept WHERE key = 'epoch'")[0]!.value);
+  const prune = (name: string, seq: number) => {
+    all("DELETE FROM mcp_events WHERE name = ? AND seq <= ?", name, seq);
+    all("INSERT OR REPLACE INTO mcp_events_kept (key, value) VALUES (?, ?)", `pruned:${name}`, String(seq));
+  };
+  /** True once the server read the store: from then on its log numbers the events, so none is written here. */
+  let started = false;
+  let emitters: Readonly<Record<string, Emit>> | undefined;
+  /** What was raised after the server started and before the host attached its emitters (one effect's wait). */
+  const waiting: [string, Record<string, unknown>, StatewireHost.Caller | undefined][] = [];
+  const tell = (name: string, data: Record<string, unknown>, by: StatewireHost.Caller | undefined) => {
+    const emit = emitters![name] as ((data: Record<string, unknown>, options?: { by: StatewireHost.Caller }) => void) | undefined;
+    if (!emit) throw new Error(`appos-statewire: no MCP event ${name}`);
+    emit(data, by && { by });
+  };
   return {
-    epoch,
-    load: () => ({
-      events: all("SELECT seq, name, timestamp, data, by FROM mcp_events ORDER BY seq").map((r) => ({
-        seq: Number(r.seq),
-        name: String(r.name),
-        timestamp: String(r.timestamp),
-        data: JSON.parse(String(r.data)) as Record<string, unknown>,
-        ...(r.by !== null && { by: JSON.parse(String(r.by)) as unknown }),
-      })),
-      pruned: Object.fromEntries(all("SELECT key, value FROM mcp_events_kept WHERE key LIKE 'pruned:%'").map((r) => [String(r.key).slice("pruned:".length), Number(r.value)])),
-    }),
-    save: (event) => {
-      all("INSERT INTO mcp_events (seq, name, timestamp, data, by) VALUES (?, ?, ?, ?, ?)", event.seq, event.name, event.timestamp, JSON.stringify(event.data), event.by === undefined ? null : JSON.stringify(event.by));
+    store: {
+      epoch,
+      load: () => {
+        started = true;
+        return {
+          events: all("SELECT seq, name, timestamp, data, by FROM mcp_events ORDER BY seq").map((r) => ({
+            seq: Number(r.seq),
+            name: String(r.name),
+            timestamp: String(r.timestamp),
+            data: JSON.parse(String(r.data)) as Record<string, unknown>,
+            ...(r.by !== null && { by: JSON.parse(String(r.by)) as unknown }),
+          })),
+          pruned: Object.fromEntries(all("SELECT key, value FROM mcp_events_kept WHERE key LIKE 'pruned:%'").map((r) => [String(r.key).slice("pruned:".length), Number(r.value)])),
+        };
+      },
+      save: (event) => {
+        all("INSERT INTO mcp_events (seq, name, timestamp, data, by) VALUES (?, ?, ?, ?, ?)", event.seq, event.name, event.timestamp, JSON.stringify(event.data), event.by === undefined ? null : JSON.stringify(event.by));
+      },
+      prune,
     },
-    prune: (name, seq) => {
-      all("DELETE FROM mcp_events WHERE name = ? AND seq <= ?", name, seq);
-      all("INSERT OR REPLACE INTO mcp_events_kept (key, value) VALUES (?, ?)", `pruned:${name}`, String(seq));
+    emit(name, data, by) {
+      if (emitters) return tell(name, data, by);
+      if (started) return void waiting.push([name, data, by]);
+      // The next seq after every one kept or pruned, as statewire numbers them when it starts.
+      const [row] = all("SELECT max(coalesce((SELECT max(seq) FROM mcp_events), 0), coalesce((SELECT max(CAST(value AS INTEGER)) FROM mcp_events_kept WHERE key LIKE 'pruned:%'), 0)) AS seq");
+      const seq = Number(row!.seq) + 1;
+      all("INSERT INTO mcp_events (seq, name, timestamp, data) VALUES (?, ?, ?, ?)", seq, name, new Date().toISOString(), JSON.stringify(data));
+      const [old] = all("SELECT seq FROM mcp_events WHERE name = ? ORDER BY seq DESC LIMIT 1 OFFSET ?", name, KEPT);
+      if (old) prune(name, Number(old.seq));
+    },
+    attach(next) {
+      emitters = next;
+      for (const [name, data, by] of waiting.splice(0)) tell(name, data, by);
+      return () => {
+        if (emitters === next) emitters = undefined;
+      };
     },
   };
 }

@@ -666,4 +666,19 @@ describe("MCP", () => {
     expect(await heard(agent, 1)).toEqual(["decided acknowledged"]);
     expect(await heard(other, 2)).toEqual(["proposed proposed", "decided acknowledged"]);
   });
+
+  it("keeps the events of changes made before its host is built, as the host's own: an agent's cursor from before resumes past them", async () => {
+    const db = new DatabaseSync(":memory:");
+    const before = blueprints(db);
+    const agent = await connect(before, MCP_AS);
+    const { cursor } = ((await agent.callTool({ name: "wait_for_events", arguments: { cursor: "x.0" } })) as Result).structuredContent;
+    // A restart, and then the host's own call (nomOS's) proposes and the owner decides, both over REST, with no page
+    // or agent yet to build the host.
+    const after = blueprints(db);
+    const made = await req(after, HOST, "POST", "/edits", { kind: "philosophy", text: PHILOSOPHY, reason: "The philosophy", by: "nom" });
+    expect((await req(after, PAGE, "POST", `/proposals/${made.body.proposal.id}/acknowledge`, { revision: 1 })).body.version).toBe(1);
+    const again = await connect(after, MCP_AS);
+    const got = ((await again.callTool({ name: "wait_for_events", arguments: { cursor } })) as Result).structuredContent;
+    expect(got.events.map((e: { name: string; data: { kind: string } }) => `${e.name} ${e.data.kind}`)).toEqual(["proposed proposed", "decided acknowledged"]);
+  });
 });

@@ -9,14 +9,16 @@
 //           wait_for_events { names?, cursor? }   statewire's: waits for `added`
 //   Events  added   a new note, from the page or an agent
 //
-// Its events live in the file's SQLite too (appos-statewire's mcpEventStore), so a cursor resumes after the
-// LiveWorker restarts or upgrades. A command names its caller (`by`), so the MCP session that made a note doesn't hear
-// it back. Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as
+// Its events live in the file's SQLite too (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker
+// restarts or upgrades. Every change raises its event through file.events, whatever door it came through, so a change
+// made before the host is built (a route of the class's own, a schedule) is kept for the server too. A command names
+// its caller (`by`), so the MCP session that made a note doesn't hear it back. Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as
 // tap's react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
-import { statewireFile, type AppOSAuth } from "appos-statewire/server";
+import { statewireFile, type AppOSAuth, type FileEvents } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useMcpEvent, useMcpServer, waitForEvents, type StatewireMcp } from "statewire/mcp";
+import { useEffect } from "react";
+import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
 
 export type Note = { id: number; text: string; at: number };
@@ -58,8 +60,8 @@ export class Store {
 /** The file as the host reads and writes it. Baseline (index.ts) gives it. */
 export interface BaselineFile {
   notes: Store;
-  /** Where the events are kept (appos-statewire's mcpEventStore). */
-  events: StatewireMcp.EventStore;
+  /** The file's events (appos-statewire's fileEvents): every change raises its own through it. */
+  events: FileEvents;
 }
 
 const canWrite = (ctx: StatewireHost.Ctx) => {
@@ -77,6 +79,7 @@ const BaselineHost = resource((file: BaselineFile) => {
   const [state] = useStatewireState<State>(() => ({ notes: file.notes.all() }));
   const added = useMcpEvent({ description: "A new note, added on the page or by an agent.", payload: NOTE });
   const { emit } = added;
+  useEffect(() => file.events.attach({ added: emit }), [file, emit]);
 
   const commands = useStatewireCommands({
     add(text: string) {
@@ -86,7 +89,7 @@ const BaselineHost = resource((file: BaselineFile) => {
       if (state.notes.length >= MAX_NOTES) throw new StatewireReject(`A file keeps at most ${MAX_NOTES} notes. Remove some first.`, { code: "full" });
       const note = file.notes.add(text.trim());
       state.notes.push(note);
-      emit(note, { by: this.caller });
+      file.events.emit("added", note, this.caller);
       return { id: note.id };
     },
     remove(id: number) {
@@ -123,7 +126,7 @@ const BaselineHost = resource((file: BaselineFile) => {
         wait_for_events: waitForEvents(),
       },
       events: { added },
-      eventStore: file.events,
+      eventStore: file.events.store,
     },
   );
   return { state, commands, mcp };

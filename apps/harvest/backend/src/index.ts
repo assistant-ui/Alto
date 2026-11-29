@@ -26,7 +26,7 @@
 //   status is then Harvest's own (changedBy "harvest"), and `marked` says so.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { Items, PREVIEW_CHARS, STATES, isState, parseMark, type By, type From, type Listed, type Mark, type Told } from "./items";
-import { mcpEventStore } from "appos-statewire/server";
+import { fileEvents, type FileEvents } from "appos-statewire/server";
 import type { StatewireHost } from "statewire/host";
 import { harvestHost } from "./mcp";
 
@@ -40,9 +40,6 @@ interface Env {
   };
 }
 
-/** The most changes kept while no MCP server listens: what it keeps of an event (statewire's last 1,000). */
-const UNTOLD = 1000;
-
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const error = (status: number, code: string, message: string) => json({ error: code, message }, status);
 const states = STATES.join(", ");
@@ -50,8 +47,10 @@ const states = STATES.join(", ");
 export class Harvest extends DurableObject<Env> {
   #items: Items;
   readonly #sql: (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
-  /** Who hears each change: the Statewire host, which moves the page's head and tells it as `posted` or `marked`, with the caller of the command that made it. */
-  #listeners = new Set<(told: Told, by?: Caller) => void>();
+  /** The file's MCP events, `posted` and `marked`: told by the host once it is up, kept in the file before. */
+  #events: FileEvents;
+  /** Who hears each change: the Statewire host, which moves the page's head. */
+  #changed = new Set<() => void>();
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -59,46 +58,33 @@ export class Harvest extends DurableObject<Env> {
     const sql = ctx.storage.sql;
     this.#sql = (query, ...bindings) => sql.exec(query, ...bindings).toArray();
     this.#items = new Items(this.#sql);
-    // What a change had to tell while no MCP server listened: the server is built on the file's first MCP request,
-    // and a restart or an upgrade starts the file without one. Told in order once it listens (#listen).
-    this.#sql(`CREATE TABLE IF NOT EXISTS untold (seq INTEGER PRIMARY KEY AUTOINCREMENT, told TEXT NOT NULL)`);
+    this.#events = fileEvents(sql);
+    // Until build 15 a change made while no MCP server listened waited in its own table, untold; appos-statewire
+    // keeps those now (fileEvents), so what waited goes there, in order, and the table goes.
+    if (this.#sql(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'untold'`).length) {
+      for (const row of this.#sql(`SELECT told FROM untold ORDER BY seq`)) {
+        const told = JSON.parse(String(row.told)) as Told;
+        this.#events.emit(told.event, told.item as unknown as Record<string, unknown>);
+      }
+      this.#sql(`DROP TABLE untold`);
+    }
     for (const id of this.#items.unkept) this.#tell("marked", id, "return to New", { from: "keep" });
   }
 
   /**
-   * Tells the MCP server of item `id` as list shows it (and `more`) under `event`, and the caller who made the change;
-   * with no server listening, keeps it until one does: the newest UNTOLD, as the server keeps the last 1,000 of each
-   * event. The change is kept either way: a listener's failure never fails it.
+   * Tells of item `id` as list shows it (and `more`) under `event`, with the caller who made the change: the MCP
+   * server (through the file's events, kept while it isn't up), and the host, which moves the page's head. The change
+   * is kept either way: a failure to tell never fails it.
    */
   #tell<E extends Told["event"]>(event: E, id: string, what: string, more?: Omit<Extract<Told, { event: E }>["item"], keyof Listed>, by?: Caller) {
     const listed = this.#items.listedOne(id, PREVIEW_CHARS);
     if (!listed) return;
-    const told = { event, item: { ...listed, ...more } } as Told;
-    if (!this.#listeners.size) {
-      this.#sql(`INSERT INTO untold (told) VALUES (?)`, JSON.stringify(told));
-      return void this.#sql(`DELETE FROM untold WHERE seq <= (SELECT max(seq) FROM untold) - ?`, UNTOLD);
+    try {
+      this.#events.emit(event, { ...listed, ...more } as Record<string, unknown>, by);
+      for (const changed of this.#changed) changed();
+    } catch (e) {
+      console.error(`harvest: telling of a ${what} failed`, e);
     }
-    for (const listener of this.#listeners) {
-      try {
-        listener(told, by);
-      } catch (e) {
-        console.error(`harvest: telling the MCP server of a ${what} failed`, e);
-      }
-    }
-  }
-
-  /** A listener of every change, which first hears, in order, what waited untold; returns the function that stops it. */
-  #listen(listener: (told: Told, by?: Caller) => void): () => void {
-    this.#listeners.add(listener);
-    for (const row of this.#sql(`SELECT seq, told FROM untold ORDER BY seq`)) {
-      this.#sql(`DELETE FROM untold WHERE seq = ?`, row.seq);
-      try {
-        listener(JSON.parse(String(row.told)) as Told);
-      } catch (e) {
-        console.error("harvest: telling the MCP server of a change that waited failed", e);
-      }
-    }
-    return () => void this.#listeners.delete(listener);
   }
 
   /** A new item (MCP's post, by its caller); the MCP server hears it. */
@@ -134,10 +120,13 @@ export class Harvest extends DurableObject<Env> {
     this.#host ??= harvestHost(
       {
         items: this.#items,
-        events: mcpEventStore(this.ctx.storage.sql),
+        events: this.#events,
         add: (post, caller) => this.#add(post, caller),
         mark: (id, mark, caller) => this.#mark(id, mark, "agent", caller),
-        onTold: (listener) => this.#listen(listener),
+        onChange: (listener) => {
+          this.#changed.add(listener);
+          return () => void this.#changed.delete(listener);
+        },
       },
       this.env,
     );
