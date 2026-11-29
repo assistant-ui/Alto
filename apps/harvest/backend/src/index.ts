@@ -8,12 +8,16 @@
 //     GET  /items?state=<state>&before=<n>   newest first
 //     GET  /items/<id>                       one, its whole text
 //     POST /items/<id> { state, note?, links? }   triage (owner, editor)
+//     /sw/stream, /sw/frames                 the file's state ({ head }, mcp.ts) over Statewire: it moves with every
+//                                            change, and the page reads again when it does
 //   Through appOS, signed in, for agents: the file's address + /mcp, its MCP
 //     server (backend/mcp.ts), which the manifest declares (appos.mcp) and the
 //     platform hands to onMcp(): post, list and mark as tools; `posted`, an
 //     event for each new item, and `marked`, one for each status change
 //     through any door (the page too, and the returns to New). The `harvest`
 //     CLI (apps/harvest/cli) calls these tools with its sign-in.
+//   The page's state and the MCP server are one Statewire host, served as the baseline app serves its host
+//     (apps/baseline, appos-statewire's statewireFile).
 //   Every mark, through any door, needs a note saying why unless it is
 //   in-progress; fixed needs a link too, and snoozed its until, in ms
 //   (items.ts parseMark).
@@ -22,9 +26,9 @@
 //   status is then Harvest's own (changedBy "harvest"), and `marked` says so.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { Items, PREVIEW_CHARS, STATES, isState, parseMark, type By, type From, type Listed, type Mark, type Told } from "./items";
-import { mcpEventStore } from "appos-statewire/server";
+import { mcpEventStore, statewireFile } from "appos-statewire/server";
 import type { StatewireHost } from "statewire/host";
-import { harvestMcp } from "./mcp";
+import { HarvestHost } from "./mcp";
 
 /** Who ran the MCP command that made a change: its session doesn't hear the change back (mcp.ts). */
 type Caller = StatewireHost.Caller;
@@ -46,9 +50,9 @@ const states = STATES.join(", ");
 export class Harvest extends DurableObject<Env> {
   #items: Items;
   readonly #sql: (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
-  /** Who hears each change: the MCP server, which tells it as `posted` or `marked`, with the caller of the command that made it. */
+  /** Who hears each change: the Statewire host, which moves the page's head and tells it as `posted` or `marked`, with the caller of the command that made it. */
   #listeners = new Set<(told: Told, by?: Caller) => void>();
-  #mcp: ((request: Request) => Promise<Response>) | undefined;
+  #host: ((request: Request) => Promise<Response>) | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -125,19 +129,25 @@ export class Harvest extends DurableObject<Env> {
     await this.#arm();
   }
 
-  /** The file's MCP server (backend/mcp.ts): the platform's /mcp, with who calls. Built on its first request. */
-  onMcp(request: Request): Promise<Response> {
-    this.#mcp ??= harvestMcp(
-      {
-        items: this.#items,
-        events: mcpEventStore(this.ctx.storage.sql),
-        add: (post, caller) => this.#add(post, caller),
-        mark: (id, mark, caller) => this.#mark(id, mark, "agent", caller),
-        onTold: (listener) => this.#listen(listener),
-      },
+  /** The file's Statewire host (backend/mcp.ts): its MCP server for the platform's /mcp, and the page's state at /sw. Built on its first request. */
+  #serve(request: Request): Promise<Response> {
+    this.#host ??= statewireFile(
+      () =>
+        HarvestHost({
+          items: this.#items,
+          events: mcpEventStore(this.ctx.storage.sql),
+          add: (post, caller) => this.#add(post, caller),
+          mark: (id, mark, caller) => this.#mark(id, mark, "agent", caller),
+          onTold: (listener) => this.#listen(listener),
+        }),
       this.env,
     );
-    return this.#mcp(request);
+    return this.#host(request);
+  }
+
+  /** The file's MCP server: the platform's /mcp, with who calls. */
+  onMcp(request: Request): Promise<Response> {
+    return this.#serve(request);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -145,6 +155,7 @@ export class Harvest extends DurableObject<Env> {
     const path = url.pathname;
     // The platform names the caller; nothing else reaches fetch() (agents' MCP comes through onMcp).
     if (!request.headers.get("x-appos-user")) return error(401, "signed-out", "Sign in through appOS.");
+    if (path.startsWith("/sw/")) return this.#serve(request);
     const roles = (request.headers.get("x-appos-roles") ?? "").split(",");
     if (path === "/items" && request.method === "GET") {
       const state = url.searchParams.get("state");

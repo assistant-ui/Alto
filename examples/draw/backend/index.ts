@@ -1,9 +1,10 @@
 // The Draw backend: one Statewire host per board (a LiveWorker), whose state is
-// the strokes, stored in the LiveWorker's own SQLite by appos-statewire.
+// the strokes, stored in the LiveWorker's own SQLite (live-worker.ts).
 // Built to dist/backend.js and declared in the manifest's appos.actors.
 import { resource } from "@assistant-ui/tap";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
-import { StatewireLiveWorker, durable, type AppOSAuth } from "appos-statewire/server";
+import type { AppOSAuth } from "appos-statewire/server";
+import { StatewireLiveWorker, durable } from "./live-worker";
 import { MAX_STROKES, validStroke, type BoardState, type Stroke } from "../src/board";
 
 type Ctx = { caller: { auth: unknown } };

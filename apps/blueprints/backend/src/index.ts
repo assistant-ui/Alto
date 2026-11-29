@@ -50,8 +50,8 @@
 //   Through appOS, for agents: the file's address + /mcp (mcp.ts, the platform hands it to onMcp), which the manifest
 //   declares (appos.mcp).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
-import { mcpEventStore } from "appos-statewire/server";
-import { blueprintsHost } from "./mcp";
+import { mcpEventStore, statewireFile } from "appos-statewire/server";
+import { BlueprintsHost } from "./mcp";
 import { Refusal, STATUSES, Store, byOf, ruleText, seenOf, titleOf, type Change, type Proposal, type Status } from "./store";
 import { unified } from "./diff";
 import { Reviews, UNWRITTEN, principleKey } from "./reviews";
@@ -114,16 +114,17 @@ export class Blueprints extends DurableObject<Env> {
 
   /** The file's Statewire host (mcp.ts): its MCP server for the platform's /mcp, and the page's state at /sw. */
   #statewire(request: Request): Promise<Response> {
-    this.#host ??= blueprintsHost(
-      {
-        store: this.#store,
-        events: mcpEventStore(this.ctx.storage.sql),
-        onChange: (listener) => {
-          this.#changed.add(listener);
-          return () => void this.#changed.delete(listener);
-        },
-        view: (p) => this.#view(p),
-      },
+    this.#host ??= statewireFile(
+      () =>
+        BlueprintsHost({
+          store: this.#store,
+          events: mcpEventStore(this.ctx.storage.sql),
+          onChange: (listener) => {
+            this.#changed.add(listener);
+            return () => void this.#changed.delete(listener);
+          },
+          view: (p) => this.#view(p),
+        }),
       this.env,
     );
     return this.#host(request);

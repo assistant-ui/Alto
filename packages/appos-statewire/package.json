@@ -2,7 +2,7 @@
   "name": "appos-statewire",
   "private": true,
   "version": "0.0.1",
-  "description": "Statewire for appOS cloud backends: a Statewire host as an instance class, and its client over the appOS cloud",
+  "description": "Statewire for appOS apps: a file's Statewire host for its page and its MCP server (statewireFile), and its client over the appOS cloud",
   "type": "module",
   "exports": {
     "./server": "./src/server.ts",
@@ -12,7 +12,6 @@
     "appos-client": "workspace:*"
   },
   "peerDependencies": {
-    "@statewire/cloudflare": "0.8.2",
     "statewire": "0.32.0"
   }
 }

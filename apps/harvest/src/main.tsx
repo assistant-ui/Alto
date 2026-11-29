@@ -3,14 +3,18 @@
 // says why: Park, Kill and putting an item back in New ask for a reason
 // first. The last reason (a person's, or an agent's from harvest mark,
 // with its links) shows under the item. Everything is read from and written to
-// the file's LiveWorker (backend/index.ts); nothing is kept here. Drawn with
+// the file's LiveWorker (backend/index.ts); nothing is kept here. The page is
+// live: the file's head moves with every change (Statewire, as the baseline
+// app's page syncs), and the page reads what it shows again. Drawn with
 // appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "appos-client";
+import { cloudTransport } from "appos-statewire/client";
 import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS } from "appos-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { useStatewire } from "statewire";
 import type { Item, Mark, Page, State } from "../backend/src/items";
 
 /** `agent`: a state only an agent sets, shown while it has items (or is the one showing). */
@@ -173,12 +177,7 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   }
 
   useEffect(() => {
-    if (!worker) return;
-    void show("new");
-    // New posts show when you come back to the page.
-    const back = () => document.visibilityState === "visible" && void show(shown.current);
-    document.addEventListener("visibilitychange", back);
-    return () => document.removeEventListener("visibilitychange", back);
+    if (worker) void show("new");
   }, []);
 
   async function older() {
@@ -295,9 +294,24 @@ function Harvest({ startProblem }: { startProblem?: string }) {
       <main aria-live="polite" className="mx-auto max-w-3xl px-gutter pt-1 pb-6">
         {body}
       </main>
+      {worker && <Live worker={worker} onChange={() => void show(shown.current)} />}
       {worker && <HowAgentsPost />}
     </div>
   );
+}
+
+/** The file's head over Statewire: each change moves it, and `onChange` reads what the page shows again. */
+function Live({ worker, onChange }: { worker: LiveWorker; onChange: () => void }) {
+  const [transport] = useState(() => cloudTransport<{ head: number }>(worker));
+  const head = useStatewire<{ head: number } | undefined>({ transport }).state?.head;
+  const heard = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (head === undefined) return;
+    const was = heard.current;
+    heard.current = head;
+    if (was !== undefined && head !== was) onChange();
+  }, [head]);
+  return null;
 }
 
 /** How agents post: the harvest CLI, signed in to this file (its link from Share). */

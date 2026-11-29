@@ -1,6 +1,6 @@
 // Blueprints' Statewire host: its MCP server for agents, at the file's address + /mcp, and its state for the page, at
-// /sw (StatewireHttp's stream and frames), on statewire's host with appOS's checks on who calls (appos-statewire), as
-// Harvest's MCP server is (apps/harvest/backend/src/mcp.ts):
+// /sw (StatewireHttp's stream and frames), served as the baseline app serves its host (appos-statewire's
+// statewireFile, with appOS's checks on who calls):
 //
 //   claude mcp add --transport http blueprints https://appos.assistant-ui.workers.dev/<handle>/<folders>/<name>/mcp
 //
@@ -34,8 +34,8 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { appOSStatewireOptions, type AppOSAuth } from "appos-statewire/server";
-import { statewire, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
+import type { AppOSAuth } from "appos-statewire/server";
+import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents, type StatewireMcp } from "statewire/mcp";
 import { tool } from "toolport";
 import { Refusal, STATUSES, byOf, type Change, type Proposal, type Status, type Store } from "./store";
@@ -83,7 +83,8 @@ const CHANGE = {
   required: ["seq", "at", "kind", "blueprint", "proposal", "data"],
 } as const;
 
-const BlueprintsHost = resource((file: BlueprintsFile) => {
+/** The file's Statewire host (served by appos-statewire's statewireFile, index.ts): its state for the page and its MCP server. */
+export const BlueprintsHost = resource((file: BlueprintsFile) => {
   const [state] = useStatewireState(() => ({ head: file.store.head() }));
   const proposed = useMcpEvent({ description: "A proposal waits for the owner: a new one, or one its proposer revised.", payload: CHANGE });
   const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged a proposal (it is the blueprint's next version), rejected it, or commented on a proposal or an edit (it went back to its author).", payload: CHANGE });
@@ -268,20 +269,3 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
   );
   return { state, commands, mcp };
 });
-
-/** Where the file's one host instance is in the handler: a request goes on to its path under it. */
-const AT = "/file/this";
-
-/**
- * The file's Statewire host as a fetch handler, built once per LiveWorker (`env` is its own, ready by its first
- * request): its MCP server for onMcp's request, and its state at /sw/stream and /sw/frames for the page. Who calls is
- * the person the platform verified, and a page's attach comes only from the shell's origins (appOSStatewireOptions).
- */
-export function blueprintsHost(file: BlueprintsFile, env: unknown): (request: Request) => Promise<Response> {
-  const handler = statewire({ hosts: { "/file": () => BlueprintsHost(file) }, ...appOSStatewireOptions(env) });
-  return (request) => {
-    const url = new URL(request.url);
-    const sub = url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : "/mcp";
-    return handler(new Request(new URL(`${AT}${sub}${url.search}`, url), request));
-  };
-}

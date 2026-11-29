@@ -323,9 +323,6 @@ importers:
 
   packages/appos-statewire:
     dependencies:
-      '@statewire/cloudflare':
-        specifier: 0.8.2
-        version: 0.8.2(@cloudflare/workers-types@5.20261124.2)(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)
       appos-client:
         specifier: workspace:*
         version: link:../appos-client

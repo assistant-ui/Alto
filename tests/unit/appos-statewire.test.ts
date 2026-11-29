@@ -8,7 +8,8 @@ import { pathToFileURL } from "node:url";
 import { resource } from "@assistant-ui/tap";
 import { useStatewireCommands, useStatewireState } from "statewire/host";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { StatewireLiveWorker, appOSStatewireOptions, durable } from "../../packages/appos-statewire/src/server";
+import { appOSStatewireOptions } from "../../packages/appos-statewire/src/server";
+import { StatewireLiveWorker, durable } from "../../examples/draw/backend/live-worker";
 import { backendModules } from "../../cloud/runtime";
 
 const SHELL = "https://appos.example";
@@ -70,7 +71,7 @@ describe("appOSStatewireOptions", () => {
   });
 });
 
-describe("StatewireLiveWorker", () => {
+describe("Draw's StatewireLiveWorker", () => {
   const Host = resource((restored: unknown) => {
     const [state] = useStatewireState(() => (restored as { n: number } | undefined) ?? { n: 0 });
     const commands = useStatewireCommands({ bump: () => void state.n++ });
