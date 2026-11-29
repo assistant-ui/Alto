@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig, type Connect, type Plugin } from "vite";
 import { handleApi } from "./api.ts";
@@ -56,9 +57,26 @@ function sandboxApi(): Plugin {
   };
 }
 
+/**
+ * appos-ui's fonts at /__appos/fonts/ on every app's origin. appos-ui bundles Geist's Latin files into each app and
+ * loads the other scripts from here only when a page shows them (packages/appos-ui/src/fonts.css), so no app carries
+ * them.
+ */
+function apposUiFonts(): Plugin {
+  const dir = resolve(root, "../packages/appos-ui/fonts");
+  return {
+    name: "appos-ui-fonts",
+    generateBundle() {
+      for (const name of readdirSync(dir).filter((f) => f.endsWith(".woff2"))) {
+        this.emitFile({ type: "asset", fileName: `__appos/fonts/${name}`, source: readFileSync(resolve(dir, name)) });
+      }
+    },
+  };
+}
+
 export default defineConfig({
   root,
-  plugins: [sandboxApi()],
+  plugins: [sandboxApi(), apposUiFonts()],
   // Unknown paths get index.html, the "no app here" page, which tells
   // appOS to boot the app when the service worker has nothing to serve.
   appType: "spa",
