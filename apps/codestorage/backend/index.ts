@@ -372,16 +372,13 @@ export class Repo extends DurableObject<Env> {
       // the turn (gate.ts, `pushes`), so it's free again soon if this LiveWorker is aborted while the body comes.
       deadline.onWait = (ms) => inHand.renew(ms + HEAVY.waitMs + HEAVY.leaseMs);
       const body = new PushBody(this.#fs);
-      let done = false;
       try {
         const refused = await read(body.take);
         if (refused instanceof Response) return refused;
-        const answer = await heavily(user, async () => receivePack(this.#server(await this.#git()), body), () => refusePush(body.commands, BUSY, "busy"));
-        done = true;
-        return answer;
+        return await heavily(user, async () => receivePack(this.#server(await this.#git()), body), () => refusePush(body.commands, BUSY, "busy"));
       } finally {
-        // Not taken in (refused, or cut off): what came of its pack goes.
-        if (!done) body.drop();
+        // What came of its pack goes, unless it was taken in (then it's a file, and stays).
+        body.drop();
         inHand();
       }
     }

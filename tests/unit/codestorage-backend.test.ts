@@ -434,11 +434,13 @@ describe("heavy work, one at a time across the isolate's repositories", () => {
     HEAVY.waitMs = 150;
     const release = (await heavy.enter("someone"))!;
     try {
-      const { call } = liveWorker();
+      const { call, strayParts } = liveWorker();
       const t = performance.now();
       const res = await call("/git-receive-pack", { method: "POST", body: stream(firstPush(4 * MB).body, MB).body });
       expect(performance.now() - t).toBeGreaterThanOrEqual(140);
       expect(await report(res)).toEqual([`unpack ${BUSY}`, "ng refs/heads/main busy"]);
+      // Its pack had streamed into storage while it waited: it's gone.
+      expect(strayParts()).toBe(0);
       // Without side-band, as other clients may push, the same report as it is.
       const plain = await call("/git-receive-pack", { method: "POST", body: firstPush(1024, "report-status").body });
       expect(await report(plain, false)).toEqual([`unpack ${BUSY}`, "ng refs/heads/main busy"]);

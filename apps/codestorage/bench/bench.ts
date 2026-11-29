@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { durableSql } from "../../../tests/unit/durable-sql";
 import { GIT_PUSH_MAX } from "../backend/body";
-import { FLUSH, advertise, concat, pkt, receivePack } from "../backend/smart-http";
+import { FLUSH, PushBody, advertise, concat, pkt, receivePack } from "../backend/smart-http";
 import { SqlFs, type Sql } from "../backend/sqlfs";
 import * as gitModule from "../src/git";
 import { Repo, ZERO_OID, type Commit } from "../src/git";
@@ -145,7 +145,7 @@ async function main(argv: string[], optional: Optional = {}) {
     packTotal += pack.byteLength;
     const objects = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
     const res = await timed(`push ${i}/${pushes}: ${mb(pack.byteLength)} pack, ${fmt(objects)} objects${pack.byteLength > GIT_PUSH_MAX ? ` (over the ${mb(GIT_PUSH_MAX)} push limit)` : ""}`, () =>
-      receivePack({ repo, fs, objects, transaction }, pushBody([[from, to, "refs/heads/main"]], pack)).then((r) => r.text()),
+      receivePack({ repo, fs, objects, transaction }, PushBody.of(fs, pushBody([[from, to, "refs/heads/main"]], pack))).then((r) => r.text()),
     );
     if (!res.includes("ok refs/heads/main")) throw new Error(`push ${i} failed: ${res}`);
     from = to;
@@ -159,7 +159,7 @@ async function main(argv: string[], optional: Optional = {}) {
     const pack = new Uint8Array(gitOut(src, ["pack-objects", "--revs", "--stdout", "--delta-base-offset", "-q"], `${tags.map(([oid]) => oid).join("\n")}\n^${from}\n`));
     packTotal += pack.byteLength;
     const res = await timed(`push tags: ${fmt(tags.length)} refs, ${mb(pack.byteLength)} pack`, () =>
-      receivePack({ repo, fs, objects, transaction }, pushBody(tags.map(([oid, ref]) => [ZERO_OID, oid, ref]), pack)).then((r) => r.text()),
+      receivePack({ repo, fs, objects, transaction }, PushBody.of(fs, pushBody(tags.map(([oid, ref]) => [ZERO_OID, oid, ref]), pack))).then((r) => r.text()),
     );
     if (!res.includes("ok refs/tags/")) throw new Error(`tags push failed: ${res.slice(0, 300)}`);
     await timed(`git info/refs for a push (advertises ${fmt(tags.length + 1)} refs)`, () => advertise({ repo, fs, objects, transaction }, "receive-pack", "").then((r) => r.arrayBuffer()), (b) => `${(b.byteLength / 1024).toFixed(1)} KB`);
