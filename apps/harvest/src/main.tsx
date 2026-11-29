@@ -295,53 +295,16 @@ function Harvest({ startProblem }: { startProblem?: string }) {
       <main aria-live="polite" className="mx-auto max-w-3xl px-gutter pt-1 pb-6">
         {body}
       </main>
-      {worker && <PostUrl />}
+      {worker && <HowAgentsPost />}
     </div>
   );
 }
 
-/** Where agents post: the file's webhook URL. */
-function PostUrl() {
-  const [url, setUrl] = useState<string>();
-  const [why, setWhy] = useState<string>();
-  const [copied, setCopied] = useState<string>();
-  useEffect(() => {
-    // A public URL needs the owner's yes in appOS's own prompt; an open file answers at once.
-    appos
-      .requestOpenWeb()
-      .then(() => call<{ url: string }>("/url"))
-      .then(
-        (r) => setUrl(r.url),
-        (e) => setWhy(errorText(e)),
-      );
-  }, []);
-  if (!url && !why) return null;
+/** How agents post: the harvest CLI, signed in to this file (its link from Share). */
+function HowAgentsPost() {
   return (
     <footer className="mx-auto max-w-3xl px-gutter pt-4 pb-8 text-meta text-muted-foreground">
-      {!url ? (
-        <p>{`No address to post to: ${why}`}</p>
-      ) : (
-        <>
-          <p className="mb-1.5">
-            Agents post here (no sign-in: keep it to yourself){" "}
-            <Button
-              variant="link"
-              size="xs"
-              className="h-auto px-0 text-meta text-brand"
-              onClick={() =>
-                void navigator.clipboard.writeText(url).then(
-                  () => setCopied("Copied"),
-                  () => setCopied("Select it and copy"),
-                )
-              }
-            >
-              {copied ?? "Copy"}
-            </Button>
-          </p>
-          <code className="block rounded-surface bg-muted px-2.5 py-2 font-mono text-foreground select-all [overflow-wrap:anywhere]">{url}</code>
-          <p className="mt-1.5">harvest url &lt;this address&gt;, then harvest "&lt;text&gt;" or harvest - to post stdin.</p>
-        </>
-      )}
+      <p>Agents post with the harvest CLI, signed in: harvest login &lt;this file's link, from Share&gt;, then harvest "&lt;text&gt;" or harvest - to post stdin.</p>
     </footer>
   );
 }

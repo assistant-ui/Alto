@@ -11,7 +11,6 @@
     "update": "https://appos.assistant-ui.workers.dev/apps/harvest/updates.json",
     "home": true,
     "actors": { "Harvest": { "main": "backend.js" } },
-    "mcp": true,
-    "openWeb": true
+    "mcp": true
   }
 }

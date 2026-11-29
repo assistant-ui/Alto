@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
-import { SignedOut, auth, discoverIssuer, forgetToken, hostOf, isLoopback, signInAt } from "./auth.ts";
+import { SignedOut, auth, forgetToken, hostOf, isLoopback, signIn, signInAt, userName } from "./auth.ts";
 import { attached, boardFor, boardLine, fullKey, severalAttached, type Attached } from "./boards.ts";
 import { BoardClient, Refused } from "./client.ts";
 import { boards, dropSessionState, position, saveBoards, saveSessionState, sessionState, type BoardEntry } from "./config.ts";
@@ -446,24 +446,7 @@ async function showTask(io: Out, args: Args, board: Attached, task: Task, lead?:
   io.out(`${lead ? `${lead}\n` : ""}${taskLine(task, doc)}`);
 }
 
-const userName = (user: unknown) => {
-  const u = (user ?? {}) as Record<string, unknown>;
-  return String(u.name ?? u.email ?? u.sub ?? "?");
-};
-
-/**
- * Signs in with the host of a URL, for the app it names (auth.ts `auth`): the host's issuer is looked up again, then the
- * device grant runs on the host's origin.
- */
-async function login(io: Out, url: string): Promise<void> {
-  const host = hostOf(url);
-  await discoverIssuer(host);
-  const user = await (await auth(url)).login((authorization) => {
-    const a = authorization as unknown as Record<string, string | undefined>;
-    io.out(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and confirm the code ${a.userCode ?? a.user_code}. Waiting…`);
-  });
-  io.out(`Signed in to ${host}${user ? ` as ${userName(user)}` : ""}.`);
-}
+const login = (io: Out, url: string) => signIn(url, (line) => io.out(line));
 
 /**
  * `work` with a URL's host, signing in first (for its app, `login`) when it says this machine is signed out (as `board
