@@ -85,7 +85,7 @@ export function embeddable(app: { embeddable?: string[] }, path: string): boolea
 }
 
 /** What a shell gives serveEmbeds. */
-export type EmbedShell<App extends { name: string; embeddable?: string[] }> = {
+export type EmbedShell<App extends { embeddable?: string[] }> = {
   /** The app with this DID, with its appos.embeddable; null when this shell has none to show. */
   find(did: string): Promise<App | null>;
   /**
@@ -101,7 +101,7 @@ export type EmbedShell<App extends { name: string; embeddable?: string[] }> = {
  * The pages frame `host` (of app `by`) shows: its appos:embed, appos:embed-end and appos:selection go to `handle`;
  * `reset` when its document goes; `dispose` with the frame. `post` sends to the frame.
  */
-export function serveEmbeds<App extends { name: string; embeddable?: string[] }>(host: HTMLIFrameElement, by: { did: string; name: string }, post: (msg: Record<string, unknown>) => void, shell: EmbedShell<App>) {
+export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFrameElement, by: { did: string; name: string }, post: (msg: Record<string, unknown>) => void, shell: EmbedShell<App>) {
   // Over the frame, its size and place: the pages are clipped to it.
   const layer = document.createElement("div");
   layer.className = "app-embeds";
@@ -143,7 +143,7 @@ export function serveEmbeds<App extends { name: string; embeddable?: string[] }>
     const app = await shell.find(s.app);
     if (shown.get(id) !== s) return;
     if (!app) return fail("that app isn't here.");
-    if (!embeddable(app, s.path)) return fail(`${app.name} doesn't list that page in appos.embeddable.`);
+    if (!embeddable(app, s.path)) return fail("that app doesn't list the page in appos.embeddable.");
     const onSize = (height: number) => void (shown.get(id) === s && post({ type: "appos:embed-size", id, height }));
     const loaded = (on: boolean) => {
       s.box.style.visibility = on ? "visible" : "hidden";
