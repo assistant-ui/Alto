@@ -6,7 +6,7 @@
 //   harvest - [--card <KEY>]          the text from stdin (a log, a diff)
 //   harvest list [--status <s>] [--card <KEY>] [--since <when>] [--changed-since <when>] [--json]
 //   harvest show <id> [--json]        one item, its whole text and its mark
-//   harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]...
+//   harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]... [--until <when>]
 //   harvest url [<url>]               the address it posts to: print it, or save it
 //
 // The address is the file's own (Harvest's page shows it): HARVEST_URL, else
@@ -30,7 +30,9 @@ import { dirname, join } from "node:path";
 const MAX_BYTES = 1024 * 1024;
 /** How much of one item's text list reads (a long log comes 2,000 characters a call). */
 const MAX_TEXT = 64 * 1024;
-const STATUSES = "new keep park kill fixed invalid needs-owner";
+const STATUSES = "new in-progress snoozed keep park kill fixed invalid needs-owner";
+/** The statuses a mark needs no --note for. */
+const NO_NOTE = ["keep", "in-progress"];
 const COMMANDS = ["list", "show", "mark", "url"];
 const ID = /^[A-Za-z0-9_-]{6,64}$/;
 const USAGE = `usage:
@@ -40,9 +42,11 @@ const USAGE = `usage:
                                     items, newest first, with their whole text;
                                     --changed-since: only those whose status changed since
   harvest show <id> [--json]        one item, with its whole text and its mark
-  harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]...
-                                    triage one: every status but keep needs a --note;
-                                    fixed also needs a --link (up to 3)
+  harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]... [--until <2h|3d|date>]
+                                    triage one: every status but keep and in-progress
+                                    needs a --note; fixed also needs a --link (up to 3);
+                                    in-progress goes back to new after an hour unless
+                                    marked again; snoozed needs --until, when it comes back
   harvest url [<url>]               print or save the address (HARVEST_URL overrides it)
 statuses: ${STATUSES}`;
 
@@ -157,9 +161,10 @@ async function triage(call) {
 /** Characters as Harvest counts them (code points). */
 const chars = (s) => [...s].length;
 
-function since(when, flag = "since") {
+/** --since's words back from now, --until's (ahead: 1) forward; or a date or time. */
+function since(when, flag = "since", ahead = -1) {
   const rel = /^(\d+)([mhdw])$/.exec(when);
-  if (rel) return Date.now() - Number(rel[1]) * { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 }[rel[2]];
+  if (rel) return Date.now() + ahead * Number(rel[1]) * { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 }[rel[2]];
   const at = Date.parse(when);
   return Number.isNaN(at) ? die(`--${flag} is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${when}.`, 2) : at;
 }
@@ -210,7 +215,7 @@ async function readRest(item) {
 function print(items) {
   const indent = (s) => s.replace(/\s+$/, "").replace(/^/gm, "  ");
   for (const i of items) {
-    const head = [i.id, i.status, i.card, i.created.slice(0, 16).replace("T", " ")].filter(Boolean).join("  ");
+    const head = [i.id, i.status, i.until && `until ${i.until.slice(0, 16).replace("T", " ")}`, i.card, i.created.slice(0, 16).replace("T", " ")].filter(Boolean).join("  ");
     const cut = chars(i.text) < i.size ? `\n  [… cut: ${i.size} characters in all]` : "";
     const mark = i.note || i.links ? `\n  -> ${i.status}:${i.note ? ` ${i.note}` : ""}${i.links ? ` (${i.links.join(", ")})` : ""}` : "";
     process.stdout.write(`${head}\n${indent(i.text)}${cut}${mark}\n\n`);
@@ -267,7 +272,7 @@ async function main(argv) {
     const [flag, inline] = a.startsWith("--") ? a.slice(2).split(/=(.*)/s) : [];
     if (flag === "json") flags.json = true;
     else if (flag === "link") flags.link.push(inline ?? value(++i));
-    else if (["card", "status", "since", "changed-since", "note"].includes(flag)) flags[flag] = inline ?? value(++i);
+    else if (["card", "status", "since", "changed-since", "note", "until"].includes(flag)) flags[flag] = inline ?? value(++i);
     else if (a === "-h" || a === "--help" || a === "help") return void process.stdout.write(`${USAGE}\n`);
     else if (a.startsWith("--")) die(`harvest doesn't take ${a}.\n${USAGE}`, 2);
     else words.push(a);
@@ -288,10 +293,12 @@ async function main(argv) {
     return show(words[1], flags);
   }
   if (command === "mark" && words.length === 3) {
-    only("note", "link");
+    only("note", "link", "until");
     const note = flags.note?.trim();
-    if (!note && words[2] !== "keep") die(`harvest mark ${words[2]} needs --note "<why>": every status but keep says why.`, 2);
-    const done = await triage({ op: "mark", id: words[1], status: words[2], ...(note && { note }), ...(flags.link.length && { links: flags.link }) });
+    if (!note && !NO_NOTE.includes(words[2])) die(`harvest mark ${words[2]} needs --note "<why>": every status but keep and in-progress says why.`, 2);
+    if ((words[2] === "snoozed") !== (flags.until !== undefined)) die(words[2] === "snoozed" ? `harvest mark ${words[2]} needs --until <when>: when it comes back to new.` : "--until is for snoozed only.", 2);
+    const until = flags.until && since(flags.until, "until", 1);
+    const done = await triage({ op: "mark", id: words[1], status: words[2], ...(note && { note }), ...(flags.link.length && { links: flags.link }), ...(until && { until }) });
     return void process.stdout.write(`${done.id} ${done.status}\n`);
   }
   if (command === "url" && words.length <= 2) {

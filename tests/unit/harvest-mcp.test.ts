@@ -11,8 +11,8 @@ import { pathToFileURL } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { backendModules } from "../../cloud/runtime";
-import { PREVIEW_CHARS, type Listed, type Page } from "../../apps/harvest/backend/src/items";
-import { LIST_CHARS, sinceOf } from "../../apps/harvest/backend/src/mcp";
+import { PREVIEW_CHARS, type Listed, type Marked, type Page } from "../../apps/harvest/backend/src/items";
+import { LIST_CHARS, sinceOf, untilOf } from "../../apps/harvest/backend/src/mcp";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -38,7 +38,7 @@ function harvest(): HarvestFile {
   const sql = { exec: (query: string, ...bindings: unknown[]) => ({ toArray: () => db.prepare(query).all(...(bindings as never[])) as Record<string, unknown>[] }) };
   const file = new Harvest({ storage: { sql } } as never, {} as never);
   const info = { app: "did:web:appos.example:apps:harvest", owner: "simon", version: "1", instance: { className: "Harvest", name: "h1", owner: "simon" }, origins: ["https://appos.example"] };
-  (file as unknown as { __apposAttach(platform: object, info: object): boolean }).__apposAttach({ webhookUrl: async () => "https://hooks.example/h/abc" }, info);
+  (file as unknown as { __apposAttach(platform: object, info: object): boolean }).__apposAttach({ webhookUrl: async () => "https://hooks.example/h/abc", schedule: async () => "s1" }, info);
   return file;
 }
 
@@ -184,15 +184,15 @@ describe("Harvest's MCP server", () => {
     expect(await refused(client, "post", { text: "x".repeat(1024 * 1024 + 1) })).toBe("An item is at most 1 MB.");
     expect(await refused(client, "mark", { id, status: "fixed", note: "Done." })).toBe("fixed needs a link: the PR, commit or card.");
     for (const status of ["park", "kill", "invalid", "needs-owner", "new"]) {
-      expect(await refused(client, "mark", { id, status })).toBe("Say why in a note: every status but keep needs one.");
-      expect(await refused(client, "mark", { id, status, note: " " })).toBe("Say why in a note: every status but keep needs one.");
+      expect(await refused(client, "mark", { id, status })).toBe("Say why in a note: every status but keep and in-progress needs one.");
+      expect(await refused(client, "mark", { id, status, note: " " })).toBe("Say why in a note: every status but keep and in-progress needs one.");
     }
-    expect(await refused(client, "mark", { id, status: "fixed", links: ["AUI-1"] })).toBe("Say why in a note: every status but keep needs one.");
+    expect(await refused(client, "mark", { id, status: "fixed", links: ["AUI-1"] })).toBe("Say why in a note: every status but keep and in-progress needs one.");
     // Keep alone needs no reason.
     expect(await ok(client, "mark", { id, status: "keep" })).toEqual({ id, status: "keep" });
     expect(await refused(client, "mark", { id, status: "keep", note: "Good.", links: ["not a link"] })).toMatch(/^links:/);
     expect(await refused(client, "mark", { id: "h_nothing", status: "keep", note: "Good." })).toBe("No such item.");
-    expect(await refused(client, "mark", { id, status: "maybe", note: "Good." })).toMatch(/"status" must be one of new, keep/);
+    expect(await refused(client, "mark", { id, status: "maybe", note: "Good." })).toMatch(/"status" must be one of new, in-progress, snoozed, keep/);
     expect(await refused(client, "list", { since: "yesterday-ish" })).toMatch(/^since is 30m, 2h, 3d, 1w or a date/);
     expect(await refused(client, "list", { before: -1 })).toBe("before is a page's next.");
   });
@@ -288,16 +288,68 @@ describe("Harvest's MCP server", () => {
       got.events.push(...next.events);
       got.cursor = next.cursor;
     }
-    expect(got.events.map((e) => [e.name, e.data.id, e.data.status, e.data.changedBy, e.data.note])).toEqual([
-      ["marked", a, "kill", "page", "Spam."],
-      ["marked", b, "keep", "agent", undefined],
-      ["marked", c, "park", "agent", "Later."],
+    expect(got.events.map((e) => [e.name, e.data.id, e.data.status, (e.data as Marked).from, e.data.changedBy, e.data.note])).toEqual([
+      ["marked", a, "kill", "new", "page", "Spam."],
+      ["marked", b, "keep", "new", "agent", undefined],
+      ["marked", c, "park", "new", "agent", "Later."],
     ]);
     expect(got.events.every((e) => typeof e.data.changed === "string")).toBe(true);
 
     expect((await ok(client, "list", { changedSince: "1h" })).items.map((i: Listed) => i.id)).toEqual([c, b, a]);
     expect((await ok(client, "list", { changedSince: "2999-01-01" })).items).toEqual([]);
     expect(await refused(client, "list", { changedSince: "lately" })).toMatch(/^changedSince is 30m, 2h/);
+  });
+
+  it("marks in-progress and snoozed until a time, and tells marked when Harvest puts one back in New", async () => {
+    const file = harvest();
+    const client = await connect(file, as("simon", "owner"));
+    const { id: a } = await ok(client, "post", { text: "One" });
+    const { id: b } = await ok(client, "post", { text: "Two" });
+    const { cursor } = (await ok(client, "wait_for_events", { names: ["marked"], cursor: "x.0" })) as { cursor: string };
+
+    expect(await ok(client, "mark", { id: a, status: "in-progress" })).toEqual({ id: a, status: "in-progress" });
+    expect(await refused(client, "mark", { id: b, status: "snoozed", note: "Later.", until: "someday" })).toMatch(/^until is 30m, 2h/);
+    expect(await refused(client, "mark", { id: b, status: "snoozed", note: "Later." })).toBe("snoozed needs until: when it comes back to New, within a year.");
+    const before = Date.now();
+    expect(await ok(client, "mark", { id: b, status: "snoozed", note: "After the release.", until: "2h" })).toEqual({ id: b, status: "snoozed" });
+    const snoozed = ((await ok(client, "list", { status: "snoozed" })).items as Listed[])[0]!;
+    expect(Date.parse(snoozed.until!) - before).toBeGreaterThanOrEqual(2 * 3600_000);
+
+    type Got = { events: { name: string; data: Marked }[]; cursor: string };
+    const got: Got["events"] = [];
+    let at = cursor;
+    const until = async (n: number) => {
+      while (got.length < n) {
+        const next = (await ok(client, "wait_for_events", { names: ["marked"], cursor: at })) as Got;
+        got.push(...next.events);
+        at = next.cursor;
+      }
+    };
+    await until(2);
+    // The hour is over: Harvest puts it back, and says so.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3600_000);
+    try {
+      await (file as unknown as { onSchedule(): Promise<void> }).onSchedule();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    await until(3);
+    expect(got.map((e) => [e.data.id, e.data.from, e.data.status, e.data.changedBy])).toEqual([
+      [a, "new", "in-progress", "agent"],
+      [b, "new", "snoozed", "agent"],
+      [a, "in-progress", "new", "harvest"],
+    ]);
+    expect(got[2]!.data.note).toBe("An hour in progress with no mark.");
+  });
+});
+
+describe("until", () => {
+  it("reads the CLI's words forward, and dates", () => {
+    const now = Date.UTC(2026, 10, 27, 12);
+    expect(untilOf("30m", now)).toBe(now + 30 * 60e3);
+    expect(untilOf("3d", now)).toBe(now + 3 * 86400e3);
+    expect(untilOf("2026-12-01", now)).toBe(Date.UTC(2026, 11, 1));
+    expect(untilOf("soon", now)).toBeUndefined();
   });
 });
 

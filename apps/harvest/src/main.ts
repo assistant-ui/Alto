@@ -12,6 +12,8 @@ import type { Item, Mark, Page, State } from "../backend/src/items";
 const FILTERS: { state: State; label: string; empty: string; agent?: true }[] = [
   { state: "new", label: "New", empty: "Nothing new." },
   { state: "needs-owner", label: "Needs you", empty: "Nothing needs you.", agent: true },
+  { state: "in-progress", label: "In progress", empty: "Nothing in progress.", agent: true },
+  { state: "snoozed", label: "Snoozed", empty: "Nothing snoozed.", agent: true },
   { state: "keep", label: "Kept", empty: "Nothing kept." },
   { state: "park", label: "Parked", empty: "Nothing parked." },
   { state: "kill", label: "Killed", empty: "Nothing killed." },
@@ -19,7 +21,7 @@ const FILTERS: { state: State; label: string; empty: string; agent?: true }[] = 
   { state: "invalid", label: "Invalid", empty: "Nothing invalid.", agent: true },
 ];
 /** How a mark reads: "Fixed: <note>". */
-const MARKED: Record<State, string> = { new: "Reopened", keep: "Keep", park: "Park", kill: "Kill", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
+const MARKED: Record<State, string> = { new: "Reopened", "in-progress": "In progress", snoozed: "Snoozed", keep: "Keep", park: "Park", kill: "Kill", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
 const ACTIONS: { state: State; label: string }[] = [
   { state: "keep", label: "Keep" },
   { state: "park", label: "Park" },
@@ -116,9 +118,11 @@ function markLink(link: string): Node {
   return el("span", {}, link);
 }
 
-function renderMark(mark: Mark): HTMLElement {
+/** The last reason under an item; a snoozed one says until when. */
+function renderMark(mark: Mark, until?: number): HTMLElement {
   const links = mark.links.flatMap((l, i) => [mark.note || i ? " · " : " ", markLink(l)]);
-  return el("div", { className: "mark", title: `Marked ${new Date(mark.at).toLocaleString()}` }, el("span", { className: "marked" }, `${MARKED[mark.state]}:`), mark.note ? ` ${mark.note}` : undefined, ...links);
+  const label = mark.state === "snoozed" && until ? `Snoozed until ${new Date(until).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : MARKED[mark.state];
+  return el("div", { className: "mark", title: `Marked ${new Date(mark.at).toLocaleString()}` }, el("span", { className: "marked" }, `${label}:`), mark.note ? ` ${mark.note}` : undefined, ...links);
 }
 
 /** The reason field under an item's buttons: the triage goes once it says why. */
@@ -183,7 +187,7 @@ function renderItem(item: Item): HTMLElement {
     { className: `item${isOpen ? " open" : ""}` },
     el("button", { type: "button", className: "head", "aria-expanded": isOpen, onclick: toggle }, chevron(isOpen), el("span", { className: "title" }, title), el("time", { className: "when", datetime: new Date(item.at).toISOString(), title: new Date(item.at).toLocaleString() }, when(item.at))),
     from ? el("div", { className: "from" }, from) : undefined,
-    item.mark ? renderMark(item.mark) : undefined,
+    item.mark ? renderMark(item.mark, item.until) : undefined,
     isOpen && rest ? el("pre", { className: "body" }, rest) : undefined,
     isOpen && cut ? el("button", { type: "button", className: "link", onclick: () => void loadWhole(item.id) }, `Show all (${size(item.size)})`) : undefined,
     el(

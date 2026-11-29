@@ -6,14 +6,25 @@
 // URL the webhook signed). Every door
 // marks the same way (parseMark, mark): each status but keep says why, in a
 // note, and fixed also says where, in a link.
+//
+// An item an agent started is in-progress; one it puts off is snoozed until a
+// time. Both go back to New by themselves (back): in-progress an hour after its
+// last mark, snoozed at its time. Harvest itself sets that status ("harvest").
 
-/** Keep, park and kill are a person's buttons; an agent that triages also says fixed, invalid or needs-owner. */
-export const STATES = ["new", "keep", "park", "kill", "fixed", "invalid", "needs-owner"] as const;
+/** Keep, park and kill are a person's buttons; an agent also says in-progress, snoozed, fixed, invalid or needs-owner. */
+export const STATES = ["new", "in-progress", "snoozed", "keep", "park", "kill", "fixed", "invalid", "needs-owner"] as const;
 export type State = (typeof STATES)[number];
 
 /** What a client may say about where an item came from. Anything else in a post is dropped. */
 export const FROM_KEYS = ["run", "card", "repo", "cwd", "commit"] as const;
 export type From = Partial<Record<(typeof FROM_KEYS)[number], string>>;
+
+/** The statuses that need no note: keep (a person's one tap), and in-progress (an agent starting on it). */
+const NO_NOTE: readonly State[] = ["keep", "in-progress"];
+/** An item in progress that nobody marks again for this long goes back to New. */
+export const IN_PROGRESS_MS = 60 * 60_000;
+/** The furthest a snooze reaches (a schedule's own limit is a year). */
+export const MAX_SNOOZE_MS = 365 * 86_400_000;
 
 /** A technical cap, so a runaway command can't fill the file (the platform's own webhook cap too). */
 export const MAX_BYTES = 1024 * 1024;
@@ -44,12 +55,14 @@ export interface Mark {
   state: State;
   note: string;
   links: string[];
+  /** A snooze's end (ms): when it goes back to New. Only snoozed has one, and the item keeps it (Item.until), not the mark. */
+  until?: number;
   /** When (ms). */
   at: number;
 }
 
-/** Who last set an item's status: a person on the page, or an agent (the webhook URL, MCP, a CLI's token). */
-export type By = "page" | "agent";
+/** Who last set an item's status: a person on the page, an agent (the webhook URL, MCP, a CLI's token), or Harvest itself (back to New). */
+export type By = "page" | "agent" | "harvest";
 
 export interface Item {
   id: string;
@@ -65,6 +78,8 @@ export interface Item {
   /** When its status last changed (ms), and who changed it; none while it was never triaged. */
   changed?: number;
   changedBy?: By;
+  /** When it goes back to New by itself (ms): in-progress, an hour after its last mark; snoozed, at the snooze's end. */
+  until?: number;
 }
 
 export interface Page {
@@ -91,7 +106,12 @@ export interface Listed {
   /** When its status last changed (ISO), and who changed it. */
   changed?: string;
   changedBy?: By;
+  /** When it goes back to New by itself (ISO). */
+  until?: string;
 }
+
+/** An item as the `marked` event carries it: as listed, and the status it had before. */
+export type Marked = Listed & { from: State };
 
 export interface Query {
   /** Only this item (harvest show). */
@@ -143,18 +163,25 @@ export function parsePost(contentType: string | null, body: string): { text: str
   return { text, ...(id && { id }), from };
 }
 
-/** A mark as any door sends it: { status, note?, links? }. Every status but keep needs a note; fixed also needs a link. */
-export function parseMark(o: Record<string, unknown>): Omit<Mark, "at"> | { error: string } {
+/**
+ * A mark as any door sends it: { status, note?, links?, until? }. Every status but keep and in-progress needs a note;
+ * fixed also needs a link; snoozed needs until (ms), when it comes back, and nothing else takes one.
+ */
+export function parseMark(o: Record<string, unknown>, now = Date.now()): Omit<Mark, "at"> | { error: string } {
   if (!isState(o.status)) return { error: `status is one of ${STATES.join(", ")}.` };
   const note = typeof o.note === "string" ? o.note.trim() : "";
-  if (!note && o.status !== "keep") return { error: "Say why in a note: every status but keep needs one." };
+  if (!note && !NO_NOTE.includes(o.status)) return { error: "Say why in a note: every status but keep and in-progress needs one." };
   // Its JSON, so an escaped note can't crowd a list's answer either.
   if (JSON.stringify(note).length > NOTE_CHARS + 2) return { error: `A note is at most ${NOTE_CHARS} characters.` };
   const links = o.links === undefined ? [] : o.links;
   if (!Array.isArray(links) || links.length > MAX_LINKS || !links.every((l) => typeof l === "string" && l.length <= LINK_CHARS && LINK.test(l)))
     return { error: `links: up to ${MAX_LINKS}, each a URL, a card key (AUI-1) or owner/repo#n.` };
   if (o.status === "fixed" && !links.length) return { error: "fixed needs a link: the PR, commit or card." };
-  return { state: o.status, note, links: links as string[] };
+  if (o.status !== "snoozed") return o.until === undefined ? { state: o.status, note, links: links as string[] } : { error: "until is for snoozed only." };
+  const until = o.until;
+  if (typeof until !== "number" || !Number.isSafeInteger(until) || until <= now || until > now + MAX_SNOOZE_MS)
+    return { error: "snoozed needs until: when it comes back to New, within a year." };
+  return { state: o.status, note, links: links as string[], until };
 }
 
 export class Items {
@@ -172,8 +199,9 @@ export class Items {
       state_at INTEGER
     )`);
     sql(`CREATE INDEX IF NOT EXISTS items_by_state ON items (state, seq)`);
-    // Columns later builds added: an agent's mark (JSON), from build 3; who last set the status (By), from build 4.
-    for (const column of ["mark TEXT", "state_by TEXT"]) {
+    // Columns later builds added: an agent's mark (JSON), from build 3; who last set the status (By), from build 4; when
+    // it goes back to New by itself (in-progress, snoozed), from build 7.
+    for (const column of ["mark TEXT", "state_by TEXT", "back_at INTEGER"]) {
       try {
         sql(`ALTER TABLE items ADD COLUMN ${column}`);
       } catch {
@@ -218,7 +246,7 @@ export class Items {
       args.push(before);
     }
     return this.#sql(
-      `SELECT seq, id, at, state, substr(text, 1, ${chars}) AS text, length(text) AS size, src, mark, state_at, state_by FROM items ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ?`,
+      `SELECT seq, id, at, state, substr(text, 1, ${chars}) AS text, length(text) AS size, src, mark, state_at, state_by, back_at FROM items ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY seq DESC LIMIT ?`,
       ...args,
       limit,
     );
@@ -288,25 +316,44 @@ export class Items {
 
   /** One item as an agent lists it, its text's first `chars` (the `posted` event's payload, mcp.ts). */
   listedOne(id: string, chars: number): Listed | undefined {
-    const [row] = this.#sql(`SELECT id, at, state, substr(text, 1, ?) AS text, length(text) AS size, src, mark, state_at, state_by FROM items WHERE id = ?`, chars, id);
+    const [row] = this.#sql(`SELECT id, at, state, substr(text, 1, ?) AS text, length(text) AS size, src, mark, state_at, state_by, back_at FROM items WHERE id = ?`, chars, id);
     return row && listedOf(row);
   }
 
   /** One item with its whole text. */
   get(id: string): Item | undefined {
-    const [row] = this.#sql(`SELECT id, at, state, text, length(text) AS size, src, mark, state_at, state_by FROM items WHERE id = ?`, id);
+    const [row] = this.#sql(`SELECT id, at, state, text, length(text) AS size, src, mark, state_at, state_by, back_at FROM items WHERE id = ?`, id);
     return row && itemOf(row);
   }
 
   /**
-   * Triage, through any door, by `by`: the state, and the mark when it says something (a keep with no note and no
-   * links changes the state only, so the item keeps the reason it had). false when there is no such item.
+   * Triage, through any door, by `by`: the state, and the mark when it says something (a keep or in-progress with no
+   * note and no links changes the state only, so the item keeps the reason it had). In-progress goes back to New an
+   * hour from now unless marked again; snoozed at its until. The state it had, or undefined when there is no such item.
    */
-  mark(id: string, mark: Omit<Mark, "at">, by: By, now = Date.now()): boolean {
-    if (!mark.note && !mark.links.length)
-      return this.#sql(`UPDATE items SET state = ?, state_at = ?, state_by = ? WHERE id = ? RETURNING id`, mark.state, now, by, id).length > 0;
-    const json = JSON.stringify({ ...mark, at: now });
-    return this.#sql(`UPDATE items SET state = ?, state_at = ?, state_by = ?, mark = ? WHERE id = ? RETURNING id`, mark.state, now, by, json, id).length > 0;
+  mark(id: string, { until, ...mark }: Omit<Mark, "at">, by: By, now = Date.now()): State | undefined {
+    const [row] = this.#sql(`SELECT state FROM items WHERE id = ?`, id);
+    if (!row) return undefined;
+    const back = mark.state === "in-progress" ? now + IN_PROGRESS_MS : mark.state === "snoozed" ? (until ?? null) : null;
+    if (!mark.note && !mark.links.length) this.#sql(`UPDATE items SET state = ?, state_at = ?, state_by = ?, back_at = ? WHERE id = ?`, mark.state, now, by, back, id);
+    else this.#sql(`UPDATE items SET state = ?, state_at = ?, state_by = ?, back_at = ?, mark = ? WHERE id = ?`, mark.state, now, by, back, JSON.stringify({ ...mark, at: now }), id);
+    return isState(row.state) ? row.state : "new";
+  }
+
+  /** When the next item goes back to New by itself (ms), if any does. */
+  nextBack(): number | undefined {
+    const [row] = this.#sql(`SELECT min(back_at) AS at FROM items`);
+    return typeof row?.at === "number" ? row.at : undefined;
+  }
+
+  /** Every item due by `now` back to New, set by Harvest itself, its mark saying why: each id and the state it had. */
+  back(now = Date.now()): { id: string; from: State }[] {
+    const due = this.#sql(`SELECT id, state FROM items WHERE back_at <= ?`, now);
+    for (const r of due) {
+      const note = r.state === "snoozed" ? "Its snooze ended." : "An hour in progress with no mark.";
+      this.#sql(`UPDATE items SET state = 'new', state_at = ?, state_by = 'harvest', back_at = NULL, mark = ? WHERE id = ?`, now, JSON.stringify({ state: "new", note, links: [], at: now }), r.id);
+    }
+    return due.map((r) => ({ id: String(r.id), from: isState(r.state) ? r.state : "new" }));
   }
 }
 
@@ -344,7 +391,7 @@ function fromOf(raw: unknown): From {
 
 function itemOf(r: Record<string, unknown>): Item {
   const mark = markOf(r.mark);
-  const by = r.state_by === "page" || r.state_by === "agent" ? r.state_by : undefined;
+  const by = r.state_by === "page" || r.state_by === "agent" || r.state_by === "harvest" ? r.state_by : undefined;
   return {
     id: String(r.id),
     at: Number(r.at),
@@ -355,6 +402,7 @@ function itemOf(r: Record<string, unknown>): Item {
     ...(mark && { mark }),
     ...(typeof r.state_at === "number" && { changed: r.state_at }),
     ...(by && { changedBy: by }),
+    ...(typeof r.back_at === "number" && { until: r.back_at }),
   };
 }
 
@@ -377,5 +425,6 @@ function listedOf(r: Record<string, unknown>): Listed {
     ...(item.mark && item.mark.links.length > 0 && { links: item.mark.links }),
     ...(item.changed !== undefined && { changed: new Date(item.changed).toISOString() }),
     ...(item.changedBy && { changedBy: item.changedBy }),
+    ...(item.until !== undefined && { until: new Date(item.until).toISOString() }),
   };
 }
