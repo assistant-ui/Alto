@@ -1,18 +1,22 @@
-// Blueprints (apps/blueprints): two kinds of blueprint. An agent's edit to a spec applies at once, and the owner reads
-// it as a diff and may comment, which sends it back to its author. An agent's change to a philosophy, or one that adds,
-// removes or rewrites a constraint, is a proposal: only the owner in person (the page: owner, no x-appos-via, not the
-// host's own call) acknowledges, rejects or comments. A change written against an older version merges onto the newer
-// one unless both changed the same lines. Diffs (diff.ts) are the `diff` package's.
+// Blueprints (apps/blueprints): two kinds of blueprint. An agent's edit to a spec applies at once and waits for the
+// owner's look: it looks good, or his comment sends it back to its author. An agent's change to a philosophy, a
+// constraint (a record in a blueprint's list, never a line of its text) or a blueprint's removal is a proposal: only
+// the owner in person (the page: owner, no x-appos-via, not the host's own call) acknowledges, rejects or comments. A
+// revision reads as a diff from the one he last looked at. A change written against an older version merges onto the
+// newer one unless both changed the same lines. Diffs (diff.ts) are the `diff` package's. The page's live state is the
+// change feed's head, over Statewire.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StatewireClient } from "statewire";
+import { StatewireHttp } from "statewire/http";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { backendModules } from "../../cloud/runtime";
 import { merge3, unified } from "../../apps/blueprints/backend/src/diff";
-import { constraintsOf, idOf, summaryOf, tidy, titleOf } from "../../apps/blueprints/backend/src/store";
+import { idOf, summaryOf, tidy, titleOf } from "../../apps/blueprints/backend/src/store";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -83,8 +87,6 @@ async function seeded() {
   return file;
 }
 
-const RULE = "- Constraint: Only the owner triages. Source: Simon, Nov 28.";
-
 describe("diff", () => {
   it("merges a change written against an older version when the lines don't overlap", () => {
     const base = "a\nb\nc\nd\ne\n";
@@ -102,76 +104,63 @@ describe("diff", () => {
     expect(unified("a\n", "a\n")).toBe("");
   });
 
-  it("reads a blueprint's title, summary and constraints from its text", () => {
+  it("reads a blueprint's title and summary from its text", () => {
     expect(titleOf(HARVEST_V1)).toBe("Harvest");
     expect(idOf("appOS Cloud: backends")).toBe("appos-cloud-backends");
     expect(summaryOf(HARVEST_V1)).toBe("agents post friction and ideas while they work; a person triages them.");
     expect(summaryOf("# X\n\nLabel: a\n\nFirst words.\n")).toBe("First words.");
     expect(tidy("\n# T  \r\n\r\nx\n\n\n")).toBe("# T\n\nx\n");
-    expect(constraintsOf(`# X\n\n${RULE}\nConstraint: A file is at most 1 MB. Source: Cloudflare's limit.\n- A constraint in passing is no constraint.\n`)).toEqual([
-      { rule: "Only the owner triages.", source: "Simon, Nov 28." },
-      { rule: "A file is at most 1 MB.", source: "Cloudflare's limit." },
-    ]);
-    expect(() => constraintsOf("Constraint: Only the owner triages.\n")).toThrow(/Source:/);
   });
 });
 
+/** What waits for the owner, as the list has it: each change's number. */
+const waitingIds = async (file: File) => (await req(file, PAGE, "GET", "/blueprints")).body.waiting.map((p: { id: number }) => p.id);
+
 describe("specs", () => {
-  it("an agent's edit applies at once; the owner reads it as a diff, and his comment sends it back to its author", async () => {
+  it("an agent's edit applies at once and waits for the owner's look: it looks good, or goes back with his comment", async () => {
     const file = await seeded();
+    // The first version, an edit too, waits for his look.
+    expect(await waitingIds(file)).toEqual([1]);
     const edit = await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: `${HARVEST_V1}- Fixed links to its PR.\n`, reason: "Fixed links its PR", by: "gardener" });
-    expect(edit.body.proposal).toMatchObject({ status: "applied", version: 2, base: 1, by: "gardener" });
+    expect(edit.body.proposal).toMatchObject({ status: "applied", version: 2, base: 1, by: "gardener", edit: true });
     const id = edit.body.proposal.id;
     expect((await req(file, PAGE, "GET", "/blueprints/harvest")).body).toMatchObject({ version: 2, text: `${HARVEST_V1}- Fixed links to its PR.\n` });
-    const list = (await req(file, PAGE, "GET", "/blueprints")).body;
-    expect(list.edits.map((p: { id: number }) => p.id)).toEqual([id, 1]);
-    expect(list.waiting).toEqual([]);
+    expect(await waitingIds(file)).toEqual([1, id]);
+    expect((await req(file, PAGE, "GET", "/blueprints")).body.blueprints).toMatchObject([{ id: "harvest", waiting: 2, back: 0 }]);
     expect((await req(file, PAGE, "GET", `/proposals/${id}`)).body.diff).toBe("@@ -6,3 +6,4 @@\n \n - Keep, park or kill.\n - Every status but keep says why.\n+- Fixed links to its PR.\n");
-    // Nothing to decide on an edit: only a comment, the owner's.
-    expect((await req(file, PAGE, "POST", `/proposals/${id}/acknowledge`, { revision: 1 })).body.error).toBe("not-pending");
+    // Looks good: only the owner in person, on the revision he read; it leaves what waits for him.
+    for (const as of [HOST, CLI, MCP_AS]) expect((await req(file, as, "POST", `/proposals/${id}/acknowledge`, { revision: 1 })).body.error).toBe("owner-only");
+    expect((await req(file, PAGE, "POST", `/proposals/${id}/acknowledge`, { revision: 2 })).body.error).toBe("revised");
+    expect((await req(file, PAGE, "POST", `/proposals/${id}/acknowledge`, { revision: 1 })).body).toMatchObject({ proposal: { status: "acknowledged", edit: true }, version: 2 });
+    expect(await waitingIds(file)).toEqual([1]);
+    expect((await req(file, PAGE, "POST", `/proposals/${id}/acknowledge`, { revision: 1 })).body.error).toBe("not-waiting");
     expect((await req(file, PAGE, "POST", `/proposals/${id}/reject`, { revision: 1 })).status).toBe(409);
-    expect((await req(file, HOST, "POST", `/proposals/${id}/comment`, { revision: 1, text: "x" })).body.error).toBe("owner-only");
-    const back = await req(file, PAGE, "POST", `/proposals/${id}/comment`, { revision: 1, text: "Too much detail: cut it." });
-    expect(back.body.proposal).toMatchObject({ status: "returned", version: 2 });
-    expect((await req(file, PAGE, "GET", "/blueprints")).body.waiting).toMatchObject([{ id, status: "returned" }]);
-    expect((await req(file, HOST, "POST", `/proposals/${id}/withdraw`, { by: "gardener" })).body.error).toBe("applied");
-    // Its author revises it: the next version, at once.
-    const revised = await req(file, HOST, "POST", `/proposals/${id}/revise`, { text: HARVEST_V1, reason: "Cut, as Simon asked", by: "gardener" });
-    expect(revised.body.proposal).toMatchObject({ status: "applied", version: 3, revision: 2 });
-    expect((await req(file, PAGE, "GET", "/blueprints/harvest")).body.text).toBe(HARVEST_V1);
-    expect((await req(file, PAGE, "GET", `/proposals/${id}`)).body.diff).toContain("-- Fixed links to its PR.");
-    // A second comment, answered in words: in effect as it is.
-    await req(file, PAGE, "POST", `/proposals/${id}/comment`, { revision: 2, text: "Why was it there?" });
-    expect((await req(file, HOST, "POST", `/proposals/${id}/reply`, { text: "The code had just added it.", by: "gardener" })).status).toBe(200);
-    const view = (await req(file, PAGE, "GET", `/proposals/${id}`)).body;
-    expect(view.proposal.status).toBe("applied");
-    expect(view.notes.map((n: { kind: string; who: string }) => `${n.who}:${n.kind}`)).toEqual(["agent:edited", "owner:comment", "agent:revised", "owner:comment", "agent:reply"]);
-    expect((await req(file, PAGE, "GET", "/blueprints/harvest")).body.history.map((v: { version: number; by: string }) => `${v.version}:${v.by}`)).toEqual(["3:gardener", "2:gardener", "1:nom"]);
+    // Send back: his comment returns it to its author, who revises it: the next version, at once, and it waits again,
+    // its diff only what this revision changed.
+    const again = (await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: `${HARVEST_V1}- Fixed links to its PR.\n- And more.\n`, reason: "More", by: "gardener" })).body.proposal;
+    expect((await req(file, HOST, "POST", `/proposals/${again.id}/comment`, { revision: 1, text: "x" })).body.error).toBe("owner-only");
+    const back = await req(file, PAGE, "POST", `/proposals/${again.id}/comment`, { revision: 1, text: "Too much detail: cut it." });
+    expect(back.body.proposal).toMatchObject({ status: "returned", version: 3 });
+    expect((await req(file, PAGE, "GET", "/blueprints")).body).toMatchObject({ waiting: [{ id: 1 }], back: [{ id: again.id, status: "returned" }] });
+    expect((await req(file, PAGE, "POST", `/proposals/${again.id}/acknowledge`, { revision: 1 })).body.error).toBe("not-waiting");
+    expect((await req(file, HOST, "POST", `/proposals/${again.id}/withdraw`, { by: "gardener" })).body.error).toBe("applied");
+    const revised = await req(file, HOST, "POST", `/proposals/${again.id}/revise`, { text: `${HARVEST_V1}- Fixed links to its PR.\n- Less.\n`, reason: "Cut, as Simon asked", by: "gardener" });
+    expect(revised.body.proposal).toMatchObject({ status: "applied", version: 4, revision: 2 });
+    expect(await waitingIds(file)).toEqual([1, again.id]);
+    const view = (await req(file, PAGE, "GET", `/proposals/${again.id}`)).body;
+    expect(view).toMatchObject({ seen: 1, diff: "@@ -7,4 +7,4 @@\n - Keep, park or kill.\n - Every status but keep says why.\n - Fixed links to its PR.\n-- And more.\n+- Less.\n" });
+    expect(view.since).toBeUndefined();
+    // A second comment, answered in words: in effect as it is, and it waits for his look again.
+    await req(file, PAGE, "POST", `/proposals/${again.id}/comment`, { revision: 2, text: "Why was it there?" });
+    expect((await req(file, HOST, "POST", `/proposals/${again.id}/reply`, { text: "The code had just added it.", by: "gardener" })).status).toBe(200);
+    const answered = (await req(file, PAGE, "GET", `/proposals/${again.id}`)).body;
+    expect(answered.proposal.status).toBe("applied");
+    expect(answered.notes.map((n: { kind: string; who: string }) => `${n.who}:${n.kind}`)).toEqual(["agent:edited", "owner:comment", "agent:revised", "owner:comment", "agent:reply"]);
+    expect(await waitingIds(file)).toEqual([1, again.id]);
+    expect((await req(file, PAGE, "POST", `/proposals/${again.id}/acknowledge`, { revision: 2 })).body.proposal.status).toBe("acknowledged");
+    expect((await req(file, PAGE, "GET", "/blueprints/harvest")).body.history.map((v: { version: number; by: string }) => `${v.version}:${v.by}`)).toEqual(["4:gardener", "3:gardener", "2:gardener", "1:nom"]);
     const changes = (await req(file, HOST, "GET", "/changes?after=0")).body.changes.map((c: { kind: string }) => c.kind);
-    expect(changes).toEqual(["applied", "applied", "returned", "applied", "returned", "replied"]);
-  });
-
-  it("a constraint is the owner's: a change that adds, rewrites or removes one waits for him", async () => {
-    const file = await seeded();
-    const add = (await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: `${HARVEST_V1}${RULE}\n`, reason: "Only Simon triages", by: "nom" })).body.proposal;
-    expect(add).toMatchObject({ status: "pending", base: 1 });
-    expect(add.version).toBeUndefined();
-    expect((await req(file, PAGE, "GET", "/blueprints/harvest")).body.version).toBe(1);
-    expect((await req(file, PAGE, "POST", `/proposals/${add.id}/acknowledge`, { revision: 1 })).body.version).toBe(2);
-    // The rest of it stays the agents': this edit leaves the constraint as it is.
-    const withRule = `${HARVEST_V1}${RULE}\n`;
-    expect((await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: withRule.replace("Keep, park or kill.", "Keep or kill."), reason: "r", by: "nom" })).body.proposal.status).toBe("applied");
-    const now = (await req(file, PAGE, "GET", "/blueprints/harvest")).body.text as string;
-    expect((await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: now.replace("Only the owner triages.", "Agents triage too."), reason: "r", by: "nom" })).body.proposal.status).toBe("pending");
-    expect((await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: now.replace(`${RULE}\n`, ""), reason: "r", by: "nom" })).body.proposal.status).toBe("pending");
-    // One without its source is refused; a new spec that brings one waits.
-    expect((await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: `${now}Constraint: Never more than ten.\n`, reason: "r" })).body.error).toBe("no-source");
-    expect((await req(file, HOST, "POST", "/edits", { kind: "spec", text: `# Ruled\n\n${RULE}\n`, reason: "r" })).body.proposal).toMatchObject({ status: "pending", base: 0, kind: "spec" });
-    // A returned edit isn't revised into a constraint change.
-    const edit = (await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: `${now}- More.\n`, reason: "More", by: "nom" })).body.proposal;
-    await req(file, PAGE, "POST", `/proposals/${edit.id}/comment`, { revision: 1, text: "Hm." });
-    const latest = (await req(file, PAGE, "GET", "/blueprints/harvest")).body.text as string;
-    expect((await req(file, HOST, "POST", `/proposals/${edit.id}/revise`, { text: latest.replace(`${RULE}\n`, ""), reason: "r", by: "nom" })).body.error).toBe("constraint");
+    expect(changes).toEqual(["applied", "applied", "acknowledged", "applied", "returned", "applied", "returned", "replied", "acknowledged"]);
   });
 
   it("merges an edit written against an older version, and refuses one that conflicts with it", async () => {
@@ -196,6 +185,90 @@ describe("specs", () => {
     await req(file, HOST, "GET", "/blueprints/harvest");
     await req(file, HOST, "GET", "/blueprints/harvest?version=1");
     expect((await req(file, HOST, "GET", "/blueprints")).body.blueprints).toMatchObject([{ id: "harvest", code: [{ repo: "assistant-ui/appOS" }], reads: 2 }]);
+  });
+});
+
+describe("constraints", () => {
+  it("are records only the owner makes: an agent proposes one, and only his acknowledgment makes it", async () => {
+    const file = await seeded();
+    // A text never holds one: a Constraint: line is refused, a list item too.
+    for (const line of ["Constraint: Only the owner triages. Source: Simon, Nov 28.", "- Constraint: Only the owner triages."]) expect((await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: `${HARVEST_V1}${line}\n`, reason: "r", by: "nom" })).body.error).toBe("constraint-line");
+    expect((await req(file, HOST, "POST", "/edits", { kind: "spec", text: "# Ruled\n\nConstraint: x\n", reason: "r" })).body.error).toBe("constraint-line");
+    // An agent's is a proposal, with a reason; nothing exists until the owner acknowledges it.
+    expect((await req(file, HOST, "POST", "/constraints", { blueprint: "harvest", text: "Only the owner triages." })).body.error).toBe("no-reason");
+    const p = (await req(file, HOST, "POST", "/constraints", { blueprint: "harvest", text: "  Only the owner\n triages. ", reason: "Simon said so tonight", by: "nom" })).body.proposal;
+    expect(p).toMatchObject({ kind: "constraint", status: "pending", edit: false, rule: "Only the owner triages.", title: "Harvest" });
+    expect(p.target).toBeUndefined();
+    expect((await req(file, HOST, "POST", "/constraints", { blueprint: "harvest", text: "Only the owner triages.", reason: "again" })).body.error).toBe("duplicate");
+    expect((await req(file, HOST, "GET", "/constraints")).body.constraints).toEqual([]);
+    expect((await req(file, PAGE, "GET", "/blueprints")).body.waiting.map((w: { id: number }) => w.id)).toContain(p.id);
+    expect((await req(file, PAGE, "GET", `/proposals/${p.id}`)).body.diff).toBe("@@ -0,0 +1,1 @@\n+Only the owner triages.\n");
+    for (const as of [HOST, CLI, MCP_AS, { "x-appos-user": "ed", "x-appos-roles": "editor" }]) expect((await req(file, as, "POST", `/proposals/${p.id}/acknowledge`, { revision: 1 })).body.error).toBe("owner-only");
+    // Sent back and revised: the new revision reads as only what changed since he looked.
+    await req(file, PAGE, "POST", `/proposals/${p.id}/comment`, { revision: 1, text: "Say who." });
+    expect((await req(file, HOST, "POST", `/proposals/${p.id}/revise`, { text: "Only Simon triages.", reason: "Names him", by: "nom" })).body.proposal).toMatchObject({ status: "pending", revision: 2 });
+    expect((await req(file, PAGE, "GET", `/proposals/${p.id}`)).body).toMatchObject({ seen: 1, since: "@@ -1,1 +1,1 @@\n-Only the owner triages.\n+Only Simon triages.\n" });
+    const made = (await req(file, PAGE, "POST", `/proposals/${p.id}/acknowledge`, { revision: 2 })).body;
+    expect(made.constraint).toMatchObject({ blueprint: "harvest", text: "Only Simon triages." });
+    const rule = made.constraint.id;
+    expect((await req(file, HOST, "GET", "/blueprints/harvest")).body).toMatchObject({ version: 1, constraints: [{ id: rule, text: "Only Simon triages." }] });
+    // A change to it and its removal are proposals too; one to a constraint that's gone can't be acknowledged.
+    const change = (await req(file, HOST, "POST", "/constraints", { blueprint: "harvest", id: rule, text: "Only Simon triages, on the page.", reason: "Where", by: "nom" })).body.proposal;
+    const removal = (await req(file, HOST, "POST", "/constraints", { blueprint: "harvest", id: rule, remove: true, reason: "No longer true", by: "nom" })).body.proposal;
+    expect(removal).toMatchObject({ target: rule, removal: true });
+    expect((await req(file, PAGE, "GET", `/proposals/${change.id}`)).body.diff).toBe("@@ -1,1 +1,1 @@\n-Only Simon triages.\n+Only Simon triages, on the page.\n");
+    expect((await req(file, PAGE, "POST", `/proposals/${removal.id}/acknowledge`, { revision: 1 })).body.proposal.status).toBe("acknowledged");
+    expect((await req(file, HOST, "GET", "/constraints?blueprint=harvest")).body.constraints).toEqual([]);
+    expect((await req(file, PAGE, "GET", `/proposals/${change.id}`)).body.conflict).toBe(true);
+    expect((await req(file, PAGE, "POST", `/proposals/${change.id}/acknowledge`, { revision: 1 })).body.error).toBe("conflict");
+    expect((await req(file, HOST, "POST", "/constraints", { blueprint: "harvest", id: 999, text: "x", reason: "r" })).body.error).toBe("no-constraint");
+    expect((await req(file, HOST, "POST", "/constraints", { blueprint: "nope", text: "x", reason: "r" })).body.error).toBe("not-found");
+  });
+
+  it("the owner in person makes, changes and removes one at once; a viewer can't", async () => {
+    const file = await seeded();
+    const made = (await req(file, PAGE, "POST", "/constraints", { blueprint: "harvest", text: "A webhook answer is at most 2,000 characters." })).body.constraint;
+    expect(made).toMatchObject({ blueprint: "harvest", text: "A webhook answer is at most 2,000 characters." });
+    expect((await req(file, PAGE, "POST", "/constraints", { blueprint: "harvest", id: made.id, text: "A webhook answer is at most 2,000 characters." })).body.error).toBe("no-change");
+    expect((await req(file, PAGE, "POST", "/constraints", { blueprint: "harvest", id: made.id, text: "A webhook answer is short." })).body.constraint.text).toBe("A webhook answer is short.");
+    expect((await req(file, { "x-appos-user": "v", "x-appos-roles": "viewer" }, "POST", "/constraints", { blueprint: "harvest", id: made.id, remove: true })).status).toBe(403);
+    expect((await req(file, PAGE, "POST", "/constraints", { blueprint: "harvest", id: made.id, remove: true })).body.constraint).toBeNull();
+    expect((await req(file, PAGE, "GET", "/constraints")).body.constraints).toEqual([]);
+    const kinds = (await req(file, HOST, "GET", "/changes?after=0")).body.changes.map((c: { kind: string }) => c.kind);
+    expect(kinds).toEqual(["applied", "constrained", "constrained", "constrained"]);
+  });
+});
+
+describe("removing a blueprint", () => {
+  it("is the owner's: an agent proposes it; acknowledged, it leaves the list, its versions stay, and what was open on it closes", async () => {
+    const file = await seeded();
+    const later = (await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: `${HARVEST_V1}- More.\n`, reason: "More", by: "nom" })).body.proposal;
+    await req(file, PAGE, "POST", "/constraints", { blueprint: "harvest", text: "Only the owner triages." });
+    expect((await req(file, HOST, "POST", "/blueprints/harvest/remove", { by: "nom" })).body.error).toBe("no-reason");
+    const p = (await req(file, HOST, "POST", "/blueprints/harvest/remove", { reason: "It describes nothing", by: "nom" })).body.proposal;
+    expect(p).toMatchObject({ status: "pending", kind: "spec", removal: true, title: "Harvest", base: 2 });
+    expect((await req(file, HOST, "POST", "/blueprints/harvest/remove", { reason: "again" })).body.error).toBe("duplicate");
+    expect((await req(file, HOST, "POST", `/proposals/${p.id}/revise`, { text: "# Harvest\n", reason: "r" })).body.error).toBe("removal");
+    expect((await req(file, PAGE, "GET", `/proposals/${p.id}`)).body.diff).toMatch(/^@@ -1,9 \+0,0 @@\n-# Harvest\n/);
+    expect((await req(file, PAGE, "GET", "/blueprints")).body.blueprints).toHaveLength(1);
+    expect((await req(file, PAGE, "POST", `/proposals/${p.id}/acknowledge`, { revision: 1 })).body.version).toBe(3);
+    expect((await req(file, PAGE, "GET", "/blueprints")).body).toMatchObject({ blueprints: [], waiting: [] });
+    expect((await req(file, HOST, "GET", "/constraints")).body.constraints).toEqual([]);
+    const page = (await req(file, PAGE, "GET", "/blueprints/harvest")).body;
+    expect(page).toMatchObject({ removed: true, version: 3, text: "", blueprint: { title: "Harvest" } });
+    expect(page.history.map((v: { version: number; removed?: boolean }) => `${v.version}${v.removed ? " removed" : ""}`)).toEqual(["3 removed", "2", "1"]);
+    expect((await req(file, PAGE, "GET", "/blueprints/harvest?version=1")).body.text).toBe(HARVEST_V1);
+    expect((await req(file, PAGE, "GET", `/proposals/${later.id}`)).body.proposal.status).toBe("rejected");
+    expect((await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: HARVEST_V1, reason: "Back", by: "nom" })).body.error).toBe("removed");
+    expect((await req(file, HOST, "POST", "/blueprints/harvest/remove", { reason: "r" })).body.error).toBe("removed");
+  });
+
+  it("the owner in person removes one at once", async () => {
+    const file = await seeded();
+    expect((await req(file, { "x-appos-user": "v", "x-appos-roles": "viewer" }, "POST", "/blueprints/harvest/remove", {})).status).toBe(403);
+    expect((await req(file, PAGE, "POST", "/blueprints/harvest/remove", {})).body.version).toBe(2);
+    expect((await req(file, PAGE, "GET", "/blueprints")).body).toMatchObject({ blueprints: [], waiting: [] });
+    expect((await req(file, PAGE, "GET", "/blueprints/harvest")).body.history[0]).toMatchObject({ version: 2, by: "Simon", reason: "Removed", removed: true });
   });
 });
 
@@ -245,6 +318,9 @@ describe("philosophies", () => {
     const view = (await req(file, PAGE, "GET", `/proposals/${p.id}`)).body;
     expect(view.notes.map((n: { kind: string; who: string }) => `${n.who}:${n.kind}`)).toEqual(["agent:proposed", "owner:comment", "agent:reply", "owner:comment", "agent:revised"]);
     expect(view.diff).toContain("+- Its size fits what it does, and no more.");
+    // The new revision against the one he looked at: only what changed since.
+    expect(view.seen).toBe(1);
+    expect(view.since).toBe("@@ -6,5 +6,4 @@\n \n - It works: the goal gets done before anything else.\n - The API surface is minimal. Every new export has to earn its place.\n-- Its size fits what it does.\n-- More detail nobody needs.\n+- Its size fits what it does, and no more.\n");
     expect((await req(file, PAGE, "POST", `/proposals/${p.id}/acknowledge`, { revision: 2 })).body.version).toBe(2);
     const changes = (await req(file, HOST, "GET", "/changes?after=0")).body.changes.map((c: { kind: string }) => c.kind);
     expect(changes).toEqual(["proposed", "acknowledged", "proposed", "returned", "replied", "returned", "revised", "acknowledged"]);
@@ -319,6 +395,65 @@ describe("a file from before kinds", () => {
     expect((await req(file, HOST, "POST", "/edits", { blueprint: "software-factory", text: "# Software factory\n\n- Ship.\n", reason: "No Importance line", by: "nom" })).body.proposal.status).toBe("pending");
     expect((await req(file, PAGE, "POST", "/proposals/3/acknowledge", { revision: 1 })).body.version).toBe(1);
     expect((await req(file, PAGE, "GET", "/blueprints/engineering-philosophy")).body.blueprint.kind).toBe("philosophy");
+  });
+});
+
+describe("a file from before constraints were records", () => {
+  it("moves each Constraint: line to its blueprint's constraints list, in a new version the owner looks at, and keeps its records", async () => {
+    const db = new DatabaseSync(":memory:");
+    // Blueprints 0.0.6's tables, as a file on it has them.
+    db.exec(`CREATE TABLE blueprints (id TEXT PRIMARY KEY, title TEXT NOT NULL, version INTEGER NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, garden TEXT, kind TEXT NOT NULL DEFAULT 'spec', code TEXT);
+      CREATE TABLE versions (blueprint TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, proposal INTEGER, by TEXT, reason TEXT, PRIMARY KEY (blueprint, version));
+      CREATE TABLE proposals (id INTEGER PRIMARY KEY AUTOINCREMENT, blueprint TEXT NOT NULL, base INTEGER NOT NULL, text TEXT NOT NULL, reason TEXT NOT NULL, by TEXT NOT NULL, via TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL, updated INTEGER NOT NULL, decided INTEGER, version INTEGER, kind TEXT NOT NULL DEFAULT 'spec');
+      CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, proposal INTEGER NOT NULL, who TEXT NOT NULL, by TEXT NOT NULL, kind TEXT NOT NULL, text TEXT, revision INTEGER NOT NULL, at INTEGER NOT NULL);`);
+    const V1 = "# Blueprints\n\nGoal: Simon keeps the mental model of his software.\n\n## Constraints\n\n- Changing one is Simon's.\n";
+    const V2 = `${V1}- Constraint: Only Simon changes a philosophy or a constraint; agents propose. Source: Simon's review, Nov 28.\n\n## Reading\n\n- Quiet.\n`;
+    const put = db.prepare(`INSERT INTO versions VALUES ('blueprints', ?, 'Blueprints', ?, ?, ?, 'nom', 'r')`);
+    put.run(1, V1, 1, 1);
+    put.run(2, V2, 2, 2);
+    db.prepare(`INSERT INTO blueprints (id, title, version, text, created, updated, kind) VALUES ('blueprints', 'Blueprints', 2, ?, 1, 2, 'spec')`).run(V2);
+    // #1, an edit in effect; #2, the proposal that brought the constraint, acknowledged; #3, a philosophy waiting, revised.
+    db.prepare(`INSERT INTO proposals (blueprint, base, text, reason, by, via, status, revision, created, updated, version, kind) VALUES ('blueprints', 0, ?, 'r', 'nom', 'host', 'applied', 1, 1, 1, 1, 'spec')`).run(V1);
+    db.prepare(`INSERT INTO proposals (blueprint, base, text, reason, by, via, status, revision, created, updated, decided, version, kind) VALUES ('blueprints', 1, ?, 'r', 'nom', 'host', 'acknowledged', 1, 2, 2, 2, 2, 'spec')`).run(V2);
+    db.prepare(`INSERT INTO proposals (blueprint, base, text, reason, by, via, status, revision, created, updated, kind) VALUES ('engineering-philosophy', 0, ?, 'r', 'nom', 'host', 'pending', 2, 3, 3, 'philosophy')`).run(PHILOSOPHY);
+    db.exec(`INSERT INTO notes (proposal, who, by, kind, text, revision, at) VALUES (1, 'agent', 'nom', 'edited', 'r', 1, 1), (2, 'agent', 'nom', 'proposed', 'r', 1, 2), (2, 'owner', 'Simon', 'acknowledged', NULL, 1, 2), (3, 'agent', 'nom', 'proposed', 'r', 1, 3), (3, 'owner', 'Simon', 'comment', 'Shorter.', 1, 3), (3, 'agent', 'nom', 'revised', 'r', 2, 3)`);
+    const file = blueprints(db);
+    expect((await req(file, HOST, "GET", "/constraints")).body.constraints).toMatchObject([{ blueprint: "blueprints", text: "Only Simon changes a philosophy or a constraint; agents propose." }]);
+    const page = (await req(file, PAGE, "GET", "/blueprints/blueprints")).body;
+    expect(page.version).toBe(3);
+    expect(page.text).toBe("# Blueprints\n\nGoal: Simon keeps the mental model of his software.\n\n## Constraints\n\n- Changing one is Simon's.\n\n## Reading\n\n- Quiet.\n");
+    expect(page.history.map((v: { version: number; by: string }) => `${v.version}:${v.by}`)).toEqual(["3:Blueprints", "2:nom", "1:nom"]);
+    // Its versions stay as they were; the move is an edit he looks at, as #1 (an edit) still is.
+    expect((await req(file, PAGE, "GET", "/blueprints/blueprints?version=2")).body.text).toBe(V2);
+    const listed = (await req(file, PAGE, "GET", "/blueprints")).body;
+    expect(listed.waiting.map((p: { id: number; edit: boolean; by: string }) => `${p.id}:${p.edit}:${p.by}`)).toEqual(["1:true:nom", "3:false:nom", "4:true:Blueprints"]);
+    expect((await req(file, PAGE, "GET", "/proposals/4")).body.diff).toBe("@@ -5,7 +5,6 @@\n ## Constraints\n \n - Changing one is Simon's.\n-- Constraint: Only Simon changes a philosophy or a constraint; agents propose. Source: Simon's review, Nov 28.\n \n ## Reading\n \n");
+    expect((await req(file, PAGE, "GET", "/proposals/2")).body.proposal).toMatchObject({ status: "acknowledged", edit: false });
+    // Its revisions are kept from now on: the waiting one's newest is, and the next reads against it.
+    expect((await req(file, PAGE, "GET", "/proposals/3")).body).toMatchObject({ seen: 1 });
+    await req(file, PAGE, "POST", "/proposals/3/comment", { revision: 2, text: "Shorter still." });
+    await req(file, HOST, "POST", "/proposals/3/revise", { text: PHILOSOPHY.replace("- Its size fits what it does.\n", ""), reason: "Shorter", by: "nom" });
+    expect((await req(file, PAGE, "GET", "/proposals/3")).body.since).toBe("@@ -6,4 +6,3 @@\n \n - It works: the goal gets done before anything else.\n - The API surface is minimal. Every new export has to earn its place.\n-- Its size fits what it does.\n");
+    // A second start finds it done.
+    blueprints(db);
+    expect((await req(blueprints(db), HOST, "GET", "/constraints")).body.constraints).toHaveLength(1);
+  });
+});
+
+describe("the page's live state", () => {
+  it("is the change feed's head over Statewire at /sw: it moves with every change", async () => {
+    const file = await seeded();
+    const client = new StatewireClient<{ head: number } | undefined>({ transport: StatewireHttp({ url: "https://actor.local/sw", headers: PAGE, fetch: (url, init) => file.fetch(new Request(url, init)) }) });
+    try {
+      expect((await client.until((s) => s.head > 0)).head).toBe(1);
+      await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: `${HARVEST_V1}- More.\n`, reason: "More", by: "nom" });
+      expect((await client.until((s) => s.head > 1)).head).toBe(2);
+      await req(file, PAGE, "POST", "/constraints", { blueprint: "harvest", text: "Only the owner triages." });
+      expect((await client.until((s) => s.head > 2)).head).toBe(3);
+    } finally {
+      client.dispose();
+    }
+    expect((await req(file, {}, "GET", "/sw/stream")).status).toBe(401);
   });
 });
 
@@ -426,9 +561,15 @@ describe("MCP", () => {
     const file = await seeded();
     const client = await connect(file, MCP_AS);
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["edit", "list_blueprints", "list_proposals", "read_blueprint", "read_proposal", "reply", "revise", "set_code", "wait_for_events", "withdraw"]);
+    expect(names).toEqual(["edit", "list_blueprints", "list_proposals", "propose_constraint", "read_blueprint", "read_proposal", "remove_blueprint", "reply", "revise", "set_code", "wait_for_events", "withdraw"]);
     const read = (await client.callTool({ name: "read_blueprint", arguments: { id: "harvest" } })) as Result;
-    expect(read.structuredContent).toMatchObject({ id: "harvest", kind: "spec", version: 1, code: [] });
+    expect(read.structuredContent).toMatchObject({ id: "harvest", kind: "spec", version: 1, code: [], constraints: [] });
+    const rule = (await client.callTool({ name: "propose_constraint", arguments: { blueprint: "harvest", text: "Only the owner triages.", reason: "Simon said so", by: "agent-x" } })) as Result;
+    expect(rule.isError, rule.content[0]?.text).toBeFalsy();
+    expect(rule.structuredContent).toMatchObject({ status: "pending" });
+    const gone = (await client.callTool({ name: "remove_blueprint", arguments: { id: "harvest", reason: "Describes nothing", by: "agent-x" } })) as Result;
+    expect(gone.structuredContent).toMatchObject({ status: "pending" });
+    expect((await req(file, HOST, "GET", "/constraints")).body.constraints).toEqual([]);
     const made = (await client.callTool({ name: "edit", arguments: { blueprint: "harvest", text: HARVEST_V1.replace("Keep, park or kill.", "Keep or kill."), reason: "Fewer statuses", by: "agent-x" } })) as Result;
     expect(made.isError, made.content[0]?.text).toBeFalsy();
     expect(made.structuredContent).toMatchObject({ status: "applied", version: 2 });

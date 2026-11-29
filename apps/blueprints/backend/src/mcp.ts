@@ -1,17 +1,23 @@
-// Blueprints' MCP server for agents, at the file's address + /mcp, on statewire's MCP host (statewire/mcp), as
-// Harvest's is (apps/harvest/backend/src/mcp.ts):
+// Blueprints' Statewire host: its MCP server for agents, at the file's address + /mcp, and its state for the page, at
+// /sw (StatewireHttp's stream and frames), on statewire's host with appOS's checks on who calls (appos-statewire), as
+// Harvest's MCP server is (apps/harvest/backend/src/mcp.ts):
 //
 //   claude mcp add --transport http blueprints https://appos.assistant-ui.workers.dev/<handle>/<folders>/<name>/mcp
 //
 // On nomOS's Mac the file is reached through nomOS: `claude mcp add blueprints -- nomos blueprints mcp`.
 //
+//   State   { head }                                    the change feed's newest row: it moves with every change,
+//                                                       and the page reads again when it does (main.tsx)
 //   Tools   list_blueprints {}                          each blueprint (no text), and the changes still open
-//           read_blueprint { id, version? }              its text, its open changes, its history
+//           read_blueprint { id, version? }              its text, its constraints, its open changes, its history
 //           list_proposals { status?, blueprint? }      changes, newest first
 //           read_proposal { id }                        one change: its text, its conversation, and its unified diff
 //           edit { blueprint?, kind?, text, reason, by?, base? }   owner, editor: the whole new text and why, in one
-//                                                       line; a spec's applies at once, a philosophy's or a
-//                                                       constraint's waits for the owner
+//                                                       line; a spec's applies at once, a philosophy's waits for the
+//                                                       owner
+//           propose_constraint { blueprint, id?, text?, remove?, reason, by? }   owner, editor: a constraint to make,
+//                                                       change or remove; it waits for the owner
+//           remove_blueprint { id, reason, by? }        owner, editor: proposes removing a blueprint
 //           revise { id, text, reason, by?, base? }     owner, editor: a change's new text after the owner's comment
 //           reply { id, text, by? }                     owner, editor: words on a change, no new text
 //           withdraw { id, by? }                        owner, editor: a proposal that waits
@@ -27,8 +33,8 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { statewireMcp, type AppOSAuth } from "appos-statewire/server";
-import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
+import { appOSStatewireOptions, type AppOSAuth } from "appos-statewire/server";
+import { statewire, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
 import { Refusal, STATUSES, byOf, type Change, type Proposal, type Status, type Store } from "./store";
@@ -69,7 +75,7 @@ const CHANGE = {
 } as const;
 
 const BlueprintsHost = resource((file: BlueprintsFile) => {
-  const [state] = useStatewireState(() => ({}));
+  const [state] = useStatewireState(() => ({ head: file.store.head() }));
   const proposed = useMcpEvent({ description: "A proposal waits for the owner: a new one, or one its proposer revised.", payload: CHANGE });
   const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged a proposal (it is the blueprint's next version), rejected it, or commented on a proposal or an edit (it went back to its author).", payload: CHANGE });
   const { emit: emitProposed } = proposed;
@@ -77,10 +83,11 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
   useEffect(
     () =>
       file.onChange((c) => {
+        state.head = c.seq;
         if (c.kind === "proposed" || c.kind === "revised") emitProposed(c);
         else if (c.kind === "acknowledged" || c.kind === "rejected" || c.kind === "returned") emitDecided(c);
       }),
-    [file, emitProposed, emitDecided],
+    [file, state, emitProposed, emitDecided],
   );
 
   const commands = useStatewireCommands({
@@ -106,6 +113,14 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
       if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors withdraw here.", { code: "forbidden" });
       return run(() => ({ proposal: file.store.withdraw(id, byOf(by, "an agent")).id, status: "withdrawn" }));
     },
+    proposeConstraint(blueprint: string, id: number | undefined, text: string | undefined, remove: boolean | undefined, reason: string, by?: string) {
+      if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors propose constraints here.", { code: "forbidden" });
+      return run(() => ({ proposal: file.store.constrain({ blueprint, id, text, remove, reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }));
+    },
+    remove(id: string, reason: string, by?: string) {
+      if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors propose removing a blueprint here.", { code: "forbidden" });
+      return run(() => ({ proposal: file.store.remove(id, { reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }));
+    },
     setCode(id: string, code: unknown) {
       if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors bind code here.", { code: "forbidden" });
       return run(() => ({ code: file.store.setCode(id, code) }));
@@ -119,7 +134,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
     {
       name: "blueprints",
       instructions:
-        "Blueprints: the owner's philosophies (how they judge work) and the specs of their software (one Markdown text per system, written as how it is now). A spec keeps goals, shape and the decisions the owner cares about, in short plain sentences; details stay in the code. A spec is not a constraint: only a line `Constraint: <the rule> Source: <where it comes from>` is one, and it is hard. read_blueprint, then edit with the whole new text and a one-line reason (rewrite it in place: never append a log, and prefer cutting to adding). A spec's edit applies at once and the owner reads it as a diff. A philosophy's change, and one that adds, removes or rewrites a constraint, waits for the owner as a proposal: when a constraint doesn't fit, propose changing it. A comment from the owner sends a change back to you: read_proposal, then revise it or reply (or withdraw a proposal). None of these tools decides. wait_for_events waits for proposed and decided.",
+        "Blueprints: the owner's philosophies (how they judge work) and the specs of their software (one Markdown text per system, written as how it is now). A spec keeps goals, shape and the decisions the owner cares about, in short plain sentences; details stay in the code. A spec is not a constraint. The only constraints are the records in a blueprint's constraints list (read_blueprint lists them): hard rules the owner made. Nothing else is one, not even his own words, and you never write one into a text. read_blueprint, then edit with the whole new text and a one-line reason (rewrite it in place: never append a log, and prefer cutting to adding). A spec's edit applies at once and the owner reads it as a diff. A philosophy's change waits for the owner as a proposal, and so do propose_constraint (when a constraint is missing, or one doesn't fit) and remove_blueprint. A comment from the owner sends a change back to you: read_proposal, then revise it or reply (or withdraw a proposal). None of these tools decides. wait_for_events waits for proposed and decided.",
       tools: {
         list_blueprints: tool({
           description: "Every blueprint (its id, title, kind, version, the code it describes, how many changes wait) and the changes still open.",
@@ -128,7 +143,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
           execute: () => ({ blueprints: file.store.list(), open: file.store.proposals({ status: "open" }).map(({ text: _t, ...p }) => p) }),
         }),
         read_blueprint: tool({
-          description: "A blueprint's text as it is now (or an older version), its open changes and its history.",
+          description: "A blueprint's text as it is now (or an older version), its constraints, its open changes and its history.",
           parameters: { type: "object", properties: { id: { type: "string", description: "Its id (harvest)." }, version: { type: "integer", description: "An older version." } }, required: ["id"] },
           annotations: { readOnlyHint: true },
           execute: ({ id: name, version }) =>
@@ -143,7 +158,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
               const text = file.store.versionText(name, v);
               if (text === undefined || v < 1) throw new Refusal(404, "no-version", `${name} has versions 1 to ${bp.version}.`);
               if (version === undefined) file.store.read(name);
-              return { id: name, title: bp.title, kind: bp.kind, version: v, current: bp.version, text, code: bp.code, open, history: file.store.history(name) };
+              return { id: name, title: bp.title, kind: bp.kind, version: v, current: bp.version, text, ...(!bp.text && { removed: true }), constraints: file.store.constraints(name).map(({ id: n, text: rule }) => ({ id: n, text: rule })), code: bp.code, open, history: file.store.history(name) };
             }),
         }),
         list_proposals: tool({
@@ -163,7 +178,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
           },
         }),
         edit: tool({
-          description: "A blueprint's whole new text (or a new blueprint's, starting with its # title) and why, in one line. A spec's applies at once (status applied, its version); a philosophy's, or one that adds, removes or rewrites a constraint, waits for the owner (status pending). Answers its number.",
+          description: "A blueprint's whole new text (or a new blueprint's, starting with its # title) and why, in one line. A spec's applies at once (status applied, its version); a philosophy's waits for the owner (status pending). A text never holds a constraint (propose_constraint). Answers its number.",
           parameters: {
             type: "object",
             properties: {
@@ -177,6 +192,27 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
             required: ["text", "reason"],
           },
           execute: ({ blueprint, kind, text, reason, by: who, base }, { commands }) => commands.edit(blueprint, kind, text, reason, who, base),
+        }),
+        propose_constraint: tool({
+          description: "Proposes one of a blueprint's constraints, a hard rule in a line: a new one (no id), a new wording of one (its id and text), or its removal (its id and remove). It waits for the owner: only an acknowledged proposal, or the owner himself, makes or changes one. Answers its number.",
+          parameters: {
+            type: "object",
+            properties: {
+              blueprint: { type: "string", description: "The blueprint's id (harvest)." },
+              id: { type: "integer", description: "The constraint it changes or removes (read_blueprint lists them); none for a new one." },
+              text: { type: "string", description: "The rule, in one line." },
+              remove: { type: "boolean", description: "Remove the constraint named by id." },
+              reason: { type: "string", description: "Why, in one line." },
+              by,
+            },
+            required: ["blueprint", "reason"],
+          },
+          execute: ({ blueprint, id: n, text, remove, reason, by: who }, { commands }) => commands.proposeConstraint(blueprint, n, text, remove, reason, who),
+        }),
+        remove_blueprint: tool({
+          description: "Proposes removing a blueprint (one that describes nothing any more): it waits for the owner, and its versions stay in its history. Answers its number.",
+          parameters: { type: "object", properties: { id: { type: "string", description: "The blueprint's id." }, reason: { type: "string", description: "Why, in one line." }, by }, required: ["id", "reason"] },
+          execute: ({ id: name, reason, by: who }, { commands }) => commands.remove(name, reason, who),
         }),
         revise: tool({
           description: "A change's new whole text after the owner's comment: a proposal waits for them again (it may be revised before they get to it, too); a returned edit applies at once as the next version.",
@@ -222,5 +258,19 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
   return { state, commands, mcp };
 });
 
-/** The file's MCP server as a fetch handler, for onMcp's request. `env` is the LiveWorker's. */
-export const blueprintsMcp = (file: BlueprintsFile, env: unknown): ((request: Request) => Promise<Response>) => statewireMcp(() => BlueprintsHost(file), env);
+/** Where the file's one host instance is in the handler: a request goes on to its path under it. */
+const AT = "/file/this";
+
+/**
+ * The file's Statewire host as a fetch handler, built once per LiveWorker (`env` is its own, ready by its first
+ * request): its MCP server for onMcp's request, and its state at /sw/stream and /sw/frames for the page. Who calls is
+ * the person the platform verified, and a page's attach comes only from the shell's origins (appOSStatewireOptions).
+ */
+export function blueprintsHost(file: BlueprintsFile, env: unknown): (request: Request) => Promise<Response> {
+  const handler = statewire({ hosts: { "/file": () => BlueprintsHost(file) }, ...appOSStatewireOptions(env) });
+  return (request) => {
+    const url = new URL(request.url);
+    const sub = url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : "/mcp";
+    return handler(new Request(new URL(`${AT}${sub}${url.search}`, url), request));
+  };
+}

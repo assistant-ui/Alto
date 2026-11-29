@@ -1,7 +1,7 @@
 {
   "name": "Blueprints",
   "short_name": "Blueprints",
-  "description": "Your software as it is now, one short blueprint per system. Agents propose every change; you acknowledge each one.",
+  "description": "Your philosophies, and your software as it is now, one short blueprint per system. You look at every change agents make, one at a time.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],

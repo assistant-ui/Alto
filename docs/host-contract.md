@@ -19,7 +19,8 @@ Everything below the table is the same. The shared parts are one implementation 
 and a host other than the cloud takes them from the host kit (`pnpm host:kit`, `host/kit.ts`):
 
 - the platform module that wraps an app's class and gives it `env.appos` (`cloud/runtime.ts`);
-- bundle verification (`cloud/deploy.ts`);
+- bundle verification (`cloud/deploy.ts`), and a bundle's manifest as the shell reads it (`readManifest`,
+  `src/lib/swbn/manifest.ts`), for a host that frames an app's pages (nomOS checks `appos.embeddable` with it);
 - schedules (`cloud/schedules.ts`);
 - blob storage (`cloud/blobs.ts`; `fileBlobObjects` for a host that keeps files on its own disk);
 - the auth adapter interface and the single-account provider (`cloud/auth.ts`);

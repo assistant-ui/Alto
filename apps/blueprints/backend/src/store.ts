@@ -1,27 +1,37 @@
-// Blueprints' records, in the file's own SQLite: each blueprint as it is now, every version, the changes agents make
-// (and their conversation with the owner), and the change feed a host reads to tell its person.
+// Blueprints' records, in the file's own SQLite: each blueprint as it is now, every version, its constraints, the
+// changes agents make (and their conversation with the owner), and the change feed a host reads to tell its person.
 //
 // A blueprint is one Markdown text per system, written as how it is now and rewritten in place. Its first `# ` line is
 // its title. It is one of two kinds, named when it is made:
 //   philosophy  how the owner judges work. Only the owner changes it: an agent's change waits for him (a proposal).
 //   spec        how a project is today. An agent's change applies at once (an edit); the owner reads it as a diff and
-//               may comment, which sends it back to the agent that made it.
-// A constraint is the one hard rule a spec holds: a line `Constraint: <the rule> Source: <where it comes from>`. A
-// change that adds, removes or rewrites one waits for the owner like a philosophy's.
+//               says it looks good, or sends it back with a comment to the agent that made it.
+// A blueprint removed is one whose newest version is empty: it leaves the list, and its versions stay. Only the owner
+// removes one; an agent proposes it.
+//
+// A constraint is a record in a blueprint's constraints list, one hard rule in a line, never a line of its text. One
+// exists only once the owner made it, or acknowledged an agent's proposal of it; only he changes or removes one. His
+// words, his comments and the texts he acknowledges never make one.
 //
 // Facts agents keep about a blueprint, beside its text: the code it describes (`code`, what the gardener reads) and
 // how often it is read (`reads`, which with how often that code changes sets how often the gardener looks).
 //
-// Every change is a row in `proposals`: the whole new text, a one-line reason and who, written against a version.
-//   An edit       applied at once (status applied, the version it made). A comment returns it; its author revises it
-//                 (applied again, as the next version) or replies (applied again).
+// Every change is a row in `proposals`: the whole new text (a constraint's: its rule; a removal's: nothing), a
+// one-line reason and who, written against a version. Each revision's text is kept (`revisions`), so a revision reads
+// as a diff from the one the owner last looked at.
+//   An edit       applied at once (status applied: it waits for the owner's look). He says it looks good
+//                 (acknowledged), or comments, which returns it to its author, who revises it (applied again, as the
+//                 next version) or replies (applied again).
 //   A proposal    waits (pending). Only the owner, in person, decides (index.ts says who that is): acknowledge makes it
-//                 the next version (merged onto a newer version when they don't touch the same lines), reject closes
-//                 it, a comment returns it to its author, who revises it or replies (pending again) or withdraws it.
+//                 the next version (merged onto a newer version when they don't touch the same lines), the constraint
+//                 it names, or the removal; reject closes it; a comment returns it to its author, who revises it or
+//                 replies (pending again) or withdraws it.
 import { merge3 } from "./diff";
 
 export const KINDS = ["philosophy", "spec"] as const;
 export type Kind = (typeof KINDS)[number];
+/** What a change is to: a blueprint's text (the blueprint's kind), or its constraints list. */
+export type Of = Kind | "constraint";
 export const STATUSES = ["pending", "returned", "applied", "acknowledged", "rejected", "withdrawn"] as const;
 export type Status = (typeof STATUSES)[number];
 
@@ -31,6 +41,9 @@ export const MAX_REASON = 200;
 export const MAX_NOTE = 4_000;
 export const MAX_BY = 60;
 export const MAX_BLUEPRINTS = 500;
+/** A constraint is one rule in a line. */
+export const MAX_RULE = 500;
+export const MAX_CONSTRAINTS = 50;
 /** Open proposals (pending or returned) per blueprint. */
 export const MAX_OPEN = 20;
 const MAX_GARDEN = 16_000;
@@ -50,9 +63,13 @@ export interface Source {
   paths: string[];
 }
 
+/** One of a blueprint's constraints: a hard rule the owner made. */
 export interface Constraint {
-  rule: string;
-  source: string;
+  id: number;
+  blueprint: string;
+  text: string;
+  created: number;
+  updated: number;
 }
 
 /** What the gardener keeps about its last look at a blueprint (its own words; the store only keeps them). */
@@ -64,6 +81,7 @@ export interface Blueprint {
   kind: Kind;
   /** The current version (1, 2, …). */
   version: number;
+  /** Empty once it was removed. */
   text: string;
   /** The code it describes, as agents set it. */
   code: Source[];
@@ -87,11 +105,15 @@ export interface Note {
 export interface Proposal {
   id: number;
   blueprint: string;
-  /** The blueprint's kind (for a new one, the kind it is made as). */
-  kind: Kind;
-  /** The version it was written against; 0 for a new blueprint. */
+  /** What it changes: the blueprint's text (its kind; for a new one, the kind it is made as), or a constraint. */
+  kind: Of;
+  /** An edit: applied when it was made, and the owner's to look at. Otherwise a proposal that waits for him. */
+  edit: boolean;
+  /** A constraint's change: the constraint it changes or removes (none: a new one). */
+  target?: number;
+  /** The version it was written against; 0 for a new blueprint, and for a constraint. */
   base: number;
-  /** The whole text. */
+  /** The whole text; a constraint's rule; empty for a removal (of the blueprint, or of the constraint). */
   text: string;
   reason: string;
   by: string;
@@ -110,21 +132,28 @@ export interface Proposal {
 export interface VersionMeta {
   version: number;
   title: string;
-  /** When it was made (ms): an edit applied, a proposal acknowledged. */
+  /** When it was made (ms): an edit applied, a proposal acknowledged, a removal. */
   at: number;
   proposal?: number;
   by?: string;
   reason?: string;
+  /** The version that removed the blueprint. */
+  removed?: true;
 }
 
 export interface Change {
   seq: number;
   at: number;
-  /** A change's, or a review's (reviews.ts): reviewed (an agent filed one), answered and missed (the owner's). */
-  kind: "applied" | "proposed" | "revised" | "returned" | "acknowledged" | "rejected" | "withdrawn" | "replied" | "reviewed" | "answered" | "missed";
+  /**
+   * A change's: applied (an edit), proposed, revised, returned, acknowledged (a proposal taken, or an edit the owner
+   * said looks good), rejected, withdrawn, replied; the owner's own: constrained (a constraint he made, changed or
+   * removed) and removed (a blueprint). A review's (reviews.ts): reviewed (an agent filed one), answered and missed
+   * (the owner's).
+   */
+  kind: "applied" | "proposed" | "revised" | "returned" | "acknowledged" | "rejected" | "withdrawn" | "replied" | "constrained" | "removed" | "reviewed" | "answered" | "missed";
   /** The blueprint: a review's is the philosophy it was judged against. */
   blueprint: string;
-  /** The change's number; 0 for a review's (its number is data.review). */
+  /** The change's number; 0 for a review's (its number is data.review) and the owner's own. */
   proposal: number;
   data: Record<string, unknown>;
 }
@@ -159,34 +188,8 @@ export const tidy = (text: string) =>
 /** The first `# ` heading. */
 export const titleOf = (text: string): string | undefined => /^#[ \t]+(.+?)[ \t#]*$/m.exec(text)?.[1]?.trim() || undefined;
 
-const CONSTRAINT = /^[ \t]*(?:[-*+][ \t]+)?Constraint:[ \t]+(.*)$/gm;
-
-/**
- * A text's constraints: each line `Constraint: <the rule> Source: <where it comes from>` (a list item too). Refuses one
- * without its source.
- */
-export function constraintsOf(text: string): Constraint[] {
-  const out: Constraint[] = [];
-  for (const m of text.matchAll(CONSTRAINT)) {
-    const line = m[1]!.trim();
-    const at = line.search(/\bSource:/);
-    const rule = (at < 0 ? line : line.slice(0, at)).trim();
-    const source = at < 0 ? "" : line.slice(at + "Source:".length).trim();
-    if (!rule || !source) refuse(400, "no-source", `A constraint is one line with its rule and where it comes from: "Constraint: <the rule> Source: <who or what, when>". This one has no ${rule ? "Source:" : "rule"}: "${line.slice(0, 120)}"`);
-    out.push({ rule, source });
-  }
-  return out;
-}
-
-/** Whether two texts hold the same constraints (in any order). */
-const sameConstraints = (a: string, b: string) => {
-  const key = (t: string) =>
-    constraintsOf(t)
-      .map((c) => `${c.rule}\u0000${c.source}`.replace(/\s+/g, " "))
-      .sort()
-      .join("\n");
-  return key(a) === key(b);
-};
+/** A line that names itself a constraint (a list item too): how constraints were written before they were records. */
+const CONSTRAINT_LINE = /^[ \t]*(?:[-*+][ \t]+)?Constraint:[ \t]+(.*)$/gm;
 
 /** A blueprint's id from its title: lowercase words and dashes. */
 export const idOf = (title: string) =>
@@ -211,8 +214,17 @@ function textOf(v: unknown): string {
   if (typeof v !== "string" || !v.trim()) refuse(400, "empty", "Send the blueprint's whole text.");
   const text = tidy(v as string);
   if (text.length > MAX_TEXT) refuse(413, "too-big", `A blueprint is at most ${MAX_TEXT.toLocaleString("en-US")} characters, and it should be far shorter.`);
-  constraintsOf(text);
+  if (new RegExp(CONSTRAINT_LINE.source, "m").test(text))
+    refuse(400, "constraint-line", "A constraint is never a line of a blueprint's text: it is a record in the blueprint's constraints list, and only Simon makes one. Take the Constraint: line out, and propose the constraint on its own (propose_constraint, POST /constraints).");
   return text;
+}
+
+/** A constraint's rule: one line. */
+function ruleOf(v: unknown): string {
+  const rule = typeof v === "string" ? oneLine(v) : "";
+  if (!rule) refuse(400, "empty", "Write the constraint: one rule, in a line.");
+  if (rule.length > MAX_RULE) refuse(400, "too-long", `A constraint is one rule of at most ${MAX_RULE} characters.`);
+  return rule;
 }
 
 function reasonOf(v: unknown): string {
@@ -254,13 +266,19 @@ const parse = <T>(v: unknown, fallback: T): T => {
   }
 };
 
+/** What waits for the owner: a proposal to decide, or an edit he hasn't looked at. */
+const WAITING = `(status = 'pending' OR (edit = 1 AND status = 'applied'))`;
+
+/** What a constraint's change reads as in a diff: its rule as a line of text. */
+export const ruleText = (rule: string) => (rule ? `${rule}\n` : "");
+
 export class Store {
   readonly #sql: Sql;
   readonly #told: (change: Change) => void;
   /** The file's SQL, for the reviews' own tables (reviews.ts). */
   readonly sql: Sql;
 
-  /** `told` hears each change as it is recorded (the MCP server's events). */
+  /** `told` hears each change as it is recorded (the MCP server's events, the page's live state). */
   constructor(sql: Sql, told: (change: Change) => void = () => {}) {
     this.#sql = sql;
     this.sql = sql;
@@ -301,6 +319,12 @@ export class Store {
       version INTEGER
     )`);
     sql(`CREATE INDEX IF NOT EXISTS proposals_open ON proposals (status, blueprint)`);
+    sql(`CREATE TABLE IF NOT EXISTS revisions (
+      proposal INTEGER NOT NULL,
+      revision INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      PRIMARY KEY (proposal, revision)
+    )`);
     sql(`CREATE TABLE IF NOT EXISTS notes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       proposal INTEGER NOT NULL,
@@ -312,6 +336,13 @@ export class Store {
       at INTEGER NOT NULL
     )`);
     sql(`CREATE INDEX IF NOT EXISTS notes_by_proposal ON notes (proposal, id)`);
+    sql(`CREATE TABLE IF NOT EXISTS constraints (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      blueprint TEXT NOT NULL,
+      text TEXT NOT NULL,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL
+    )`);
     sql(`CREATE TABLE IF NOT EXISTS changes (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
       at INTEGER NOT NULL,
@@ -327,6 +358,7 @@ export class Store {
       PRIMARY KEY (blueprint, day)
     )`);
     this.#kinds();
+    this.#records();
   }
 
   /**
@@ -351,24 +383,73 @@ export class Store {
     for (const r of this.#sql(`SELECT id, text FROM proposals WHERE blueprint NOT IN (SELECT id FROM blueprints)`)) if (!bound(r.text)) this.#sql(`UPDATE proposals SET kind = 'philosophy' WHERE id = ?`, r.id);
   }
 
+  /**
+   * Files from before constraints were records (Blueprints 0.0.6 and older). A change gains `edit` (it was one when
+   * its first note says so) and `target` (a constraint's change), and its revision's text is kept from now on. Each
+   * `Constraint: <the rule> Source: <…>` line in a blueprint as it is now becomes a record in its constraints list (its
+   * source goes: the owner made it, by acknowledging the text that brought it), and the line leaves the text in a new
+   * version, an edit by Blueprints, which the owner reads like any edit.
+   */
+  #records() {
+    try {
+      this.#sql(`SELECT edit FROM proposals LIMIT 0`);
+      return;
+    } catch {
+      // A file from before constraints were records.
+    }
+    this.#sql(`ALTER TABLE proposals ADD COLUMN edit INTEGER NOT NULL DEFAULT 0`);
+    this.#sql(`ALTER TABLE proposals ADD COLUMN target INTEGER`);
+    this.#sql(`UPDATE proposals SET edit = 1 WHERE id IN (SELECT proposal FROM notes WHERE kind = 'edited')`);
+    this.#sql(`INSERT OR IGNORE INTO revisions (proposal, revision, text) SELECT id, revision, text FROM proposals`);
+    const now = Date.now();
+    for (const r of this.#sql(`SELECT id, kind, text FROM blueprints ORDER BY id`)) {
+      const text = String(r.text);
+      const lines = [...text.matchAll(CONSTRAINT_LINE)];
+      if (!lines.length) continue;
+      for (const m of lines) {
+        const line = m[1]!.trim();
+        const at = line.search(/\bSource:/);
+        const rule = oneLine(at < 0 ? line : line.slice(0, at));
+        if (rule) this.#sql(`INSERT INTO constraints (blueprint, text, created, updated) VALUES (?, ?, ?, ?)`, r.id, rule.slice(0, MAX_RULE), now, now);
+      }
+      const rest = tidy(text.replace(new RegExp(`${CONSTRAINT_LINE.source}\\n?`, "gm"), ""));
+      const reason = lines.length === 1 ? "Its constraint is a record in its constraints list now, which only Simon changes" : "Its constraints are records in its constraints list now, which only Simon changes";
+      const [row] = this.#sql(
+        `INSERT INTO proposals (blueprint, kind, edit, base, text, reason, by, via, status, revision, created, updated) VALUES (?, ?, 1, (SELECT version FROM blueprints WHERE id = ?), ?, ?, 'Blueprints', 'upgrade', 'applied', 1, ?, ?) RETURNING *`,
+        r.id,
+        r.kind,
+        r.id,
+        rest,
+        reason,
+        now,
+        now,
+      );
+      const p = this.#apply(proposalOf(row!), rest, now);
+      this.#revision(p, rest);
+      this.#note(p.id, "agent", p.by, "edited", reason, 1, now);
+      this.#change("applied", p, { title: titleOf(rest), version: p.version }, now);
+    }
+  }
+
   // Reads.
 
   /**
-   * Every blueprint, by title, with how many of its changes wait for Simon (pending) and how many went back to their
-   * author (returned), its reads in the last READS_DAYS days, and the gardener's record (its schedule reads both).
+   * Every blueprint (but the removed ones), by title, with how many of its changes wait for Simon (`waiting`: a
+   * proposal, or an edit he hasn't looked at) and how many went back to their author (`back`), its reads in the last
+   * READS_DAYS days, and the gardener's record (its schedule reads both).
    */
-  list(now = Date.now()): (Omit<Blueprint, "text"> & { pending: number; returned: number; reads: number; summary: string })[] {
-    const open = new Map<string, { pending: number; returned: number }>();
-    for (const r of this.#sql(`SELECT blueprint, status, count(*) AS n FROM proposals WHERE status IN ('pending', 'returned') GROUP BY blueprint, status`)) {
-      const o = open.get(String(r.blueprint)) ?? { pending: 0, returned: 0 };
-      o[r.status as "pending" | "returned"] = Number(r.n);
+  list(now = Date.now()): (Omit<Blueprint, "text"> & { waiting: number; back: number; reads: number; summary: string })[] {
+    const open = new Map<string, { waiting: number; back: number }>();
+    for (const r of this.#sql(`SELECT blueprint, status = 'returned' AS back, count(*) AS n FROM proposals WHERE ${WAITING} OR status = 'returned' GROUP BY blueprint, back`)) {
+      const o = open.get(String(r.blueprint)) ?? { waiting: 0, back: 0 };
+      o[Number(r.back) ? "back" : "waiting"] = Number(r.n);
       open.set(String(r.blueprint), o);
     }
     const reads = new Map<string, number>();
     for (const r of this.#sql(`SELECT blueprint, sum(n) AS n FROM reads WHERE day > ? GROUP BY blueprint`, Math.floor(now / DAY) - READS_DAYS)) reads.set(String(r.blueprint), Number(r.n));
-    return this.#sql(`SELECT * FROM blueprints ORDER BY title COLLATE NOCASE`).map((r) => {
+    return this.#sql(`SELECT * FROM blueprints WHERE text != '' ORDER BY title COLLATE NOCASE`).map((r) => {
       const { text, ...b } = blueprintOf(r);
-      return { ...b, summary: summaryOf(text), reads: reads.get(b.id) ?? 0, ...(open.get(b.id) ?? { pending: 0, returned: 0 }) };
+      return { ...b, summary: summaryOf(text), reads: reads.get(b.id) ?? 0, ...(open.get(b.id) ?? { waiting: 0, back: 0 }) };
     });
   }
 
@@ -392,19 +473,37 @@ export class Store {
   }
 
   history(id: string): VersionMeta[] {
-    return this.#sql(`SELECT version, title, at, proposal, by, reason FROM versions WHERE blueprint = ? ORDER BY version DESC`, id).map((r) => ({
+    return this.#sql(`SELECT version, title, at, proposal, by, reason, text = '' AS removed FROM versions WHERE blueprint = ? ORDER BY version DESC`, id).map((r) => ({
       version: Number(r.version),
       title: String(r.title),
       at: Number(r.at),
       ...(r.proposal != null && { proposal: Number(r.proposal) }),
       ...(r.by != null && { by: String(r.by) }),
       ...(r.reason != null && { reason: String(r.reason) }),
+      ...(Number(r.removed) === 1 && { removed: true as const }),
     }));
+  }
+
+  /** The constraints of every blueprint there is, or of one: by blueprint, oldest first. */
+  constraints(blueprint?: string): Constraint[] {
+    const live = `blueprint IN (SELECT id FROM blueprints WHERE text != '')`;
+    return (blueprint ? this.#sql(`SELECT * FROM constraints WHERE blueprint = ? AND ${live} ORDER BY id`, blueprint) : this.#sql(`SELECT * FROM constraints WHERE ${live} ORDER BY blueprint, id`)).map(constraintOf);
+  }
+
+  constraint(id: number): Constraint | undefined {
+    const [r] = this.#sql(`SELECT * FROM constraints WHERE id = ?`, id);
+    return r && constraintOf(r);
   }
 
   proposal(id: number): Proposal | undefined {
     const [r] = this.#sql(`SELECT * FROM proposals WHERE id = ?`, id);
     return r && proposalOf(r);
+  }
+
+  /** A revision's text (its whole text, a constraint's rule, nothing for a removal). */
+  revisionText(id: number, revision: number): string | undefined {
+    const [r] = this.#sql(`SELECT text FROM revisions WHERE proposal = ? AND revision = ?`, id, revision);
+    return r ? String(r.text) : undefined;
   }
 
   /** Newest first (by when it last moved); open ones (pending, returned) unless a status is named. */
@@ -424,9 +523,9 @@ export class Store {
     return this.#sql(`SELECT * FROM proposals ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY updated DESC, id DESC LIMIT ?`, ...args, Math.max(1, Math.min(500, limit))).map(proposalOf);
   }
 
-  /** The newest edits: agents' changes to specs, applied (or returned with the owner's comment). The owner's feed. */
-  edits(limit = 30): Proposal[] {
-    return this.#sql(`SELECT * FROM proposals WHERE status IN ('applied', 'returned') AND version IS NOT NULL ORDER BY updated DESC, id DESC LIMIT ?`, Math.max(1, Math.min(200, limit))).map(proposalOf);
+  /** What waits for Simon, oldest first, as he goes through it: proposals to decide, and edits he hasn't looked at. */
+  waiting(limit = 200): Proposal[] {
+    return this.#sql(`SELECT * FROM proposals WHERE ${WAITING} ORDER BY updated, id LIMIT ?`, Math.max(1, Math.min(500, limit))).map(proposalOf);
   }
 
   notes(proposal: number): Note[] {
@@ -442,32 +541,42 @@ export class Store {
   }
 
   /**
-   * A proposal as it would land now: the text of the version it was written against, the text there is now, and the
-   * new version it would make (null: it changes lines a newer version changed too, so it can't be acknowledged as it
-   * is).
+   * A proposal as it would land now: the text of the version it was written against, the text there is now, and what
+   * acknowledging it would make (null: it can't be acknowledged as it is: it changes lines a newer version changed too,
+   * its blueprint was removed, or the constraint it names is gone). A constraint's texts are its rule's.
    */
   landing(p: Proposal): { baseText: string; currentText: string; current: number; merged: string | null } {
+    if (p.kind === "constraint") {
+      const now = p.target === undefined ? undefined : this.constraint(p.target);
+      const currentText = ruleText(now?.text ?? "");
+      return { baseText: currentText, currentText, current: 0, merged: p.target !== undefined && !now ? null : ruleText(p.text) };
+    }
     const bp = this.get(p.blueprint);
     const current = bp?.version ?? 0;
     const currentText = bp?.text ?? "";
     const baseText = this.versionText(p.blueprint, p.base) ?? "";
-    const merged = p.base === current ? p.text : merge3(baseText, currentText, p.text);
+    if (bp && !bp.text) return { baseText, currentText, current, merged: null };
+    const merged = !p.text ? "" : p.base === current ? p.text : merge3(baseText, currentText, p.text);
     return { baseText, currentText, current, merged };
   }
 
   changes(after = 0, limit = 100): { changes: Change[]; head: number } {
     const rows = this.#sql(`SELECT * FROM changes WHERE seq > ? ORDER BY seq LIMIT ?`, after, Math.max(1, Math.min(500, limit)));
+    return { changes: rows.map(changeOf), head: this.head() };
+  }
+
+  /** The change feed's newest row: it moves with every change, which is how a page knows to read again. */
+  head(): number {
     const [h] = this.#sql(`SELECT coalesce(max(seq), 0) AS head FROM changes`);
-    return { changes: rows.map(changeOf), head: Number(h?.head ?? 0) };
+    return Number(h?.head ?? 0);
   }
 
   // Writes. Each is one synchronous turn, so it commits whole.
 
   /**
    * An agent's change: a whole text, a reason and who, written against `base` (default: the version there is now). A
-   * spec's applies at once as its next version (merged onto a newer version when they don't touch the same lines). A
-   * philosophy's, and one that adds, removes or rewrites a constraint, waits for the owner as a proposal. A new
-   * blueprint names its kind.
+   * spec's applies at once as its next version (merged onto a newer version when they don't touch the same lines); a
+   * philosophy's waits for the owner as a proposal. A new blueprint names its kind.
    */
   edit(o: { blueprint?: unknown; kind?: unknown; text: unknown; reason: unknown; by: string; via: string; base?: unknown }, now = Date.now()): Proposal {
     const text = textOf(o.text);
@@ -476,6 +585,7 @@ export class Store {
     const id = typeof o.blueprint === "string" && o.blueprint.trim() ? o.blueprint.trim().toLowerCase() : idOf(title);
     if (!ID.test(id)) refuse(400, "bad-id", "A blueprint's id is lowercase letters, digits and dashes, up to 40 (harvest, appos-cloud).");
     const bp = this.get(id);
+    if (bp && !bp.text) refuse(409, "removed", `${id} was removed in version ${bp.version}, and its versions stay in its history. A new blueprint takes another id.`);
     if (o.kind !== undefined && o.kind !== null && !(KINDS as readonly unknown[]).includes(o.kind)) refuse(400, "bad-kind", `kind is ${KINDS.join(" or ")}.`);
     const kind = bp?.kind ?? (o.kind as Kind | undefined) ?? refuse(400, "no-kind", `${id} is a new blueprint: say its kind, philosophy (only Simon changes it) or spec (agents edit it).`);
     if (bp && o.kind != null && o.kind !== bp.kind) refuse(400, "bad-kind", `${id} is a ${bp.kind}; an edit doesn't change its kind.`);
@@ -484,12 +594,13 @@ export class Store {
     if (!Number.isSafeInteger(base) || base < 0 || base > (bp?.version ?? 0)) refuse(400, "bad-base", `base is a version of ${id} (1 to ${bp?.version ?? 0}), or 0 for a new blueprint.`);
     if (!bp && this.#count() >= MAX_BLUEPRINTS) refuse(507, "full", `This file holds at most ${MAX_BLUEPRINTS} blueprints.`);
     if (this.versionText(id, base) === text) refuse(400, "no-change", `That is ${id} as it is${base ? ` in version ${base}` : ""}: nothing would change.`);
-    const current = bp?.text ?? "";
-    const merged = !bp || base === bp.version ? text : merge3(this.versionText(id, base) ?? "", current, text);
-    if (kind === "spec" && merged !== null && sameConstraints(current, merged)) {
+    if (kind === "spec") {
+      const current = bp?.text ?? "";
+      const merged = !bp || base === bp.version ? text : merge3(this.versionText(id, base) ?? "", current, text);
+      if (merged === null) refuse(409, "conflict", `This was written against version ${base}, and version ${bp!.version} changed the same lines. Read it again and edit against version ${bp!.version}.`);
       if (merged === current) refuse(400, "no-change", `Version ${bp!.version} of ${id} already says that: nothing would change.`);
       const [row] = this.#sql(
-        `INSERT INTO proposals (blueprint, kind, base, text, reason, by, via, status, revision, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, 'applied', 1, ?, ?) RETURNING *`,
+        `INSERT INTO proposals (blueprint, kind, edit, base, text, reason, by, via, status, revision, created, updated) VALUES (?, ?, 1, ?, ?, ?, ?, ?, 'applied', 1, ?, ?) RETURNING *`,
         id,
         kind,
         bp?.version ?? 0,
@@ -500,53 +611,41 @@ export class Store {
         now,
         now,
       );
-      const p = this.#apply(proposalOf(row!), merged, now);
+      const p = this.#apply(proposalOf(row!), merged as string, now);
+      this.#revision(p, merged as string);
       this.#note(p.id, "agent", o.by, "edited", reason, 1, now);
       this.#change("applied", p, { title, version: p.version }, now);
       return p;
     }
-    if (kind === "spec" && merged === null) refuse(409, "conflict", `This was written against version ${base}, and version ${bp!.version} changed the same lines. Read it again and edit against version ${bp!.version}.`);
-    if (this.#open(id) >= MAX_OPEN) refuse(429, "too-many", `${id} has ${MAX_OPEN} open proposals already: let Simon get through them, or revise one.`);
-    const [same] = this.#sql(`SELECT id FROM proposals WHERE blueprint = ? AND status IN ('pending', 'returned') AND text = ?`, id, text);
-    if (same) refuse(409, "duplicate", `#${same.id} proposes that text already: it waits for Simon.`);
-    const [row] = this.#sql(
-      `INSERT INTO proposals (blueprint, kind, base, text, reason, by, via, status, revision, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?) RETURNING *`,
-      id,
-      kind,
-      base,
-      text,
-      reason,
-      o.by,
-      o.via,
-      now,
-      now,
-    );
-    const p = proposalOf(row!);
-    this.#note(p.id, "agent", o.by, "proposed", reason, 1, now);
-    this.#change("proposed", p, { title }, now);
-    return p;
+    return this.#propose({ blueprint: id, kind, base, text, reason, by: o.by, via: o.via }, { title }, now);
   }
 
   /**
    * Its author's new text, after the owner's comment (or, for a proposal, before he got to it). A proposal waits for
-   * him again; a returned edit applies at once as the next version.
+   * him again; a returned edit applies at once as the next version. A constraint's is its new rule.
    */
   revise(id: number, o: { text: unknown; reason: unknown; by: string; base?: unknown }, now = Date.now()): Proposal {
     const p = this.#openOne(id);
-    const text = textOf(o.text);
     const reason = reasonOf(o.reason);
+    if (p.kind === "constraint") {
+      const rule = ruleOf(o.text);
+      if (rule === p.text) refuse(400, "no-change", "That is the proposal's rule already.");
+      return this.#revised(p, { text: rule, reason, base: 0, by: o.by }, { title: this.get(p.blueprint)?.title ?? p.blueprint, constraint: p.target ?? null, rule }, now);
+    }
+    if (!p.text) refuse(409, "removal", "A removal has no text to revise: reply to Simon's comment, or withdraw it.");
+    const text = textOf(o.text);
     const title = titleOf(text) ?? refuse(400, "no-title", 'A blueprint starts with its title, a "# " line.');
     const bp = this.get(p.blueprint);
     const current = bp?.version ?? 0;
-    if (isEdit(p)) {
+    if (p.edit) {
       const base = o.base === undefined || o.base === null ? current : Number(o.base);
       if (!Number.isSafeInteger(base) || base < 1 || base > current) refuse(400, "bad-base", `base is a version of ${p.blueprint} (1 to ${current}).`);
       const merged = base === current ? text : merge3(this.versionText(p.blueprint, base) ?? "", bp!.text, text);
       if (merged === null) refuse(409, "conflict", `This was written against version ${base}, and version ${current} changed the same lines. Read it again and revise against version ${current}.`);
       if (merged === bp!.text) refuse(400, "no-change", `Version ${current} already says that. If nothing should change, reply to Simon's comment instead.`);
-      if (!sameConstraints(bp!.text, merged as string)) refuse(409, "constraint", "That adds, removes or rewrites a constraint, which only Simon changes: send it as an edit of its own (it waits for him), and revise this one without it.");
       const [row] = this.#sql(`UPDATE proposals SET text = ?, reason = ?, base = ?, status = 'applied', revision = revision + 1, updated = ? WHERE id = ? RETURNING *`, merged, reason, current, now, id);
       const next = this.#apply(proposalOf(row!), merged as string, now);
+      this.#revision(next, merged as string);
       this.#note(id, "agent", o.by, "revised", reason, next.revision, now);
       this.#change("applied", next, { title, version: next.version }, now);
       return next;
@@ -554,11 +653,7 @@ export class Store {
     const base = o.base === undefined || o.base === null ? p.base : Number(o.base);
     if (!Number.isSafeInteger(base) || base < 0 || base > current) refuse(400, "bad-base", `base is a version of ${p.blueprint} (0 to ${current}).`);
     if (base === p.base && text === p.text) refuse(400, "no-change", "That is the proposal's text already.");
-    const [row] = this.#sql(`UPDATE proposals SET text = ?, reason = ?, base = ?, status = 'pending', revision = revision + 1, updated = ? WHERE id = ? RETURNING *`, text, reason, base, now, id);
-    const next = proposalOf(row!);
-    this.#note(id, "agent", o.by, "revised", reason, next.revision, now);
-    this.#change("revised", next, { title }, now);
-    return next;
+    return this.#revised(p, { text, reason, base, by: o.by }, { title }, now);
   }
 
   /** Its author answers in words; its text stays. A returned change is answered: pending again, or applied again. */
@@ -567,7 +662,7 @@ export class Store {
     if (p.status !== "pending" && p.status !== "returned" && p.status !== "applied") refuse(409, "closed", `This proposal is ${p.status}.`);
     const text = noteOf(o.text, "reply");
     const note = this.#note(id, "agent", o.by, "reply", text, p.revision, now);
-    const status = p.status === "returned" ? (isEdit(p) ? "applied" : "pending") : p.status;
+    const status = p.status === "returned" ? (p.edit ? "applied" : "pending") : p.status;
     const [row] = this.#sql(`UPDATE proposals SET status = ?, updated = ? WHERE id = ? RETURNING *`, status, now, id);
     this.#change("replied", proposalOf(row!), { text }, now);
     return note;
@@ -576,7 +671,7 @@ export class Store {
   /** Its author takes back a proposal that waits (an edit is applied already: they edit again instead). */
   withdraw(id: number, by: string, now = Date.now()): Proposal {
     const p = this.#openOne(id);
-    if (isEdit(p)) refuse(409, "applied", "This edit is applied already: revise it, or reply to Simon's comment.");
+    if (p.edit) refuse(409, "applied", "This edit is applied already: revise it, or reply to Simon's comment.");
     const [row] = this.#sql(`UPDATE proposals SET status = 'withdrawn', decided = ?, updated = ? WHERE id = ? RETURNING *`, now, now, id);
     const done = proposalOf(row!);
     this.#note(id, "agent", by, "withdrawn", undefined, done.revision, now);
@@ -585,26 +680,49 @@ export class Store {
   }
 
   /**
-   * Simon acknowledges revision `revision` (the one he read): it becomes the blueprint's next version. A proposal
-   * written against an older version is merged onto the one there is now; one that conflicts with it can't be.
+   * Simon acknowledges revision `revision` (the one he read). An edit: it looks good, and leaves what waits for him. A
+   * proposal: it takes effect, as the blueprint's next version (merged onto the one there is now, unless they changed
+   * the same lines), as the constraint it names, or as the blueprint's removal.
    */
-  acknowledge(id: number, revision: unknown, by: string, now = Date.now()): { proposal: Proposal; version: number } {
+  acknowledge(id: number, revision: unknown, by: string, now = Date.now()): { proposal: Proposal; version?: number; constraint?: Constraint } {
     const p = this.proposal(id) ?? refuse(404, "not-found", "No such proposal.");
-    if (p.status !== "pending") refuse(409, "not-pending", p.status === "returned" ? "This one went back to its author: it waits for their answer." : p.status === "applied" ? "This edit is applied already: there is nothing to acknowledge." : `This proposal is ${p.status} already.`);
+    if (p.edit) {
+      if (p.status !== "applied") refuse(409, "not-waiting", p.status === "returned" ? "This edit went back to its author with your comment: it waits for their answer." : `This edit is ${p.status === "acknowledged" ? "looked at already" : p.status}.`);
+      this.#sameRevision(p, revision);
+      const [row] = this.#sql(`UPDATE proposals SET status = 'acknowledged', decided = ?, updated = ? WHERE id = ? RETURNING *`, now, now, id);
+      const done = proposalOf(row!);
+      this.#note(id, "owner", by, "acknowledged", undefined, p.revision, now);
+      this.#change("acknowledged", done, { title: this.get(p.blueprint)?.title, version: done.version, edit: true }, now);
+      return { proposal: done, version: done.version };
+    }
+    if (p.status !== "pending") refuse(409, "not-pending", p.status === "returned" ? "This one went back to its author: it waits for their answer." : `This proposal is ${p.status} already.`);
     this.#sameRevision(p, revision);
     const { merged, current } = this.landing(p);
-    if (merged === null) refuse(409, "conflict", `This was written against version ${p.base}, and version ${current} changed the same lines. Comment to send it back for a rewrite.`);
+    if (merged === null)
+      refuse(
+        409,
+        "conflict",
+        p.kind === "constraint" ? "The constraint it changes is gone: reject it, or comment to send it back." : !this.get(p.blueprint)?.text && this.get(p.blueprint) ? `${p.blueprint} was removed: reject this one.` : `This was written against version ${p.base}, and version ${current} changed the same lines. Comment to send it back for a rewrite.`,
+      );
     const [row] = this.#sql(`UPDATE proposals SET status = 'acknowledged', decided = ?, updated = ? WHERE id = ? RETURNING *`, now, now, id);
-    const done = this.#apply(proposalOf(row!), merged as string, now);
+    let done = proposalOf(row!);
     this.#note(id, "owner", by, "acknowledged", undefined, p.revision, now);
-    this.#change("acknowledged", done, { title: titleOf(merged as string), version: done.version }, now);
+    if (p.kind === "constraint") {
+      const constraint = this.#constrain(p.blueprint, p.target, p.text, now);
+      this.#change("acknowledged", done, { title: this.get(p.blueprint)?.title, constraint: constraint?.id ?? p.target, rule: p.text }, now);
+      return { proposal: done, ...(constraint && { constraint }) };
+    }
+    const title = this.get(p.blueprint)?.title;
+    done = this.#apply(done, merged as string, now);
+    if (!merged) this.#closeOpen(p.blueprint, by, now, id);
+    this.#change("acknowledged", done, { title: titleOf(merged as string) ?? title, version: done.version, ...(!merged && { removed: true }) }, now);
     return { proposal: done, version: done.version! };
   }
 
   /** Simon closes a proposal without taking it; a note says why, if he gave one. */
   reject(id: number, o: { revision?: unknown; note?: unknown; by: string }, now = Date.now()): Proposal {
     const p = this.#openOne(id);
-    if (isEdit(p)) refuse(409, "applied", "This edit is applied already: comment to send it back to its author.");
+    if (p.edit) refuse(409, "applied", "This edit is applied already: comment to send it back to its author.");
     if (o.revision !== undefined) this.#sameRevision(p, o.revision);
     const note = typeof o.note === "string" && o.note.trim() ? noteOf(o.note, "note") : undefined;
     const [row] = this.#sql(`UPDATE proposals SET status = 'rejected', decided = ?, updated = ? WHERE id = ? RETURNING *`, now, now, id);
@@ -625,6 +743,53 @@ export class Store {
     this.#note(id, "owner", o.by, "comment", text, p.revision, now);
     this.#change("returned", done, { comment: text, ...(done.version !== undefined && { version: done.version }) }, now);
     return done;
+  }
+
+  /**
+   * A constraint made, changed or removed (`remove`). The owner in person (`owner`): it takes effect at once. An agent:
+   * a proposal that waits for him, with a reason.
+   */
+  constrain(o: { blueprint: unknown; id?: unknown; text?: unknown; remove?: unknown; reason?: unknown; by: string; via: string; owner: boolean }, now = Date.now()): { proposal?: Proposal; constraint?: Constraint } {
+    const blueprint = typeof o.blueprint === "string" ? o.blueprint.trim() : "";
+    const bp = (ID.test(blueprint) && this.get(blueprint)) || undefined;
+    if (!bp?.text) refuse(404, "not-found", `No blueprint ${blueprint.slice(0, 40)}.`);
+    const target = o.id === undefined || o.id === null ? undefined : Number(o.id);
+    const existing = target === undefined ? undefined : this.constraint(target);
+    if (target !== undefined && existing?.blueprint !== blueprint) refuse(404, "no-constraint", `${blueprint} has no constraint ${String(o.id).slice(0, 20)}.`);
+    const remove = o.remove === true;
+    if (remove && target === undefined) refuse(400, "no-constraint", "Name the constraint to remove (id).");
+    const text = remove ? "" : ruleOf(o.text);
+    if (existing && text === existing.text) refuse(400, "no-change", "That is the constraint as it is.");
+    if (target === undefined && this.constraints(blueprint).length >= MAX_CONSTRAINTS) refuse(507, "full", `A blueprint has at most ${MAX_CONSTRAINTS} constraints.`);
+    if (o.owner) {
+      const constraint = this.#constrain(blueprint, target, text, now);
+      this.record("constrained", blueprint, 0, { constraint: constraint?.id ?? target, rule: text, ...(remove && { removed: true }) }, now);
+      return constraint ? { constraint } : {};
+    }
+    const reason = reasonOf(o.reason);
+    const [same] = this.#sql(`SELECT id FROM proposals WHERE blueprint = ? AND kind = 'constraint' AND status IN ('pending', 'returned') AND target IS ? AND text = ?`, blueprint, target ?? null, text);
+    if (same) refuse(409, "duplicate", `#${same.id} proposes that already: it waits for Simon.`);
+    return { proposal: this.#propose({ blueprint, kind: "constraint", target, base: 0, text, reason, by: o.by, via: o.via }, { title: bp!.title, constraint: target ?? null, rule: text }, now) };
+  }
+
+  /**
+   * A blueprint removed: its newest version is empty, it leaves the list, and its versions stay. The owner in person
+   * (`owner`): at once, and what was still open on it closes. An agent: a proposal that waits for him, with a reason.
+   */
+  remove(id: string, o: { reason?: unknown; by: string; via: string; owner: boolean }, now = Date.now()): { proposal?: Proposal; version?: number } {
+    const bp = this.get(id) ?? refuse(404, "not-found", `No blueprint ${id}.`);
+    if (!bp.text) refuse(409, "removed", `${id} was removed already, in version ${bp.version}.`);
+    if (o.owner) {
+      const reason = typeof o.reason === "string" && o.reason.trim() ? reasonOf(o.reason) : "Removed";
+      const version = this.#version(id, bp.kind, "", { by: o.by, reason }, now);
+      this.#closeOpen(id, o.by, now);
+      this.record("removed", id, 0, { title: bp.title, version, by: o.by }, now);
+      return { version };
+    }
+    const reason = reasonOf(o.reason);
+    const [same] = this.#sql(`SELECT id FROM proposals WHERE blueprint = ? AND kind != 'constraint' AND status IN ('pending', 'returned') AND text = ''`, id);
+    if (same) refuse(409, "duplicate", `#${same.id} proposes removing it already: it waits for Simon.`);
+    return { proposal: this.#propose({ blueprint: id, kind: bp.kind, base: bp.version, text: "", reason, by: o.by, via: o.via }, { title: bp.title, removal: true }, now) };
   }
 
   /** The code a blueprint describes, as an agent sets it (an empty list unbinds it). */
@@ -648,16 +813,88 @@ export class Store {
   #count = () => Number(this.#sql(`SELECT count(*) AS n FROM blueprints`)[0]?.n ?? 0);
   #open = (id: string) => Number(this.#sql(`SELECT count(*) AS n FROM proposals WHERE blueprint = ? AND status IN ('pending', 'returned')`, id)[0]?.n ?? 0);
 
-  /** `text` as the blueprint's next version (or its first), made by `p`; `p` as it is after. */
-  #apply(p: Proposal, text: string, now: number): Proposal {
-    const title = titleOf(text) ?? refuse(409, "no-title", 'The text would have no title (a "# " line).');
-    const bp = this.get(p.blueprint);
+  /** A proposal that waits for the owner: its first revision, note and change. */
+  #propose(o: { blueprint: string; kind: Of; target?: number; base: number; text: string; reason: string; by: string; via: string }, extra: Record<string, unknown>, now: number): Proposal {
+    if (this.#open(o.blueprint) >= MAX_OPEN) refuse(429, "too-many", `${o.blueprint} has ${MAX_OPEN} open proposals already: let Simon get through them, or revise one.`);
+    if (o.kind !== "constraint" && o.text) {
+      const [same] = this.#sql(`SELECT id FROM proposals WHERE blueprint = ? AND status IN ('pending', 'returned') AND text = ?`, o.blueprint, o.text);
+      if (same) refuse(409, "duplicate", `#${same.id} proposes that text already: it waits for Simon.`);
+    }
+    const [row] = this.#sql(
+      `INSERT INTO proposals (blueprint, kind, edit, target, base, text, reason, by, via, status, revision, created, updated) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?) RETURNING *`,
+      o.blueprint,
+      o.kind,
+      o.target ?? null,
+      o.base,
+      o.text,
+      o.reason,
+      o.by,
+      o.via,
+      now,
+      now,
+    );
+    const p = proposalOf(row!);
+    this.#revision(p, o.text);
+    this.#note(p.id, "agent", o.by, "proposed", o.reason, 1, now);
+    this.#change("proposed", p, extra, now);
+    return p;
+  }
+
+  /** A proposal's next revision: it waits for the owner again. */
+  #revised(p: Proposal, o: { text: string; reason: string; base: number; by: string }, extra: Record<string, unknown>, now: number): Proposal {
+    const [row] = this.#sql(`UPDATE proposals SET text = ?, reason = ?, base = ?, status = 'pending', revision = revision + 1, updated = ? WHERE id = ? RETURNING *`, o.text, o.reason, o.base, now, p.id);
+    const next = proposalOf(row!);
+    this.#revision(next, o.text);
+    this.#note(p.id, "agent", o.by, "revised", o.reason, next.revision, now);
+    this.#change("revised", next, extra, now);
+    return next;
+  }
+
+  #revision(p: Proposal, text: string) {
+    this.#sql(`INSERT OR REPLACE INTO revisions (proposal, revision, text) VALUES (?, ?, ?)`, p.id, p.revision, text);
+  }
+
+  /** `text` as the blueprint's next version (or its first; "" removes it). Its number. */
+  #version(id: string, kind: Kind, text: string, made: { proposal?: number; by: string; reason: string }, now: number): number {
+    const bp = this.get(id);
+    const title = titleOf(text) ?? bp?.title ?? refuse(409, "no-title", 'The text would have no title (a "# " line).');
     const version = (bp?.version ?? 0) + 1;
-    if (!bp) this.#sql(`INSERT INTO blueprints (id, title, kind, version, text, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)`, p.blueprint, title, p.kind, version, text, now, now);
-    else this.#sql(`UPDATE blueprints SET title = ?, version = ?, text = ?, updated = ? WHERE id = ?`, title, version, text, now, p.blueprint);
-    this.#sql(`INSERT INTO versions (blueprint, version, title, text, at, proposal, by, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, p.blueprint, version, title, text, now, p.id, p.by, p.reason);
+    if (!bp) this.#sql(`INSERT INTO blueprints (id, title, kind, version, text, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)`, id, title, kind, version, text, now, now);
+    else this.#sql(`UPDATE blueprints SET title = ?, version = ?, text = ?, updated = ? WHERE id = ?`, title, version, text, now, id);
+    this.#sql(`INSERT INTO versions (blueprint, version, title, text, at, proposal, by, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, version, title, text, now, made.proposal ?? null, made.by, made.reason);
+    return version;
+  }
+
+  /** `text` as the blueprint's next version, made by `p`; `p` as it is after. */
+  #apply(p: Proposal, text: string, now: number): Proposal {
+    const version = this.#version(p.blueprint, p.kind === "constraint" ? "spec" : p.kind, text, { proposal: p.id, by: p.by, reason: p.reason }, now);
     const [row] = this.#sql(`UPDATE proposals SET version = ? WHERE id = ? RETURNING *`, version, p.id);
     return proposalOf(row!);
+  }
+
+  /** A constraint made (no `target`), changed, or removed (an empty `text`): what it is after, if it still is. */
+  #constrain(blueprint: string, target: number | undefined, text: string, now: number): Constraint | undefined {
+    if (target === undefined) {
+      const [r] = this.#sql(`INSERT INTO constraints (blueprint, text, created, updated) VALUES (?, ?, ?, ?) RETURNING *`, blueprint, text, now, now);
+      return constraintOf(r!);
+    }
+    if (!text) {
+      this.#sql(`DELETE FROM constraints WHERE id = ?`, target);
+      return undefined;
+    }
+    const [r] = this.#sql(`UPDATE constraints SET text = ?, updated = ? WHERE id = ? RETURNING *`, text, now, target);
+    return constraintOf(r!);
+  }
+
+  /** What was still open on a blueprint that is removed now (but `except`) closes with it: rejected, saying why. */
+  #closeOpen(id: string, by: string, now: number, except = 0) {
+    for (const r of this.#sql(`SELECT * FROM proposals WHERE blueprint = ? AND id != ? AND (status IN ('pending', 'returned') OR (edit = 1 AND status = 'applied'))`, id, except)) {
+      const p = proposalOf(r);
+      const [row] = this.#sql(`UPDATE proposals SET status = 'rejected', decided = ?, updated = ? WHERE id = ? RETURNING *`, now, now, p.id);
+      const note = "The blueprint was removed.";
+      this.#note(p.id, "owner", by, "rejected", note, p.revision, now);
+      this.#change("rejected", proposalOf(row!), { comment: note }, now);
+    }
   }
 
   #openOne(id: number): Proposal {
@@ -677,7 +914,7 @@ export class Store {
   }
 
   #change(kind: Change["kind"], p: Proposal, extra: Record<string, unknown>, at: number) {
-    this.record(kind, p.blueprint, p.id, { reason: p.reason, by: p.by, status: p.status, revision: p.revision, base: p.base, ...extra }, at);
+    this.record(kind, p.blueprint, p.id, { reason: p.reason, by: p.by, status: p.status, revision: p.revision, base: p.base, of: p.kind, ...(p.edit && { edit: true }), ...extra }, at);
   }
 
   /** One row on the change feed, told at once. */
@@ -693,8 +930,8 @@ export class Store {
   }
 }
 
-/** An edit (applied at once, returned with a comment), not a proposal that waits: it made a version while open. */
-export const isEdit = (p: Proposal) => (p.status === "applied" || p.status === "returned") && p.version !== undefined;
+/** The revision the owner last looked at, from a change's notes: the one he acknowledged or commented on (0: none). */
+export const seenOf = (notes: Note[]) => Math.max(0, ...notes.filter((n) => n.who === "owner").map((n) => n.revision));
 
 /** What the list shows under each blueprint, on one line: its Goal, else the first paragraph after the title. */
 export function summaryOf(text: string): string {
@@ -726,11 +963,17 @@ function blueprintOf(r: Record<string, unknown>): Blueprint {
   };
 }
 
+function constraintOf(r: Record<string, unknown>): Constraint {
+  return { id: Number(r.id), blueprint: String(r.blueprint), text: String(r.text), created: Number(r.created), updated: Number(r.updated) };
+}
+
 function proposalOf(r: Record<string, unknown>): Proposal {
   return {
     id: Number(r.id),
     blueprint: String(r.blueprint),
-    kind: r.kind === "philosophy" ? "philosophy" : "spec",
+    kind: r.kind === "philosophy" || r.kind === "constraint" ? r.kind : "spec",
+    edit: Number(r.edit ?? 0) === 1,
+    ...(r.target != null && { target: Number(r.target) }),
     base: Number(r.base),
     text: String(r.text),
     reason: String(r.reason),
