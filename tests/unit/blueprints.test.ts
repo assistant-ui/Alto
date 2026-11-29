@@ -548,11 +548,17 @@ describe("reviews", () => {
     await req(file, PAGE, "POST", `/reviews/${last.reviews[0].id}/miss`, { text: "Missed a leak", principle: "security" });
     await req(file, PAGE, "POST", `/reviews/${last.reviews[0].id}/miss`, { text: "A third copy", principle: "One rule lives in one place" });
     await req(file, PAGE, "POST", `/reviews/${last.reviews[0].id}/miss`, { text: "Something off" });
-    // A review filed with the bare marker before a hunch named what it rests on.
-    const old = db.prepare("SELECT body FROM reviews WHERE id = ?").get(last.reviews[1].id) as { body: string };
-    const bare = JSON.parse(old.body);
-    delete bare.hunches[2].restsOn;
-    db.prepare("UPDATE reviews SET body = ? WHERE id = ?").run(JSON.stringify(bare), last.reviews[1].id);
+    // Reviews as filed before: with the bare marker and no name (unnamed), and from before the marker, the name as its
+    // principle (its own row, which a name it rests on joins).
+    const refile = (id: number, h3: Record<string, unknown>) => {
+      const body = JSON.parse((db.prepare("SELECT body FROM reviews WHERE id = ?").get(id) as { body: string }).body);
+      body.hunches[2] = { ...body.hunches[2], restsOn: undefined, ...h3 };
+      db.prepare("UPDATE reviews SET body = ? WHERE id = ?").run(JSON.stringify(body), id);
+    };
+    refile(last.reviews[1].id, {});
+    refile(last.reviews[2].id, { principle: "One rule lives in one place" });
+    const old = (await req(file, PAGE, "GET", `/reviews/${last.reviews[1].id}`)).body;
+    expect(old.principles).toEqual(["It works", "The API surface is minimal", "Its size fits what it does"]);
     const { trust, reviews } = (await req(file, HOST, "GET", "/reviews?blueprint=engineering-philosophy")).body;
     expect(reviews).toHaveLength(12);
     expect(reviews[0]).toMatchObject({ hunches: 3, problems: 1, exceptions: 1, dropped: 1, answered: 1, agreed: 1, misses: 3, waiting: true });
@@ -562,7 +568,7 @@ describe("reviews", () => {
     expect(trust.principles.find((p: { principle: string }) => p.principle === "One rule lives in one place")).toMatchObject({ unwritten: true, reviews: 10, hunches: 10, missed: 1 });
     expect(trust.principles.find((p: { principle: string }) => p.principle === "unnamed")).toMatchObject({ unwritten: true, reviews: 2, hunches: 1, missed: 1 });
     expect(trust.principles.some((p: { principle: string }) => p.principle === "not in the philosophy")).toBe(false);
-    expect(trust.principles.find((p: { principle: string }) => p.principle === "security")).toMatchObject({ unwritten: false, reviews: 1, missed: 1, agreement: 0 });
+    expect(trust.principles.find((p: { principle: string }) => p.principle === "security")).toMatchObject({ unwritten: true, reviews: 1, missed: 1, agreement: 0 });
     expect(trust.overall).toMatchObject({ reviews: 10, hunches: 30, answered: 10, agreed: 10, missed: 3 });
   });
 
@@ -586,9 +592,9 @@ describe("reviews", () => {
     expect((await req(file, HOST, "POST", "/reviews", { ...REVIEW, hunches: [{ ...REVIEW.hunches[1], found: undefined, principle: "its size fits what it does." }] })).body.review.hunches[0].principle).toBe("Its size fits what it does");
     // The marker names the principle it rests on, and only the marker does.
     expect(await bad({ hunches: [{ ...REVIEW.hunches[2], restsOn: undefined }] })).toBe('hunches[0] is not in the philosophy: name the principle it rests on in a few words as its restsOn ("Correctness").');
-    expect(await bad({ hunches: [{ ...REVIEW.hunches[2], restsOn: "Not in the philosophy" }] })).toMatch(/restsOn names the principle/);
+    expect(await bad({ hunches: [{ ...REVIEW.hunches[2], restsOn: "Not in the philosophy" }] })).toMatch(/restsOn is the principle's own name/);
     expect(await bad({ hunches: [{ ...REVIEW.hunches[2], restsOn: "its size fits what it does" }] })).toBe('hunches[0].restsOn is a line of engineering-philosophy: name "Its size fits what it does" as its principle.');
-    expect(await bad({ hunches: [{ ...REVIEW.hunches[0], restsOn: "Correctness" }] })).toMatch(/restsOn goes only with "not in the philosophy"/);
+    for (const restsOn of ["Correctness", "."]) expect(await bad({ hunches: [{ ...REVIEW.hunches[0], restsOn }] })).toMatch(/restsOn goes only with "not in the philosophy"/);
     expect(await bad({ philosophy: { blueprint: "harvest", version: 1 } })).toMatch(/no philosophy here/);
     const range = await req(file, HOST, "POST", "/reviews", { ...REVIEW, subject: { kind: "commits", repo: "assistant-ui/life-hub", range: "9d4b912c8..f6a17b451", title: "Two landings", url: "https://github.com/assistant-ui/life-hub/compare/9d4b912c8...f6a17b451" }, philosophy: { blueprint: "engineering-philosophy", proposal: 3, revision: 1 } });
     expect(range.body.review).toMatchObject({ ref: "assistant-ui/life-hub@9d4b912c8..f6a17b451", philosophy: { version: 0, proposal: 3 } });

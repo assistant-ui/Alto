@@ -307,16 +307,16 @@ function hunchesOf(v: unknown, principles: string[], blueprint: string): Hunch[]
       why: text(h.why, `${at}.why`, 1200)!,
       evidence: evidence.map((e, j) => evidenceOf(e, `${at}.evidence[${j}]`)),
     };
-    const restsOn = text(h.restsOn, `${at}.restsOn`, 60, { optional: true, line: true })?.replace(/[.:;]+$/, "");
     if (principle === UNWRITTEN) {
+      const restsOn = text(h.restsOn, `${at}.restsOn`, 60, { optional: true, line: true })?.replace(/[.:;]+$/, "");
       if (!restsOn) refuse("bad-review", `${at} is not in the philosophy: name the principle it rests on in a few words as its restsOn ("Correctness").`);
       const key = principleKey(restsOn!);
-      if (key === UNWRITTEN || key === UNNAMED) refuse("bad-review", `${at}.restsOn names the principle it rests on, in a few words ("Correctness").`);
+      if (key === UNWRITTEN || key === UNNAMED) refuse("bad-review", `${at}.restsOn is the principle's own name, not "${UNWRITTEN}" or "${UNNAMED}" ("Correctness").`);
       const line = principles.find((p) => principleKey(p) === key);
       if (line) refuse("bad-review", `${at}.restsOn is a line of ${blueprint}: name "${line}" as its principle.`);
       hunch.unwritten = true;
       hunch.restsOn = restsOn!;
-    } else if (restsOn) refuse("bad-review", `${at}.restsOn goes only with "${UNWRITTEN}": its principle is the philosophy's line.`);
+    } else if (h.restsOn !== undefined && h.restsOn !== null) refuse("bad-review", `${at}.restsOn goes only with "${UNWRITTEN}": its principle is the philosophy's line.`);
     if (h.found !== undefined) hunch.found = typeof h.found === "string" && HUNCH_ID.test(h.found) && h.found !== id ? h.found : refuse("bad-review", `${at}.found is another hunch's id.`);
     const fix = text(h.fix, `${at}.fix`, 1200, { optional: true });
     if (verdict === "problem" && !fix) refuse("bad-review", `${at} is a problem: say the fix.`);
@@ -483,6 +483,14 @@ export class Reviews {
         missed.set(Number(m.review), list);
       }
     }
+    // A miss's principle is written when it is a line of its review's philosophy as it is now.
+    const lines = new Map<string, Set<string>>();
+    const isLine = (r: Review, p: string) => {
+      const at = `${r.philosophy.blueprint}:${r.philosophy.proposal ?? ""}`;
+      let set = lines.get(at);
+      if (!set) lines.set(at, (set = new Set(this.principles(r.philosophy.blueprint, r.philosophy.proposal).map(principleKey))));
+      return set.has(principleKey(p));
+    };
     type Acc = PrincipleTrust & { key: string };
     const by = new Map<string, Acc>();
     const fresh = (principle: string, unwritten: boolean): Acc => ({ key: principleKey(principle), principle, unwritten, reviews: 0, hunches: 0, held: 0, dropped: 0, answered: 0, agreed: 0, missed: 0, agreement: null });
@@ -518,9 +526,9 @@ export class Reviews {
         }
       }
       for (const m of missed.get(r.id) ?? []) {
-        // A miss names a line, a name its review's hunches rest on (that row, written or not), or nothing (unnamed).
+        // A miss names a line of the philosophy, a name an unwritten hunch rests on, or nothing (unnamed).
         const named = m.principle && principleKey(m.principle) !== UNWRITTEN ? m.principle : undefined;
-        const acc = take(named ?? UNNAMED, named ? (by.get(principleKey(named))?.unwritten ?? false) : true);
+        const acc = take(named ?? UNNAMED, !named || !isLine(r, named));
         if (acc) acc.missed++;
         if (counted) overall.missed++;
       }
