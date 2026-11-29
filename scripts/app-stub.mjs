@@ -1,7 +1,7 @@
 // pnpm app:stub <app>: an app's page (apps/<app>) on Vite's dev server, against the app's own LiveWorker running in
 // this process, so a change can be seen and screenshotted live with no appOS shell, cloud or real file.
 //
-//   - The page is built with the app's own Vite config. Its "appos-client" is scripts/app-stub-client.ts: the real
+//   - The page is served with the app's own Vite config. Its "appos-client" is scripts/app-stub-client.ts: the real
 //     client with the shell's side stood in for (appos.embed and appos.setSelection are kept on window.apposStub).
 //   - The LiveWorker is the class the manifest's appos.actors names, from the app's backend, wrapped as the platform
 //     wraps it (cloud/runtime.ts), over an in-memory SQLite. "react" in its src/ is tap's react-shim, as in its build.
