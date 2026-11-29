@@ -1,9 +1,9 @@
 /* Markdown's look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
 @import "appos-ui/styles.css";
 
-/* The text box: the document's Markdown, in the mono face. */
+/* The text box: the document's Markdown, in the mono face, where the document's text stands. */
 .editor {
-  @apply mx-auto w-full max-w-3xl flex-1 resize-none bg-transparent px-gutter pt-5 pb-[40vh] font-mono text-message outline-none;
+  @apply mx-auto w-full max-w-2xl flex-1 resize-none bg-transparent px-gutter pt-5 pb-[40vh] font-mono text-message outline-none;
   tab-size: 2;
 }
 
@@ -69,7 +69,8 @@
   @apply bg-transparent p-0 text-[length:inherit];
 }
 .doc .table {
-  @apply overflow-x-auto rounded-surface border;
+  /* block: Tailwind's own .table class would make it display: table. */
+  @apply block overflow-x-auto rounded-surface border;
 }
 .doc table {
   @apply w-full border-collapse text-body;
