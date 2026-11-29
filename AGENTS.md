@@ -10,7 +10,7 @@ To see an app's page live or screenshot it (Blueprints, Harvest), run `pnpm app:
 
 ## Production logs
 
-The cloud worker (`appos-cloud`) writes one JSON line per event to Workers Logs (`log()` in cloud/worker.ts: `{"src":"appos-cloud","event":…}`). App code's console output and exceptions come through its Tail as `app-log` and `app-exception`, with the app's did. Read them with `cf o11y telemetry query` on the assistant-ui account (`CLOUDFLARE_ACCOUNT_ID` from cloud/wrangler.jsonc). That reads logs only, never anyone's files. Times are epoch milliseconds:
+The cloud worker (`appos-cloud`) writes one JSON line per event to Workers Logs (`log()` in cloud/worker.ts: `{"src":"appos-cloud","event":…}`). App code's console output and exceptions come through its Tail as `app-log` and `app-exception`, with the app's did. Read them with `cf o11y telemetry query`, run in this repo: cloudflare.config.ts picks the assistant-ui account for it. That reads logs only, never anyone's files. Times are epoch milliseconds:
 
 ```sh
 cf o11y telemetry query --body '{"queryId":"adhoc","view":"events","limit":20,
