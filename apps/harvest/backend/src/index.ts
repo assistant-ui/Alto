@@ -26,9 +26,9 @@
 //   status is then Harvest's own (changedBy "harvest"), and `marked` says so.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { Items, PREVIEW_CHARS, STATES, isState, parseMark, type By, type From, type Listed, type Mark, type Told } from "./items";
-import { mcpEventStore, statewireFile } from "appos-statewire/server";
+import { mcpEventStore } from "appos-statewire/server";
 import type { StatewireHost } from "statewire/host";
-import { HarvestHost } from "./mcp";
+import { harvestHost } from "./mcp";
 
 /** Who ran the MCP command that made a change: its session doesn't hear the change back (mcp.ts). */
 type Caller = StatewireHost.Caller;
@@ -131,15 +131,14 @@ export class Harvest extends DurableObject<Env> {
 
   /** The file's Statewire host (backend/mcp.ts): its MCP server for the platform's /mcp, and the page's state at /sw. Built on its first request. */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= statewireFile(
-      () =>
-        HarvestHost({
-          items: this.#items,
-          events: mcpEventStore(this.ctx.storage.sql),
-          add: (post, caller) => this.#add(post, caller),
-          mark: (id, mark, caller) => this.#mark(id, mark, "agent", caller),
-          onTold: (listener) => this.#listen(listener),
-        }),
+    this.#host ??= harvestHost(
+      {
+        items: this.#items,
+        events: mcpEventStore(this.ctx.storage.sql),
+        add: (post, caller) => this.#add(post, caller),
+        mark: (id, mark, caller) => this.#mark(id, mark, "agent", caller),
+        onTold: (listener) => this.#listen(listener),
+      },
       this.env,
     );
     return this.#host(request);

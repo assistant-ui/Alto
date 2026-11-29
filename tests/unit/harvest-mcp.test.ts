@@ -10,6 +10,8 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StatewireClient } from "statewire";
+import { StatewireHttp } from "statewire/http";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { backendModules } from "../../cloud/runtime";
 import { PREVIEW_CHARS, type Listed, type Marked, type Page } from "../../apps/harvest/backend/src/items";
@@ -458,6 +460,32 @@ describe("Harvest's MCP events and who caused them", () => {
     for (let i = 0; i < 1001; i++) await page(file, "h_old123", "park", `note ${i}`);
     const rows = db.prepare(`SELECT json_extract(told, '$.item.note') AS note FROM untold ORDER BY seq`).all().map((r) => r.note);
     expect([rows.length, rows[0], rows.at(-1)]).toEqual([1000, "note 1", "note 1000"]);
+  });
+});
+
+describe("the page's live state", () => {
+  it("is the file's head over Statewire at /sw, from the same host as the MCP server: it moves with every change", async () => {
+    const db = new DatabaseSync(":memory:");
+    db.prepare(`CREATE TABLE items (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, at INTEGER NOT NULL, text TEXT NOT NULL, src TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'new', state_at INTEGER)`).run();
+    db.prepare(`INSERT INTO items (id, at, text, src) VALUES ('h_old123', 5, 'Old', '{}')`).run();
+    const file = harvest(db);
+    const PAGE = { "x-appos-user": "simon", "x-appos-roles": "owner", origin: "https://appos.example" };
+    const client = new StatewireClient<{ head: number } | undefined>({ transport: StatewireHttp({ url: "https://actor.local/sw", headers: PAGE, fetch: (url, init) => file.fetch(new Request(url, init)) }) });
+    try {
+      // When the file last changed: its newest item, before anything happens here.
+      const first = (await client.until((s) => s.head > 0)).head;
+      expect(first).toBe(5);
+      const agent = await connect(file, as("simon", "owner"));
+      await ok(agent, "post", { text: "From an agent" });
+      const posted = (await client.until((s) => s.head > first)).head;
+      await file.fetch(new Request("https://actor.local/items/h_old123", { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state: "park", note: "Later" }) }));
+      expect((await client.until((s) => s.head > posted)).head).toBeGreaterThan(posted);
+    } finally {
+      client.dispose();
+    }
+    // The page's door needs the platform's user, as every other does; and another origin than the shell's is refused.
+    expect((await file.fetch(new Request("https://actor.local/sw/stream"))).status).toBe(401);
+    expect((await file.fetch(new Request("https://actor.local/sw/stream?client=c1", { headers: { ...PAGE, origin: "https://evil.example" } }))).status).toBe(403);
   });
 });
 

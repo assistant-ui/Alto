@@ -37,7 +37,7 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import type { AppOSAuth } from "appos-statewire/server";
+import { statewireFile, type AppOSAuth } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents, type StatewireMcp } from "statewire/mcp";
 import { tool } from "toolport";
@@ -105,8 +105,8 @@ const ITEM = {
   required: ["id", "created", "status", "text", "size"],
 } as const;
 
-/** The file's Statewire host (served by appos-statewire's statewireFile, index.ts): the page's state, its commands, and its MCP server. */
-export const HarvestHost = resource((file: HarvestFile) => {
+/** The file's Statewire host: the page's state, its commands, and its MCP server. */
+const HarvestHost = resource((file: HarvestFile) => {
   const [state] = useStatewireState(() => ({ head: file.items.lastChange() }));
   const posted = useMcpEvent({
     description: `A new item arrived: the item as list shows it, with its text's first ${PREVIEW_CHARS} characters (list has the rest).`,
@@ -226,3 +226,9 @@ export const HarvestHost = resource((file: HarvestFile) => {
   );
   return { state, commands, mcp };
 });
+
+/**
+ * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
+ * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
+ */
+export const harvestHost = (file: HarvestFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => HarvestHost(file), env);
