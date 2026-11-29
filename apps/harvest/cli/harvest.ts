@@ -1,0 +1,280 @@
+#!/usr/bin/env node
+// harvest: post an idea or feedback to a Harvest file (apps/harvest), from a coding agent mid-work, and triage what's
+// there. It signs in as the appOS CLI does and calls the file's MCP tools (post, list, mark): Harvest has no URL that
+// takes posts without a sign-in (AUI-540).
+//
+//   harvest "<text>" [--card <KEY>]   post it; prints the item's id
+//   harvest - [--card <KEY>]          the text from stdin (a log, a diff)
+//   harvest list [--status <s>] [--card <KEY>] [--since <when>] [--changed-since <when>] [--json]
+//   harvest show <id> [--json]        one item, its whole text and its mark
+//   harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]... [--until <when>]
+//   harvest login <link>              the file to post to (its link from Share in appOS, or its address), signed in
+//
+// The sign-in is the appOS CLI's (packages/appos-cli/src/auth.ts, the Board CLI's too): a device login with the
+// file's host, kept in ~/.config/aui/credentials, and an app token for the file, cached in ~/.config/appos/tokens.json.
+// In appOS cloud one sign-in serves every app, so a machine whose Board CLI is signed in is signed in here; on a
+// personal host the sign-in is for Harvest alone (AUI-522). Only `harvest login` starts a device login, and only at a
+// terminal: an agent's shell is told what its owner runs. The file is in ~/.config/harvest/config.json ({ file }, its
+// CLI URL).
+// Each post carries what it can find: the agent's session id, --card, the git repository, commit and folder it runs
+// in. A post's text is one quoted argument (or stdin): a bare first word that reads like a command (`harvest show h_x`)
+// is refused, not posted; after `--` everything is text. --since, --changed-since and --until go to Harvest as typed
+// (30m, 2h, 3d, 1w or a date), and Harvest's own checks and words answer them.
+//
+// Installed as one file: `pnpm harvest:cli` builds dist/harvest.mjs (vite.config.ts), then
+// `npm i -g "$(npm pack ./apps/harvest/cli | tail -1)"`.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import type { Client } from "@modelcontextprotocol/client";
+import { SignedOut, auth, hostOf, signIn, signInAt, userName } from "../../../packages/appos-cli/src/auth.ts";
+import { connect, type McpFile } from "../../../packages/appos-cli/src/mcp-app.ts";
+import { lookupFile } from "../../../packages/appos-cli/src/surface.ts";
+
+const MAX_BYTES = 1024 * 1024;
+const STATUSES = "new in-progress snoozed park kill fixed invalid needs-owner";
+const COMMANDS = ["list", "show", "mark", "login"];
+const ID = /^[A-Za-z0-9_-]{6,64}$/;
+const USAGE = `usage:
+  harvest "<text>" [--card <KEY>]   post it (quoted); prints the item's id
+  harvest - [--card <KEY>]          the text from stdin
+  harvest list [--status <s>] [--card <KEY>] [--since <2h|3d|date>] [--changed-since <when>] [--json]
+                                    items, newest first, with their whole text;
+                                    --changed-since: only those whose status changed since
+  harvest show <id> [--json]        one item, with its whole text and its mark
+  harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]... [--until <2h|3d|date>]
+                                    triage one: every status but in-progress needs
+                                    a --note; fixed also needs a --link (up to 3);
+                                    in-progress goes back to new after an hour unless
+                                    marked again; snoozed needs --until, when it comes back
+  harvest login <link>              sign in, and post to the Harvest file at this link
+                                    (Share in appOS, Copy link)
+statuses: ${STATUSES}`;
+
+type Listed = { id: string; created: string; status: string; card?: string; text: string; size: number; note?: string; links?: string[]; until?: string };
+type Result = { content?: { type: string; text?: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
+
+const configFile = () => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "harvest", "config.json");
+
+function die(message: string, code = 1): never {
+  process.stderr.write(`${message}\n`);
+  process.exit(code);
+}
+
+const asFile = (url: string): McpFile => ({ url, command: "harvest", endpoint: `${url}/mcp` });
+
+/** The file this machine posts to (harvest login). */
+function savedFile(): McpFile {
+  let file: unknown;
+  try {
+    file = (JSON.parse(readFileSync(configFile(), "utf8")) as { file?: unknown }).file;
+  } catch {
+    file = undefined;
+  }
+  if (typeof file === "string" && file) return asFile(file);
+  return die(`Harvest needs a sign-in, and the file to post to: harvest login <its link> (Share in appOS, Copy link). Harvest has no URL that takes posts without one.`);
+}
+
+/** What to say when this machine isn't signed in: a sign-in needs its owner at their terminal. */
+const signInFirst = (url: string) => `Not signed in to Harvest at ${hostOf(url)}. Ask your owner to run this at their own terminal: harvest login ${url}`;
+
+/** A connected client of the file's MCP server; signed out: what to run. */
+async function open(file: McpFile): Promise<Client> {
+  try {
+    return await connect(file);
+  } catch (error) {
+    if (error instanceof SignedOut) die(signInFirst(file.url));
+    die(`Couldn't reach Harvest: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** One tool call; its structured answer, or Harvest's refusal as the error. */
+async function call(client: Client, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  let result: Result;
+  try {
+    result = (await client.callTool({ name, arguments: Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)) })) as Result;
+  } catch (error) {
+    die(`Harvest's ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const text = (result.content ?? []).map((c) => c.text ?? "").join("\n");
+  if (result.isError || !result.structuredContent) die(text || `Harvest's ${name} answered nothing.`);
+  return result.structuredContent;
+}
+
+/** One call on the saved file, closing the client after. */
+async function withHarvest<T>(work: (client: Client) => Promise<T>): Promise<T> {
+  const client = await open(savedFile());
+  try {
+    return await work(client);
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
+function git(args: string[]): string | undefined {
+  try {
+    return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** owner/name for a GitHub remote; another remote without its credentials; else the checkout's folder name. */
+function repoName(): string | undefined {
+  const remote = git(["remote", "get-url", "origin"]);
+  const gh = remote && /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(remote);
+  if (gh) return gh[1];
+  if (remote) return remote.replace(/\/\/[^@/]+@/, "//");
+  const top = git(["rev-parse", "--show-toplevel"]);
+  return top ? top.split("/").pop() : undefined;
+}
+
+/** Where this post comes from, as far as it can tell. */
+function provenance(env = process.env) {
+  const run = env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || env.CODEX_THREAD_ID || env.BOARD_SESSION;
+  const inGit = git(["rev-parse", "--is-inside-work-tree"]) === "true";
+  return { run, repo: inGit ? repoName() : undefined, commit: inGit ? git(["rev-parse", "HEAD"]) : undefined, cwd: process.cwd() };
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Characters as Harvest counts them (code points). */
+const chars = (s: string) => [...s].length;
+
+function print(items: Listed[]) {
+  const indent = (s: string) => s.replace(/\s+$/, "").replace(/^/gm, "  ");
+  for (const i of items) {
+    const head = [i.id, i.status, i.until && `until ${i.until.slice(0, 16).replace("T", " ")}`, i.card, i.created.slice(0, 16).replace("T", " ")].filter(Boolean).join("  ");
+    const cut = chars(i.text) < i.size ? `\n  [… cut: ${i.size} characters in all]` : "";
+    const mark = i.note || i.links ? `\n  -> ${i.status}:${i.note ? ` ${i.note}` : ""}${i.links ? ` (${i.links.join(", ")})` : ""}` : "";
+    process.stdout.write(`${head}\n${indent(i.text)}${cut}${mark}\n\n`);
+  }
+}
+
+/** Every item of a listing, page by page (each page's next, passed as before). */
+const listAll = (query: Record<string, unknown>) =>
+  withHarvest(async (client) => {
+    const items: Listed[] = [];
+    for (let before: number | undefined; ; ) {
+      const page = (await call(client, "list", { ...query, before })) as { items: Listed[]; next?: number };
+      items.push(...page.items);
+      if (page.next === undefined) return items;
+      before = page.next;
+    }
+  });
+
+/**
+ * `harvest login <link>`: the file at the link (its CLI URL, its page's URL, or its address, looked up as you), signed
+ * in to as the appOS CLI signs in (a device login only at a terminal), and saved as the file to post to.
+ */
+async function login(raw: string) {
+  if (!URL.canParse(raw)) die(`That isn't a link: harvest login <the file's link> (Share in appOS, Copy link).`, 2);
+  const say = (line: string) => process.stdout.write(`${line}\n`);
+  const human = !!(process.stdin.isTTY && process.stdout.isTTY);
+  const signingIn = async <T>(at: string, work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work();
+    } catch (error) {
+      if (!(error instanceof SignedOut)) throw error;
+      if (!human) die(signInFirst(raw));
+      await signIn(at, say);
+      return work();
+    }
+  };
+  let found: { url: string };
+  try {
+    found = await signingIn(hostOf(raw), () => lookupFile(raw));
+  } catch (error) {
+    die(error instanceof Error ? error.message : String(error), error instanceof SignedOut ? 1 : 2);
+  }
+  const file = asFile(found.url);
+  const client = await signingIn(signInAt(found.url), () => connect(file)).catch((error: unknown) => die(`Couldn't reach Harvest: ${error instanceof Error ? error.message : String(error)}`));
+  try {
+    const { tools } = await client.listTools();
+    const missing = ["post", "list", "mark"].filter((name) => !tools.some((t) => t.name === name));
+    if (missing.length) die(`That file isn't a Harvest: its MCP server has no ${missing.join(", ")}.`, 2);
+  } finally {
+    await client.close().catch(() => {});
+  }
+  const config = configFile();
+  mkdirSync(dirname(config), { recursive: true });
+  writeFileSync(config, `${JSON.stringify({ file: found.url }, null, 2)}\n`, { mode: 0o600 });
+  const user = await (await auth(found.url)).whoami();
+  say(`Signed in${user ? ` as ${userName(user)}` : ""}: harvest posts to ${found.url}.`);
+}
+
+async function main(argv: string[]) {
+  const words: string[] = [];
+  const flags: Record<string, string | boolean | string[]> & { link: string[] } = { link: [] };
+  /** After a leading `--`, the words are a post's text, whatever they say. */
+  let literal = false;
+  const value = (i: number) => argv[i] ?? die(USAGE, 2);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--") {
+      literal = words.length === 0;
+      words.push(...argv.slice(i + 1));
+      break;
+    }
+    const [flag, inline] = a.startsWith("--") ? a.slice(2).split(/=(.*)/s) : [];
+    if (flag === "json") flags.json = true;
+    else if (flag === "link") flags.link.push(inline ?? value(++i));
+    else if (flag && ["card", "status", "since", "changed-since", "note", "until"].includes(flag)) flags[flag] = inline ?? value(++i);
+    else if (a === "-h" || a === "--help" || a === "help") return void process.stdout.write(`${USAGE}\n`);
+    else if (a.startsWith("--")) die(`harvest doesn't take ${a}.\n${USAGE}`, 2);
+    else words.push(a);
+  }
+  const command = literal ? undefined : words[0];
+  const only = (...allowed: string[]) => {
+    const extra = Object.keys(flags).find((f) => !allowed.includes(f) && (f === "link" ? flags.link.length : true));
+    if (extra) die(`${command && COMMANDS.includes(command) ? `harvest ${command}` : "A post"} doesn't take --${extra}.\n${USAGE}`, 2);
+  };
+  const str = (f: string) => flags[f] as string | undefined;
+  const json = flags.json === true;
+  if (command === "list" && words.length === 1) {
+    only("status", "card", "since", "changed-since", "json");
+    const items = await listAll({ status: str("status"), card: str("card"), since: str("since"), changedSince: str("changed-since") });
+    if (json) return void process.stdout.write(`${JSON.stringify(items, null, 2)}\n`);
+    if (!items.length) return void process.stderr.write("No items.\n");
+    return print(items);
+  }
+  if (command === "show" && words.length === 2) {
+    only("json");
+    const id = words[1]!;
+    if (!ID.test(id)) die(`${id} isn't an item's id (h_…).`, 2);
+    const [item] = await listAll({ id });
+    if (!item) die(`No item ${id} in this Harvest.`);
+    if (json) return void process.stdout.write(`${JSON.stringify(item, null, 2)}\n`);
+    return print([item]);
+  }
+  if (command === "mark" && words.length === 3) {
+    only("note", "link", "until");
+    const note = str("note")?.trim();
+    const done = await withHarvest((client) => call(client, "mark", { id: words[1], status: words[2], note: note || undefined, links: flags.link.length ? flags.link : undefined, until: str("until") }));
+    return void process.stdout.write(`${String(done.id)} ${String(done.status)}\n`);
+  }
+  if (command === "login" && words.length === 2) {
+    only();
+    return login(words[1]!);
+  }
+  // A command with the wrong words, or a bare first word that reads like one (show, get, status): not a post.
+  if (command && COMMANDS.includes(command)) die(`harvest ${command}: wrong arguments.\n${USAGE}`, 2);
+  if (command !== undefined && /^[a-z][a-z-]*$/.test(command))
+    die(`harvest has no command "${command}" (it has ${COMMANDS.join(", ")}), so this wasn't posted. To post it, quote the whole text: harvest "${words.join(" ")}" (or harvest -- ${words.join(" ")}).`, 2);
+  only("card");
+  const text = words.length === 1 && words[0] === "-" ? await readStdin() : words.join(" ");
+  if (!text.trim()) die(USAGE, 2);
+  if (Buffer.byteLength(text) > MAX_BYTES) die("That is over 1 MB: Harvest keeps up to 1 MB an item. Send less (the end of a log, say).");
+  const posted = await withHarvest((client) => call(client, "post", { text, card: str("card"), ...provenance() }));
+  process.stdout.write(`${String(posted.id)}\n`);
+}
+
+// `harvest list | head`: the reader left, which is fine.
+process.stdout.on("error", (e: NodeJS.ErrnoException) => process.exit(e.code === "EPIPE" || e.code === "ENOTCONN" ? 0 : 1));
+
+await main(process.argv.slice(2));

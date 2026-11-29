@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.0.3",
+      "build": 11,
+      "src": "docs-0.0.3-11.swbn",
+      "hash": "052e80b12cb5ea67f6981a0f460ee432d865792d65ef27752c3a639da8e698bfee145aee52f94ad7548a5682c2a42bc4ff74b3dbc7a3bf1a6eb26496a5c0c2ee"
+    },
+    {
       "version": "0.0.2",
       "build": 10,
       "src": "docs-0.0.2-10.swbn",

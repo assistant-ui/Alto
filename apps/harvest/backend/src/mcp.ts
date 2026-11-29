@@ -10,15 +10,15 @@
 //   Tools   post { text, card?, repo?, commit?, run?, cwd? }
 //                                                      owner, editor: a new item, as `harvest "<text>" --card` posts one,
 //                                                      with where it came from as the caller says (the CLI finds it)
-//           list { status?, card?, since?, changedSince?, before? }
+//           list { id?, status?, card?, since?, changedSince?, before? }
 //                                                      anyone on the file: newest first, each text whole; a page holds
 //                                                      what fits in LIST_CHARS, and `next` passed as `before` goes on
 //           mark { id, status, note?, links?, until? } owner, editor: triage one, as `harvest mark` (a note unless
 //                                                      in-progress; snoozed comes back to New at until)
 //           wait_for_events { names?, cursor? }        statewire's: waits for `posted` or `marked`
-//   Events  posted   a new item, through either door (the webhook URL or post): the item as list shows it, with its
+//   Events  posted   a new item (post): the item as list shows it, with its
 //                    text's first PREVIEW_CHARS (list has the rest)
-//           marked   a status change, through any door (the page, the webhook URL, mark), or Harvest's own return to
+//           marked   a status change, through any door (the page or mark), or Harvest's own return to
 //                    New: the item as list shows it, with its new status, changed and changedBy ("page", "agent" or
 //                    "harvest"), and `from`, the status before
 //
@@ -49,7 +49,7 @@ export interface HarvestFile {
   /** An agent's triage (items.ts Items.mark), and tells onTold's listeners, with `by`. false when there is no such item. */
   mark(id: string, mark: Omit<Mark, "at">, by: StatewireHost.Caller): boolean;
   /**
-   * Each change in the order it happened: a new item through either door, a status change through any door, a return
+   * Each change in the order it happened: a new item, a status change through any door, a return
    * to New, with the caller of the command that made it. A new listener first hears what changed while none listened.
    * Returns the function that stops it.
    */
@@ -105,11 +105,11 @@ const ITEM = {
 const HarvestHost = resource((file: HarvestFile) => {
   const [state] = useStatewireState(() => ({}));
   const posted = useMcpEvent({
-    description: `A new item arrived, posted here or through the file's webhook URL: the item as list shows it, with its text's first ${PREVIEW_CHARS} characters (list has the rest).`,
+    description: `A new item arrived: the item as list shows it, with its text's first ${PREVIEW_CHARS} characters (list has the rest).`,
     payload: ITEM,
   });
   const marked = useMcpEvent({
-    description: `An item's status was set, on the page, through the file's webhook URL or with mark, or Harvest put it back to New (in-progress an hour with no mark, or a snooze over: changedBy "harvest"): the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters, and from, the status before.`,
+    description: `An item's status was set, on the page or with mark, or Harvest put it back to New (in-progress an hour with no mark, or a snooze over: changedBy "harvest"): the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters, and from, the status before.`,
     payload: { ...ITEM, properties: { ...ITEM.properties, from: { type: "string", enum: [...STATES, "keep"], description: "Its status before (keep: an item kept before Keep went away, back in New)." } }, required: [...ITEM.required, "from"] },
   });
   const { emit: emitPosted } = posted;
@@ -165,6 +165,7 @@ const HarvestHost = resource((file: HarvestFile) => {
           parameters: {
             type: "object",
             properties: {
+              id: { type: "string", description: "Only this item (h_…): harvest show." },
               status: { type: "string", enum: STATES, description: "Only items in this status." },
               card: { type: "string", description: "Only items posted with this card." },
               since: { type: "string", description: "Only items that arrived since: 30m, 2h, 3d, 1w, or a date or time (2026-11-20)." },
@@ -173,7 +174,7 @@ const HarvestHost = resource((file: HarvestFile) => {
             },
           },
           annotations: { readOnlyHint: true },
-          execute: ({ status, card, since, changedSince, before }) => {
+          execute: ({ id, status, card, since, changedSince, before }) => {
             const when = (name: string, v: string | undefined) => {
               const at = v === undefined ? undefined : sinceOf(v);
               if (v !== undefined && at === undefined) throw new Error(`${name} is 30m, 2h, 3d, 1w or a date (2026-11-20), not ${v.slice(0, 40)}.`);
@@ -182,7 +183,7 @@ const HarvestHost = resource((file: HarvestFile) => {
             const from = when("since", since);
             const changed = when("changedSince", changedSince);
             if (before !== undefined && !(Number.isSafeInteger(before) && before >= 0)) throw new Error("before is a page's next.");
-            return file.items.listed({ ...(status !== undefined && { state: status }), ...(card !== undefined && { card }), since: from, changedSince: changed, before }, LIST_CHARS);
+            return file.items.listed({ ...(id !== undefined && { id }), ...(status !== undefined && { state: status }), ...(card !== undefined && { card }), since: from, changedSince: changed, before }, LIST_CHARS);
           },
         }),
         mark: tool({

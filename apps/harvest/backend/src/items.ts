@@ -2,9 +2,7 @@
 // state each one is triaged to. The file is the one place they live.
 //
 // Two triage them: a person on the page (list), and an agent through the
-// webhook URL or the file's MCP server (listed and part to read; whole, at a
-// URL the webhook signed). Every door
-// marks the same way (parseMark, mark): each status but in-progress says why,
+// file's MCP server (listed). Every door marks the same way (parseMark, mark): each status but in-progress says why,
 // in a note, and fixed also says where, in a link.
 //
 // An item an agent started is in-progress; one it puts off is snoozed until a
@@ -24,27 +22,18 @@ export const IN_PROGRESS_MS = 60 * 60_000;
 /** The furthest a snooze reaches (a schedule's own limit is a year). */
 export const MAX_SNOOZE_MS = 365 * 86_400_000;
 
-/** A technical cap, so a runaway command can't fill the file (the platform's own webhook cap too). */
+/** A technical cap, so a runaway command can't fill the file. */
 export const MAX_BYTES = 1024 * 1024;
 /** How much of each item's text a list carries; get() has all of it. */
 export const PREVIEW_CHARS = 4000;
-/** The most of a webhook answer its sender gets (docs/backend.md, "Webhooks"): what an agent's calls fit in. */
-export const ANSWER_CHARS = 2000;
-/** How much of each item's text a signed read carries (index.ts): the CLI prints up to this much (its MAX_TEXT). */
-export const WHOLE_CHARS = 64 * 1024;
-/** A signed read's page: whole items while its JSON fits in this, and always one. */
-export const READ_CHARS = 2_000_000;
-/** Rows whole() reads for one page. */
-const WHOLE_ROWS = 100;
 /** An agent's note on its mark, and its links (a PR, a card): short, so a list's answer has room for text. */
 export const NOTE_CHARS = 500;
 export const MAX_LINKS = 3;
 const LINK_CHARS = 200;
 const MAX_FROM_CHARS = 1000;
 const PAGE = 100;
-/** Rows listed() reads for one answer: more than ever fit in 2,000 characters. */
+/** Rows listed() reads for one answer. */
 const LISTED_ROWS = 50;
-const ID = /^[A-Za-z0-9_-]{6,64}$/;
 /** An http(s) URL, a card key (AUI-421) or a GitHub ref (assistant-ui/appOS#120). */
 const LINK = /^(?:https?:\/\/\S+|[A-Z][A-Z0-9]{0,15}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/;
 
@@ -59,7 +48,7 @@ export interface Mark {
   at: number;
 }
 
-/** Who last set an item's status: a person on the page, an agent (the webhook URL, MCP, a CLI's token), or Harvest itself (back to New). */
+/** Who last set an item's status: a person on the page, an agent (MCP, a CLI's token), or Harvest itself (back to New). */
 export type By = "page" | "agent" | "harvest";
 
 export interface Item {
@@ -95,7 +84,7 @@ export interface Listed {
   status: State;
   card?: string;
   repo?: string;
-  /** Whole, or cut when it has fewer characters than size: part() gives the rest. */
+  /** Whole, or cut when it has fewer characters than size. */
   text: string;
   /** The whole text's length in characters (code points, as SQLite counts them). */
   size: number;
@@ -138,33 +127,7 @@ const newId = () => {
   return `h_${btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_")}`;
 };
 
-/**
- * A post's body as an item: a JSON object with a string `text` (and `id` and
- * the From keys, if the client has them), or else the whole body as the text.
- */
-export function parsePost(contentType: string | null, body: string): { text: string; id?: string; from: From } | { error: string } {
-  let text = body;
-  let id: string | undefined;
-  const from: From = {};
-  if ((contentType ?? "").toLowerCase().includes("json")) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(body);
-    } catch {
-      parsed = undefined;
-    }
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof (parsed as { text?: unknown }).text === "string") {
-      const o = parsed as Record<string, unknown>;
-      text = o.text as string;
-      if (typeof o.id === "string" && ID.test(o.id)) id = o.id;
-      Object.assign(from, originOf(o));
-    }
-  }
-  if (!text.trim()) return { error: "Send some text: the body, or a JSON object's `text`." };
-  return { text, ...(id && { id }), from };
-}
-
-/** Where a post says it came from, through any door (the webhook's JSON, MCP's post): the From keys it names, each cut short. */
+/** Where a post says it came from (MCP's post): the From keys it names, each cut short. */
 export function originOf(o: Record<string, unknown>): From {
   const from: From = {};
   for (const k of FROM_KEYS) if (typeof o[k] === "string" && o[k]) from[k] = (o[k] as string).slice(0, MAX_FROM_CHARS);
@@ -242,9 +205,9 @@ export class Items {
     }
   }
 
-  /** A new item, state `new`. A client's id that is already here is the same post again (a webhook comes at least once): nothing changes. */
-  add(post: { text: string; id?: string; from?: From }, now = Date.now()): { id: string; added: boolean } {
-    const id = post.id ?? newId();
+  /** A new item, state `new`. */
+  add(post: { text: string; from?: From }, now = Date.now()): { id: string; added: boolean } {
+    const id = newId();
     const rows = this.#sql(`INSERT INTO items (id, at, text, src) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING RETURNING id`, id, now, post.text, JSON.stringify(post.from ?? {}));
     return { id, added: rows.length > 0 };
   }
@@ -296,8 +259,8 @@ export class Items {
   }
 
   /**
-   * A page for an agent whose answer is at most `chars` of JSON (a webhook's answer is cut there): as many
-   * items as fit, whole, newest first. An item too long to fit alone comes cut (part() has the rest).
+   * A page for an agent whose answer is at most `chars` of JSON: as many items as fit, whole, newest first. An item
+   * too long to fit alone comes cut.
    */
   listed(query: Query, chars: number): { items: Listed[]; next?: number } {
     const items: Listed[] = [];
@@ -318,32 +281,6 @@ export class Items {
     }
     // Every row read fit: there may be older ones.
     return rows.length === LISTED_ROWS ? { items, next: Number(rows[rows.length - 1]!.seq) } : { items };
-  }
-
-  /**
-   * A page of a signed read (index.ts): newest first, each text's first `chars` (code points, as `size` counts), as
-   * many items as fit in `budget` characters of JSON, and always one. `next` as listed()'s: pass it as `before`.
-   */
-  whole(query: Query, chars: number, budget: number): { items: Listed[]; next?: number } {
-    const rows = this.#select(query, chars, WHOLE_ROWS + 1);
-    const items: Listed[] = [];
-    let used = 0;
-    for (const [i, row] of rows.entries()) {
-      const item = listedOf(row);
-      used += JSON.stringify(item).length + 1;
-      // The next page starts with it.
-      if (i === WHOLE_ROWS || (items.length > 0 && used > budget)) return { items, next: Number(row.seq) + 1 };
-      items.push(item);
-    }
-    return { items };
-  }
-
-  /** An item's text from character `from` (code points, as `size` counts), as much as fits in `chars` of JSON. */
-  part(id: string, from: number, chars: number): { id: string; from: number; text: string; size: number } | undefined {
-    const [row] = this.#sql(`SELECT substr(text, ?, ?) AS text, length(text) AS size FROM items WHERE id = ?`, from + 1, chars, id);
-    if (!row) return undefined;
-    const answer = { id, from, text: String(row.text), size: Number(row.size) };
-    return cut(answer, (t) => JSON.stringify({ ...answer, text: t }).length <= chars);
   }
 
   /** One item as an agent lists it, its text's first `chars` (the `posted` event's payload, mcp.ts). */

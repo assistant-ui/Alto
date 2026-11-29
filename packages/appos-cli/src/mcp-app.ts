@@ -6,7 +6,7 @@
  */
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Usage } from "./args.ts";
-import { bearer, forgetToken } from "./auth.ts";
+import { SignedOut, bearer, forgetToken } from "./auth.ts";
 import type { FileEntry } from "./surface.ts";
 import { CLI_VERSION } from "./update.ts";
 
@@ -14,12 +14,33 @@ type Out = { out: (text: string) => void; err: (text: string) => void };
 type Tool = { name: string; description?: string; inputSchema?: { properties?: Record<string, { type?: string | string[]; description?: string }>; required?: string[] } };
 type Result = { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
 
-/** A connected client of the file's MCP server, signed in as this CLI is. */
-async function connect(file: FileEntry, fetcher: typeof fetch): Promise<Client> {
+/** A file's MCP server as this CLI reaches it: its CLI URL (which its app token covers), its command, and its endpoint. */
+export type McpFile = Pick<FileEntry, "url" | "command" | "endpoint">;
+
+async function connectOnce(file: McpFile, fetcher: typeof fetch): Promise<Client> {
   const client = new Client({ name: "appos-cli", version: CLI_VERSION }, { versionNegotiation: { mode: "auto" } });
   const token = await bearer({ url: file.url, name: file.command }, fetcher);
   await client.connect(new StreamableHTTPClientTransport(new URL(file.endpoint), { fetch: fetcher, requestInit: { headers: { authorization: `Bearer ${token}` } } }));
   return client;
+}
+
+/**
+ * A connected client of the file's MCP server, signed in as this CLI is; the harvest CLI's too (appOS apps/harvest/cli).
+ * A token the server refused (expired, revoked): once more with a new one. Signed out: SignedOut, as auth.ts says it.
+ */
+export async function connect(file: McpFile, fetcher: typeof fetch = fetch): Promise<Client> {
+  try {
+    return await connectOnce(file, fetcher);
+  } catch (error) {
+    if (error instanceof SignedOut) throw error;
+    forgetToken({ url: file.url, name: file.command });
+    try {
+      return await connectOnce(file, fetcher);
+    } catch (again) {
+      if (again instanceof SignedOut) throw again;
+      throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
+    }
+  }
 }
 
 /** The arguments typed after the tool, by its schema: `--name value` (or `--name=value`); a flag alone is true. */
@@ -74,18 +95,7 @@ export async function runMcp(file: FileEntry, argv: readonly string[], io: Out, 
   const json = argv.includes("--json");
   const rest = argv.filter((a) => a !== "--json");
   const help = rest.length === 0 || rest[0] === "--help" || rest[0] === "-h" || rest[0] === "help";
-  let client: Client;
-  try {
-    client = await connect(file, fetcher);
-  } catch (error) {
-    // A token the server refused (expired, revoked): once more with a new one.
-    forgetToken({ url: file.url, name: file.command });
-    try {
-      client = await connect(file, fetcher);
-    } catch {
-      throw new Error(`${file.command}'s MCP server didn't answer (${error instanceof Error ? error.message : String(error)}).`);
-    }
-  }
+  const client = await connect(file, fetcher);
   try {
     const { tools } = (await client.listTools()) as { tools: Tool[] };
     if (help) {

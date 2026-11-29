@@ -21,6 +21,7 @@ const CLOUD_PREFIX = `${RESERVED_PREFIX}cloud/`;
 
 const SW_PATH = `${RESERVED_PREFIX}sw.js`;
 const ASSETS_PREFIX = `${RESERVED_PREFIX}assets/`;
+const FONTS_PREFIX = `${RESERVED_PREFIX}fonts/`;
 
 // For the sandbox's own pages (boot page and "no app here" page). App pages
 // come from the service worker and keep the headers in their bundle.
@@ -57,6 +58,10 @@ export default {
     });
     if (api) return api;
     const res = await env.ASSETS.fetch(request);
+    // appos-ui's fonts (vite.config.ts): a name that isn't one is a 404, never the "no app here" page in its place.
+    if (pathname.startsWith(FONTS_PREFIX) && (res.headers.get("Content-Type") ?? "").startsWith("text/html")) {
+      return new Response("Not found.\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
+    }
     const out = new Response(res.body, res);
     const h = out.headers;
     h.set("X-Content-Type-Options", "nosniff");
@@ -66,7 +71,7 @@ export default {
       // sw.js lives under /__appos/ but controls the whole origin.
       h.set("Service-Worker-Allowed", "/");
       h.set("Cache-Control", "no-cache");
-    } else if (pathname.startsWith(ASSETS_PREFIX) && res.ok) {
+    } else if ((pathname.startsWith(ASSETS_PREFIX) || pathname.startsWith(FONTS_PREFIX)) && res.ok) {
       h.set("Cache-Control", "public, max-age=31536000, immutable");
     } else if ((h.get("Content-Type") ?? "").startsWith("text/html")) {
       h.set("Content-Security-Policy", PAGE_CSP);

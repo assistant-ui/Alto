@@ -139,6 +139,26 @@ export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (
   };
 }
 
+export const userName = (user: unknown) => {
+  const u = (user ?? {}) as Record<string, unknown>;
+  return String(u.name ?? u.email ?? u.sub ?? "?");
+};
+
+/**
+ * Signs in with the host of a URL, for the app it names (`auth`): the host's issuer is looked up again, then the device
+ * grant runs on the host's origin, and `say` gets the link and the code to approve, then who signed in. The board
+ * command's `board login` and the harvest CLI's `harvest login` (appOS apps/harvest/cli) both run this.
+ */
+export async function signIn(url: string, say: (line: string) => void): Promise<void> {
+  const host = hostOf(url);
+  await discoverIssuer(host);
+  const user = await (await auth(url)).login((authorization) => {
+    const a = authorization as unknown as Record<string, string | undefined>;
+    say(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and confirm the code ${a.userCode ?? a.user_code}. Waiting…`);
+  });
+  say(`Signed in to ${host}${user ? ` as ${userName(user)}` : ""}.`);
+}
+
 /**
  * What to sign in at for a URL (`board login <it>`): its host, where one sign-in serves every app (a host that names
  * another provider) or for the Board; else, on a personal host, the URL itself, whose app the sign-in is for.

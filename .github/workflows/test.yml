@@ -21,7 +21,8 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The run takes about 20 minutes, most of it the cloud suite; at 20 a slow runner cut it off mid-suite.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,24 +34,34 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
+      - id: install
+        run: pnpm install --frozen-lockfile
+      # Each check below runs once the install worked, whatever failed before it, so one failure doesn't hide the
+      # others' results. The browsers install the same way: a failed unit test used to skip it, and every browser
+      # suite then failed with "Executable doesn't exist" (Harvest h__qw1ZtqZSWa2).
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm typecheck
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm test
       # The appOS CLI's own tests; its Board module's that start a board here need a Board checkout and are left out
       # (packages/appos-cli/scripts/test.mjs).
-      - run: pnpm -C packages/appos-cli typecheck
-      - run: pnpm -C packages/appos-cli test
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm -C packages/appos-cli typecheck
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm -C packages/appos-cli test
       # WebKit for the iPhone layout tests.
-      - run: pnpm exec playwright install --with-deps chromium webkit
+      - id: browsers
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm exec playwright install --with-deps chromium webkit
       # Starts the dev dashboard (:10031), the sandbox preview (:10032) and a
       # production build of the dashboard (:10091, PWA tests) itself; see
       # playwright.config.ts. Retries absorb timing noise on shared runners.
-      - run: pnpm test:e2e --retries=2 --reporter=line
+      - if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: pnpm test:e2e --retries=2 --reporter=line
       # The cloud: dashboard, sandbox and cloud workers under wrangler dev
       # (Worker Loader and facets run locally) against a mock accounts
-      # issuer; see playwright.cloud.config.ts. Runs even when e2e failed, so
-      # one e2e failure doesn't hide the cloud results.
-      - if: ${{ !cancelled() }}
+      # issuer; see playwright.cloud.config.ts.
+      - if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         run: pnpm test:cloud --retries=2 --reporter=line
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

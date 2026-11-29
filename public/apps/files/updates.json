@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.0.7",
+      "build": 7,
+      "src": "files-0.0.7-7.swbn",
+      "hash": "00f23641ee62eaa5533c828d3063bafcf0ccc8a9880b795e0cf68ec3910b5480afe4ccaf038ca4dbe08d6b7206fa26ce20cf1220ab9d4615b10b57467dc08bfb"
+    },
+    {
       "version": "0.0.6",
       "build": 6,
       "src": "files-0.0.6-6.swbn",

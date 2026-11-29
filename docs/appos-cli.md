@@ -177,7 +177,8 @@ Each step ships on its own.
    module keeps only commands spanning two files (`move --to`, `place`).
 6. The agent inbox, `--re`, `appos dismiss` and the Stop hold, on the Board first.
 7. The replay, the missed events and the recap.
-8. Harvest on `mcp`, with no CLI release. Harvest's own CLI retires.
+8. Harvest on `mcp`, with no CLI release. Its webhook URL is gone (AUI-540): Harvest's own CLI (`harvest`, apps/harvest/cli)
+   signs in with this CLI's sign-in and calls its tools, and retires once `appos harvest` is installed where it runs.
 9. `@agentbase/board` is deprecated. The Board keeps serving `/cli.tgz` for named agents only.
 10. This repo's developer commands (`scripts/appos.mjs`: `push`, `dev`, `publish`, `git-setup` and the rest) join
     appos-cli, so one `appos` does both. The zero-dependency script stays at `/__appos/cli.mjs` for machines without

@@ -1,9 +1,9 @@
 // Harvest's MCP server (apps/harvest/backend/src/mcp.ts) at the file's /mcp, through the LiveWorker's fetch() as appOS
 // reaches it (the platform's x-appos-* headers, and the platform module, cloud/runtime.ts, that hands /mcp to
 // onMcp with who calls): the official MCP client (SDK v2, negotiating 2026-07-28) lists the
-// tools, posts, lists and marks as a member; a viewer reads but can't write; `posted` reaches wait_for_events and
-// events/stream for items through either door (the webhook URL, the post tool), except in the MCP session whose post
-// or mark it was; a restart keeps the events and their cursors (the file's SQLite).
+// tools, posts, lists and marks as a member; a viewer reads but can't write, and nobody gets in without the platform's
+// user; `posted` reaches wait_for_events and events/stream for each new item, except in the MCP session whose post or
+// mark it was; a restart keeps the events and their cursors (the file's SQLite).
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -38,12 +38,11 @@ function harvest(db = new DatabaseSync(":memory:")): HarvestFile {
   const sql = { exec: (query: string, ...bindings: unknown[]) => ({ toArray: () => db.prepare(query).all(...(bindings as never[])) as Record<string, unknown>[] }) };
   const file = new Harvest({ storage: { sql } } as never, {} as never);
   const info = { app: "did:web:appos.example:apps:harvest", owner: "simon", version: "1", instance: { className: "Harvest", name: "h1", owner: "simon" }, origins: ["https://appos.example"] };
-  (file as unknown as { __apposAttach(platform: object, info: object): boolean }).__apposAttach({ webhookUrl: async () => "https://hooks.example/h/abc", schedule: async () => "s1" }, info);
+  (file as unknown as { __apposAttach(platform: object, info: object): boolean }).__apposAttach({ schedule: async () => "s1" }, info);
   return file;
 }
 
 const as = (user: string, role: string) => ({ "x-appos-user": user, "x-appos-roles": role, "x-appos-via": "mcp" });
-const hook = (body: unknown) => new Request("https://actor.local/_webhook", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -137,7 +136,7 @@ describe("Harvest's MCP server", () => {
     expect(events.result.events.map((e) => e.name)).toEqual(["posted", "marked"]);
   });
 
-  it("posts, lists with whole texts and filters, and marks; the page and the webhook see the same items", async () => {
+  it("posts, lists with whole texts and filters, and marks; the page sees the same items", async () => {
     const file = harvest();
     const client = await connect(file, as("simon", "owner"));
     const log = `A long log\n${"line of the log\n".repeat(400)}`;
@@ -146,8 +145,8 @@ describe("Harvest's MCP server", () => {
     const { id } = await ok(client, "post", { text: "The step list jumps when a run ends", card: " AUI-392 ", ...origin });
     expect(id).toMatch(/^h_/);
     const { id: logId } = await ok(client, "post", { text: log });
-    // Through the other door too: the CLI's webhook post.
-    const hooked = (await (await file.onWebhook(hook({ text: "From the CLI", card: "AUI-420", repo: "assistant-ui/appOS" }))).json()) as { id: string };
+    // Another member's, as the harvest CLI posts it.
+    const hooked = await ok(await connect(file, as("harry", "editor")), "post", { text: "From the CLI", card: "AUI-420", repo: "assistant-ui/appOS" });
 
     const all = (await ok(client, "list")) as { items: Listed[]; next?: number };
     expect(all.next).toBeUndefined();
@@ -156,7 +155,7 @@ describe("Harvest's MCP server", () => {
       [logId, "new", undefined, undefined],
       [id, "new", "AUI-392", "assistant-ui/board"],
     ]);
-    // Whole: longer than a webhook answer (2,000) and a page's preview.
+    // Whole: longer than a page's preview.
     expect(all.items[1]!.text).toBe(log);
     expect(all.items[1]!.size).toBe(log.length);
     expect((await ok(client, "list", { card: "AUI-392" })).items.map((i: Listed) => i.id)).toEqual([id]);
@@ -172,12 +171,13 @@ describe("Harvest's MCP server", () => {
     const page = (await (await file.fetch(new Request("https://actor.local/items", { headers: as("simon", "owner") }))).json()) as Page;
     expect(page.counts).toMatchObject({ new: 1, fixed: 1, invalid: 1 });
     expect(page.items.find((i) => i.id === id)).toMatchObject({ state: "fixed", from: { card: "AUI-392", ...origin }, mark: { state: "fixed", note: "Fixed in the step list." } });
-    // Only what the CLI records, each cut short as the webhook cuts it; nothing else the caller sends.
+    // Only what the CLI records, each cut short; nothing else the caller sends.
     const { id: odd } = await ok(client, "post", { text: "Odd", repo: "r".repeat(2000), cwd: "" });
     expect((await (await file.fetch(new Request(`https://actor.local/items/${odd}`, { headers: as("simon", "owner") }))).json()).from).toEqual({ repo: "r".repeat(1000) });
-    // The webhook's list (the CLI's) sees the MCP marks.
-    const listed = (await (await file.onWebhook(hook({ op: "list", status: "invalid", text: "" }))).json()) as { items: Listed[] };
-    expect(listed.items.map((i) => [i.id, i.note])).toEqual([[logId, "A stale build's log."]]);
+    // One by id (harvest show), whole, with its mark.
+    const one = (await ok(client, "list", { id: logId })).items as Listed[];
+    expect(one.map((i) => [i.id, i.note, i.text])).toEqual([[logId, "A stale build's log.", log]]);
+    expect((await ok(client, "list", { id: "h_nothing" })).items).toEqual([]);
   });
 
   it("refuses what the CLI refuses, in the tool's error", async () => {
@@ -204,7 +204,7 @@ describe("Harvest's MCP server", () => {
 
   it("lets a viewer list but not post or mark, and nobody in without the platform's user", async () => {
     const file = harvest();
-    const { id } = (await (await file.onWebhook(hook({ text: "Posted by the CLI" }))).json()) as { id: string };
+    const { id } = await ok(await connect(file, as("simon", "owner")), "post", { text: "Posted by the CLI" });
     const vera = await connect(file, as("vera", "viewer"));
     expect((await ok(vera, "list")).items.map((i: Listed) => i.id)).toEqual([id]);
     expect(await refused(vera, "post", { text: "Mine" })).toBe("Only the file's owner and editors post here.");
@@ -244,24 +244,23 @@ describe("Harvest's MCP server", () => {
     expect(pages).toBe(4);
   });
 
-  it("tells wait_for_events and events/stream of each new item, through either door", async () => {
+  it("tells wait_for_events and events/stream of each new item", async () => {
     const file = harvest();
     const client = await connect(file, as("simon", "owner"));
     const stream = await subscribe(file, as("harry", "editor"));
 
-    // Waiting: the CLI's webhook post wakes it.
+    // Waiting: another member's post wakes it.
     const waiting = ok(client, "wait_for_events", { names: ["posted"] });
     await new Promise((r) => setTimeout(r, 20));
     const long = `From the CLI\n${"x".repeat(PREVIEW_CHARS + 10)}`;
-    const hooked = (await (await file.onWebhook(hook({ text: long, card: "AUI-420" }))).json()) as { id: string };
+    const hooked = await ok(await connect(file, as("harry", "editor")), "post", { text: long, card: "AUI-420" });
     const first = (await waiting) as { events: { name: string; data: Listed }[]; cursor: string };
     expect(first.events.map((e) => e.name)).toEqual(["posted"]);
     expect(first.events[0]!.data).toMatchObject({ id: hooked.id, status: "new", card: "AUI-420", size: long.length });
     expect(first.events[0]!.data.text).toBe(long.slice(0, PREVIEW_CHARS));
 
-    // From its cursor: the next one, a post through MCP; the same client id again is no new item.
+    // From its cursor: the next one.
     const { id } = await ok(client, "post", { text: "From an agent" });
-    expect((await file.onWebhook(hook({ id: hooked.id, text: long }))).status).toBe(200);
     const second = (await ok(client, "wait_for_events", { cursor: first.cursor })) as { events: { data: Listed }[] };
     expect(second.events.map((e) => e.data.id)).toEqual([id]);
 
@@ -278,12 +277,12 @@ describe("Harvest's MCP server", () => {
     const { id: c } = await ok(client, "post", { text: "Three" });
     type Got = { events: { name: string; data: Listed }[]; cursor: string };
 
-    // The page (no via), the webhook URL (the CLI), and mark.
+    // The page (no via), another member's mark, and this one's.
     const waiting = ok(client, "wait_for_events", { names: ["marked"] });
     await new Promise((r) => setTimeout(r, 20));
     await file.fetch(new Request(`https://actor.local/items/${a}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state: "kill", note: "Spam." }) }));
     const first = (await waiting) as Got;
-    await file.onWebhook(hook({ op: "mark", id: b, status: "in-progress", text: "" }));
+    await ok(await connect(file, as("harry", "editor")), "mark", { id: b, status: "in-progress" });
     await ok(client, "mark", { id: c, status: "park", note: "Later." });
     // A refused mark tells nobody.
     await call(client, "mark", { id: c, status: "kill" });
@@ -365,7 +364,7 @@ describe("Harvest's MCP events and who caused them", () => {
   const page = (file: HarvestFile, id: string, state: string, note: string) =>
     file.fetch(new Request(`https://actor.local/items/${id}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state, note }) }));
 
-  it("never tells an MCP session of its own posts and marks; other sessions hear them, and everyone hears the page and the webhook", async () => {
+  it("never tells an MCP session of its own posts and marks; other sessions hear them, and everyone hears the page", async () => {
     const file = harvest();
     const nom = await connect(file, as("simon", "owner"), "s1");
     const other = await connect(file, as("simon", "owner"), "s2");
@@ -374,7 +373,7 @@ describe("Harvest's MCP events and who caused them", () => {
 
     const { id: mine } = await ok(nom, "post", { text: "Mine" });
     const { id: theirs } = await ok(other, "post", { text: "Theirs" });
-    await file.onWebhook(hook({ text: "Hooked" }));
+    await ok(plain, "post", { text: "Hooked" });
     await ok(nom, "mark", { id: theirs, status: "park", note: "Later." });
     await page(file, mine, "kill", "Spam.");
 
@@ -401,8 +400,8 @@ describe("Harvest's MCP events and who caused them", () => {
     const nom = await connect(before, as("simon", "owner"), "s1");
     const { cursor } = (await ok(nom, "wait_for_events", { cursor: "x.0" })) as Got;
     await ok(nom, "post", { text: "Mine" });
-    await before.onWebhook(hook({ text: "Hooked" }));
-    // Both are kept once they went out: the session hears the webhook's, which goes out after its own post.
+    await ok(await connect(before, as("simon", "owner"), "s3"), "post", { text: "Hooked" });
+    // Both are kept once they went out: the session hears the other's, which goes out after its own post.
     expect(seen(await heard(nom, cursor, 1))).toEqual([["posted", "Hooked", "new"]]);
 
     // The LiveWorker starts again on the same SQLite: a new instance, a new MCP server.
@@ -418,7 +417,7 @@ describe("Harvest's MCP events and who caused them", () => {
     expect(seen(await heard(again, resumed.cursor, 1))).toEqual([["posted", "Next", "new"]]);
   });
 
-  it("tells what changed while no MCP server listened once one does, in order: a kept item put back in New, a post, a page's mark, a return to New", async () => {
+  it("tells what changed while no MCP server listened once one does, in order: a kept item put back in New, a page's mark, a return to New", async () => {
     const db = new DatabaseSync(":memory:");
     const before = harvest(db);
     const nom = await connect(before, as("simon", "owner"), "s1");
@@ -434,31 +433,31 @@ describe("Harvest's MCP events and who caused them", () => {
 
     // The LiveWorker starts again on the same SQLite, as an upgrade does: no MCP server until the first MCP request.
     const after = harvest(db);
-    await after.onWebhook(hook({ text: "Hooked" }));
     await after.fetch(new Request(`https://actor.local/items/${going}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state: "park", note: "Later." }) }));
     await after.onSchedule();
-    expect(db.prepare(`SELECT json_extract(told, '$.event') AS event FROM untold ORDER BY seq`).all().map((r) => r.event)).toEqual(["marked", "posted", "marked", "marked"]);
+    expect(db.prepare(`SELECT json_extract(told, '$.event') AS event FROM untold ORDER BY seq`).all().map((r) => r.event)).toEqual(["marked", "marked", "marked"]);
 
     const again = await connect(after, as("simon", "owner"), "s1");
-    const got = await heard(again, cursor, 4);
+    const got = await heard(again, cursor, 3);
     expect(got.events.map((e) => [e.name, e.data.text, e.data.status, (e.data as Marked).from, e.data.changedBy, e.data.note])).toEqual([
       ["marked", "Kept", "new", "keep", "harvest", "Was kept (Keep is gone): Worth doing."],
-      ["posted", "Hooked", "new", undefined, undefined, undefined],
       ["marked", "Going", "park", "in-progress", "page", "Later."],
       ["marked", "Lapsed", "new", "in-progress", "harvest", "An hour in progress with no mark."],
     ]);
     // Told once: nothing waits, and a later change goes out as it happens.
     expect(db.prepare(`SELECT count(*) AS n FROM untold`).all()).toEqual([{ n: 0 }]);
-    await after.onWebhook(hook({ text: "Live" }));
+    await ok(await connect(after, as("simon", "owner"), "s2"), "post", { text: "Live" });
     expect(seen(await heard(again, got.cursor, 1))).toEqual([["posted", "Live", "new"]]);
   });
 
   it("keeps the newest 1,000 changes while no MCP server listens, as many as the server keeps of an event", async () => {
     const db = new DatabaseSync(":memory:");
     const file = harvest(db);
-    for (let i = 0; i < 1001; i++) await file.onWebhook(hook({ text: `item ${i}` }));
-    const rows = db.prepare(`SELECT json_extract(told, '$.item.text') AS text FROM untold ORDER BY seq`).all().map((r) => r.text);
-    expect([rows.length, rows[0], rows.at(-1)]).toEqual([1000, "item 1", "item 1000"]);
+    // An item from before; then 1,001 marks on the page, with no MCP server built.
+    db.prepare(`INSERT INTO items (id, at, text, src) VALUES ('h_old123', 1, 'Old', '{}')`).run();
+    for (let i = 0; i < 1001; i++) await page(file, "h_old123", "park", `note ${i}`);
+    const rows = db.prepare(`SELECT json_extract(told, '$.item.note') AS note FROM untold ORDER BY seq`).all().map((r) => r.note);
+    expect([rows.length, rows[0], rows.at(-1)]).toEqual([1000, "note 1", "note 1000"]);
   });
 });
 

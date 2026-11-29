@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateRawSync } from "node:zlib";
@@ -13,6 +13,7 @@ const repo = resolve(import.meta.dirname, "../..");
 let dir: string;
 let did: string;
 let bundle: Buffer;
+let fonts: string[];
 
 test.beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "appos-markdown-"));
@@ -26,6 +27,7 @@ test.beforeAll(() => {
   const out = join(dir, "markdown.swbn");
   execFileSync(process.execPath, [join(repo, "scripts/appos.mjs"), "sign", built, "--key", key, "--out", out, "--no-build"], { cwd: repo, env });
   bundle = readFileSync(out);
+  fonts = readdirSync(join(built, "assets")).filter((f) => f.endsWith(".woff2"));
 });
 
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -93,4 +95,40 @@ test("New makes an empty document that opens in Edit", async ({ page }) => {
   // On a wide screen it opens beside the first, in the side window.
   await expect(sideFrame(page).getByRole("textbox", { name: "Markdown" })).toHaveValue("");
   await expect(appFrame(page).getByRole("textbox", { name: "Markdown" })).toHaveValue("# First\n");
+});
+
+// appos-ui's fonts (packages/appos-ui/src/fonts.css): the app carries Geist's Latin files, and a script beyond them
+// loads from the sandbox when the page shows it.
+test("the app carries Geist's Latin only, and Cyrillic loads from the sandbox when a page shows it", async ({ page }) => {
+  expect(fonts.map((f) => f.replace(/-[\w-]{8}\.woff2$/, "")).sort()).toEqual([
+    "geist-latin-ext-wght-normal",
+    "geist-latin-wght-normal",
+    "geist-mono-latin-ext-wght-normal",
+    "geist-mono-latin-wght-normal",
+  ]);
+  await page.goto("/");
+  await dropFile(page, "markdown.swbn", bundle);
+  await openApps(page);
+  await expect(homeIcon(page, "Markdown")).toBeVisible();
+  await page.goto(linkFor("# Привет, Grüße\n\nÇa va."));
+  const frame = appFrame(page);
+  await expect(frame.locator(".doc h1")).toHaveText("Привет, Grüße");
+  const faces = await frame.locator("body").evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts]
+      .filter((f) => f.family === "Geist Variable" && f.status !== "unloaded")
+      .map((f) => ({ range: f.unicodeRange, status: f.status }));
+  });
+  // Latin (the umlaut and the cedilla too) and Cyrillic, nothing else; each one loaded.
+  expect(faces.map((f) => f.status)).toEqual(["loaded", "loaded"]);
+  expect(faces.map((f) => f.range).join(" ")).toContain("U+400-45F");
+  // Every file fonts.css names there is served, with its license.
+  const css = readFileSync(join(repo, "packages/appos-ui/src/fonts.css"), "utf8");
+  const paths = [...new Set([...css.matchAll(/url\("(\/__appos\/fonts\/[^"]+)"\)/g)].map((m) => m[1])), "/__appos/fonts/OFL.txt"];
+  expect(paths).toHaveLength(8);
+  const served = await frame.locator("body").evaluate(
+    (_, list) => Promise.all(list.map(async (p) => { const r = await fetch(p); return `${p} ${r.status} ${r.headers.get("content-type")}`; })),
+    paths,
+  );
+  expect(served).toEqual(paths.map((p) => `${p} 200 ${p.endsWith(".txt") ? "text/plain" : "font/woff2"}`));
 });
