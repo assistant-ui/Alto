@@ -59,9 +59,13 @@ let layout: "grid" | "list" = pref("layout", "grid") === "list" ? "list" : "grid
 let sort: SortBy = pref("sort", "name") === "date" ? "date" : "name";
 let selected = "";
 let status = "";
-/** The open menu: where it hangs, its items, and what takes focus back when it closes. */
-let menu: { x: number; y: number; items: Item[]; back?: HTMLElement } | undefined;
-let asking: (Ask & { answer: (value: string | null) => void }) | undefined;
+/**
+ * The last menu: where it hangs, its items, and what takes focus back when it closes; `n` makes each one a menu of its
+ * own, opened where it was asked for. Kept while it closes, so it fades out where it was.
+ */
+let menu: { n: number; open: boolean; x: number; y: number; items: Item[]; back?: HTMLElement } | undefined;
+/** The question in the dialog, and what takes focus back when it's answered. */
+let asking: (Ask & { answer: (value: string | null) => void; back?: HTMLElement }) | undefined;
 /** The folder (or crumb, or pane) a dragged file is over. */
 let over = "";
 
@@ -88,7 +92,9 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function ask(a: Ask): Promise<string | null> {
   return new Promise((answer) => {
-    asking = { ...a, answer };
+    // Asked from a menu: focus goes back to what the menu was for.
+    const active = document.activeElement as HTMLElement | null;
+    asking = { ...a, answer, back: (active?.closest("[role=menu]") ? menu?.back : active) ?? undefined };
     redraw();
   });
 }
@@ -106,12 +112,12 @@ const moveDialog = (host: string, name: string, except?: string) => (index ? ask
 // --- The menu.
 
 function openMenu(x: number, y: number, items: Item[], back?: HTMLElement) {
-  menu = { x: Math.max(8, x), y: Math.max(8, y), items, back };
+  menu = { n: (menu?.n ?? 0) + 1, open: true, x: Math.max(8, x), y: Math.max(8, y), items, back };
   redraw();
 }
 function closeMenu() {
-  if (!menu) return;
-  menu = undefined;
+  if (!menu?.open) return;
+  menu = { ...menu, open: false };
   redraw();
 }
 
@@ -218,7 +224,7 @@ async function emptyTrash() {
 function go(next: View) {
   view = next;
   selected = "";
-  menu = undefined;
+  if (menu?.open) menu = { ...menu, open: false };
   if (next.level === "trash") void loadTrash();
   redraw();
 }
@@ -641,7 +647,15 @@ function AskDialog({ a }: { a: NonNullable<typeof shown.asking> | undefined }) {
   return (
     <Dialog open={!!a} onOpenChange={(open) => !open && answer(null)}>
       {a && (
-        <DialogContent showCloseButton={false} {...(!a.text && { "aria-describedby": undefined })}>
+        <DialogContent
+          showCloseButton={false}
+          {...(!a.text && { "aria-describedby": undefined })}
+          // Back to what it was asked from (an item, a tool), so the keyboard carries on from there.
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (a.back?.isConnected) a.back.focus();
+          }}
+        >
           <form
             className="grid gap-4"
             onSubmit={(e) => {
@@ -683,21 +697,28 @@ function AskDialog({ a }: { a: NonNullable<typeof shown.asking> | undefined }) {
   );
 }
 
+/**
+ * The menu for an item or the pane. Not modal: a right-click or a "…" elsewhere opens that one's menu at once, where it
+ * was asked for (each is its own menu, by `n`), and the menu stands just below the pointer, so letting go of the
+ * button picks nothing.
+ */
 function Menu({ m }: { m: typeof shown.menu }) {
+  if (!m) return null;
   return (
-    <DropdownMenu open={!!m} onOpenChange={(open) => !open && closeMenu()}>
+    <DropdownMenu key={m.n} modal={false} open={m.open} onOpenChange={(open) => !open && closeMenu()}>
       <DropdownMenuTrigger asChild>
-        <MenuPoint x={m?.x ?? 0} y={m?.y ?? 0} />
+        <MenuPoint x={m.x} y={m.y} />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         className="w-auto min-w-44"
-        // Back to the thing the menu was for, unless an item opened the dialog (which takes focus itself).
+        // Back to the thing the menu was for, unless an item opened the dialog (which takes focus itself) or another
+        // menu took its place (focus there would close it).
         onCloseAutoFocus={(e) => {
           e.preventDefault();
-          if (!asking) m?.back?.focus();
+          if (!asking && menu?.n === m.n && m.back?.isConnected) m.back.focus();
         }}
       >
-        {m?.items.map((i) => (
+        {m.items.map((i) => (
           <DropdownMenuItem key={i.label} variant={i.danger ? "destructive" : "default"} onSelect={() => i.run()}>
             {i.label}
           </DropdownMenuItem>
@@ -734,7 +755,8 @@ function Files() {
 
 // Backspace or ⌘↑: up one level.
 window.addEventListener("keydown", (e) => {
-  if (asking || menu || (e.target as HTMLElement).closest("input, select, textarea")) return;
+  // Not while typing, in the dialog or in a menu (the sort menu too).
+  if (asking || (e.target as HTMLElement).closest("input, select, textarea, [role=menu]")) return;
   if ((e.key === "ArrowUp" && e.metaKey) || (e.key === "Backspace" && !e.metaKey)) up();
 });
 
