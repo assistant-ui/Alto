@@ -28,8 +28,20 @@ async function mockDid(page: Page, did: string, doc: unknown) {
   );
 }
 
+/**
+ * No update feed: opening an app checks its feed for a newer build, and the Docs app's names the live one, which may
+ * list a newer release than this checkout has.
+ */
+async function noFeed(page: Page) {
+  await page.route(
+    (url) => url.pathname === "/__appos/fetch-update",
+    (route) => route.fulfill({ status: 404, json: { error: "no feed in this test" }, headers: { "access-control-allow-origin": route.request().headers()["origin"] ?? "*" } }),
+  );
+}
+
 test("the dashboard has no docs; the Docs app installs from its release feed", async ({ page }) => {
   await mockDid(page, DOCS_DID, JSON.parse(readFileSync(join(ROOT, "apps/docs/did.json"), "utf8")));
+  await noFeed(page);
   await page.goto("/docs/signing");
   // Old docs links land on the home screen; there is no Docs tab.
   await expect(page).toHaveURL(/\/$/);
@@ -66,11 +78,7 @@ test("this checkout's Docs app: pages by folder, links between them, old links, 
   const dir = mkdtempSync(join(tmpdir(), "appos-docs-build-"));
   try {
     const bundle = buildDocs(dir);
-    // Its manifest names the release feed: opening it checks for a newer build. None, here, and no network.
-    await page.route(
-      (url) => url.pathname === "/__appos/fetch-update",
-      (route) => route.fulfill({ status: 404, json: { error: "no feed in this test" }, headers: { "access-control-allow-origin": route.request().headers()["origin"] ?? "*" } }),
-    );
+    await noFeed(page);
     await page.goto("/");
     await dropFile(page, "docs.swbn", bundle);
     await openApps(page);
