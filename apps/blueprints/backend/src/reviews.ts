@@ -8,7 +8,8 @@
 //   3. Calibrate  a one-off divergence is error rate; the gardener reads them across reviews and proposes a
 //                 philosophy edit only where one principle diverges again and again (no proposal comes from here).
 //   4. Delegate   trust per principle over its last reviews (trust below), so the owner sees where his gate could
-//                 loosen. The philosophy's own principles come first, then the ones reviews named that it doesn't say.
+//                 loosen. Each hunch names one principle as the philosophy states it, or "not in the philosophy"
+//                 when no line covers it (filing refuses any other name), so one principle is counted under one name.
 //
 // Agents file reviews (owner or editor, never the owner in person: index.ts); only the owner in person answers and adds
 // misses. A review is kept as filed; the owner's answers and misses are its own rows.
@@ -30,9 +31,9 @@ export interface Evidence {
 export interface Hunch {
   /** h1, h2, … */
   id: string;
-  /** A principle of the philosophy (its bullet's first sentence), or correctness, security, or one it doesn't say. */
+  /** A principle of the philosophy (its bullet's first sentence, principlesOf), or UNWRITTEN. */
   principle: string;
-  /** The philosophy doesn't say it (yet). */
+  /** The philosophy doesn't say it (yet): the principle is UNWRITTEN. */
   unwritten?: boolean;
   /** The suspicion, in one line, as written before checking it. */
   hunch: string;
@@ -212,6 +213,8 @@ const object = (v: unknown, what: string): Record<string, unknown> => {
 
 /** A principle as trust groups it: one line, no final period, any case. */
 export const principleKey = (p: string) => oneLine(p).replace(/[.:;]+$/, "").toLowerCase();
+/** A hunch's principle when no line of the philosophy covers it. */
+export const UNWRITTEN = "not in the philosophy";
 
 function subjectOf(v: unknown): Subject {
   const s = object(v, "subject");
@@ -274,7 +277,7 @@ function evidenceOf(v: unknown, at: string): Evidence {
   return out;
 }
 
-function hunchesOf(v: unknown): Hunch[] {
+function hunchesOf(v: unknown, principles: string[], blueprint: string): Hunch[] {
   if (!Array.isArray(v) || !v.length) return refuse("bad-review", "hunches is a list of at least one.");
   if (v.length > MAX_HUNCHES) refuse("bad-review", `At most ${MAX_HUNCHES} hunches: few, sharp ones.`);
   const ids = new Set<string>();
@@ -287,15 +290,18 @@ function hunchesOf(v: unknown): Hunch[] {
     const verdict = (VERDICTS as readonly unknown[]).includes(h.verdict) ? (h.verdict as Verdict) : refuse("bad-review", `${at}.verdict is fine, problem or exception.`);
     const evidence = h.evidence === undefined ? [] : Array.isArray(h.evidence) ? h.evidence : refuse("bad-review", `${at}.evidence is a list.`);
     if (evidence.length > MAX_EVIDENCE) refuse("bad-review", `${at} has at most ${MAX_EVIDENCE} pieces of evidence.`);
+    const named = principleKey(text(h.principle, `${at}.principle`, 160, { line: true })!);
+    const principle = named === UNWRITTEN ? UNWRITTEN : principles.find((p) => principleKey(p) === named);
+    if (!principle) refuse("bad-review", `${at}.principle is not a principle of ${blueprint}. Name one as it reads up to its first period or colon: ${principles.map((p) => `"${p}"`).join(", ")}; or "${UNWRITTEN}" when no line covers it, and say so in its why.`);
     const hunch: Hunch = {
       id,
-      principle: text(h.principle, `${at}.principle`, 160, { line: true })!.replace(/\.$/, ""),
+      principle: principle!,
       hunch: text(h.hunch, `${at}.hunch`, 300, { line: true })!,
       verdict,
       why: text(h.why, `${at}.why`, 1200)!,
       evidence: evidence.map((e, j) => evidenceOf(e, `${at}.evidence[${j}]`)),
     };
-    if (flag(h.unwritten, `${at}.unwritten`)) hunch.unwritten = true;
+    if (principle === UNWRITTEN) hunch.unwritten = true;
     if (h.found !== undefined) hunch.found = typeof h.found === "string" && HUNCH_ID.test(h.found) && h.found !== id ? h.found : refuse("bad-review", `${at}.found is another hunch's id.`);
     const fix = text(h.fix, `${at}.fix`, 1200, { optional: true });
     if (verdict === "problem" && !fix) refuse("bad-review", `${at} is a problem: say the fix.`);
@@ -313,7 +319,7 @@ function hunchesOf(v: unknown): Hunch[] {
 
 /**
  * The principles a philosophy names, as hunches quote them: each list item up to its first period or colon ("It works"
- * from "It works: the goal gets done first."), then correctness and security.
+ * from "It works: the goal gets done first.").
  */
 export function principlesOf(text: string): string[] {
   const out: string[] = [];
@@ -321,7 +327,6 @@ export function principlesOf(text: string): string[] {
     const first = m[1]!.replace(/[`*_]/g, "").split(/(?<=[.!?:])\s/)[0]!.trim().replace(/[.:]$/, "");
     if (first && first.length <= 160 && !out.some((p) => principleKey(p) === principleKey(first))) out.push(first);
   }
-  for (const p of ["correctness", "security"]) if (!out.some((q) => principleKey(q) === p)) out.push(p);
   return out;
 }
 
@@ -514,15 +519,23 @@ export class Reviews {
 
   // Writes.
 
-  /** An agent files a review. Its change on the feed is `reviewed`. */
+  /** The principles of a philosophy as it is now, or of the pending proposal a review read before its first version. */
+  principles(blueprint: string, proposal?: number): string[] {
+    return principlesOf(this.#store.get(blueprint)?.text ?? (proposal ? this.#store.proposal(proposal)?.text : undefined) ?? "");
+  }
+
+  /** An agent files a review: each hunch names a principle of the philosophy as it is now. Its change on the feed is `reviewed`. */
   file(input: Record<string, unknown>, by: string, via: string, now = Date.now()): Review {
     const subject = subjectOf(input.subject);
+    const philosophy = judgedOf(input.philosophy);
+    const principles = this.principles(philosophy.blueprint, philosophy.proposal);
+    if (!principles.length) refuse("bad-review", `${philosophy.blueprint} is no philosophy here: philosophy.blueprint names the one the review read.`);
     const body: Body = {
       subject,
-      philosophy: judgedOf(input.philosophy),
+      philosophy,
       summary: text(input.summary, "summary", 800)!,
       needsSimon: (input.needsSimon === undefined ? [] : Array.isArray(input.needsSimon) ? input.needsSimon : refuse("bad-review", "needsSimon is a list.")).map((n, i) => text(n, `needsSimon[${i}]`, 300, { line: true })!),
-      hunches: hunchesOf(input.hunches),
+      hunches: hunchesOf(input.hunches, principles, philosophy.blueprint),
     };
     if (body.needsSimon.length > 10) refuse("bad-review", "At most 10 needsSimon lines.");
     const json = JSON.stringify(body);

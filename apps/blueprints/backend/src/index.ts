@@ -54,7 +54,7 @@ import { mcpEventStore } from "appos-statewire/server";
 import { blueprintsHost } from "./mcp";
 import { Refusal, STATUSES, Store, byOf, ruleText, seenOf, titleOf, type Change, type Proposal, type Status } from "./store";
 import { unified } from "./diff";
-import { Reviews, principleKey, principlesOf } from "./reviews";
+import { Reviews, principleKey } from "./reviews";
 
 interface Env {
   appos: {
@@ -329,8 +329,7 @@ export class Blueprints extends DurableObject<Env> {
    * first version), then the ones the review's hunches named.
    */
   #principles(blueprint: string, proposal: number | undefined, used: string[]): string[] {
-    const text = this.#store.get(blueprint)?.text ?? (proposal ? this.#store.proposal(proposal)?.text : undefined) ?? "";
-    const out = principlesOf(text);
+    const out = this.#reviews.principles(blueprint, proposal);
     for (const p of used) if (!out.some((q) => principleKey(q) === principleKey(p))) out.push(p);
     return out;
   }
