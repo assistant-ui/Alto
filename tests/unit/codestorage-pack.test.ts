@@ -547,7 +547,7 @@ describe("a pack it refuses, having stored nothing", () => {
     const repo = await Repo.open(fs, undefined, objects);
     const first = await repo.commit({ branch: "main", message: "First", author: { name: "Ada", email: "ada@example.com" }, changes: new Map([["a.txt", enc("a\n")]]) });
     // The pack files, and any parts left of one being taken in (none, once it's refused).
-    const packs = async () => [...(await fs.promises.readdir(`${GITDIR}/objects/pack`).catch(() => [])), ...fs.unfinishedSync(`${GITDIR}/objects/pack`)];
+    const packs = async () => [...(await fs.promises.readdir(`${GITDIR}/objects/pack`).catch(() => [])), ...fs.unfinishedSync()];
     return { fs, repo, objects, first, packs };
   }
 

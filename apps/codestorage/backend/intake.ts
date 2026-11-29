@@ -5,7 +5,9 @@
 // them, and a pack refused, or whose push stopped, is dropped.
 //
 // It's named when it starts (pack-<time>-<random>), so its parts never move: a pack's name is the server's own, and
-// only its index and its rows in git_objects (objects.ts) are read by it.
+// only its index and its rows in git_objects (objects.ts) are read by it. One whose push stopped (its LiveWorker gone
+// mid-body) is dropped by the next request of any kind past UNFINISHED_MS (index.ts, SqlFs.sweepSync): a file over its
+// storage quota gets only GETs, and those sweep too.
 import { BLOB_MAX, GITDIR, OBJECT_MAX } from "../src/git";
 import { indexPack, PackError, type PackSource } from "../src/pack";
 import type { PackObjects } from "./objects";
@@ -34,14 +36,10 @@ export class PackIntake {
     private fs: SqlFs,
     now = Date.now(),
   ) {
-    // Packs others left: their parts go, once no push can still be taking them in.
-    for (const path of fs.unfinishedSync(PACKS)) {
-      const at = Number(/\/pack-(\d+)-[0-9a-f]+\.pack$/.exec(path)?.[1]);
-      if (!(at > now - UNFINISHED_MS)) fs.dropPartsSync(path);
-    }
     const random = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
     this.name = `pack-${now}-${random}`;
     this.#path = `${PACKS}/${this.name}.pack`;
+    fs.beginSync(this.#path, now);
   }
 
   /** How many bytes came. */

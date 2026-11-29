@@ -36,6 +36,7 @@ import { Reach, StillWalking } from "./reach";
 import { Budget, PackObjects, READ, ReadTooMuch, TooBigToRead, withBudget } from "./objects";
 import { advertise, asksForPack, hasCommands, PushBody, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
+import { UNFINISHED_MS } from "./intake";
 
 type Role = "owner" | "editor" | "viewer";
 interface Caller {
@@ -270,6 +271,8 @@ export class Repo extends DurableObject<Env> {
 
   async #fetch(request: Request): Promise<Response> {
     this.#rows(`DELETE FROM uploads WHERE id IN (SELECT id FROM uploads GROUP BY id HAVING MAX(at) < ?)`, Date.now() - UPLOAD_TTL);
+    // A pack whose push stopped as it streamed in (intake.ts): any request drops it, GETs too.
+    this.#fs.sweepSync(Date.now() - UNFINISHED_MS);
     const url = new URL(request.url);
     // A clone URL may end in <name>.git, so `git clone` names the folder.
     const path = url.pathname.replace(/^\/[^/]+\.git(?=\/|$)/, "") || "/";

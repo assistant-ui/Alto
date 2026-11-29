@@ -8,8 +8,8 @@
 //
 // A file can also be written a part at a time (a push's pack as it streams in,
 // intake.ts): its parts are there before its row, and it's a file only once
-// its row is (commitSync). Parts with no row are a file being written, or one
-// whose writer stopped, for the writer to drop.
+// its row is (commitSync). Until then git_unfinished has it, with when it
+// started, so one whose writer stopped is dropped (sweepSync) by any request.
 //
 // Which files there are (and their sizes) is also kept in memory, read once:
 // isomorphic-git asks whether paths exist far more often than it reads them
@@ -85,6 +85,7 @@ export class SqlFs {
   constructor(private sql: Sql) {
     sql.exec(`CREATE TABLE IF NOT EXISTS git_files (path TEXT PRIMARY KEY, size INTEGER NOT NULL, parts INTEGER NOT NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS git_parts (path TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (path, idx))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS git_unfinished (path TEXT PRIMARY KEY, at INTEGER NOT NULL)`);
   }
 
   private get index(): Index {
@@ -142,6 +143,11 @@ export class SqlFs {
     return true;
   }
 
+  /** A file to be written a part at a time, started `at` (ms): its parts are dropped if it's never finished. */
+  beginSync(p: string, at: number) {
+    this.sql.exec(`INSERT OR REPLACE INTO git_unfinished (path, at) VALUES (?, ?)`, clean(p), at);
+  }
+
   /** Part `idx` of a file being written a part at a time (or of any file): written now, the file not yet. */
   writePartSync(p: string, idx: number, data: Uint8Array) {
     this.sql.exec(`INSERT OR REPLACE INTO git_parts (path, idx, data) VALUES (?, ?, ?)`, clean(p), idx, data);
@@ -157,6 +163,7 @@ export class SqlFs {
   commitSync(p: string, size: number, parts: number) {
     const path = clean(p);
     this.sql.exec(`INSERT OR REPLACE INTO git_files (path, size, parts) VALUES (?, ?, ?)`, path, size, parts);
+    this.sql.exec(`DELETE FROM git_unfinished WHERE path = ?`, path);
     this.index.set(path, size);
   }
 
@@ -164,13 +171,17 @@ export class SqlFs {
   dropPartsSync(p: string) {
     const path = clean(p);
     if (!this.index.files.has(path)) this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
+    this.sql.exec(`DELETE FROM git_unfinished WHERE path = ?`, path);
   }
 
-  /** The paths under `dir` with parts but no file: files being written, or whose writer stopped. */
-  unfinishedSync(dir: string): string[] {
-    const from = `${clean(dir)}/`;
-    const rows = this.sql.exec(`SELECT DISTINCT path FROM git_parts WHERE path >= ? AND path < ?`, from, `${from}\uffff`).toArray();
-    return rows.map((r) => r.path as string).filter((path) => !this.index.files.has(path));
+  /** The files being written a part at a time, not finished yet. */
+  unfinishedSync(): string[] {
+    return this.sql.exec(`SELECT path FROM git_unfinished`).toArray().map((r) => r.path as string);
+  }
+
+  /** Files being written that started before `before` (ms), dropped: their writer stopped. A query of an index when there are none. */
+  sweepSync(before: number) {
+    for (const r of this.sql.exec(`SELECT path FROM git_unfinished WHERE at < ?`, before).toArray()) this.dropPartsSync(r.path as string);
   }
 
   /** A file's size, or undefined when there's none. */

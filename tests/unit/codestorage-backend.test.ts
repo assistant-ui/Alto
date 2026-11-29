@@ -14,6 +14,7 @@ import v8 from "node:v8";
 import vm from "node:vm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { BUSY, Gate, HEAVY, heavy, negotiations, pushes, sending, Slots } from "../../apps/codestorage/backend/gate";
+import { PackIntake, UNFINISHED_MS } from "../../apps/codestorage/backend/intake";
 import { MADE_KEPT, PARTS_KEPT } from "../../apps/codestorage/backend/objects";
 import { SqlFs } from "../../apps/codestorage/backend/sqlfs";
 import { concat, DELIM, FLUSH, PKT_LINES_MAX, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
@@ -763,4 +764,22 @@ describe("a push cut off as its pack streams in", () => {
     expect(pushes.size).toBe(0);
     expect(w.strayParts()).toBe(0);
   }, 30_000);
+
+  it("a pack whose push stopped mid-body (its LiveWorker gone: nothing of it runs again) is dropped by the next request of any kind, a GET too, once it's stale", async () => {
+    const w = liveWorker();
+    const fs = new SqlFs(durableSql(w.db));
+    // What such a push left: its row, and parts no file holds.
+    const left = new PackIntake(fs, Date.now() - UNFINISHED_MS - 1000);
+    left.write(concat([new TextEncoder().encode("PACK"), new Uint8Array(3 * MB)]));
+    left.write(new Uint8Array(1));
+    expect(w.strayParts()).toBe(3);
+    // One that's still coming stays.
+    const coming = new PackIntake(fs);
+    coming.write(concat([new TextEncoder().encode("PACK"), new Uint8Array(MB)]));
+    expect(w.strayParts()).toBe(4);
+    expect((await w.call("/api/refs")).status).toBe(200);
+    expect(w.strayParts()).toBe(1);
+    coming.drop();
+    expect(w.strayParts()).toBe(0);
+  });
 });
