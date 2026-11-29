@@ -9,41 +9,7 @@
     <meta name="color-scheme" content="light dark" />
   </head>
   <body>
-    <header class="bar">
-      <h1 class="source-name">Lightbox</h1>
-      <div class="group" role="group" aria-label="Scheme">
-        <button type="button" data-schemes="light" aria-pressed="true">Light</button>
-        <button type="button" data-schemes="dark" aria-pressed="false">Dark</button>
-        <button type="button" data-schemes="light+dark" aria-pressed="false">Both</button>
-      </div>
-      <button type="button" data-action="comment" aria-pressed="false" disabled>Comment</button>
-      <button type="button" data-action="pins" aria-pressed="false" hidden>Pins</button>
-      <span class="spacer"></span>
-      <p class="status" role="status" aria-live="polite">Loading…</p>
-      <span class="zoom" aria-label="Zoom"></span>
-      <button type="button" data-action="fit">Fit</button>
-    </header>
-    <main class="viewport">
-      <div class="world"></div>
-      <form class="open-source" hidden>
-        <h2>Open scenes</h2>
-        <p>The URL of a scene source: it serves <code>lightbox.json</code> and the pages it lists.</p>
-        <label>Source URL <input type="url" name="url" placeholder="https://example.com/scenes/" required /></label>
-        <button type="submit">Open</button>
-      </form>
-      <form class="draft" hidden>
-        <p class="draft-where"></p>
-        <textarea name="comment" rows="3" placeholder="What should change here?" aria-label="Comment"></textarea>
-        <div class="draft-actions">
-          <button type="button" data-action="cancel">Cancel</button>
-          <button type="submit">Send</button>
-        </div>
-      </form>
-    </main>
-    <aside class="pins-panel" aria-label="Pins" hidden>
-      <h2>Pins</h2>
-      <div class="pins-list"></div>
-    </aside>
-    <script type="module" src="/src/main.ts"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

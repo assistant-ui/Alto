@@ -1,404 +1,77 @@
-/* appOS's tokens (src/styles.css in the shell). */
-:root {
-  --bg: #ffffff;
-  --fg: #0a0a0a;
-  --muted: #6b6b6b;
-  --border: #e6e6e6;
-  --subtle: #fafafa;
-  --canvas: #f2f2f3;
-  --accent: #f43f5e;
-  --done: #16a34a;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a0a0a;
-    --fg: #ededed;
-    --muted: #8f8f8f;
-    --border: #262626;
-    --subtle: #111111;
-    --canvas: #161618;
-  }
-}
-* {
-  box-sizing: border-box;
-}
-html,
-body {
-  margin: 0;
-  height: 100%;
-  overflow: hidden;
-  background: var(--canvas);
-  color: var(--fg);
-  font: 14px/1.4 var(--sans);
-}
-body {
-  display: grid;
-  grid-template-rows: auto 1fr;
-  grid-template-columns: 1fr auto;
-}
-button {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg);
-  color: var(--fg);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-button[aria-pressed="true"] {
-  background: var(--fg);
-  color: var(--bg);
-  border-color: var(--fg);
-}
-.bar {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-  min-width: 0;
-}
-.bar h1 {
-  margin: 0 6px 0 0;
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.group {
-  display: flex;
-  gap: 2px;
-}
-.spacer {
-  flex: 1;
-}
-.status {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.zoom {
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  min-width: 3.5em;
-  text-align: right;
-}
-@media (max-width: 640px) {
-  .bar {
-    flex-wrap: wrap;
-  }
-  .status {
-    order: 10;
-    flex-basis: 100%;
-  }
-}
+/* Lightbox's look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. Below, only
+   the canvas, which main.tsx draws straight into the DOM. */
+@import "appos-ui/styles.css";
 
-/* The canvas */
+/* The canvas. Not a scroll container: a scene page focusing its own input mustn't scroll it. */
 .viewport {
-  position: relative;
-  /* Not a scroll container: a scene page focusing its own input mustn't scroll the canvas. */
-  overflow: clip;
-  touch-action: none;
-  cursor: grab;
-  min-width: 0;
+  @apply cursor-grab touch-none overflow-clip;
 }
 .viewport.dragging {
-  cursor: grabbing;
+  @apply cursor-grabbing;
 }
 .commenting .viewport,
 .commenting .hit {
-  cursor: crosshair;
+  @apply cursor-crosshair;
 }
 .world {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
+  @apply absolute top-0 left-0 origin-top-left;
   --inv: 1;
 }
 .section-title {
-  position: absolute;
-  /* About 22px on screen, within reason. */
+  /* About 22px on screen, within reason; grows up from the middle of its header. */
+  @apply absolute -translate-y-full font-semibold leading-none tracking-tight whitespace-nowrap;
   font-size: clamp(64px, calc(22px * var(--inv)), 300px);
-  line-height: 1;
-  /* Grows up from the middle of its header. */
-  transform: translateY(-100%);
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  white-space: nowrap;
 }
 .frame {
-  position: absolute;
-  background: var(--bg);
-  border-radius: 6px;
-  box-shadow:
-    0 0 0 1px var(--border),
-    0 8px 24px rgb(0 0 0 / 0.08);
+  @apply absolute rounded-md bg-background shadow-[0_0_0_1px_var(--border),0_8px_24px_rgb(0_0_0/0.08)];
 }
+/* A dark frame's page before it draws. */
 .frame[data-scheme="dark"] {
-  background: #0a0a0a;
+  background: oklch(0.145 0 0);
 }
 .frame iframe {
-  position: absolute;
-  inset: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
+  @apply absolute inset-0 rounded-md border-0 bg-transparent;
 }
 .frame-label {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 8px);
-  display: flex;
-  align-items: baseline;
-  gap: 0.3em;
   /* About 12px on screen, but never wider than a frame's gap allows. */
+  @apply absolute bottom-[calc(100%+8px)] left-0 flex items-baseline gap-[0.3em] overflow-hidden leading-[1.1] whitespace-nowrap text-muted-foreground;
   font-size: clamp(20px, calc(12px * var(--inv)), 100px);
-  line-height: 1.1;
-  overflow: hidden;
-  color: var(--muted);
-  white-space: nowrap;
 }
 .frame-label strong {
-  color: var(--fg);
-  font-weight: 600;
+  @apply font-semibold text-foreground;
 }
 .frame-pins {
-  color: var(--accent);
+  @apply text-rose-500;
 }
 .placeholder {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 48px;
-  color: var(--muted);
-  text-align: center;
-  padding: 24px;
+  @apply absolute inset-0 grid place-items-center p-6 text-center text-5xl text-muted-foreground;
 }
 .frame[data-ready] .placeholder {
-  display: none;
+  @apply hidden;
 }
 .frame[data-loaded]:not([data-ready]) .placeholder::after {
   content: "…";
 }
 .hit {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
+  @apply absolute inset-0 z-1;
 }
 .frame.using {
   box-shadow:
-    0 0 0 calc(3px * var(--inv)) #3b82f6,
+    0 0 0 calc(3px * var(--inv)) var(--brand),
     0 8px 24px rgb(0 0 0 / 0.08);
 }
 .frame.using .hit {
-  display: none;
+  @apply hidden;
 }
 
-/* Pins, the same size on screen at any zoom */
+/* Pins, the same size on screen at any zoom. */
 .pin {
-  position: absolute;
-  z-index: 2;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  margin: -11px 0 0 -11px;
-  border-radius: 50% 50% 50% 0;
-  border: 2px solid #fff;
-  background: var(--accent);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  @apply absolute z-2 -mt-[11px] -ml-[11px] size-[22px] cursor-pointer rounded-[50%_50%_50%_0] border-2 border-white bg-rose-500 p-0 shadow-[0_1px_4px_rgb(0_0_0/0.35)];
   transform: scale(var(--inv));
-  cursor: pointer;
 }
 .pin.done {
-  background: var(--done);
+  @apply bg-emerald-600;
 }
 .pin.pending {
-  pointer-events: none;
-  opacity: 0.8;
-}
-
-/* The comment draft */
-.draft {
-  position: absolute;
-  z-index: 10;
-  width: 320px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
-  cursor: auto;
-}
-.draft-where {
-  margin: 0 0 6px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.draft textarea {
-  width: 100%;
-  resize: vertical;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--subtle);
-  color: var(--fg);
-  font: inherit;
-}
-.draft-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 6px;
-}
-.draft button[type="submit"] {
-  background: var(--fg);
-  color: var(--bg);
-  border-color: var(--fg);
-}
-
-/* No source yet */
-.open-source {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  width: min(440px, calc(100% - 32px));
-  height: fit-content;
-  padding: 20px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg);
-  cursor: auto;
-}
-.open-source h2 {
-  margin: 0 0 6px;
-  font-size: 16px;
-}
-.open-source p {
-  margin: 0 0 12px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.open-source label {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--muted);
-  margin-bottom: 10px;
-}
-.open-source input {
-  height: 32px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--subtle);
-  color: var(--fg);
-  font: inherit;
-}
-
-/* Pins, by scene */
-.pins-panel {
-  grid-row: 2;
-  grid-column: 2;
-  width: 320px;
-  overflow: auto;
-  border-left: 1px solid var(--border);
-  background: var(--bg);
-  padding: 12px;
-}
-.pins-panel[hidden] {
-  display: none;
-}
-@media (max-width: 640px) {
-  .pins-panel {
-    position: fixed;
-    inset: auto 0 0 0;
-    width: auto;
-    max-height: 55%;
-    border-left: 0;
-    border-top: 1px solid var(--border);
-    z-index: 20;
-  }
-}
-.pins-panel h2 {
-  margin: 0 0 10px;
-  font-size: 14px;
-}
-.pin-scene h3 {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 14px 0 6px;
-  font-size: 13px;
-}
-.pin-scene .surface {
-  color: var(--muted);
-  font-weight: 400;
-}
-.pin-scene ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-.pin-item {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  cursor: pointer;
-}
-.pin-item:hover {
-  background: var(--subtle);
-}
-.pin-item .comment {
-  margin: 0 0 6px;
-  font-size: 13px;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.pin-item .meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.pin-item a {
-  color: inherit;
-  margin-left: auto;
-}
-.state {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-  font-weight: 500;
-}
-.state.done {
-  background: color-mix(in srgb, var(--done) 14%, transparent);
-  color: var(--done);
-}
-.empty {
-  color: var(--muted);
-  font-size: 13px;
+  @apply pointer-events-none opacity-80;
 }
