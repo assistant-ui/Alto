@@ -26,6 +26,8 @@
 // as the caller. Its state is empty: the items live in the file's SQLite (items.ts) and the page reads them over REST.
 // Events live there too (appos-statewire's mcpEventStore), so a cursor resumes after the LiveWorker restarts or
 // upgrades. A post or a mark names its caller (`by`), so the MCP session that made it doesn't hear it back.
+// A change made while this server isn't built (it is built on the file's first MCP request, and a restart or an
+// upgrade starts the file without it), a migration's too, waits in the file's SQLite and goes out once it is (index.ts).
 //
 // Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
@@ -108,7 +110,7 @@ const HarvestHost = resource((file: HarvestFile) => {
   useEffect(() => file.onPosted((item, by) => emit(item, by && { by })), [file, emit]);
   const marked = useMcpEvent({
     description: `An item's status was set, on the page, through the file's webhook URL or with mark, or Harvest put it back to New (in-progress an hour with no mark, or a snooze over: changedBy "harvest"): the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters, and from, the status before.`,
-    payload: { ...ITEM, properties: { ...ITEM.properties, from: { type: "string", enum: STATES, description: "Its status before." } }, required: [...ITEM.required, "from"] },
+    payload: { ...ITEM, properties: { ...ITEM.properties, from: { type: "string", enum: [...STATES, "keep"], description: "Its status before (keep: an item kept before Keep went away, back in New)." } }, required: [...ITEM.required, "from"] },
   });
   const { emit: emitMarked } = marked;
   useEffect(() => file.onMarked((item, by) => emitMarked(item, by && { by })), [file, emitMarked]);
