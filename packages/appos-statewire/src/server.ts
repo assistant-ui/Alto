@@ -3,8 +3,8 @@
 //
 //   #host?: (request: Request) => Promise<Response>;
 //   #serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env))(request); }
-//   onMcp(request) { return this.#serve(request); }                  // agents: the file's address + /mcp
-//   fetch(request) { if (path.startsWith("/sw/")) return this.#serve(request); … }   // the page: Statewire's stream
+//   onMcp(request) { return this.#serve(request); }    // agents: the file's address + /mcp
+//   fetch(request) { return this.#serve(request); }    // the page: /sw, Statewire's stream and frames; else 404
 //
 // One host instance is the file. The page attaches to its state at /sw (cloudTransport, in appos-statewire/client),
 // and agents reach its MCP server (statewire/mcp's useMcpServer, declared by the manifest's appos.mcp) at /mcp.
@@ -81,15 +81,17 @@ const AT = "/file/this";
 
 /**
  * The file's Statewire host as one fetch handler: its state for the page at /sw/stream and /sw/frames (Statewire over
- * HTTP, cloudTransport), and its MCP server (useMcpServer) for every other request, which is onMcp's. Who calls is the
- * person the platform verified (appOSStatewireOptions: `this.caller.auth` is AppOSAuth), and a page's attach comes
- * only from the shell's origins. Build it once per LiveWorker, on its first request (env.appos is ready then).
+ * HTTP, cloudTransport), and its MCP server (useMcpServer) at /mcp, which is onMcp's request; any other path is 404.
+ * Who calls is the person the platform verified (appOSStatewireOptions: `this.caller.auth` is AppOSAuth), and a page's
+ * attach comes only from the shell's origins. Build it once per LiveWorker, on its first request (env.appos is ready
+ * then).
  */
 export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown): (request: Request) => Promise<Response> {
   const handler = statewire({ hosts: { "/file": () => host() }, ...appOSStatewireOptions(env) });
-  return (request) => {
+  return async (request) => {
     const url = new URL(request.url);
-    const sub = url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : "/mcp";
+    const sub = url.pathname === "/mcp" ? "/mcp" : url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : undefined;
+    if (sub === undefined) return Response.json({ error: "not-found", message: "Not found." }, { status: 404 });
     return handler(new Request(new URL(`${AT}${sub}${url.search}`, url), request));
   };
 }

@@ -107,23 +107,28 @@ const { open, url } = await appos.requestOpenWeb(); // for the file this frame r
 
 ## Sync with Statewire
 
-For shared state, use Statewire through `appos-statewire`. The LiveWorker is a Statewire host stored in its SQLite, and the app gets live state and typed commands. The Draw example (`examples/draw`) is built this way. Who may attach is already wired: the user `env.appos.passport` names, from a page on one of `env.appos.origins` or from no page at all (a CLI).
+For shared state, use Statewire through `appos-statewire`. Each file is one Statewire host: the page gets live state and typed commands, and agents get the same host's MCP server ([MCP](#mcp)). The data lives in the LiveWorker's own SQLite, and the host's state is what the page shows. The baseline app (`apps/baseline`) is built this way, and every new app starts as a copy of it (`pnpm app:new <name>`). Who may attach is already wired: the user `env.appos.passport` names, from a page on one of `env.appos.origins` or from no page at all (a CLI or an agent).
 
 ```js
 // backend.js
-import { StatewireLiveWorker, durable } from "appos-statewire/server";
-const BoardHost = resource((restored) => {
-  const [state] = useStatewireState(() => restored ?? { strokes: [] });
+import { mcpEventStore, statewireFile } from "appos-statewire/server";
+const NotesHost = resource((file) => {
+  const [state] = useStatewireState(() => ({ notes: file.all() }));
   const commands = useStatewireCommands({
-    add(stroke) { state.strokes.push({ ...stroke, by: this.caller.auth.user }); },
+    add(text) { state.notes.push(file.add(text)); },
   });
-  return durable(state, commands);
+  const mcp = useMcpServer({ state, commands }, { name: "notes", tools: { /* … */ }, eventStore: mcpEventStore(file.sql) });
+  return { state, commands, mcp };
 });
-export class Board extends StatewireLiveWorker((restored) => BoardHost(restored)) {}
+export class Notes extends DurableObject {
+  #serve(request) { return (this.host ??= statewireFile(() => NotesHost(new Store(this.ctx.storage.sql)), this.env))(request); }
+  onMcp(request) { return this.#serve(request); }   // agents: <file>/mcp
+  fetch(request) { return this.#serve(request); }   // the page: /sw (any other path is 404)
+}
 
 // the app
 import { cloudTransport } from "appos-statewire/client";
-const { state, commands } = useStatewire({ transport: cloudTransport(board) });
+const { state, commands } = useStatewire({ transport: cloudTransport(notes) });
 ```
 
 ## Versions

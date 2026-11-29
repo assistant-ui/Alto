@@ -27,8 +27,8 @@ export class Baseline extends DurableObject {
     return this.#serve(request);
   }
 
-  async fetch(request: Request): Promise<Response> {
-    if (new URL(request.url).pathname.startsWith("/sw/")) return this.#serve(request);
-    return Response.json({ error: "not-found", message: "Not found." }, { status: 404 });
+  /** The page's door: /sw, the host's state and commands (any other path is 404). */
+  fetch(request: Request): Promise<Response> {
+    return this.#serve(request);
   }
 }
