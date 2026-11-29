@@ -14,8 +14,8 @@ import vm from "node:vm";
 import { zlibSync } from "fflate";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { FETCH } from "../../apps/codestorage/backend/fetch";
-import { GIT_PUSH_MAX, GIT_PUSH_SMALL } from "../../apps/codestorage/backend/body";
-import { HEAVY, heavy, largePushes, sending } from "../../apps/codestorage/backend/gate";
+import { GIT_PUSH_MAX } from "../../apps/codestorage/backend/body";
+import { HEAVY, heavy, pushes, sending } from "../../apps/codestorage/backend/gate";
 import { keptBytes, PackObjects, READ, ReadTooMuch, TYPE_FILL } from "../../apps/codestorage/backend/objects";
 import { CHECKPOINT } from "../../apps/codestorage/backend/reach";
 import { Sha1 } from "../../apps/codestorage/backend/sha1";
@@ -267,15 +267,15 @@ describe("a history with a file past what's held whole (assistant-ui's 17.4 MB d
     return { src, before, tip: text(src, "rev-parse", "HEAD") };
   }
 
-  it("is pushed in a push past GIT_PUSH_SMALL (the isolate's one place for it), cloned back whole, and its pages answer", { timeout: 60_000 }, async () => {
+  it("is pushed, cloned back whole, and its pages answer", { timeout: 60_000 }, async () => {
     const { src, before, tip } = withBig(17_412_537);
     const w = liveWorker();
     expect(await push(w, src, ZERO_OID, before, [])).toContain("ok refs/heads/main");
-    // The push that failed: a 16.6 MB pack, past the 12 MB a push brought, holding a blob past the 16 MB one could.
+    // The push that failed once: a 16.6 MB pack holding a blob past the 16 MB one could.
     const report = await push(w, src, before, tip, [before]);
     expect(report).toContain("unpack ok");
     expect(report).toContain("ok refs/heads/main");
-    expect(largePushes.size).toBe(0);
+    expect(pushes.size).toBe(0);
     // A clone gets it as it's stored, a part at a time (never its 17 MB entry whole, nor copies of it), and stock git
     // finds the history whole. What's alive past what was before, less the isolate's caches and what's been taken in.
     let taken = 0;
@@ -355,18 +355,69 @@ describe("a history with a file past what's held whole (assistant-ui's 17.4 MB d
     expect(langs.find((l) => l.name === "JavaScript")?.bytes).toBe(OBJECT_MAX_PLUS);
   });
 
-  it("a push past GIT_PUSH_SMALL while another holds the place, or past GIT_PUSH_MAX: refused in git's words, nothing moved", { timeout: 60_000 }, async () => {
-    const { src, before, tip } = withBig(GIT_PUSH_SMALL + MB);
+  it("a push's pack streams into storage as it comes: a 64 MB one holds a fraction of it, and is cloned back whole", { timeout: 120_000 }, async () => {
+    const src = history(2);
+    const before = text(src, "rev-parse", "HEAD");
+    for (let i = 0; i < 8; i++) writeFileSync(join(src, `big-${i}.bin`), randomBytes(8 * MB));
+    sh(src, ["add", "."]);
+    sh(src, ["commit", "-q", "-m", "64 MB"]);
+    const tip = text(src, "rev-parse", "HEAD");
     const w = liveWorker();
     expect(await push(w, src, ZERO_OID, before, [])).toContain("ok refs/heads/main");
-    const other = largePushes.now("someone else")!;
+    const pack = new Uint8Array(sh(src, ["pack-objects", "--revs", "--stdout", "-q", "--delta-base-offset"], `${tip}\n^${before}\n`));
+    expect(pack.byteLength).toBeGreaterThan(64 * MB);
+    const head = concat([pkt(`${before} ${tip} refs/heads/main\0report-status\n`), FLUSH]);
+    // Sent a megabyte at a time, as a request's body comes. What's alive past what was before (the pack here, held by
+    // the test, among it), less the isolate's caches, looked at as each part is stored and as each is read back.
+    const alive = () => process.memoryUsage().heapUsed + process.memoryUsage().arrayBuffers - keptBytes();
+    gc();
+    const base = alive();
+    let peak = 0;
+    let looks = 0;
+    const look = () => {
+      if (looks++ % 4) return;
+      gc();
+      peak = Math.max(peak, alive() - base);
+    };
+    const write = SqlFs.prototype.writePartSync;
+    const read = SqlFs.prototype.partSync;
+    SqlFs.prototype.writePartSync = function (this: SqlFs, ...args: Parameters<typeof write>) {
+      look();
+      return write.apply(this, args);
+    };
+    SqlFs.prototype.partSync = function (this: SqlFs, ...args: Parameters<typeof read>) {
+      look();
+      return read.apply(this, args);
+    };
+    let report: string;
     try {
-      const busy = await push(w, src, before, tip, [before]);
-      expect(busy).toContain(`unpack CodeStorage is taking in another push over ${GIT_PUSH_SMALL / MB} MB here: try again in a moment.`);
-      expect(busy).toContain("ng refs/heads/main busy");
+      let at = -1;
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          if (at < 0) c.enqueue(head);
+          else if (at < pack.byteLength) c.enqueue(pack.slice(at, at + MB));
+          else c.close();
+          at = at < 0 ? 0 : at + MB;
+        },
+      });
+      report = await (await w.call("/git-receive-pack", { method: "POST", body, duplex: "half" } as RequestInit)).text();
     } finally {
-      other();
+      SqlFs.prototype.writePartSync = write;
+      SqlFs.prototype.partSync = read;
     }
+    expect(report).toContain("unpack ok");
+    expect(report).toContain("ok refs/heads/main");
+    // Held whole, it would be 64 MB and more; streamed, it's a few parts and what indexing an 8 MB object holds.
+    expect(looks).toBeGreaterThan(128);
+    expect(peak).toBeLessThan(40 * MB);
+    // In storage whole: one pack file, its parts all a file's.
+    expect(w.rows(`SELECT COUNT(*) AS n FROM git_parts WHERE path NOT IN (SELECT path FROM git_files)`)[0]!.n).toBe(0);
+    const clone = await fetchPack(w, [tip]);
+    expect(clone.error).toBe("");
+    expect(gitTakes(clone.pack).oids).toEqual(objectsOf(src, tip));
+  });
+
+  it("a push past GIT_PUSH_MAX: refused in git's words, nothing moved, nothing kept", { timeout: 120_000 }, async () => {
     const huge = withBig(GIT_PUSH_MAX + MB);
     const w2 = liveWorker();
     expect(await push(w2, huge.src, ZERO_OID, huge.before, [])).toContain("ok refs/heads/main");
@@ -374,7 +425,8 @@ describe("a history with a file past what's held whole (assistant-ui's 17.4 MB d
     expect(big).toContain(`unpack this push is over ${GIT_PUSH_MAX / MB} MB, the most one may bring here: push fewer commits at a time`);
     expect(big).toContain("ng refs/heads/main too big");
     expect(((await (await w2.call("/api/refs")).json()) as { branches: Record<string, string> }).branches.main).toBe(huge.before);
-    expect(largePushes.size).toBe(0);
+    expect(w2.rows(`SELECT COUNT(*) AS n FROM git_parts WHERE path NOT IN (SELECT path FROM git_files)`)[0]!.n).toBe(0);
+    expect(pushes.size).toBe(0);
   });
 });
 

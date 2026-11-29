@@ -13,8 +13,7 @@ import { durableSql } from "./durable-sql";
 import v8 from "node:v8";
 import vm from "node:vm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { GIT_PUSH_SMALL } from "../../apps/codestorage/backend/body";
-import { BUSY, Gate, HEAVY, heavy, largePushes, negotiations, pushes, sending, Slots } from "../../apps/codestorage/backend/gate";
+import { BUSY, Gate, HEAVY, heavy, negotiations, pushes, sending, Slots } from "../../apps/codestorage/backend/gate";
 import { MADE_KEPT, PARTS_KEPT } from "../../apps/codestorage/backend/objects";
 import { SqlFs } from "../../apps/codestorage/backend/sqlfs";
 import { concat, DELIM, FLUSH, PKT_LINES_MAX, pkt, readLines } from "../../apps/codestorage/backend/smart-http";
@@ -68,7 +67,9 @@ function liveWorker(db = new DatabaseSync(":memory:"), user = "ada") {
   /** Parts kept, and the uploads they're of. */
   const uploads = () => rows(`SELECT n FROM uploads`).length;
   const uploadIds = () => rows(`SELECT DISTINCT id FROM uploads ORDER BY id`).map((r) => r.id as string);
-  return { db, call, gitFiles, uploads, uploadIds };
+  /** Parts no file holds: a pack being taken in, or one left behind. */
+  const strayParts = () => rows(`SELECT COUNT(*) AS n FROM git_parts WHERE path NOT IN (SELECT path FROM git_files)`)[0]!.n;
+  return { db, call, gitFiles, uploads, uploadIds, strayParts };
 }
 
 /** Sends `bytes` up in parts of 1 MB under `id`, as the app does; each part's status. */
@@ -90,17 +91,17 @@ function bundleOf(size: number): Uint8Array {
 }
 
 describe("an upload it can't take in whole", () => {
-  it("a bundle past what a push brings without the place for a large one: refused, its parts gone, nothing written; one under it fills the repository", async () => {
+  it("a bundle past 12 MB (held whole while it's taken in): refused, its parts gone, nothing written; one under it fills the repository", async () => {
     const { call, gitFiles, uploads } = liveWorker();
     expect(await (await call("/api/refs")).json()).toMatchObject({ head: "main", branches: {} });
     const empty = gitFiles();
     // Its parts go up (each is 1 MB); the bundle is refused when it's to be taken in, before its parts are joined.
-    const big = bundleOf(GIT_PUSH_SMALL + 64 * 1024);
-    expect(big.byteLength).toBeGreaterThan(GIT_PUSH_SMALL);
+    const big = bundleOf(12 * MB + 64 * 1024);
+    expect(big.byteLength).toBeGreaterThan(12 * MB);
     expect((await upload(call, "bundle-big", big)).every((s) => s === 200)).toBe(true);
     const refused = await call("/api/upload/bundle-big/bundle", { method: "POST" });
     expect(refused.status).toBe(413);
-    expect(await refused.json()).toEqual({ error: "too-big", message: "A bundle is at most 12 MB here. Clone it and push its history with git, a part at a time." });
+    expect(await refused.json()).toEqual({ error: "too-big", message: "A bundle is at most 12 MB here. Clone it and push its history with git." });
     expect(uploads()).toBe(0);
     expect(gitFiles()).toEqual(empty);
     expect(await (await call("/api/refs")).json()).toMatchObject({ branches: {} });
@@ -723,25 +724,25 @@ describe("pkt-lines past PKT_LINES_MAX (from the review of AUI-483)", () => {
   }, 60_000);
 });
 
-describe("the place for a large push (from the review of AUI-483)", () => {
+describe("a push cut off as its pack streams in", () => {
   const limits = { ...HEAVY };
   afterEach(() => Object.assign(HEAVY, limits));
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  it("once a push holds it, the rest of its body must come within HEAVY.largeBodyMs: a slow one is refused and gives it back", async () => {
-    HEAVY.largeBodyMs = 300;
+  it("past HEAVY.bodyMs, a slow one is refused in git's words, gives its place back, and what came of its pack goes", async () => {
+    HEAVY.bodyMs = 300;
     const commands = concat([pkt(`${ZERO_OID} ${"1".repeat(40)} refs/heads/main\0report-status\n`), FLUSH]);
     let sent = 0;
-    // Fast to just past GIT_PUSH_SMALL, then 64 KB every 100 ms: would hold the place a minute for each 40 MB more.
+    // A pack's start, 3 MB fast (three parts stored), then 64 KB every 100 ms.
     const slow = new ReadableStream<Uint8Array>(
       {
         async pull(c) {
           if (!sent) {
-            c.enqueue(commands);
+            c.enqueue(concat([commands, new TextEncoder().encode("PACK")]));
             sent = commands.byteLength;
             return;
           }
-          const fast = sent < GIT_PUSH_SMALL + MB;
+          const fast = sent < 3 * MB;
           if (!fast) await sleep(100);
           const part = new Uint8Array(fast ? MB : 64 * 1024);
           sent += part.byteLength;
@@ -750,12 +751,14 @@ describe("the place for a large push (from the review of AUI-483)", () => {
       },
       { highWaterMark: 0 },
     );
+    const w = liveWorker(undefined, "mallory");
     const t = performance.now();
-    const res = await liveWorker(undefined, "mallory").call("/git-receive-pack", { method: "POST", body: slow, duplex: "half" } as RequestInit);
+    const res = await w.call("/git-receive-pack", { method: "POST", body: slow, duplex: "half" } as RequestInit);
     const said = new TextDecoder().decode(new Uint8Array(await res.arrayBuffer()));
-    expect(said).toContain(`unpack the push took more than 0.3 s to arrive past ${GIT_PUSH_SMALL / MB} MB. Push fewer commits at a time.`);
+    expect(said).toContain("unpack the push took more than 0.3 s to arrive. Push again.");
     expect(said).toContain("ng refs/heads/main too slow");
     expect(performance.now() - t).toBeLessThan(2000);
-    expect([largePushes.size, pushes.size]).toEqual([0, 0]);
+    expect(pushes.size).toBe(0);
+    expect(w.strayParts()).toBe(0);
   }, 30_000);
 });

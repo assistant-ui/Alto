@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { createGzip } from "node:zlib";
-import { GIT_PUSH_MAX, GIT_PUSH_SMALL } from "../../apps/codestorage/backend/body";
+import { GIT_PUSH_MAX } from "../../apps/codestorage/backend/body";
 import { connect } from "./agent";
 import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Cli, Frame, Shell } from "./client";
@@ -286,18 +286,18 @@ test("the app's own calls: commit uploaded files with compare-and-swap, read the
   expect(out.split("\t")[0]).toBe(first.body.oid);
 });
 
-test("a bundle past what a push brings without the place for a large one is refused when it's to be taken in, with nothing written", async () => {
+test("a bundle past 12 MB (held whole while it's taken in) is refused when it's to be taken in, with nothing written", async () => {
   test.setTimeout(120_000);
   const { owner, repo } = await setUp();
   // A history of one file of random bytes (it doesn't compress), just past the limit once bundled.
   const a = join(dir, `bundle-${uniq()}`);
   git(dir, "init", "-q", a);
-  writeFileSync(join(a, "data.bin"), randomBytes(GIT_PUSH_SMALL));
+  writeFileSync(join(a, "data.bin"), randomBytes(12 * MB));
   git(a, "add", ".");
   git(a, "commit", "-qm", "Data");
   git(a, "bundle", "create", "-q", "repo.bundle", "--all");
   const bundle = new Uint8Array(readFileSync(join(a, "repo.bundle")));
-  expect(bundle.byteLength).toBeGreaterThan(GIT_PUSH_SMALL);
+  expect(bundle.byteLength).toBeGreaterThan(12 * MB);
   // Its parts go up, as the app sends them; then the bundle is refused, before its parts are joined.
   const up = `big-${uniq()}`;
   for (let i = 0, n = 0; i < bundle.byteLength; i += MB, n++) {
@@ -305,7 +305,7 @@ test("a bundle past what a push brings without the place for a large one is refu
   }
   const m = await memoryDuring(() => owner.json(`${repo}/api/upload/${up}/bundle`, { method: "POST" }));
   expect(m.result.status).toBe(413);
-  expect(m.result.body).toEqual({ error: "too-big", message: `A bundle is at most ${GIT_PUSH_SMALL / MB} MB here. Clone it and push its history with git, a part at a time.` });
+  expect(m.result.body).toEqual({ error: "too-big", message: "A bundle is at most 12 MB here. Clone it and push its history with git." });
   // Nothing was written: the repository is as empty as it was, and its parts are gone (asking again finds none).
   expect((await owner.json(`${repo}/api/refs`)).body).toMatchObject({ head: "main", branches: {} });
   const again = await owner.json(`${repo}/api/upload/${up}/bundle`, { method: "POST" });
@@ -381,8 +381,8 @@ test("a gzip bomb is refused at the cap with the Worker's memory flat, to a fetc
   expect(git(b, "rev-parse", "HEAD").trim()).toBe(git(a, "rev-parse", "HEAD").trim());
 });
 
-test("a push up to the limit CodeStorage takes goes through within a Worker's memory; one past it is refused in git's words", async () => {
-  test.setTimeout(120_000);
+test("a push up to the limit CodeStorage takes, past 100 MB, goes through within a Worker's memory; one past it is refused in git's words", async () => {
+  test.setTimeout(600_000);
   const { url, token, owner, repo } = await setUp();
   const remote = withToken(url, token);
   const a = join(dir, `big-${uniq()}`);
@@ -395,11 +395,14 @@ test("a push up to the limit CodeStorage takes goes through within a Worker's me
     git(a, "commit", "-qm", prefix);
   };
   fill("near", GIT_PUSH_MAX - MB);
-  const m = await memoryDuring(() => run("git", ["-c", "credential.helper=", "push", "-q", remote, "main"], { cwd: a, env: GIT_ENV }));
+  const pack = execFileSync("git", ["pack-objects", "--revs", "--stdout", "-q"], { cwd: a, env: GIT_ENV, input: "HEAD\n", maxBuffer: 256 * MB }).byteLength;
+  expect(pack, "what the push carries").toBeGreaterThan(100_000_000);
+  const m = await memoryDuring(() => run("git", ["-c", "credential.helper=", "push", "-q", remote, "main"], { cwd: a, env: GIT_ENV, maxBuffer: 64 * MB }));
   expect((await owner.json(`${repo}/api/refs`)).body.branches.main).toBe(git(a, "rev-parse", "HEAD").trim());
-  // This is all of workerd (SQLite, the platform's side of the stream, the allocator): about 130 MB on a fresh stack
-  // for a 23 MB push (a 12 MB one took about 85 MB when its pack was copied twice). Loose: other tests share it.
-  expect(m.grew, `workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`).toBeLessThan(256);
+  console.log(`push of ${(pack / 1e6).toFixed(1)} MB: workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`);
+  // This is all of workerd (SQLite, the platform's side of the stream, the allocator). The pack streams into storage
+  // and is indexed from there, so it grows by far less than the pack: held whole, a 23 MB push took it up 130 MB.
+  expect(m.grew, `workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`).toBeLessThan(96);
   // One more commit whose pack is past the limit (not past what the platform lets through): refused, and main stays
   // where it was.
   const pushed = git(a, "rev-parse", "HEAD").trim();

@@ -24,7 +24,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Zlib } from "fflate";
-import { GIT_PUSH_SMALL } from "../../apps/codestorage/backend/body";
 import { BLOB_MAX } from "../../apps/codestorage/src/git";
 import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
@@ -371,8 +370,8 @@ async function atOnce(n: number, size: number) {
 
 /**
  * A whole repository imported the way a script does it, by stock git, each step timed with what git said: a push of
- * everything (git push --mirror), then its default branch in parts of at most APPOS_IMPORT_PART_MB (default: what a
- * push brings without the place for a large one), oldest first (a commit too big for one alone is pushed alone), each
+ * everything (git push --mirror), then its default branch in parts of at most APPOS_IMPORT_PART_MB (default 11.5: a
+ * real history's pack of that much is about what one push's CPU takes in, src/pack.ts PACK_BUDGET), oldest first (a commit too big for one alone is pushed alone), each
  * to that branch, until one is refused; then its tags (git push --tags), then its other branches in pushes that fit.
  * Then a clone of it all, its branches and tags checked against the repository's own.
  */
@@ -394,7 +393,7 @@ async function imported(src: string) {
   };
   const start = performance.now();
   await timed("git push --mirror", () => gitRun(src, "push", "--mirror", url));
-  const limit = Number(process.env.APPOS_IMPORT_PART_MB || (GIT_PUSH_SMALL - MB / 2) / MB) * MB;
+  const limit = Number(process.env.APPOS_IMPORT_PART_MB || 11.5) * MB;
   const head = git(src, "symbolic-ref", "HEAD").trim();
   const line = git(src, "rev-list", "--topo-order", "--reverse", head).trim().split("\n");
   const cuts = partsOf(src, line, limit);
