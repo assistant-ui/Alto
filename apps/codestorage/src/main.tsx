@@ -1,0 +1,2528 @@
+// CodeStorage on appOS: each file is one git repository. On the server (a
+// file in the appOS cloud), the file's LiveWorker holds it and is its git
+// server (backend/); this page reads and writes it there (server.ts). A file
+// from before, on this device, keeps its repository here (git.ts over
+// IndexedDB) until Move to server.
+//
+// The pages are a code host's: Code is the repository's home (its files, each
+// with the commit that last changed it, the README under them, and About on
+// the side), its folders and files; Commits lists history by day and shows a
+// commit's diff; Branches makes, switches and deletes branches; Insights
+// shows commits over time, the people and the languages; Clone gives the git
+// address and tokens; Repositories lists your repositories and the ones you opened lately (appos.files.list(),
+// recent()).
+// Edits, new files, uploads and deletes collect as changes until Commit
+// writes them as one commit.
+// Drawn with appos-ui, as nomOS and the Board are. A page is made from what it
+// reads, then shown whole (render()); its slower parts (the last commit on each
+// file, counts) fill in as they come.
+import "./buffer";
+import "./styles.css";
+import { appos, CloudError, type AppFile, type LiveWorker } from "appos-client";
+import {
+  Button,
+  cn,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Input,
+  PANEL,
+  SEGMENT,
+  SEGMENT_ON,
+  SEGMENTS,
+  Textarea,
+} from "appos-ui";
+import {
+  BookMarked,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChartColumn,
+  Cloud,
+  Code,
+  Copy,
+  Download,
+  File as FileIcon,
+  FilePlus,
+  Folder,
+  FolderUp,
+  GitBranch,
+  GitCommitHorizontal,
+  History,
+  KeyRound,
+  Laptop,
+  Pencil,
+  Plus,
+  Terminal,
+  Trash2,
+  Upload,
+  Users,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { asText, formatSize, imageType, lineDiff, type DiffLine } from "./content";
+import type { RepoFs } from "./fs";
+import { cleanPath, DEFAULT_BRANCH, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
+import { highlight } from "./highlight";
+import { filesFromPick, filesFromZip, nameFrom } from "./importer";
+import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
+import { renderMarkdown } from "./markdown";
+import { ServerRepo, type GitToken } from "./server";
+import { channel, deleteRepo, getMeta, loadDraft, loadFiles, openFs, putMeta, putMove, saveDraft, takeMove, type RepoMeta } from "./store";
+import { ago, Avatar, fullDate, plural, When } from "./ui";
+
+appos.setName("CodeStorage");
+
+type View = "code" | "history" | "branches" | "insights" | "clone" | "repos";
+/** Changes not committed yet: a path's new bytes, or null for deleted. */
+type Staged = Map<string, Uint8Array | null>;
+type Status = "added" | "modified" | "deleted";
+
+const NEW_NAME = "New repository";
+/** The name a file was given in New, if it was: not the shell's own default (the app's name, maybe numbered). */
+const typedName = (title?: string) => {
+  const name = title?.replace(/\s+/g, " ").trim().slice(0, 80);
+  return name && !/^CodeStorage( \d+)?$/.test(name) ? name : undefined;
+};
+const AUTHOR_KEY = "codestorage:author";
+const SHOW_MAX = 2 * 1024 * 1024;
+const HIGHLIGHT_MAX = 512 * 1024;
+const DIFF_MAX = 1024 * 1024;
+const MARK: Record<Status, string> = { added: "A", modified: "M", deleted: "D" };
+const README = /^readme(\.(md|markdown|mdown|txt|rst))?$/i;
+const isMarkdown = (path: string) => /\.(md|markdown|mdown)$/i.test(path);
+
+const enc = (s: string) => new TextEncoder().encode(s);
+
+let id = "dev";
+let repo: Repo<RepoFs> | ServerRepo;
+/** A repository on this device (git over IndexedDB). */
+let local: Repo<RepoFs> | undefined;
+/** A repository on the server: its LiveWorker holds it. */
+let server: ServerRepo | undefined;
+let worker: LiveWorker | undefined;
+/** Open to git from the web (appos.requestOpenWeb()), and its address once it has one. */
+let openWeb: { url?: string; since: number } | null = null;
+/** On a host other than the appOS cloud, which has no addresses yet. */
+let otherHost = false;
+/** A token just made: shown once. */
+let freshToken: string | undefined;
+let meta: RepoMeta;
+let branch = DEFAULT_BRANCH;
+let branchNames: string[] = [];
+let defaultBranch = DEFAULT_BRANCH;
+let head: string | undefined;
+/** A viewer of a shared repository reads it only. */
+let canWrite = true;
+let view: View = "code";
+let changes: Staged = new Map();
+let message = "";
+/** Where Code is: a folder ("" is the top), or a file. */
+let path = "";
+let isFile = false;
+/** Making a new file in this folder. */
+let creating: string | undefined;
+let editing = false;
+/** A file shown as plain text, or a Markdown file as its source. */
+let raw = false;
+let source = false;
+let naming = false;
+let editingAuthor = false;
+let editingDescription = false;
+/** The commit Commits shows, if one. */
+let shownCommit: string | undefined;
+/** The file or folder Commits lists the history of. */
+let historyPath: string | undefined;
+let historyIsFile = false;
+let status = "";
+let statusTimer: ReturnType<typeof setTimeout> | undefined;
+let draftTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** The page as render() last made it, and the changes under it. A new `n` is a new page, drawn fresh. */
+let page: { n: number; node: ReactNode } = { n: 0, node: null };
+let bar: { n: number; items: { path: string; status: Status }[] } | undefined;
+let started = false;
+
+const snapshot = () => ({ status, naming, view, page, bar, started, name: meta?.name ?? "", branches: branchNames.length, moved: !!meta?.movedTo });
+let shown = snapshot();
+const redraws = new Set<() => void>();
+function redraw() {
+  shown = snapshot();
+  for (const r of redraws) r();
+}
+
+function say(text: string, ms = 2400) {
+  status = text;
+  redraw();
+  clearTimeout(statusTimer);
+  if (ms) statusTimer = setTimeout(() => ((status = ""), redraw()), ms);
+}
+const fail = (e: unknown) => say(e instanceof Error ? e.message : String(e), 6000);
+
+// --- The committed tree, by folder, for the head being shown
+
+let folders = new Map<string, Promise<Map<string, Entry>>>();
+function committed(dir: string): Promise<Map<string, Entry>> {
+  let got = folders.get(dir);
+  if (!got) {
+    got = head ? repo.list(head, dir).then((es) => new Map(es.map((e) => [e.name, e]))) : Promise.resolve(new Map());
+    folders.set(dir, got);
+  }
+  return got;
+}
+const parentDir = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
+const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+
+async function isCommitted(p: string) {
+  return (await committed(parentDir(p))).get(baseName(p))?.type === "blob";
+}
+
+async function statusOf(p: string): Promise<Status | undefined> {
+  if (!changes.has(p)) return undefined;
+  if (changes.get(p) === null) return "deleted";
+  return (await isCommitted(p)) ? "modified" : "added";
+}
+
+/** Shows `next` (a branch's head commit, or none before its first). */
+function moveTo(next: string | undefined) {
+  head = next;
+  folders = new Map();
+}
+
+// --- Going places
+
+let scroller: HTMLElement | null = null;
+
+/** Changes where the page is, then shows it from the top. */
+async function go(change: () => void) {
+  change();
+  await render();
+  if (scroller) scroller.scrollTop = 0;
+}
+
+function openPath(p: string, file: boolean) {
+  void go(() => {
+    view = "code";
+    path = p;
+    isFile = file;
+    creating = undefined;
+    editing = false;
+    raw = false;
+    source = false;
+  });
+}
+
+/** A path from a link: a folder or a file, whichever the repository has there. */
+async function openLinked(p: string) {
+  if (!p) return openPath("", false);
+  const rows = await listing(parentDir(p));
+  const row = rows.find((r) => r.name === baseName(p));
+  if (!row) return say(`There is no ${p} on ${branch}.`);
+  openPath(p, !row.folder);
+}
+
+const openCommit = (oid: string) => void go(() => ((view = "history"), (shownCommit = oid)));
+
+function openHistory(p?: string, file = false) {
+  void go(() => {
+    view = "history";
+    shownCommit = undefined;
+    historyPath = p || undefined;
+    historyIsFile = file;
+  });
+}
+
+function openView(v: View) {
+  void go(() => {
+    view = v;
+    shownCommit = undefined;
+    if (v === "history") historyPath = undefined;
+    // Code goes to the repository's top, as its name does.
+    if (v === "code") {
+      path = "";
+      isFile = false;
+      creating = undefined;
+      editing = false;
+    }
+  });
+}
+
+async function switchBranch(next: string) {
+  branch = next;
+  try {
+    localStorage.setItem(`codestorage:branch:${id}`, branch);
+  } catch {
+    /* remembered for this visit only */
+  }
+  shownCommit = undefined;
+  editing = false;
+  moveTo(await repo.head(branch));
+  await render();
+}
+
+// --- Changes
+
+function draftSoon() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => void saveDraft({ id, changes: [...changes], message }).catch(fail), 300);
+}
+
+async function stage(p: string, data: Uint8Array | null) {
+  const committedFile = await isCommitted(p);
+  if (data === null && !committedFile) changes.delete(p);
+  else changes.set(p, data);
+  draftSoon();
+}
+
+async function stageText(p: string, text: string) {
+  const base = head && (await isCommitted(p)) ? await repo.read(head, p) : undefined;
+  if (base && asText(base) === text) changes.delete(p);
+  else changes.set(p, enc(text));
+  draftSoon();
+}
+
+async function undo(p: string) {
+  changes.delete(p);
+  draftSoon();
+  if (path === p) {
+    editing = false;
+    // An added file is gone with its change: show its folder.
+    if (isFile && !(await isCommitted(p))) return openPath(parentDir(p), false);
+  }
+  await render();
+}
+
+function discard() {
+  changes = new Map();
+  message = "";
+  editing = false;
+  draftSoon();
+  void render();
+}
+
+function readAuthor(): Author | undefined {
+  try {
+    const a = JSON.parse(localStorage.getItem(AUTHOR_KEY) ?? "null") as Author | null;
+    return a?.name && a.email ? a : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeAuthor(a: Author) {
+  try {
+    localStorage.setItem(AUTHOR_KEY, JSON.stringify(a));
+  } catch {
+    /* storage blocked: asked again next time */
+  }
+}
+
+let committing = false;
+/** Commits the changes; `typed` is the author asked for in the bar, else the one kept. */
+async function commit(typed?: { name: HTMLInputElement; email: HTMLInputElement }) {
+  if (committing) return;
+  const author = typed ? { name: typed.name.value.trim(), email: typed.email.value.trim() } : readAuthor();
+  if (!author?.name || !author.email) {
+    (author?.name ? typed?.email : typed?.name)?.focus();
+    return say("Add your name and email: git records them with each commit.");
+  }
+  if (!message.trim()) {
+    document.querySelector<HTMLInputElement>("[data-commit-message]")?.focus();
+    return say("Write a commit message.");
+  }
+  committing = true;
+  try {
+    const oid = await repo.commit({ branch, message, author, changes });
+    writeAuthor(author);
+    editingAuthor = false;
+    changes = new Map();
+    message = "";
+    editing = false;
+    await saveDraft({ id, changes: [], message: "" });
+    moveTo(oid);
+    say(`Committed ${oid.slice(0, 7)} to ${branch}.`);
+    await render();
+  } catch (e) {
+    fail(e);
+  } finally {
+    committing = false;
+  }
+}
+
+// --- Files in and out
+
+function pick({ accept = "", multiple = false, folder: dir = false } = {}): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = Object.assign(document.createElement("input"), { type: "file", hidden: true, accept, multiple });
+    input.webkitdirectory = dir;
+    const done = () => {
+      resolve([...(input.files ?? [])]);
+      input.remove();
+    };
+    input.addEventListener("change", done);
+    input.addEventListener("cancel", done);
+    document.body.append(input);
+    input.click();
+  });
+}
+
+function download(name: string, bytes: Uint8Array, type = "application/octet-stream") {
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
+  Object.assign(document.createElement("a"), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function stageFiles(files: Map<string, Uint8Array>, into: string, label: string) {
+  if (!files.size) return say("There were no files to add.");
+  for (const [p, data] of files) changes.set(into ? `${into}/${p}` : p, data);
+  if (!message) message = label;
+  draftSoon();
+  say(`${files.size} ${files.size === 1 ? "file" : "files"} ready to commit.`);
+  await go(() => {
+    view = "code";
+    path = into;
+    isFile = false;
+    creating = undefined;
+    editing = false;
+  });
+}
+
+/** A repository named "New repository" takes the name of what was imported into it. */
+async function nameAfter(fileName: string) {
+  const name = nameFrom(fileName);
+  if (meta.name === NEW_NAME && name) await rename(name);
+}
+
+const imports = {
+  async zip(into = "") {
+    const [file] = await pick({ accept: ".zip,application/zip" });
+    if (!file) return;
+    try {
+      await stageFiles(filesFromZip(new Uint8Array(await file.arrayBuffer())), into, `Import ${file.name}`);
+      await nameAfter(file.name);
+    } catch (e) {
+      fail(e);
+    }
+  },
+  async folder(into = "") {
+    const files = await pick({ folder: true, multiple: true });
+    if (!files.length) return;
+    const top = (files[0]!.webkitRelativePath || files[0]!.name).split("/")[0]!;
+    try {
+      // Into an empty repository the folder is the project; into a folder of one, it keeps its name.
+      await stageFiles(await filesFromPick(files, { keepTop: !!head }), into, `Import ${top}`);
+      if (!head) await nameAfter(top);
+    } catch (e) {
+      fail(e);
+    }
+  },
+  async files(into = "") {
+    const files = await pick({ multiple: true });
+    if (!files.length) return;
+    try {
+      await stageFiles(await filesFromPick(files, { keepTop: true }), into, files.length === 1 ? `Add ${files[0]!.name}` : `Add ${files.length} files`);
+    } catch (e) {
+      fail(e);
+    }
+  },
+  async bundle() {
+    const [file] = await pick({ accept: ".bundle,.git" });
+    if (!file) return;
+    try {
+      await repo.importBundle(new Uint8Array(await file.arrayBuffer()));
+      branch = await repo.defaultBranch();
+      moveTo(await repo.head(branch));
+      await nameAfter(file.name);
+      const n = (await repo.branches()).length;
+      say(`Imported ${n} ${n === 1 ? "branch" : "branches"} with their history.`);
+      await render();
+    } catch (e) {
+      fail(e);
+    }
+  },
+};
+
+async function downloadBundle() {
+  try {
+    const bytes = await repo.exportBundle();
+    if (!bytes) return say("Commit something first.");
+    const file = `${meta.name.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "") || "repository"}.bundle`;
+    download(file, bytes);
+    say(`Saved ${file}. Clone it with: git clone ${file}`, 6000);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function copy(text: string, what: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    say(`Copied the ${what}.`);
+  } catch {
+    say(`Select the ${what} and copy it.`);
+  }
+}
+
+// --- The name
+
+function nameFile(): Promise<void> {
+  document.title = meta.name;
+  redraw();
+  return appos.setTitle(meta.name).catch(() => {});
+}
+
+/** The clone address again: renaming or moving the file changes it. */
+async function readOpenWeb() {
+  const info = worker && !otherHost ? await worker.info().catch(() => null) : null;
+  if (info) openWeb = info.openWeb ?? null;
+  if (openWeb && !openWeb.url) {
+    // Open but no address yet (no handle until Home claims one): asking again claims the caller's, with no prompt.
+    const again = await appos.requestOpenWeb().catch(() => null);
+    if (again?.url) openWeb = { ...openWeb, url: again.url };
+  }
+}
+
+async function rename(name: string) {
+  const next = name.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!next || next === meta.name) return;
+  // On the server the name is the repository's (its file's title everywhere).
+  if (server) await server.setName(next);
+  meta = { ...meta, name: next };
+  await putMeta(meta);
+  // The file's name is in its address: the clone URL follows it.
+  await nameFile();
+  if (openWeb) await readOpenWeb();
+  await render();
+}
+
+function setNaming(on: boolean) {
+  naming = on;
+  redraw();
+}
+
+// --- The look: boxes, rows and marks, as class strings
+
+const PAGE = "mx-auto grid w-full max-w-7xl content-start gap-4 px-gutter pt-5 pb-10";
+const NARROW = "mx-auto grid w-full max-w-3xl content-start gap-4 px-gutter pt-5 pb-10";
+const TOOLBAR = "flex flex-wrap items-center gap-2";
+const BOX = "overflow-hidden rounded-xl border border-foreground/[0.08] bg-background shadow-xs dark:bg-foreground/[0.02]";
+const BOX_HEAD = "flex min-h-subbar flex-wrap items-center gap-2 border-b border-foreground/[0.06] bg-foreground/[0.02] px-4 py-2";
+const BOX_BODY = "p-4";
+const LIST = "divide-y divide-foreground/[0.06]";
+const ITEM = "flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5";
+const ITEM_CLICK = "cursor-pointer hover:bg-foreground/[0.03]";
+const META = "flex flex-wrap items-center gap-1.5 text-meta text-muted-foreground";
+const NOTE = "text-meta text-muted-foreground";
+const PAGE_TITLE = "text-heading";
+const LINK = "rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50";
+const SHA = "font-mono text-meta";
+const EMPTY = cn(BOX, "grid justify-items-center gap-2 px-6 py-10 text-center text-muted-foreground");
+const STATUS_TEXT: Record<Status, string> = {
+  added: "text-emerald-600 dark:text-emerald-400",
+  modified: "text-amber-600 dark:text-amber-400",
+  deleted: "text-red-600 dark:text-red-400",
+};
+const STATUS_BADGE: Record<Status, string> = {
+  added: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400",
+  modified: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  deleted: "bg-red-500/12 text-red-700 dark:text-red-400",
+};
+const BADGE = "rounded-full bg-foreground/[0.06] px-2 py-px text-caption font-medium text-muted-foreground";
+
+const summary = (c: Commit) => c.commit.message.trim().split("\n")[0] || "(no message)";
+const Grow = () => <span className="flex-1" />;
+const Dot = () => <span aria-hidden>·</span>;
+
+/** A button with only an icon; `label` names it, for screen readers and the tooltip. */
+function IconButton({ icon: Icon, label, onClick, className }: { icon: LucideIcon; label: string; onClick: () => void; className?: string }) {
+  return (
+    <Button variant="ghost" size="icon-sm" aria-label={label} title={label} onClick={onClick} className={cn("text-muted-foreground hover:text-foreground", className)}>
+      <Icon />
+    </Button>
+  );
+}
+
+/** A status: "A", "M" or "D", colored. */
+const Mark = ({ st }: { st: Status }) => (
+  <span title={st} className={cn("w-4 shrink-0 text-center font-mono text-meta font-semibold", STATUS_TEXT[st])}>
+    {MARK[st]}
+  </span>
+);
+
+const Box = ({ head, children, label, className }: { head?: ReactNode; children?: ReactNode; label?: string; className?: string }) => (
+  <section aria-label={label} className={cn(BOX, className)}>
+    {head && <div className={BOX_HEAD}>{head}</div>}
+    {children}
+  </section>
+);
+
+/** A box that says there's nothing here. */
+const Empty = ({ children }: { children: ReactNode }) => <div className={EMPTY}>{children}</div>;
+
+// --- Shared pieces
+
+/** The branch being shown, and a menu to switch, with a filter. */
+function BranchPicker() {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const list = branchNames.filter((b) => b.toLowerCase().includes(q.trim().toLowerCase()));
+  const choose = (b: string) => {
+    setOpen(false);
+    void switchBranch(b);
+  };
+  return (
+    <DropdownMenu open={open} onOpenChange={(o) => (setOpen(o), o && setQ(""))}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" title="Switch branches" className="max-w-56">
+          <GitBranch />
+          <span className="truncate font-mono">{branch}</span>
+          <ChevronDown className="text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-72">
+        <DropdownMenuLabel>Switch branches</DropdownMenuLabel>
+        <div className="px-1 pb-1">
+          <Input
+            autoFocus
+            aria-label="Find a branch"
+            placeholder="Find a branch"
+            spellCheck={false}
+            value={q}
+            className="h-control"
+            onChange={(e) => setQ(e.target.value)}
+            // Typing filters; the menu's own type-to-find and arrow keys stay out of it, Enter picks the first.
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && list[0]) choose(list[0]);
+              if (e.key !== "Escape" && e.key !== "ArrowDown" && e.key !== "Tab") e.stopPropagation();
+            }}
+          />
+        </div>
+        <div className="max-h-72 overflow-y-auto">
+          {list.map((b) => (
+            <DropdownMenuItem key={b} onSelect={() => choose(b)}>
+              {b === branch ? <Check /> : <span className="size-4" />}
+              <span className="truncate font-mono">{b}</span>
+              {b === defaultBranch && <span className={cn(BADGE, "ml-auto")}>default</span>}
+            </DropdownMenuItem>
+          ))}
+          {!list.length && <p className={cn(NOTE, "px-2 py-1.5")}>No branch matches.</p>}
+        </div>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => openView("branches")}>View all branches</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The repository's name, then each folder of `p` as a link; `tail` (an input) after them. */
+function Crumbs({ p, file, tail }: { p: string; file: boolean; tail?: ReactNode }) {
+  const segs = p ? p.split("/") : [];
+  const slash = <span className="text-muted-foreground/60">/</span>;
+  return (
+    <nav aria-label="Path" className="flex min-w-0 flex-wrap items-center gap-1 text-body">
+      <button type="button" className={cn(LINK, "font-semibold text-brand")} onClick={() => openPath("", false)}>
+        {meta.name}
+      </button>
+      {segs.map((s, i) => {
+        const last = i === segs.length - 1 && !tail;
+        return (
+          <span key={i} className="contents">
+            {slash}
+            {last ? (
+              <strong className={cn("font-semibold", file && "break-all")}>{s}</strong>
+            ) : (
+              <button type="button" className={cn(LINK, "text-brand")} onClick={() => openPath(segs.slice(0, i + 1).join("/"), false)}>
+                {s}
+              </button>
+            )}
+          </span>
+        );
+      })}
+      {tail && (
+        <>
+          {slash}
+          {tail}
+        </>
+      )}
+    </nav>
+  );
+}
+
+/** The newest commit on the branch, or the newest that changed `target`: who, what and when, and a way to the history. */
+function LatestLine({ target, file = false }: { target: string; file?: boolean }) {
+  const at = head;
+  const [last, setLast] = useState<Commit>();
+  const [count, setCount] = useState<Activity>();
+  useEffect(() => {
+    if (!at) return;
+    if (!target) void repo.activity(at).then(setCount, () => {});
+    void repo.log(branch, 1, target || undefined).then(([c]) => setLast(c), () => {});
+  }, [at, target]);
+  if (!at) return <span className="text-muted-foreground">No commits yet</span>;
+  const history = (
+    <Button variant="ghost" size="sm" className="ml-auto" title={target ? `Commits that changed ${target}` : "Every commit on this branch"} onClick={() => openHistory(target, file)}>
+      <History />
+      {target ? (
+        "History"
+      ) : count ? (
+        <span>
+          <strong>{`${count.commits.toLocaleString("en")}${count.more ? "+" : ""}`}</strong>
+          {count.commits === 1 ? " Commit" : " Commits"}
+        </span>
+      ) : (
+        "Commits"
+      )}
+    </Button>
+  );
+  if (!last) return history;
+  const a = last.commit.author;
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <Avatar name={a.name} email={a.email} />
+      <span className="shrink-0 font-medium">{a.name}</span>
+      <button type="button" className={cn(LINK, "min-w-0 truncate text-muted-foreground hover:text-foreground")} title={last.commit.message.trim()} onClick={() => openCommit(last.oid)}>
+        {summary(last)}
+      </button>
+      <Grow />
+      <span className={cn(META, "shrink-0 max-sm:hidden")}>
+        <button type="button" className={cn(LINK, SHA)} title="Open this commit" onClick={() => openCommit(last.oid)}>
+          {last.oid.slice(0, 7)}
+        </button>
+        <Dot />
+        <When ms={a.timestamp * 1000} />
+      </span>
+      {history}
+    </span>
+  );
+}
+
+// --- Code: a folder
+
+interface Row {
+  name: string;
+  path: string;
+  folder: boolean;
+  status?: Status;
+}
+
+/** A folder's rows: the committed tree with the changes laid over it, folders first. */
+async function listing(dir: string): Promise<Row[]> {
+  const rows = new Map<string, Row>();
+  for (const e of (await committed(dir)).values()) {
+    if (e.type !== "commit") rows.set(e.name, { name: e.name, path: e.path, folder: e.type === "tree" });
+  }
+  const prefix = dir ? `${dir}/` : "";
+  for (const [p, data] of changes) {
+    if (!p.startsWith(prefix)) continue;
+    const rest = p.slice(prefix.length);
+    const slash = rest.indexOf("/");
+    if (slash >= 0) {
+      const name = rest.slice(0, slash);
+      if (!rows.has(name)) rows.set(name, { name, path: prefix + name, folder: true, status: "added" });
+    } else {
+      rows.set(rest, { name: rest, path: p, folder: false, status: data === null ? "deleted" : rows.has(rest) ? "modified" : "added" });
+    }
+  }
+  return [...rows.values()].sort((a, b) => (a.folder === b.folder ? a.name.localeCompare(b.name) : a.folder ? -1 : 1));
+}
+
+function AddMenu({ dir }: { dir: string }) {
+  if (!canWrite) return null;
+  const into = dir ? ` into ${dir}/` : "";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm">
+          <Plus />
+          <span className="max-sm:hidden">Add file</span>
+          <ChevronDown className="text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto min-w-52">
+        <DropdownMenuItem onSelect={() => void go(() => (creating = dir))}>
+          <FilePlus />
+          Create new file
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void imports.files(dir)}>
+          <Upload />
+          {`Upload files${into}`}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void imports.folder(dir)}>
+          <FolderUp />
+          {`Upload a folder${into}`}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void imports.zip(dir)}>
+          <Download />
+          {`Upload a .zip${into}`}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const slugOf = (name: string) => name.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "repository";
+/** The file's address plus .git (the platform's; its name and folders percent-encoded). */
+const cloneUrl = () => openWeb?.url;
+
+/** `git clone <url>`, naming the folder when git would keep a name's %20s in it. */
+function cloneCommand(url: string) {
+  const last = url.slice(url.lastIndexOf("/") + 1).replace(/\.git$/, "");
+  if (!last.includes("%")) return `git clone ${url}`;
+  let name = last;
+  try {
+    name = decodeURIComponent(last);
+  } catch {
+    /* as it is */
+  }
+  return `git clone ${url} ${slugOf(name)}`;
+}
+
+/** Why there is no clone URL, when the repository is on the server. */
+function noCloneUrl(): string {
+  if (otherHost) return "Git reaches repositories in the appOS cloud by their address. This one is on another host, which has no addresses yet.";
+  if (openWeb) return "It gets its address when its owner next opens appOS Home.";
+  return "Not open to git from the web yet.";
+}
+
+function CloneMenu() {
+  const url = cloneUrl();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm">
+          <Code />
+          <span className="max-sm:hidden">Clone</span>
+          <ChevronDown className="opacity-70" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="grid w-80 gap-1">
+        <DropdownMenuLabel className="flex items-center gap-1.5">
+          <Terminal className="size-4" />
+          Clone with git
+        </DropdownMenuLabel>
+        <div className="grid gap-1.5 px-2 pb-1.5">
+          {url ? (
+            <>
+              <div className="flex gap-1">
+                <Input readOnly value={url} aria-label="Clone address" spellCheck={false} className="h-control font-mono text-meta" onFocus={(e) => e.target.select()} onKeyDown={(e) => e.stopPropagation()} />
+                <IconButton icon={Copy} label="Copy the clone address" onClick={() => void copy(url, "clone address")} />
+              </div>
+              <p className={NOTE}>Git asks for a password: use a git access token.</p>
+            </>
+          ) : (
+            <p className={NOTE}>{server ? noCloneUrl() : "This repository is only on this device."}</p>
+          )}
+        </div>
+        {!otherHost && <DropdownMenuItem onSelect={() => openView("clone")}>{server ? "Clone settings and tokens" : "Move it to the server to clone it"}</DropdownMenuItem>}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem title="Every branch as a git bundle: git clone it anywhere" onSelect={() => void downloadBundle()}>
+          <Download />
+          Download bundle
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Each file's and folder's last commit, filled in as they come. */
+function useLastCommits(dir: string) {
+  const at = head;
+  const [last, setLast] = useState<Awaited<ReturnType<typeof repo.lastCommits>>>({});
+  useEffect(() => {
+    if (at) void repo.lastCommits(at, dir).then(setLast, () => {});
+  }, [at, dir]);
+  return last;
+}
+
+function Files({ dir, rows }: { dir: string; rows: Row[] }) {
+  const last = useLastCommits(dir);
+  const row = (key: string, name: ReactNode, open: () => void, msg: ReactNode, time: ReactNode, st?: Status) => (
+    <li key={key} className={cn("grid min-h-row grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto] items-center gap-4 px-4 py-1.5 max-sm:grid-cols-[minmax(0,1fr)_auto]", ITEM_CLICK)} onClick={(e) => !(e.target as Element).closest("button") && open()}>
+      {name}
+      <span className={cn("min-w-0 truncate", NOTE, "max-sm:hidden")}>{msg}</span>
+      <span className={cn(NOTE, "text-right", st && "max-sm:hidden")}>{time}</span>
+    </li>
+  );
+  return (
+    <ul aria-label={dir ? `Files in ${dir}` : "Files"} className={LIST}>
+      {dir &&
+        row(
+          "..",
+          <span className="flex items-center gap-2.5">
+            <Folder className="size-4 shrink-0 fill-brand/15 text-brand" />
+            <button type="button" aria-label="Up to the parent folder" className={LINK} onClick={() => openPath(parentDir(dir), false)}>
+              ..
+            </button>
+          </span>,
+          () => openPath(parentDir(dir), false),
+          "",
+          "",
+        )}
+      {rows.map((r) => {
+        const info = r.status ? undefined : last[r.name];
+        const Icon = r.folder ? Folder : FileIcon;
+        return row(
+          r.name,
+          <span className="flex min-w-0 items-center gap-2.5">
+            <Icon className={cn("size-4 shrink-0", r.folder ? "fill-brand/15 text-brand" : "text-muted-foreground")} />
+            <button type="button" title={r.path} className={cn(LINK, "truncate", r.status && STATUS_TEXT[r.status], r.status === "deleted" && "line-through")} onClick={() => openPath(r.path, !r.folder)}>
+              {r.name}
+            </button>
+          </span>,
+          () => openPath(r.path, !r.folder),
+          r.status ? (
+            <>
+              <span className={cn("font-medium", STATUS_TEXT[r.status])}>{r.status === "added" ? "Added" : r.status === "modified" ? "Modified" : "Deleted"}</span>, not committed
+            </>
+          ) : info ? (
+            <button type="button" title={info.subject} className={cn(LINK, "hover:text-foreground")} onClick={() => openCommit(info.oid)}>
+              {info.subject || "(no message)"}
+            </button>
+          ) : (
+            ""
+          ),
+          info ? <When ms={info.time} /> : r.status ? <span className={cn("font-medium", STATUS_TEXT[r.status])}>{r.status === "added" ? "Added" : r.status === "modified" ? "Modified" : "Deleted"}</span> : "",
+          r.status,
+        );
+      })}
+    </ul>
+  );
+}
+
+async function folderView(dir: string): Promise<ReactNode> {
+  const rows = await listing(dir);
+  const root = !dir;
+  if (!rows.length && dir)
+    return (
+      <div className={PAGE}>
+        <div className={TOOLBAR}>
+          <BranchPicker />
+          <Crumbs p={dir} file={false} />
+        </div>
+        <NotHere p={dir} />
+      </div>
+    );
+  const readme = rows.find((r) => !r.folder && r.status !== "deleted" && README.test(r.name));
+  const content = (
+    <div className="grid min-w-0 content-start gap-4">
+      <div className={TOOLBAR}>
+        <BranchPicker />
+        {root ? (
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => openView("branches")}>
+            <GitBranch />
+            <span>
+              <strong className="text-foreground">{branchNames.length}</strong>
+              {branchNames.length === 1 ? " Branch" : " Branches"}
+            </span>
+          </Button>
+        ) : (
+          <Crumbs p={dir} file={false} />
+        )}
+        <Grow />
+        <AddMenu dir={dir} />
+        {root && <CloneMenu />}
+      </div>
+      <Box head={<LatestLine target={dir} />}>
+        <Files dir={dir} rows={rows} />
+      </Box>
+      {readme ? await readmeBox(readme.path) : root && canWrite && <AddReadme />}
+    </div>
+  );
+  if (!root) return <div className={PAGE}>{content}</div>;
+  return (
+    <div className={PAGE}>
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        {content}
+        <About readmePath={readme?.path} />
+      </div>
+    </div>
+  );
+}
+
+const NotHere = ({ p }: { p: string }) => (
+  <Empty>
+    <p>{`There is no ${p} on ${branch}.`}</p>
+    <Button variant="link" onClick={() => openPath("", false)}>
+      Go to the top of the repository
+    </Button>
+  </Empty>
+);
+
+/** A file's bytes: the change waiting for a commit, else the commit's. */
+async function bytesOf(p: string): Promise<Uint8Array | null | undefined> {
+  if (changes.has(p)) return changes.get(p);
+  return head ? repo.read(head, p) : undefined;
+}
+
+function markdownHooks(dir: string) {
+  return {
+    dir,
+    open: (p: string) => void openLinked(p),
+    async image(p: string) {
+      const type = imageType(p);
+      const data = type ? await bytesOf(p).catch(() => undefined) : undefined;
+      return data && type ? URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type })) : undefined;
+    },
+  };
+}
+
+/** A Markdown file, in appos-ui's prose (markdown.ts renders and sanitizes it, with its links and images). */
+function Markdown({ text, p }: { text: string; p: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.replaceChildren(renderMarkdown(text, markdownHooks(parentDir(p))));
+  }, [text, p]);
+  return <div ref={ref} className="markdown prose max-w-none px-6 pt-5 pb-7 max-sm:px-4" />;
+}
+
+async function readmeBox(p: string): Promise<ReactNode> {
+  const data = await bytesOf(p);
+  const text = data ? asText(data) : undefined;
+  if (text === undefined) return null;
+  return (
+    <Box
+      label="README"
+      head={
+        <>
+          <span className="flex items-center gap-2 font-medium">
+            <BookOpen className="size-4" />
+            README
+          </span>
+          <Grow />
+          {canWrite && <IconButton icon={Pencil} label={`Edit ${baseName(p)}`} onClick={() => void go(() => ((path = p), (isFile = true), (editing = true)))} />}
+        </>
+      }
+    >
+      {isMarkdown(p) ? <Markdown text={text} p={p} /> : <pre className="px-6 py-5 font-mono text-meta whitespace-pre-wrap">{text}</pre>}
+    </Box>
+  );
+}
+
+function startWithReadme() {
+  changes.set("README.md", enc(`# ${meta.name}\n`));
+  draftSoon();
+  void go(() => {
+    path = "README.md";
+    isFile = true;
+    editing = true;
+  });
+}
+
+const AddReadme = () => (
+  <Box className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-muted-foreground">
+    <p>Add a README to say what this repository is for and how to use it.</p>
+    <Button variant="outline" size="sm" onClick={startWithReadme}>
+      Add a README
+    </Button>
+  </Box>
+);
+
+// --- Code: About, beside the root
+
+function About({ readmePath }: { readmePath?: string }) {
+  const at = head;
+  const [desc, setDesc] = useState<string>();
+  const [editingDesc, setEditingDesc] = useState(editingDescription);
+  const [activity, setActivity] = useState<Activity | null>();
+  const [langs, setLangs] = useState<LanguageBytes[] | null>();
+  useEffect(() => {
+    void repo.description().then(setDesc, () => setDesc(""));
+    if (!at) return;
+    void repo.activity(at).then(setActivity, () => setActivity(null));
+    void repo.languages(at).then(setLangs, () => setLangs(null));
+  }, [at]);
+  const edit = (on: boolean) => ((editingDescription = on), setEditingDesc(on));
+  const save = async (text: string) => {
+    try {
+      await repo.setDescription(text);
+      editingDescription = false;
+      await render();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const counting = (got: unknown, ready: ReactNode) => (!at ? <p className={NOTE}>Counted from the first commit.</p> : got === null ? <p className={NOTE}>Couldn't count them.</p> : got === undefined ? <p className={NOTE}>Counting…</p> : ready);
+  const fact = "flex items-center gap-2 text-muted-foreground [&_svg]:size-4";
+  const people = activity?.contributors ?? [];
+  return (
+    <aside aria-label="About" className="grid content-start gap-6 lg:border-l lg:border-foreground/[0.06] lg:pl-8">
+      <section className="grid gap-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-title">About</h2>
+          {canWrite && <IconButton icon={Pencil} label="Edit the description" onClick={() => edit(true)} />}
+        </div>
+        {editingDesc ? (
+          <form
+            className="grid gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save((e.currentTarget.elements.namedItem("description") as HTMLTextAreaElement).value);
+            }}
+          >
+            <Textarea
+              autoFocus
+              name="description"
+              aria-label="Description"
+              maxLength={350}
+              rows={3}
+              placeholder="What this repository is"
+              defaultValue={desc}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                } else if (e.key === "Escape") void go(() => (editingDescription = false));
+              }}
+            />
+            <span className="flex justify-end gap-1.5">
+              <Button type="button" variant="ghost" size="sm" onClick={() => void go(() => (editingDescription = false))}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm">
+                Save
+              </Button>
+            </span>
+          </form>
+        ) : (
+          <p className="text-message">{desc || <span className="text-muted-foreground">{desc === undefined ? "" : canWrite ? "No description yet." : "No description."}</span>}</p>
+        )}
+        <ul className="grid gap-1.5">
+          {readmePath && (
+            <li>
+              <button type="button" className={cn(fact, "hover:text-foreground")} onClick={() => document.querySelector("[aria-label=README]")?.scrollIntoView({ block: "start" })}>
+                <BookOpen />
+                Readme
+              </button>
+            </li>
+          )}
+          <li>
+            <button type="button" className={cn(fact, "hover:text-foreground")} onClick={() => openHistory()}>
+              <History />
+              {activity ? `${activity.commits.toLocaleString("en")}${activity.more ? "+" : ""} ${activity.commits === 1 ? "commit" : "commits"}` : "Commits"}
+            </button>
+          </li>
+          <li>
+            <button type="button" className={cn(fact, "hover:text-foreground")} onClick={() => openView("branches")}>
+              <GitBranch />
+              {plural(branchNames.length, "branch", "branches")}
+            </button>
+          </li>
+          <li>
+            <button type="button" className={cn(fact, "hover:text-foreground")} onClick={() => openView("insights")}>
+              <Users />
+              {activity ? plural(people.length, "contributor") : "Contributors"}
+            </button>
+          </li>
+          <li className={fact}>
+            {server ? <Cloud /> : <Laptop />}
+            {server ? "On the server: git clones and pushes it" : "On this device only"}
+          </li>
+        </ul>
+      </section>
+      <section className="grid gap-3 border-t border-foreground/[0.06] pt-5">
+        <h2 className="text-title">Languages</h2>
+        {counting(langs, langs && <LanguageBar langs={langs} />)}
+      </section>
+      <section className="grid gap-3 border-t border-foreground/[0.06] pt-5">
+        <h2 className="flex items-center gap-2 text-title">
+          Contributors
+          {activity && <span className={BADGE}>{people.length}</span>}
+        </h2>
+        {counting(
+          activity,
+          activity && (
+            <>
+              <ContributorsList people={people} total={activity.commits} limit={8} />
+              {people.length > 8 && (
+                <Button variant="link" size="sm" className="justify-self-start px-0" onClick={() => openView("insights")}>
+                  {`and ${people.length - 8} more`}
+                </Button>
+              )}
+            </>
+          ),
+        )}
+      </section>
+    </aside>
+  );
+}
+
+// --- Code: a file
+
+const codeLines = (text: string) => (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+
+function CodeBlock({ text, html }: { text: string; html?: string }) {
+  const lines = codeLines(text);
+  return (
+    <div className="flex overflow-x-auto font-mono text-meta leading-5">
+      <pre aria-hidden className="sticky left-0 shrink-0 bg-background py-3 pr-3 pl-4 text-right text-muted-foreground/70 select-none dark:bg-[color-mix(in_oklch,var(--background),var(--foreground)_2%)]">
+        {lines.map((_, i) => i + 1).join("\n")}
+      </pre>
+      {html !== undefined ? <pre className="flex-1 py-3 pr-4" dangerouslySetInnerHTML={{ __html: `<code>${html}</code>` }} /> : <pre className="flex-1 py-3 pr-4"><code>{text}</code></pre>}
+    </div>
+  );
+}
+
+/** A text box for a file: ⌘S keeps it, Tab types a tab. */
+function Editor({ text, label, placeholder, onDone, autoFocus = true, ref }: { text: string; label: string; placeholder?: string; onDone: (text: string) => Promise<void>; autoFocus?: boolean; ref?: React.Ref<HTMLTextAreaElement> }) {
+  return (
+    <Textarea
+      ref={ref}
+      autoFocus={autoFocus}
+      defaultValue={text}
+      spellCheck={false}
+      aria-label={label}
+      placeholder={placeholder}
+      className="field-sizing-fixed min-h-[60vh] resize-y rounded-none border-0 px-4 py-3 font-mono text-meta leading-5 focus-visible:ring-0 dark:bg-transparent"
+      onKeyDown={(e) => {
+        const area = e.currentTarget;
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          void onDone(area.value);
+        } else if (e.key === "Tab" && !e.shiftKey) {
+          e.preventDefault();
+          area.setRangeText("\t", area.selectionStart, area.selectionEnd, "end");
+        }
+      }}
+    />
+  );
+}
+
+async function fileView(p: string): Promise<ReactNode> {
+  const st = await statusOf(p);
+  const data = await bytesOf(p);
+  return (
+    <div className={PAGE}>
+      <div className={TOOLBAR}>
+        <BranchPicker />
+        <Crumbs p={p} file />
+        <IconButton icon={Copy} label="Copy the path" onClick={() => void copy(p, "path")} />
+      </div>
+      {data === undefined ? (
+        <NotHere p={p} />
+      ) : (
+        <>
+          {st !== "added" && <Box head={<LatestLine target={p} file />} />}
+          {await fileBox(p, data, st)}
+        </>
+      )}
+    </div>
+  );
+}
+
+const Editing = ({ children }: { children: ReactNode }) => <span className="flex items-center gap-2 text-muted-foreground [&_svg]:size-4">{children}</span>;
+
+async function fileBox(p: string, data: Uint8Array | null, st: Status | undefined): Promise<ReactNode> {
+  if (data === null)
+    return (
+      <Box
+        label={p}
+        head={
+          <>
+            <span className={cn(BADGE, STATUS_BADGE.deleted)}>deleted</span>
+            <Grow />
+            <Button variant="outline" size="sm" onClick={() => void undo(p)}>
+              Restore
+            </Button>
+          </>
+        }
+      >
+        <p className={cn(BOX_BODY, "text-muted-foreground")}>Deleted in your changes. Commit to delete it, or restore it.</p>
+      </Box>
+    );
+  const text = asText(data);
+  if (text !== undefined && editing) {
+    let area: HTMLTextAreaElement | null = null;
+    const done = async (value: string) => {
+      await stageText(p, value);
+      editing = false;
+      await render();
+    };
+    return (
+      <Box
+        label={p}
+        head={
+          <>
+            <Editing>
+              <Pencil />
+              <span>
+                Editing <strong className="text-foreground">{baseName(p)}</strong>
+              </span>
+            </Editing>
+            <Grow />
+            <Button variant="ghost" size="sm" onClick={() => ((editing = false), void render())}>
+              Cancel
+            </Button>
+            <Button size="sm" title="Keep this edit with your changes (⌘S)" onClick={() => void done(area?.value ?? text)}>
+              Done
+            </Button>
+          </>
+        }
+      >
+        <Editor ref={(e) => void (area = e)} text={text} label={`Edit ${p}`} onDone={done} />
+      </Box>
+    );
+  }
+  const show = text !== undefined && data.length <= SHOW_MAX;
+  const md = show && isMarkdown(p) && !!text;
+  const lines = text ? codeLines(text) : [];
+  const loc = lines.filter((l) => l.trim()).length;
+  const remove = async () => {
+    await stage(p, null);
+    if (st === "added") return openPath(parentDir(p), false);
+    await render();
+  };
+  let body: ReactNode;
+  if (show && !text) body = <p className={cn(BOX_BODY, "text-muted-foreground")}>This file is empty.</p>;
+  else if (md && !source) body = <Markdown text={text!} p={p} />;
+  else if (show && raw) body = <pre className="overflow-x-auto px-4 py-3 font-mono text-meta leading-5">{text}</pre>;
+  else if (show) {
+    const html = data.length <= HIGHLIGHT_MAX ? await highlight(text!, p).catch(() => undefined) : undefined;
+    body = <CodeBlock text={text!} html={html} />;
+  } else if (imageType(p)) {
+    const url = URL.createObjectURL(new Blob([data as Uint8Array<ArrayBuffer>], { type: imageType(p) }));
+    body = (
+      <div className="grid place-items-center bg-[repeating-conic-gradient(var(--muted)_0_25%,transparent_0_50%)] bg-[length:16px_16px] p-6">
+        <img className="max-h-[70vh] max-w-full" src={url} alt={p} onLoad={() => URL.revokeObjectURL(url)} />
+      </div>
+    );
+  } else body = <p className={cn(BOX_BODY, "text-muted-foreground")}>{text === undefined ? "A binary file." : "Too large to show here."}</p>;
+  return (
+    <Box
+      label={p}
+      head={
+        <>
+          {md && (
+            <span role="group" aria-label="Show as" className={SEGMENTS}>
+              {(
+                [
+                  ["Preview", false],
+                  ["Code", true],
+                ] as const
+              ).map(([label, on]) => (
+                <button key={label} type="button" aria-pressed={source === on} className={cn(SEGMENT, source === on && SEGMENT_ON)} onClick={() => ((source = on), void render())}>
+                  {label}
+                </button>
+              ))}
+            </span>
+          )}
+          <span className={META}>
+            {show && (
+              <>
+                {`${plural(lines.length, "line")} (${loc.toLocaleString("en")} loc)`}
+                <Dot />
+              </>
+            )}
+            {formatSize(data.length)}
+          </span>
+          {st && <span className={cn(BADGE, STATUS_BADGE[st])}>{st}</span>}
+          <Grow />
+          <span className="flex items-center gap-0.5">
+            {show && (!md || source) && (
+              <Button variant="ghost" size="sm" aria-pressed={raw} title="Show it as plain text" className="aria-pressed:bg-muted" onClick={() => ((raw = !raw), void render())}>
+                Raw
+              </Button>
+            )}
+            {show && <IconButton icon={Copy} label="Copy the file" onClick={() => void copy(text!, "file")} />}
+            <IconButton icon={Download} label="Download" onClick={() => download(baseName(p), data, imageType(p) ?? "application/octet-stream")} />
+            {canWrite && show && <IconButton icon={Pencil} label="Edit this file" onClick={() => ((editing = true), void render())} />}
+            {canWrite && <IconButton icon={Trash2} label="Delete this file" className="hover:text-destructive" onClick={() => void remove()} />}
+          </span>
+        </>
+      }
+    >
+      {body}
+    </Box>
+  );
+}
+
+function NewFile({ dir }: { dir: string }) {
+  const name = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const create = async (text: string) => {
+    const p = cleanPath(dir ? `${dir}/${name.current!.value}` : name.current!.value);
+    if (!p) {
+      name.current!.focus();
+      return say("Name the file (no .. or .git in the path).");
+    }
+    if ((changes.has(p) && changes.get(p) !== null) || (await isCommitted(p))) return say(`${p} is there already.`);
+    changes.set(p, enc(text));
+    draftSoon();
+    await go(() => {
+      creating = undefined;
+      path = p;
+      isFile = true;
+    });
+  };
+  return (
+    <div className={PAGE}>
+      <div className={TOOLBAR}>
+        <Crumbs
+          p={dir}
+          file={false}
+          tail={
+            <Input
+              ref={name}
+              autoFocus
+              aria-label="New file name"
+              placeholder="Name your file…"
+              spellCheck={false}
+              className="h-control w-64 font-mono text-meta"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  area.current?.focus();
+                }
+              }}
+            />
+          }
+        />
+      </div>
+      <Box
+        label="New file"
+        head={
+          <>
+            <Editing>
+              <FileIcon />
+              {`New file${dir ? ` in ${dir}/` : ""}`}
+            </Editing>
+            <Grow />
+            <Button variant="ghost" size="sm" onClick={() => void go(() => (creating = undefined))}>
+              Cancel
+            </Button>
+            <Button size="sm" title="Keep it with your changes (⌘S)" onClick={() => void create(area.current?.value ?? "")}>
+              Done
+            </Button>
+          </>
+        }
+      >
+        <Editor ref={area} autoFocus={false} text="" label="New file contents" placeholder="What goes in it" onDone={create} />
+      </Box>
+    </div>
+  );
+}
+
+function Start() {
+  const [empty, setEmpty] = useState(false);
+  useEffect(() => void repo.branches().then((b) => setEmpty(b.length === 0)), []);
+  const url = cloneUrl();
+  return (
+    <section className="mx-auto grid w-full max-w-2xl content-start gap-4 px-gutter pt-12 pb-10">
+      <h2 className={PAGE_TITLE}>{`${meta.name} is empty`}</h2>
+      <p className="text-muted-foreground">{head === undefined && branch !== DEFAULT_BRANCH ? `${branch} has no commits yet.` : "Start it with files. They're ready to commit once you add them."}</p>
+      {canWrite && (
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={startWithReadme}>Start with a README</Button>
+          <Button variant="outline" onClick={() => void imports.zip()}>
+            Import a .zip
+          </Button>
+          <Button variant="outline" onClick={() => void imports.folder()}>
+            Import a folder
+          </Button>
+          {empty && (
+            <Button variant="outline" onClick={() => void imports.bundle()}>
+              Import a git bundle
+            </Button>
+          )}
+        </div>
+      )}
+      <p className={NOTE}>
+        A bundle keeps every branch and commit. Make one from a clone with <code className="inline-code">git bundle create repo.bundle --all</code>.
+      </p>
+      {url && (
+        <Box head={<strong className="font-medium">Or push a repository you have</strong>}>
+          <pre className="overflow-x-auto px-4 pt-3 font-mono text-meta">{`git remote add origin ${url}\ngit push -u origin ${branch}`}</pre>
+          <p className={cn(NOTE, "px-4 pt-2 pb-3")}>Git asks for a password: use a git access token from Clone.</p>
+        </Box>
+      )}
+    </section>
+  );
+}
+
+async function codeView(): Promise<ReactNode> {
+  if (!head && !changes.size && creating === undefined) return <Start />;
+  if (creating !== undefined) return <NewFile dir={creating} />;
+  return isFile ? fileView(path) : folderView(path);
+}
+
+// --- Commits
+
+const DIFF_LINE = {
+  add: "bg-emerald-500/10",
+  del: "bg-red-500/10",
+  same: "",
+};
+
+function DiffRows({ lines }: { lines: DiffLine[] }) {
+  return (
+    <div className="overflow-x-auto font-mono text-meta leading-5">
+      <div className="min-w-max">
+        {lines.map((l, i) =>
+          l.kind === "hunk" ? (
+            <div key={i} className="bg-brand/[0.06] px-4 py-1 text-muted-foreground">
+              {l.text}
+            </div>
+          ) : (
+            <div key={i} data-line={l.kind} className={cn("grid grid-cols-[3rem_3rem_1fr]", DIFF_LINE[l.kind as keyof typeof DIFF_LINE])}>
+              <span className="pr-2 text-right text-muted-foreground/70 select-none">{l.old ?? ""}</span>
+              <span className="pr-2 text-right text-muted-foreground/70 select-none">{l.new ?? ""}</span>
+              <span className="pr-4 whitespace-pre">{l.text || " "}</span>
+            </div>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Five squares, green for added lines and red for deleted, as a quick read of how big a change is. */
+function DiffBlocks({ add, del }: { add: number; del: number }) {
+  const total = add + del;
+  const green = total ? Math.round((add / total) * 5) : 0;
+  const red = total ? Math.min(5 - green, Math.max(del ? 1 : 0, Math.round((del / total) * 5))) : 0;
+  return (
+    <span aria-hidden className="flex gap-px">
+      {Array.from({ length: 5 }, (_, i) => (
+        <span key={i} className={cn("size-2 rounded-[2px]", i < green ? "bg-emerald-500" : i < green + red ? "bg-red-500" : "bg-foreground/[0.1]")} />
+      ))}
+    </span>
+  );
+}
+
+async function fileDiff(f: FileChange, commitOid: string): Promise<{ node: ReactNode; add: number; del: number }> {
+  // A file past what the server makes whole (a push may bring one) is too large to show, not a page that fails.
+  let tooBig = false;
+  const read = (oid?: string) =>
+    oid
+      ? repo.readBlob(oid, commitOid).catch((e: unknown) => {
+          if (!(e instanceof CloudError && e.code === "too-big")) throw e;
+          tooBig = true;
+          return new Uint8Array();
+        })
+      : Promise.resolve(new Uint8Array());
+  const [a, b] = await Promise.all([read(f.before), read(f.after)]);
+  const ta = asText(a);
+  const tb = asText(b);
+  const hint = (t: string) => <p className={cn(BOX_BODY, "text-muted-foreground")}>{t}</p>;
+  let body: ReactNode;
+  let add = 0;
+  let del = 0;
+  if (tooBig) body = hint("Too large to show here.");
+  else if ((!f.before && f.status !== "added") || (!f.after && f.status !== "deleted")) body = hint("A submodule.");
+  else if (ta === undefined || tb === undefined) body = hint("A binary file.");
+  else if (a.length + b.length > DIFF_MAX) body = hint("Too large to show here.");
+  else {
+    const lines = lineDiff(ta, tb);
+    add = lines.filter((l) => l.kind === "add").length;
+    del = lines.filter((l) => l.kind === "del").length;
+    body = lines.length ? <DiffRows lines={lines} /> : hint("Only the file mode changed.");
+  }
+  const node = (
+    <details key={f.path} open className={cn(BOX, "group")}>
+      <summary className={cn(BOX_HEAD, "cursor-pointer list-none [&::-webkit-details-marker]:hidden group-not-open:border-b-0")}>
+        <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
+        <span className="font-mono text-meta">
+          <span className="text-emerald-600 dark:text-emerald-400">{`+${add}`}</span> <span className="text-red-600 dark:text-red-400">{`−${del}`}</span>
+        </span>
+        <DiffBlocks add={add} del={del} />
+        <span className="min-w-0 flex-1 truncate font-mono text-meta font-medium">{f.path}</span>
+        <Mark st={f.status} />
+      </summary>
+      {body}
+    </details>
+  );
+  return { node, add, del };
+}
+
+async function commitView(oid: string): Promise<ReactNode> {
+  const c = await repo.readCommit(oid);
+  const files = await repo.changesIn(oid);
+  const diffs = await Promise.all(files.map((f) => fileDiff(f, oid)));
+  const [subject, ...rest] = c.commit.message.trim().split("\n");
+  const body = rest.join("\n").trim();
+  const a = c.commit.author;
+  const parents = c.commit.parent;
+  const adds = diffs.reduce((n, d) => n + d.add, 0);
+  const dels = diffs.reduce((n, d) => n + d.del, 0);
+  return (
+    <section aria-label="Commit" className={PAGE}>
+      <div className={TOOLBAR}>
+        <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={() => void go(() => (shownCommit = undefined))}>
+          <ChevronLeft />
+          Commits
+        </Button>
+      </div>
+      <Box>
+        <div className="grid gap-2 px-4 py-4">
+          <h2 className="text-title">{subject || "(no message)"}</h2>
+          {body && <pre className="font-sans text-body whitespace-pre-wrap text-muted-foreground">{body}</pre>}
+        </div>
+        <div className={cn(META, "border-t border-foreground/[0.06] bg-foreground/[0.02] px-4 py-2.5")}>
+          <Avatar name={a.name} email={a.email} />
+          <span className="font-medium text-foreground" title={a.email}>
+            {a.name}
+          </span>
+          <span>
+            committed <When ms={a.timestamp * 1000} />
+          </span>
+          <Grow />
+          <span className="flex items-center gap-1">
+            {parents.length ? `${plural(parents.length, "parent")} ` : "No parent"}
+            {parents.map((p) => (
+              <button key={p} type="button" className={cn(LINK, SHA, "text-foreground")} onClick={() => openCommit(p)}>
+                {p.slice(0, 7)}
+              </button>
+            ))}
+          </span>
+          <span className="flex items-center gap-1">
+            commit <code className={cn(SHA, "text-foreground max-sm:break-all")}>{oid}</code>
+            <IconButton icon={Copy} label="Copy the full commit id" onClick={() => void copy(oid, "commit id")} />
+          </span>
+        </div>
+      </Box>
+      <p className="text-muted-foreground">
+        {"Showing "}
+        <strong className="text-foreground">{plural(files.length, "changed file")}</strong>
+        {" with "}
+        <strong className="text-foreground">{plural(adds, "addition")}</strong>
+        {" and "}
+        <strong className="text-foreground">{plural(dels, "deletion")}</strong>.
+      </p>
+      {diffs.map((d) => d.node)}
+    </section>
+  );
+}
+
+const dayOf = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+
+async function historyView(): Promise<ReactNode> {
+  if (shownCommit) return commitView(shownCommit);
+  const log = await repo.log(branch, 300, historyPath);
+  const top = (
+    <div className={TOOLBAR}>
+      <BranchPicker />
+      {historyPath ? (
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">History for</span>
+          <Crumbs p={historyPath} file={historyIsFile} />
+          <IconButton icon={X} label="Show every commit" onClick={() => openHistory()} />
+        </span>
+      ) : (
+        <h2 className={PAGE_TITLE}>Commits</h2>
+      )}
+    </div>
+  );
+  if (!log.length)
+    return (
+      <div className={PAGE}>
+        {top}
+        <Empty>
+          <p>{historyPath ? `No commits on ${branch} changed ${historyPath}.` : `No commits on ${branch} yet.`}</p>
+        </Empty>
+      </div>
+    );
+  const days: { day: string; commits: Commit[] }[] = [];
+  for (const c of log) {
+    const day = dayOf(c.commit.author.timestamp * 1000);
+    if (days.at(-1)?.day !== day) days.push({ day, commits: [] });
+    days.at(-1)!.commits.push(c);
+  }
+  return (
+    <section aria-label="Commits" className={PAGE}>
+      {top}
+      {days.map(({ day, commits }) => (
+        <div key={day} className="grid gap-2">
+          <h3 className="flex items-center gap-2 text-meta font-medium text-muted-foreground">
+            <GitCommitHorizontal className="size-4" />
+            {`Commits on ${day}`}
+          </h3>
+          <ol aria-label={`Commits on ${day}`} className={cn(BOX, LIST)}>
+            {commits.map((c) => {
+              const a = c.commit.author;
+              const body = c.commit.message.trim().split("\n").slice(1).join("\n").trim();
+              return (
+                <li key={c.oid} className={cn(ITEM, ITEM_CLICK)} onClick={(e) => !(e.target as Element).closest("button") && openCommit(c.oid)}>
+                  <span className="grid min-w-0 flex-1 gap-1">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <button type="button" className={cn(LINK, "truncate font-medium")} title={body || summary(c)} onClick={() => openCommit(c.oid)}>
+                        {summary(c)}
+                      </button>
+                      {body && (
+                        <span title={body} className={cn(BADGE, "px-1.5")}>
+                          …
+                        </span>
+                      )}
+                    </span>
+                    <span className={META}>
+                      <Avatar name={a.name} email={a.email} size={16} />
+                      <strong className="font-medium text-foreground">{a.name}</strong> committed <When ms={a.timestamp * 1000} />
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-0.5">
+                    <Button variant="outline" size="sm" className={SHA} title="Open this commit" onClick={() => openCommit(c.oid)}>
+                      {c.oid.slice(0, 7)}
+                    </Button>
+                    <IconButton icon={Copy} label="Copy the full commit id" onClick={() => void copy(c.oid, "commit id")} />
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      ))}
+      {log.length >= 300 && <p className={NOTE}>The newest 300 commits.</p>}
+    </section>
+  );
+}
+
+// --- Branches
+
+/** A button that asks once more before it runs. */
+function ConfirmButton({ label, ask, run }: { label: string; ask: string; run: () => Promise<void> }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return (
+    <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => (armed ? void run().catch(fail) : setArmed(true))}>
+      {armed ? ask : label}
+    </Button>
+  );
+}
+
+async function branchesView(): Promise<ReactNode> {
+  const def = await repo.defaultBranch();
+  const names = await repo.branches();
+  const row = async (b: string) => {
+    const [top] = await repo.log(b, 1);
+    const a = top?.commit.author;
+    return (
+      <li key={b} className={ITEM}>
+        <span className="grid min-w-0 flex-1 gap-1">
+          <span className="flex items-center gap-2">
+            <button
+              type="button"
+              title={`Show ${b}`}
+              className="max-w-full truncate rounded-md bg-brand/10 px-1.5 py-0.5 font-mono text-meta text-brand outline-none hover:bg-brand/15 focus-visible:ring-2 focus-visible:ring-ring/50"
+              onClick={async () => {
+                branch = b;
+                moveTo(await repo.head(b));
+                await go(() => ((view = "code"), (path = ""), (isFile = false)));
+              }}
+            >
+              {b}
+            </button>
+            {b === branch && <span className={BADGE}>showing</span>}
+          </span>
+          {top && a ? (
+            <span className={META}>
+              <Avatar name={a.name} email={a.email} size={16} />
+              Updated <When ms={a.timestamp * 1000} /> {`by ${a.name}`}
+              <Dot />
+              <span className="min-w-0 truncate">{summary(top)}</span>
+            </span>
+          ) : (
+            <span className={META}>No commits</span>
+          )}
+        </span>
+        {canWrite && b !== def && (
+          <span className="flex items-center gap-0.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={async () => {
+                await repo.setDefaultBranch(b).catch(fail);
+                say(`${b} is the default branch: clones check it out.`);
+                await render();
+              }}
+            >
+              Make default
+            </Button>
+            <ConfirmButton
+              label="Delete"
+              ask="Delete?"
+              run={async () => {
+                await repo.deleteBranch(b);
+                if (branch === b) {
+                  branch = def;
+                  moveTo(await repo.head(def));
+                }
+                say(`Deleted ${b}.`);
+                await render();
+              }}
+            />
+          </span>
+        )}
+      </li>
+    );
+  };
+  const group = async (title: string, list: string[]) =>
+    list.length ? (
+      <Box head={<strong className="font-medium">{title}</strong>}>
+        <ul aria-label={title} className={LIST}>
+          {await Promise.all(list.map(row))}
+        </ul>
+      </Box>
+    ) : null;
+  const others = names.filter((b) => b !== def);
+  return (
+    <section aria-label="Branches" className={PAGE}>
+      <div className={TOOLBAR}>
+        <h2 className={PAGE_TITLE}>Branches</h2>
+        <Grow />
+        {canWrite && (
+          <form
+            className="flex gap-1.5"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const name = (e.currentTarget.elements.namedItem("name") as HTMLInputElement).value.trim();
+              if (!name || !head) return;
+              try {
+                await repo.createBranch(name, head);
+                say(`Made ${name} from ${branch}.`);
+                branch = name;
+                moveTo(head);
+                await render();
+              } catch {
+                say(`"${name}" can't be a branch name, or it exists.`);
+              }
+            }}
+          >
+            <Input name="name" placeholder="new-branch" aria-label="New branch name" spellCheck={false} className="h-control w-44 font-mono text-meta" />
+            <Button type="submit" size="sm" disabled={!head}>
+              <GitBranch />
+              {`New branch from ${branch}`}
+            </Button>
+          </form>
+        )}
+      </div>
+      {names.length ? (
+        await group("Default", names.includes(def) ? [def] : [])
+      ) : (
+        <Empty>
+          <p>Branches start with the first commit.</p>
+        </Empty>
+      )}
+      {await group("Other branches", others)}
+    </section>
+  );
+}
+
+// --- Insights
+
+async function insightsView(): Promise<ReactNode> {
+  const top = (
+    <div className={TOOLBAR}>
+      <BranchPicker />
+      <h2 className={PAGE_TITLE}>Insights</h2>
+    </div>
+  );
+  if (!head)
+    return (
+      <div className={PAGE}>
+        {top}
+        <Empty>
+          <p>{`Insights start with the first commit on ${branch}.`}</p>
+        </Empty>
+      </div>
+    );
+  const [act, langs] = await Promise.all([repo.activity(head), repo.languages(head)]);
+  const first = act.contributors.reduce((m, p) => Math.min(m, p.first), Infinity);
+  const last = act.contributors.reduce((m, p) => Math.max(m, p.last), 0);
+  const tile = (label: string, value: string, note?: ReactNode) => (
+    <div className={cn(PANEL, "grid gap-0.5")}>
+      <span className="text-meta font-medium text-muted-foreground">{label}</span>
+      <span className="text-heading">{value}</span>
+      {note && <span className={NOTE}>{note}</span>}
+    </div>
+  );
+  return (
+    <div className={PAGE}>
+      {top}
+      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
+        {tile("Commits", `${act.commits.toLocaleString("en")}${act.more ? "+" : ""}`, `on ${branch}`)}
+        {tile("Contributors", act.contributors.length.toLocaleString("en"), "by email")}
+        {tile("First commit", Number.isFinite(first) ? new Date(first).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "–", Number.isFinite(first) ? ago(first) : "")}
+        {tile("Latest commit", last ? ago(last) : "–", last ? fullDate(last) : "")}
+      </div>
+      <Box head={<strong className="font-medium">Commits over time</strong>}>
+        <div className={BOX_BODY}>
+          <CommitsChart activity={act} />
+        </div>
+      </Box>
+      <Box
+        head={
+          <>
+            <strong className="font-medium">Top contributors</strong>
+            <Grow />
+            <span className={NOTE}>by commits</span>
+          </>
+        }
+      >
+        <ContributorsList people={act.contributors} total={act.commits} limit={50} detailed />
+      </Box>
+      <Box
+        head={
+          <>
+            <strong className="font-medium">Languages</strong>
+            <Grow />
+            <span className={NOTE}>by bytes of code</span>
+          </>
+        }
+      >
+        <div className={BOX_BODY}>
+          <LanguageBar langs={langs} top={10} bytes />
+        </div>
+      </Box>
+    </div>
+  );
+}
+
+// --- Repositories
+
+async function newRepo() {
+  try {
+    await appos.newLiveFile();
+  } catch {
+    say("Open CodeStorage from appOS to make new repositories.");
+  }
+}
+
+/** One repository in the lists: its name and where it is; a click opens it in its own tab, through appOS. */
+function RepoRow({ f, kind }: { f: AppFile; kind: "changed" | "opened" }) {
+  const at = kind === "changed" ? f.updatedAt : f.openedAt;
+  const open = async () => {
+    try {
+      await appos.files.open(f.address);
+    } catch {
+      say(`${f.name} isn't there any more, or isn't shared with you now.`, 4000);
+      await render();
+    }
+  };
+  return (
+    <li className={cn(ITEM, ITEM_CLICK)} onClick={() => void open()}>
+      <span className="grid min-w-0 flex-1 gap-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <BookMarked className="size-4 shrink-0 text-muted-foreground" />
+          <button type="button" className={cn(LINK, "truncate font-medium")} onClick={(e) => (e.stopPropagation(), void open())}>
+            {f.name}
+          </button>
+          {f.shared && <span className={BADGE}>Shared</span>}
+        </span>
+        <span className={META}>
+          {[f.host, f.folder].filter(Boolean).join(" · ")}
+          {at !== undefined && (
+            <>
+              {` · ${kind === "changed" ? "Changed" : "Opened"} `}
+              <When ms={at} />
+            </>
+          )}
+        </span>
+      </span>
+    </li>
+  );
+}
+
+/** Your repositories (every one you own or that is shared with you) and the ones opened here lately. */
+async function reposView(): Promise<ReactNode> {
+  // Its own toolbar: a repository may be named "New repository" too, as every new one is at first.
+  const top = (
+    <div role="toolbar" aria-label="Repositories" className={TOOLBAR}>
+      <h2 className={PAGE_TITLE}>Repositories</h2>
+      <Grow />
+      <Button size="sm" onClick={() => void newRepo()}>
+        <Plus />
+        New repository
+      </Button>
+    </div>
+  );
+  let all: AppFile[];
+  let recent: AppFile[];
+  try {
+    [all, recent] = await Promise.all([appos.files.list(), appos.files.recent({ limit: 5 })]);
+  } catch {
+    return (
+      <section className={NARROW}>
+        {top}
+        <Empty>
+          <p>Open CodeStorage from appOS to see your repositories.</p>
+        </Empty>
+      </section>
+    );
+  }
+  const yours = [...all].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name));
+  const heading = "mt-2 text-title";
+  return (
+    <section className={NARROW}>
+      {top}
+      {recent.length > 0 && (
+        <>
+          <h3 className={heading}>Recent</h3>
+          <ul aria-label="Recent" className={cn(BOX, LIST)}>
+            {recent.map((f) => (
+              <RepoRow key={f.address} f={f} kind="opened" />
+            ))}
+          </ul>
+        </>
+      )}
+      <h3 className={heading}>Your repositories</h3>
+      {yours.length ? (
+        <ul aria-label="Your repositories" className={cn(BOX, LIST)}>
+          {yours.map((f) => (
+            <RepoRow key={f.address} f={f} kind="changed" />
+          ))}
+        </ul>
+      ) : (
+        <Empty>
+          <p>No repositories yet.</p>
+          <Button variant="link" onClick={() => void newRepo()}>
+            New repository
+          </Button>
+        </Empty>
+      )}
+      <p className={NOTE}>Each repository is a file in appOS. Rename, move, share or delete one in Files.</p>
+    </section>
+  );
+}
+
+// --- The commit bar
+
+async function readBar() {
+  if (!changes.size) return void (bar = undefined);
+  const paths = [...changes.keys()].sort().slice(0, 50);
+  bar = { n: (bar?.n ?? 0) + 1, items: await Promise.all(paths.map(async (p) => ({ path: p, status: (await statusOf(p))! }))) };
+}
+
+function CommitBar({ items }: { items: { path: string; status: Status }[] }) {
+  const name = useRef<HTMLInputElement>(null);
+  const email = useRef<HTMLInputElement>(null);
+  const author = readAuthor();
+  const asking = !author || editingAuthor;
+  const run = () => void commit(asking ? { name: name.current!, email: email.current! } : undefined);
+  const enter = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      run();
+    }
+  };
+  const more = changes.size - items.length;
+  return (
+    <section aria-label="Changes" className="shrink-0 border-t bg-background pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_-8px_oklch(0_0_0/0.12)]">
+      <div className="mx-auto grid max-w-7xl gap-2 px-gutter py-2.5">
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-meta font-medium text-muted-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
+            {`${changes.size} ${changes.size === 1 ? "change" : "changes"} not committed`}
+          </summary>
+          <ul className="mt-1.5 max-h-48 overflow-y-auto">
+            {items.map((c) => (
+              <li key={c.path} className="flex min-h-item items-center gap-2">
+                <Mark st={c.status} />
+                <button type="button" className={cn(LINK, "min-w-0 flex-1 truncate font-mono text-meta")} onClick={() => openPath(c.path, true)}>
+                  {c.path}
+                </button>
+                <Button variant="ghost" size="xs" title="Undo this change" className="text-muted-foreground" onClick={() => void undo(c.path)}>
+                  Undo
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {more > 0 && <p className={NOTE}>{`and ${more} more`}</p>}
+        </details>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            data-commit-message
+            defaultValue={message}
+            placeholder="Commit message"
+            aria-label="Commit message"
+            className="h-control-lg min-w-48 flex-1"
+            onChange={(e) => {
+              message = e.target.value;
+              draftSoon();
+            }}
+            onKeyDown={enter}
+          />
+          {asking ? (
+            <span className="flex flex-wrap gap-2">
+              <Input ref={name} placeholder="Your name" aria-label="Author name" defaultValue={author?.name ?? ""} autoComplete="name" className="h-control-lg w-40" onKeyDown={enter} />
+              <Input ref={email} type="email" placeholder="Email" aria-label="Author email" defaultValue={author?.email ?? ""} autoComplete="email" className="h-control-lg w-48" onKeyDown={enter} />
+            </span>
+          ) : (
+            <span className={META}>
+              <Avatar name={author.name} email={author.email} />
+              {`as ${author.name}`}
+              <Button variant="link" size="xs" className="px-1" onClick={() => ((editingAuthor = true), void readBar().then(redraw))}>
+                Change
+              </Button>
+            </span>
+          )}
+          <span className="flex gap-2 max-sm:w-full">
+            <Button variant="outline" size="lg" title="Drop every change" className="max-sm:flex-1" onClick={discard}>
+              Discard
+            </Button>
+            <Button size="lg" className="max-sm:flex-1" onClick={run}>{`Commit to ${branch}`}</Button>
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// --- Rendering
+
+let renderSeq = 0;
+/** Makes the page for where it is, then shows it, unless a newer render started meanwhile. */
+async function render() {
+  const mine = ++renderSeq;
+  if (meta.movedTo) {
+    bar = undefined;
+    page = { n: mine, node: <Moved /> };
+    return redraw();
+  }
+  await Promise.all([readHeader(), readBar()]);
+  let node: ReactNode;
+  try {
+    node = await (view === "code"
+      ? codeView()
+      : view === "history"
+        ? historyView()
+        : view === "branches"
+          ? branchesView()
+          : view === "insights"
+            ? insightsView()
+            : view === "clone"
+              ? cloneView()
+              : reposView());
+  } catch (e) {
+    node = (
+      <div className={PAGE}>
+        <Empty>
+          <p>This page couldn't be shown.</p>
+          <p className={NOTE}>{e instanceof Error ? e.message : String(e)}</p>
+        </Empty>
+      </div>
+    );
+  }
+  if (mine === renderSeq) {
+    page = { n: mine, node };
+    redraw();
+  }
+}
+
+async function readHeader() {
+  const names = await repo.branches();
+  defaultBranch = await repo.defaultBranch();
+  if (!names.includes(branch)) names.push(branch);
+  branchNames = names.sort();
+}
+
+// --- On the server, or on this device
+
+/** Starts Move to server: a new file of this app in the cloud takes this repository in (adopt()), then this one empties. */
+async function moveToServer() {
+  try {
+    await appos.liveWorkers.list();
+  } catch (e) {
+    if (e instanceof CloudError && e.code === "signed-out") return say("Sign in to the appOS cloud first: appOS menu → Manage accounts.", 6000);
+  }
+  await saveDraft({ id, changes: [...changes], message });
+  await putMove(id);
+  try {
+    await appos.newLiveFile();
+    say("Moving to the server: it opens as a new repository.", 6000);
+  } catch {
+    say("Open CodeStorage from appOS to move repositories.");
+  }
+}
+
+/** A new, empty repository on the server takes in the one waiting to move here: its history, name, description and draft. */
+async function adopt(from: string) {
+  const old = await Repo.open(await openFs(from));
+  const bundle = await old.exportBundle();
+  if (bundle) await server!.importBundle(bundle);
+  const description = await old.description();
+  if (description) await server!.setDescription(description);
+  const was = await getMeta(from);
+  if (was && was.name !== NEW_NAME) await rename(was.name);
+  const draft = await loadDraft(from);
+  if (draft) await saveDraft({ ...draft, id });
+  // Nothing of it stays on this device; its file says where it went.
+  await deleteRepo(from);
+  await putMeta({ id: from, name: was?.name ?? NEW_NAME, createdAt: was?.createdAt ?? Date.now(), updatedAt: Date.now(), movedTo: id });
+  say(`Moved ${was?.name ?? "the repository"} to the server.`, 4000);
+}
+
+const Moved = () => (
+  <section className="mx-auto grid w-full max-w-2xl content-start gap-4 px-gutter pt-12 pb-10">
+    <h2 className={PAGE_TITLE}>{`${meta.name} moved to the server`}</h2>
+    <p className="text-muted-foreground">Its history and branches are in a repository on the server now. Nothing of it is left in this file: delete it from Home.</p>
+    <div>
+      <Button onClick={() => void appos.openLiveFile(meta.movedTo!).catch(() => say("Open it from Home."))}>Open it</Button>
+    </div>
+  </section>
+);
+
+// --- Clone
+
+async function makeClonable() {
+  try {
+    const answer = await appos.requestOpenWeb();
+    if (!answer.open) return say("It stays closed to git from the web.");
+    openWeb = { ...(answer.url ? { url: answer.url } : {}), since: Date.now() };
+    await render();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+const Code_ = ({ children, label }: { children: ReactNode; label?: string }) => (
+  <code aria-label={label} className="inline-code break-all">
+    {children}
+  </code>
+);
+
+async function cloneView(): Promise<ReactNode> {
+  const title = <h2 className={PAGE_TITLE}>Clone with git</h2>;
+  const bundleHint = (
+    <p className={NOTE}>
+      Download it as a git bundle (Code → Clone → Download bundle) and <Code_>git clone</Code_> the file.
+    </p>
+  );
+  if (otherHost)
+    return (
+      <section aria-label="Clone" className={NARROW}>
+        {title}
+        <Box className={cn(BOX_BODY, "grid gap-3")}>
+          <p>{noCloneUrl()}</p>
+          {bundleHint}
+        </Box>
+      </section>
+    );
+  if (!server)
+    return (
+      <section aria-label="Clone" className={NARROW}>
+        {title}
+        <Box className={cn(BOX_BODY, "grid gap-3")}>
+          <p>This repository is only on this device. Move it to the server to clone and push it with git from any computer.</p>
+          <div>
+            <Button onClick={() => void moveToServer()}>Move to server</Button>
+          </div>
+          <p className={NOTE}>
+            Or download it as a git bundle (Code → Clone → Download bundle) and <Code_>git clone</Code_> the file.
+          </p>
+        </Box>
+      </section>
+    );
+  const [refs, tokens] = await Promise.all([server.refs(), server.tokens().catch(() => [] as GitToken[]), readOpenWeb()]);
+  const url = cloneUrl();
+  return (
+    <section aria-label="Clone" className={NARROW}>
+      {title}
+      <Box className={cn(BOX_BODY, "grid gap-3")}>
+        {url ? (
+          <div className="flex items-center gap-2 rounded-control bg-muted px-3 py-2">
+            <code aria-label="Clone URL" className="min-w-0 flex-1 font-mono text-meta break-all">
+              {url}
+            </code>
+            <Button variant="outline" size="sm" onClick={() => void copy(url, "clone URL")}>
+              <Copy />
+              Copy
+            </Button>
+          </div>
+        ) : openWeb ? (
+          <p>{noCloneUrl()}</p>
+        ) : (
+          <p>Only you and the people you share it with in appOS reach this repository. To clone and push it with git from any computer, open it to the web.</p>
+        )}
+        {url && (
+          <p className={NOTE}>
+            <Code_>{cloneCommand(url)}</Code_> asks for a password: give it a token from below. Any user name works.
+          </p>
+        )}
+        {url && (
+          <p className={NOTE}>
+            It is the file's address. Rename or move the file and it changes: then run <Code_>{"git remote set-url origin <new URL>"}</Code_> in your clones.
+          </p>
+        )}
+        {!url &&
+          !openWeb &&
+          (refs.role === "owner" ? (
+            <div>
+              <Button onClick={() => void makeClonable()}>Make clonable</Button>
+            </div>
+          ) : (
+            <p className={NOTE}>Ask its owner to make it clonable.</p>
+          ))}
+      </Box>
+      <h3 className="mt-2 text-title">Git access tokens</h3>
+      <p className={NOTE}>{`Yours, for this repository. A token can ${refs.role === "viewer" ? "fetch" : "fetch and push"} until you revoke it or lose access to the file.`}</p>
+      <form
+        className="flex gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const input = e.currentTarget.elements.namedItem("token") as HTMLInputElement;
+          try {
+            freshToken = (await server!.createToken(input.value.trim() || "git")).token;
+            await render();
+          } catch (err) {
+            fail(err);
+          }
+        }}
+      >
+        <Input name="token" placeholder="Name it, like laptop" aria-label="Token name" maxLength={60} className="h-control-lg flex-1" />
+        <Button type="submit" variant="outline" size="lg">
+          <KeyRound />
+          Create token
+        </Button>
+      </form>
+      {freshToken && (
+        <div className="grid gap-2 rounded-xl bg-emerald-500/10 p-3">
+          <div className="flex items-center gap-2">
+            <code aria-label="New token" className="min-w-0 flex-1 font-mono text-meta break-all">
+              {freshToken}
+            </code>
+            <Button variant="outline" size="sm" onClick={() => void copy(freshToken!, "token")}>
+              <Copy />
+              Copy
+            </Button>
+          </div>
+          <p className={NOTE}>Copy it now: it isn't shown again.</p>
+        </div>
+      )}
+      {tokens.length ? (
+        <ul aria-label="Git access tokens" className={cn(BOX, LIST)}>
+          {tokens.map((t) => (
+            <li key={t.id} className={ITEM}>
+              <span className="grid min-w-0 flex-1 gap-1">
+                <span className="flex items-center gap-2 font-medium">
+                  <KeyRound className="size-4 text-muted-foreground" />
+                  {t.name}
+                </span>
+                <span className={META}>{`Made ${ago(t.created)} · ${t.used ? `used ${ago(t.used)}` : "not used yet"}`}</span>
+              </span>
+              <ConfirmButton
+                label="Revoke"
+                ask="Revoke?"
+                run={async () => {
+                  await server!.revokeToken(t.id);
+                  if (freshToken) freshToken = undefined;
+                  await render();
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className={NOTE}>No tokens yet.</p>
+      )}
+    </section>
+  );
+}
+
+// --- The page
+
+const TABS: { view: View; label: string; icon: LucideIcon }[] = [
+  { view: "code", label: "Code", icon: Code },
+  { view: "history", label: "Commits", icon: History },
+  { view: "branches", label: "Branches", icon: GitBranch },
+  { view: "insights", label: "Insights", icon: ChartColumn },
+  { view: "clone", label: "Clone", icon: Terminal },
+];
+
+function Header({ v }: { v: typeof shown }) {
+  return (
+    <header className="shrink-0 border-b bg-background pt-[env(safe-area-inset-top)]">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1 px-gutter pt-3">
+        <BookMarked aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+        <nav aria-label="Repository" className="flex min-w-0 items-center gap-1.5 text-title font-normal">
+          <button type="button" className={cn(LINK, "text-muted-foreground hover:text-foreground")} onClick={() => openView("repos")}>
+            Repositories
+          </button>
+          <span aria-hidden className="text-muted-foreground/60">
+            /
+          </span>
+          <h1 className="min-w-0 text-title">
+            {v.naming ? (
+              <Input
+                autoFocus
+                aria-label="Repository name"
+                maxLength={80}
+                defaultValue={v.name}
+                className="h-control w-64 text-title"
+                onFocus={(e) => e.target.select()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  else if (e.key === "Escape") setNaming(false);
+                }}
+                onBlur={(e) => {
+                  if (!naming) return;
+                  setNaming(false);
+                  void rename(e.target.value).catch(fail);
+                }}
+              />
+            ) : (
+              <button type="button" title="Rename this repository" className={cn(LINK, "truncate")} onClick={() => setNaming(true)}>
+                {v.name}
+              </button>
+            )}
+          </h1>
+        </nav>
+        {v.started && (
+          <span className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-meta text-muted-foreground [&_svg]:size-3.5">
+            {server ? <Cloud /> : <Laptop />}
+            {server ? "On the server" : "On this device"}
+          </span>
+        )}
+        <span role="status" aria-live="polite" className="ml-auto min-w-0 truncate text-meta text-muted-foreground max-sm:basis-full">
+          {v.status}
+        </span>
+      </div>
+      <nav aria-label="Views" className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-gutter [scrollbar-width:none]">
+        {TABS.map((t) => (
+          <button
+            key={t.view}
+            type="button"
+            aria-pressed={v.view === t.view}
+            onClick={() => openView(t.view)}
+            className="relative flex h-subbar shrink-0 items-center gap-1.5 px-2 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:after:absolute aria-pressed:after:inset-x-1 aria-pressed:after:-bottom-px aria-pressed:after:h-0.5 aria-pressed:after:rounded-full aria-pressed:after:bg-foreground [&_svg]:size-4"
+          >
+            <t.icon />
+            {t.label}
+            {t.view === "branches" && v.started && <span className={BADGE}>{v.branches}</span>}
+          </button>
+        ))}
+      </nav>
+    </header>
+  );
+}
+
+/** Under the header: a repository on this device can move to the server. */
+const Notice = () => (
+  <div role="note" className="shrink-0 border-b bg-sidebar">
+    <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-2 px-gutter py-2.5 text-muted-foreground">
+      <Laptop className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1">This repository is only on this device. On the server, git clones and pushes it, and your other devices open it.</span>
+      <Button size="sm" onClick={() => void moveToServer()}>
+        Move to server
+      </Button>
+    </div>
+  </div>
+);
+
+const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(r));
+
+function CodeStorage() {
+  const v = useSyncExternalStore(subscribe, () => shown);
+  return (
+    <div className="flex h-dvh flex-col text-body">
+      <Header v={v} />
+      {v.started && local && !v.moved && <Notice />}
+      <main ref={(e) => void (scroller = e)} className="min-h-0 flex-1 overflow-y-auto">
+        {/* Each render is a page of its own: nothing typed on one stays on the next. */}
+        <div key={v.page.n} className="contents">
+          {v.page.node}
+        </div>
+      </main>
+      {v.bar && <CommitBar key={v.bar.n} items={v.bar.items} />}
+    </div>
+  );
+}
+
+// --- Start
+
+appos.onLiveFileRemoved(async (ids) => {
+  for (const gone of ids) await deleteRepo(gone).catch(() => {});
+});
+
+// Another tab of this origin saved: this repository (reload it), or named one (the list).
+channel.addEventListener("message", async (e: MessageEvent<{ type: string; id: string }>) => {
+  if (!repo) return;
+  if (e.data?.id === id && e.data.type === "saved" && local) {
+    local.fs.load(await loadFiles(id));
+    local.reset();
+    moveTo(await local.head(branch));
+    await render();
+  } else if (e.data?.id === id && e.data.type === "meta") {
+    meta = (await getMeta(id)) ?? meta;
+    void nameFile();
+    if (meta.movedTo) await render();
+  } else if (view === "repos" && e.data?.type === "meta") await render();
+});
+
+// Back to a repository on the server: git pushes and other people may have moved it.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && view === "repos") return void render();
+  if (document.visibilityState !== "visible" || !server) return;
+  server.reset();
+  void (async () => {
+    moveTo(await server!.head(branch));
+    await render();
+  })().catch(() => {});
+});
+
+async function start() {
+  let file: Awaited<ReturnType<typeof appos.liveFile>>;
+  try {
+    file = await appos.liveFile();
+    id = file?.id ?? "primary";
+  } catch {
+    id = "dev";
+  }
+  const had = await getMeta(id);
+  meta = had ?? { id, name: NEW_NAME, createdAt: Date.now(), updatedAt: Date.now() };
+  // A file in the appOS cloud: its LiveWorker holds the repository. Anything else keeps it on this device.
+  if (file?.kind === "cloud" && file.actor) {
+    worker = await appos.liveWorkers.open(file.actor);
+    server = new ServerRepo(worker);
+    repo = server;
+    otherHost = !file.actor.startsWith("cloud-");
+    await readOpenWeb();
+    const refs = await server.refs();
+    canWrite = refs.role !== "viewer";
+    const typed = typedName(file.title);
+    if (refs.name) meta = { ...meta, name: refs.name };
+    else if (typed && meta.name === NEW_NAME) {
+      // Made through New with a name: the repository takes it, rather than renaming the file "New repository".
+      meta = { ...meta, name: typed };
+      if (canWrite) await server.setName(typed).catch(() => {});
+    }
+    meta = { ...meta, server: true };
+    await putMeta(meta);
+    if (!Object.keys(refs.branches).length) {
+      const from = await takeMove();
+      if (from) await adopt(from);
+    }
+  } else {
+    if (!had) await putMeta(meta);
+    local = await Repo.open(await openFs(id));
+    repo = local;
+  }
+  const names = await repo.branches();
+  let remembered: string | null = null;
+  try {
+    remembered = localStorage.getItem(`codestorage:branch:${id}`);
+  } catch {
+    /* none */
+  }
+  branch = remembered && names.includes(remembered) ? remembered : await repo.defaultBranch();
+  moveTo(await repo.head(branch));
+  const draft = await loadDraft(id);
+  if (draft) {
+    changes = new Map(draft.changes);
+    message = draft.message;
+  }
+  void nameFile();
+  started = true;
+  await render();
+}
+
+createRoot(document.getElementById("root")!).render(<CodeStorage />);
+void start().catch(fail);
