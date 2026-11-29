@@ -216,18 +216,22 @@ export class Items {
       }
     }
     // Keep, until build 10: each kept item goes back to New, set by Harvest itself, so it's triaged again. Its mark
-    // says so and keeps the note and links it had. Once done, nothing is kept.
+    // says so and keeps the note and links it had, and so does a keep's mark that an in-progress with no note left on
+    // another item. Once done, nothing is kept. CASE, so a mark that isn't JSON is passed over, never an error.
     const now = Date.now();
-    for (const r of sql(`SELECT id, mark FROM items WHERE state = 'keep'`)) {
+    const kept = sql(`SELECT id, state, mark FROM items WHERE state = 'keep' OR CASE WHEN json_valid(mark) THEN json_extract(mark, '$.state') END = 'keep'`);
+    for (const r of kept) {
       let old: Partial<Mark> | null = null;
       try {
         old = JSON.parse(String(r.mark)) as Partial<Mark> | null;
       } catch {
         // No mark.
       }
+      const state: State = r.state === "keep" || !isState(r.state) ? "new" : r.state;
       const note = old?.note ? `Was kept (Keep is gone): ${old.note}` : "Was kept (Keep is gone).";
-      const mark: Mark = { state: "new", note, links: Array.isArray(old?.links) ? old.links : [], at: now };
-      sql(`UPDATE items SET state = 'new', state_at = ?, state_by = 'harvest', back_at = NULL, mark = ? WHERE id = ?`, now, JSON.stringify(mark), r.id);
+      const mark = JSON.stringify({ state, note, links: Array.isArray(old?.links) ? old.links : [], at: now } satisfies Mark);
+      if (r.state === "keep") sql(`UPDATE items SET state = 'new', state_at = ?, state_by = 'harvest', back_at = NULL, mark = ? WHERE id = ?`, now, mark, r.id);
+      else sql(`UPDATE items SET mark = ? WHERE id = ?`, mark, r.id);
     }
   }
 

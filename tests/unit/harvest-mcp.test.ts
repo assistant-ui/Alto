@@ -196,6 +196,8 @@ describe("Harvest's MCP server", () => {
     expect(await refused(client, "mark", { id, status: "park", note: "Good.", links: ["not a link"] })).toMatch(/^links:/);
     expect(await refused(client, "mark", { id: "h_nothing", status: "park", note: "Good." })).toBe("No such item.");
     expect(await refused(client, "mark", { id, status: "maybe", note: "Good." })).toMatch(/"status" must be one of new, in-progress, snoozed, park, kill, fixed, invalid, needs-owner/);
+    // Keep is gone: the schema refuses it, and its message names what to use.
+    expect(await refused(client, "mark", { id, status: "keep" })).toMatch(/"status" must be one of new, in-progress, snoozed, park, kill, fixed, invalid, needs-owner/);
     expect(await refused(client, "list", { since: "yesterday-ish" })).toMatch(/^since is 30m, 2h, 3d, 1w or a date/);
     expect(await refused(client, "list", { before: -1 })).toBe("before is a page's next.");
   });

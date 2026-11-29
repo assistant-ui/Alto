@@ -377,11 +377,14 @@ describe("a Harvest file", () => {
     const sql = memorySql();
     const exec = (q: string, ...b: unknown[]) => sql.exec(q, ...b).toArray();
     const items = new Items(exec);
-    for (const id of ["h_noted1", "h_bare12", "h_parked", "h_other1"]) items.add({ text: id, id }, 1);
-    // As build 10 left them: an agent's keep with a note, a keep with no mark, and a keep that kept a park's reason.
+    for (const id of ["h_noted1", "h_bare12", "h_parked", "h_odd123", "h_going1", "h_other1"]) items.add({ text: id, id }, 1);
+    // As build 10 left them: an agent's keep with a note, a keep with no mark, a keep that kept a park's reason, a keep
+    // whose mark isn't JSON, and an item in progress (no note) that kept a keep's mark.
     exec(`UPDATE items SET state = 'keep', state_by = 'agent', state_at = 2, mark = ? WHERE id = 'h_noted1'`, JSON.stringify({ state: "keep", note: "Follow-up on AUI-1.", links: ["AUI-1"], at: 2 }));
     exec(`UPDATE items SET state = 'keep', state_by = 'page', state_at = 2 WHERE id = 'h_bare12'`);
     exec(`UPDATE items SET state = 'keep', state_by = 'page', state_at = 3, mark = ? WHERE id = 'h_parked'`, JSON.stringify({ state: "park", note: "Not this month.", links: [], at: 2 }));
+    exec(`UPDATE items SET state = 'keep', state_at = 2, mark = 'not json' WHERE id = 'h_odd123'`);
+    exec(`UPDATE items SET state = 'in-progress', state_by = 'agent', state_at = 3, back_at = 99, mark = ? WHERE id = 'h_going1'`, JSON.stringify({ state: "keep", note: "Worth doing.", links: ["AUI-9"], at: 2 }));
     items.mark("h_other1", { state: "park", note: "Later.", links: [] }, "page", 2);
 
     const before = Date.now();
@@ -390,11 +393,14 @@ describe("a Harvest file", () => {
     expect(again.get("h_noted1")).toMatchObject({ ...back, mark: { state: "new", note: "Was kept (Keep is gone): Follow-up on AUI-1.", links: ["AUI-1"] } });
     expect(again.get("h_bare12")).toMatchObject({ ...back, mark: { state: "new", note: "Was kept (Keep is gone).", links: [] } });
     expect(again.get("h_parked")).toMatchObject({ ...back, mark: { state: "new", note: "Was kept (Keep is gone): Not this month." } });
+    expect(again.get("h_odd123")).toMatchObject({ ...back, mark: { state: "new", note: "Was kept (Keep is gone).", links: [] } });
     expect(again.get("h_noted1")!.changed).toBeGreaterThanOrEqual(before);
+    // The item in progress stays as it is, with the keep's note under its own status.
+    expect(again.get("h_going1")).toMatchObject({ state: "in-progress", changed: 3, changedBy: "agent", until: 99, mark: { state: "in-progress", note: "Was kept (Keep is gone): Worth doing.", links: ["AUI-9"] } });
     // Nothing else moves, and nothing is kept.
     expect(again.get("h_other1")).toMatchObject({ state: "park", changed: 2, changedBy: "page" });
-    expect(again.list().counts).toEqual({ new: 3, "in-progress": 0, snoozed: 0, park: 1, kill: 0, fixed: 0, invalid: 0, "needs-owner": 0 });
-    expect(exec(`SELECT count(*) AS n FROM items WHERE state = 'keep'`)).toEqual([{ n: 0 }]);
+    expect(again.list().counts).toEqual({ new: 4, "in-progress": 1, snoozed: 0, park: 1, kill: 0, fixed: 0, invalid: 0, "needs-owner": 0 });
+    expect(exec(`SELECT count(*) AS n FROM items WHERE state = 'keep' OR mark LIKE '%"keep"%'`)).toEqual([{ n: 0 }]);
   });
 
   it("says when and by whom each status last changed, and lists what changed since", async () => {
