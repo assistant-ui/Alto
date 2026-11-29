@@ -52,10 +52,13 @@ const attached = (self) => {
 const VIAS = new Set(["cli", "mcp", "git"]);
 // An agent's grant on this file (x-appos-grant): its WebSockets carry it, so revoking it closes them.
 const GRANT_RE = /^[A-Za-z0-9_-]{16}$/;
+// The agent a host's login names (x-appos-agent; cloud/auth.ts AGENT_NAME): the caller is that agent of the user's.
+const AGENT_RE = /^[a-z][a-z0-9-]{0,31}$/;
+const agentOf = (agent) => (typeof agent === "string" && AGENT_RE.test(agent) ? { agent } : {});
 
 /**
- * Who the platform says sent a request: { user, roles, via? } from the x-appos-* headers the supervisor set (it
- * strips every x-appos-* a client sent), or undefined when it set none (the open web).
+ * Who the platform says sent a request: { user, roles, via?, agent? } from the x-appos-* headers the supervisor set
+ * (it strips every x-appos-* a client sent), or undefined when it set none (the open web).
  */
 function stampOf(headers) {
   const user = headers.get("x-appos-user");
@@ -63,7 +66,7 @@ function stampOf(headers) {
   const roles = (headers.get("x-appos-roles") ?? "").split(",").filter(Boolean);
   const via = headers.get("x-appos-via");
   const grant = headers.get("x-appos-grant");
-  return { user, roles, ...(VIAS.has(via) ? { via } : {}), ...(grant && GRANT_RE.test(grant) ? { grant } : {}) };
+  return { user, roles, ...(VIAS.has(via) ? { via } : {}), ...agentOf(headers.get("x-appos-agent")), ...(grant && GRANT_RE.test(grant) ? { grant } : {}) };
 }
 
 function makeAppos(state) {
@@ -84,7 +87,7 @@ function makeAppos(state) {
         credential: { header: "x-appos-user" },
         sub: stamp.user,
         scopes: [...stamp.roles],
-        claims: { app: state.info?.app, roles: [...stamp.roles], ...(stamp.via ? { via: stamp.via } : {}) },
+        claims: { app: state.info?.app, roles: [...stamp.roles], ...(stamp.via ? { via: stamp.via } : {}), ...(stamp.agent ? { agent: stamp.agent } : {}) },
       };
     },
   });
@@ -114,9 +117,10 @@ function makeAppos(state) {
       return state.info?.version;
     },
     /**
-     * The verified caller of the request or call being handled, or undefined: { user, roles, role, via? }. role is
-     * the one role they hold ("owner", "editor" or "viewer"); via "cli" when their token was minted for a CLI (an
-     * agent on its person's account, for now). Only the platform sets these, never a request. A request from the open
+     * The verified caller of the request or call being handled, or undefined: { user, roles, role, via?, agent? }. role
+     * is the one role they hold ("owner", "editor" or "viewer"); via "cli" when their token was minted for a CLI (an
+     * agent on its person's account); agent, the name of that agent of the user's, where the host's sign-in names it
+     * (a personal host's CLIs sign in as agents). Only the platform sets these, never a request. A request from the open
      * web (a file its owner opened to it) has { roles: [], web: true }: nobody the platform vouches for. A request at a
      * URL this LiveWorker signed (signUrl) has { roles: [], signed: true }: nobody signed in, only the URL's holder.
      */
@@ -138,7 +142,7 @@ function makeAppos(state) {
     },
     /**
      * The platform's stamp on a request, as a Passport provider (harness-sdk pinboard/passport): validate(request)
-     * answers { provider: "appos", credential, sub, scopes, claims: { app, roles, via? } }, scopes being the roles,
+     * answers { provider: "appos", credential, sub, scopes, claims: { app, roles, via?, agent? } }, scopes being the roles,
      * or null when no verified user stands behind the request (the open web, whose caller() says web: true; a
      * webhook). It reads the x-appos-* headers the supervisor set, never a token: the platform checked that before
      * the app ran, and a token never reaches it.
@@ -341,7 +345,7 @@ function wrap(Base, name) {
     }
     async __apposRpc(method, args, caller) {
       attached(this);
-      const { user, roles, via } = caller ?? {};
+      const { user, roles, via, agent } = caller ?? {};
       if (typeof method !== "string" || method.startsWith("_") || RESERVED.has(method)) {
         throw new Error("Method " + method + " can't be called.");
       }
@@ -353,7 +357,7 @@ function wrap(Base, name) {
         proto = Object.getPrototypeOf(proto);
       }
       if (!fn) throw new Error("No method " + method + ".");
-      return als.run({ user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}) }, () => fn.apply(this, Array.isArray(args) ? args : []));
+      return als.run({ user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent) }, () => fn.apply(this, Array.isArray(args) ? args : []));
     }
     async __apposScheduled(id, data, info) {
       attached(this);

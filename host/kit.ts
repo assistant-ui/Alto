@@ -43,7 +43,7 @@ export { packFiles } from "../src/lib/pack";
 // least once over the runtime's one wake primitive, the auth adapter (accounts, or a host's single account),
 // app tokens (a CLI's token trade), and the routing checks a CLI's requests pass.
 export { SCHEDULE_LIMITS, Schedules, type Deliver, type ScheduleExec, type ScheduleOptions, type ScheduleRuntime } from "../cloud/schedules";
-export { accountsAuth, singleUserAuth, type AuthAdapter, type AuthStore, type Person, type SingleUserAuth, type SingleUserOptions } from "../cloud/auth";
+export { AGENT_NAME, accountsAuth, singleUserAuth, type AuthAdapter, type AuthStore, type Login, type Person, type SingleUserAuth, type SingleUserOptions } from "../cloud/auth";
 export {
   TOKEN_LIFETIME_S,
   TokenError,
@@ -64,4 +64,4 @@ export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobEx
 export { fileBlobObjects } from "./file-blobs";
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 11;
+export const KIT_VERSION = 12;
