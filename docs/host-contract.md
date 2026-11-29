@@ -174,7 +174,7 @@ nothing.
   that stays up (a home server, a VPS, not a computer that sleeps) adds `appos_always_on: true`: the New dialog
   counts it as a server for an app that asks for one (`appos.placement: "server"`), whatever its name, and any other
   host as a device. The shell reads the document again each time it starts. The token answer may say who signed in
-  (`account: { name?, email?, picture? }`) for the shell's account list. Kit version 14 (`discoverHost`,
+  (`account: { name?, email?, picture? }`) for the shell's account list. Kit version 15 (`discoverHost`,
   `parseHostInput`, `hostAccount`). Details: the Docs app's "LiveWorkers" page, "Other hosts".
 - **A CLI** trades its device access token for an app token and calls the LiveWorker by one URL:
   - `POST <host>/api/cloud/cli/token` with `Authorization: Bearer <device access token>` and
