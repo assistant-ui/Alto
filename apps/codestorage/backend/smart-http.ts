@@ -4,12 +4,14 @@
 // fetch, which answers in one round once a want is reachable from a common
 // commit, its pack made from the entries packs stored as it's sent
 // (fetch.ts). Push speaks receive-pack (protocol v0, as every git does): the
-// commands, then the pack, stored whole and indexed; refs move by
+// commands, then the pack, stored as it streams in and then indexed
+// (intake.ts, PushBody below); refs move by
 // compare-and-swap, all in one SQLite transaction, so a push that raced
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
 import { GITDIR, OID, ZERO_OID, type Repo } from "../src/git";
 import { objectsToSend, packOf, TooManyObjects } from "./fetch";
+import { PackIntake } from "./intake";
 import { ReadTooMuch, type PackObjects } from "./objects";
 import type { Reach } from "./reach";
 import type { SqlFs } from "./sqlfs";
@@ -49,6 +51,8 @@ export type Line = { kind: "data"; readonly text: string; bytes: Uint8Array } | 
 export const PKT_LINES_MAX = 100_000;
 /** The most refs one push may update: each is a command, an object and a write while it's taken in. */
 export const PUSH_REFS_MAX = 100_000;
+/** The most a push's commands may be, up to their flush: PUSH_REFS_MAX of them with long refs. */
+export const PUSH_COMMANDS_MAX = 16 * 1024 * 1024;
 
 /** A pkt-line's length (itself included) from its four hex digits at `at`; -1 when they aren't four hex digits. */
 function pktLength(bytes: Uint8Array, at: number): number {
@@ -147,6 +151,73 @@ export function pushCommands(body: Uint8Array, whole = true): { commands: Comman
     }
     at += len;
   }
+}
+
+/**
+ * A push's body as it comes (readBody's sink, body.ts): its commands, kept up to their flush, then its pack, into the
+ * repository's SQLite as it comes (intake.ts), so the pack is never held. Commands past PUSH_COMMANDS_MAX, or a line
+ * that isn't a pkt-line, stop it keeping anything more: pushCommands then says why.
+ */
+export class PushBody {
+  #head = new Uint8Array(4096);
+  #n = 0;
+  /** Where the next pkt-line of the commands starts, as far as they've been read. */
+  #scan = 0;
+  /** Where the commands end (after their flush), once known. */
+  #end = -1;
+  #stopped = false;
+  #intake?: PackIntake;
+
+  constructor(private fs: SqlFs) {}
+
+  /** A body that came whole (a test's, a bench's). */
+  static of(fs: SqlFs, body: Uint8Array): PushBody {
+    const b = new PushBody(fs);
+    b.take(body);
+    return b;
+  }
+
+  /** The commands: up to their flush, or what came of them. */
+  get commands(): Uint8Array {
+    return this.#head.subarray(0, this.#end < 0 ? this.#n : this.#end);
+  }
+
+  /** The pack as it's stored: an empty one if none came. */
+  get pack(): PackIntake {
+    return (this.#intake ??= new PackIntake(this.fs));
+  }
+
+  /** Drops what came of the pack. */
+  drop() {
+    this.#intake?.drop();
+  }
+
+  take = (part: Uint8Array) => {
+    if (this.#end >= 0) return this.pack.write(part);
+    if (this.#stopped) return;
+    if (this.#n + part.byteLength > this.#head.byteLength) {
+      const more = new Uint8Array(Math.max(this.#head.byteLength * 2, this.#n + part.byteLength));
+      more.set(this.#head.subarray(0, this.#n));
+      this.#head = more;
+    }
+    this.#head.set(part, this.#n);
+    this.#n += part.byteLength;
+    while (this.#scan + 4 <= this.#n) {
+      const len = pktLength(this.#head, this.#scan);
+      if (len === 0) {
+        this.#end = this.#scan + 4;
+        break;
+      }
+      if (len === 1) this.#scan += 4;
+      else if (len < 4) return void (this.#stopped = true);
+      else if (this.#scan + len <= this.#n) this.#scan += len;
+      else break;
+    }
+    if (this.#end >= 0) {
+      this.pack.write(this.#head.subarray(this.#end, this.#n));
+      this.#n = this.#end;
+    } else if (this.#n > PUSH_COMMANDS_MAX) this.#stopped = true;
+  };
 }
 
 /** `data` on side-band channel `band` (1 the pack or report, 2 progress, 3 an error). */
@@ -392,25 +463,25 @@ function writeRef(fs: SqlFs, ref: string, oid: string | null) {
   }
 }
 
-/** POST git-receive-pack: the commands, the pack, and the report. */
-export async function receivePack(s: Server, body: Uint8Array): Promise<Response> {
+/** POST git-receive-pack: the commands, the pack (stored as it came), and the report. */
+export async function receivePack(s: Server, body: PushBody): Promise<Response> {
   let parsed: ReturnType<typeof pushCommands>;
   try {
-    parsed = pushCommands(body);
+    parsed = pushCommands(body.commands);
   } catch (e) {
-    return refusePush(body, e instanceof Error ? e.message : String(e), "bad request");
+    body.drop();
+    return refusePush(body.commands, e instanceof Error ? e.message : String(e), "bad request");
   }
   const { commands, caps } = parsed;
   const results = new Map<string, string>();
   let unpack = "ok";
-  const pack = body.subarray(parsed.end!);
   if (commands.some((c) => c.new !== ZERO_OID)) {
     try {
-      await storePack(s, pack);
+      await body.pack.finish(s.objects);
     } catch (e) {
       unpack = e instanceof Error ? e.message.replace(/\n/g, " ").slice(0, 200) : "unpack failed";
     }
-  }
+  } else body.drop();
   const defaultRef = `refs/heads/${await s.repo.defaultBranch()}`;
   // What each update needs that only the object store can say, before the transaction (which can't wait).
   for (const c of commands) {
@@ -448,21 +519,6 @@ export async function receivePack(s: Server, body: Uint8Array): Promise<Response
   const report = [pkt(`unpack ${unpack}\n`), ...commands.map((c) => pkt(results.get(c.ref) === "ok" ? `ok ${c.ref}\n` : `ng ${c.ref} ${results.get(c.ref)}\n`)), FLUSH];
   const parts = caps.includes("side-band-64k") ? [...sideband(concat(report), 1), FLUSH] : report;
   return result("receive-pack", parts);
-}
-
-/**
- * Stores a pushed pack as it came (a thin one made whole: src/pack.ts), after checking its trailing SHA-1. An empty
- * pack (refs moved to known commits) stores nothing.
- */
-async function storePack(s: Server, pack: Uint8Array) {
-  if (pack.byteLength < 32 || dec.decode(pack.subarray(0, 4)) !== "PACK") throw new GitError("missing or bad pack");
-  const sum = new Uint8Array(await crypto.subtle.digest("SHA-1", pack.subarray(0, pack.byteLength - 20) as BufferSource));
-  if (sum.some((b, i) => b !== pack[pack.byteLength - 20 + i])) throw new GitError("pack checksum mismatch");
-  const count = new DataView(pack.buffer, pack.byteOffset + 8, 4).getUint32(0);
-  if (count === 0) return;
-  // As it came, the request's own bytes, indexed and stored without a copy of them (SqlFs writes views of it): a push is
-  // held once while it's taken in, so its limit (GIT_PUSH_MAX) is what fits 128 MB.
-  await s.repo.storePack(pack);
 }
 
 /** A first push to a branch other than the default: HEAD names a branch there is, so a clone checks one out. */

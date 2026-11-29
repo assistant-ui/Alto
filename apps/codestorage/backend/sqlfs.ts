@@ -1,10 +1,15 @@
 // The repository's files (HEAD, config, refs/, objects/, packs) in the
 // LiveWorker's own SQLite, as isomorphic-git reads and writes them. Each file
 // is one row plus its bytes in parts of at most 1 MB (a SQLite value holds at
-// most 2 MB), so a pack can be larger than one value (a push brings at most
-// 24 MB, GIT_PUSH_MAX in body.ts). Directories aren't stored: a file's parents
-// exist while it does. Writes go straight to SQLite; the sync methods let a
-// caller read and update refs in one transaction.
+// most 2 MB), so a pack can be larger than one value (a push brings up to
+// GIT_PUSH_MAX in body.ts). Directories aren't stored: a file's parents exist
+// while it does. Writes go straight to SQLite; the sync methods let a caller
+// read and update refs in one transaction.
+//
+// A file can also be written a part at a time (a push's pack as it streams in,
+// intake.ts): its parts are there before its row, and it's a file only once
+// its row is (commitSync). Parts with no row are a file being written, or one
+// whose writer stopped, for the writer to drop.
 //
 // Which files there are (and their sizes) is also kept in memory, read once:
 // isomorphic-git asks whether paths exist far more often than it reads them
@@ -135,6 +140,37 @@ export class SqlFs {
     this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
     this.sql.exec(`DELETE FROM git_files WHERE path = ?`, path);
     return true;
+  }
+
+  /** Part `idx` of a file being written a part at a time (or of any file): written now, the file not yet. */
+  writePartSync(p: string, idx: number, data: Uint8Array) {
+    this.sql.exec(`INSERT OR REPLACE INTO git_parts (path, idx, data) VALUES (?, ?, ?)`, clean(p), idx, data);
+  }
+
+  /** Part `idx` of a file, or of one being written. */
+  partSync(p: string, idx: number): Uint8Array | undefined {
+    const row = this.sql.exec(`SELECT data FROM git_parts WHERE path = ? AND idx = ?`, clean(p), idx).toArray()[0];
+    return row && new Uint8Array(row.data as ArrayBuffer);
+  }
+
+  /** A file written a part at a time, `size` bytes in `parts` parts, made a file. */
+  commitSync(p: string, size: number, parts: number) {
+    const path = clean(p);
+    this.sql.exec(`INSERT OR REPLACE INTO git_files (path, size, parts) VALUES (?, ?, ?)`, path, size, parts);
+    this.index.set(path, size);
+  }
+
+  /** The parts of a file being written, dropped (never a file's: one with a row stays). */
+  dropPartsSync(p: string) {
+    const path = clean(p);
+    if (!this.index.files.has(path)) this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
+  }
+
+  /** The paths under `dir` with parts but no file: files being written, or whose writer stopped. */
+  unfinishedSync(dir: string): string[] {
+    const from = `${clean(dir)}/`;
+    const rows = this.sql.exec(`SELECT DISTINCT path FROM git_parts WHERE path >= ? AND path < ?`, from, `${from}\uffff`).toArray();
+    return rows.map((r) => r.path as string).filter((path) => !this.index.files.has(path));
   }
 
   /** A file's size, or undefined when there's none. */

@@ -18,10 +18,10 @@ import zlib from "pako/lib/zlib/inflate.js";
 import { afterAll, describe, expect, it } from "vitest";
 import { PackObjects } from "../../apps/codestorage/backend/objects";
 import { SqlFs, type Sql } from "../../apps/codestorage/backend/sqlfs";
-import { concat, FLUSH, pkt, readLines, receivePack } from "../../apps/codestorage/backend/smart-http";
+import { concat, FLUSH, pkt, PushBody, readLines, receivePack } from "../../apps/codestorage/backend/smart-http";
 import { RepoFs } from "../../apps/codestorage/src/fs";
 import { BLOB_MAX, GITDIR, OBJECT_MAX, Repo } from "../../apps/codestorage/src/git";
-import { BLOCK_COST, DEPTH_MAX, HASH_COST, INFLATE_COST, indexPack, OBJECT_COST, oidsOf, OUTSIDE_MAX, PACK_BUDGET, PackError, READ_COST } from "../../apps/codestorage/src/pack";
+import { BLOCK_COST, DEPTH_MAX, HASH_COST, INFLATE_COST, indexPack, OBJECT_COST, oidsOf, PACK_BUDGET, PackError, FETCH_COST, READ_COST } from "../../apps/codestorage/src/pack";
 
 const MB = 1024 * 1024;
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -288,7 +288,7 @@ describe("indexing a pack", () => {
       expect(git.verify).toMatch(/chain length = 2: \d+ objects/);
       // Room for all it needs, for a few files' versions, for none.
       for (const keep of [undefined, 20_000, 0]) {
-        const mine = await indexPack(git.pack, { max: OBJECT_MAX, external: none, keep });
+        const mine = await indexPack(git.pack, { max: OBJECT_MAX, keep });
         expect(oidsOf(mine.idx), flags.join(" ")).toEqual(git.oids);
         expect(hex(mine.idx), `${flags.join(" ")}, keep ${keep}`).toBe(hex(git.idx));
       }
@@ -309,35 +309,52 @@ describe("indexing a pack", () => {
       const at = tmpDir();
       writeFileSync(join(at, "p.pack"), pack);
       sh(at, ["index-pack", join(at, "p.pack")]);
-      const mine = await indexPack(pack, { max: OBJECT_MAX, external: none });
+      const mine = await indexPack(pack, { max: OBJECT_MAX });
       expect(hex(mine.idx), `level ${level}`).toBe(hex(new Uint8Array(readFileSync(join(at, "p.idx")))));
     }
   });
 
-  it("stores a pack whose objects a repository reads, and (where one is taken) a thin pack's deltas on objects it holds already, whole", async () => {
+  it("makes the same index from a pack read a part at a time, as a push's is from storage, however its parts fall", async () => {
+    const random = tmpDir();
+    sh(random, ["init", "--quiet", "-b", "main"]);
+    for (let c = 0; c < 8; c++) {
+      writeFileSync(join(random, `r${c % 4}.bin`), randomBytes([100, 40_000, 70_000, 300_000][c % 4]));
+      writeFileSync(join(random, "text.txt"), Array.from({ length: 500 + c * 50 }, (_, i) => `line ${i} ${i % (c + 3)}`).join("\n"));
+      sh(random, ["add", "."]);
+      sh(random, ["commit", "--quiet", "-m", `commit ${c}`]);
+    }
+    for (const flags of [["--delta-base-offset"], []]) {
+      const pack = new Uint8Array(sh(random, ["pack-objects", "--revs", "--stdout", "-q", ...flags], "HEAD\n"));
+      const whole = await indexPack(pack, { max: OBJECT_MAX });
+      // Parts smaller than a header, than zlib's steps, and of odd sizes: every entry and its zlib data cross some.
+      for (const partSize of [7, 4099, 65_537]) {
+        let fetched = 0;
+        const source = { size: pack.byteLength, partSize, part: (i: number) => pack.slice(i * partSize, (i + 1) * partSize) };
+        const parted = await indexPack({ ...source, part: (i) => ((fetched += Math.min(partSize, pack.byteLength - i * partSize)), source.part(i)) }, { max: OBJECT_MAX, keep: 0 });
+        expect(hex(parted.idx), `${flags.join(" ")} in parts of ${partSize}`).toBe(hex(whole.idx));
+        expect(parted.entries.count).toBe(whole.entries.count);
+        // Every byte fetched at least once, and each byte fetched counted.
+        expect(fetched).toBeGreaterThanOrEqual(pack.byteLength);
+        expect(parted.spent).toBeGreaterThanOrEqual(FETCH_COST * fetched);
+      }
+    }
+  });
+
+  it("stores a pack whose objects a repository reads; a thin pack (deltas on objects it holds already) is refused", async () => {
     const fs = new RepoFs(async () => {});
     const repo = await Repo.open(fs);
     const head = sh(dir, ["rev-parse", "HEAD"]).toString().trim();
     const older = gitPack(dir, "HEAD~10", ["--delta-base-offset"]);
     expect(oidsOf(await repo.storePack(older.pack))).toEqual(older.oids);
     // On top: a thin pack, its deltas on objects outside it, as `git push` sends to a server that allows them. The
-    // server takes none (THIN_MAX); one let through is made whole.
+    // server says no-thin, so git sends the whole one.
     const thin = packOfRevs(dir, `HEAD\n^HEAD~10`, ["--delta-base-offset", "--thin"]);
-    expect(thin.byteLength).toBeLessThan(packOfRevs(dir, `HEAD\n^HEAD~10`, ["--delta-base-offset"]).byteLength);
+    const whole = packOfRevs(dir, `HEAD\n^HEAD~10`, ["--delta-base-offset"]);
+    expect(thin.byteLength).toBeLessThan(whole.byteLength);
     await expect(repo.storePack(thin)).rejects.toThrow(new PackError("a thin pack isn't taken here: push it whole (without --thin)"));
-    const idx = await repo.storePack(thin, { thinMax: Infinity });
+    await repo.storePack(whole);
     expect(dec(await repo.read(head, "file1.txt"))).toBe(readFileSync(join(dir, "file1.txt"), "utf8"));
     expect((await repo.readCommit(head)).commit.message).toBe("commit 29\n");
-    // Stored whole, as git index-pack --fix-thin stores one: the bases it found here added, so git's index-pack takes
-    // it as it is (a thin pack it refuses) and makes the same index.
-    const stored = fs.entries().find(([p]) => p.endsWith(".pack") && !p.includes(hex(older.pack.subarray(older.pack.length - 20))))![1];
-    expect(oidsOf(idx).length).toBeGreaterThan(Number(sh(dir, ["rev-list", "--objects", "--count", "HEAD", "^HEAD~10"]).toString()));
-    const at = tmpDir();
-    writeFileSync(join(at, "thin.pack"), thin);
-    expect(() => execFileSync("git", ["index-pack", join(at, "thin.pack")], { env: GIT_ENV, stdio: "pipe" })).toThrow(/unresolved deltas/);
-    writeFileSync(join(at, "p.pack"), stored);
-    sh(at, ["index-pack", join(at, "p.pack")]);
-    expect(hex(idx)).toBe(hex(new Uint8Array(readFileSync(join(at, "p.idx")))));
   });
 
   /** Each delta chain's length (verify-pack's histogram) in a pack: the deepest. */
@@ -348,41 +365,6 @@ describe("indexing a pack", () => {
     return Math.max(0, ...[...sh(at, ["verify-pack", "-v", join(at, "p.idx")]).toString().matchAll(/chain length = (\d+):/g)].map((m) => Number(m[1])));
   };
 
-  it("a chain grown a push at a time, each a thin pack on the newest object of the one before: each stored whole, never deeper than DEPTH_MAX", async () => {
-    // The review's: 12 pushes of 120 deltas, each on the last, made a chain 1440 deep, and reading its newest object
-    // made all 1440 again. 30 pushes of 40 here, each its own blob of 64 KB plus a counter.
-    const fs = new SqlFs(sqlite());
-    const repo = await Repo.open(fs);
-    const size = 64 * 1024;
-    let content = new Uint8Array(size).map((_, i) => i % 251);
-    const id = async (b: Uint8Array) => sha1(concat([enc(`blob ${b.byteLength}\0`), b]));
-    let tip: Uint8Array | undefined;
-    for (let p = 0; p < 30; p++) {
-      const entries: [number[], Uint8Array][] = [];
-      let at = 12;
-      let prev = -1;
-      for (let k = 0; k < 40; k++) {
-        const next = content.slice();
-        next.set([p, k], size - 2);
-        const delta = new Uint8Array([...varint(size), ...varint(size), ...copy(0, size - 2), 2, p, k]);
-        const h = !tip && k === 0 ? header(BLOB, size) : prev < 0 ? [...header(7, delta.byteLength), ...tip!] : [...header(OFS_DELTA, delta.byteLength), ...ofs(at - prev)];
-        const data = zlibSync(!tip && k === 0 ? next : delta);
-        entries.push([h, data]);
-        prev = at;
-        at += h.length + data.byteLength;
-        content = next;
-      }
-      tip = await id(content);
-      // Thin packs, let through (the server takes none: THIN_MAX).
-      await repo.storePack(await packOf(entries), { thinMax: Infinity });
-    }
-    expect(Buffer.from(await repo.readBlob(hex(tip!))).equals(Buffer.from(content))).toBe(true);
-    const packs = (await fs.promises.readdir(`${GITDIR}/objects/pack`)).filter((f) => f.endsWith(".pack"));
-    expect(packs).toHaveLength(30);
-    // Each pack, as stored, is one git's index-pack takes whole, its chains 40 deep at most.
-    for (const p of packs) expect(deepest(fs.readSync(`${GITDIR}/objects/pack/${p}`)!)).toBeLessThanOrEqual(40);
-  });
-
   it("a chain of deltas as deep as DEPTH_MAX (git's pack.depth, which git never goes past) is taken in, one deeper is refused", async () => {
     const chain = (n: number) => {
       const objects: { bytes: Uint8Array; base?: number }[] = [{ bytes: enc("x".repeat(100)) }];
@@ -391,38 +373,11 @@ describe("indexing a pack", () => {
     };
     const ok = await chain(DEPTH_MAX);
     expect(deepest(ok)).toBe(DEPTH_MAX);
-    expect((await indexPack(ok, { max: OBJECT_MAX, external: none })).objects).toBe(DEPTH_MAX + 1);
-    await expect(indexPack(await chain(DEPTH_MAX + 1), { max: OBJECT_MAX, external: none })).rejects.toThrow(new PackError(`this pack's deltas chain more than ${DEPTH_MAX} deep: push with git -c pack.depth=${DEPTH_MAX}`));
+    expect((await indexPack(ok, { max: OBJECT_MAX })).objects).toBe(DEPTH_MAX + 1);
+    await expect(indexPack(await chain(DEPTH_MAX + 1), { max: OBJECT_MAX })).rejects.toThrow(new PackError(`this pack's deltas chain more than ${DEPTH_MAX} deep: push with git -c pack.depth=${DEPTH_MAX}`));
   });
 
-  it("a thin pack whose bases in the repository come to more than one object may be: refused", async () => {
-    const big = new Uint8Array(randomBytes(600 * 1024));
-    const other = new Uint8Array(randomBytes(600 * 1024));
-    const ids = await Promise.all([big, other].map(async (b) => sha1(concat([enc(`blob ${b.byteLength}\0`), b]))));
-    const external = async (oid: string) => ({ type: "blob" as const, bytes: oid === hex(ids[0]) ? big : other });
-    const onIt = (base: Uint8Array, k: number): [number[], Uint8Array] => [[...header(7, 6), ...base], zlibSync(new Uint8Array([...varint(600 * 1024), 1, 1, k]))];
-    await expect(indexPack(await packOf([onIt(ids[0], 1), onIt(ids[1], 2)]), { max: MB, external })).rejects.toThrow(new PackError("this pack's deltas build on more than 1 MB of objects outside it: push it whole (without --thin)"));
-    // One is fine, and stored whole.
-    const one = await indexPack(await packOf([onIt(ids[0], 1)]), { max: MB, external });
-    expect(oidsOf(one.idx)).toContain(hex(ids[0]));
-  });
-
-  it("a thin pack past `thinMax` is refused before any base is looked for: one is held twice over, with its bases (AUI-483)", async () => {
-    const base = new Uint8Array(randomBytes(64 * 1024));
-    const id = await sha1(concat([enc(`blob ${base.byteLength}\0`), base]));
-    let looked = 0;
-    const external = async () => (looked++, { type: "blob" as const, bytes: base });
-    const onIt: [number[], Uint8Array] = [[...header(7, 6), ...id], zlibSync(new Uint8Array([...varint(base.byteLength), 1, 1, 7]))];
-    const filler: [number[], Uint8Array] = [header(BLOB, MB), zlibSync(new Uint8Array(randomBytes(MB)), { level: 0 })];
-    const pack = await packOf([filler, onIt]);
-    await expect(indexPack(pack, { max: OBJECT_MAX, external, thinMax: MB })).rejects.toThrow(new PackError("a thin pack is at most 1 MB here: push it whole (without --thin)"));
-    expect(looked).toBe(0);
-    // Up to it, made whole as before; and a whole pack past it is no thin one.
-    expect(oidsOf((await indexPack(pack, { max: OBJECT_MAX, external, thinMax: 2 * MB })).idx)).toContain(hex(id));
-    expect((await indexPack(await packOf([filler, filler]), { max: OBJECT_MAX, external, thinMax: MB })).objects).toBe(1);
-  });
-
-  it("makes a delta on an id that a later delta in the pack makes, from an object outside it", async () => {
+  it("a delta on an id that a later delta in the pack makes, from an object outside it: a thin pack, refused", async () => {
     const outside = enc("hello, world\n".repeat(10));
     const blob = async (b: Uint8Array) => hex(await sha1(concat([enc(`blob ${b.byteLength}\0`), b])));
     const one = concat([outside, enc("one\n")]);
@@ -433,11 +388,7 @@ describe("indexing a pack", () => {
     };
     // `two` first, on `one`'s id; then `one`, on the object outside.
     const pack = await packOf([await refDelta(one, [4, ...enc("two\n")]), await refDelta(outside, [4, ...enc("one\n")])]);
-    const id = await blob(outside);
-    const got = await indexPack(pack, { max: OBJECT_MAX, external: async (oid) => (oid === id ? { type: "blob", bytes: outside } : undefined) });
-    // Stored whole: the object outside is in it now.
-    expect(oidsOf(got.idx)).toEqual([await blob(one), await blob(two), id].sort());
-    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("a delta's base is missing");
+    await expect(indexPack(pack, { max: OBJECT_MAX })).rejects.toThrow(new PackError("a thin pack isn't taken here: push it whole (without --thin)"));
   });
 
   it("makes a long chain of deltas again holding one delta of it at a time, not the whole chain", async () => {
@@ -457,7 +408,7 @@ describe("indexing a pack", () => {
     const pack = await packOfDeltas(objects);
     expect(pack.byteLength).toBeLessThan(300 * 1024);
 
-    const [mine, live] = await liveAtInflates(() => indexPack(pack, { max, external: none }));
+    const [mine, live] = await liveAtInflates(() => indexPack(pack, { max }));
     // A few objects at any depth (3 MB here, more when the runtime is slow to free what's done). Inflating each delta
     // down the chain before its base was made again held all 32 at once (32 MB here; with 16 MB objects, a 12 MB push
     // holds a chain hundreds deep).
@@ -482,7 +433,7 @@ describe("indexing a pack", () => {
     const git = gitPack(big, "main", ["--delta-base-offset"]);
     expect(git.verify).toMatch(/chain length = 2: \d+ objects/);
     for (const keep of [undefined, 400 * 1024, 100 * 1024, 0]) {
-      const mine = await indexPack(git.pack, { max: OBJECT_MAX, external: none, keep });
+      const mine = await indexPack(git.pack, { max: OBJECT_MAX, keep });
       expect(hex(mine.idx), `keep ${keep}`).toBe(hex(git.idx));
     }
   });
@@ -493,7 +444,7 @@ describe("indexing a pack", () => {
     // the one before it, a buffer each.
     for (const flat of [true, false]) {
       const pack = await copiesOf(4 * MB, 48, flat);
-      const got = await indexPack(pack, { max: OBJECT_MAX, external: none });
+      const got = await indexPack(pack, { max: OBJECT_MAX });
       console.log(`48 deltas making 4 MB each${flat ? ", on one base" : ", a chain"}: ${(got.allocated / MB).toFixed(1)} MB of buffers`);
       expect(got.allocated).toBeLessThan(4 * 4.5 * MB);
       expect(hex(got.idx)).toBe(hex(gitIdx(pack)));
@@ -516,8 +467,8 @@ describe("a blob too big to hold whole (assistant-ui's 17.4 MB demo.gif, AUI-483
     ]);
     expect(pack.byteLength).toBeGreaterThan(OBJECT_MAX);
     // Held whole, as before: refused.
-    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("a blob of 16.7 MB is over the 16 MB limit for one object");
-    const [mine, live] = await liveAtInflates(() => indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none }));
+    await expect(indexPack(pack, { max: OBJECT_MAX })).rejects.toThrow("a blob of 16.7 MB is over the 16 MB limit for one object");
+    const [mine, live] = await liveAtInflates(() => indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX }));
     expect(hex(mine.idx)).toBe(hex(gitIdx(pack)));
     expect(oidsOf(mine.idx)).toContain(blobId(gifBytes()));
     // Its window (256 KB) and the stream's, never its 17 MB; and no buffer of the pool's for it.
@@ -535,7 +486,7 @@ describe("a blob too big to hold whole (assistant-ui's 17.4 MB demo.gif, AUI-483
     sh(dir, ["add", "."]);
     sh(dir, ["commit", "--quiet", "-m", "update shop example and readme"]);
     const git = gitPack(dir, "main", ["--delta-base-offset"]);
-    const mine = await indexPack(git.pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none });
+    const mine = await indexPack(git.pack, { max: OBJECT_MAX, blobMax: BLOB_MAX });
     expect(hex(mine.idx)).toBe(hex(git.idx));
   });
 
@@ -543,23 +494,23 @@ describe("a blob too big to hold whole (assistant-ui's 17.4 MB demo.gif, AUI-483
     // Says 20 MB, inflates to 256 MB: stopped a window past the 20 MB, at once.
     const bomb = await packOf([[header(BLOB, 20 * MB), zeros256()]]);
     const t = performance.now();
-    await expect(indexPack(bomb, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow("bad pack: an object inflates past the size its header gives");
+    await expect(indexPack(bomb, { max: OBJECT_MAX, blobMax: BLOB_MAX })).rejects.toThrow("bad pack: an object inflates past the size its header gives");
     expect(performance.now() - t).toBeLessThan(1000);
     const short = await packOf([[header(BLOB, 20 * MB), zeros(18 * MB)]]);
-    await expect(indexPack(short, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow("inflates to less than its header gives");
+    await expect(indexPack(short, { max: OBJECT_MAX, blobMax: BLOB_MAX })).rejects.toThrow("inflates to less than its header gives");
     // Past BLOB_MAX by its header: refused before any of it is inflated.
     const over = await packOf([[header(BLOB, BLOB_MAX + 1), new Uint8Array(64)]]);
-    await expect(indexPack(over, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow(new PackError("a blob of 100.1 MB is over the 100 MB limit for one object"));
+    await expect(indexPack(over, { max: OBJECT_MAX, blobMax: BLOB_MAX })).rejects.toThrow(new PackError("a blob of 100.1 MB is over the 100 MB limit for one object"));
     // A tree, commit or tag past OBJECT_MAX is still refused: only a blob is named without being held.
     const tree = await packOf([[header(2, 17 * MB), zeros(17 * MB)]]);
-    await expect(indexPack(tree, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow(new PackError("a tree of 17 MB is over the 16 MB limit for one object"));
+    await expect(indexPack(tree, { max: OBJECT_MAX, blobMax: BLOB_MAX })).rejects.toThrow(new PackError("a tree of 17 MB is over the 16 MB limit for one object"));
   });
 
   it("a delta on it is refused, saying how to push it whole: a delta needs its base whole", async () => {
     // A delta copying a kilobyte of the GIF: small itself, but made from 17 MB.
     const delta = new Uint8Array([...varint(GIF), ...varint(1024), ...copy(0, 1024)]);
     const pack = await packOfDeltas([{ bytes: gifBytes() }, { bytes: delta, base: 0 }]);
-    await expect(indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, external: none })).rejects.toThrow(
+    await expect(indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX })).rejects.toThrow(
       new PackError("a delta builds on a blob of 16.7 MB, over the 16 MB limit for a delta's base: repack with git -c core.bigFileThreshold=16m repack -adF, then push again"),
     );
   });
@@ -577,7 +528,7 @@ describe("a blob too big to hold whole (assistant-ui's 17.4 MB demo.gif, AUI-483
     const tip = sh(dir, ["rev-parse", "HEAD"]).toString().trim();
     const pack = packOfRevs(dir, "main", ["--delta-base-offset"]);
     const commands = pkt(`${"0".repeat(40)} ${tip} refs/heads/main\0report-status\n`);
-    const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, concat([commands, FLUSH, pack]));
+    const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, PushBody.of(fs, concat([commands, FLUSH, pack])));
     expect(dec(new Uint8Array(await res.arrayBuffer()))).toContain("unpack ok\n");
     expect(await repo.head("main")).toBe(tip);
     const id = blobId(gifBytes());
@@ -595,21 +546,22 @@ describe("a pack it refuses, having stored nothing", () => {
     const objects = new PackObjects(sql, fs);
     const repo = await Repo.open(fs, undefined, objects);
     const first = await repo.commit({ branch: "main", message: "First", author: { name: "Ada", email: "ada@example.com" }, changes: new Map([["a.txt", enc("a\n")]]) });
-    const packs = () => fs.promises.readdir(`${GITDIR}/objects/pack`).catch(() => []);
+    // The pack files, and any parts left of one being taken in (none, once it's refused).
+    const packs = async () => [...(await fs.promises.readdir(`${GITDIR}/objects/pack`).catch(() => [])), ...fs.unfinishedSync(`${GITDIR}/objects/pack`)];
     return { fs, repo, objects, first, packs };
   }
 
   it("an object over the cap by its header: refused before any of it is inflated", async () => {
     // The data isn't even zlib: refused on the header alone.
     const pack = await packOf([[header(BLOB, 256 * MB), new Uint8Array(64)]]);
-    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow(new PackError("a blob of 256 MB is over the 16 MB limit for one object"));
+    await expect(indexPack(pack, { max: OBJECT_MAX })).rejects.toThrow(new PackError("a blob of 256 MB is over the 16 MB limit for one object"));
     const { repo, packs } = await server();
     await expect(repo.storePack(pack)).rejects.toBeInstanceOf(PackError);
     expect(await packs()).toEqual([]);
     // Up to the cap is fine.
     const ok = await packOf([[header(BLOB, 2 * MB), zeros(2 * MB)]]);
-    expect((await indexPack(ok, { max: 2 * MB, external: none })).objects).toBe(1);
-    await expect(indexPack(ok, { max: 2 * MB - 1, external: none })).rejects.toThrow("a blob of 2 MB is over the 1.9 MB limit");
+    expect((await indexPack(ok, { max: 2 * MB })).objects).toBe(1);
+    await expect(indexPack(ok, { max: 2 * MB - 1 })).rejects.toThrow("a blob of 2 MB is over the 1.9 MB limit");
   });
 
   it("an object whose header lies: refused as it inflates past what the header gives, not after", async () => {
@@ -617,12 +569,12 @@ describe("a pack it refuses, having stored nothing", () => {
     const bomb = await packOf([[header(BLOB, 100), zeros256()]]);
     expect(bomb.byteLength).toBeLessThan(300 * 1024);
     const t = performance.now();
-    await expect(indexPack(bomb, { max: OBJECT_MAX, external: none })).rejects.toThrow("bad pack: an object inflates past the size its header gives");
+    await expect(indexPack(bomb, { max: OBJECT_MAX })).rejects.toThrow("bad pack: an object inflates past the size its header gives");
     // Stopped a kilobyte past the 100 bytes, at once (inflating all 256 MB takes a second or more).
     expect(performance.now() - t).toBeLessThan(500);
     // And a header that says more than the data holds.
     const short = await packOf([[header(BLOB, 1000), zlibSync(new Uint8Array(10))]]);
-    await expect(indexPack(short, { max: OBJECT_MAX, external: none })).rejects.toThrow("inflates to less than its header gives");
+    await expect(indexPack(short, { max: OBJECT_MAX })).rejects.toThrow("inflates to less than its header gives");
   });
 
   it("a delta that makes too much: by its header before it is applied, or as it is when its header lies", async () => {
@@ -634,23 +586,23 @@ describe("a pack it refuses, having stored nothing", () => {
     };
     // A good delta: the base's first 10 bytes, twice.
     const good = await packOf([blob, deltaEntry([...varint(base.byteLength), ...varint(20), ...copy(0, 10), ...copy(0, 10)])]);
-    expect((await indexPack(good, { max: OBJECT_MAX, external: none })).objects).toBe(2);
+    expect((await indexPack(good, { max: OBJECT_MAX })).objects).toBe(2);
     // Says it makes 256 MB: refused before anything is made.
     const big = await packOf([blob, deltaEntry([...varint(base.byteLength), ...varint(256 * MB), ...copy(0, 10)])]);
-    await expect(indexPack(big, { max: OBJECT_MAX, external: none })).rejects.toThrow("an object made from a delta of 256 MB is over the 16 MB limit for one object");
+    await expect(indexPack(big, { max: OBJECT_MAX })).rejects.toThrow("an object made from a delta of 256 MB is over the 16 MB limit for one object");
     // Says 20 bytes, then copies the whole base 4096 times: refused at the first copy past 20 bytes.
     const lying = await packOf([blob, deltaEntry([...varint(base.byteLength), ...varint(20), ...Array.from({ length: 4096 }, () => copy(0, 100)).flat()])]);
-    await expect(indexPack(lying, { max: OBJECT_MAX, external: none })).rejects.toThrow("a delta makes more than its header gives");
+    await expect(indexPack(lying, { max: OBJECT_MAX })).rejects.toThrow("a delta makes more than its header gives");
     // A copy past the end of its base.
     const past = await packOf([blob, deltaEntry([...varint(base.byteLength), ...varint(20), ...copy(90, 20)])]);
-    await expect(indexPack(past, { max: OBJECT_MAX, external: none })).rejects.toThrow("a delta copies from past its base");
+    await expect(indexPack(past, { max: OBJECT_MAX })).rejects.toThrow("a delta copies from past its base");
     const lyingInserts = await packOf([blob, deltaEntry([...varint(base.byteLength), ...varint(20), ...Array.from({ length: 300 }, () => [100, ...new Array(100).fill(7)]).flat()])]);
-    await expect(indexPack(lyingInserts, { max: OBJECT_MAX, external: none })).rejects.toThrow("a delta makes more than its header gives");
+    await expect(indexPack(lyingInserts, { max: OBJECT_MAX })).rejects.toThrow("a delta makes more than its header gives");
   });
 
   it("a size longer than git allows, an object's or a delta's: refused as malformed", async () => {
     // Its size runs on for 200 bytes of zeros: in JS, 0 × 2 ** 1404 is NaN, which no cap stops.
-    const refused = (pack: Uint8Array) => indexPack(pack, { max: OBJECT_MAX, external: none }).catch((e: unknown) => e);
+    const refused = (pack: Uint8Array) => indexPack(pack, { max: OBJECT_MAX }).catch((e: unknown) => e);
     const blob = await packOf([[[(BLOB << 4) | 0x80, ...new Array(200).fill(0x80), 0], zlibSync(new Uint8Array(0))]]);
     expect(await refused(blob)).toEqual(new PackError("bad pack: an object's size is too long"));
     expect(await refused(blob)).toBeInstanceOf(PackError);
@@ -667,18 +619,18 @@ describe("a pack it refuses, having stored nothing", () => {
     const pack = await copiesOf(MB, 3000);
     expect(pack.byteLength).toBeLessThan(200 * 1024);
     // Against 64 MB: the 3001 entries walked (each OBJECT_COST, 23 MB), then some 30 objects made, of 3000.
-    const [refused, hashed] = await hashes(() => indexPack(pack, { max: OBJECT_MAX, external: none, budget: 64 * MB }).catch((e: unknown) => e));
+    const [refused, hashed] = await hashes(() => indexPack(pack, { max: OBJECT_MAX, budget: 64 * MB }).catch((e: unknown) => e));
     expect(refused).toEqual(new PackError("this pack is more work to take in than one push may be: push fewer commits at a time"));
     expect(refused).toBeInstanceOf(PackError);
     expect(hashed).toBeLessThan(1 + 64 * MB / (MB + OBJECT_COST));
     // A chain that fits is fine. What it counts: the blob inflated twice (walked, then again as the chain's base), each
     // delta's object copied (1 MB each), the deltas' few bytes inflated twice, the zlib data read for each of those,
     // BLOCK_COST for the blob's deflate blocks past its first, twice (zlib writes one for 16k symbols or so: at most
-    // 64 here), and OBJECT_COST for each of those 42 objects.
+    // 64 here), OBJECT_COST for each of those 42 objects, and FETCH_COST for the pack's bytes, fetched once.
     const small = await copiesOf(MB, 20);
-    const { objects, spent } = await indexPack(small, { max: OBJECT_MAX, external: none, budget: 64 * MB });
+    const { objects, spent } = await indexPack(small, { max: OBJECT_MAX, budget: 64 * MB });
     expect(objects).toBe(21);
-    const floor = 2 * INFLATE_COST * MB + 20 * MB + 42 * OBJECT_COST;
+    const floor = 2 * INFLATE_COST * MB + 20 * MB + 42 * OBJECT_COST + FETCH_COST * small.byteLength;
     expect(spent).toBeGreaterThan(floor);
     expect(spent).toBeLessThan(floor + 2 * READ_COST * small.byteLength + 2 * 64 * BLOCK_COST + 16 * 1024);
   });
@@ -697,7 +649,7 @@ describe("a pack it refuses, having stored nothing", () => {
     }
     const pack = await packOfDeltas(objects);
     expect(pack.byteLength).toBeLessThan(120 * 1024);
-    const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX, external: none, keep: 0, budget: 64 * MB }).catch((e: unknown) => e));
+    const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX, keep: 0, budget: 64 * MB }).catch((e: unknown) => e));
     expect(refused).toBeInstanceOf(PackError);
     expect((refused as Error).message).toContain("more work to take in than one push may be");
     // At most one inflate for each OBJECT_COST of the budget.
@@ -797,7 +749,7 @@ describe("a pack it refuses, having stored nothing", () => {
       for (let i = 0; i < 24; i++) ofsEntry(new Uint8Array([4, 4, 4, 0xff, 0, 0, i]), ofsEntry(new Uint8Array([...varint(64 * 1024), 4, 4, 0, 0, 0, i]), b));
       const pack = await packOf(entries);
       const t = performance.now();
-      const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX, external: none }).catch((e: unknown) => e));
+      const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX }).catch((e: unknown) => e));
       // B is the walk's second entry: refused there, having read 72 bytes of its zlib data.
       expect(refused, kind).toEqual(new PackError("bad pack: an object's zlib data is longer than its size could need"));
       expect(inflated).toBeLessThan(4);
@@ -812,10 +764,10 @@ describe("a pack it refuses, having stored nothing", () => {
     const zlib = paddedZlib(data, 16_000, "dynamic", MB / 2);
     expect(zlib.byteLength - MB).toBeGreaterThan(170 * 1024);
     const pack = await packOf([[header(BLOB, MB), zlib]]);
-    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow(new PackError("bad pack: an object's zlib data runs on without making what it reads"));
+    await expect(indexPack(pack, { max: OBJECT_MAX })).rejects.toThrow(new PackError("bad pack: an object's zlib data runs on without making what it reads"));
     // The same with a few empty blocks, as no encoder writes but within what zlib could need: taken in.
     const few = await packOf([[header(BLOB, MB), paddedZlib(data, 100, "dynamic", MB / 2)]]);
-    expect((await indexPack(few, { max: OBJECT_MAX, external: none })).objects).toBe(1);
+    expect((await indexPack(few, { max: OBJECT_MAX })).objects).toBe(1);
   });
 
   it("dynamic blocks that each make one 258-byte match, made again for each delta on them: each block counted", async () => {
@@ -858,7 +810,7 @@ describe("a pack it refuses, having stored nothing", () => {
     }
     const pack = await packOf(entries);
     // Each made again counts 2000 blocks: 8 MB of the 64, so it stops at about the seventh.
-    const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX, external: none, keep: 0, budget: 64 * MB }).catch((e: unknown) => e));
+    const [refused, inflated] = await inflates(() => indexPack(pack, { max: OBJECT_MAX, keep: 0, budget: 64 * MB }).catch((e: unknown) => e));
     expect(refused).toEqual(new PackError("this pack is more work to take in than one push may be: push fewer commits at a time"));
     expect(inflated).toBeLessThan(61 + 3 * Math.ceil((64 * MB) / (2000 * BLOCK_COST)));
   });
@@ -875,7 +827,7 @@ describe("a pack it refuses, having stored nothing", () => {
         const bytes = make(size);
         const blobs: [number[], Uint8Array][] = options.map((o) => [header(BLOB, size), new Uint8Array(deflateSync(bytes, o))]);
         const pack = await packOf(blobs);
-        expect((await indexPack(pack, { max: OBJECT_MAX, external: none })).objects, `${kind} of ${size}`).toBe(1);
+        expect((await indexPack(pack, { max: OBJECT_MAX })).objects, `${kind} of ${size}`).toBe(1);
       }
     }
   });
@@ -907,7 +859,7 @@ describe("a pack it refuses, having stored nothing", () => {
       huffman(b, 0, 7);
       const zlib = zlibEnd(b, data);
       expect(zlib.byteLength).toBeGreaterThan(size * 1.05);
-      const { idx, objects } = await indexPack(await packOf([[header(BLOB, size), zlib]]), { max: OBJECT_MAX, external: none });
+      const { idx, objects } = await indexPack(await packOf([[header(BLOB, size), zlib]]), { max: OBJECT_MAX });
       expect(objects).toBe(1);
       expect(oidsOf(idx)).toEqual([hex(await sha1(concat([enc(`blob ${size}\0`), data])))]);
     }
@@ -921,7 +873,7 @@ describe("a pack it refuses, having stored nothing", () => {
     expect(zlib.byteLength - size).toBeGreaterThan(130 * 1024);
     const entries: [number[], Uint8Array][] = [[header(BLOB, size), zlib]];
     // Alone, it's taken in.
-    expect((await indexPack(await packOf(entries), { max: OBJECT_MAX, external: none })).objects).toBe(1);
+    expect((await indexPack(await packOf(entries), { max: OBJECT_MAX })).objects).toBe(1);
     let at = 12 + entries[0][0].length + zlib.byteLength;
     const add = (delta: Uint8Array, base: number) => {
       const h = [...header(OFS_DELTA, delta.byteLength), ...ofs(at - base)];
@@ -933,7 +885,7 @@ describe("a pack it refuses, having stored nothing", () => {
     };
     for (let i = 0; i < 40; i++) add(new Uint8Array([4, 4, 0x90, 4]), add(new Uint8Array([...varint(size), 4, 0x90, 3, 1, i]), 12));
     const t = performance.now();
-    await expect(indexPack(await packOf(entries), { max: OBJECT_MAX, external: none, keep: 0 })).rejects.toThrow("more work to take in than one push may be");
+    await expect(indexPack(await packOf(entries), { max: OBJECT_MAX, keep: 0 })).rejects.toThrow("more work to take in than one push may be");
     expect(performance.now() - t).toBeLessThan(3000);
   });
 
@@ -948,18 +900,7 @@ describe("a pack it refuses, having stored nothing", () => {
     huffman(b, 0, 5); // from 1 back
     huffman(b, 0, 7); // end of block
     const pack = await packOf([[header(BLOB, 40_000), zlibSync(new Uint8Array(40_000).fill(0x41))], [header(BLOB, 3), zlibEnd(b, enc("AAA"))]]);
-    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("bad pack: invalid distance too far back");
-  });
-
-  it("a thin pack whose deltas look for more than OUTSIDE_MAX bases in the repository: refused at the limit", async () => {
-    // Each look reads every pack index the repository has: 130k of them took 18.5 s on a repository of 300 packs.
-    const delta = zlibSync(new Uint8Array([1, 1, 1, 0x41]));
-    const refs = Array.from({ length: 1500 }, (): [number[], Uint8Array] => [[...header(7, 4), ...crypto.getRandomValues(new Uint8Array(20))], delta]);
-    const pack = await packOf([[header(BLOB, 1), zlibSync(enc("x"))], ...refs]);
-    let looks = 0;
-    const external = async () => void looks++;
-    await expect(indexPack(pack, { max: OBJECT_MAX, external })).rejects.toThrow(new PackError(`this pack's deltas look for objects outside it more than ${OUTSIDE_MAX} times: push it whole (without --thin)`));
-    expect(looks).toBe(OUTSIDE_MAX);
+    await expect(indexPack(pack, { max: OBJECT_MAX })).rejects.toThrow("bad pack: invalid distance too far back");
   });
 
   it("a header that says it holds 4 billion objects: no more set aside for them than the budget could take in", async () => {
@@ -981,7 +922,7 @@ describe("a pack it refuses, having stored nothing", () => {
       return digest.call(subtle, algorithm, data);
     } as typeof digest;
     try {
-      await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("bad pack: an object of unknown type 0");
+      await expect(indexPack(pack, { max: OBJECT_MAX })).rejects.toThrow("bad pack: an object of unknown type 0");
     } finally {
       subtle.digest = digest;
     }
@@ -994,7 +935,7 @@ describe("a pack it refuses, having stored nothing", () => {
     expect(PACK_BUDGET).toBe(2048 * MB);
     const pack = await copiesOf(MB, 3000, true);
     const commands = pkt(`${first} ${"1".repeat(40)} refs/heads/main\0report-status side-band-64k\n`);
-    const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, concat([commands, FLUSH, pack]));
+    const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, PushBody.of(fs, concat([commands, FLUSH, pack])));
     const body = new Uint8Array(await res.arrayBuffer());
     const report = readLines(concat(readLines(body).lines.flatMap((l) => (l.kind === "data" ? [l.bytes.subarray(1)] : []))));
     expect(report.lines.flatMap((l) => (l.kind === "data" ? [l.text] : []))).toEqual([
@@ -1009,7 +950,7 @@ describe("a pack it refuses, having stored nothing", () => {
     const { fs, repo, objects, first, packs } = await server();
     const bomb = await packOf([[header(BLOB, 256 * MB), zeros256()]]);
     const commands = pkt(`${first} ${"1".repeat(40)} refs/heads/main\0report-status side-band-64k\n`);
-    const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, concat([commands, FLUSH, bomb]));
+    const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, PushBody.of(fs, concat([commands, FLUSH, bomb])));
     const body = new Uint8Array(await res.arrayBuffer());
     // The report, inside side-band 1.
     const report = readLines(concat(readLines(body).lines.flatMap((l) => (l.kind === "data" ? [l.bytes.subarray(1)] : []))));
@@ -1055,7 +996,7 @@ describe("a pack of many tiny objects", () => {
     const pack = concat([body.subarray(0, at), await sha1(body.subarray(0, at))]);
     // Under what one push may bring.
     expect(pack.byteLength).toBeLessThan(10 * MB);
-    const [got, live] = await liveWhileHashing(() => indexPack(pack, { max: OBJECT_MAX, external: none, budget: Infinity }), 20_000);
+    const [got, live] = await liveWhileHashing(() => indexPack(pack, { max: OBJECT_MAX, budget: Infinity }), 20_000);
     expect(got.objects).toBe(500_001);
     // The index is 28 bytes an object (14 MB), what's kept to make it about 40 more; about 50 MB here, some of it
     // buffers node frees a moment after a GC. With an object each, and the chain made in a promise each, one inside
@@ -1063,6 +1004,6 @@ describe("a pack of many tiny objects", () => {
     console.log(`500k tiny objects: ${(live / MB).toFixed(1)} MB alive at most`);
     expect(live).toBeLessThan(64 * MB);
     // PACK_BUDGET counts each OBJECT_COST: past 2 GB at about 260k of them, so a push of these is refused.
-    await expect(indexPack(pack, { max: OBJECT_MAX, external: none })).rejects.toThrow("more work to take in than one push may be");
+    await expect(indexPack(pack, { max: OBJECT_MAX })).rejects.toThrow("more work to take in than one push may be");
   }, 60_000);
 });

@@ -1,12 +1,12 @@
 // Heavy work one at a time, across every repository this isolate runs. A Worker has 128 MB, and one isolate runs many
-// LiveWorkers: each push's pack is held whole while it is taken in (backend/body.ts, GIT_PUSH_MAX), with what indexing
-// it makes, so a few at once, to one repository or to several, pass it. So that work waits
-// its turn at this module's gate (every repository in the isolate shares it); a request that would wait too long, or
+// LiveWorkers: indexing a push's pack holds objects of up to 16 MB and what it makes of them (src/pack.ts; the pack
+// itself is stored as it came, intake.ts), so a few at once, to one repository or to several, pass it. So that work
+// waits its turn at this module's gate (every repository in the isolate shares it); a request that would wait too long, or
 // behind too many, is answered at once that the server is busy, to try again, instead of piling up.
 //
 // The gate is held only while there's work, never while waiting on a client: a push's body is read before it takes
 // its turn (within HEAVY.bodyMs, never HEAVY.idleMs without a byte, and past its first HEAVY.graceMs at HEAVY.minRate
-// on average), in one of a few places for pushes in hand (Slots: their bodies are what's held meanwhile). One person
+// on average), in one of a few places for pushes in hand (Slots: their packs go into storage meanwhile). One person
 // has one push in hand at a time (the rest of theirs wait for it), and only a few of anyone's requests wait at once, so
 // one person's slow pushes fill neither the places nor the queue for everyone else. An answer made as it's sent (a
 // clone's pack) is planned in a turn, then sent from one of a few places for answers (`sending`), outside any turn, so
@@ -32,23 +32,18 @@ export const HEAVY = {
   pushes: 3,
   pushesPerUser: 1,
   /**
-   * Of those, pushes past GIT_PUSH_SMALL (backend/body.ts) at once: one, taken as its body passes it (never waited
-   * for), and held until it's taken in; without it, a push that large is refused busy. Once it's taken, the rest of the
-   * body must come within `largeBodyMs` (12 MB more in 30 s is 400 KB/s), so a slow sender holds it briefly.
+   * How long a push's body may take to arrive, and how long it may go without a byte: as long as a clone's answer may
+   * take to be sent (`streamMs`), so a push of GIT_PUSH_MAX (body.ts) comes at under 1 Mbit/s.
    */
-  largePushes: 1,
-  largeBodyMs: 30_000,
-  /** How long a push's body may take to arrive, and how long it may go without a byte. */
-  bodyMs: 120_000,
+  bodyMs: 20 * 60_000,
   idleMs: 10_000,
   /**
    * Past its first `graceMs`, a push's body must come, and an answer sent as it's made be read, at `minRate` bytes a
    * second on average: each byte moved puts its deadline 1/minRate s later. Places are counted, not bytes, so without
    * it a body trickled in a byte every few seconds held a place for all of `bodyMs`, and three people's held every
    * push place. Now one that moves nothing loses its place at `graceMs`, one at half the rate at twice that, and
-   * holding a place for `bodyMs` takes some 7 MB. 64 KB/s is 0.5 Mbit/s, half of a poor 1 Mbit/s uplink (a 12 MB push
-   * needs 100 KB/s to come within `bodyMs` already); a pause, while git packs a large file, is paid for by what came
-   * before it.
+   * holding a place for `bodyMs` takes some 75 MB. 64 KB/s is 0.5 Mbit/s, half of a poor 1 Mbit/s uplink; a pause,
+   * while git packs a large file, is paid for by what came before it.
    */
   minRate: 64 * 1024,
   graceMs: 10_000,
@@ -223,7 +218,7 @@ export const heavy = new Gate(HEAVY);
  * is waited for, it's renewed to the most that wait may last (index.ts, Deadline.onWait), then its wait for a turn and
  * its turn. So one whose LiveWorker is aborted as its body comes (its file deleted) is free again within
  * HEAVY.idleMs + waitMs + leaseMs (70 s) of its last byte, sooner as it falls behind HEAVY.minRate, where it was held
- * HEAVY.bodyMs + waitMs + leaseMs (3 minutes) from when it was taken; and never later than that.
+ * HEAVY.bodyMs + waitMs + leaseMs (21 minutes) from when it was taken; and never later than that.
  */
 export const pushes = new Slots(() => ({
   most: HEAVY.pushes,
@@ -231,15 +226,6 @@ export const pushes = new Slots(() => ({
   leaseMs: HEAVY.idleMs + HEAVY.waitMs + HEAVY.leaseMs,
   waitMs: HEAVY.waitMs,
   waitingPerUser: HEAVY.queuePerUser,
-}));
-
-/** The isolate's place for a push past GIT_PUSH_SMALL (body.ts), held from when its body passes it until it's taken in. */
-export const largePushes = new Slots(() => ({
-  most: HEAVY.largePushes,
-  perUser: HEAVY.largePushes,
-  leaseMs: HEAVY.largeBodyMs + HEAVY.waitMs + HEAVY.leaseMs,
-  waitMs: 0,
-  waitingPerUser: 0,
 }));
 
 /**

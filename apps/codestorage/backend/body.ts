@@ -1,7 +1,8 @@
 // A request's body for CodeStorage's LiveWorker, read with a cap. A Worker has 128 MB, and the platform's limit is on
 // the bytes that arrive, not on what they gunzip to: a few kilobytes of gzip can stand for gigabytes. So the body is
 // read part by part, gunzipped as it streams, and refused as soon as it passes `max`, gunzipped or not. Nothing past
-// `max` is ever held, and nothing is set aside before its bytes arrive.
+// `max` is ever held, and nothing is set aside before its bytes arrive. A push's body isn't held at all: each part goes
+// to a sink as it comes (its pack into storage, smart-http.ts PushBody).
 //
 // The gunzip is fflate's, fed 1 KB of gzip at a time. Not the runtime's DecompressionStream: workerd inflates each part
 // it is given all at once, before a reader sees any of it, and the platform hands most bodies to the app as one 1 MB
@@ -17,24 +18,14 @@
 import { Gunzip } from "fflate";
 
 /**
- * The most a push may bring: past GIT_PUSH_SMALL, only in the isolate's one place for a large push (gate.ts), so one
- * such body is held at a time. Not the platform's 100 MB: a push's body is held whole while its pack is indexed and
- * stored (once: nothing copies it, and a blob past OBJECT_MAX is never held whole either, src/pack.ts), and twice over
- * for a moment as its parts are joined. In node, a push of one random 11 MB file held 35 MB at most when its pack was
- * copied as it was stored; now it holds 23 MB, and one of 23 MB holds 24 MB (each counted live after a GC). So a 24 MB
- * push holds about what a 12 MB one did. Real histories need it: assistant-ui's has a 17.4 MB GIF, a 16.6 MB push alone.
- *
- * The app declares a little more for git, `appos.openWeb.maxBody` in apps/codestorage/manifest.json (the platform lets
- * a push through up to it; tests/unit/codestorage-body.test.ts checks them): so a push past this one is refused here,
- * in git's words, before the platform cuts it off (at a file's address it answers that with its 401).
+ * The most a push may bring. Its pack streams into storage as it comes and is indexed from there (smart-http.ts
+ * PushBody, intake.ts), so memory doesn't bound it: the platform's limit on what one request may carry does (100 MB,
+ * OPEN_WEB_MAX_BODY in src/lib/swbn/manifest.ts, the Workers runtime's own), less a megabyte. The app declares the
+ * platform's limit for git, `appos.openWeb.maxBody` in apps/codestorage/manifest.json (tests/unit/codestorage-body.test.ts
+ * checks them): so a push past this one is refused here, in git's words, before the platform cuts it off (at a file's
+ * address it answers that with its 401).
  */
-export const GIT_PUSH_MAX = 24 * 1024 * 1024;
-
-/**
- * What a push may bring without that place: the pack of most pushes, and of a history pushed in parts; a few of them
- * at once are what the isolate's 128 MB holds.
- */
-export const GIT_PUSH_SMALL = 12 * 1024 * 1024;
+export const GIT_PUSH_MAX = 99 * 1024 * 1024;
 
 /** How much gzip goes to the gunzip at a time. */
 const GZIP_STEP = 1024;
@@ -175,9 +166,10 @@ export async function readHead(request: Request, max: number, enough: (head: Uin
  * The body's bytes (gunzipped when it says `Content-Encoding: gzip`), at most `max` of them; BodyTooLarge past that,
  * BadGzip for gzip it can't take, BodyTooSlow if it comes slower than `deadline`, NoPlaceForBody past `past.at` without
  * a place. A declared length past `max` is refused before any of it is read. Otherwise the parts are kept as they come
- * (a slow sender holds only what it has sent) and joined at the end.
+ * (a slow sender holds only what it has sent) and joined at the end; or, with `sink`, each is handed to it as it comes
+ * and none is kept (the answer is empty).
  */
-export async function readBody(request: Request, max: number, deadline?: Deadline, past?: Past): Promise<Uint8Array> {
+export async function readBody(request: Request, max: number, deadline?: Deadline, past?: Past, sink?: (part: Uint8Array) => void): Promise<Uint8Array> {
   if (!request.body) return new Uint8Array();
   const gzip = (request.headers.get("content-encoding") ?? "").trim().toLowerCase() === "gzip";
   if (!gzip && Number(request.headers.get("content-length")) > max) {
@@ -210,7 +202,8 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
     else if (past && !placed && size + part.byteLength > past.at && !(placed = past.take())) over = noPlace = true;
     else if (part.byteLength) {
       if (placed && !tightened) tighten();
-      parts.push(part);
+      if (sink) sink(part);
+      else parts.push(part);
       size += part.byteLength;
     }
   };
@@ -285,6 +278,7 @@ export async function readBody(request: Request, max: number, deadline?: Deadlin
     e.head = head;
     throw e;
   }
+  if (sink) return new Uint8Array();
   if (parts.length === 1) return parts[0]!;
   const out = new Uint8Array(size);
   let at = 0;

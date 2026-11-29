@@ -11,6 +11,6 @@
     "placement": "server",
     "update": "https://appos.assistant-ui.workers.dev/apps/codestorage/updates.json",
     "actors": { "Repo": { "main": "backend.js" } },
-    "openWeb": { "maxBody": 26214400 }
+    "openWeb": { "maxBody": 104857600 }
   }
 }

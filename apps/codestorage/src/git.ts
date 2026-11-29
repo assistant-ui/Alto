@@ -122,13 +122,6 @@ export const OBJECT_MAX = 16 * 1024 * 1024;
  * build on it, and the app doesn't show it.
  */
 export const BLOB_MAX = 100 * 1024 * 1024;
-/**
- * The most a thin pack may be (one whose deltas build on objects the repository holds): none. One is made whole, so
- * held twice over with its bases: a 12 MB one on a 16 MB base held some 110 MB, past what fits beside the other pushes
- * an isolate has in hand. Nothing honest sends one: the server says no-thin, which git honours, and a bundle goes into
- * an empty repository.
- */
-export const THIN_MAX = 0;
 
 /**
  * Where a repository keeps its answers about commits (rows' last commits, activity, languages) across restarts: the
@@ -760,22 +753,18 @@ export class Repo<F extends GitFs = GitFs> {
   }
 
   /**
-   * Stores a packfile as it came, with its index, so its objects are the repository's. A thin pack is stored whole:
-   * the objects already here that its deltas build on are added to it (pack.ts). The index it stored (oidsOf in
-   * pack.ts lists its objects). A pack that's malformed, holds an object over OBJECT_MAX (a whole blob over BLOB_MAX),
-   * chains deltas deeper than DEPTH_MAX or is more work than PACK_BUDGET throws PackError (pack.ts), having stored
-   * nothing.
+   * Stores a packfile as it came, with its index, so its objects are the repository's. The index it stored (oidsOf in
+   * pack.ts lists its objects). A pack that's malformed, thin (a delta on an object outside it), holds an object over
+   * OBJECT_MAX (a whole blob over BLOB_MAX), chains deltas deeper than DEPTH_MAX or is more work than PACK_BUDGET
+   * throws PackError (pack.ts), having stored nothing. A server takes a push's pack from where it streamed in instead
+   * (backend/intake.ts).
    */
-  async storePack(pack: Uint8Array, { thinMax = THIN_MAX }: { thinMax?: number } = {}): Promise<Uint8Array> {
-    const external = async (oid: string) => {
-      const o = await this.readObject(oid).catch(() => undefined);
-      return o && { type: o.type as ObjectType, bytes: o.bytes };
-    };
-    const { pack: whole, idx, entries } = await indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX, thinMax, external });
+  async storePack(pack: Uint8Array): Promise<Uint8Array> {
+    const { idx, entries } = await indexPack(pack, { max: OBJECT_MAX, blobMax: BLOB_MAX });
     // The pack first: git and isomorphic-git find a pack by its index.
-    const name = `pack-${hex(whole.subarray(whole.length - 20))}`;
+    const name = `pack-${hex(pack.subarray(pack.length - 20))}`;
     const file = `${GITDIR}/objects/pack/${name}`;
-    await this.fs.promises.writeFile(`${file}.pack`, whole);
+    await this.fs.promises.writeFile(`${file}.pack`, pack);
     await this.fs.promises.writeFile(`${file}.idx`, idx);
     await this.fs.flush();
     this.packed?.added(name, entries);
