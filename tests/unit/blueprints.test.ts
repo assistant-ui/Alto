@@ -596,9 +596,17 @@ describe("MCP", () => {
     const made = (await agent.callTool({ name: "edit", arguments: { kind: "philosophy", text: PHILOSOPHY, reason: "The philosophy", by: "agent-x" } })) as Result;
     expect(made.structuredContent).toMatchObject({ status: "pending" });
     expect((await req(file, PAGE, "POST", `/proposals/${made.structuredContent.proposal}/acknowledge`, { revision: 1 })).body.version).toBe(1);
-    const heard = async (client: Client) =>
-      ((await client.callTool({ name: "wait_for_events", arguments: { cursor } })) as Result).structuredContent.events.map((e: { name: string; data: { kind: string } }) => `${e.name} ${e.data.kind}`);
-    expect(await heard(agent)).toEqual(["decided acknowledged"]);
-    expect(await heard(other)).toEqual(["proposed proposed", "decided acknowledged"]);
+    // The first n events a client hears after the cursor: a command's go out a moment after its answer.
+    const heard = async (client: Client, n: number) => {
+      const got: string[] = [];
+      for (let at = cursor; got.length < n; ) {
+        const next = ((await client.callTool({ name: "wait_for_events", arguments: { cursor: at } })) as Result).structuredContent;
+        got.push(...next.events.map((e: { name: string; data: { kind: string } }) => `${e.name} ${e.data.kind}`));
+        at = next.cursor;
+      }
+      return got;
+    };
+    expect(await heard(agent, 1)).toEqual(["decided acknowledged"]);
+    expect(await heard(other, 2)).toEqual(["proposed proposed", "decided acknowledged"]);
   });
 });

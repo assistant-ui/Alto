@@ -351,6 +351,17 @@ describe("Harvest's MCP server", () => {
 describe("Harvest's MCP events and who caused them", () => {
   type Got = { events: { name: string; data: Listed }[]; cursor: string; truncated?: true };
   const seen = (got: Got) => got.events.map((e) => [e.name, e.data.text, e.data.status]);
+  /** The first `n` events `client` hears after `cursor`: a command's events go out a moment after its answer, so it waits for them. One it shouldn't hear, made before the last of them, shows up among them. */
+  const heard = async (client: Client, cursor: string, n: number): Promise<Got> => {
+    const got: Got = { events: [], cursor };
+    while (got.events.length < n) {
+      const next = (await ok(client, "wait_for_events", { cursor: got.cursor })) as Got;
+      got.events.push(...next.events);
+      got.cursor = next.cursor;
+      if (next.truncated) got.truncated = true;
+    }
+    return got;
+  };
   const page = (file: HarvestFile, id: string, state: string, note: string) =>
     file.fetch(new Request(`https://actor.local/items/${id}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state, note }) }));
 
@@ -367,12 +378,12 @@ describe("Harvest's MCP events and who caused them", () => {
     await ok(nom, "mark", { id: theirs, status: "park", note: "Later." });
     await page(file, mine, "kill", "Spam.");
 
-    expect(seen((await ok(nom, "wait_for_events", { cursor })) as Got)).toEqual([
+    expect(seen(await heard(nom, cursor, 3))).toEqual([
       ["posted", "Theirs", "new"],
       ["posted", "Hooked", "new"],
       ["marked", "Mine", "kill"],
     ]);
-    expect(seen((await ok(other, "wait_for_events", { cursor })) as Got)).toEqual([
+    expect(seen(await heard(other, cursor, 4))).toEqual([
       ["posted", "Mine", "new"],
       ["posted", "Hooked", "new"],
       ["marked", "Theirs", "park"],
@@ -380,7 +391,7 @@ describe("Harvest's MCP events and who caused them", () => {
     ]);
     // A client that names no session hears everything, its own calls too.
     const { id: own } = await ok(plain, "post", { text: "Own" });
-    expect(seen((await ok(plain, "wait_for_events", { cursor })) as Got).map(([name, text]) => `${name} ${text}`)).toEqual(["posted Mine", "posted Theirs", "posted Hooked", "marked Theirs", "marked Mine", "posted Own"]);
+    expect(seen(await heard(plain, cursor, 6)).map(([name, text]) => `${name} ${text}`)).toEqual(["posted Mine", "posted Theirs", "posted Hooked", "marked Theirs", "marked Mine", "posted Own"]);
     expect(own).toMatch(/^h_/);
   });
 
@@ -391,18 +402,20 @@ describe("Harvest's MCP events and who caused them", () => {
     const { cursor } = (await ok(nom, "wait_for_events", { cursor: "x.0" })) as Got;
     await ok(nom, "post", { text: "Mine" });
     await before.onWebhook(hook({ text: "Hooked" }));
+    // Both are kept once they went out: the session hears the webhook's, which goes out after its own post.
+    expect(seen(await heard(nom, cursor, 1))).toEqual([["posted", "Hooked", "new"]]);
 
     // The LiveWorker starts again on the same SQLite: a new instance, a new MCP server.
     const after = harvest(db);
     const again = await connect(after, as("simon", "owner"), "s1");
-    const resumed = (await ok(again, "wait_for_events", { cursor })) as Got;
+    const resumed = await heard(again, cursor, 1);
     expect(resumed.truncated).toBeUndefined();
     expect(seen(resumed)).toEqual([["posted", "Hooked", "new"]]);
     const other = await connect(after, as("simon", "owner"), "s2");
-    expect(seen((await ok(other, "wait_for_events", { cursor })) as Got).map(([, text]) => text)).toEqual(["Mine", "Hooked"]);
+    expect(seen(await heard(other, cursor, 2)).map(([, text]) => text)).toEqual(["Mine", "Hooked"]);
     // Its numbering goes on from there.
     await ok(other, "post", { text: "Next" });
-    expect(seen((await ok(again, "wait_for_events", { cursor: resumed.cursor })) as Got)).toEqual([["posted", "Next", "new"]]);
+    expect(seen(await heard(again, resumed.cursor, 1))).toEqual([["posted", "Next", "new"]]);
   });
 });
 
