@@ -132,13 +132,10 @@ const CRC = new Int32Array(256).map((_, n) => {
   for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   return c;
 });
-/** The CRC-32 of bytes `from` to `to` of `r`. */
-function crc32(r: PackReader, from: number, to: number): number {
-  let c = -1;
-  r.each(from, to, (b) => {
-    for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8);
-  });
-  return (c ^ -1) >>> 0;
+/** A CRC-32 as it runs (from -1), taken on over `b`; its value is (c ^ -1) >>> 0. */
+function crcOn(c: number, b: Uint8Array): number {
+  for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+  return c;
 }
 
 /** A pack's bytes, `size` in all, in parts: part(i) is its bytes from i × `partSize`, `partSize` of them but the last. */
@@ -198,16 +195,6 @@ export class PackReader {
       out.set(this.part(k).subarray(lo - k * this.partSize, hi - k * this.partSize), lo - from);
     }
     return out;
-  }
-
-  /** `fn` for each run of bytes `from` to `to`, a part's at a time. */
-  each(from: number, to: number, fn: (run: Uint8Array) => void) {
-    for (let at = from; at < to; ) {
-      const i = Math.floor(at / this.partSize);
-      const end = Math.min(to, (i + 1) * this.partSize);
-      fn(this.part(i).subarray(at - i * this.partSize, end - i * this.partSize));
-      at = end;
-    }
   }
 }
 
@@ -301,9 +288,20 @@ const past = new Uint8Array(1);
  * reads no further than `end`: in a pack, its trailing checksum.
  *
  * With `sink`, the object is `size` bytes and `out` (from `from`) a window it's made in a part at a time, each part
- * handed to `sink` as the window fills: so an object too big to hold is never held whole.
+ * handed to `sink` as the window fills: so an object too big to hold is never held whole. With `crc`, the zlib data
+ * read is taken into its CRC-32 (crc.c, as it runs) as it's read, so a pack's entries are read once for both.
  */
-function inflateInto(strm: ZStream, pack: PackReader, at: number, out: Uint8Array, from: number, block: () => void, end = pack.size - 20, sink?: { size: number; take(part: Uint8Array): void }): number {
+function inflateInto(
+  strm: ZStream,
+  pack: PackReader,
+  at: number,
+  out: Uint8Array,
+  from: number,
+  block: () => void,
+  end = pack.size - 20,
+  sink?: { size: number; take(part: Uint8Array): void },
+  crc?: { c: number },
+): number {
   const size = sink ? sink.size : out.byteLength - from;
   const slack = Math.floor(size / 8) + Math.floor(size / 64);
   const longest = size + slack + 64;
@@ -330,6 +328,8 @@ function inflateInto(strm: ZStream, pack: PackReader, at: number, out: Uint8Arra
   // Never past `end`, nor past the longest its data may be.
   const stop = Math.min(end, at + longest);
   let fed = at;
+  /** Where the CRC has got to: what zlib read, which is in the part it reads now (it gives back only its own input). */
+  let summed = at;
   /** Calls in a row that read, made and ended nothing: twice with nothing more to give it, it needs more than it may have. */
   let idle = 0;
   let boundaries = 0;
@@ -346,6 +346,10 @@ function inflateInto(strm: ZStream, pack: PackReader, at: number, out: Uint8Arra
     }
     const [read, made] = [strm.total_in, strm.total_out];
     const status = zlib.inflate(strm, Z_BLOCK);
+    if (crc && base + strm.next_in > summed) {
+      crc.c = crcOn(crc.c, strm.input.subarray(summed - base, strm.next_in));
+      summed = base + strm.next_in;
+    }
     if (status === Z_STREAM_END) break;
     if (status !== Z_OK && status !== Z_BUF_ERROR) throw bad(strm.msg || "an object's data isn't zlib");
     if (strm.output === past && strm.next_out) throw bad("an object inflates past the size its header gives");
@@ -602,6 +606,8 @@ export async function indexPack(
   let kinds = new Uint8Array(cap);
   let bases = new Int32Array(cap);
   let blocks = new Uint32Array(cap);
+  /** Each entry's CRC-32, of its header and zlib data, for the index. */
+  let crcs = new Uint32Array(cap);
   let depths = new Uint8Array(cap);
   /** Each object's type, once known (a delta's is its base's). */
   let types = new Uint8Array(cap);
@@ -613,7 +619,7 @@ export async function indexPack(
       b.set(a);
       return b;
     };
-    [starts, kinds, bases, blocks, depths, types, ids] = [more(starts, cap), more(kinds, cap), more(bases, cap), more(blocks, cap), more(depths, cap), more(types, cap), more(ids, cap * 20)];
+    [starts, kinds, bases, blocks, crcs, depths, types, ids] = [more(starts, cap), more(kinds, cap), more(bases, cap), more(blocks, cap), more(crcs, cap), more(depths, cap), more(types, cap), more(ids, cap * 20)];
   };
   /** The ref-deltas, by entry, and each one's base id (20 bytes each, in the order they came). */
   const refs = new List();
@@ -699,6 +705,8 @@ export async function indexPack(
     if (size > limit) throw tooBig(kind < OFS_DELTA ? `a ${TYPES[kind]}` : "a delta", size, limit);
     spend(INFLATE_COST * size, 1);
     const data = at;
+    // Its CRC-32: the header here, its zlib data as it's inflated.
+    const crc = { c: crcOn(-1, pack.bytes(start, data)) };
     // Its blocks counted as they're read, and kept for each time it's inflated again.
     const entry = n;
     const block = () => {
@@ -711,16 +719,16 @@ export async function indexPack(
       spend(HASH_COST * size);
       const sha = new Sha1().update(enc.encode(`blob ${size}\0`));
       window ??= new Uint8Array(WINDOW);
-      at = inflateInto(strm, pack, at, window, 0, block, end, { size, take: (part) => sha.update(part) });
+      at = inflateInto(strm, pack, at, window, 0, block, end, { size, take: (part) => sha.update(part) }, crc);
       ids.set(sha.digest(), n * 20);
     } else if (kind < OFS_DELTA) {
       const [out, from] = objectBuffer(pool, TYPES[kind]!, size);
-      at = inflateInto(strm, pack, at, out, from, block);
+      at = inflateInto(strm, pack, at, out, from, block, end, undefined, crc);
       await name(n, out);
       pool.give(out);
     } else {
       const delta = pool.take(size);
-      at = inflateInto(strm, pack, at, delta, 0, block);
+      at = inflateInto(strm, pack, at, delta, 0, block, end, undefined, crc);
       const made = deltaSizes(delta)[1];
       pool.give(delta);
       if (made > max) throw tooBig("an object made from a delta", made, max);
@@ -728,6 +736,7 @@ export async function indexPack(
     }
     // What it read is known once it's read: the pack's own bytes, once each on this walk.
     spend(READ_COST * (at - data));
+    crcs[n] = (crc.c ^ -1) >>> 0;
     n++;
   }
   if (at !== end) throw bad("bytes past its last object");
@@ -956,7 +965,7 @@ export async function indexPack(
   for (let k = 0; k < u; k++, w += 20) out.set(idOf(order[k]), w);
   for (let k = 0; k < u; k++, w += 4) {
     const i = order[k];
-    view.setUint32(w, crc32(pack, starts[i], i + 1 < n ? starts[i + 1] : end));
+    view.setUint32(w, crcs[i]);
   }
   for (let k = 0; k < u; k++, w += 4) view.setUint32(w, starts[order[k]]);
   out.set(pack.bytes(end, end + 20), w);
