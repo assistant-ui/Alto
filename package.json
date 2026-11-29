@@ -43,6 +43,7 @@
     "harvest:publish": "node scripts/app-publish.mjs harvest",
     "blueprints:dev": "vite -c apps/blueprints/vite.config.ts",
     "blueprints:publish": "node scripts/app-publish.mjs blueprints",
+    "app:stub": "node scripts/app-stub.mjs",
     "test:cloud": "playwright test -c playwright.cloud.config.ts",
     "cloud:mcp": "node scripts/cloud-mcp.mjs",
     "desktop:install": "pnpm -C apps/desktop install",

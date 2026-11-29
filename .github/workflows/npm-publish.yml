@@ -102,5 +102,7 @@ jobs:
         with:
           name: appos-tarball
           path: ${{ runner.temp }}/pack
+      # Verbose, because npm says why the trusted publishing exchange failed
+      # only at that level; otherwise a refusal shows up as ENEEDAUTH.
       - name: Publish to npm
-        run: npm publish --access public "$RUNNER_TEMP"/pack/*.tgz
+        run: npm publish --access public --loglevel verbose "$RUNNER_TEMP"/pack/*.tgz
