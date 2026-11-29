@@ -25,11 +25,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
   Input,
   PANEL,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   SEGMENT,
   SEGMENT_ON,
   SEGMENTS,
@@ -568,7 +569,13 @@ const Empty = ({ children }: { children: ReactNode }) => <div className={EMPTY}>
 
 // --- Shared pieces
 
-/** The branch being shown, and a menu to switch, with a filter. */
+/** A row in a popover (the branch picker, Clone), drawn as a menu's item is. */
+const POP_ITEM =
+  "flex w-full min-h-item items-center gap-1.5 rounded-control px-1.5 py-1 text-left outline-none hover:bg-accent focus-visible:bg-accent [&_svg]:size-4 [&_svg]:shrink-0";
+const POP_LABEL = "px-1.5 py-1 text-meta font-medium text-muted-foreground";
+const POP_RULE = "-mx-1 my-1 h-px bg-border";
+
+/** The branch being shown, and a popover to switch, with a filter (Enter picks the first match; Tab goes down the list). */
 function BranchPicker() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
@@ -578,16 +585,16 @@ function BranchPicker() {
     void switchBranch(b);
   };
   return (
-    <DropdownMenu open={open} onOpenChange={(o) => (setOpen(o), o && setQ(""))}>
-      <DropdownMenuTrigger asChild>
+    <Popover open={open} onOpenChange={(o) => (setOpen(o), o && setQ(""))}>
+      <PopoverTrigger asChild>
         <Button variant="outline" size="sm" title="Switch branches" className="max-w-56">
           <GitBranch />
           <span className="truncate font-mono">{branch}</span>
           <ChevronDown className="text-muted-foreground" />
         </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent className="w-72">
-        <DropdownMenuLabel>Switch branches</DropdownMenuLabel>
+      </PopoverTrigger>
+      <PopoverContent aria-label="Switch branches">
+        <p className={POP_LABEL}>Switch branches</p>
         <div className="px-1 pb-1">
           <Input
             autoFocus
@@ -597,27 +604,25 @@ function BranchPicker() {
             value={q}
             className="h-control"
             onChange={(e) => setQ(e.target.value)}
-            // Typing filters; the menu's own type-to-find and arrow keys stay out of it, Enter picks the first.
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && list[0]) choose(list[0]);
-              if (e.key !== "Escape" && e.key !== "ArrowDown" && e.key !== "Tab") e.stopPropagation();
-            }}
+            onKeyDown={(e) => e.key === "Enter" && list[0] && choose(list[0])}
           />
         </div>
         <div className="max-h-72 overflow-y-auto">
           {list.map((b) => (
-            <DropdownMenuItem key={b} onSelect={() => choose(b)}>
-              {b === branch ? <Check /> : <span className="size-4" />}
+            <button key={b} type="button" className={POP_ITEM} onClick={() => choose(b)}>
+              {b === branch ? <Check /> : <span className="size-4 shrink-0" />}
               <span className="truncate font-mono">{b}</span>
               {b === defaultBranch && <span className={cn(BADGE, "ml-auto")}>default</span>}
-            </DropdownMenuItem>
+            </button>
           ))}
           {!list.length && <p className={cn(NOTE, "px-2 py-1.5")}>No branch matches.</p>}
         </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => openView("branches")}>View all branches</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        <div className={POP_RULE} />
+        <button type="button" className={POP_ITEM} onClick={() => (setOpen(false), openView("branches"))}>
+          View all branches
+        </button>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -793,25 +798,27 @@ function noCloneUrl(): string {
 
 function CloneMenu() {
   const url = cloneUrl();
+  const [open, setOpen] = useState(false);
+  const run = (fn: () => void) => () => (setOpen(false), fn());
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <Button size="sm" aria-label="Clone">
           <Code />
           <span className="max-sm:hidden">Clone</span>
           <ChevronDown className="opacity-70" />
         </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="grid w-80 gap-1">
-        <DropdownMenuLabel className="flex items-center gap-1.5">
+      </PopoverTrigger>
+      <PopoverContent align="end" aria-label="Clone with git" className="w-80">
+        <p className={cn(POP_LABEL, "flex items-center gap-1.5")}>
           <Terminal className="size-4" />
           Clone with git
-        </DropdownMenuLabel>
-        <div className="grid gap-1.5 px-2 pb-1.5">
+        </p>
+        <div className="grid gap-1.5 px-1.5 pb-1.5">
           {url ? (
             <>
               <div className="flex gap-1">
-                <Input readOnly value={url} aria-label="Clone address" spellCheck={false} className="h-control font-mono text-meta" onFocus={(e) => e.target.select()} onKeyDown={(e) => e.stopPropagation()} />
+                <Input readOnly value={url} aria-label="Clone address" spellCheck={false} className="h-control font-mono text-meta" onFocus={(e) => e.target.select()} />
                 <IconButton icon={Copy} label="Copy the clone address" onClick={() => void copy(url, "clone address")} />
               </div>
               <p className={NOTE}>Git asks for a password: use a git access token.</p>
@@ -820,14 +827,18 @@ function CloneMenu() {
             <p className={NOTE}>{server ? noCloneUrl() : "This repository is only on this device."}</p>
           )}
         </div>
-        {!otherHost && <DropdownMenuItem onSelect={() => openView("clone")}>{server ? "Clone settings and tokens" : "Move it to the server to clone it"}</DropdownMenuItem>}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem title="Every branch as a git bundle: git clone it anywhere" onSelect={() => void downloadBundle()}>
+        {!otherHost && (
+          <button type="button" className={POP_ITEM} onClick={run(() => openView("clone"))}>
+            {server ? "Clone settings and tokens" : "Move it to the server to clone it"}
+          </button>
+        )}
+        <div className={POP_RULE} />
+        <button type="button" className={POP_ITEM} title="Every branch as a git bundle: git clone it anywhere" onClick={run(() => void downloadBundle())}>
           <Download />
           Download bundle
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </button>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -847,7 +858,7 @@ function Files({ dir, rows }: { dir: string; rows: Row[] }) {
     <li key={key} className={cn("grid min-h-row grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto] items-center gap-4 px-4 py-1.5 max-sm:grid-cols-[minmax(0,1fr)_auto]", ITEM_CLICK)} onClick={(e) => !(e.target as Element).closest("button") && open()}>
       {name}
       <span className={cn("min-w-0 truncate", NOTE, "max-sm:hidden")}>{msg}</span>
-      <span className={cn(NOTE, "text-right", st && "max-sm:hidden")}>{time}</span>
+      <span className={cn(NOTE, "text-right", st && "sm:hidden")}>{time}</span>
     </li>
   );
   return (
@@ -2370,7 +2381,7 @@ function Header({ v }: { v: typeof shown }) {
                 }}
               />
             ) : (
-              <button type="button" title="Rename this repository" className={cn(LINK, "truncate")} onClick={() => setNaming(true)}>
+              <button type="button" title="Rename this repository" className={cn(LINK, "block max-w-full truncate")} onClick={() => setNaming(true)}>
                 {v.name}
               </button>
             )}

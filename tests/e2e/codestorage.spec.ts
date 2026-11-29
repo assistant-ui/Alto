@@ -92,7 +92,7 @@ test("a repository: README, upload, commits with diffs, and a bundle git clones"
   await app.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Code" }).click();
   await app.getByRole("main").getByRole("button", { name: "Clone" }).click();
   const download = page.waitForEvent("download");
-  await app.getByRole("menuitem", { name: "Download bundle" }).click();
+  await app.getByRole("button", { name: "Download bundle" }).click();
   const file = join(dir, "hello.bundle");
   await (await download).saveAs(file);
   git(dir, "clone", "--quiet", file, "clone");
@@ -113,10 +113,10 @@ test("New makes another repository; Repositories opens it again", async ({ page 
   // On a wide screen it opens beside the first. Name it, then close the side window.
   const side = sideFrame(page);
   await expect(side.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
-  await side.getByRole("heading", { level: 1 }).click();
+  await side.getByRole("navigation", { name: "Repository" }).getByRole("heading").click();
   await side.getByRole("textbox", { name: "Repository name" }).fill("Second");
   await side.getByRole("textbox", { name: "Repository name" }).press("Enter");
-  await expect(side.getByRole("heading", { level: 1 })).toHaveText("Second");
+  await expect(side.getByRole("navigation", { name: "Repository" }).getByRole("heading")).toHaveText("Second");
   // The shell has the name too (the side window's bar) before the window goes.
   await expect(sideBar(page)).toContainText("Second");
   await page.getByRole("button", { name: "Close the side window" }).click();

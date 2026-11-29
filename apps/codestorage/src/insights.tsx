@@ -171,7 +171,7 @@ export function CommitsChart({ activity, now = Date.now() }: { activity: Activit
           ))}
         </div>
         {shown && (
-          <div role="status" className="pointer-events-none absolute z-10 grid -translate-x-1/2 -translate-y-full gap-0.5 rounded-control bg-popover px-2.5 py-1.5 text-meta text-muted-foreground shadow-md ring-1 ring-foreground/10" style={{ left: tip.left, top: tip.top }}>
+          <div role="status" className="pointer-events-none absolute z-10 grid -translate-x-1/2 whitespace-nowrap -translate-y-full gap-0.5 rounded-control bg-popover px-2.5 py-1.5 text-meta text-muted-foreground shadow-md ring-1 ring-foreground/10" style={{ left: tip.left, top: tip.top }}>
             <strong className="text-body text-foreground">{plural(shown.commits, "commit")}</strong>
             <span>{shown.long}</span>
           </div>

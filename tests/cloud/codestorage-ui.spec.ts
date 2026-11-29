@@ -49,7 +49,7 @@ async function commitReadme(app: ReturnType<typeof appFrame>, text: string, firs
 }
 
 async function rename(app: ReturnType<typeof appFrame>, page: Page, name: string) {
-  await app.getByRole("heading", { level: 1 }).click();
+  await app.getByRole("navigation", { name: "Repository" }).getByRole("heading").click();
   await app.getByRole("textbox", { name: "Repository name" }).fill(name);
   await app.getByRole("textbox", { name: "Repository name" }).press("Enter");
   await expect(activeTab(page)).toContainText(name);
@@ -142,7 +142,7 @@ test("a repository from before, on this device, moves to the server with its his
   // The shell's New dialog (appos.newLiveFile()): on the cloud, at the top.
   await page.getByRole("dialog", { name: "New CodeStorage file" }).getByRole("button", { name: "Create" }).click();
   const moved = sideFrame(page);
-  await expect(moved.getByRole("heading", { level: 1 })).toHaveText("Notebook");
+  await expect(moved.getByRole("navigation", { name: "Repository" }).getByRole("heading")).toHaveText("Notebook");
   await expect(moved.getByRole("region", { name: "README", exact: true }).locator(".markdown")).toContainText("From this device.");
   await expect(moved.getByRole("note")).toHaveCount(0);
   await moved.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Commits" }).click();
@@ -197,7 +197,7 @@ test("Repositories: yours, and the ones opened lately, from appOS (appos.files.l
   // It opens beside this one; named there.
   const side = sideFrame(page);
   await expect(side.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
-  await side.getByRole("heading", { level: 1 }).click();
+  await side.getByRole("navigation", { name: "Repository" }).getByRole("heading").click();
   await side.getByRole("textbox", { name: "Repository name" }).fill("Website");
   await side.getByRole("textbox", { name: "Repository name" }).press("Enter");
   await expect(sideBar(page)).toContainText("Website");
@@ -220,7 +220,7 @@ test("Repositories: yours, and the ones opened lately, from appOS (appos.files.l
   // Website opens in its own tab, beside this one.
   await yours.getByRole("button", { name: "Website" }).click();
   await expect(sideBar(page)).toContainText("Website");
-  await expect(sideFrame(page).getByRole("heading", { level: 1 })).toHaveText("Website");
+  await expect(sideFrame(page).getByRole("navigation", { name: "Repository" }).getByRole("heading")).toHaveText("Website");
 });
 
 test("a repository made through New keeps the name typed there", { tag: "@e2e" }, async ({ page }) => {
@@ -242,7 +242,7 @@ test("a repository made through New keeps the name typed there", { tag: "@e2e" }
   // The repository, its tab and the list all keep "Gearbox": nothing renames it "New repository".
   const side = sideFrame(page);
   await expect(side.getByRole("heading", { name: "Gearbox is empty" })).toBeVisible();
-  await expect(side.getByRole("heading", { level: 1 })).toHaveText("Gearbox");
+  await expect(side.getByRole("navigation", { name: "Repository" }).getByRole("heading")).toHaveText("Gearbox");
   await expect(sideBar(page)).toContainText("Gearbox");
   await sideBar(page).getByRole("button", { name: "Close the side window" }).click();
   await repos();
@@ -251,5 +251,5 @@ test("a repository made through New keeps the name typed there", { tag: "@e2e" }
   await expect(yours.getByRole("listitem").filter({ hasText: "Gearbox" })).toHaveCount(1);
   // Opened again, it is still Gearbox: the repository keeps the name.
   await yours.getByRole("button", { name: "Gearbox" }).click();
-  await expect(sideFrame(page).getByRole("heading", { level: 1 })).toHaveText("Gearbox");
+  await expect(sideFrame(page).getByRole("navigation", { name: "Repository" }).getByRole("heading")).toHaveText("Gearbox");
 });
