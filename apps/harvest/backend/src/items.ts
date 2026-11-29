@@ -108,9 +108,11 @@ export interface Listed {
   until?: string;
 }
 
-/** An item as the `marked` event carries it: as listed, and the status it had before. */
-/** `from` keep: an item kept before Keep went away (build 11), which Harvest put back in New. */
+/** An item as the `marked` event carries it: as listed, and the status it had before (keep: an item kept before Keep went away, in build 11, back in New). */
 export type Marked = Listed & { from: State | "keep" };
+
+/** A change as the MCP server's events tell it: `posted` a new item, `marked` a status change. */
+export type Told = { event: "posted"; item: Listed } | { event: "marked"; item: Marked };
 
 export interface Query {
   /** Only this item (harvest show). */
