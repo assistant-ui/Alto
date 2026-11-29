@@ -294,7 +294,7 @@ function Markdown() {
             />
           ) : (
             // render() escapes raw HTML and keeps only safe links (render.ts).
-            <article className="doc" dangerouslySetInnerHTML={{ __html: render(v.text) }} />
+            <article className="doc prose" dangerouslySetInnerHTML={{ __html: render(v.text) }} />
           ))}
       </main>
     </div>

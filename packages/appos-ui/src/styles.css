@@ -248,3 +248,94 @@
     box-shadow: 0 1px 2px oklch(0 0 0 / 30%), 0 4px 16px -4px oklch(0 0 0 / 40%);
   }
 }
+
+/* Inline code and a link in running text, wherever the text is (a document's own come from .prose below). */
+@utility inline-code {
+  @apply rounded bg-foreground/[0.07] px-1 py-px font-mono text-[0.9em];
+}
+@utility inline-link {
+  @apply underline decoration-foreground/30 underline-offset-2;
+}
+
+/*
+ * A Markdown document (Blueprints' blueprints, the Markdown app's files): body text with room between lines, and its
+ * headings, lists, quotes, code, rules, images and tables in one look. An app puts it on the element that holds the
+ * document's blocks; its own classes on an element inside still win.
+ */
+@layer components {
+  .prose {
+    @apply text-message break-words;
+  }
+  :where(.prose > * + *) {
+    @apply mt-3;
+  }
+  :where(.prose) :where(h1, h2, h3, h4, h5, h6) {
+    @apply scroll-mt-4;
+  }
+  :where(.prose) :where(h1) {
+    @apply text-heading;
+  }
+  :where(.prose) :where(h2) {
+    @apply pt-4 text-title;
+  }
+  :where(.prose) :where(h3, h4, h5, h6) {
+    @apply pt-2 font-semibold;
+  }
+  :where(.prose) :where(ul, ol) {
+    @apply space-y-1 pl-5;
+  }
+  :where(.prose) :where(ul) {
+    @apply list-disc;
+  }
+  :where(.prose) :where(ol) {
+    @apply list-decimal;
+  }
+  :where(.prose) :where(li > ul, li > ol) {
+    @apply mt-1;
+  }
+  :where(.prose) :where(li:has(> input[type="checkbox"])) {
+    @apply -ml-5 list-none;
+  }
+  :where(.prose) :where(input[type="checkbox"]) {
+    @apply mr-1.5 align-[-1px] accent-foreground;
+  }
+  :where(.prose) :where(a) {
+    @apply inline-link;
+  }
+  :where(.prose) :where(strong) {
+    @apply font-semibold;
+  }
+  :where(.prose) :where(blockquote) {
+    @apply rounded-xl bg-muted/60 px-3.5 py-2 text-foreground/80;
+  }
+  :where(.prose) :where(hr) {
+    @apply my-6 h-px border-0 bg-foreground/[0.08];
+  }
+  :where(.prose) :where(img) {
+    @apply max-w-full rounded-surface;
+  }
+  :where(.prose) :where(code) {
+    @apply inline-code;
+  }
+  :where(.prose) :where(pre) {
+    @apply overflow-x-auto rounded-surface bg-muted px-3 py-2.5 font-mono text-meta;
+  }
+  :where(.prose) :where(pre code) {
+    @apply bg-transparent p-0 text-[length:inherit];
+  }
+  :where(.prose) :where(table) {
+    @apply w-full border-collapse text-body;
+  }
+  :where(.prose) :where(th, td) {
+    @apply border-b px-3 py-2 text-left align-top;
+  }
+  :where(.prose) :where(th) {
+    @apply bg-muted/60 font-medium;
+  }
+  :where(.prose) :where(tr:last-child td) {
+    @apply border-b-0;
+  }
+  :where(.prose) :where(th + th, td + td) {
+    @apply border-l;
+  }
+}

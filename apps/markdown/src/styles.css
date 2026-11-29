@@ -7,83 +7,11 @@
   tab-size: 2;
 }
 
-/* The rendered document, read as Blueprints reads a blueprint: body text with room between lines. */
+/* The rendered document, in appos-ui's prose (main.tsx), as wide as the text box. */
 .doc {
-  @apply mx-auto w-full max-w-2xl px-gutter pt-5 pb-12 text-message break-words;
+  @apply mx-auto w-full max-w-2xl px-gutter pt-5 pb-12;
 }
-.doc > * + * {
-  @apply mt-3;
-}
-.doc :is(h1, h2, h3, h4, h5, h6) {
-  @apply scroll-mt-4;
-}
-.doc h1 {
-  @apply text-heading;
-}
-.doc h2 {
-  @apply pt-4 text-title;
-}
-.doc :is(h3, h4, h5, h6) {
-  @apply pt-2 font-semibold;
-}
-.doc :is(ul, ol) {
-  @apply space-y-1 pl-5;
-}
-.doc ul {
-  @apply list-disc;
-}
-.doc ol {
-  @apply list-decimal;
-}
-.doc li > :is(ul, ol) {
-  @apply mt-1;
-}
-.doc li:has(> input[type="checkbox"]) {
-  @apply -ml-5 list-none;
-}
-.doc input[type="checkbox"] {
-  @apply mr-1.5 align-[-1px] accent-foreground;
-}
-.doc a {
-  @apply underline decoration-foreground/30 underline-offset-2;
-}
-.doc strong {
-  @apply font-semibold;
-}
-.doc blockquote {
-  @apply rounded-xl bg-muted/60 px-3.5 py-2 text-foreground/80;
-}
-.doc hr {
-  @apply my-6 h-px border-0 bg-foreground/[0.08];
-}
-.doc img {
-  @apply max-w-full rounded-surface;
-}
-.doc code {
-  @apply rounded bg-foreground/[0.07] px-1 py-px font-mono text-[0.9em];
-}
-.doc pre {
-  @apply overflow-x-auto rounded-surface bg-muted px-3 py-2.5 font-mono text-meta;
-}
-.doc pre code {
-  @apply bg-transparent p-0 text-[length:inherit];
-}
+/* A table's box (render.ts), which scrolls sideways on a phone. block: Tailwind's own .table would make it a table. */
 .doc .table {
-  /* block: Tailwind's own .table class would make it display: table. */
   @apply block overflow-x-auto rounded-surface border;
-}
-.doc table {
-  @apply w-full border-collapse text-body;
-}
-.doc :is(th, td) {
-  @apply border-b px-3 py-2 text-left align-top;
-}
-.doc th {
-  @apply bg-muted/60 font-medium;
-}
-.doc tr:last-child td {
-  @apply border-b-0;
-}
-.doc :is(th + th, td + td) {
-  @apply border-l;
 }
