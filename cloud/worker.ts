@@ -1713,13 +1713,23 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   #stopFacet() {
+    this.#endFacet("deleted");
+    this.#facetHash = undefined;
+  }
+
+  /**
+   * Ends the running facet and every stream it answered (#track), so their clients reconnect to the next facet and
+   * resume from their cursors. The abort alone leaves a stream open: on Cloudflare an MCP event stream outlived its
+   * facet's upgrade by minutes, its old build still beating, while the new build handled the file's changes.
+   */
+  #endFacet(reason: string) {
     try {
-      this.ctx.facets.abort("app", new Error("deleted"));
+      this.ctx.facets.abort("app", new Error(reason));
     } catch {
       // Not running.
     }
     this.#attached = false;
-    this.#facetHash = undefined;
+    for (const cut of new Set([...this.#streams.values()].flatMap((set) => [...set]))) cut();
   }
 
   async #info(meta: Meta, user: string) {
@@ -2012,13 +2022,11 @@ export class AppRunner extends DurableObject<Env> {
     const running = this.#running()!;
     const meta = this.#meta()!;
     if (this.#facetHash && this.#facetHash !== running.bundleHash) {
-      this.ctx.facets.abort("app", new Error("upgraded"));
-      this.#attached = false;
+      this.#endFacet("upgraded");
     } else if (this.#attached && this.#budget.restartDue(this.#busy)) {
       // Near or over its subrequest cap: a new facet, which ends the streams the old one was charging.
       log("facet-restarted", { app: meta.app, calls: this.#budget.calls });
-      this.ctx.facets.abort("app", new Error("The LiveWorker restarted; try again."));
-      this.#attached = false;
+      this.#endFacet("The LiveWorker restarted; try again.");
     }
     this.#facetHash = running.bundleHash;
     const facet = this.ctx.facets.get("app", async () => {

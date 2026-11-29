@@ -71,6 +71,28 @@ test.describe("cloud LiveWorkers follow their feed", () => {
     expect((await s.owner.rpc(s.a, "version")).result).toBe("0.0.2");
   });
 
+  test("the first call the new build serves ends the streams the old build answered; a client that reconnects reaches the new one", async () => {
+    const s = await setup(1);
+    await mockRoute(s.feed, { versions: [] });
+    expect((await s.cliVersion()).result).toBe("0.0.1");
+    const held = (await s.cli.fetch(`${s.a}/events`)).body!.getReader();
+    expect(new TextDecoder().decode((await held.read()).value)).toContain("data: 0");
+    let ended = false;
+    const end = (async () => {
+      for (;;) if ((await held.read().catch(() => ({ done: true }))).done) return (ended = true);
+    })();
+    // The store's poll moves it, as in production (Harvest's file, build 7): the old build runs until the next call.
+    const b2 = await published(s.signer, s.did, 2);
+    await mockRoute(s.feed, { versions: [b2.entry] });
+    await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(2);
+    expect(ended).toBe(false);
+    expect((await s.cliVersion()).result).toBe("0.0.2");
+    expect(await Promise.race([end, sleep(10_000).then(() => false)])).toBe(true);
+    const again = (await s.cli.fetch(`${s.a}/events`)).body!.getReader();
+    expect(new TextDecoder().decode((await again.read()).value)).toContain("data: 0");
+    await again.cancel();
+  });
+
   test("a newer build from another signer is ignored; the newest one the LiveWorker's keys sign is taken", async () => {
     const oldKey = await newSigner();
     const newKey = await newSigner();
