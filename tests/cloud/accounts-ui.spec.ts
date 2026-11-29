@@ -136,7 +136,8 @@ test("several accounts: the appOS Cloud, then two hosts, each authorized with PK
   await expect(home.getByTestId("avatar")).toHaveText("S");
   // The code is gone from the address bar.
   expect(new URL(page.url()).search).toBe("");
-  expect(seen.metadata).toBe(1);
+  // Read to sign in, then once more as the shell registers the saved host (whether it says it's always on).
+  await expect.poll(() => seen.metadata).toBe(2);
 
   const a = seen.authorize!;
   expect(a.get("response_type")).toBe("code");
