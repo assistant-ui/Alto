@@ -151,9 +151,9 @@ describe("the committed release feed (public/apps/docs)", () => {
       expect(manifest).toMatchObject({ version, did: DID, update: RELEASE_UPDATE });
       expect(manifest.build).toBe(build);
     }
-    // Public version 0.0.1 from the build-numbered releases on; its build is above the legacy 1.0.0.
+    // The newest is the feed's newest build-numbered release (from 0.0.1 on), above the legacy 1.0.0, whatever its version.
     const newest = parseUpdateManifest(feed, RELEASE_UPDATE)[0];
-    expect(newest).toMatchObject({ version: "0.0.1" });
+    expect(newest).toMatchObject({ version: feed.versions[0].version, build: feed.versions[0].build });
     expect(newest.build).toBeGreaterThanOrEqual(1);
     expect(readFileSync(join(ROOT, "public/apps/docs/docs.swbn"))).toEqual(
       readFileSync(join(ROOT, "public/apps/docs", feed.versions[0].src)),
