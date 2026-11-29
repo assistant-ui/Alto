@@ -163,8 +163,10 @@ function publishOnce(opts) {
   const did = opts.did ?? manifest.appos.did;
 
   const key = signingKey(opts);
+  // A build folder of its own, so two publishes at once (the tests' workers) never empty each other's.
+  const built = mkdtempSync(join(tmpdir(), "docs-publish-"));
   try {
-    run([join(repo, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "vite.config.ts"), "--logLevel", "warn"], {
+    run([join(repo, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "vite.config.ts"), "--outDir", built, "--emptyOutDir", "--logLevel", "warn"], {
       APPOS_DOCS_VERSION: version,
       APPOS_DOCS_BUILD: String(build),
       APPOS_DOCS_UPDATE: RELEASE_UPDATE,
@@ -174,7 +176,7 @@ function publishOnce(opts) {
     run([
       join(repo, "scripts/appos.mjs"),
       "publish",
-      app,
+      built,
       "--key",
       key.file,
       "--did",
@@ -188,6 +190,7 @@ function publishOnce(opts) {
     ]);
   } finally {
     key.done();
+    rmSync(built, { recursive: true, force: true });
   }
   const file = `docs-${version.replace(/[^A-Za-z0-9._-]+/g, "-")}-${build}.swbn`;
   // A stable name for install links: /?install=/apps/docs/docs.swbn

@@ -66,6 +66,11 @@ test("this checkout's Docs app: pages by folder, links between them, old links, 
   const dir = mkdtempSync(join(tmpdir(), "appos-docs-build-"));
   try {
     const bundle = buildDocs(dir);
+    // Its manifest names the release feed: opening it checks for a newer build. None, here, and no network.
+    await page.route(
+      (url) => url.pathname === "/__appos/fetch-update",
+      (route) => route.fulfill({ status: 404, json: { error: "no feed in this test" }, headers: { "access-control-allow-origin": route.request().headers()["origin"] ?? "*" } }),
+    );
     await page.goto("/");
     await dropFile(page, "docs.swbn", bundle);
     await openApps(page);
