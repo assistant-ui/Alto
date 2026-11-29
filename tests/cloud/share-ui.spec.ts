@@ -25,7 +25,7 @@ async function drawFrame(page: Page) {
   return { x, y, w: 520, h: 360 };
 }
 
-test("share a frame, see it live, point and edit, and simulate a guest", async ({ browser }) => {
+test("share a frame, see it live, point and edit, and simulate a guest", { tag: "@e2e" }, async ({ browser }) => {
   const ownerCtx = await browser.newContext();
   await signedIn(ownerCtx, "alice");
   const owner = await ownerCtx.newPage();

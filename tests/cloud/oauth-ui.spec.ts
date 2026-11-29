@@ -28,7 +28,7 @@ async function setUp(page: Page) {
   return { ...file, bob };
 }
 
-test("Allow: the page says who wants what in which file, then sends the person back with a code and iss", async ({ page }, info) => {
+test("Allow: the page says who wants what in which file, then sends the person back with a code and iss", { tag: ["@e2e", "@phone"] }, async ({ page }, info) => {
   test.setTimeout(90_000);
   const { address, name } = await setUp(page);
   const client_id = await clientDoc({}, "Claude Code");
@@ -57,7 +57,7 @@ test("Allow: the page says who wants what in which file, then sends the person b
   expect(back.searchParams.get("iss")).toBe(DASHBOARD);
 });
 
-test("a workspace: the page asks for your workspace, not a file, and Allow sends the person back with a code", async ({ page }) => {
+test("a workspace: the page asks for your workspace, not a file, and Allow sends the person back with a code", { tag: ["@e2e", "@phone"] }, async ({ page }) => {
   test.setTimeout(90_000);
   const handle = `ws-${Math.random().toString(36).slice(2, 8)}`;
   await signInToCloud(page, handle);
@@ -80,7 +80,7 @@ test("a workspace: the page asks for your workspace, not a file, and Allow sends
   expect(back.searchParams.get("state")).toBe("s-ws");
 });
 
-test("Deny sends access_denied back; nothing is granted", async ({ page }) => {
+test("Deny sends access_denied back; nothing is granted", { tag: ["@e2e", "@phone"] }, async ({ page }) => {
   test.setTimeout(90_000);
   const { address } = await setUp(page);
   const client_id = await clientDoc();
@@ -93,7 +93,7 @@ test("Deny sends access_denied back; nothing is granted", async ({ page }) => {
   expect(back.searchParams.has("code")).toBe(false);
 });
 
-test("a refusal shows why; Back returns the error to the client", async ({ page }, info) => {
+test("a refusal shows why; Back returns the error to the client", { tag: ["@e2e", "@phone"] }, async ({ page }, info) => {
   test.setTimeout(90_000);
   const { address } = await setUp(page);
   const client_id = await clientDoc();
@@ -107,7 +107,7 @@ test("a refusal shows why; Back returns the error to the client", async ({ page 
   expect(new URL(page.url()).searchParams.get("error")).toBe("invalid_request");
 });
 
-test("an unknown client is refused on the page and never sent anywhere", async ({ page }) => {
+test("an unknown client is refused on the page and never sent anywhere", { tag: ["@e2e", "@phone"] }, async ({ page }) => {
   test.setTimeout(90_000);
   const { address } = await setUp(page);
   await page.goto(`/oauth/authorize${authorizeQuery({ client_id: "https://nobody.example/missing.json", resource: address })}`);

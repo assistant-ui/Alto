@@ -27,7 +27,7 @@ async function askOpenWeb(page: Page, id: string) {
   );
 }
 
-test("appOS asks the owner to open a file to the web; Don't allow keeps it closed and gives no webhook URL; App info closes it", async ({ page }) => {
+test("appOS asks the owner to open a file to the web; Don't allow keeps it closed and gives no webhook URL; App info closes it", { tag: "@e2e" }, async ({ page }) => {
   test.setTimeout(120_000);
   const me = `simon-${uniq()}`;
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Repos", appos: { openWeb: { maxBody: 1024 * 1024 } } });

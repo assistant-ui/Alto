@@ -17,7 +17,7 @@ const signedIn = process.env.APPOS_LIVE_SIGNED_IN === "1";
 
 test.skip(!process.env.APPOS_LIVE, "live checks run by hand (APPOS_LIVE=1)");
 
-test("the dashboard loads with the cloud wired in", async ({ page, request }) => {
+test("the dashboard loads with the cloud wired in", { tag: "@live" }, async ({ page, request }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`${LIVE}/accounts`);
@@ -52,7 +52,7 @@ test("the dashboard loads with the cloud wired in", async ({ page, request }) =>
   expect(errors).toEqual([]);
 });
 
-test("backends have no URL on app origins; the shell's handle path refuses what it must", async ({ request }) => {
+test("backends have no URL on app origins; the shell's handle path refuses what it must", { tag: "@live" }, async ({ request }) => {
   const origin = `https://${await labelForId(DRAW)}.apps.auiusercontent.com`;
   const old = await request.get(`${origin}/__appos/cloud/v1/health`);
   expect(old.status()).toBe(404);
@@ -74,7 +74,7 @@ test("backends have no URL on app origins; the shell's handle path refuses what 
   expect(direct?.status() ?? 404).not.toBe(200);
 });
 
-test("a share link for Draw resolves its build (or says why it can't)", async ({ page }) => {
+test("a share link for Draw resolves its build (or says why it can't)", { tag: "@live" }, async ({ page }) => {
   const swbn = new Uint8Array(readFileSync(resolve(import.meta.dirname, "../../examples/draw.swbn")));
   const h = await sha512Hex(innerBundle(swbn));
   await page.goto(`${LIVE}/a/${encodeURIComponent(DRAW)}/b-live?h=${h}#k=${"A".repeat(32)}`);

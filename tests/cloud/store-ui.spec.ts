@@ -11,7 +11,7 @@ const storeIcon = async (page: Page) => (await goHome(page), page.locator(".home
 
 const signIn = signInToCloud;
 
-test("signed out, Home has no App Store", async ({ page }) => {
+test("signed out, Home has no App Store", { tag: "@e2e" }, async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".home")).toBeVisible();
   // Let the catalog check settle.
@@ -20,7 +20,7 @@ test("signed out, Home has no App Store", async ({ page }) => {
 });
 
 for (const who of ["bob", "carol"]) {
-  test(`without an assistant-ui.com account (${who}), Home has no App Store and the catalog is refused`, async ({ page }) => {
+  test(`without an assistant-ui.com account (${who}), Home has no App Store and the catalog is refused`, { tag: "@e2e" }, async ({ page }) => {
     await signIn(page, who);
     await page.reload();
     const res = await page.waitForResponse((r) => r.url().endsWith("/apps/catalog.json"));
@@ -32,7 +32,7 @@ for (const who of ["bob", "carol"]) {
   });
 }
 
-test("an assistant-ui.com account sees the App Store, with Indexical, and adds Riff", async ({ page }) => {
+test("an assistant-ui.com account sees the App Store, with Indexical, and adds Riff", { tag: "@e2e" }, async ({ page }) => {
   await signIn(page, "alice");
   await expect(await storeIcon(page)).toBeVisible();
   await (await storeIcon(page)).click();

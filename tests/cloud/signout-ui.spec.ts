@@ -16,7 +16,7 @@ const signIn = signInToCloud;
 const named = async (page: Page, ...names: string[]) =>
   (await page.context().cookies()).filter((c) => names.includes(c.name) && c.value !== "");
 
-test("Sign out ends the assistant-ui session, revokes appOS's refresh token, and the next sign-in asks again", async ({ page }) => {
+test("Sign out ends the assistant-ui session, revokes appOS's refresh token, and the next sign-in asks again", { tag: "@e2e" }, async ({ page }) => {
   await signIn(page, `signout-${Date.now()}`);
   const before = await named(page, RT, AT, "mock_user", "mock_sid");
   const refresh = before.find((c) => c.name === RT)?.value;
@@ -51,7 +51,7 @@ test("Sign out ends the assistant-ui session, revokes appOS's refresh token, and
   await expect(page.getByLabel("Sign in as")).toBeVisible();
 });
 
-test("logout refuses a GET and a cross-site POST, and accounts keeps the session for an end-session without its proof", async ({ page }) => {
+test("logout refuses a GET and a cross-site POST, and accounts keeps the session for an end-session without its proof", { tag: "@e2e" }, async ({ page }) => {
   await signIn(page, `signout-guard-${Date.now()}`);
   // Link prefetching runs a GET.
   expect((await page.request.get("/api/auth/logout", { maxRedirects: 0 })).status()).toBe(405);
@@ -69,7 +69,7 @@ test("logout refuses a GET and a cross-site POST, and accounts keeps the session
   expect((await named(page, "mock_user", "mock_sid")).length).toBe(2);
 });
 
-test("the dashboard's CSP lets Sign out's form reach this origin and accounts only", async ({ page }) => {
+test("the dashboard's CSP lets Sign out's form reach this origin and accounts only", { tag: "@e2e" }, async ({ page }) => {
   const res = await page.request.get("/");
   const formAction = (res.headers()["content-security-policy"] ?? "").split(";").map((d) => d.trim()).find((d) => d.startsWith("form-action"));
   expect(formAction).toBe(`form-action 'self' ${ACCOUNTS}`);

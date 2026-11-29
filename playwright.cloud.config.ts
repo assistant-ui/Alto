@@ -81,13 +81,15 @@ export default defineConfig({
   timeout: 60_000,
   fullyParallel: true,
   use: { baseURL: dashboard, ...devices["Desktop Chrome"] },
+  // A test's tags pick its projects, so a new spec needs no change here: untagged, it runs in api.
   projects: [
-    { name: "api", testMatch: /(api|platform|share|livefile|live-workers|acl|upgrades|open-web|codestorage-git|codestorage-pack|codestorage-gate|drive|auth|oauth|agents|mcp|git-credential|signed-url)\.spec\.ts$/ },
-    { name: "e2e", testMatch: /(draw|path-ui|next|share-ui|share-sheet-ui|store-ui|markdown-link|accounts-ui|home-ui|delete-ui|host-files-ui|signout-ui|renewal-ui|open-web-ui|codestorage-ui|harvest-ui|oauth-ui|agents-ui)\.spec\.ts$/ },
-    // Home on a phone: long press for a file's menu, files whose app isn't here (WebKit, iPhone screen and touch).
-    { name: "phone", testMatch: /(delete-ui|host-files-ui|oauth-ui|agents-ui)\.spec\.ts$/, use: { ...devices["iPhone 15"] } },
-    // By hand, after a deploy: APPOS_LIVE=1 … --project=live (skips otherwise).
-    { name: "live", testMatch: /live\.spec\.ts$/ },
+    { name: "api", grepInvert: /@e2e|@phone|@live/ },
+    // Through the dashboard's pages: { tag: "@e2e" }.
+    { name: "e2e", grep: /@e2e/ },
+    // Home on a phone: long press for a file's menu, files whose app isn't here (WebKit, iPhone screen and touch). { tag: ["@e2e", "@phone"] }.
+    { name: "phone", grep: /@phone/, use: { ...devices["iPhone 15"] } },
+    // By hand, after a deploy: APPOS_LIVE=1 … --project=live (skips otherwise). { tag: "@live" }.
+    { name: "live", grep: /@live/ },
   ],
   // Playwright starts these one at a time, each once the one before answers.
   webServer: [

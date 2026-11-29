@@ -125,7 +125,7 @@ let bob: BrowserContext;
 let a1: Page;
 let link: string;
 
-test("Alice signs in, installs Draw, draws; a second tab sees the same board", async ({ browser }) => {
+test("Alice signs in, installs Draw, draws; a second tab sees the same board", { tag: "@e2e" }, async ({ browser }) => {
   alice = await newContext(browser);
   // Alice's avatar loads from its own host (the page's CSP allows it).
   await alice.route("https://avatars.mock.test/**", (route) =>
@@ -171,7 +171,7 @@ test("Alice signs in, installs Draw, draws; a second tab sees the same board", a
   await a2.close();
 });
 
-test("Bob, signed out, opens a share link: it just runs; he signs in, joins and sees live strokes", async ({ browser }) => {
+test("Bob, signed out, opens a share link: it just runs; he signs in, joins and sees live strokes", { tag: "@e2e" }, async ({ browser }) => {
   await frame(a1).getByRole("button", { name: "Share" }).click();
   await expect(frame(a1).getByRole("status")).toHaveText("Share link copied");
   link = await a1.evaluate(() => navigator.clipboard.readText());
@@ -218,7 +218,7 @@ test("Bob, signed out, opens a share link: it just runs; he signs in, joins and 
   await expect.poll(() => strokes(b), { timeout: 20_000 }).toBe(4);
 });
 
-test("Bob's new board is a new file, his alone, in a cloud LiveWorker", async () => {
+test("Bob's new board is a new file, his alone, in a cloud LiveWorker", { tag: "@e2e" }, async () => {
   const b = bob.pages()[0];
   const before = new URL(b.url()).pathname;
   await frame(b).getByRole("button", { name: "Boards" }).click();
@@ -249,7 +249,7 @@ test("Bob's new board is a new file, his alone, in a cloud LiveWorker", async ()
   await b.keyboard.press("Escape");
 });
 
-test("Boards: Bob's boards and the ones he opened lately, from appOS (appos.files.list(), recent()); one opens in its tab", async () => {
+test("Boards: Bob's boards and the ones he opened lately, from appOS (appos.files.list(), recent()); one opens in its tab", { tag: "@e2e" }, async () => {
   const b = bob.pages()[0];
   // Draw again, on the board he used last.
   await clickApp(b, "Draw");
@@ -290,7 +290,7 @@ test("Boards: Bob's boards and the ones he opened lately, from appOS (appos.file
   await expect(canvas(b)).toBeVisible();
 });
 
-test("a wrong #k is refused", async ({ browser }) => {
+test("a wrong #k is refused", { tag: "@e2e" }, async ({ browser }) => {
   const carol = await newContext(browser);
   const c = await carol.newPage();
   await signIn(c, `carol-${uniq()}`);
@@ -299,7 +299,7 @@ test("a wrong #k is refused", async ({ browser }) => {
   await carol.close();
 });
 
-test("a link's build hash is a hint: unknown opens the newest build; malformed is refused", async ({ browser }) => {
+test("a link's build hash is a hint: unknown opens the newest build; malformed is refused", { tag: "@e2e" }, async ({ browser }) => {
   const eve = await newContext(browser);
   const e = await eve.newPage();
   await e.goto(link.replace(/\?h=[0-9a-f]+/, "?h=" + "0".repeat(128)));

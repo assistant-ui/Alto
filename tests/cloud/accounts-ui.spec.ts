@@ -80,7 +80,7 @@ async function shoot(page: Page, name: string) {
   if (size) await page.setViewportSize(size);
 }
 
-test("the shell's client metadata document names it and where hosts send the user back", async ({ request, baseURL }) => {
+test("the shell's client metadata document names it and where hosts send the user back", { tag: "@e2e" }, async ({ request, baseURL }) => {
   const res = await request.get("/oauth-client.json");
   expect(res.status()).toBe(200);
   expect(await res.json()).toMatchObject({
@@ -93,7 +93,7 @@ test("the shell's client metadata document names it and where hosts send the use
   });
 });
 
-test("no accounts at first; Manage accounts in appOS's menu; the appOS Cloud and Custom… to pick from", async ({ page }) => {
+test("no accounts at first; Manage accounts in appOS's menu; the appOS Cloud and Custom… to pick from", { tag: "@e2e" }, async ({ page }) => {
   await page.goto("/");
   const menu = await openMenu(page);
   await expect(menu.getByTestId("accounts-summary")).toHaveText("Not signed in");
@@ -113,7 +113,7 @@ test("no accounts at first; Manage accounts in appOS's menu; the appOS Cloud and
   await shoot(page, "accounts-add-custom");
 });
 
-test("several accounts: the appOS Cloud, then two hosts, each authorized with PKCE and its own DPoP-bound token; one made the default; one signed out", async ({ page, baseURL }) => {
+test("several accounts: the appOS Cloud, then two hosts, each authorized with PKCE and its own DPoP-bound token; one made the default; one signed out", { tag: "@e2e" }, async ({ page, baseURL }) => {
   // The appOS Cloud first.
   await (await addAccount(page)).getByRole("button", { name: /^appOS Cloud/ }).click();
   await page.getByLabel("Sign in as").fill(`accounts-${Date.now()}`);
@@ -198,7 +198,7 @@ test("several accounts: the appOS Cloud, then two hosts, each authorized with PK
   await expect.poll(() => work.revoke?.auth).toBe(`DPoP ${TOKEN}`);
 });
 
-test("a host that says no, an answer this page didn't ask for, and addresses that aren't appOS hosts add nothing", async ({ page }) => {
+test("a host that says no, an answer this page didn't ask for, and addresses that aren't appOS hosts add nothing", { tag: "@e2e" }, async ({ page }) => {
   await mockHost(page, { approve: false });
   await startHostSignIn(page, "home.test");
   const alert = page.getByRole("alert");
