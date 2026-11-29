@@ -160,7 +160,8 @@ export function fileEvents(sql: Sql): FileEvents {
             name: String(r.name),
             timestamp: String(r.timestamp),
             data: JSON.parse(String(r.data)) as Record<string, unknown>,
-            ...(r.by !== null && { by: JSON.parse(String(r.by)) as unknown }),
+            // A row from statewire 0.32 names its caller as an object; statewire lets no session skip it.
+            ...(r.by !== null && { by: JSON.parse(String(r.by)) as StatewireMcp.StoredEvent["by"] }),
           })),
           pruned: Object.fromEntries(all("SELECT key, value FROM mcp_events_kept WHERE key LIKE 'pruned:%'").map((r) => [String(r.key).slice("pruned:".length), Number(r.value)])),
         };
