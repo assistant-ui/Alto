@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, relative, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 import { DEFAULT_PORT_BASE, isFree, portsFor, reservePortBase } from "./tests/cloud/ports.ts";
 
@@ -76,8 +77,35 @@ const wranglerDev = (port: number, inspector: number) =>
 // The sandbox lets this run's dashboard in as a parent (sandbox/src/config.ts): its pages at build time, its worker through a define.
 const parents = `http://localhost:${ports.dashboard},http://127.0.0.1:${ports.dashboard}`;
 
+/**
+ * The run's file filters (`pnpm test:cloud oauth`) match a spec's path from the repo root, so `oauth` runs
+ * oauth.spec.ts and oauth-ui.spec.ts wherever the checkout is. Playwright matches them against each file's absolute
+ * path, so a worktree whose own path had the word ran every spec (Harvest h_gWKYiSnDTTPi). The filters are the CLI's
+ * own parse of its arguments; each is read as Playwright reads it (`/re/flags`, a trailing `:line:column`), and only
+ * the specs one matches are the run's. None given (and in a test worker): every spec.
+ */
+function specsMatchingFilters(testDir: string): RegExp[] | undefined {
+  if (process.env.TEST_WORKER_INDEX) return undefined;
+  type Cli = { program?: { commands: { name(): string; args: string[] }[] } };
+  const cli = createRequire(import.meta.url).main?.require("playwright/lib/program") as Cli | undefined;
+  const filters = cli?.program?.commands.find((c) => c.name() === "test")?.args ?? [];
+  if (!filters.length) return undefined;
+  const res = filters.map((arg) => {
+    const file = /^(.*?):(\d+):?(\d+)?$/.exec(arg)?.[1] ?? arg;
+    const re = /^\/(.*)\/([gi]*)$/.exec(file);
+    return re ? new RegExp(re[1]!, re[2]!.replace("g", "")) : new RegExp(file, "i");
+  });
+  const dir = join(import.meta.dirname, testDir);
+  const specs = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".spec.ts"));
+  return specs
+    .map((f) => join(dir, f))
+    .filter((file) => res.some((re) => re.test(relative(import.meta.dirname, file))))
+    .map((file) => new RegExp(`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+}
+
 export default defineConfig({
   testDir: "tests/cloud",
+  testMatch: specsMatchingFilters("tests/cloud"),
   timeout: 60_000,
   fullyParallel: true,
   use: { baseURL: dashboard, ...devices["Desktop Chrome"] },
