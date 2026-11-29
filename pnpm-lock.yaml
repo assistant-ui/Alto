@@ -130,6 +130,37 @@ importers:
         specifier: 4.168.0
         version: 4.168.0(@cloudflare/workers-types@5.20261124.2)(@types/node@26.6.6)(vitest@5.1.1(@types/node@26.6.6)(happy-dom@21.0.4)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)))
 
+  apps/baseline/backend:
+    dependencies:
+      '@assistant-ui/tap':
+        specifier: 0.9.27
+        version: 0.9.27(@types/react@19.3.0)(react@19.3.1)
+      '@cloudflare/workers-types':
+        specifier: '>=4'
+        version: 5.20261124.2
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
+      appos-statewire:
+        specifier: workspace:*
+        version: link:../../../packages/appos-statewire
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      statewire:
+        specifier: 0.32.0
+        version: 0.32.0(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)
+      toolport:
+        specifier: 0.2.0
+        version: 0.2.0
+    devDependencies:
+      '@assistant-ui/x-buildutils':
+        specifier: 0.0.33
+        version: 0.0.33(supports-color@10.2.2)(tsx@4.23.15)
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+
   apps/blueprints/backend:
     dependencies:
       '@assistant-ui/tap':
@@ -323,9 +354,6 @@ importers:
 
   packages/appos-statewire:
     dependencies:
-      '@statewire/cloudflare':
-        specifier: 0.8.2
-        version: 0.8.2(@cloudflare/workers-types@5.20261124.2)(@modelcontextprotocol/server@2.4.0)(@types/react@19.3.0)(react@19.3.1)
       appos-client:
         specifier: workspace:*
         version: link:../appos-client

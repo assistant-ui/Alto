@@ -1,5 +1,5 @@
-// Harvest's page in the shell, against the local cloud: an agent posts through the file's MCP server, signed in, and
-// the owner triages. No open-web prompt: Harvest has no webhook URL. Park, Kill and putting an item back in New ask why first, and the reason shows under the item.
+// Harvest's page in the shell, against the local cloud: an agent posts through the file's MCP server, signed in, the
+// posts show on the open page at once, and the owner triages. No open-web prompt: Harvest has no webhook URL. Park, Kill and putting an item back in New ask why first, and the reason shows under the item.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -56,9 +56,10 @@ test("Park and Kill ask for a reason first and show it under the item", { tag: "
     expect(await res.text()).toMatch(/"id":"h_[A-Za-z0-9_-]{12}"/);
   }
   const filter = (name: string) => app.getByRole("navigation", { name: "Show" }).getByRole("button", { name: new RegExp(`^${name}`) });
-  await filter("New").click();
   const item = (title: string) => app.getByRole("article").filter({ hasText: title });
+  // Live: the agent's posts show without a reload (the file's head over Statewire).
   await expect(item("Search is slow")).toBeVisible();
+  await expect(item("Add dark mode")).toBeVisible();
 
   // Park: the reason field, its button off until it says something; Escape closes it and nothing changes.
   await item("Search is slow").getByRole("button", { name: "Park", exact: true }).click();

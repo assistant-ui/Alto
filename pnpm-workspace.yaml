@@ -5,10 +5,8 @@ packages:
   - "."
   - "packages/*"
   - "apps/riff"
-  # Harvest's backend, a package of its own so aui-build builds it (apps/static-app.vite.ts).
-  - "apps/harvest/backend"
-  # Blueprints' backend, the same way.
-  - "apps/blueprints/backend"
+  # An app's backend, a package of its own so aui-build builds it (apps/static-app.vite.ts), as the baseline app's is.
+  - "apps/*/backend"
   - "examples/next-hello"
 # wrangler works without these install scripts; skip them.
 allowBuilds:

@@ -44,6 +44,8 @@
     "harvest:cli": "vite build -c apps/harvest/cli/vite.config.ts",
     "blueprints:dev": "vite -c apps/blueprints/vite.config.ts",
     "blueprints:publish": "node scripts/app-publish.mjs blueprints",
+    "baseline:dev": "vite -c apps/baseline/vite.config.ts",
+    "app:new": "node scripts/app-new.mjs",
     "app:stub": "node scripts/app-stub.mjs",
     "test:cloud": "playwright test -c playwright.cloud.config.ts",
     "cloud:mcp": "node scripts/cloud-mcp.mjs",

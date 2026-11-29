@@ -1,65 +1,26 @@
-// appos-statewire/server: a Statewire host as an appOS backend class.
+// appos-statewire/server: a file's Statewire host, for its page and its agents, as the baseline app serves it
+// (apps/baseline/backend/src/index.ts):
 //
-//   import { StatewireLiveWorker } from "appos-statewire/server";
-//   export class Board extends StatewireLiveWorker((restored) => BoardHost(restored)) {}
+//   #host?: (request: Request) => Promise<Response>;
+//   #serve(request) { return (this.#host ??= statewireFile(() => NotesHost(this), this.env))(request); }
+//   onMcp(request) { return this.#serve(request); }    // agents: the file's address + /mcp
+//   fetch(request) { return this.#serve(request); }    // the page: /sw, Statewire's stream and frames; else 404
 //
-// and declare it in the manifest: "appos": { "actors": { "Board": { "main":
-// "backend.js" } } }. Each LiveWorker is one Statewire host whose snapshot lives
-// in the LiveWorker's SQLite.
+// One host instance is the file. The page attaches to its state at /sw (cloudTransport, in appos-statewire/client),
+// and agents reach its MCP server (statewire/mcp's useMcpServer, declared by the manifest's appos.mcp) at /mcp.
+// What appOS adds to Statewire:
+//   - every attach and MCP request is authorized as the user the platform verified (env.appos.passport), so
+//     command handlers read `this.caller.auth` (AppOSAuth: the user and their roles on the file);
+//   - an attach from a page is let in only from the shell's own origins (env.appos.origins); a CLI or an agent sends
+//     no Origin.
 //
-// The adapter is thin: @statewire/cloudflare already serves a host from a
-// Durable Object, and an appOS instance is one (a facet). What appOS adds:
-//   - every attach is authorized as the user the platform verified
-//     (env.appos.passport), so command handlers read `this.caller.auth.user`
-//     (an appOS user id);
-//   - an attach from a page is let in only from the shell's own origins
-//     (env.appos.origins); a CLI or an agent sends no Origin;
-//   - only paths under /sw are Statewire's; other paths reach onRequest().
-// A class that mounts statewireHandlers itself passes appOSStatewireOptions(env)
-// for the same two checks.
-//
-// A file's MCP server (appos.mcp; docs/backend.md, "MCP"): the platform hands
-// /mcp to the LiveWorker's onMcp(request), and statewireMcp serves a host's
-// MCP endpoint (statewire/mcp's useMcpServer) there, with the same two checks:
-//   onMcp(request) { return (this.mcp ??= statewireMcp(() => NotesHost(this), this.env))(request); }
-// WebSockets work in facets (hibernation included), and the shell relays one
-// with the app token (backend.connect: it sends the token as the
-// appos.bearer.* subprotocol); the client uses SSE (StatewireHttp) through
-// backend.fetch.
-//
-// Its events (useMcpEvent) live in the LiveWorker's SQLite with
-// mcpEventStore(ctx.storage.sql), so a cursor resumes after a restart or an
-// upgrade. A command passes its caller, emit(payload, { by: this.caller }), and
-// the MCP session whose request ran it doesn't hear it back.
-import { StatewireDurableObject, statewireHandlers } from "@statewire/cloudflare";
-import { getStateHost, statewire, type StatewireHost } from "statewire/host";
+// The file's data lives in the LiveWorker's own SQLite (ctx.storage.sql); the host's state is what the page shows,
+// read from there when the host is built. Its MCP events (useMcpEvent) live there too: fileEvents(ctx.storage.sql), made
+// in the constructor, keeps them, so a cursor resumes after a restart or an upgrade, and every change raises its event
+// through it, so one made while the host isn't built yet is kept too. A command passes its caller,
+// events.emit(name, payload, this.caller), and the MCP session whose request ran it doesn't hear it back.
+import { statewire, type StatewireHost } from "statewire/host";
 import type { StatewireMcp } from "statewire/mcp";
-
-/**
- * A host resource's return value with the durable seam filled in: the
- * snapshot the instance stores, and its change feed.
- *
- *   const BoardHost = resource((restored) => {
- *     const [state] = useStatewireState(() => restored ?? { strokes: [] });
- *     const commands = useStatewireCommands({ ... });
- *     return durable(state, commands);
- *   });
- */
-export function durable<S extends object, C>(state: S, commands: C) {
-  const source = getStateHost(state);
-  if (!source) throw new Error("appos-statewire: durable() needs the state from useStatewireState");
-  return {
-    state,
-    commands,
-    snapshot: source.snapshot,
-    subscribe: (listener: () => void) => {
-      source.setOnChange(listener);
-      return () => source.setOnChange(null);
-    },
-  };
-}
-
-export type StatewireLiveWorkerOptions = Omit<StatewireDurableObject.Options, "authorize" | "allowedOrigins">;
 
 /** What command handlers see as `this.caller.auth`. */
 export interface AppOSAuth {
@@ -86,7 +47,7 @@ const refused = () => new Response(null, { status: 403 });
  *     name a user.
  *   - allowedOrigins: an attach that carries an Origin must come from one of the shell's (env.appos.origins).
  */
-export function appOSStatewireOptions(env: unknown): Pick<StatewireDurableObject.Options, "authorize" | "allowedOrigins"> {
+export function appOSStatewireOptions(env: unknown): Pick<StatewireHost.Config, "authorize" | "allowedOrigins"> {
   const appos = () => (env as AppOSEnv | undefined)?.appos;
   return {
     authorize: async ({ httpHeaders }): Promise<AppOSAuth> => {
@@ -116,84 +77,114 @@ export function appOSStatewireOptions(env: unknown): Pick<StatewireDurableObject
   };
 }
 
-export function StatewireLiveWorker<Env = unknown>(
-  factory: StatewireDurableObject.TransportFactory<Env>,
-  options: StatewireLiveWorkerOptions = {},
-): StatewireDurableObject.Class<Env> {
-  const Base = StatewireDurableObject<Env>(factory, options);
-  // The base class builds its handlers with options fixed when the class is made; the checks read this
-  // LiveWorker's own env.appos, so each instance builds them itself.
-  const handlers = new WeakMap<object, StatewireDurableObject.Handlers>();
-  class AppOSLiveWorker extends Base {}
-  Object.defineProperty(AppOSLiveWorker.prototype, "statewire", {
-    configurable: true,
-    get(this: StatewireDurableObject.Instance<Env>) {
-      let h = handlers.get(this);
-      if (!h) {
-        h = statewireHandlers(this.ctx as unknown as StatewireDurableObject.Context, (restored) => factory(restored, this.env), {
-          ...options,
-          ...appOSStatewireOptions(this.env),
-        });
-        handlers.set(this, h);
-      }
-      return h;
-    },
-  });
-  return AppOSLiveWorker;
-}
-
-/** Where statewireMcp serves its one instance: onMcp's request goes on to PREFIX/ID/mcp. */
-const PREFIX = "/file";
-const ID = "this";
+/** Where the file's one host instance is in the handler: a request goes on to its path under it. */
+const AT = "/file/this";
 
 /**
- * A Statewire host as the file's MCP server, for the LiveWorker's onMcp(request) (appos.mcp): one instance, the file,
- * whose MCP endpoint (useMcpServer) answers every request onMcp gets. Who calls is the person the platform verified
- * (appOSStatewireOptions: `this.caller.auth` is AppOSAuth), and a page's request comes only from the shell's
- * origins. Build it once per LiveWorker, on its first request (env.appos is ready then).
+ * The file's Statewire host as one fetch handler: its state for the page at /sw/stream and /sw/frames (Statewire over
+ * HTTP, cloudTransport), and its MCP server (useMcpServer) at /mcp, which is onMcp's request; any other path is 404.
+ * Who calls is the person the platform verified (appOSStatewireOptions: `this.caller.auth` is AppOSAuth), and a page's
+ * attach comes only from the shell's origins. Build it once per LiveWorker, on its first request (env.appos is ready
+ * then).
  */
-export function statewireMcp(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown): (request: Request) => Promise<Response> {
-  const handler = statewire({ hosts: { [PREFIX]: () => host() }, ...appOSStatewireOptions(env) });
-  return (request) => {
+export function statewireFile(host: () => ReturnType<StatewireHost.Config["hosts"][string]>, env: unknown): (request: Request) => Promise<Response> {
+  const handler = statewire({ hosts: { "/file": () => host() }, ...appOSStatewireOptions(env) });
+  return async (request) => {
     const url = new URL(request.url);
-    return handler(new Request(new URL(`${PREFIX}/${ID}/mcp${url.search}`, url), request));
+    const sub = url.pathname === "/mcp" ? "/mcp" : url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : undefined;
+    if (sub === undefined) return Response.json({ error: "not-found", message: "Not found." }, { status: 404 });
+    return handler(new Request(new URL(`${AT}${sub}${url.search}`, url), request));
   };
 }
 
-/** The part of a LiveWorker's SQLite (ctx.storage.sql) that mcpEventStore uses. */
+/** The part of a LiveWorker's SQLite (ctx.storage.sql) that fileEvents uses. */
 export interface Sql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 
+/** How many occurrences of each event statewire's MCP server keeps; an event written while it isn't up keeps as many. */
+const KEPT = 1000;
+
+/** useMcpEvent's emit, whatever its payload's type. */
+type Emit = (data: never, options?: { by: StatewireHost.Caller }) => void;
+
+/** The file's MCP events (fileEvents). */
+export interface FileEvents {
+  /** Where the MCP server keeps them: useMcpServer's `eventStore`. */
+  store: StatewireMcp.EventStore;
+  /**
+   * Raises the event `name` for a change to the file, through any door: a command, a route of the class's own, a
+   * schedule. With the file's host up, its MCP server tells it (`by`: the caller whose MCP session skips it); before
+   * the host is built (it is built on the file's first /sw or /mcp request, and a restart or an upgrade starts the file
+   * without it), it goes straight into the file's SQLite, in order, and the server has it once it starts.
+   */
+  emit(name: string, data: Record<string, unknown>, by?: StatewireHost.Caller): void;
+  /** The host's emitters by event name (useMcpEvent's `emit`), from a useEffect in the host; returns the detach. */
+  attach(emitters: Readonly<Record<string, Emit>>): () => void;
+}
+
 /**
- * The file's MCP events, kept in the LiveWorker's SQLite for useMcpServer's `eventStore`: a restart or an upgrade
- * keeps every cursor, and what an MCP session caused (`by`) still skips that session. Its epoch is made once, with
- * the tables.
+ * The file's MCP events, kept in the LiveWorker's SQLite: a restart or an upgrade keeps every cursor, and what an MCP
+ * session caused (`by`) still skips that session. Its epoch is made once, with the tables. Make one per LiveWorker,
+ * in its constructor, and raise every event through its emit, so none is lost while the host isn't built.
  */
-export function mcpEventStore(sql: Sql): StatewireMcp.EventStore {
+export function fileEvents(sql: Sql): FileEvents {
   const all = (query: string, ...bindings: unknown[]) => sql.exec(query, ...bindings).toArray();
   all("CREATE TABLE IF NOT EXISTS mcp_events (seq INTEGER PRIMARY KEY, name TEXT NOT NULL, timestamp TEXT NOT NULL, data TEXT NOT NULL, by TEXT)");
   all("CREATE TABLE IF NOT EXISTS mcp_events_kept (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   all("INSERT OR IGNORE INTO mcp_events_kept (key, value) VALUES ('epoch', ?)", crypto.randomUUID());
   const epoch = String(all("SELECT value FROM mcp_events_kept WHERE key = 'epoch'")[0]!.value);
+  const prune = (name: string, seq: number) => {
+    all("DELETE FROM mcp_events WHERE name = ? AND seq <= ?", name, seq);
+    all("INSERT OR REPLACE INTO mcp_events_kept (key, value) VALUES (?, ?)", `pruned:${name}`, String(seq));
+  };
+  /** True once the server read the store: from then on its log numbers the events, so none is written here. */
+  let started = false;
+  let emitters: Readonly<Record<string, Emit>> | undefined;
+  /** What was raised after the server started and before the host attached its emitters (one effect's wait). */
+  const waiting: [string, Record<string, unknown>, StatewireHost.Caller | undefined][] = [];
+  const tell = (name: string, data: Record<string, unknown>, by: StatewireHost.Caller | undefined) => {
+    const emit = emitters![name] as ((data: Record<string, unknown>, options?: { by: StatewireHost.Caller }) => void) | undefined;
+    if (!emit) throw new Error(`appos-statewire: no MCP event ${name}`);
+    emit(data, by && { by });
+  };
   return {
-    epoch,
-    load: () => ({
-      events: all("SELECT seq, name, timestamp, data, by FROM mcp_events ORDER BY seq").map((r) => ({
-        seq: Number(r.seq),
-        name: String(r.name),
-        timestamp: String(r.timestamp),
-        data: JSON.parse(String(r.data)) as Record<string, unknown>,
-        ...(r.by !== null && { by: JSON.parse(String(r.by)) as unknown }),
-      })),
-      pruned: Object.fromEntries(all("SELECT key, value FROM mcp_events_kept WHERE key LIKE 'pruned:%'").map((r) => [String(r.key).slice("pruned:".length), Number(r.value)])),
-    }),
-    save: (event) => {
-      all("INSERT INTO mcp_events (seq, name, timestamp, data, by) VALUES (?, ?, ?, ?, ?)", event.seq, event.name, event.timestamp, JSON.stringify(event.data), event.by === undefined ? null : JSON.stringify(event.by));
+    store: {
+      epoch,
+      load: () => {
+        started = true;
+        return {
+          events: all("SELECT seq, name, timestamp, data, by FROM mcp_events ORDER BY seq").map((r) => ({
+            seq: Number(r.seq),
+            name: String(r.name),
+            timestamp: String(r.timestamp),
+            data: JSON.parse(String(r.data)) as Record<string, unknown>,
+            ...(r.by !== null && { by: JSON.parse(String(r.by)) as unknown }),
+          })),
+          pruned: Object.fromEntries(all("SELECT key, value FROM mcp_events_kept WHERE key LIKE 'pruned:%'").map((r) => [String(r.key).slice("pruned:".length), Number(r.value)])),
+        };
+      },
+      save: (event) => {
+        all("INSERT INTO mcp_events (seq, name, timestamp, data, by) VALUES (?, ?, ?, ?, ?)", event.seq, event.name, event.timestamp, JSON.stringify(event.data), event.by === undefined ? null : JSON.stringify(event.by));
+      },
+      prune,
     },
-    prune: (name, seq) => {
-      all("DELETE FROM mcp_events WHERE name = ? AND seq <= ?", name, seq);
-      all("INSERT OR REPLACE INTO mcp_events_kept (key, value) VALUES (?, ?)", `pruned:${name}`, String(seq));
+    emit(name, data, by) {
+      if (emitters) return tell(name, data, by);
+      if (started) return void waiting.push([name, data, by]);
+      // The next seq after every one kept or pruned, as statewire numbers them when it starts.
+      const [row] = all("SELECT max(coalesce((SELECT max(seq) FROM mcp_events), 0), coalesce((SELECT max(CAST(value AS INTEGER)) FROM mcp_events_kept WHERE key LIKE 'pruned:%'), 0)) AS seq");
+      const seq = Number(row!.seq) + 1;
+      all("INSERT INTO mcp_events (seq, name, timestamp, data) VALUES (?, ?, ?, ?)", seq, name, new Date().toISOString(), JSON.stringify(data));
+      const [old] = all("SELECT seq FROM mcp_events WHERE name = ? ORDER BY seq DESC LIMIT 1 OFFSET ?", name, KEPT);
+      if (old) prune(name, Number(old.seq));
+    },
+    attach(next) {
+      emitters = next;
+      for (const [name, data, by] of waiting.splice(0)) tell(name, data, by);
+      return () => {
+        if (emitters === next) emitters = undefined;
+      };
     },
   };
 }

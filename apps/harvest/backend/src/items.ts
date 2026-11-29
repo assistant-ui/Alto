@@ -309,6 +309,12 @@ export class Items {
     return isState(row.state) ? row.state : "new";
   }
 
+  /** When the file last changed (ms): its newest post or status change; 0 while it has no items. */
+  lastChange(): number {
+    const [row] = this.#sql(`SELECT max(max(at, coalesce(state_at, 0))) AS at FROM items`);
+    return typeof row?.at === "number" ? row.at : 0;
+  }
+
   /** When the next item goes back to New by itself (ms), if any does. */
   nextBack(): number | undefined {
     const [row] = this.#sql(`SELECT min(back_at) AS at FROM items`);

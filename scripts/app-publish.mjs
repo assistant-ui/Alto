@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Publishes a build of one of the static store apps (apps/blueprints,
-// apps/codestorage, apps/files, apps/harvest, apps/lightbox, apps/markdown) to its public feed,
+// Publishes a build of an app built with apps/static-app.vite.ts (every app made from the baseline with
+// `pnpm app:new`, and Blueprints, CodeStorage, Files, Harvest, Lightbox and Markdown) to its public feed,
 // public/apps/<app>/, which the dashboard Worker serves at
 // https://appos.assistant-ui.workers.dev/apps/<app>/updates.json.
 // The DID document next to it (did.json) makes the app
 // did:web:appos.assistant-ui.workers.dev:apps:<app> and lists that feed,
 // so /a/<DID>/… links find the app on devices that don't have it.
 //
-//   pnpm blueprints:publish       the next build, version 0.0.<build>
+//   pnpm <app>:publish            the next build, version 0.0.<build>:
+//   pnpm blueprints:publish
 //   pnpm codestorage:publish
 //   pnpm files:publish
 //   pnpm harvest:publish
@@ -18,21 +19,29 @@
 // APPOS_<APP>_KEY), or --key <file>. Commit and push; CI deploys it. Refuses
 // when origin/main already has this build number or a higher one: rebase first.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-const APPS = { blueprints: "Blueprints", codestorage: "CodeStorage", files: "Files", harvest: "Harvest", lightbox: "Lightbox", markdown: "Markdown" };
+const repo = resolve(import.meta.dirname, "..");
+/** The apps it publishes: each folder in apps/ whose Vite config is staticApp's. */
+const APPS = readdirSync(join(repo, "apps")).filter((dir) => {
+  try {
+    return readFileSync(join(repo, "apps", dir, "vite.config.ts"), "utf8").includes("staticApp(");
+  } catch {
+    return false;
+  }
+});
 
 const [name, ...args] = process.argv.slice(2);
-if (!Object.hasOwn(APPS, name ?? "")) {
-  console.error(`app-publish: name the app (${Object.keys(APPS).join(", ")}).`);
+if (!APPS.includes(name ?? "")) {
+  console.error(`app-publish: name the app (${APPS.join(", ")}).`);
   process.exit(1);
 }
 const ENV = `APPOS_${name.toUpperCase()}`;
 
-const repo = resolve(import.meta.dirname, "..");
 const app = join(repo, "apps", name);
+const title = JSON.parse(readFileSync(join(app, "manifest.json"), "utf8")).name;
 const FEED_DIR = join(repo, "public/apps", name);
 
 const flag = (flagName) => {
@@ -63,7 +72,7 @@ if (out === FEED_DIR) {
     console.warn(`${name}:publish: couldn't fetch origin/main, so build ${build} is numbered from this tree alone.`);
   }
   if (main !== undefined && main >= build) {
-    console.error(`${name}:publish: origin/main already has ${APPS[name]} build ${main}, and this tree would publish build ${build}. Rebase on origin/main first; then this publishes build ${main + 1}.`);
+    console.error(`${name}:publish: origin/main already has ${title} build ${main}, and this tree would publish build ${build}. Rebase on origin/main first; then this publishes build ${main + 1}.`);
     process.exit(1);
   }
 }
@@ -80,4 +89,4 @@ node([join(repo, "node_modules/vite/bin/vite.js"), "build", "--config", join(app
 node([join(repo, "scripts/appos.mjs"), "publish", app, "--key", key, "--out", out, "--feed", "updates.json", "--no-build"]);
 // A stable name for install links.
 copyFileSync(join(out, `${name}-${version}-${build}.swbn`), join(out, `${name}.swbn`));
-console.log(`\n${APPS[name]} ${version} → ${out}\nInstall: https://appos.assistant-ui.workers.dev/?install=/apps/${name}/${name}.swbn`);
+console.log(`\n${title} ${version} → ${out}\nInstall: https://appos.assistant-ui.workers.dev/?install=/apps/${name}/${name}.swbn`);

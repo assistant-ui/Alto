@@ -1,6 +1,6 @@
 // Blueprints' Statewire host: its MCP server for agents, at the file's address + /mcp, and its state for the page, at
-// /sw (StatewireHttp's stream and frames), on statewire's host with appOS's checks on who calls (appos-statewire), as
-// Harvest's MCP server is (apps/harvest/backend/src/mcp.ts):
+// /sw (StatewireHttp's stream and frames), served as the baseline app serves its host (appos-statewire's
+// statewireFile, with appOS's checks on who calls):
 //
 //   claude mcp add --transport http blueprints https://appos.assistant-ui.workers.dev/<handle>/<folders>/<name>/mcp
 //
@@ -27,24 +27,24 @@
 //           decided    the owner acknowledged it, rejected it, or commented (it went back to its author)
 //
 // No tool decides: acknowledging, rejecting and commenting are the owner's, on the page (index.ts says who that is).
-// Events live in the file's SQLite (appos-statewire's mcpEventStore), so a cursor resumes after the LiveWorker restarts
+// Events live in the file's SQLite (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker restarts
 // or upgrades. A change a command made names its caller (`by`), so the MCP session that made it doesn't hear it back.
 //
 // Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { appOSStatewireOptions, type AppOSAuth } from "appos-statewire/server";
-import { statewire, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useMcpEvent, useMcpServer, waitForEvents, type StatewireMcp } from "statewire/mcp";
+import { statewireFile, type AppOSAuth, type FileEvents } from "appos-statewire/server";
+import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
+import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
 import { Refusal, STATUSES, byOf, type Change, type Proposal, type Status, type Store } from "./store";
 
 /** The file as the MCP server reads and writes it. Blueprints (index.ts) gives it. */
 export interface BlueprintsFile {
   store: Store;
-  /** Where the events are kept (appos-statewire's mcpEventStore). */
-  events: StatewireMcp.EventStore;
+  /** The file's events, `proposed` and `decided` (appos-statewire's fileEvents): index.ts raises one for each change. */
+  events: FileEvents;
   /** Each change as it is recorded; returns the function that stops it. */
   onChange(listener: (change: Change) => void): () => void;
   /** A proposal with its notes, landing and diff, as GET /proposals/<id> answers it. */
@@ -56,6 +56,16 @@ const canWrite = (caller: AppOSAuth) => caller.roles.includes("owner") || caller
 
 /** The caller of the command whose store call runs now: the store tells of its changes synchronously, inside it. */
 let caller: StatewireHost.Caller | undefined;
+
+/** Who made the change the store tells of now: a command's caller, whose MCP session doesn't hear its event; else none. */
+export const callerNow = (): StatewireHost.Caller | undefined => caller;
+
+/** The MCP event a change raises: proposed when a proposal waits for the owner, decided when the owner decided. */
+export function eventOf(c: Change): "proposed" | "decided" | undefined {
+  if (c.kind === "proposed" || c.kind === "revised") return "proposed";
+  if (c.kind === "acknowledged" || c.kind === "rejected" || c.kind === "returned") return "decided";
+  return undefined;
+}
 
 /** A store call, with a store refusal as MCP's, with its code. A command's names its caller (`by`): the events of the changes it makes skip that caller's MCP session. */
 function run<T>(f: () => T, by?: StatewireHost.Caller): T {
@@ -83,22 +93,15 @@ const CHANGE = {
   required: ["seq", "at", "kind", "blueprint", "proposal", "data"],
 } as const;
 
+/** The file's Statewire host: its state for the page, and its MCP server. */
 const BlueprintsHost = resource((file: BlueprintsFile) => {
   const [state] = useStatewireState(() => ({ head: file.store.head() }));
   const proposed = useMcpEvent({ description: "A proposal waits for the owner: a new one, or one its proposer revised.", payload: CHANGE });
   const decided = useMcpEvent({ description: "The owner decided on a change: acknowledged a proposal (it is the blueprint's next version), rejected it, or commented on a proposal or an edit (it went back to its author).", payload: CHANGE });
   const { emit: emitProposed } = proposed;
   const { emit: emitDecided } = decided;
-  useEffect(
-    () =>
-      file.onChange((c) => {
-        state.head = c.seq;
-        const by = caller && { by: caller };
-        if (c.kind === "proposed" || c.kind === "revised") emitProposed(c, by);
-        else if (c.kind === "acknowledged" || c.kind === "rejected" || c.kind === "returned") emitDecided(c, by);
-      }),
-    [file, state, emitProposed, emitDecided],
-  );
+  useEffect(() => file.events.attach({ proposed: emitProposed, decided: emitDecided }), [file, emitProposed, emitDecided]);
+  useEffect(() => file.onChange((c) => void (state.head = c.seq)), [file, state]);
 
   const commands = useStatewireCommands({
     edit(blueprint: string | undefined, kind: string | undefined, text: string, reason: string, by?: string, base?: number) {
@@ -263,25 +266,14 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         wait_for_events: waitForEvents(),
       },
       events: { proposed, decided },
-      eventStore: file.events,
+      eventStore: file.events.store,
     },
   );
   return { state, commands, mcp };
 });
 
-/** Where the file's one host instance is in the handler: a request goes on to its path under it. */
-const AT = "/file/this";
-
 /**
- * The file's Statewire host as a fetch handler, built once per LiveWorker (`env` is its own, ready by its first
- * request): its MCP server for onMcp's request, and its state at /sw/stream and /sw/frames for the page. Who calls is
- * the person the platform verified, and a page's attach comes only from the shell's origins (appOSStatewireOptions).
+ * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
+ * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export function blueprintsHost(file: BlueprintsFile, env: unknown): (request: Request) => Promise<Response> {
-  const handler = statewire({ hosts: { "/file": () => BlueprintsHost(file) }, ...appOSStatewireOptions(env) });
-  return (request) => {
-    const url = new URL(request.url);
-    const sub = url.pathname.startsWith("/sw/") ? url.pathname.slice("/sw".length) : "/mcp";
-    return handler(new Request(new URL(`${AT}${sub}${url.search}`, url), request));
-  };
-}
+export const blueprintsHost = (file: BlueprintsFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => BlueprintsHost(file), env);

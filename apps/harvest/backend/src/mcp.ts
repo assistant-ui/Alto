@@ -1,4 +1,5 @@
-// Harvest's MCP server for agents, at the file's address + /mcp, on statewire's MCP host (statewire/mcp):
+// Harvest's Statewire host: its MCP server for agents, at the file's address + /mcp, on statewire's MCP host
+// (statewire/mcp), and its state for the page at /sw:
 //
 //   claude mcp add --transport http harvest https://appos.assistant-ui.workers.dev/<handle>/<folders>/<name>/mcp
 //
@@ -22,38 +23,38 @@
 //                    New: the item as list shows it, with its new status, changed and changedBy ("page", "agent" or
 //                    "harvest"), and `from`, the status before
 //
-// One statewire host serves it (appos-statewire's statewireMcp): one instance, the file, whose commands post and mark
-// as the caller. Its state is empty: the items live in the file's SQLite (items.ts) and the page reads them over REST.
-// Events live there too (appos-statewire's mcpEventStore), so a cursor resumes after the LiveWorker restarts or
+//   State   { head }  when the file last changed (ms; one more than before when two changes share a millisecond): it
+//                     moves with every change, and the page reads again over REST when it does (main.tsx)
+//
+// One statewire host serves both (appos-statewire's statewireFile, as the baseline app's): one instance, the file,
+// whose commands post and mark as the caller. The items live in the file's SQLite (items.ts).
+// Events live there too (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker restarts or
 // upgrades. A post or a mark names its caller (`by`), so the MCP session that made it doesn't hear it back.
-// A change made while this server isn't built (it is built on the file's first MCP request, and a restart or an
-// upgrade starts the file without it), a migration's too, waits in the file's SQLite and goes out once it is (index.ts).
+// A change made while this server isn't built (it is built on the file's first request to /sw or /mcp, and a restart
+// or an upgrade starts the file without it), a migration's too, goes into the file's SQLite as the server keeps its
+// events, and the server has it once it starts (fileEvents).
 //
 // Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { statewireMcp, type AppOSAuth } from "appos-statewire/server";
+import { statewireFile, type AppOSAuth, type FileEvents } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useMcpEvent, useMcpServer, waitForEvents, type StatewireMcp } from "statewire/mcp";
+import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
 import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, STATES, originOf, parseMark, type From, type Items, type Listed, type Mark, type Told } from "./items";
 
 /** The file as the MCP server reads and writes it. Harvest (index.ts) gives it. */
 export interface HarvestFile {
   items: Items;
-  /** Where the events are kept (appos-statewire's mcpEventStore). */
-  events: StatewireMcp.EventStore;
-  /** Adds an item, and tells onTold's listeners when it is new, with `by`. */
+  /** The file's events, `posted` and `marked` (appos-statewire's fileEvents): every change through any door raises one. */
+  events: FileEvents;
+  /** Adds an item, and raises `posted` when it is new, with `by`. */
   add(post: { text: string; from: From }, by: StatewireHost.Caller): { id: string; added: boolean };
-  /** An agent's triage (items.ts Items.mark), and tells onTold's listeners, with `by`. false when there is no such item. */
+  /** An agent's triage (items.ts Items.mark), and raises `marked`, with `by`. false when there is no such item. */
   mark(id: string, mark: Omit<Mark, "at">, by: StatewireHost.Caller): boolean;
-  /**
-   * Each change in the order it happened: a new item, a status change through any door, a return
-   * to New, with the caller of the command that made it. A new listener first hears what changed while none listened.
-   * Returns the function that stops it.
-   */
-  onTold(listener: (told: Told, by?: StatewireHost.Caller) => void): () => void;
+  /** Each change, through any door: a new item, a status change, a return to New. Returns the function that stops it. */
+  onChange(listener: () => void): () => void;
 }
 
 /** A page of `list` holds whole items while its JSON fits in this, which an agent reads into its context. An item longer than that comes alone and cut (`size` says how long it is). */
@@ -101,9 +102,9 @@ const ITEM = {
   required: ["id", "created", "status", "text", "size"],
 } as const;
 
-/** The file's statewire host: its commands, and its MCP server. */
+/** The file's Statewire host: the page's state, its commands, and its MCP server. */
 const HarvestHost = resource((file: HarvestFile) => {
-  const [state] = useStatewireState(() => ({}));
+  const [state] = useStatewireState(() => ({ head: file.items.lastChange() }));
   const posted = useMcpEvent({
     description: `A new item arrived: the item as list shows it, with its text's first ${PREVIEW_CHARS} characters (list has the rest).`,
     payload: ITEM,
@@ -114,7 +115,8 @@ const HarvestHost = resource((file: HarvestFile) => {
   });
   const { emit: emitPosted } = posted;
   const { emit: emitMarked } = marked;
-  useEffect(() => file.onTold((told, by) => (told.event === "posted" ? emitPosted(told.item, by && { by }) : emitMarked(told.item, by && { by }))), [file, emitPosted, emitMarked]);
+  useEffect(() => file.events.attach({ posted: emitPosted, marked: emitMarked }), [file, emitPosted, emitMarked]);
+  useEffect(() => file.onChange(() => void (state.head = Math.max(state.head + 1, Date.now()))), [file, state]);
 
   const commands = useStatewireCommands({
     /** A new item, its card and where it came from (repo, commit, run, cwd) the caller's word. Answers its id. */
@@ -209,15 +211,14 @@ const HarvestHost = resource((file: HarvestFile) => {
         wait_for_events: waitForEvents(),
       },
       events: { posted, marked },
-      eventStore: file.events,
+      eventStore: file.events.store,
     },
   );
   return { state, commands, mcp };
 });
 
 /**
- * The file's MCP server as a fetch handler, for onMcp's request (the file's address + /mcp, or /mcp on the page's
- * or a CLI's backend path). Anyone with a role on the file gets in, as the platform names them. `env` is the
- * LiveWorker's.
+ * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
+ * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const harvestMcp = (file: HarvestFile, env: unknown): ((request: Request) => Promise<Response>) => statewireMcp(() => HarvestHost(file), env);
+export const harvestHost = (file: HarvestFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => HarvestHost(file), env);

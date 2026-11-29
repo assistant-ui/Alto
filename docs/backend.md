@@ -166,8 +166,9 @@ export class Notes extends DurableObject {
   `env.appos.passport.validate(request)` reads the same headers.
 - `appos-statewire` wires both in: `authorize` is `passport` (an attach
   with no verified user is refused, 403) and `allowedOrigins` is `origins`
-  (an attach whose `Origin` isn't a shell's is refused, 403). A class that
-  mounts `statewireHandlers` itself passes `appOSStatewireOptions(this.env)`.
+  (an attach whose `Origin` isn't a shell's is refused, 403). `statewireFile`
+  passes them; anything else that mounts a Statewire host passes
+  `appOSStatewireOptions(this.env)`.
   On a host whose runtime has neither field it reads the headers and checks
   no origin, as before.
 - `onAccess(event)`: someone's access changed. `{ type, user, role?, was?,
@@ -341,11 +342,15 @@ file (2026-11-28, AUI-496).
 - **Declare:** `"appos": { "mcp": true }`, with `appos.actors` (`parseBackend`, `Deployed.mcp`). The manifest is the
   registration: no registry, nothing to sign up for. Anything but `true` fails the deploy.
 - **Serve:** the class's `onMcp(request)`, a fetch handler for MCP's streamable HTTP from any library. Statewire's
-  MCP host (`statewire/mcp`) mounts with `statewireMcp(() => Host(this), this.env)` from `appos-statewire/server`:
-  one instance, the file, with `appOSStatewireOptions`'s caller and origin checks.
-- **Events:** `useMcpServer({ eventStore: mcpEventStore(ctx.storage.sql) })` keeps them in the file's SQLite, so a
-  cursor resumes after a restart or an upgrade. A command passes its caller, `emit(payload, { by: this.caller })`, and
-  the MCP session (`Mcp-Session-Id`) whose request ran it doesn't hear it back; everyone else does.
+  MCP host (`statewire/mcp`) mounts with `statewireFile(() => Host(this), this.env)` from `appos-statewire/server`:
+  one instance, the file, with `appOSStatewireOptions`'s caller and origin checks, whose state the page reads at `/sw`
+  (the baseline app, `apps/baseline`).
+- **Events:** `fileEvents(ctx.storage.sql)`, made in the constructor, keeps them in the file's SQLite
+  (`useMcpServer({ eventStore: events.store })`), so a cursor resumes after a restart or an upgrade. Every change
+  raises its event with `events.emit(name, payload, by)`, through any door: with the host up, its server tells it;
+  before (a route of the class's own, a schedule, a migration), it goes straight into the file's events, and the server
+  has it once it starts. A command passes its caller as `by`, and the MCP session (`Mcp-Session-Id`) whose request ran
+  it doesn't hear it back; everyone else does.
 - **The route:** `<file address>/mcp`, and `/actor/<id>/mcp` on the page's and a CLI's backend paths. Who checks
   what, at the address:
   - the edge (AppEntry `#asAgent`): the file token (signature, issuer, `aud` covering the path, the very file it was
@@ -362,8 +367,8 @@ file (2026-11-28, AUI-496).
 - **Discovery:** `GET <file address>/agent`, signed in to the file (a token for the file's address; one for
   `…/mcp` covers only that), answers `{ "surface": "mcp", "mcp": "<file address>/mcp" }` for a build that declares
   it, from the supervisor without waking the LiveWorker. Without the declaration `/agent` is the app's own path.
-- Harvest is the first (apps/harvest/backend/src/mcp.ts); tests/cloud/mcp-app is a second, on the MCP SDK's
-  server. Tests: tests/unit/runtime-mcp.test.ts, tests/unit/harvest-mcp.test.ts, tests/cloud/mcp.spec.ts,
+- Every app made from the baseline has one (apps/baseline/backend/src/host.ts), as Harvest and Blueprints do;
+  tests/cloud/mcp-app is one on the MCP SDK's server. Tests: tests/unit/runtime-mcp.test.ts, tests/unit/harvest-mcp.test.ts, tests/cloud/mcp.spec.ts,
   tests/cloud/harvest-mcp.spec.ts.
 
 ### Workspace MCP
@@ -938,32 +943,52 @@ Approve and Deny.
 
 ## Statewire, the recommended sync (`appos-statewire`)
 
-Backends are generic; Statewire is the default for shared state.
+Backends are generic; Statewire is the default for shared state. Each file is one Statewire host, which serves the
+page's live state and the file's MCP server. The baseline app (`apps/baseline`) is the whole pattern in two files.
 
 ```ts
 // backend
-import { StatewireLiveWorker, durable } from "appos-statewire/server";
-const BoardHost = resource((restored) => {
-  const [state] = useStatewireState(() => restored ?? { strokes: [] });
-  const commands = useStatewireCommands({ add(stroke) { state.strokes.push(stroke); } });
-  return durable(state, commands);
+import { fileEvents, statewireFile } from "appos-statewire/server";
+const NotesHost = resource((file: NotesFile) => {
+  const [state] = useStatewireState(() => ({ notes: file.notes.all() }));   // read from the LiveWorker's SQLite
+  const added = useMcpEvent({ description: "A new note.", payload: NOTE });
+  useEffect(() => file.events.attach({ added: added.emit }), [file, added.emit]);
+  const commands = useStatewireCommands({
+    add(text: string) {
+      const note = file.notes.add(text);
+      state.notes.push(note);
+      file.events.emit("added", note, this.caller);
+    },
+  });
+  const mcp = useMcpServer({ state, commands }, { name: "notes", tools: { /* … */ }, events: { added }, eventStore: file.events.store });
+  return { state, commands, mcp };
 });
-export class Board extends StatewireLiveWorker((restored) => BoardHost(restored)) {}
+export class Notes extends DurableObject {
+  #notes = new Store(this.ctx.storage.sql);
+  #events = fileEvents(this.ctx.storage.sql);
+  #host?: (request: Request) => Promise<Response>;
+  #serve(request: Request) {
+    this.#host ??= statewireFile(() => NotesHost({ notes: this.#notes, events: this.#events }), this.env);
+    return this.#host(request);
+  }
+  onMcp(request: Request) { return this.#serve(request); }   // agents, at <file>/mcp
+  fetch(request: Request) { return this.#serve(request); }   // the page, at /sw/stream and /sw/frames
+}
 
 // frontend
-const { state, commands } = useStatewire({ transport: cloudTransport(board) }); // an LiveWorker
+const { state, commands } = useStatewire({ transport: cloudTransport(notes) }); // a LiveWorker
 ```
 
-- `StatewireLiveWorker` is `@statewire/cloudflare`'s `StatewireDurableObject`.
-  Its `authorize` returns `{ user }` from the verified caller, so commands
-  read `this.caller.auth.user`. The snapshot persists in the instance's
-  SQLite (1 s debounce).
+- `statewireFile(host, env)` is one fetch handler: `/sw/stream` and `/sw/frames` are the host's state over
+  StatewireHttp, `/mcp` (onMcp's request) is the MCP server, and any other path is 404. Its `authorize` returns `{ user, roles }` from
+  the verified caller, so commands read `this.caller.auth`. Build it on the first request (env.appos is ready then).
+- The data lives in the LiveWorker's own SQLite; the host's state is what the page shows, read from there when the
+  host is built. Blueprints and Harvest keep only a `head` in it, which moves with every change, and the page reads
+  what changed over its own routes.
 - `cloudTransport(liveWorker)` is `StatewireHttp` on `<LiveWorker path>/sw`. It adds
   the app token and the build headers to every request, `/frames`
   included, because Statewire sends only its lease there. It shows the
   SDK's sheets on cloud refusals.
-- No API gaps needed an adapter beyond that: facets have the DO
-  storage and WebSocket APIs `@statewire/cloudflare` uses.
 
 ## Quotas and limits
 
