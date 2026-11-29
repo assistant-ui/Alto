@@ -40,7 +40,7 @@ The App Store (`src/store`) is built in, in Apps for people signed in with
 an assistant-ui account: an @assistant-ui.com email, or accounts staff
 (`dashboard/store.ts`). Organization membership isn't enough. A few others
 get in by verified email: the dashboard worker's `STORE_EXTRA_MEMBERS` secret,
-comma separated (`wrangler secret put STORE_EXTRA_MEMBERS -c wrangler.dashboard.jsonc`),
+comma separated (`wrangler secret put STORE_EXTRA_MEMBERS -c wrangler.dashboard.jsonc --env=""`),
 so their addresses stay out of the repo. The hosted
 worker answers the catalog and store-only app folders (`STORE_ONLY_DIRS`:
 `public/apps/riff/`, `public/apps/indexical/`, `public/apps/board/`) with 401
