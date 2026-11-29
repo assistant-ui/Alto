@@ -15,28 +15,29 @@ const docUrl = (did: string) => `https://appos-test.example.com/apps/${did.split
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A build of `did`, published at a src the mock serves (the feed's bundles are never uploaded by a client). */
-async function published(signer: Signer, did: string, build: number) {
-  const app = await makeApp({ signer, did, version: `0.0.${build}`, build });
+async function published(signer: Signer, did: string, build: number, appos?: Record<string, unknown>) {
+  const app = await makeApp({ signer, did, version: `0.0.${build}`, build, appos });
   const src = `https://appos-test.example.com/b/${uniq()}-${build}.swbn`;
   await mockRoute(src, app.swbn, "application/octet-stream");
   return { ...app, build, src, entry: { version: `0.0.${build}`, build, src } };
 }
 
 /** An app with a DID document naming `feed`, an owner's LiveWorker started on build `start`, and the owner's CLI. */
-async function setup(start = 1, keys?: Signer[]) {
+async function setup(start = 1, keys?: Signer[], appos?: Record<string, unknown>) {
   const signer = keys?.[0] ?? (await newSigner());
   const did = WEB();
   const feed = `https://appos-test.example.com/feeds/${uniq()}/updates.json`;
   await mockRoute(docUrl(did), didDocument(did, keys ?? [signer], feed), "application/did+json");
-  const first = await makeApp({ signer, did, version: `0.0.${start}`, build: start });
+  const first = await makeApp({ signer, did, version: `0.0.${start}`, build: start, appos });
   const sub = `owner-${uniq()}`;
-  const owner = await Frame.open(await Shell.as(sub), first, `0.0.${start}`, start);
+  const shell = await Shell.as(sub);
+  const owner = await Frame.open(shell, first, `0.0.${start}`, start);
   const a = await owner.liveWorker();
   await owner.json(`${a}/`); // The owner's build starts it.
   const cli = await Cli.as(sub, did);
   const running = async () => (await owner.json(`${a}/_info`)).body.running as { version: string; build: number; hash: string };
   const cliVersion = async () => (await cli.json(`${a}/_rpc`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ method: "version" }) })).body;
-  return { signer, did, feed, owner, a, cli, running, cliVersion };
+  return { signer, did, feed, shell, owner, a, cli, running, cliVersion };
 }
 
 async function feedAnswers(url: string, status: number) {
@@ -91,6 +92,31 @@ test.describe("cloud LiveWorkers follow their feed", () => {
     const again = (await s.cli.fetch(`${s.a}/events`)).body!.getReader();
     expect(new TextDecoder().decode((await again.read()).value)).toContain("data: 0");
     await again.cancel();
+  });
+
+  test("the upgrade ends an open-web stream the old build answered too, cleanly", async () => {
+    const appos = { openWeb: true };
+    const s = await setup(1, undefined, appos);
+    await mockRoute(s.feed, { versions: [] });
+    expect((await s.cliVersion()).result).toBe("0.0.1");
+    // The handle is claimed on the first listing, as Home does; the owner opens the file to the web.
+    expect((await s.shell.fetch("/api/cloud/actors")).status).toBe(200);
+    const opened = await s.owner.json(`${s.a}/_openweb`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ open: true }) });
+    expect(opened.status).toBe(200);
+    // From the open web: no sign-in, at the file's address.
+    const res = await fetch(`${opened.body.openWeb.url as string}/info/refs?events`);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    const held = res.body!.getReader();
+    expect(new TextDecoder().decode((await held.read()).value)).toContain("data: 0");
+    // A stream the supervisor tracks ends cleanly when it is cut; one it doesn't fails with its facet instead.
+    const end = (async () => {
+      for (;;) if ((await held.read()).done) return true;
+    })();
+    const b2 = await published(s.signer, s.did, 2, appos);
+    await mockRoute(s.feed, { versions: [b2.entry] });
+    await expect.poll(async () => (await s.running()).build, { timeout: 20_000 }).toBe(2);
+    expect((await s.cliVersion()).result).toBe("0.0.2");
+    expect(await Promise.race([end, sleep(10_000).then(() => false)])).toBe(true);
   });
 
   test("a newer build from another signer is ignored; the newest one the LiveWorker's keys sign is taken", async () => {

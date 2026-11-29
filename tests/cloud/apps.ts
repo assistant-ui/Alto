@@ -64,6 +64,8 @@ export class Probe extends DurableObject {
       return Response.json({ x });
     }
     if (url.pathname === "/echo" || url.pathname === "/info/refs" || url.pathname === "/git-upload-pack" || url.pathname === "/git-receive-pack") {
+      // ?events: the event stream instead, at an address the open web reaches.
+      if (url.searchParams.has("events")) return this.events();
       // What a request from the open web (git at a file's address) or anyone brings: its path, body's size,
       // Authorization, any x-appos-* header, and who the platform says it is. Answers with headers the platform must
       // not pass on, and with ?status= when asked (an app's refusal).
