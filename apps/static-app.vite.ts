@@ -65,6 +65,23 @@ function builtAt(dir: string, work: string): Plugin {
   };
 }
 
+/**
+ * For code that runs a package backend from its src/ (the unit tests, scripts/app-stub.mjs): "react" there reads as
+ * tap's react-shim, as aui-build builds it, so a hook inside a tap resource runs as tap's. A resolver rather than an
+ * alias: the shim itself imports react.
+ */
+export function backendReactShim(): Plugin {
+  const src = /\/apps\/[^/]+\/backend\/src\//;
+  return {
+    name: "backend-react-shim",
+    enforce: "pre",
+    resolveId(source, importer, options) {
+      if (source !== "react" || !importer || !src.test(importer)) return null;
+      return this.resolve("@assistant-ui/tap/react-shim", importer, { ...options, skipSelf: true });
+    },
+  };
+}
+
 export function staticApp(root: string, name: string, port: number, { backend }: { backend?: string } = {}) {
   const env = (key: string) => process.env[`APPOS_${name.toUpperCase()}_${key}`];
   const outDir = env("OUT") || resolve(root, "dist");
