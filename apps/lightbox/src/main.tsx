@@ -68,6 +68,8 @@ const pendingLoad = new WeakMap<HTMLIFrameElement, () => void>();
 let title = "Lightbox";
 let status = "Loading…";
 let asking = false;
+/** What was typed into the open form, kept when the source it named didn't load. */
+let typedUrl = "";
 let panelOpen = false;
 let sending = false;
 /** The comment being written: where its box stands in the viewport, and what it's on. */
@@ -413,6 +415,7 @@ async function send(comment: string) {
 }
 
 function openTyped(typed: string) {
+  typedUrl = typed;
   const url = normalizeUrl(typed);
   if (!url) return say("That isn't an http(s) URL.");
   opened?.save(url);
@@ -535,7 +538,7 @@ const SCHEMES: { label: string; value: Scheme[] }[] = [
   { label: "Both", value: ["light", "dark"] },
 ];
 /** A box over the canvas (the open form, a comment): the canvas leaves its pointer and wheel alone. */
-const OVER = "surface rounded-surface p-4 ring-1 ring-foreground/10";
+const OVER = "surface cursor-auto rounded-surface p-4 ring-1 ring-foreground/10";
 
 function Bar({ v }: { v: typeof shown }) {
   const feedback = !!v.registry?.feedback;
@@ -552,16 +555,12 @@ function Bar({ v }: { v: typeof shown }) {
           );
         })}
       </div>
-      <Button
-        variant={v.commenting ? "default" : "ghost"}
-        size="sm"
-        aria-pressed={v.commenting}
-        disabled={!feedback}
-        title={!v.registry ? undefined : feedback ? "Comment (C): click a frame to pin feedback there" : "This source takes no pins."}
-        onClick={() => setCommenting(!commenting)}
-      >
-        Comment
-      </Button>
+      {/* The tip on a wrapper: a disabled button takes no pointer. */}
+      <span title={!v.registry ? undefined : feedback ? "Comment (C): click a frame to pin feedback there" : "This source takes no pins."}>
+        <Button variant={v.commenting ? "default" : "ghost"} size="sm" aria-pressed={v.commenting} disabled={!feedback} onClick={() => setCommenting(!commenting)}>
+          Comment
+        </Button>
+      </span>
       {v.registry?.pins && (
         <Button variant={v.panelOpen ? "secondary" : "ghost"} size="sm" aria-pressed={v.panelOpen} onClick={() => showPanel()}>
           {v.pins.length ? `Pins (${v.pins.length})` : "Pins"}
@@ -602,7 +601,7 @@ function OpenForm() {
       </div>
       <label className="grid gap-1.5 text-meta text-muted-foreground">
         Source URL
-        <Input autoFocus type="url" name="url" placeholder="https://example.com/scenes/" required className="h-control-lg" />
+        <Input autoFocus type="url" name="url" defaultValue={typedUrl} placeholder="https://example.com/scenes/" required className="h-control-lg" />
       </label>
       <Button type="submit" className="justify-self-end">
         Open
