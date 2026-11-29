@@ -48,8 +48,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # dist/ is committed: it must be what `pnpm host:build` writes today.
-      - run: pnpm exec vitest run tests/unit/appos-host-dist.test.ts
+      - run: pnpm host:build
       - name: Is this version on npm yet?
         id: version
         working-directory: packages/appos-host

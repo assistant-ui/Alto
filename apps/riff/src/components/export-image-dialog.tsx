@@ -1,7 +1,6 @@
 import { Check, Copy, Download, Loader2, Share } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "appos-ui";
 import { type ImageMeta, type OutlineBlock, TALL_IMAGE, imageFilename, outlineFromBlocks } from "@/lib/share-image";
 import { renderShareImage } from "@/lib/share-image-render";
 import { cn } from "@/lib/utils";

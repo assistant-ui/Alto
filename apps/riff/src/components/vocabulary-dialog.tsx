@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { MAX_VOCABULARY_TERM_LENGTH, MAX_VOCABULARY_TERMS } from "@shared/protocol";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Textarea } from "appos-ui";
 import { cn } from "@/lib/utils";
 
 const parse = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -54,16 +53,14 @@ export function VocabularyDialog({
             listening.
           </DialogDescription>
         </DialogHeader>
-        <textarea
+        <Textarea
           value={text}
           onChange={(event) => setText(event.target.value)}
           rows={10}
           spellCheck={false}
           aria-label="Vocabulary, one entry per line"
-          className={cn(
-            "w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
-            problem && "border-destructive",
-          )}
+          aria-invalid={!!problem}
+          className="field-sizing-fixed resize-y font-mono"
         />
         <p className={cn("text-xs text-muted-foreground", (problem || state.error) && "text-destructive")} role={problem || state.error ? "alert" : undefined}>
           {problem ?? state.error ?? `${lines.length} of ${MAX_VOCABULARY_TERMS}`}

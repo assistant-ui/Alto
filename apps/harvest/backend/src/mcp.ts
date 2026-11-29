@@ -13,7 +13,7 @@
 //           list { status?, card?, since?, changedSince?, before? }
 //                                                      anyone on the file: newest first, each text whole; a page holds
 //                                                      what fits in LIST_CHARS, and `next` passed as `before` goes on
-//           mark { id, status, note?, links?, until? } owner, editor: triage one, as `harvest mark` (a note unless keep or
+//           mark { id, status, note?, links?, until? } owner, editor: triage one, as `harvest mark` (a note unless
 //                                                      in-progress; snoozed comes back to New at until)
 //           wait_for_events { names?, cursor? }        statewire's: waits for `posted` or `marked`
 //   Events  posted   a new item, through either door (the webhook URL or post): the item as list shows it, with its
@@ -139,7 +139,7 @@ const HarvestHost = resource((file: HarvestFile) => {
     {
       name: "harvest",
       instructions:
-        "Harvest: friction, ideas and things worth deleting that coding agents post while they work, and their triage. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session). list reads them newest first, each with its whole text; filter by status, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), keep, park, kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but keep and in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
+        "Harvest: friction, ideas and things worth deleting that coding agents post while they work, and their triage. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session). list reads them newest first, each with its whole text; filter by status, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), park, kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
       tools: {
         post: tool({
           description: "Posts an item: friction, an idea, or something worth deleting, in plain words, and where it came from: the repository, the commit and your session, as the harvest CLI records them. Answers its id.",
@@ -183,13 +183,13 @@ const HarvestHost = resource((file: HarvestFile) => {
           },
         }),
         mark: tool({
-          description: `Triages an item: its status, a note saying why (every status but keep and in-progress needs one), and up to 3 links (a URL, a card key such as AUI-1, or owner/repo#n). in-progress: you started on it; with no mark for ${IN_PROGRESS_MS / 60_000} minutes it goes back to New, so mark it again to keep it. snoozed: it waits until until, then goes back to New. fixed needs a link: the PR, commit or card. Answers { id, status }.`,
+          description: `Triages an item: its status, a note saying why (every status but in-progress needs one), and up to 3 links (a URL, a card key such as AUI-1, or owner/repo#n). in-progress: you started on it; with no mark for ${IN_PROGRESS_MS / 60_000} minutes it goes back to New, so mark it again to keep it. snoozed: it waits until until, then goes back to New. fixed needs a link: the PR, commit or card. Answers { id, status }.`,
           parameters: {
             type: "object",
             properties: {
               id: { type: "string", description: "The item's id (h_…)." },
               status: { type: "string", enum: STATES },
-              note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but keep and in-progress." },
+              note: { type: "string", description: "Why, in a sentence or two (up to 500 characters). Needed for every status but in-progress." },
               links: { type: "array", items: { type: "string" }, description: "Where it happened: a PR, a commit, a card." },
               until: { type: "string", description: "snoozed only: when it comes back to New, 30m, 2h, 3d or 1w from now, or a date or time (2026-12-01T09:00Z)." },
             },

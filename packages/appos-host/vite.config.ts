@@ -1,7 +1,7 @@
-// Builds dist/: appos-host imports appOS's own src/lib (bundle verification,
-// identity, packing), so the published package carries a bundle of it and
-// installs from git on its own (`pnpm add "github:…#<sha>&path:packages/appos-host"`).
-// `pnpm host:build` rebuilds it; dist/ is committed, and a test checks it is current.
+// Builds dist/ (`pnpm host:build`): appos-host imports appOS's own src/lib
+// (bundle verification, identity, packing), so the published package carries
+// a bundle of it. dist/ is a build output: npm Publish builds it before it
+// packs, and the appOS CLI builds it before a Next.js build.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 

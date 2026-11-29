@@ -1,6 +1,6 @@
 import { MicOff, Settings, X } from "lucide-react";
 import { appos } from "appos-client";
-import { Button } from "@/components/ui/button";
+import { Button } from "appos-ui";
 import type { TranscriptionStatus } from "@/hooks/use-transcription";
 
 /** Why recording stopped, under the record button; settings problems link to appOS Settings. */

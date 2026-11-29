@@ -7,6 +7,7 @@ An unchanged Next.js app builds into an appOS app, the way Vercel turns the same
 ```sh
 pnpm appos pack examples/next-hello      # or sign / push / dev / publish
 # what it runs:
+pnpm host:build                                                  # the adapter, from its source
 NEXT_ADAPTER_PATH=packages/appos-host/dist/next.js next build   # writes .next/appos/
 ```
 

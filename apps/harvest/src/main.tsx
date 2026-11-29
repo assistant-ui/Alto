@@ -1,7 +1,7 @@
 // Harvest's page: the file's items, newest first, for a person to triage.
 // Each item's first line is its title; the rest folds under it. Every triage
-// but keep says why: Park, Kill and putting an item back in New ask for a
-// reason first. The last reason (a person's, or an agent's from harvest mark,
+// says why: Park, Kill and putting an item back in New ask for a reason
+// first. The last reason (a person's, or an agent's from harvest mark,
 // with its links) shows under the item. Everything is read from and written to
 // the file's LiveWorker (backend/index.ts); nothing is kept here. Drawn with
 // appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
@@ -19,20 +19,18 @@ const FILTERS: { state: State; label: string; empty: string; agent?: true }[] = 
   { state: "needs-owner", label: "Needs you", empty: "Nothing needs you.", agent: true },
   { state: "in-progress", label: "In progress", empty: "Nothing in progress.", agent: true },
   { state: "snoozed", label: "Snoozed", empty: "Nothing snoozed.", agent: true },
-  { state: "keep", label: "Kept", empty: "Nothing kept." },
   { state: "park", label: "Parked", empty: "Nothing parked." },
   { state: "kill", label: "Killed", empty: "Nothing killed." },
   { state: "fixed", label: "Fixed", empty: "Nothing fixed.", agent: true },
   { state: "invalid", label: "Invalid", empty: "Nothing invalid.", agent: true },
 ];
 /** How a mark reads: "Fixed: <note>". */
-const MARKED: Record<State, string> = { new: "Reopened", "in-progress": "In progress", snoozed: "Snoozed", keep: "Keep", park: "Park", kill: "Kill", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
+const MARKED: Record<State, string> = { new: "Reopened", "in-progress": "In progress", snoozed: "Snoozed", park: "Park", kill: "Kill", fixed: "Fixed", invalid: "Invalid", "needs-owner": "Needs you" };
 const ACTIONS: { state: State; label: string }[] = [
-  { state: "keep", label: "Keep" },
   { state: "park", label: "Park" },
   { state: "kill", label: "Kill" },
 ];
-/** What the reason field asks, and its button, for each state the page asks a reason for (every one but keep). */
+/** What the reason field asks, and its button, for each state the page sets. */
 const ASK: Partial<Record<State, { question: string; button: string }>> = {
   new: { question: "Why put it back in New?", button: "Reopen" },
   park: { question: "Why park it?", button: "Park" },
@@ -214,10 +212,9 @@ function Harvest({ startProblem }: { startProblem?: string }) {
     }
   }
 
-  /** A button: keep goes at once; any other state asks why first. Pressing the state it is in puts it back in New. */
+  /** A button asks why first. Pressing the state it is in puts it back in New. */
   function choose(item: Item, state: State) {
     const to: State = item.state === state ? "new" : state;
-    if (!ASK[to]) return void triage(item, to);
     setAsking((a) => (a?.id === item.id && a.to === to ? undefined : { id: item.id, to, note: "" }));
   }
 

@@ -77,17 +77,17 @@ describe("a Harvest file", () => {
     const page = (await (await file.fetch(asOwner("/items?state=new"))).json()) as Page;
     expect(page.items.map((i) => i.text)).toEqual(["raw log line 1\nline 2", "Board: the step list jumps\nwhen a run ends"]);
     expect(page.items[1]!.from).toEqual({ card: "AUI-392", repo: "assistant-ui/board", cwd: "/x", commit: "abc1234" });
-    expect(page.counts).toEqual({ new: 2, "in-progress": 0, snoozed: 0, keep: 0, park: 0, kill: 0, fixed: 0, invalid: 0, "needs-owner": 0 });
+    expect(page.counts).toEqual({ new: 2, "in-progress": 0, snoozed: 0, park: 0, kill: 0, fixed: 0, invalid: 0, "needs-owner": 0 });
 
-    const set = await file.fetch(asOwner(`/items/${id}`, { method: "POST", body: JSON.stringify({ state: "keep" }) }));
-    expect(await set.json()).toEqual({ id, state: "keep" });
-    const kept = (await (await file.fetch(asOwner("/items?state=keep"))).json()) as Page;
-    expect(kept.items.map((i) => i.id)).toEqual([id]);
-    expect(kept.counts).toEqual({ new: 1, "in-progress": 0, snoozed: 0, keep: 1, park: 0, kill: 0, fixed: 0, invalid: 0, "needs-owner": 0 });
+    const set = await file.fetch(asOwner(`/items/${id}`, { method: "POST", body: JSON.stringify({ state: "park", note: "Later." }) }));
+    expect(await set.json()).toEqual({ id, state: "park" });
+    const parked = (await (await file.fetch(asOwner("/items?state=park"))).json()) as Page;
+    expect(parked.items.map((i) => i.id)).toEqual([id]);
+    expect(parked.counts).toEqual({ new: 1, "in-progress": 0, snoozed: 0, park: 1, kill: 0, fixed: 0, invalid: 0, "needs-owner": 0 });
     expect((await file.fetch(asOwner(`/items/${id}`, { method: "POST", body: JSON.stringify({ state: "maybe" }) }))).status).toBe(400);
   });
 
-  it("asks the page for a reason on every triage but keep, and shows it with the item", async () => {
+  it("asks the page for a reason on every triage, and shows it with the item", async () => {
     const file = harvest();
     const { id } = (await (await file.onWebhook(hook("Search is slow", "text/plain"))).json()) as { id: string };
     const triage = async (body: object) => {
@@ -99,7 +99,7 @@ describe("a Harvest file", () => {
     // No reason: refused, and nothing changes.
     for (const state of ["park", "kill", "new", "invalid", "needs-owner"])
       for (const body of [{ state }, { state, note: "   " }])
-        expect(await triage(body), JSON.stringify(body)).toEqual({ status: 400, body: { error: "bad-mark", message: "Say why in a note: every status but keep and in-progress needs one." } });
+        expect(await triage(body), JSON.stringify(body)).toEqual({ status: 400, body: { error: "bad-mark", message: "Say why in a note: every status but in-progress needs one." } });
     expect(await triage({ state: "fixed", note: "Done." })).toMatchObject({ status: 400, body: { message: "fixed needs a link: the PR, commit or card." } });
     expect(await item()).toMatchObject({ state: "new" });
     expect((await item()).mark).toBeUndefined();
@@ -107,14 +107,13 @@ describe("a Harvest file", () => {
     // With one: the state, and the reason under the item.
     expect(await triage({ state: "park", note: " Not this month. " })).toEqual({ status: 200, body: { id, state: "park" } });
     expect((await item()).mark).toEqual({ state: "park", note: "Not this month.", links: [], at: expect.any(Number) });
-    // Keep needs none, and keeps the reason it had.
-    expect(await triage({ state: "keep" })).toEqual({ status: 200, body: { id, state: "keep" } });
-    expect(await item()).toMatchObject({ state: "keep", mark: { state: "park", note: "Not this month." } });
-    // A keep that says why replaces it; so does putting it back in New.
-    expect((await triage({ state: "keep", note: "Worth doing after the board ships." })).status).toBe(200);
-    expect((await item()).mark).toMatchObject({ state: "keep", note: "Worth doing after the board ships." });
-    expect((await triage({ state: "new", note: "Pressed Keep by mistake." })).status).toBe(200);
-    expect(await item()).toMatchObject({ state: "new", mark: { state: "new", note: "Pressed Keep by mistake." } });
+    // The next reason replaces it; so does putting it back in New.
+    expect((await triage({ state: "kill", note: "Not worth it." })).status).toBe(200);
+    expect((await item()).mark).toMatchObject({ state: "kill", note: "Not worth it." });
+    expect((await triage({ state: "new", note: "Pressed Kill by mistake." })).status).toBe(200);
+    expect(await item()).toMatchObject({ state: "new", mark: { state: "new", note: "Pressed Kill by mistake." } });
+    // Keep is gone: refused, with what to send instead.
+    expect(await triage({ state: "keep" })).toEqual({ status: 400, body: { error: "bad-mark", message: "Keep is gone: mark it park if it can wait, or in-progress if you're working on it." } });
   });
 
   it("keeps a client's id, so a repeated delivery is one item", async () => {
@@ -194,14 +193,14 @@ describe("a Harvest file", () => {
 
     // The page sees each mark, counts the new states, and its own triage overrides the state but keeps the mark.
     const page = (await (await file.fetch(asOwner("/items"))).json()) as Page;
-    expect(page.counts).toEqual({ new: 0, "in-progress": 0, snoozed: 0, keep: 0, park: 0, kill: 0, fixed: 1, invalid: 1, "needs-owner": 1 });
+    expect(page.counts).toEqual({ new: 0, "in-progress": 0, snoozed: 0, park: 0, kill: 0, fixed: 1, invalid: 1, "needs-owner": 1 });
     expect(page.items.find((i) => i.id === c)!.mark).toEqual({ state: "needs-owner", note: "A design call: which palette?", links: ["assistant-ui/appOS#99"], at: expect.any(Number) });
-    await file.fetch(asOwner(`/items/${c}`, { method: "POST", body: JSON.stringify({ state: "keep" }) }));
-    const kept = ((await (await file.fetch(asOwner("/items?state=keep"))).json()) as Page).items;
-    expect(kept.map((i) => [i.id, i.state, i.mark?.state])).toEqual([[c, "keep", "needs-owner"]]);
+    await file.fetch(asOwner(`/items/${c}`, { method: "POST", body: JSON.stringify({ state: "in-progress" }) }));
+    const going = ((await (await file.fetch(asOwner("/items?state=in-progress"))).json()) as Page).items;
+    expect(going.map((i) => [i.id, i.state, i.mark?.state])).toEqual([[c, "in-progress", "needs-owner"]]);
     expect((await (await file.fetch(asOwner("/items?state=needs-owner"))).json()) as Page).toMatchObject({ items: [] });
 
-    // Refused: no note (on every status but keep), fixed with no link, a state that isn't one, a link that isn't one, too many, an unknown id or op.
+    // Refused: no note (on every status but in-progress), fixed with no link, a state that isn't one, a link that isn't one, too many, an unknown id or op.
     for (const bad of [
       { op: "mark", id: b, status: "invalid" },
       { op: "mark", id: b, status: "park", note: " " },
@@ -211,21 +210,24 @@ describe("a Harvest file", () => {
       { op: "mark", id: b, status: "fixed", links: ["AUI-1"] },
       { op: "mark", id: b, status: "fixed", note: "done" },
       { op: "mark", id: b, status: "maybe", note: "hmm" },
-      { op: "mark", id: b, status: "keep", note: "x", links: ["javascript:alert(1)"] },
-      { op: "mark", id: b, status: "keep", note: "x", links: ["AUI-1", "AUI-2", "AUI-3", "AUI-4"] },
-      { op: "mark", id: b, status: "keep", note: "x".repeat(501) },
+      { op: "mark", id: b, status: "park", note: "x", links: ["javascript:alert(1)"] },
+      { op: "mark", id: b, status: "park", note: "x", links: ["AUI-1", "AUI-2", "AUI-3", "AUI-4"] },
+      { op: "mark", id: b, status: "park", note: "x".repeat(501) },
+      { op: "mark", id: b, status: "keep", note: "x" },
       { op: "list", status: "maybe" },
       { op: "list", since: "yesterday" },
       { op: "list", id: 7 },
       { op: "nope" },
     ])
       expect((await call(bad)).status, JSON.stringify(bad)).toBe(400);
-    expect((await call({ op: "mark", id: b, status: "park" })).body).toEqual({ error: "bad-mark", message: "Say why in a note: every status but keep and in-progress needs one." });
+    expect((await call({ op: "mark", id: b, status: "park" })).body).toEqual({ error: "bad-mark", message: "Say why in a note: every status but in-progress needs one." });
     expect((await list({ id: b }))[0]).toMatchObject({ status: "invalid", note: "Can't reproduce: 40 ms on 5k cards." });
-    // Keep needs no note, and keeps the one it had.
-    expect(await call({ op: "mark", id: b, status: "keep" })).toEqual({ status: 200, body: { id: b, status: "keep" } });
-    expect((await list({ id: b }))[0]).toMatchObject({ status: "keep", note: "Can't reproduce: 40 ms on 5k cards." });
-    expect((await call({ op: "mark", id: "h_nothing", status: "keep", note: "x" })).status).toBe(404);
+    // Keep is gone, and an old client that sends it is told what to send instead.
+    expect((await call({ op: "mark", id: b, status: "keep" })).body).toEqual({ error: "bad-mark", message: "Keep is gone: mark it park if it can wait, or in-progress if you're working on it." });
+    // In progress needs no note, and keeps the one it had.
+    expect(await call({ op: "mark", id: b, status: "in-progress" })).toEqual({ status: 200, body: { id: b, status: "in-progress" } });
+    expect((await list({ id: b }))[0]).toMatchObject({ status: "in-progress", note: "Can't reproduce: 40 ms on 5k cards." });
+    expect((await call({ op: "mark", id: "h_nothing", status: "park", note: "x" })).status).toBe(404);
     expect((await call({ op: "get", id: "h_nothing" })).status).toBe(404);
     // None of these became an item.
     expect(((await (await file.fetch(asOwner("/items"))).json()) as Page).items).toHaveLength(3);
@@ -362,12 +364,43 @@ describe("a Harvest file", () => {
     exec(`INSERT INTO items (id, at, text, src, state, state_at) VALUES ('h_old123', 1, 'from before', '{"card":"AUI-1"}', 'keep', 2)`);
     exec(`INSERT INTO items (id, at, text, src, state, state_at) VALUES ('h_old456', 3, 'also from before', '{}', 'keep', 4)`);
     const items = new Items(exec);
-    expect(items.get("h_old456")).toEqual({ id: "h_old456", at: 3, state: "keep", text: "also from before", size: 16, from: {}, changed: 4 });
-    expect(items.mark("h_old123", { state: "fixed", note: "done", links: ["AUI-1"] }, "agent", 5)).toBe("keep");
-    expect(items.mark("h_nothing", { state: "keep", note: "", links: [] }, "agent", 5)).toBeUndefined();
+    // Kept items go back to New, by Harvest itself.
+    expect(items.get("h_old456")).toEqual({ id: "h_old456", at: 3, state: "new", text: "also from before", size: 16, from: {}, mark: { state: "new", note: "Was kept (Keep is gone).", links: [], at: expect.any(Number) }, changed: expect.any(Number), changedBy: "harvest" });
+    expect(items.mark("h_old123", { state: "fixed", note: "done", links: ["AUI-1"] }, "agent", 5)).toBe("new");
+    expect(items.mark("h_nothing", { state: "park", note: "x", links: [] }, "agent", 5)).toBeUndefined();
     // Its next start: the columns are there already.
     const again = new Items(exec);
     expect(again.get("h_old123")).toEqual({ id: "h_old123", at: 1, state: "fixed", text: "from before", size: 11, from: { card: "AUI-1" }, mark: { state: "fixed", note: "done", links: ["AUI-1"], at: 5 }, changed: 5, changedBy: "agent" });
+  });
+
+  it("puts every kept item back in New on its first start since Keep went, keeping its note and links", () => {
+    const sql = memorySql();
+    const exec = (q: string, ...b: unknown[]) => sql.exec(q, ...b).toArray();
+    const items = new Items(exec);
+    for (const id of ["h_noted1", "h_bare12", "h_parked", "h_odd123", "h_going1", "h_other1"]) items.add({ text: id, id }, 1);
+    // As build 10 left them: an agent's keep with a note, a keep with no mark, a keep that kept a park's reason, a keep
+    // whose mark isn't JSON, and an item in progress (no note) that kept a keep's mark.
+    exec(`UPDATE items SET state = 'keep', state_by = 'agent', state_at = 2, mark = ? WHERE id = 'h_noted1'`, JSON.stringify({ state: "keep", note: "Follow-up on AUI-1.", links: ["AUI-1"], at: 2 }));
+    exec(`UPDATE items SET state = 'keep', state_by = 'page', state_at = 2 WHERE id = 'h_bare12'`);
+    exec(`UPDATE items SET state = 'keep', state_by = 'page', state_at = 3, mark = ? WHERE id = 'h_parked'`, JSON.stringify({ state: "park", note: "Not this month.", links: [], at: 2 }));
+    exec(`UPDATE items SET state = 'keep', state_at = 2, mark = 'not json' WHERE id = 'h_odd123'`);
+    exec(`UPDATE items SET state = 'in-progress', state_by = 'agent', state_at = 3, back_at = 99, mark = ? WHERE id = 'h_going1'`, JSON.stringify({ state: "keep", note: "Worth doing.", links: ["AUI-9"], at: 2 }));
+    items.mark("h_other1", { state: "park", note: "Later.", links: [] }, "page", 2);
+
+    const before = Date.now();
+    const again = new Items(exec);
+    const back = { state: "new", changedBy: "harvest", changed: expect.any(Number) };
+    expect(again.get("h_noted1")).toMatchObject({ ...back, mark: { state: "new", note: "Was kept (Keep is gone): Follow-up on AUI-1.", links: ["AUI-1"] } });
+    expect(again.get("h_bare12")).toMatchObject({ ...back, mark: { state: "new", note: "Was kept (Keep is gone).", links: [] } });
+    expect(again.get("h_parked")).toMatchObject({ ...back, mark: { state: "new", note: "Was kept (Keep is gone): Not this month." } });
+    expect(again.get("h_odd123")).toMatchObject({ ...back, mark: { state: "new", note: "Was kept (Keep is gone).", links: [] } });
+    expect(again.get("h_noted1")!.changed).toBeGreaterThanOrEqual(before);
+    // The item in progress stays as it is, with the keep's note under its own status.
+    expect(again.get("h_going1")).toMatchObject({ state: "in-progress", changed: 3, changedBy: "agent", until: 99, mark: { state: "in-progress", note: "Was kept (Keep is gone): Worth doing.", links: ["AUI-9"] } });
+    // Nothing else moves, and nothing is kept.
+    expect(again.get("h_other1")).toMatchObject({ state: "park", changed: 2, changedBy: "page" });
+    expect(again.list().counts).toEqual({ new: 4, "in-progress": 1, snoozed: 0, park: 1, kill: 0, fixed: 0, invalid: 0, "needs-owner": 0 });
+    expect(exec(`SELECT count(*) AS n FROM items WHERE state = 'keep' OR mark LIKE '%"keep"%'`)).toEqual([{ n: 0 }]);
   });
 
   it("says when and by whom each status last changed, and lists what changed since", async () => {
@@ -379,13 +412,13 @@ describe("a Harvest file", () => {
 
     const before = Date.now();
     await call({ op: "mark", id: a, status: "invalid", note: "Can't reproduce." });
-    await file.fetch(asOwner(`/items/${b}`, { method: "POST", body: JSON.stringify({ state: "keep" }) }));
+    await file.fetch(asOwner(`/items/${b}`, { method: "POST", body: JSON.stringify({ state: "kill", note: "Spam." }) }));
     // A CLI's token through REST is an agent, not the page.
     await file.fetch(new Request(`https://actor.local/items/${c}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner", "x-appos-via": "cli" }, body: JSON.stringify({ state: "park", note: "Later." }) }));
     const changed = (await call({ op: "list", changedSince: before })).items;
     expect(changed.map((i) => [i.id, i.status, i.changedBy])).toEqual([
       [c, "park", "agent"],
-      [b, "keep", "page"],
+      [b, "kill", "page"],
       [a, "invalid", "agent"],
     ]);
     expect(Date.parse(changed[0]!.changed!)).toBeGreaterThanOrEqual(before);
@@ -418,8 +451,8 @@ describe("a Harvest file", () => {
         [{ status: "snoozed", note: "After the release.", until: t0 - 1 }, "snoozed needs until: when it comes back to New, within a year."],
         [{ status: "snoozed", note: "After the release.", until: t0 + 400 * 24 * H }, "snoozed needs until: when it comes back to New, within a year."],
         [{ status: "snoozed", note: "After the release.", until: "tomorrow" }, "snoozed needs until: when it comes back to New, within a year."],
-        [{ status: "snoozed", until: t0 + 3 * H }, "Say why in a note: every status but keep and in-progress needs one."],
-        [{ status: "keep", until: t0 + 3 * H }, "until is for snoozed only."],
+        [{ status: "snoozed", until: t0 + 3 * H }, "Say why in a note: every status but in-progress needs one."],
+        [{ status: "park", note: "Later.", until: t0 + 3 * H }, "until is for snoozed only."],
       ] as const)
         expect((await call({ op: "mark", id: b, ...bad })).body, JSON.stringify(bad)).toEqual({ error: "bad-mark", message });
       expect((await call({ op: "mark", id: b, status: "snoozed", note: "After the release.", until: t0 + 3 * H })).status).toBe(200);
@@ -603,24 +636,26 @@ describe("the harvest CLI", () => {
     }
   });
 
-  it("marks with a note for every status but keep, and lists what changed since", async () => {
+  it("marks with a note for every status but in-progress, and lists what changed since", async () => {
     const file = harvest();
     const at = await serve(file);
     try {
       const env = { HARVEST_URL: at.url };
       const post = async (text: string) => ((await (await file.onWebhook(hook(text, "text/plain"))).json()) as { id: string }).id;
       const [id, other] = [await post("The step list jumps"), await post("A stale log")];
-      // Every status but keep says why, before anything is sent.
+      // Every status but in-progress says why, before anything is sent.
       for (const status of ["park", "kill", "new", "invalid", "needs-owner"])
-        expect(await run(["mark", other, status, "--note", " "], env), status).toEqual({ code: 2, out: "", err: `harvest mark ${status} needs --note "<why>": every status but keep and in-progress says why.\n` });
+        expect(await run(["mark", other, status, "--note", " "], env), status).toEqual({ code: 2, out: "", err: `harvest mark ${status} needs --note "<why>": every status but in-progress says why.\n` });
       expect(at.seen).toEqual([]);
       expect((await run(["mark", other, "invalid", "--note", "Not a bug: the log is from a stale build."], env)).code).toBe(0);
-      expect(await run(["mark", id, "keep"], env)).toEqual({ code: 0, out: `${id} keep\n`, err: "" });
+      // Keep is gone: Harvest says what to send instead.
+      expect(await run(["mark", id, "keep"], env)).toEqual({ code: 1, out: "", err: `Harvest answered 400: Keep is gone: mark it park if it can wait, or in-progress if you're working on it.\n` });
+      expect(await run(["mark", id, "park", "--note", "Later."], env)).toEqual({ code: 0, out: `${id} park\n`, err: "" });
 
       const changed = JSON.parse((await run(["list", "--changed-since", "1h", "--json"], env)).out) as Listed[];
       expect(changed.map((i) => [i.id, i.status, i.note, i.changedBy])).toEqual([
         [other, "invalid", "Not a bug: the log is from a stale build.", "agent"],
-        [id, "keep", undefined, "agent"],
+        [id, "park", "Later.", "agent"],
       ]);
       expect((await run(["list", "--changed-since", "soon"], env)).err).toMatch(/^--changed-since is 30m/);
     } finally {
@@ -639,7 +674,7 @@ describe("the harvest CLI", () => {
 `, err: "" });
       // What the CLI can tell, before it sends.
       expect(await run(["mark", other, "snoozed", "--note", "After the release."], env)).toEqual({ code: 2, out: "", err: "harvest mark snoozed needs --until <when>: when it comes back to new.\n" });
-      expect(await run(["mark", other, "keep", "--until", "2d"], env)).toEqual({ code: 2, out: "", err: "--until is for snoozed only.\n" });
+      expect(await run(["mark", other, "park", "--note", "x", "--until", "2d"], env)).toEqual({ code: 2, out: "", err: "--until is for snoozed only.\n" });
       expect((await run(["mark", other, "snoozed", "--note", "x", "--until", "soon"], env)).err).toMatch(/^--until is 30m/);
       const sent = at.seen.length;
       const before = Date.now();

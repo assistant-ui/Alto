@@ -1,6 +1,5 @@
 // Harvest's page in the shell, against the local cloud: an agent posts through the file's webhook URL, and the
-// owner triages. Keep goes at once; Park, Kill and putting an item back in New ask why first, and the reason
-// shows under the item.
+// owner triages. Park, Kill and putting an item back in New ask why first, and the reason shows under the item.
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -28,7 +27,7 @@ test.beforeAll(() => {
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-test("Park and Kill ask for a reason first and show it under the item; Keep goes at once", { tag: "@e2e" }, async ({ page }) => {
+test("Park and Kill ask for a reason first and show it under the item", { tag: "@e2e" }, async ({ page }) => {
   test.setTimeout(120_000);
   await signInToCloud(page, `simon-${uniq()}`);
   await dropFile(page, "harvest.swbn", bundle);
@@ -79,13 +78,11 @@ test("Park and Kill ask for a reason first and show it under the item; Keep goes
   await item("Add dark mode").getByRole("form").getByRole("button", { name: "Kill" }).click();
   await expect(app.getByText("Nothing new.")).toBeVisible();
 
-  // Keep needs no reason: it goes at once, and keeps the one the item had.
+  // No Keep: only Park and Kill, and no Kept list.
   await filter("Parked").click();
-  await item("Search is slow").getByRole("button", { name: "Keep", exact: true }).click();
-  await expect(app.getByText("Nothing parked.")).toBeVisible();
-  await filter("Kept").click();
-  await expect(item("Search is slow").getByText("Park: Not this month: the board ships first.")).toBeVisible();
-  // Back in New asks why.
-  await item("Search is slow").getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(item("Search is slow").getByRole("button")).toHaveText(["Search is slow", "Park", "Kill"].map((t) => new RegExp(t)));
+  await expect(app.getByRole("navigation", { name: "Show" }).getByRole("button")).toHaveText([/^New/, /^Parked/, /^Killed/]);
+  // Pressing Park again puts it back in New, and asks why.
+  await item("Search is slow").getByRole("button", { name: "Park", exact: true }).click();
   await expect(item("Search is slow").getByRole("textbox", { name: "Why put it back in New?" })).toBeVisible();
 });

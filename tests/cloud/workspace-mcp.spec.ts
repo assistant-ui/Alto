@@ -286,8 +286,8 @@ test("Harvest through the workspace answers as through its own /mcp; a viewer's 
   expect(await ok(through, "inbox.mark", { id: first, status: "fixed", note: "Reached through <handle>/mcp.", links: ["AUI-497"] })).toEqual({ id: first, status: "fixed" });
   expect((await ok(direct, "list", { status: "fixed" })).items.map((i: { id: string }) => i.id)).toEqual([first]);
   // A refusal reads the same either way.
-  const badThrough = await call(through, "inbox.mark", { id: "h_nothing", status: "keep" });
-  const badDirect = await call(direct, "mark", { id: "h_nothing", status: "keep" });
+  const badThrough = await call(through, "inbox.mark", { id: "h_nothing", status: "park", note: "Later." });
+  const badDirect = await call(direct, "mark", { id: "h_nothing", status: "park", note: "Later." });
   expect([badThrough.isError, text(badThrough)]).toEqual([badDirect.isError, text(badDirect)]);
   await direct.close();
   await through.close();

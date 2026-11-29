@@ -67,7 +67,7 @@ test("an app shows another app's page in its slot, and that page hears what is s
   await expect(page.locator(".app-pane.active .app-embed.loaded")).toBeVisible();
   const embed = page.locator(".app-pane.active .app-embed");
   await expect(embed).toHaveCount(1);
-  const pane = page.frameLocator(".app-pane.active .app-embed");
+  const pane = page.frameLocator(".app-pane.active .app-embed iframe");
   await expect(pane.locator("#sel")).toHaveText("none");
 
   // The slot takes the page's height (its body's), and the page sits on it.

@@ -4,23 +4,21 @@
 // Two triage them: a person on the page (list), and an agent through the
 // webhook URL or the file's MCP server (listed and part to read; whole, at a
 // URL the webhook signed). Every door
-// marks the same way (parseMark, mark): each status but keep says why, in a
-// note, and fixed also says where, in a link.
+// marks the same way (parseMark, mark): each status but in-progress says why,
+// in a note, and fixed also says where, in a link.
 //
 // An item an agent started is in-progress; one it puts off is snoozed until a
 // time. Both go back to New by themselves (back): in-progress an hour after its
 // last mark, snoozed at its time. Harvest itself sets that status ("harvest").
 
-/** Keep, park and kill are a person's buttons; an agent also says in-progress, snoozed, fixed, invalid or needs-owner. */
-export const STATES = ["new", "in-progress", "snoozed", "keep", "park", "kill", "fixed", "invalid", "needs-owner"] as const;
+/** Park and kill are a person's buttons; an agent also says in-progress, snoozed, fixed, invalid or needs-owner. */
+export const STATES = ["new", "in-progress", "snoozed", "park", "kill", "fixed", "invalid", "needs-owner"] as const;
 export type State = (typeof STATES)[number];
 
 /** What a client may say about where an item came from. Anything else in a post is dropped. */
 export const FROM_KEYS = ["run", "card", "repo", "cwd", "commit"] as const;
 export type From = Partial<Record<(typeof FROM_KEYS)[number], string>>;
 
-/** The statuses that need no note: keep (a person's one tap), and in-progress (an agent starting on it). */
-const NO_NOTE: readonly State[] = ["keep", "in-progress"];
 /** An item in progress that nobody marks again for this long goes back to New. */
 export const IN_PROGRESS_MS = 60 * 60_000;
 /** The furthest a snooze reaches (a schedule's own limit is a year). */
@@ -50,7 +48,7 @@ const ID = /^[A-Za-z0-9_-]{6,64}$/;
 /** An http(s) URL, a card key (AUI-421) or a GitHub ref (assistant-ui/appOS#120). */
 const LINK = /^(?:https?:\/\/\S+|[A-Z][A-Z0-9]{0,15}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/;
 
-/** The last triage of an item that said why: the state it set, the note, and where it happened. A keep without a note keeps it. */
+/** The last triage of an item that said why: the state it set, the note, and where it happened. An in-progress without a note keeps it. */
 export interface Mark {
   state: State;
   note: string;
@@ -171,13 +169,15 @@ export function originOf(o: Record<string, unknown>): From {
 }
 
 /**
- * A mark as any door sends it: { status, note?, links?, until? }. Every status but keep and in-progress needs a note;
- * fixed also needs a link; snoozed needs until (ms), when it comes back, and nothing else takes one.
+ * A mark as any door sends it: { status, note?, links?, until? }. Every status but in-progress (an agent starting on it)
+ * needs a note; fixed also needs a link; snoozed needs until (ms), when it comes back, and nothing else takes one. Keep,
+ * gone since build 11, is refused with what to send instead.
  */
 export function parseMark(o: Record<string, unknown>, now = Date.now()): Omit<Mark, "at"> | { error: string } {
+  if (o.status === "keep") return { error: "Keep is gone: mark it park if it can wait, or in-progress if you're working on it." };
   if (!isState(o.status)) return { error: `status is one of ${STATES.join(", ")}.` };
   const note = typeof o.note === "string" ? o.note.trim() : "";
-  if (!note && !NO_NOTE.includes(o.status)) return { error: "Say why in a note: every status but keep and in-progress needs one." };
+  if (!note && o.status !== "in-progress") return { error: "Say why in a note: every status but in-progress needs one." };
   // Its JSON, so an escaped note can't crowd a list's answer either.
   if (JSON.stringify(note).length > NOTE_CHARS + 2) return { error: `A note is at most ${NOTE_CHARS} characters.` };
   const links = o.links === undefined ? [] : o.links;
@@ -214,6 +214,24 @@ export class Items {
       } catch {
         // Added already.
       }
+    }
+    // Keep, until build 10: each kept item goes back to New, set by Harvest itself, so it's triaged again. Its mark
+    // says so and keeps the note and links it had, and so does a keep's mark that an in-progress with no note left on
+    // another item. Once done, nothing is kept. CASE, so a mark that isn't JSON is passed over, never an error.
+    const now = Date.now();
+    const kept = sql(`SELECT id, state, mark FROM items WHERE state = 'keep' OR CASE WHEN json_valid(mark) THEN json_extract(mark, '$.state') END = 'keep'`);
+    for (const r of kept) {
+      let old: Partial<Mark> | null = null;
+      try {
+        old = JSON.parse(String(r.mark)) as Partial<Mark> | null;
+      } catch {
+        // No mark.
+      }
+      const state: State = r.state === "keep" || !isState(r.state) ? "new" : r.state;
+      const note = old?.note ? `Was kept (Keep is gone): ${old.note}` : "Was kept (Keep is gone).";
+      const mark = JSON.stringify({ state, note, links: Array.isArray(old?.links) ? old.links : [], at: now } satisfies Mark);
+      if (r.state === "keep") sql(`UPDATE items SET state = 'new', state_at = ?, state_by = 'harvest', back_at = NULL, mark = ? WHERE id = ?`, now, mark, r.id);
+      else sql(`UPDATE items SET mark = ? WHERE id = ?`, mark, r.id);
     }
   }
 
@@ -334,8 +352,8 @@ export class Items {
   }
 
   /**
-   * Triage, through any door, by `by`: the state, and the mark when it says something (a keep or in-progress with no
-   * note and no links changes the state only, so the item keeps the reason it had). In-progress goes back to New an
+   * Triage, through any door, by `by`: the state, and the mark when it says something (an in-progress with no note and
+   * no links changes the state only, so the item keeps the reason it had). In-progress goes back to New an
    * hour from now unless marked again; snoozed at its until. The state it had, or undefined when there is no such item.
    */
   mark(id: string, { until, ...mark }: Omit<Mark, "at">, by: By, now = Date.now()): State | undefined {

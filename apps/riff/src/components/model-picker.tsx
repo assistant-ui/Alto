@@ -1,16 +1,16 @@
 import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { UPDATER_MODELS } from "@shared/protocol";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from "appos-ui";
+import { cn } from "@/lib/utils";
 
 /** Picks the model the live updater runs on for this session; the server switches over at its next update. */
 export function ModelPicker({ onPick, value }: { onPick: (model: string) => void; value: string }) {

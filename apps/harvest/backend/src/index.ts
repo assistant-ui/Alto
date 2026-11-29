@@ -35,7 +35,7 @@
 //     GET  /url                              the webhook URL above
 //   At a URL it signed (no sign-in, nobody): GET /read/<query>, the whole
 //     read above, and nothing else.
-//   Every mark, through any door, needs a note saying why unless it is keep or
+//   Every mark, through any door, needs a note saying why unless it is
 //   in-progress; fixed needs a link too, and snoozed its until, in ms
 //   (items.ts parseMark).
 //   Back to New by itself (onSchedule, on the platform's schedule): an item
@@ -194,7 +194,7 @@ export class Harvest extends DurableObject<Env> {
       if (request.method === "POST") {
         if (!roles.includes("owner") && !roles.includes("editor")) return error(403, "forbidden", "Only the file's owner and editors triage.");
         const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-        if (!isState(body?.state)) return error(400, "bad-state", `Send { state, note }: state one of ${states}.`);
+        if (!body) return error(400, "bad-mark", `Send { state, note }: state one of ${states}.`);
         const mark = parseMark({ status: body.state, note: body.note, links: body.links });
         if ("error" in mark) return error(400, "bad-mark", mark.error);
         // The page's requests carry no via; a CLI's or an agent's token does.

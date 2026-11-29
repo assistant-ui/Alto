@@ -130,7 +130,7 @@ describe("Harvest's MCP server", () => {
     expect(client.getServerVersion()?.name).toBe("harvest");
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(["post", "list", "mark", "wait_for_events"]);
-    // The note is checked by status: every one but keep needs it (items.ts parseMark).
+    // The note is checked by status: every one but in-progress needs it (items.ts parseMark).
     expect(tools.find((t) => t.name === "mark")!.inputSchema.required).toEqual(["id", "status"]);
     expect(tools.find((t) => t.name === "list")!.annotations?.readOnlyHint).toBe(true);
     const events = (await (await rpc(file, as("simon", "owner"), "events/list", {})).json()) as { result: { events: { name: string }[] } };
@@ -189,15 +189,15 @@ describe("Harvest's MCP server", () => {
     expect(await refused(client, "post", { text: "x".repeat(1024 * 1024 + 1) })).toBe("An item is at most 1 MB.");
     expect(await refused(client, "mark", { id, status: "fixed", note: "Done." })).toBe("fixed needs a link: the PR, commit or card.");
     for (const status of ["park", "kill", "invalid", "needs-owner", "new"]) {
-      expect(await refused(client, "mark", { id, status })).toBe("Say why in a note: every status but keep and in-progress needs one.");
-      expect(await refused(client, "mark", { id, status, note: " " })).toBe("Say why in a note: every status but keep and in-progress needs one.");
+      expect(await refused(client, "mark", { id, status })).toBe("Say why in a note: every status but in-progress needs one.");
+      expect(await refused(client, "mark", { id, status, note: " " })).toBe("Say why in a note: every status but in-progress needs one.");
     }
-    expect(await refused(client, "mark", { id, status: "fixed", links: ["AUI-1"] })).toBe("Say why in a note: every status but keep and in-progress needs one.");
-    // Keep alone needs no reason.
-    expect(await ok(client, "mark", { id, status: "keep" })).toEqual({ id, status: "keep" });
-    expect(await refused(client, "mark", { id, status: "keep", note: "Good.", links: ["not a link"] })).toMatch(/^links:/);
-    expect(await refused(client, "mark", { id: "h_nothing", status: "keep", note: "Good." })).toBe("No such item.");
-    expect(await refused(client, "mark", { id, status: "maybe", note: "Good." })).toMatch(/"status" must be one of new, in-progress, snoozed, keep/);
+    expect(await refused(client, "mark", { id, status: "fixed", links: ["AUI-1"] })).toBe("Say why in a note: every status but in-progress needs one.");
+    expect(await refused(client, "mark", { id, status: "park", note: "Good.", links: ["not a link"] })).toMatch(/^links:/);
+    expect(await refused(client, "mark", { id: "h_nothing", status: "park", note: "Good." })).toBe("No such item.");
+    expect(await refused(client, "mark", { id, status: "maybe", note: "Good." })).toMatch(/"status" must be one of new, in-progress, snoozed, park, kill, fixed, invalid, needs-owner/);
+    // Keep is gone: the schema refuses it, and its message names what to use.
+    expect(await refused(client, "mark", { id, status: "keep" })).toMatch(/"status" must be one of new, in-progress, snoozed, park, kill, fixed, invalid, needs-owner/);
     expect(await refused(client, "list", { since: "yesterday-ish" })).toMatch(/^since is 30m, 2h, 3d, 1w or a date/);
     expect(await refused(client, "list", { before: -1 })).toBe("before is a page's next.");
   });
@@ -208,9 +208,9 @@ describe("Harvest's MCP server", () => {
     const vera = await connect(file, as("vera", "viewer"));
     expect((await ok(vera, "list")).items.map((i: Listed) => i.id)).toEqual([id]);
     expect(await refused(vera, "post", { text: "Mine" })).toBe("Only the file's owner and editors post here.");
-    expect(await refused(vera, "mark", { id, status: "keep", note: "Good." })).toBe("Only the file's owner and editors triage.");
+    expect(await refused(vera, "mark", { id, status: "park", note: "Good." })).toBe("Only the file's owner and editors triage.");
     const harry = await connect(file, as("harry", "editor"));
-    expect(await ok(harry, "mark", { id, status: "keep", note: "Good." })).toEqual({ id, status: "keep" });
+    expect(await ok(harry, "mark", { id, status: "park", note: "Good." })).toEqual({ id, status: "park" });
 
     const anon = await file.fetch(new Request(MCP, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: "{}" }));
     expect(anon.status).toBe(401);
@@ -283,7 +283,7 @@ describe("Harvest's MCP server", () => {
     await new Promise((r) => setTimeout(r, 20));
     await file.fetch(new Request(`https://actor.local/items/${a}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state: "kill", note: "Spam." }) }));
     const first = (await waiting) as Got;
-    await file.onWebhook(hook({ op: "mark", id: b, status: "keep", text: "" }));
+    await file.onWebhook(hook({ op: "mark", id: b, status: "in-progress", text: "" }));
     await ok(client, "mark", { id: c, status: "park", note: "Later." });
     // A refused mark tells nobody.
     await call(client, "mark", { id: c, status: "kill" });
@@ -295,7 +295,7 @@ describe("Harvest's MCP server", () => {
     }
     expect(got.events.map((e) => [e.name, e.data.id, e.data.status, (e.data as Marked).from, e.data.changedBy, e.data.note])).toEqual([
       ["marked", a, "kill", "new", "page", "Spam."],
-      ["marked", b, "keep", "new", "agent", undefined],
+      ["marked", b, "in-progress", "new", "agent", undefined],
       ["marked", c, "park", "new", "agent", "Later."],
     ]);
     expect(got.events.every((e) => typeof e.data.changed === "string")).toBe(true);
