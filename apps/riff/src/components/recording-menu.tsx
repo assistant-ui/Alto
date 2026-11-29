@@ -1,13 +1,13 @@
 import { Download, FilePlus, Menu, Settings, Sparkles, Type } from "lucide-react";
 import { appos } from "appos-client";
-import { Button } from "@/components/ui/button";
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+} from "appos-ui";
 
 /**
  * What Riff's session sidebar did, now that recordings are appOS files: a new recording is a new file (it opens in

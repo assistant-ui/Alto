@@ -1,5 +1,5 @@
 import { Check, Copy, ImageDown, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "appos-ui";
 
 /** Shown in the header while points are selected: copy them as Markdown (also Ctrl/Cmd+C), export them as an image, or clear the selection. */
 export function SelectionBar({
