@@ -433,7 +433,9 @@ describe("Harvest's MCP events and who caused them", () => {
     db.prepare(`UPDATE items SET state = 'keep', mark = ? WHERE id = ?`).run(JSON.stringify({ state: "keep", note: "Worth doing.", links: [], at: 1 }), kept);
     db.prepare(`UPDATE items SET back_at = 1 WHERE id = ?`).run(lapsed);
 
-    // The LiveWorker starts again on the same SQLite, as an upgrade does: no MCP server until the first MCP request.
+    // The LiveWorker starts again on the same SQLite, as an upgrade does: no MCP server until the first MCP request. The
+    // old one is gone by then, its commands' events kept (they go out a moment after each answer).
+    await new Promise((r) => setTimeout(r, 20));
     const after = harvest(db);
     await after.fetch(new Request(`https://actor.local/items/${going}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state: "park", note: "Later." }) }));
     await after.onSchedule();
