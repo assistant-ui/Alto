@@ -4,7 +4,8 @@
 // signed, verified against its DID, and follows its manifest's update feed.
 //
 // Only assistant-ui accounts (an @assistant-ui.com email, or accounts staff;
-// organization membership doesn't count) see the store: the hosted
+// organization membership doesn't count) and the verified emails the worker's
+// STORE_EXTRA_MEMBERS lists see the store: the hosted
 // dashboard's worker answers the catalog with 401 signed out and 403 to
 // anyone else (dashboard/store.ts), and Home shows the store only while the
 // catalog loads (useStoreAccess).
