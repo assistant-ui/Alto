@@ -48,5 +48,8 @@ export function isStoreMember(session: Session, extraMembers = ""): boolean {
   const email = session.user.email?.trim().toLowerCase() ?? "";
   const at = email.lastIndexOf("@");
   if (at <= 0) return false;
-  return email.slice(at + 1) === STORE_EMAIL_DOMAIN || extraMembers.split(",").some((m) => m.trim().toLowerCase() === email);
+  return (
+    email.slice(at + 1) === STORE_EMAIL_DOMAIN ||
+    extraMembers.split(",").some((m) => m.trim().toLowerCase() === email)
+  );
 }

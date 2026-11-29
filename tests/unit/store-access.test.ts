@@ -1,5 +1,6 @@
 // Who sees the App Store (dashboard/store.ts): which paths are gated, and
-// who counts as a member: an assistant-ui account or a listed verified email.
+// who counts as a member: staff, or a verified email at assistant-ui.com or
+// on the list.
 import type { Session } from "aui-auth";
 import { describe, expect, it } from "vitest";
 import { isStoreMember, isStorePath } from "../../dashboard/store.ts";

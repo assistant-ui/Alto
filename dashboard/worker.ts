@@ -133,8 +133,8 @@ async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response
 //
 // The catalog (/apps/catalog.json) and the apps listed only in the store
 // (/apps/<dir>/ for STORE_ONLY_DIRS) answer 401 signed out and 403 to anyone
-// whose account email isn't verified and either @assistant-ui.com or one that
-// STORE_EXTRA_MEMBERS lists (accounts' staff flag also lets in;
+// whose account email isn't a verified one, at @assistant-ui.com or listed in
+// STORE_EXTRA_MEMBERS (accounts' staff flag also lets in;
 // dashboard/store.ts). Docs and Draw stay public: their install links and
 // update feeds predate the store, and anyone's installed copy updates from
 // them. Install links (/?install=<url>) don't go through the store.
@@ -147,7 +147,7 @@ async function storeFile(request: Request, env: Env, ctx: Ctx): Promise<Response
     res = Response.json({ error: "sign-in-required", message: "Sign in to see the App Store." }, { status: 401 });
   } else if (!isStoreMember(session, env.STORE_EXTRA_MEMBERS)) {
     res = Response.json(
-      { error: "not-a-member", message: "The App Store is for @assistant-ui.com emails and a few listed others." },
+      { error: "not-a-member", message: "The App Store is for verified @assistant-ui.com emails and a few listed others." },
       { status: 403 },
     );
   } else {
