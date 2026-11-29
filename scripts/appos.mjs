@@ -33,9 +33,11 @@
 // did:key, origin and data across pushes.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, hostname } from "node:os";
+import { createInterface } from "node:readline";
+import { ReadStream, isatty } from "node:tty";
 import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -1392,13 +1394,32 @@ const sameSecret = (a, b) => typeof a === "string" && a.length === b.length && c
 /**
  * The loopback redirect (RFC 8252 §7.3): a server on 127.0.0.1 at a free port that waits for appOS to send the
  * browser back. Only a request with this sign-in's state counts, so another page can't end or answer it; the answer
- * must name appOS as its issuer (RFC 9207).
+ * must name appOS as its issuer (RFC 9207). `answer(url)` takes the same answer as a URL pasted by hand (gitSignIn).
  */
 function loopback(state, issuer) {
   let settle;
   const code = new Promise((resolve, reject) => (settle = { resolve, reject }));
   code.catch(() => {});
-  const page = (res, status, text) => {
+  /** The redirect at `u`: what the browser is told, after settling the sign-in if it's this one's. */
+  const answer = (u) => {
+    if (u.pathname !== "/callback") return [404, "Not found."];
+    const q = u.searchParams;
+    if (!sameSecret(q.get("state"), state)) return [400, "This isn't the sign-in git is waiting for."];
+    if (q.get("iss") !== issuer) {
+      settle.reject(new GitError(`The sign-in came back from ${q.get("iss") ?? "a server that didn't say"}, not ${issuer}.`));
+      return [400, "This sign-in came back from the wrong server. git won't use it."];
+    }
+    const error = q.get("error");
+    if (error || !q.get("code")) {
+      const why = q.get("error_description") || error || "no code";
+      settle.reject(new GitError(`appOS didn't sign git in: ${why}`));
+      return [200, `git isn't signed in: ${why}`];
+    }
+    settle.resolve(q.get("code"));
+    return [200, "git is signed in. You can close this tab."];
+  };
+  const server = createServer((req, res) => {
+    const [status, text] = req.method === "GET" ? answer(new URL(req.url ?? "/", "http://127.0.0.1")) : [404, "Not found."];
     res.writeHead(status, {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
@@ -1406,24 +1427,6 @@ function loopback(state, issuer) {
       "referrer-policy": "no-referrer",
     });
     res.end(`<!doctype html><meta charset="utf-8"><title>appOS</title><p>${escapeHtml(text)}</p>`);
-  };
-  const server = createServer((req, res) => {
-    const u = new URL(req.url ?? "/", "http://127.0.0.1");
-    if (req.method !== "GET" || u.pathname !== "/callback") return page(res, 404, "Not found.");
-    const q = u.searchParams;
-    if (!sameSecret(q.get("state"), state)) return page(res, 400, "This isn't the sign-in git is waiting for.");
-    if (q.get("iss") !== issuer) {
-      settle.reject(new GitError(`The sign-in came back from ${q.get("iss") ?? "a server that didn't say"}, not ${issuer}.`));
-      return page(res, 400, "This sign-in came back from the wrong server. git won't use it.");
-    }
-    const error = q.get("error");
-    if (error || !q.get("code")) {
-      const why = q.get("error_description") || error || "no code";
-      settle.reject(new GitError(`appOS didn't sign git in: ${why}`));
-      return page(res, 200, `git isn't signed in: ${why}`);
-    }
-    settle.resolve(q.get("code"));
-    page(res, 200, "git is signed in. You can close this tab.");
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -1432,6 +1435,7 @@ function loopback(state, issuer) {
       resolve({
         port: server.address().port,
         code,
+        answer,
         close() {
           clearTimeout(timer);
           server.close();
@@ -1440,6 +1444,46 @@ function loopback(state, issuer) {
       });
     });
   });
+}
+
+/**
+ * Where no browser opens here (over SSH), the browser that allows git runs on another machine, and appOS sends it to a
+ * 127.0.0.1 that isn't this one. So the person pastes the address it ends on, read from the terminal (git holds stdin
+ * and stdout), and it counts as the loopback's own redirect would (`back.answer`). Lines that aren't this sign-in's
+ * answer are said so and read again. No terminal (git run by an editor): the loopback alone. Its close() stops reading.
+ */
+function pastedRedirect(back, port) {
+  let fd;
+  try {
+    fd = openSync("/dev/tty", "r+");
+  } catch {
+    return { close() {} };
+  }
+  if (!isatty(fd)) {
+    closeSync(fd);
+    return { close() {} };
+  }
+  const input = new ReadStream(fd);
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  console.error("If your browser is on another machine, it can't reach this one: once you allow git, paste the address it ends on here.");
+  lines.on("line", (line) => {
+    let u;
+    try {
+      u = new URL(line.trim());
+    } catch {
+      u = undefined;
+    }
+    if (!u || u.origin !== `http://127.0.0.1:${port}`) return console.error(`That isn't the address appOS sent your browser to (http://127.0.0.1:${port}/callback?…). Paste it again.`);
+    const [status, text] = back.answer(u);
+    if (status !== 200 || !u.searchParams.get("code")) console.error(text);
+  });
+  input.on("error", () => {});
+  return {
+    close() {
+      lines.close();
+      input.destroy();
+    },
+  };
 }
 
 /** Whether a browser can open here: not over SSH, not on a Linux without a display, not when told not to. */
@@ -1468,8 +1512,10 @@ async function gitSignIn(target, as) {
     };
     for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
     console.error(`appOS: allow git to use ${target.resource} on this page:\n\n  ${url.href}\n`);
+    let pasted = { close() {} };
     if (canOpenBrowser()) openInBrowser(url.href);
-    const code = await back.code;
+    else pasted = pastedRedirect(back, back.port);
+    const code = await back.code.finally(() => pasted.close());
     const t = await gitTokenRequest(as, { grant_type: "authorization_code", code, client_id: client.client_id, redirect_uri: redirect, code_verifier: verifier, resource: target.resource });
     if (!t.ok) throw new GitError(`appOS didn't sign git in: ${t.description || t.error}`);
     markUsed(client, as.issuer);

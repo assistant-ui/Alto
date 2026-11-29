@@ -129,15 +129,63 @@ function helper(action: string, input: Record<string, string>, env: Record<strin
   return { done, page };
 }
 
-/** The person allows it: the mock remembers a code for the request, and the browser lands on the redirect URI. */
-async function allow(page: URL, extra: Record<string, string> = {}) {
+/** The person allows it: the mock remembers a code for the request; where it sends the browser back. */
+function allowed(page: URL, extra: Record<string, string> = {}) {
   const q = page.searchParams;
   as.authorizations.push(q);
   const code = `ac.${Math.random().toString(36).slice(2)}`;
   as.codes.set(code, { challenge: q.get("code_challenge")!, redirect: q.get("redirect_uri")!, client: q.get("client_id")!, resource: q.get("resource")! });
   const back = new URL(q.get("redirect_uri")!);
   for (const [k, v] of Object.entries({ code, state: q.get("state")!, iss: as.issuer, ...extra })) back.searchParams.set(k, v);
-  return fetch(back);
+  return back;
+}
+
+/** The person allows it, and the browser lands on the redirect URI. */
+const allow = (page: URL, extra: Record<string, string> = {}) => fetch(allowed(page, extra));
+
+/**
+ * The helper as git runs it over SSH: no browser, and a terminal of its own (a pseudo-terminal python3 opens, made its
+ * controlling terminal), apart from the stdin and stdout git holds. `paste(text)` types a line there.
+ */
+function helperOnTty(action: string, input: Record<string, string>) {
+  const bridge = [
+    "import os, sys, fcntl, termios, select, subprocess",
+    "m, s = os.openpty()",
+    "def ctty():",
+    "    os.setsid()",
+    "    fcntl.ioctl(s, termios.TIOCSCTTY, 0)",
+    "p = subprocess.Popen(sys.argv[1:], preexec_fn=ctty, pass_fds=(s,))",
+    "os.close(s)",
+    "while p.poll() is None:",
+    "    r, _, _ = select.select([3, m], [], [], 0.05)",
+    "    if 3 in r:",
+    "        d = os.read(3, 4096)",
+    "        if d: os.write(m, d)",
+    "    if m in r:",
+    "        try: os.read(m, 4096)",
+    "        except OSError: pass",
+    "sys.exit(p.returncode)",
+  ].join("\n");
+  const child = spawn("python3", ["-c", bridge, process.execPath, CLI, "git-credential", "--origin", as.issuer, action], {
+    env: { PATH: process.env.PATH, HOME: home, APPOS_NO_BROWSER: "1" },
+    stdio: ["pipe", "pipe", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout!.on("data", (d) => (stdout += d));
+  child.stderr!.on("data", (d) => (stderr += d));
+  child.stdin!.end(`${Object.entries(input).map(([k, v]) => `${k}=${v}\n`).join("")}\n`);
+  const done = new Promise<{ code: number | null; stdout: string; stderr: string }>((r) => child.on("close", (code) => r({ code, stdout, stderr })));
+  const said = async (text: string) => {
+    for (let i = 0; i < 200 && !stderr.includes(text); i++) await new Promise((r) => setTimeout(r, 25));
+    if (!stderr.includes(text)) throw new Error(`never said ${JSON.stringify(text)}: ${stderr}`);
+  };
+  const page = async () => {
+    await said("/oauth/authorize?");
+    return new URL(/(http:\/\/\S+\/oauth\/authorize\?\S+)/.exec(stderr)![1]!);
+  };
+  const paste = (text: string) => (child.stdio[3] as NodeJS.WritableStream).write(`${text}\n`);
+  return { done, page, paste, said, stderr: () => stderr };
 }
 
 async function signIn(path = REPO) {
@@ -302,6 +350,33 @@ describe("the redirect", () => {
     expect(got.code).toBe(1);
     expect(got.stdout).toBe("");
     expect(got.stderr).toContain("came back from http://127.0.0.1:1");
+  });
+
+  it("over SSH, the address the browser ends on is pasted in the terminal; anything else is said so and asked again", async () => {
+    const run = helperOnTty("get", { protocol: "http", host: host(), path: REPO });
+    const page = await run.page();
+    await run.said("paste the address it ends on here");
+    // Something else, then another sign-in's answer: neither counts.
+    run.paste("https://example.com/");
+    await run.said("That isn't the address appOS sent your browser to");
+    const back = allowed(page);
+    const stray = new URL(back);
+    stray.searchParams.set("state", "guess");
+    run.paste(stray.href);
+    await run.said("This isn't the sign-in git is waiting for.");
+    run.paste(back.href);
+    const got = await run.done;
+    expect(got.code, got.stderr).toBe(0);
+    expect(got.stdout).toMatch(/^username=appos\npassword=at\./);
+    expect(cacheEntry()).toMatchObject({ resource: RESOURCE(), access_token: /^at\./ });
+  });
+
+  it("over SSH, a forwarded loopback still works, and the terminal is let go", async () => {
+    const run = helperOnTty("get", { protocol: "http", host: host(), path: REPO });
+    const page = await run.page();
+    await run.said("paste the address it ends on here");
+    expect((await allow(page)).status).toBe(200);
+    expect((await run.done).code).toBe(0);
   });
 
   it("the person's Deny ends it, and nothing is kept", async () => {

@@ -233,7 +233,11 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
   (its issuer must be the origin git talks to, and every endpoint must be on it), PKCE S256, a loopback redirect on
   `127.0.0.1` at a free port, `resource` the repository, `appos_via: "git"`. It prints the consent page's URL and
   opens a browser unless there is none (`APPOS_NO_BROWSER`, SSH, Linux without a display). The redirect counts only
-  with the sign-in's `state`, and only with `iss` this issuer (RFC 9207). It waits 5 minutes. git gets `username=appos`,
+  with the sign-in's `state`, and only with `iss` this issuer (RFC 9207). It waits 5 minutes.
+- **Over SSH** (no browser here), the browser that allows git is on another machine, and its redirect to
+  `127.0.0.1` can't reach the helper. So the helper also reads the terminal (`/dev/tty`, since git holds stdin and
+  stdout): the person pastes the address the browser ended on, and it counts as the redirect would, with the same
+  checks. A forwarded port still works. Without a terminal, only the loopback does. git gets `username=appos`,
   the access token as `password`, and `password_expiry_utc`.
 - **Client:** the helper registers itself once per appOS (RFC 7591: `git on <hostname>`, native, loopback,
   `appos_via: "git"`), so the consent page shows it as unverified. `APPOS_GIT_CLIENT_ID` names a client metadata
@@ -259,7 +263,6 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
 - **Never:** a token for another origin, for plain http except to this machine, or for a URL with no repository path.
 - **Submodules:** each submodule in appOS is its own file, so `git clone --recurse-submodules` (or `git submodule
   update`) asks the person to allow git once for each of them, one page after another.
-- **Not yet:** over SSH, the browser that allows it must reach the helper's loopback port (no paste-back).
 - Tests: `tests/unit/git-credential.test.ts` (a mock appOS), `tests/cloud/git-credential.spec.ts` (stock git
   against the cloud stack: clone, push, fetch, a push over 1 MB, refresh, revoke and erase, a non-member, a viewer).
 
