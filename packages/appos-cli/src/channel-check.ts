@@ -125,13 +125,13 @@ export function channelPreflight(env: NodeJS.ProcessEnv = process.env, probe = p
     : undefined;
   const bin = boardOnPath(env);
   if (!bin)
-    return { error: "board agent --channels: the channel runs `board channel` from your PATH, and there's no board on it. Install the CLI (npm install -g @agentbase/board), then run board agent --channels again." };
+    return { error: "board agent --channels: the channel runs `board channel` from your PATH, and there's no board on it. Run appos setup, which adds it, then run board agent --channels again." };
   const { ok, said } = probe(bin, env);
   if (!ok)
     return {
       error: [
         `board agent --channels: the board on your PATH (${bin}) has no channel command${said ? ` (it says: ${said})` : ""}. The channel runs that one, so the session would hear nothing, and Claude Code would skip the server after.`,
-        "Update it (npm install -g @agentbase/board, or pull and install the checkout it runs), then run board agent --channels again.",
+        "Update it (appos update; a Board CLI: board update, or pull and install the checkout it runs), then run board agent --channels again.",
       ].join("\n"),
       ...(warning && { warning }),
     };

@@ -166,10 +166,12 @@ Each step ships on its own.
 1. `packages/appos-cli` here: the Board CLI's generic code, its local Board commands as a built-in module, and a
    `board` shim, with a signed update feed.
 2. The first run copies `~/.config/board` to `~/.config/appos`, keeping the old folder as a backup.
-3. A last `@agentbase/board` build accepts `appos-cli` as its successor, and the Board's update answer points to
-   it. Installed Board CLIs switch on their own, except one that runs a named agent (`--as`, `BOARD_AGENT`): it
-   stays until named agents land.
-4. `appos setup` swaps the board plugin for the appOS one, so no session runs two streams.
+3. The Board's "Connect an agent" installs the appOS CLI. The last `@agentbase/board` on npm is only a notice that
+   the CLI moved, with the line that switches, and in a terminal it offers to run that line. A Board CLI installed
+   from npm before says the same once a day, except one that runs a named agent (`BOARD_AGENT`, a standing agent's
+   folder): it stays until named agents land.
+4. `appos setup` swaps the board plugin for the appOS one once `board` is appos's command, so no session runs two
+   streams.
 5. The Board serves `/agent`, and its hook logic (runs, refused launches) moves to `POST <file>/agent/hook`. The
    module keeps only commands spanning two files (`move --to`, `place`).
 6. The agent inbox, `--re`, `appos dismiss` and the Stop hold, on the Board first.

@@ -4,15 +4,17 @@
  *   - The plugin: this package is its own marketplace (`.claude-plugin/marketplace.json`, the plugin in `plugin/`), so
  *     `claude plugin marketplace add <this package>` then `claude plugin install appos@appos --scope user`. It updates
  *     with the package: hooks at /reload-plugins, the monitor at the next session.
- *   - The board plugin, when Claude Code has it, is left on: it is dormant in a session that hasn't joined it, and a
- *     session it runs (a named agent's, the Board CLI's `board agent`) is one appos leaves alone (join.ts
- *     boardCliSession), so no session runs two streams.
  *   - The shim: a `board` command beside `appos` that runs `appos board …`, so `board …` and the Board's texts keep
  *     working. Only when no `board` is on the PATH (the Board CLI installed, say): a taken name is never replaced.
+ *   - The board plugin (board@agentbase), once `board` is this shim (docs/appos-cli.md, section 10, step 4): its hooks
+ *     run `board hook`, which would then be appos a second time in every session, so setup takes it out of Claude Code.
+ *     While the Board CLI is the `board` on the PATH (a named agent's, a checkout's) the plugin is that CLI's and stays:
+ *     it is dormant in a session that hasn't joined it, and a session it runs is one appos leaves alone (join.ts
+ *     boardCliSession), so no session runs two streams.
  * `setup.json` in the config folder says it ran, so attach runs it once.
  */
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync, realpathSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { configDir, readJson, writeJson } from "./config.ts";
 import { CLI_DIR } from "./update.ts";
@@ -85,6 +87,29 @@ export function installShim(env: NodeJS.ProcessEnv = process.env, argv1 = proces
   return { shim: file, note: `Added the board command (${file}): it runs appos board.` };
 }
 
+/** The Board CLI's plugin, which appos's takes the place of. */
+export const BOARD_PLUGIN_ID = "board@agentbase";
+
+/** Whether `board` on the PATH is this CLI's shim (or there is none): the board plugin's hooks would run appos then. */
+export function boardIsAppos(env: NodeJS.ProcessEnv = process.env): boolean {
+  const board = onPath("board", env);
+  if (!board) return true;
+  try {
+    return readFileSync(board, "utf8") === SHIM;
+  } catch {
+    return false;
+  }
+}
+
+/** Takes the board plugin out of Claude Code (user scope), where it is: a note when it did, else undefined. */
+export async function removeBoardPlugin(options: { run?: Run; env?: NodeJS.ProcessEnv } = {}): Promise<string | undefined> {
+  const env = options.env ?? process.env;
+  const claude = env.BOARD_CLAUDE || onPath("claude", env);
+  if (!claude) return undefined;
+  const removed = await (options.run ?? run)(claude, ["plugin", "uninstall", BOARD_PLUGIN_ID, "--scope", "user"]);
+  return removed.code === 0 ? `Took the board plugin out of Claude Code: the appos plugin does its work, and board is appos's command now.` : undefined;
+}
+
 /** Puts the appos plugin in Claude Code for every session (user scope). */
 export async function installPlugin(options: { run?: Run; env?: NodeJS.ProcessEnv; cliDir?: string } = {}): Promise<{ ok: boolean; note: string }> {
   const env = options.env ?? process.env;
@@ -127,6 +152,8 @@ export async function setup(options: { plugin?: boolean; shim?: boolean; run?: R
   if (plugin) notes.push(plugin.note);
   const shim = options.shim === false ? undefined : installShim(options.env);
   if (shim) notes.push(shim.note);
+  const removed = plugin?.ok && boardIsAppos(options.env) ? await removeBoardPlugin({ ...(options.run && { run: options.run }), ...(options.env && { env: options.env }) }) : undefined;
+  if (removed) notes.push(removed);
   const state: SetupState = { at: Date.now(), ...(plugin?.ok && { plugin: true }), ...(shim?.shim && { shim: shim.shim }) };
   writeJson(setupFile(), { ...setupDone(), ...state });
   return { notes, state };

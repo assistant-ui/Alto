@@ -40,6 +40,7 @@ import { CodexError } from "./codex.ts";
 import { AGENT_NAME, CODING_AGENTS, INSTALL, detect, lastPicked, locate, notInstalled, pickLabel, runInstall, savePicked, versionOf, type CodingAgent, type Installer } from "./coding-agents.ts";
 import { boards } from "./config.ts";
 import { goodbyeLaunch } from "./presence.ts";
+import { installLine } from "./self-update.ts";
 
 /** The `board agent` subcommands that are the CLI's own; any other first argument launches a coding agent. */
 export const AGENT_SUBCOMMANDS = ["register", "list", "beat", "idle", "gone", "adopt", "assign"];
@@ -409,13 +410,13 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   const route = own.channels && agent === "claude" ? channelRoute(env, options.managedDir) : undefined;
   const launch = claudeCommand(rest, { pluginDir, monitorDir, channelDir, env, ...(route && { route }) });
   if (agent === "claude") {
-    if (!existsSync(join(pluginDir, ".claude-plugin", "plugin.json"))) return fail(1, `board agent: the board plugin isn't in ${pluginDir}. Install the CLI again: npm install -g @agentbase/board`);
-    if (!existsSync(join(monitorDir, ".claude-plugin", "plugin.json"))) return fail(1, `board agent: the board-monitor plugin isn't in ${monitorDir}. Install the CLI again: npm install -g @agentbase/board`);
+    if (!existsSync(join(pluginDir, ".claude-plugin", "plugin.json"))) return fail(1, `board agent: the board plugin isn't in ${pluginDir}. Install the CLI again: ${installLine()}`);
+    if (!existsSync(join(monitorDir, ".claude-plugin", "plugin.json"))) return fail(1, `board agent: the board-monitor plugin isn't in ${monitorDir}. Install the CLI again: ${installLine()}`);
     if (launch.channels && route === "development") {
       // Claude Code ignores the development channel flag with -p: the session would hear nothing, monitor off.
       if (launch.args.some((a) => a === "-p" || a === "--print"))
         return fail(2, "board agent --channels needs an interactive session: Claude Code ignores development channels with -p. Leave out --channels (the plugin's monitor) or -p.");
-      if (!existsSync(join(channelDir, ".claude-plugin", "plugin.json"))) return fail(1, `board agent: the board-channel plugin isn't in ${channelDir}. Install the CLI again: npm install -g @agentbase/board`);
+      if (!existsSync(join(channelDir, ".claude-plugin", "plugin.json"))) return fail(1, `board agent: the board-channel plugin isn't in ${channelDir}. Install the CLI again: ${installLine()}`);
       // Allowlisted here but not installed: the development channel, and what would take the dialog away.
       if (channelAllowlisted(options.managedDir))
         io.err(

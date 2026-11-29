@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { appos } from "./appos.js";
 import { migrateConfig } from "./config.js";
 import { boardCliSession, joinedOf, markJoined } from "./join.js";
-import { PLUGIN_ID, SHIM, installPlugin, installShim, otherAppos, setup, setupDone, type Run } from "./setup.js";
+import { BOARD_PLUGIN_ID, PLUGIN_ID, SHIM, boardIsAppos, installPlugin, installShim, otherAppos, setup, setupDone, type Run } from "./setup.js";
 import { CLI_DIR, CLI_VERSION } from "./update.js";
 
 const temp = (name: string) => mkdtempSync(join(tmpdir(), `appos-cli-${name}-`));
@@ -148,6 +148,37 @@ test("the board shim: beside appos when board is free, never over a board that i
   assert.ok(!existsSync(join(bin2, "board")));
   // No appos on the PATH: nowhere to put it.
   assert.match(installShim({ PATH: temp("empty") }).note, /No folder for a board command/);
+});
+
+test("setup takes the board plugin out of Claude Code once board is appos's shim; while the Board CLI is board, it stays", async () => {
+  process.env.APPOS_CONFIG_DIR = temp("cfg");
+  const calls: string[][] = [];
+  const run: Run = async (bin, args) => (calls.push([bin, ...args]), { code: 0, out: "", err: "" });
+  const uninstall = ["/x/claude", "plugin", "uninstall", BOARD_PLUGIN_ID, "--scope", "user"];
+  // The Board CLI is the board on the PATH (a named agent's, a checkout's): its plugin stays.
+  const old = temp("old");
+  writeFileSync(join(old, "board"), "#!/bin/sh\necho old\n");
+  chmodSync(join(old, "board"), 0o755);
+  assert.equal(boardIsAppos({ PATH: old }), false);
+  const kept = await setup({ run, env: { BOARD_CLAUDE: "/x/claude", PATH: old }, shim: false });
+  assert.ok(!calls.some((c) => c.includes("uninstall")), JSON.stringify(calls));
+  assert.ok(!kept.notes.some((n) => /board plugin/.test(n)));
+  // The shim is board (or there is none): the plugin goes, and setup says so.
+  const bin = temp("bin4");
+  symlinkSync(BIN, join(bin, "appos"));
+  writeFileSync(join(bin, "board"), SHIM, { mode: 0o755 });
+  assert.equal(boardIsAppos({ PATH: bin }), true);
+  assert.equal(boardIsAppos({ PATH: temp("none") }), true);
+  calls.length = 0;
+  const swapped = await setup({ run, env: { BOARD_CLAUDE: "/x/claude", PATH: bin }, shim: false });
+  assert.deepEqual(calls.at(-1), uninstall);
+  assert.ok(swapped.notes.includes("Took the board plugin out of Claude Code: the appos plugin does its work, and board is appos's command now."));
+  // Not there to take out (uninstall fails): nothing said. The appos plugin not in: the board plugin stays.
+  const quiet = await setup({ run: async (bin, args) => ({ code: args[1] === "uninstall" ? 1 : 0, out: "", err: "not installed" }), env: { BOARD_CLAUDE: "/x/claude", PATH: bin }, shim: false });
+  assert.ok(!quiet.notes.some((n) => /board plugin/.test(n)));
+  calls.length = 0;
+  await setup({ run: async (bin, args) => (calls.push([bin, ...args]), { code: args[1] === "install" ? 1 : 0, out: "", err: "no network" }), env: { BOARD_CLAUDE: "/x/claude", PATH: bin }, shim: false });
+  assert.ok(!calls.some((c) => c.includes("uninstall")));
 });
 
 test("setup says when another appos comes first on the PATH, which the plugin's hooks would run", () => {

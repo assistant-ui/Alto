@@ -20,7 +20,15 @@ appos attach '<board URL or address>'
 The appOS site serves the package (`/appos-cli.tgz`) and which release it is (`/appos-cli.json`); there is no npm
 package. The first `appos attach` installs the appos plugin in Claude Code for every session (`claude plugin install
 appos@appos`, from this package's own marketplace, `.claude-plugin/marketplace.json`), and a `board` command beside
-`appos` when no `board` is on the PATH. `appos setup` does both again.
+`appos` when no `board` is on the PATH. Once `board` is that command, it takes the Board CLI's plugin
+(`board@agentbase`) out of Claude Code: its hooks would run appos a second time. `appos setup` does all of it again.
+
+Switching from the Board CLI installed with npm is one line, which the Board CLI says once a day and npm's last
+`@agentbase/board` offers to run:
+
+```sh
+npm i -g --allow-remote=all 'https://appos.assistant-ui.workers.dev/appos-cli.tgz' && npm rm -g @agentbase/board && appos setup
+```
 
 The first appos command on a machine that ran the Board CLI copies `~/.config/board` to `~/.config/appos` (the boards
 attached, app tokens, paired devices, sessions) and leaves the old folder as it was (`src/config.ts` migrateConfig).

@@ -38,7 +38,7 @@ test("no board on the PATH: nothing starts, and it says how to install it", () =
   const e = env(temp("empty"));
   e.PATH = temp("empty");
   assert.equal(boardOnPath(e), undefined);
-  assert.match(channelPreflight(e).error!, /runs `board channel` from your PATH, and there's no board on it\. Install the CLI/);
+  assert.match(channelPreflight(e).error!, /runs `board channel` from your PATH, and there's no board on it\. Run appos setup, which adds it/);
 });
 
 test("a board without the channel command (a checkout behind main): nothing starts, and it says which board and what it said", () => {
@@ -49,7 +49,7 @@ test("a board without the channel command (a checkout behind main): nothing star
   assert.deepEqual({ ok, said }, { ok: false, said: 'Unknown command "channel". See: board help' });
   const { error } = channelPreflight(e);
   assert.ok(error?.includes(`the board on your PATH (${join(path, "board")}) has no channel command (it says: Unknown command "channel". See: board help)`), String(error));
-  assert.match(error!, /Update it \(npm install -g @agentbase\/board, or pull and install the checkout it runs\)/);
+  assert.match(error!, /Update it \(appos update; a Board CLI: board update, or pull and install the checkout it runs\)/);
 });
 
 test("this CLI as the PATH's board: it has the command, and the probe follows nothing (the channel off), ending at once", () => {
