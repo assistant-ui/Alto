@@ -26,6 +26,10 @@ and a host other than the cloud takes them from the host kit (`pnpm host:kit`, `
 - the auth adapter interface and the single-account provider (`cloud/auth.ts`);
 - app tokens (`cloud/token.ts`) and the request checks (`cloud/routing.ts`).
 
+A shell other than appOS's that shows one app's page inside another's (`appos:embed`) takes the embed host for the
+browser from the same command (`pnpm host:kit --web-out`, `src/lib/embeds.ts`), passing in how it finds an app, starts
+a page's frame and reports a page that didn't show.
+
 Where a runtime lacks something below, it is added to the runtime (Pinboard: harness-sdk). An app is never
 changed for a host.
 

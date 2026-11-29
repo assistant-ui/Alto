@@ -1373,25 +1373,14 @@ input.sharing-manual {
   visibility: visible;
 }
 
-/* Other apps' pages an app shows (src/lib/embeds.ts): over its frame, clipped to it, each over the slot the app keeps
-   for it. Hidden until loaded, and with the frame's pane. */
-.app-embeds {
-  position: absolute;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.app-embed {
-  position: absolute;
+/* Other apps' pages an app shows (src/lib/embeds.ts, which places each box over the slot the app keeps for it and
+   hides it until loaded): the page's frame fills its box, and hides with the frame's pane. */
+.app-embed iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
   border: none;
   background: transparent;
-  color-scheme: light dark;
-  pointer-events: auto;
-  visibility: hidden;
-}
-
-.app-embed.loaded {
-  visibility: visible;
 }
 
 .app-host:not(.active) .app-embed,
