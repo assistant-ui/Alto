@@ -95,7 +95,7 @@ export function DiffView({ unified, hunks }: { unified: string; hunks?: RefObjec
         <div key={i} ref={(node) => void (node && hunks && (hunks.current[i] = node))} className="not-first:border-t">
           <div className="border-b bg-muted/60 px-3 py-1 font-sans text-meta text-muted-foreground">{h.head}</div>
           {h.rows.map(({ row: r, words }, j) => (
-            // Its line in the new text, which a selection here is quoted by (main.tsx).
+            // Its line in the new text, which a selection here is quoted by (page.tsx reportSelection).
             <div key={j} data-line={r.new ?? r.at} className={`grid grid-cols-[3ch_3ch_1.5ch_1fr] gap-x-1.5 pr-3 pl-1.5 ${LINE[r.mark]}`}>
               <span aria-hidden className="text-right text-muted-foreground/70 select-none">{r.old ?? ""}</span>
               <span aria-hidden className="text-right text-muted-foreground/70 select-none">{r.new ?? ""}</span>

@@ -36,7 +36,7 @@ const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const FACT = /^([A-Z][\w /-]{0,30}):\s+(.+)$/;
 const CONSTRAINT = /^Constraint:\s+(.*?)\s*(?:\bSource:\s*(.*))?$/;
 
-/** A block's text and the lines of the source it spans (from 1), which a selection in it is quoted by (main.tsx). */
+/** A block's text and the lines of the source it spans (from 1), which a selection in it is quoted by (page.tsx reportSelection). */
 type Block = { text: string; first: number; last: number };
 
 /**
