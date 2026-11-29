@@ -2504,7 +2504,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Each person's open streams (SSE answers from the app), to end when their access ends. */
   #streams = new Map<string, Set<() => void>>();
-  /** Every open stream, a signed URL's too, to end when the facet that answered it does (#cutStreams). */
+  /** Every open stream, a signed URL's and the open web's too, to end when the facet that answered it does (#cutStreams). */
   #open = new Set<() => void>();
 
   /**
@@ -2890,7 +2890,7 @@ export class AppRunner extends DurableObject<Env> {
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
     for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-    return out;
+    return this.#track([], out);
   }
 
   // --- Agents: OAuth grants on this file (cloud/agents.ts, docs/oauth.md)
