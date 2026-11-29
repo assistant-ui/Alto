@@ -1,9 +1,11 @@
 // What every screen of Blueprints' page draws with (main.tsx, reviews.tsx): the file's LiveWorker, links that route
-// inside the page, times, the header, lists of rows. The look is appos-ui's, as nomOS's and the Board's.
-import { CloudError, type LiveWorker } from "appos-client";
+// inside the page, times, the header, lists of rows, and the foot every screen shares: its review bar and the Board's
+// composer. The look is appos-ui's, as nomOS's and the Board's.
+import { appos, CloudError, type LiveWorker } from "appos-client";
 import { Button, cn } from "appos-ui";
 import { ChevronLeft } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 let worker: LiveWorker | undefined;
 export const setWorker = (w: LiveWorker) => void (worker = w);
@@ -79,15 +81,78 @@ export function Header({ title, back, extra }: { title: string; back?: string; e
   );
 }
 
-/** A screen: its header, its content, and what sits at the bottom in thumb's reach (the review bar). */
-export function Screen({ header, foot, children }: { header: ReactNode; foot?: ReactNode; children: ReactNode }) {
+/**
+ * The Board's app (did:web:assistant-ui.com:apps:board). Its composer sits at the foot of every screen (AUI-530; Simon,
+ * Nov 28: "I can select something in the writing tab, and then comment on it in the composer directly, and you will know
+ * exactly which line range and text I'm in"): appOS shows the Board's page /composer there (appos.embed), and it quotes
+ * what is selected here (reportSelection). A shell that shows no other app's pages shows nothing in its place.
+ */
+const BOARD = "did:web:assistant-ui.com:apps:board";
+
+/** Where a screen's review bar goes: the page's one foot (Page), which stays from screen to screen. */
+const Foot = createContext<HTMLElement | null>(null);
+
+/**
+ * The page around every screen, and its foot: the screen's review bar over the Board's composer. The composer is shown
+ * once and stays, so what is typed and quoted in it lives through moves between screens.
+ */
+export function Page({ children }: { children: ReactNode }) {
+  const [foot, setFoot] = useState<HTMLElement | null>(null);
   return (
     <div className="flex min-h-dvh flex-col text-body">
-      {header}
-      <main className="mx-auto w-full max-w-2xl flex-1 px-gutter pt-5 pb-12">{children}</main>
-      {foot && <footer className="sticky bottom-0 z-10 border-t bg-background pb-[env(safe-area-inset-bottom)] empty:hidden">{foot}</footer>}
+      <Foot value={foot}>{children}</Foot>
+      <footer className="sticky bottom-0 z-10 bg-background pb-[env(safe-area-inset-bottom)]">
+        <div ref={setFoot} className="border-t empty:hidden" />
+        <Composer />
+      </footer>
     </div>
   );
+}
+
+/** The Board's composer: as tall as the Board says, its top line only while it shows (styles.css). */
+function Composer() {
+  const slot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    slot.current!.style.height = "0px";
+    const shown = appos.embed(slot.current!, BOARD, "/composer");
+    return () => shown.remove();
+  }, []);
+  return <div ref={slot} data-composer-slot className="border-t" />;
+}
+
+/** A screen: its header, its content, and what sits at the bottom in thumb's reach (the review bar, in the page's foot). */
+export function Screen({ header, foot, children }: { header: ReactNode; foot?: ReactNode; children: ReactNode }) {
+  const target = use(Foot);
+  return (
+    <>
+      {header}
+      <main className="mx-auto w-full max-w-2xl flex-1 px-gutter pt-5 pb-12">{children}</main>
+      {foot && target && createPortal(foot, target)}
+    </>
+  );
+}
+
+/**
+ * Tells appOS what is selected in a screen's text as it changes (appos.setSelection), for the composer at the foot: the
+ * words, the screen's own address (`/b/writing?p=14`: the blueprint, the change in front) and the lines of its text they
+ * are on. A blueprint read whole numbers its source's lines, a diff its new text's (markdown.tsx, diffview.tsx:
+ * data-line, data-last). Anything else selected, or nothing, is null.
+ */
+export function reportSelection() {
+  const lineOf = (n: Node | null) => (n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>("main [data-line]");
+  let said = "";
+  document.addEventListener("selectionchange", () => {
+    const s = getSelection();
+    const text = s && !s.isCollapsed ? s.toString() : "";
+    const a = text.trim() ? lineOf(s!.anchorNode) : null;
+    const b = a ? lineOf(s!.focusNode) : null;
+    const lines = a && b ? [a, b].flatMap((e) => [Number(e.dataset.line), Number(e.dataset.last ?? e.dataset.line)]) : [];
+    const selection = lines.length ? { address: location.pathname + location.search, lines: [Math.min(...lines), Math.max(...lines)] as [number, number], text } : null;
+    const key = JSON.stringify(selection);
+    if (key === said) return;
+    said = key;
+    appos.setSelection(selection);
+  });
 }
 
 /** A list's section; a quiet one (what went back, what wasn't taken) is muted. */

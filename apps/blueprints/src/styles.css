@@ -1,2 +1,7 @@
 /* Blueprints' look is appOS's (packages/appos-ui): nomOS's and the Board's tokens, type and components. */
 @import "appos-ui/styles.css";
+
+/* The Board's composer at the foot (page.tsx): its top line only once appOS gave it a height. */
+[data-composer-slot][style*="height: 0px"] {
+  border-top-width: 0;
+}

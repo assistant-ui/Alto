@@ -4,7 +4,8 @@
 import { diffWordsWithSpace } from "diff";
 import type { ReactNode, RefObject } from "react";
 
-type Row = { mark: " " | "-" | "+"; text: string; old?: number; new?: number };
+/** A diff line, with its numbers in the old and new text; `at`: a removed line's place in the new one (the line after it). */
+type Row = { mark: " " | "-" | "+"; text: string; old?: number; new?: number; at?: number };
 type Hunk = { head: string; rows: { row: Row; words?: ReactNode[] }[] };
 
 /** Lines a and b as words that stayed and changed, or null when too little stayed for that to help. */
@@ -63,7 +64,7 @@ function hunksOf(unified: string): Hunk[] {
     if (!hunk || !text || text.startsWith("\\")) continue;
     const mark = text[0] as Row["mark"];
     const r: Row = { mark, text: text.slice(1) };
-    if (mark === "-") r.old = old++;
+    if (mark === "-") (r.old = old++), (r.at = neu);
     else if (mark === "+") r.new = neu++;
     else {
       r.old = old++;
@@ -94,7 +95,8 @@ export function DiffView({ unified, hunks }: { unified: string; hunks?: RefObjec
         <div key={i} ref={(node) => void (node && hunks && (hunks.current[i] = node))} className="not-first:border-t">
           <div className="border-b bg-muted/60 px-3 py-1 font-sans text-meta text-muted-foreground">{h.head}</div>
           {h.rows.map(({ row: r, words }, j) => (
-            <div key={j} className={`grid grid-cols-[3ch_3ch_1.5ch_1fr] gap-x-1.5 pr-3 pl-1.5 ${LINE[r.mark]}`}>
+            // Its line in the new text, which a selection here is quoted by (main.tsx).
+            <div key={j} data-line={r.new ?? r.at} className={`grid grid-cols-[3ch_3ch_1.5ch_1fr] gap-x-1.5 pr-3 pl-1.5 ${LINE[r.mark]}`}>
               <span aria-hidden className="text-right text-muted-foreground/70 select-none">{r.old ?? ""}</span>
               <span aria-hidden className="text-right text-muted-foreground/70 select-none">{r.new ?? ""}</span>
               <span aria-label={r.mark === "+" ? "added" : r.mark === "-" ? "removed" : undefined} className={`select-none ${INK[r.mark]}`}>

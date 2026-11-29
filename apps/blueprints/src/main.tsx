@@ -16,14 +16,14 @@ import "./styles.css";
 import { appos } from "appos-client";
 import { Button, Textarea } from "appos-ui";
 import { History } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { unified } from "../backend/src/diff";
 import type { ReviewSummary } from "../backend/src/reviews";
 import type { Blueprint, Note, Proposal, VersionMeta } from "../backend/src/store";
 import { DiffView, tally } from "./diffview";
 import { render } from "./markdown";
-import { call, Colophon, errorText, Header, Link, onNavigate, post, Quiet, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
+import { call, Colophon, errorText, Header, Link, onNavigate, Page, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
 import { loadReview, loadReviews, ReviewRow, ReviewScreen, ReviewsScreen, type ReviewData, type ReviewsData } from "./reviews";
 
 type Listed = Omit<Blueprint, "text"> & { pending: number; returned: number; reads: number; summary: string };
@@ -551,7 +551,9 @@ const Problem = ({ text, back }: { text: string; back?: string }) => (
 );
 
 async function start() {
-  const root = createRoot(document.getElementById("root")!);
+  const reactRoot = createRoot(document.getElementById("root")!);
+  const root = { render: (node: ReactNode) => reactRoot.render(<Page>{node}</Page>) };
+  reportSelection();
   try {
     setMarkSpace(await appos.markSpace());
   } catch {
