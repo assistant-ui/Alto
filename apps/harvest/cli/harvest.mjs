@@ -30,9 +30,7 @@ import { dirname, join } from "node:path";
 const MAX_BYTES = 1024 * 1024;
 /** How much of one item's text list reads (a long log comes 2,000 characters a call). */
 const MAX_TEXT = 64 * 1024;
-const STATUSES = "new in-progress snoozed keep park kill fixed invalid needs-owner";
-/** The statuses a mark needs no --note for. */
-const NO_NOTE = ["keep", "in-progress"];
+const STATUSES = "new in-progress snoozed park kill fixed invalid needs-owner";
 const COMMANDS = ["list", "show", "mark", "url"];
 const ID = /^[A-Za-z0-9_-]{6,64}$/;
 const USAGE = `usage:
@@ -43,8 +41,8 @@ const USAGE = `usage:
                                     --changed-since: only those whose status changed since
   harvest show <id> [--json]        one item, with its whole text and its mark
   harvest mark <id> <status> [--note "<why>"] [--link <url|KEY>]... [--until <2h|3d|date>]
-                                    triage one: every status but keep and in-progress
-                                    needs a --note; fixed also needs a --link (up to 3);
+                                    triage one: every status but in-progress needs
+                                    a --note; fixed also needs a --link (up to 3);
                                     in-progress goes back to new after an hour unless
                                     marked again; snoozed needs --until, when it comes back
   harvest url [<url>]               print or save the address (HARVEST_URL overrides it)
@@ -295,7 +293,7 @@ async function main(argv) {
   if (command === "mark" && words.length === 3) {
     only("note", "link", "until");
     const note = flags.note?.trim();
-    if (!note && !NO_NOTE.includes(words[2])) die(`harvest mark ${words[2]} needs --note "<why>": every status but keep and in-progress says why.`, 2);
+    if (!note && words[2] !== "in-progress" && STATUSES.split(" ").includes(words[2])) die(`harvest mark ${words[2]} needs --note "<why>": every status but in-progress says why.`, 2);
     if ((words[2] === "snoozed") !== (flags.until !== undefined)) die(words[2] === "snoozed" ? `harvest mark ${words[2]} needs --until <when>: when it comes back to new.` : "--until is for snoozed only.", 2);
     const until = flags.until && since(flags.until, "until", 1);
     const done = await triage({ op: "mark", id: words[1], status: words[2], ...(note && { note }), ...(flags.link.length && { links: flags.link }), ...(until && { until }) });
