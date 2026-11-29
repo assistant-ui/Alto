@@ -92,33 +92,33 @@ function bundleOf(size: number): Uint8Array {
 }
 
 describe("an upload it can't take in whole", () => {
-  it("a bundle past 12 MB (held whole while it's taken in): refused, its parts gone, nothing written; one under it fills the repository", async () => {
-    const { call, gitFiles, uploads } = liveWorker();
+  it("a bundle's pack goes from its parts into storage a part at a time: one past what was held whole fills the repository, leaving no upload and no stray part", async () => {
+    const { call, gitFiles, uploads, strayParts } = liveWorker();
     expect(await (await call("/api/refs")).json()).toMatchObject({ head: "main", branches: {} });
-    const empty = gitFiles();
-    // Its parts go up (each is 1 MB); the bundle is refused when it's to be taken in, before its parts are joined.
     const big = bundleOf(12 * MB + 64 * 1024);
     expect(big.byteLength).toBeGreaterThan(12 * MB);
     expect((await upload(call, "bundle-big", big)).every((s) => s === 200)).toBe(true);
-    const refused = await call("/api/upload/bundle-big/bundle", { method: "POST" });
-    expect(refused.status).toBe(413);
-    expect(await refused.json()).toEqual({ error: "too-big", message: "A bundle is at most 12 MB here. Clone it and push its history with git." });
+    expect(await (await call("/api/upload/bundle-big/bundle", { method: "POST" })).json()).toEqual({ branches: ["main"], head: "main" });
     expect(uploads()).toBe(0);
-    expect(gitFiles()).toEqual(empty);
-    expect(await (await call("/api/refs")).json()).toMatchObject({ branches: {} });
-
-    // Up to the limit, the parts flow takes it in as before.
-    const small = bundleOf(2 * MB);
-    await upload(call, "bundle-ok", small);
-    expect(await (await call("/api/upload/bundle-ok/bundle", { method: "POST" })).json()).toEqual({ branches: ["main"], head: "main" });
+    expect(strayParts()).toBe(0);
     expect(gitFiles().filter((f) => f.endsWith(".pack"))).toHaveLength(1);
+    // Into a repository that isn't empty: refused before any of it is stored, its parts gone.
+    const files = gitFiles();
+    await upload(call, "bundle-again", bundleOf(2 * MB));
+    const refused = await call("/api/upload/bundle-again/bundle", { method: "POST" });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).message).toBe("Bundles go into a new, empty repository.");
+    expect([uploads(), strayParts()]).toEqual([0, 0]);
+    expect(gitFiles()).toEqual(files);
   });
 
-  it("parts past what one object may be: refused at the part that passes it, and the upload's parts go", async () => {
+  it("a file past what one object may be: refused when it's to be committed, and the upload's parts go", async () => {
     const { call, uploads } = liveWorker();
     const statuses = await upload(call, "file-big", new Uint8Array(OBJECT_MAX + 1));
-    // 16 parts of 1 MB go up; the 17th (one byte) would pass 16 MB. Kept, those 16 MB stayed a day.
-    expect(statuses).toEqual([...new Array(16).fill(200), 413]);
+    expect(statuses.every((s) => s === 200)).toBe(true);
+    const refused = await call("/api/upload/file-big/blob", { method: "POST" });
+    expect(refused.status).toBe(413);
+    expect(await refused.json()).toEqual({ error: "too-big", message: "A file is at most 16 MB here." });
     expect(uploads()).toBe(0);
     // A part over 1 MB too.
     await upload(call, "file-two", new Uint8Array(2 * MB));

@@ -11,7 +11,8 @@ export interface Bundle {
 
 const NL = 0x0a;
 
-export function parseBundle(bytes: Uint8Array): Bundle {
+/** A bundle's header (its start, up to and including the blank line that ends it): its refs, and where its pack starts. */
+export function parseBundleHead(bytes: Uint8Array): { refs: [string, string][]; at: number } {
   const lines: string[] = [];
   let at = 0;
   for (;;) {
@@ -37,6 +38,11 @@ export function parseBundle(bytes: Uint8Array): Bundle {
       refs.push([m[1], m[2]]);
     }
   }
+  return { refs, at };
+}
+
+export function parseBundle(bytes: Uint8Array): Bundle {
+  const { refs, at } = parseBundleHead(bytes);
   const pack = bytes.subarray(at);
   if (pack.length < 32 || new TextDecoder().decode(pack.subarray(0, 4)) !== "PACK") throw new Error("This bundle has no packfile.");
   return { refs, pack };

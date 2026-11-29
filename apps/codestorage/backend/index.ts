@@ -34,9 +34,10 @@ import { BUSY, HEAVY, heavy, inTurn, negotiations, NoTurn, pushes, sending, type
 import { objectsToSend, packOf } from "./fetch";
 import { Reach, StillWalking } from "./reach";
 import { Budget, PackObjects, READ, ReadTooMuch, TooBigToRead, withBudget } from "./objects";
-import { advertise, asksForPack, hasCommands, PushBody, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
+import { advertise, asksForPack, concat, hasCommands, PushBody, receivePack, refuseFetch, refusePush, refuseService, uploadPack } from "./smart-http";
 import { SqlFs } from "./sqlfs";
-import { UNFINISHED_MS } from "./intake";
+import { PackIntake, UNFINISHED_MS } from "./intake";
+import { parseBundleHead } from "../src/bundle";
 
 type Role = "owner" | "editor" | "viewer";
 interface Caller {
@@ -56,19 +57,18 @@ const CANT_PUSH = "You can fetch from this repository, not push to it.";
 const MB = 1024 * 1024;
 const UPLOAD_PART = MB;
 /**
- * An upload's parts in all: a file, at most what one object may be (OBJECT_MAX, as a push takes), or a bundle, at most
- * BUNDLE_MAX. Its parts are joined into one array to be taken in.
+ * What uploads may be, one or all kept at once: a bundle, as much as a push may bring (GIT_PUSH_MAX: its pack goes from
+ * its parts into storage a part at a time, as a push's does, intake.ts); a file, what one object may be (OBJECT_MAX,
+ * as a push takes), checked when it's to be committed, since a part doesn't say which it's of.
  */
-const UPLOAD_MAX = OBJECT_MAX;
+const UPLOAD_MAX = GIT_PUSH_MAX;
+/** The most a bundle's header may be (its refs, before its pack). */
+const BUNDLE_HEAD_MAX = 16 * MB;
 /**
- * The most a bundle may be: its pack is held whole while it's stored and indexed, so a few of them fit the isolate's
- * 128 MB. A larger history comes by git push, whose pack streams into storage (smart-http.ts PushBody).
- */
-const BUNDLE_MAX = 12 * MB;
-/**
- * Uploads kept at once, a new one dropping the one written to longest ago, and how long one is kept after its last
- * part (an upload takes seconds): so parts nobody finished come to at most 64 MB, and go even when the file is over its
- * storage quota (the platform then lets only GETs in, and every request clears them).
+ * Uploads kept at once, a new part dropping those written to longest ago past this many, or past UPLOAD_MAX in all;
+ * and how long one is kept after its last part (an upload takes seconds or minutes): so parts nobody finished come to
+ * at most UPLOAD_MAX, and go even when the file is over its storage quota (the platform then lets only GETs in, and
+ * every request clears them).
  */
 const UPLOADS_OPEN = 4;
 const UPLOAD_TTL = 60 * 60 * 1000;
@@ -529,9 +529,10 @@ export class Repo extends DurableObject<Env> {
 
   /**
    * Uploads past the 1 MB a request through appOS carries: parts (`n` from 0, UPLOAD_MAX in all), then `blob` (a file
-   * to commit) or `bundle` (fills an empty repository, as Move to server and Import a git bundle do; at most
-   * BUNDLE_MAX, else refused with nothing written). A refused upload's parts go; so do those of uploads past
-   * UPLOADS_OPEN and UPLOAD_TTL, and one whose parts aren't all there is refused.
+   * to commit, at most OBJECT_MAX, else refused with nothing written) or `bundle` (fills an empty repository, as Move
+   * to server and Import a git bundle do: its header read from its first parts, then its pack from the rest into
+   * storage, a part at a time). A refused upload's parts go; so do those of uploads past UPLOADS_OPEN, UPLOAD_MAX in
+   * all and UPLOAD_TTL, and one whose parts aren't all there is refused.
    */
   async #upload(request: Request, repo: GitRepo<SqlFs>, id: string, step: string, user: string): Promise<Response> {
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return error(400, "bad-request", "Bad upload id.");
@@ -547,39 +548,70 @@ export class Repo extends DurableObject<Env> {
         }
         throw e;
       }
-      if (this.#uploaded(id) + part.byteLength > UPLOAD_MAX) {
+      let total = this.#uploaded(id) + part.byteLength;
+      if (total > UPLOAD_MAX) {
         drop();
         return error(413, "too-big", `Uploads are at most ${UPLOAD_MAX / MB} MB.`);
       }
-      // A new upload: the others written to longest ago go, past UPLOADS_OPEN.
-      const open = this.#rows(`SELECT id FROM uploads GROUP BY id ORDER BY MAX(at) DESC`).map((r) => r.id as string);
-      if (!open.includes(id)) for (const old of open.slice(UPLOADS_OPEN - 1)) this.#rows(`DELETE FROM uploads WHERE id = ?`, old);
+      // Room for it: the others written to longest ago go, past UPLOADS_OPEN or UPLOAD_MAX in all.
+      let kept = 1;
+      for (const r of this.#rows(`SELECT id, SUM(LENGTH(data)) AS bytes FROM uploads WHERE id != ? GROUP BY id ORDER BY MAX(at) DESC`, id)) {
+        if (kept < UPLOADS_OPEN && total + Number(r.bytes) <= UPLOAD_MAX) [kept, total] = [kept + 1, total + Number(r.bytes)];
+        else this.#rows(`DELETE FROM uploads WHERE id = ?`, r.id);
+      }
       this.#rows(`INSERT OR REPLACE INTO uploads (id, n, data, at) VALUES (?, ?, ?, ?)`, id, Number(step), part, Date.now());
       return json({ ok: true });
     }
     if (step !== "blob" && step !== "bundle") return error(404, "not-found", "Not found.");
-    if (step === "bundle" && this.#uploaded(id) > BUNDLE_MAX) {
+    if (step === "blob" && this.#uploaded(id) > OBJECT_MAX) {
       drop();
-      return error(413, "too-big", `A bundle is at most ${BUNDLE_MAX / MB} MB here. Clone it and push its history with git.`);
+      return error(413, "too-big", `A file is at most ${OBJECT_MAX / MB} MB here.`);
     }
-    // Joined and taken in at the gate for heavy work; refused its turn, the parts stay for the next try.
+    // Taken in at the gate for heavy work; refused its turn, the parts stay for the next try.
     return heavily(user, async () => {
-      const rows = this.#rows(`SELECT n, data FROM uploads WHERE id = ? ORDER BY n`, id);
+      const parts = this.#rows(`SELECT n FROM uploads WHERE id = ? ORDER BY n`, id).length;
       // Parts 0 to the last, each there: one dropped (or never sent) would make another file than the one sent.
-      if (!rows.length || rows.some((r, i) => Number(r.n) !== i)) {
+      if (!parts || Number(this.#rows(`SELECT MAX(n) AS n FROM uploads WHERE id = ?`, id)[0]!.n) !== parts - 1) {
         drop();
         return error(400, "missing-parts", `This upload's parts aren't all here (an upload is kept an hour, and at most ${UPLOADS_OPEN} at once): send it again.`);
       }
-      const whole = new Uint8Array(rows.reduce((n, r) => n + (r.data as ArrayBuffer).byteLength, 0));
-      let at = 0;
-      for (const r of rows) {
-        whole.set(new Uint8Array(r.data as ArrayBuffer), at);
-        at += (r.data as ArrayBuffer).byteLength;
+      const part = (n: number) => new Uint8Array(this.#rows(`SELECT data FROM uploads WHERE id = ? AND n = ?`, id, n)[0]!.data as ArrayBuffer);
+      try {
+        if (step === "blob") {
+          const whole = new Uint8Array(this.#uploaded(id));
+          for (let n = 0, at = 0; n < parts; n++) {
+            const p = part(n);
+            whole.set(p, at);
+            at += p.byteLength;
+          }
+          return json({ oid: await repo.writeBlob(whole) });
+        }
+        // A bundle: its header from its first parts, then the rest of it, its pack, into storage as a push's goes.
+        let head: Uint8Array = new Uint8Array(0);
+        let n = 0;
+        let end = -1;
+        while (end < 0) {
+          if (n === parts || head.byteLength > BUNDLE_HEAD_MAX) throw new Error("This isn't a git bundle.");
+          const from = Math.max(0, head.byteLength - 1);
+          head = concat([head, part(n++)]);
+          for (let i = from; i + 1 < head.byteLength && end < 0; i++) if (head[i] === 0x0a && head[i + 1] === 0x0a) end = i + 2;
+        }
+        const { refs } = parseBundleHead(head.subarray(0, end));
+        const pack = new PackIntake(this.#fs);
+        try {
+          await repo.fillFromBundle(refs, async () => {
+            pack.write(head.subarray(end));
+            head = new Uint8Array(0);
+            for (; n < parts; n++) pack.write(part(n));
+            await pack.finish(this.#objects);
+          });
+        } finally {
+          pack.drop();
+        }
+        return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
+      } finally {
+        drop();
       }
-      drop();
-      if (step === "blob") return json({ oid: await repo.writeBlob(whole) });
-      await repo.importBundle(whole);
-      return json({ branches: await repo.branches(), head: await repo.defaultBranch() });
     });
   }
 

@@ -773,11 +773,19 @@ export class Repo<F extends GitFs = GitFs> {
 
   /** Fills an empty repository from a git bundle (`git bundle create x.bundle --all`): its branches, tags and history. */
   async importBundle(bytes: Uint8Array): Promise<void> {
-    if ((await this.branches()).length) throw new Error("Bundles go into a new, empty repository.");
     const { refs, pack } = parseBundle(bytes);
+    await this.fillFromBundle(refs, () => this.storePack(pack));
+  }
+
+  /**
+   * Fills an empty repository from a bundle whose header gave `refs`: `store` takes its pack in (storePack, or a
+   * server's from where its upload is: backend/index.ts), then the refs are written.
+   */
+  async fillFromBundle(refs: [string, string][], store: () => Promise<unknown>): Promise<void> {
+    if ((await this.branches()).length) throw new Error("Bundles go into a new, empty repository.");
     const branches = refs.filter(([, r]) => r.startsWith("refs/heads/")).map(([oid, r]) => [oid, r.slice(11)] as const);
     if (!branches.length) throw new Error("This bundle has no branches.");
-    await this.storePack(pack);
+    await store();
     for (const [oid, ref] of refs) {
       if (ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/")) await git.writeRef({ fs: this.fs, gitdir: GITDIR, ref, value: oid, force: true });
     }

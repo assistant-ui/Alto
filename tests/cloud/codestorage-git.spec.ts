@@ -286,31 +286,33 @@ test("the app's own calls: commit uploaded files with compare-and-swap, read the
   expect(out.split("\t")[0]).toBe(first.body.oid);
 });
 
-test("a bundle past 12 MB (held whole while it's taken in) is refused when it's to be taken in, with nothing written", async () => {
-  test.setTimeout(120_000);
-  const { owner, repo } = await setUp();
-  // A history of one file of random bytes (it doesn't compress), just past the limit once bundled.
+test("a bundle of 40 MB fills an empty repository, its pack streamed from its parts into storage, within a Worker's memory", async () => {
+  test.setTimeout(300_000);
+  const { owner, repo, url, token } = await setUp();
+  // A history of files of random bytes (they don't compress): past the 12 MB a bundle was held whole up to.
   const a = join(dir, `bundle-${uniq()}`);
   git(dir, "init", "-q", a);
-  writeFileSync(join(a, "data.bin"), randomBytes(12 * MB));
+  for (let i = 0; i < 5; i++) writeFileSync(join(a, `data-${i}.bin`), randomBytes(8 * MB));
   git(a, "add", ".");
   git(a, "commit", "-qm", "Data");
   git(a, "bundle", "create", "-q", "repo.bundle", "--all");
   const bundle = new Uint8Array(readFileSync(join(a, "repo.bundle")));
-  expect(bundle.byteLength).toBeGreaterThan(12 * MB);
-  // Its parts go up, as the app sends them; then the bundle is refused, before its parts are joined.
+  expect(bundle.byteLength).toBeGreaterThan(40 * MB);
+  // Its parts go up, as the app sends them; then it's taken in, a part at a time.
   const up = `big-${uniq()}`;
   for (let i = 0, n = 0; i < bundle.byteLength; i += MB, n++) {
     expect((await owner.fetch(`${repo}/api/upload/${up}/${n}`, { method: "POST", body: bundle.slice(i, i + MB) })).status).toBe(200);
   }
   const m = await memoryDuring(() => owner.json(`${repo}/api/upload/${up}/bundle`, { method: "POST" }));
-  expect(m.result.status).toBe(413);
-  expect(m.result.body).toEqual({ error: "too-big", message: "A bundle is at most 12 MB here. Clone it and push its history with git." });
-  // Nothing was written: the repository is as empty as it was, and its parts are gone (asking again finds none).
-  expect((await owner.json(`${repo}/api/refs`)).body).toMatchObject({ head: "main", branches: {} });
+  expect(m.result.body).toEqual({ branches: ["main"], head: "main" });
+  console.log(`bundle of ${(bundle.byteLength / MB).toFixed(1)} MB taken in; workerd grew ${m.grew.toFixed(0)} MB`);
+  expect(m.grew, `workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`).toBeLessThan(96);
+  // Its parts are gone (asking again finds none), and a clone is the history it was.
   const again = await owner.json(`${repo}/api/upload/${up}/bundle`, { method: "POST" });
   expect([again.status, again.body.error]).toEqual([400, "missing-parts"]);
-  console.log(`bundle of ${(bundle.byteLength / MB).toFixed(1)} MB refused; workerd grew ${m.grew.toFixed(0)} MB`);
+  const b = join(dir, `bundle-clone-${uniq()}`);
+  git(dir, "clone", "-q", withToken(url, token), b);
+  expect(git(b, "rev-parse", "HEAD").trim()).toBe(git(a, "rev-parse", "HEAD").trim());
 });
 
 /** A gzip bomb: `mb` megabytes of zeros, about a thousandth of that once compressed. */
