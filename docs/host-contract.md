@@ -141,15 +141,19 @@ nothing.
   - `GET /api/auth/oauth2/userinfo` with the access token;
   - access tokens are short-lived; refresh tokens rotate.
   A CLI signs in with `aui-auth/cli`, `cli({ issuer, clientId: origin, audience: origin, app: origin })`:
-  against the cloud the issuer is accounts; against a personal host it is the host's own origin. A CLI given
+  against the cloud the issuer is accounts; against a personal host it is the host's own origin, and the audience is
+  the DID of the app the CLI signs in for (it goes as the grant's `resource`), since a login there is for one app. A
+  CLI keeps one sign-in per host in the cloud and one per app on a personal host. A CLI given
   only a URL on a host finds the issuer there: `GET <origin>/.well-known/oauth-protected-resource` (RFC 9728)
   lists it in `authorization_servers`; a host that serves no such document is its own issuer.
 - **A personal host's CLI is an agent** (`singleUserAuth`, AUI-522). Every device login there is one of the person's
   agents, never the person: on the approve page the person names the agent (`AGENT_NAME`: lowercase letters, digits
-  and dashes, `nom`) and the one app it may use (`approve(code, { agent, app })`). The login (`Login`: its id, agent,
-  app, the device the CLI named, when it was approved and last renewed) keeps its id, agent and app through every
-  refresh; its access tokens name it (`sid`) and are good only while it lives. The host lists them (`logins()`) and
-  ends one (`revoke(id)`) on the person's own page; ending one ends its access and app tokens at once. A LiveWorker
+  and dashes, `nom`) and approves it for the one app the CLI asked for (`pending(code)` gives its `app`; for an older
+  CLI, which names none, the person picks the app): `approve(code, { agent, app })`. Kit version 15. The login
+  (`Login`: its id, agent, app, the device the CLI named, when it was approved and last renewed) keeps its id, agent
+  and app through every refresh; its access tokens name it (`sid`) and are good only while it lives. The host lists
+  them (`logins()`) and ends one (`revoke(id)`) on the person's own page; ending one ends its access and app tokens at
+  once. A LiveWorker
   sees such a CLI as its person with `x-appos-via: cli` and `x-appos-agent: <name>` (`caller().agent`): an app
   that tells the person from their agents reads it, and nothing the agent sends passes for the person in person. Its
   role is the person's, as an agent's is in the cloud: an app that ignores `via` gives it what it gives them.

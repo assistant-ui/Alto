@@ -1,6 +1,6 @@
 // appOS's consent page for agents (src/pages/Authorize.tsx, docs/oauth.md) in a browser, against the local cloud:
-// what it asks, Allow sending the person back with a code and the issuer, Deny with access_denied, a refusal with
-// its Back button, and a localhost client's warning. Runs on a phone too (playwright.cloud.config.ts, "phone").
+// what it asks, Allow sending the person back with a code and the issuer, Deny with access_denied, appOS's own git
+// client, a refusal with its Back button, and a localhost client's warning. Runs on a phone too (playwright.cloud.config.ts, "phone").
 //
 // APPOS_SHOTS=<dir> also saves the page there, light and dark.
 import { expect, test, type Page } from "@playwright/test";
@@ -91,6 +91,21 @@ test("Deny sends access_denied back; nothing is granted", { tag: ["@e2e", "@phon
   const back = new URL(page.url());
   expect(Object.fromEntries(back.searchParams)).toMatchObject({ error: "access_denied", state: "s-7", iss: DASHBOARD });
   expect(back.searchParams.has("code")).toBe(false);
+});
+
+test("appOS's own git client: the page says it's appOS's own, and Deny goes back to it", { tag: ["@e2e", "@phone"] }, async ({ page }) => {
+  test.setTimeout(90_000);
+  const { address, name } = await setUp(page);
+  const { challenge } = await pkce();
+  await page.goto(`/oauth/authorize${authorizeQuery({ client_id: "appos-git", resource: address, code_challenge: challenge, state: "s-git" })}`);
+  const card = page.locator(".consent-card");
+  await expect(card.getByRole("heading", { name: "Allow git?" })).toBeVisible();
+  await expect(card).toContainText(`git wants to act as you in ${name}: clone it and push to it with git.`);
+  await expect(card).toContainText("appOS's own.");
+  await expect(card).not.toContainText("Registered itself");
+  await card.getByRole("button", { name: "Deny" }).click();
+  await page.waitForURL((u) => u.origin + u.pathname === REDIRECT);
+  expect(Object.fromEntries(new URL(page.url()).searchParams)).toMatchObject({ error: "access_denied", state: "s-git", iss: DASHBOARD });
 });
 
 test("a refusal shows why; Back returns the error to the client", { tag: ["@e2e", "@phone"] }, async ({ page }, info) => {

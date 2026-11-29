@@ -17,7 +17,6 @@ const b64url = (b: Buffer) => b.toString("base64url");
 /** The mock appOS: its OAuth endpoints, and what it was asked. */
 const as = {
   issuer: "",
-  registrations: [] as Record<string, unknown>[],
   authorizations: [] as URLSearchParams[],
   codes: new Map<string, { challenge: string; redirect: string; client: string; resource: string }>(),
   refresh: new Map<string, { client: string; resource: string }>(),
@@ -55,14 +54,9 @@ beforeAll(async () => {
         issuer: as.issuer,
         authorization_endpoint: `${as.issuer}/oauth/authorize`,
         token_endpoint: `${as.issuer}/oauth/token`,
-        registration_endpoint: `${as.issuer}/oauth/register`,
         revocation_endpoint: `${as.issuer}/oauth/revoke`,
         code_challenge_methods_supported: ["S256"],
       });
-    }
-    if (url.pathname === "/oauth/register") {
-      as.registrations.push(JSON.parse(body));
-      return json(201, { client_id: `dcr_${as.registrations.length}` });
     }
     const f = new URLSearchParams(body);
     if (url.pathname === "/oauth/token" && f.get("grant_type") === "authorization_code") {
@@ -195,7 +189,7 @@ async function signIn(path = REPO) {
   return run.done;
 }
 
-const cacheFiles = () => readdirSync(join(home, ".config/appos/git")).filter((f) => f.endsWith(".json") && f !== "clients.json");
+const cacheFiles = () => readdirSync(join(home, ".config/appos/git")).filter((f) => f.endsWith(".json"));
 const cacheEntry = () => JSON.parse(readFileSync(join(home, ".config/appos/git", cacheFiles()[0]!), "utf8"));
 
 describe("get", () => {
@@ -206,11 +200,9 @@ describe("get", () => {
     expect(got.out.password).toMatch(/^at\./);
     expect(Number(got.out.password_expiry_utc)).toBeGreaterThan(Date.now() / 1000 + 3500);
     const q = as.authorizations.at(-1)!;
-    expect(Object.fromEntries(q)).toMatchObject({ response_type: "code", code_challenge_method: "S256", resource: RESOURCE(), client_id: `dcr_${as.registrations.length}` });
+    // As appOS's own git client (cloud/oauth.ts, APPOS_CLIENTS): it registers nowhere.
+    expect(Object.fromEntries(q)).toMatchObject({ response_type: "code", code_challenge_method: "S256", resource: RESOURCE(), client_id: "appos-git" });
     expect(q.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
-    // It registered itself as git: native, loopback, public.
-    expect(as.registrations.at(-1)).toMatchObject({ appos_via: "git", application_type: "native", redirect_uris: ["http://127.0.0.1/callback"], token_endpoint_auth_method: "none" });
-    expect(as.registrations.at(-1)!.client_name).toMatch(/^git/);
     // Tokens are its own to read, and never printed.
     const dir = join(home, ".config/appos/git");
     expect(statSync(dir).mode & 0o777).toBe(0o700);
@@ -220,16 +212,14 @@ describe("get", () => {
     expect(cacheEntry()).toMatchObject({ resource: RESOURCE(), issuer: as.issuer, access_token: got.out.password });
   });
 
-  it("answers from its cache, registers once per appOS, and keeps one file's tokens apart from another's", async () => {
+  it("answers from its cache, and keeps one file's tokens apart from another's", async () => {
     const first = await signIn();
-    const registered = as.registrations.length;
     const tokens = as.tokens;
     const again = await helper("get", { protocol: "http", host: host(), path: REPO }).done;
     expect(again.out.password).toBe(first.out.password);
     expect(as.tokens).toBe(tokens);
     const other = await signIn("ada/other.git");
     expect(other.out.password).not.toBe(first.out.password);
-    expect(as.registrations.length).toBe(registered);
     expect(cacheFiles()).toHaveLength(2);
   });
 
@@ -425,7 +415,7 @@ describe("erase", () => {
 });
 
 describe("what it never signs in to", () => {
-  it("any host but its own appOS: nothing fetched, registered or opened there, for get and erase alike", async () => {
+  it("any host but its own appOS: nothing fetched or opened there, for get and erase alike", async () => {
     // Another appOS-like server, which must hear nothing.
     let asked = 0;
     const other = createServer((_req, res) => {
@@ -435,14 +425,12 @@ describe("what it never signs in to", () => {
     await new Promise<void>((r) => other.listen(0, "127.0.0.1", r));
     const otherHost = `127.0.0.1:${(other.address() as AddressInfo).port}`;
     try {
-      const registered = as.registrations.length;
       for (const action of ["get", "erase"]) {
         const got = await helper(action, { protocol: "http", host: otherHost, path: REPO, password: "x" }).done;
         expect(got, action).toMatchObject({ code: 0, stdout: "", stderr: "" });
       }
       expect((await helper("get", { protocol: "https", host: "github.com", path: "ada/engine.git" }).done).stdout).toBe("");
       expect(asked).toBe(0);
-      expect(as.registrations.length).toBe(registered);
     } finally {
       other.close();
     }

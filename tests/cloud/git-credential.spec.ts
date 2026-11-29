@@ -2,14 +2,15 @@
 // repository its owner never opened to the web, so only its members reach it. `appos git-setup` points git at the
 // helper; the first clone gets appOS's 401, the helper prints the consent page's URL (no browser here) and waits on
 // its loopback redirect; the person allows it through the consent page's API, as tests/cloud/agent.ts does. Then
-// clone, push and fetch need nothing more. Also: a non-member is refused, a token about to run out is refreshed, and
-// a revoked grant is erased and signed in for again. Same stack as api.spec.ts.
+// clone, push and fetch need nothing more. The helper is appOS's own client (appos-git), so Deny goes back to it.
+// Also: a non-member is refused, a token about to run out is refreshed, and a revoked grant is erased and signed in
+// for again. Same stack as api.spec.ts.
 import { expect, test } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { checkRequest, clientDoc, decide, post, uniq } from "./agent";
+import { checkRequest, decide, post, uniq } from "./agent";
 import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
 
@@ -29,7 +30,6 @@ const bob = `bob-${uniq()}`;
 const carol = `carol-${uniq()}`;
 /** Each person's machine: their own HOME (the helper's tokens, git's global config). */
 const homes: Record<string, string> = {};
-let cimd: string;
 const PUSH_LIMIT = 2 * 1024 * 1024;
 
 test.beforeAll(async () => {
@@ -49,8 +49,6 @@ test.beforeAll(async () => {
   await ownerShell.fetch("/api/cloud/actors");
   url = `${DASHBOARD}/${ada}/Demo%20repo.git`;
   expect((await owner.json(`${repo}/_members`, post({ user: bob, role: "editor" }))).status).toBe(200);
-  // A client metadata document for the helper (APPOS_GIT_CLIENT_ID): what a published one would say.
-  cimd = await clientDoc({ redirect_uris: ["http://127.0.0.1/callback"], application_type: "native", appos_via: "git" }, "appOS git");
   for (const who of [ada, bob, carol]) {
     homes[who] = mkdtempSync(join(tmpdir(), `home-${who}-`));
     // One-time setup on each machine.
@@ -61,14 +59,10 @@ test.afterAll(() => {
   for (const d of [dir, ...Object.values(homes)]) if (d) rmSync(d, { recursive: true, force: true });
 });
 
-/**
- * Stock git on `who`'s machine: their HOME and global config (the setup's), none of this machine's, never prompting,
- * no browser. Bob's helper registers itself (the default); the others name the client document.
- */
+/** Stock git on `who`'s machine: their HOME and global config (the setup's), none of this machine's, never prompting, no browser. */
 function envFor(who: string): NodeJS.ProcessEnv {
-  const { APPOS_GIT_CLIENT_ID: _, ...rest } = process.env;
   return {
-    ...rest,
+    ...process.env,
     HOME: homes[who],
     GIT_CONFIG_GLOBAL: join(homes[who]!, ".gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
@@ -78,7 +72,6 @@ function envFor(who: string): NodeJS.ProcessEnv {
     GIT_AUTHOR_EMAIL: `${who}@example.com`,
     GIT_COMMITTER_NAME: who,
     GIT_COMMITTER_EMAIL: `${who}@example.com`,
-    ...(who === bob ? {} : { APPOS_GIT_CLIENT_ID: cimd }),
   };
 }
 
@@ -133,17 +126,25 @@ async function cloneAllowed(who: string, into: string) {
 
 const tokenFiles = (who: string) => {
   const store = join(homes[who]!, ".config/appos/git");
-  return existsSync(store) ? readdirSync(store).filter((f) => f.endsWith(".json") && f !== "clients.json") : [];
+  return existsSync(store) ? readdirSync(store).filter((f) => f.endsWith(".json")) : [];
 };
 const entryOf = (who: string) => JSON.parse(readFileSync(join(homes[who]!, ".config/appos/git", tokenFiles(who)[0]!), "utf8"));
 
 test("a member clones, pushes and fetches a members-only repository after allowing git once", async () => {
-  // Bob (an editor) clones the empty repository: appOS's 401, the helper's sign-in, his Allow.
+  // Bob (an editor) clones the empty repository: appOS's 401, the helper's sign-in. Deny goes back to git at once.
   const b = join(dir, `bob-${uniq()}`);
-  const checked = await cloneAllowed(bob, b);
-  // The helper registered itself, as git, and the page says so.
-  expect(checked).toMatchObject({ client: { kind: "dcr" }, via: "git", role: "editor", file: { name: "Demo repo" } });
-  expect(checked.client.name).toMatch(/^git/);
+  const denied = git(bob, dir, "clone", url, b);
+  const asked = await checkRequest(await Shell.as(bob), (await denied.page()).search);
+  expect(asked.body).toMatchObject({ client: { id: "appos-git", kind: "appos", name: "git" }, via: "git", role: "editor", file: { name: "Demo repo" } });
+  const back = await decide(await Shell.as(bob), asked.body.request, false);
+  expect(back.searchParams.get("error")).toBe("access_denied");
+  expect((await fetch(back)).status).toBe(200);
+  const r = await denied.done;
+  expect(r.code).not.toBe(0);
+  expect(r.stderr).toContain("appOS didn't sign git in: The person declined.");
+  expect(tokenFiles(bob)).toEqual([]);
+  // Then his Allow.
+  expect(await cloneAllowed(bob, b)).toMatchObject({ client: { kind: "appos" }, via: "git", role: "editor" });
   writeFileSync(join(b, "README.md"), "# Demo\n");
   await quietly(bob, b, "add", ".");
   await quietly(bob, b, "commit", "-qm", "First");
@@ -153,7 +154,7 @@ test("a member clones, pushes and fetches a members-only repository after allowi
 
   // Ada, the owner, on her machine: her own Allow, then a push Bob fetches.
   const a = join(dir, `ada-${uniq()}`);
-  expect(await cloneAllowed(ada, a)).toMatchObject({ client: { kind: "cimd", name: "appOS git" }, via: "git", role: "owner" });
+  expect(await cloneAllowed(ada, a)).toMatchObject({ client: { kind: "appos", name: "git" }, via: "git", role: "owner" });
   expect(readFileSync(join(a, "README.md"), "utf8")).toBe("# Demo\n");
   writeFileSync(join(a, "notes.txt"), "from ada\n");
   await quietly(ada, a, "add", ".");

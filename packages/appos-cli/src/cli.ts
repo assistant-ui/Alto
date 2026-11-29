@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { BOOLEANS, Usage, flag, has, parseArgs, refuseUnknownFlags, usageIn, type Args } from "./args.ts";
-import { SignedOut, auth, discoverIssuer, forgetToken, hostOf, isLoopback } from "./auth.ts";
+import { SignedOut, auth, discoverIssuer, forgetToken, hostOf, isLoopback, signInAt } from "./auth.ts";
 import { attached, boardFor, boardLine, fullKey, severalAttached, type Attached } from "./boards.ts";
 import { BoardClient, Refused } from "./client.ts";
 import { boards, dropSessionState, position, saveBoards, saveSessionState, sessionState, type BoardEntry } from "./config.ts";
@@ -451,10 +451,14 @@ const userName = (user: unknown) => {
   return String(u.name ?? u.email ?? u.sub ?? "?");
 };
 
-/** Signs in with one host: its issuer is looked up again, then the device grant runs on the host's origin. */
-async function login(io: Out, host: string): Promise<void> {
+/**
+ * Signs in with the host of a URL, for the app it names (auth.ts `auth`): the host's issuer is looked up again, then the
+ * device grant runs on the host's origin.
+ */
+async function login(io: Out, url: string): Promise<void> {
+  const host = hostOf(url);
   await discoverIssuer(host);
-  const user = await (await auth(host)).login((authorization) => {
+  const user = await (await auth(url)).login((authorization) => {
     const a = authorization as unknown as Record<string, string | undefined>;
     io.out(`Open ${a.verificationUriComplete ?? a.verification_uri_complete ?? a.verificationUri ?? a.verification_uri} and confirm the code ${a.userCode ?? a.user_code}. Waiting…`);
   });
@@ -462,25 +466,29 @@ async function login(io: Out, host: string): Promise<void> {
 }
 
 /**
- * `work` with the host, signing in first when it says this machine is signed out (as `board attach` does). `human`
- * false: nobody is at a terminal to approve a sign-in (`board connect` in an agent's shell), so it is refused instead.
+ * `work` with a URL's host, signing in first (for its app, `login`) when it says this machine is signed out (as `board
+ * attach` does). `human` false: nobody is at a terminal to approve a sign-in (`board connect` in an agent's shell), so
+ * it is refused instead.
  */
-async function signingIn<T>(io: Out, host: string, work: () => Promise<T>, human = true): Promise<T> {
+async function signingIn<T>(io: Out, url: string, work: () => Promise<T>, human = true): Promise<T> {
   try {
     return await work();
   } catch (error) {
     if (!(error instanceof SignedOut) || !human) throw error;
-    await login(io, host);
+    await login(io, url);
     return work();
   }
 }
 
-/** The hosts a sign-in command is for: the URL's, else those of the attached boards that sign in (`--board`: one). */
+/**
+ * What a sign-in command is for (`signInAt`): the URL given, else the attached boards that sign in (`--board`: one), one
+ * each per host, and on a personal host per app.
+ */
 function hostsFor(args: Args): string[] {
   const raw = args._[0];
   if (raw) {
     try {
-      return [hostOf(raw)];
+      return [signInAt(raw)];
     } catch {
       throw new Usage(`"${raw}" is not a URL.`);
     }
@@ -488,7 +496,7 @@ function hostsFor(args: Args): string[] {
   const wanted = flag(args, "board")?.toUpperCase();
   const entries = Object.entries(boards()).filter(([prefix, entry]) => entry.dev === undefined && (!wanted || prefix === wanted));
   if (wanted && !entries.length) throw new Usage(`No attached board that signs in has the prefix ${wanted}.`);
-  return [...new Set(entries.map(([, entry]) => hostOf(entry.url)))];
+  return [...new Set(entries.map(([, entry]) => signInAt(entry.url)))];
 }
 
 const AFTER_ATTACH = `Next: start Claude Code. With the appos plugin (appos setup puts it in Claude Code; the first attach here
@@ -514,7 +522,7 @@ async function attach(io: Out, args: Args, human = true): Promise<void> {
   const dev = flag(args, "dev-user") ?? (local ? (process.env.BOARD_DEV_USER ?? process.env.USER ?? "me") : undefined);
   const entry = { url, name: "", ...(dev !== undefined && { dev }) };
   const client = new BoardClient(entry, identityOf());
-  let doc = await signingIn(io, hostOf(url), () => client.document(), human);
+  let doc = await signingIn(io, url, () => client.document(), human);
   if (!doc.board) {
     const name = flag(args, "name");
     const prefix = flag(args, "prefix")?.toUpperCase();
@@ -628,7 +636,7 @@ async function inboxCommand(io: Out, args: Args): Promise<number> {
   try {
     info = await client.inboxInfo().catch(async (error: unknown) => {
       if (!(error instanceof SignedOut)) throw error;
-      await login(io, hostOf(url));
+      await login(io, url);
       return client.inboxInfo();
     });
   } catch (error) {
@@ -668,7 +676,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
     try {
       info = await client.workspaceInfo().catch(async (error: unknown) => {
         if (!(error instanceof SignedOut)) throw error;
-        await login(io, hostOf(url));
+        await login(io, url);
         return client.workspaceInfo();
       });
     } catch (error) {
@@ -699,7 +707,7 @@ async function workspaceCommand(io: Out, args: Args): Promise<number> {
         const board = new BoardClient(boardEntry, identityOf());
         const doc = await board.document().catch(async (error: unknown) => {
           if (!(error instanceof SignedOut)) throw error;
-          await login(io, hostOf(linked.url));
+          await login(io, linked.url);
           return board.document();
         });
         if (!doc.board) throw new Error("it isn't set up yet");
@@ -1774,7 +1782,7 @@ async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolea
       await attach({ ...io, out: (text) => void (text !== AFTER_ATTACH && !text.startsWith("\nIts routing rule") && io.out(text)) }, { _: [raw], flags: {} }, human);
     } catch (error) {
       if (!(error instanceof SignedOut)) throw error;
-      io.err(signInFirst(new URL(raw).origin));
+      io.err(signInFirst(signInAt(raw)));
       return 2;
     }
   }
@@ -1793,12 +1801,12 @@ async function connecting(io: Out, args: Args, human: boolean, fromSkill: boolea
   const out: string[] = [];
   for (const [i, error] of reads.entries()) {
     if (!(error instanceof SignedOut)) continue;
-    const host = hostOf(boardsHere[i]!.entry.url);
-    if (human) await login(io, host);
-    else out.push(host);
+    const url = boardsHere[i]!.entry.url;
+    if (human) await login(io, url);
+    else out.push(signInAt(url));
   }
-  for (const host of new Set(out)) io.err(signInFirst(host));
-  boardsHere = boardsHere.filter((b) => !out.includes(hostOf(b.entry.url)));
+  for (const at of new Set(out)) io.err(signInFirst(at));
+  boardsHere = boardsHere.filter((b) => !out.includes(signInAt(b.entry.url)));
   if (!boardsHere.length) return 2;
   // How this session hears the board, by its harness and what already brings it the board (connect.ts hearingOf): the
   // board plugin's monitor or Stop hook when the plugin is in the session (its SessionStart noted it, join.ts).
@@ -2033,7 +2041,7 @@ async function run(command: string, args: Args, io: Out, argv: string[] = [comma
       for (const host of hosts) {
         // Without a URL, a host already signed in is left as it is.
         const user = args._[0] ? undefined : await (await auth(host)).whoami();
-        if (user) io.out(`Already signed in to ${host} as ${userName(user)}. To sign in again: board login ${host}`);
+        if (user) io.out(`Already signed in to ${hostOf(host)} as ${userName(user)}. To sign in again: board login ${host}`);
         else await login(io, host);
       }
       return 0;
@@ -2042,7 +2050,7 @@ async function run(command: string, args: Args, io: Out, argv: string[] = [comma
       const hosts = hostsFor(args);
       for (const host of hosts) {
         await (await auth(host)).logout();
-        for (const entry of Object.values(boards())) if (hostOf(entry.url) === host) forgetToken(entry);
+        for (const entry of Object.values(boards())) if (signInAt(entry.url) === host) forgetToken(entry);
         io.out(`Signed out of ${host}.`);
       }
       if (!hosts.length) io.out("No attached board signs in here.");

@@ -81,7 +81,7 @@ import { ShareRoom, shareRoute } from "./share";
 import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "./agents";
 import { OAuthClients } from "./oauth-clients";
 import { oauthRoute } from "./oauth-routes";
-import { OAUTH, capRole, parseResource, parseResourcePath, resourceMetadataUrl, underResource, type Via as OAuthVia } from "./oauth";
+import { OAUTH, capRole, parseResource, parseResourcePath, resourceMetadataUrl, underResource, type ClientKind, type Via as OAuthVia } from "./oauth";
 import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, lowered, makeLink, newLinkId, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { HookRelay, relayRoute } from "./relay";
@@ -1115,7 +1115,7 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /** The consent page's Allow, for this Workspace's person. Grants that made room end with their files. */
-  async consent(input: { user: string; client: string; name: string; kind: "cimd" | "dcr"; via: "mcp" | "cli"; resource: string; redirect: string; challenge: string }): Promise<{ grant: string; secret: string }> {
+  async consent(input: { user: string; client: string; name: string; kind: ClientKind; via: "mcp" | "cli"; resource: string; redirect: string; challenge: string }): Promise<{ grant: string; secret: string }> {
     const { evicted, ...made } = await this.#grants().consent({ ...input, role: "owner" });
     for (const g of evicted) await this.#ended(g);
     log("agent-consent", { workspace: true, via: input.via, kind: input.kind });
@@ -1178,7 +1178,7 @@ export class Workspace extends DurableObject<Env> {
   }
 
   /** The agent a person attaches a file to: a live, redeemed grant here, or undefined. */
-  agent(id: string): { id: string; client: string; name: string; kind: "cimd" | "dcr"; resource: string } | undefined {
+  agent(id: string): { id: string; client: string; name: string; kind: ClientKind; resource: string } | undefined {
     const g = this.#grants().list().find((a) => a.id === id);
     return g && { id: g.id, client: g.client, name: g.name, kind: g.kind, resource: g.resource };
   }
@@ -2974,7 +2974,7 @@ export class AppRunner extends DurableObject<Env> {
     user: string;
     client: string;
     name: string;
-    kind: "cimd" | "dcr";
+    kind: ClientKind;
     via: OAuthVia;
     resource: string;
     redirect: string;
@@ -3074,7 +3074,7 @@ export class AppRunner extends DurableObject<Env> {
    * with no role here, a file in Trash, and a build that serves no MCP (appos.mcp). Answers the linked grant and what
    * the workspace shows of the file.
    */
-  async platformAgentLink(input: { app: string; className: string; user: string; client: string; name: string; kind: "cimd" | "dcr"; resource: string; workspace: string }): Promise<{ grant: string; role: Role; name: string } | AgentRefusal> {
+  async platformAgentLink(input: { app: string; className: string; user: string; client: string; name: string; kind: ClientKind; resource: string; workspace: string }): Promise<{ grant: string; role: Role; name: string } | AgentRefusal> {
     const meta = this.#agentFile(input.app, input.className);
     const role = meta && this.#roleNow(input.user);
     if (!meta || !role) return { error: "no-file", description: "You don't have access to this file." };
@@ -3972,7 +3972,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       return (await ws.revoke(str("id"), unreachable)) ? json({ revoked: str("id") }) : fail("no-agent", "No such agent in your workspace.", 404);
     }
     if (path !== "/workspace/files" || (request.method !== "POST" && request.method !== "DELETE")) return fail("not-found", "Not found", 404);
-    const agent: { id: string; client: string; name: string; kind: "cimd" | "dcr"; resource: string } | undefined = await ws.agent(str("agent"));
+    const agent: { id: string; client: string; name: string; kind: ClientKind; resource: string } | undefined = await ws.agent(str("agent"));
     if (!agent) return fail("no-agent", "No such agent in your workspace.", 404);
     const app = str("app");
     const ref = parseLiveWorkerId(str("id"));

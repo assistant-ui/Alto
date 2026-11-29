@@ -1,0 +1,800 @@
+// Files (01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
+// file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app.
+// The owner renames, moves, shares and deletes a file; Delete moves it to its host's Trash where it has one.
+// It reads only what appos.files.*() gives, which the shell gives this app alone, and never a file's data.
+// Drawn with appos-ui, as nomOS and the Board are.
+import "./styles.css";
+import { appos, CloudError, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "appos-client";
+import {
+  Button,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+  Input,
+  SEGMENT,
+  SEGMENT_ON,
+  SEGMENTS,
+} from "appos-ui";
+import { ArrowUpDown, Cloud, Ellipsis, FilePlus, Folder, FolderPlus, LayoutGrid, List, Monitor, Server, Trash2, Users } from "lucide-react";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { createRoot } from "react-dom/client";
+import { daysLeft, fileMeta, formatSize, hostMeta, hostTiles, itemsIn, moveTargets, ownsFile, pathTo, where, ago, type SortBy } from "./group";
+
+type View = { level: "hosts" } | { level: "host"; host: string; folder: string } | { level: "trash"; host: string };
+type Item = { label: string; run: () => void; danger?: boolean };
+/** A question in the dialog: a name to type, a folder to pick, or a yes (Cancel first). */
+type Ask = { title: string; text?: string; name?: string; targets?: { id: string; path: string }[]; action: string; danger?: boolean };
+
+const touch = matchMedia("(hover: none)").matches;
+const pref = (k: string, d: string) => {
+  try {
+    return localStorage.getItem(`files:${k}`) ?? d;
+  } catch {
+    return d;
+  }
+};
+const keep = (k: string, v: string) => {
+  try {
+    localStorage.setItem(`files:${k}`, v);
+  } catch {
+    // Private window: not kept.
+  }
+};
+
+let index: FileIndex | undefined;
+let trash: TrashedFile[] = [];
+let view: View = { level: "hosts" };
+let layout: "grid" | "list" = pref("layout", "grid") === "list" ? "list" : "grid";
+let sort: SortBy = pref("sort", "name") === "date" ? "date" : "name";
+let selected = "";
+let status = "";
+/**
+ * The last menu: where it hangs, its items, and what takes focus back when it closes; `n` makes each one a menu of its
+ * own, opened where it was asked for. Kept while it closes, so it fades out where it was.
+ */
+let menu: { n: number; open: boolean; x: number; y: number; items: Item[]; back?: HTMLElement } | undefined;
+/** The question in the dialog, and what takes focus back when it's answered. */
+let asking: (Ask & { answer: (value: string | null) => void; back?: HTMLElement }) | undefined;
+/** The folder (or crumb, or pane) a dragged file is over. */
+let over = "";
+
+/** What the page shows. A new object on every change, which redraws it. */
+const snapshot = () => ({ index, trash, view, layout, sort, selected, status, menu, asking, over });
+let shown = snapshot();
+const redraws = new Set<() => void>();
+function redraw() {
+  // A host or folder that went away: up to what's still there.
+  if (view.level !== "hosts" && index && !hostOf(view.host)) view = { level: "hosts" };
+  if (view.level === "host" && index && view.folder) {
+    const { host, folder } = view;
+    if (!index.folders.some((f) => f.host === host && f.id === folder)) view = { level: "host", host, folder: "" };
+  }
+  shown = snapshot();
+  for (const r of redraws) r();
+}
+
+const hostOf = (id: string) => index?.hosts.find((h) => h.id === id);
+const say = (text: string) => ((status = text), redraw());
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// --- The dialog: one at a time, Cancel first.
+
+function ask(a: Ask): Promise<string | null> {
+  return new Promise((answer) => {
+    // Asked from a menu: focus goes back to what the menu was for.
+    const active = document.activeElement as HTMLElement | null;
+    asking = { ...a, answer, back: (active?.closest("[role=menu]") ? menu?.back : active) ?? undefined };
+    redraw();
+  });
+}
+function answer(value: string | null) {
+  const a = asking;
+  asking = undefined;
+  redraw();
+  a?.answer(value);
+}
+
+const askName = async (title: string, value: string, action: string) => (await ask({ title, name: value, action }))?.trim() || null;
+const confirmIt = async (title: string, text: string, action: string) => (await ask({ title, text, action, danger: true })) !== null;
+const moveDialog = (host: string, name: string, except?: string) => (index ? ask({ title: `Move ${name}`, targets: moveTargets(index, host, except), action: "Move" }) : Promise.resolve(null));
+
+// --- The menu.
+
+function openMenu(x: number, y: number, items: Item[], back?: HTMLElement) {
+  menu = { n: (menu?.n ?? 0) + 1, open: true, x: Math.max(8, x), y: Math.max(8, y), items, back };
+  redraw();
+}
+function closeMenu() {
+  if (!menu?.open) return;
+  menu = { ...menu, open: false };
+  redraw();
+}
+
+// --- What each thing does.
+
+async function run(fn: () => Promise<unknown>, failing: string) {
+  try {
+    await fn();
+    say("");
+  } catch (e) {
+    say(`${failing}: ${why(e)}`);
+  }
+  await load();
+}
+
+function openFile(f: IndexedFile) {
+  appos.files.openInApp(f.key).catch((e: Error) => say(`Couldn't open ${f.title}: ${e.message}`));
+}
+
+async function renameFile(f: IndexedFile) {
+  const name = await askName(`Rename ${f.title}`, f.title, "Rename");
+  if (name && name !== f.title) await run(() => appos.files.rename(f.key, name), `Couldn't rename ${f.title}`);
+}
+
+async function moveFile(f: IndexedFile) {
+  const to = await moveDialog(f.host, f.title);
+  if (to !== null && to !== (f.folder ?? "")) await run(() => appos.files.move(f.key, to), `Couldn't move ${f.title}`);
+}
+
+async function deleteFile(f: IndexedFile) {
+  const host = hostOf(f.host);
+  const mine = f.role === "owner" || (!f.role && f.host === "device");
+  if (!mine && f.role) {
+    // Someone else's: it leaves this view, and stays theirs.
+    return run(() => appos.files.delete(f.key), `Couldn't remove ${f.title}`);
+  }
+  const ok = host?.trash
+    ? await confirmIt(`Move ${f.title} to Trash?`, `It's deleted for good after 30 days. Until then it's in Trash on ${host.label}, and nobody can open it.`, "Move to Trash")
+    : await confirmIt(`Delete ${f.title}?`, f.host === "device" ? "Its data on this device is deleted. This can't be undone." : `It's deleted from ${host?.label ?? f.hostLabel} for everyone who has access. This can't be undone.`, "Delete");
+  if (ok) await run(() => appos.files.delete(f.key), `Couldn't delete ${f.title}`);
+}
+
+/** Copies a file's address; it opens for whoever the file is shared with. Where the clipboard is refused, it shows it. */
+async function copyLink(f: IndexedFile) {
+  try {
+    await navigator.clipboard.writeText(f.url!);
+    say(`Link to ${f.title} copied. It opens for people the file is shared with.`);
+  } catch {
+    say(f.url!);
+  }
+}
+
+function fileItems(f: IndexedFile): Item[] {
+  if (!index) return [];
+  const owner = ownsFile(index, f);
+  return [
+    { label: `Open in ${f.app.name}`, run: () => openFile(f) },
+    ...(owner || (f.host === "device" && !f.workspace) ? [{ label: "Rename…", run: () => void renameFile(f) }] : []),
+    ...(owner && index.folders.some((x) => x.host === f.host) ? [{ label: "Move to…", run: () => void moveFile(f) }] : []),
+    ...(f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Share…", run: () => void appos.files.share(f.key).catch((e: Error) => say(e.message)) }] : []),
+    ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
+    ...(f.openWeb ? [{ label: "Close to the web", run: () => void run(() => appos.files.closeOpenWeb(f.key), `Couldn't close ${f.title}`) }] : []),
+    {
+      label: f.role && f.role !== "owner" ? "Remove from Files" : hostOf(f.host)?.trash && !f.install ? "Move to Trash" : f.install ? "Remove from Files" : "Delete…",
+      danger: true,
+      run: () => void deleteFile(f),
+    },
+  ];
+}
+
+function folderItems(host: string, d: IndexedFolder): Item[] {
+  return [
+    { label: "Open", run: () => go({ level: "host", host, folder: d.id }) },
+    {
+      label: "Rename…",
+      run: async () => {
+        const name = await askName(`Rename ${d.name}`, d.name, "Rename");
+        if (name && name !== d.name) await run(() => appos.files.folders.rename(host, d.id, name), `Couldn't rename ${d.name}`);
+      },
+    },
+    {
+      label: "Move to…",
+      run: async () => {
+        const to = await moveDialog(host, d.name, d.id);
+        if (to !== null && to !== d.parent) await run(() => appos.files.folders.move(host, d.id, to), `Couldn't move ${d.name}`);
+      },
+    },
+    { label: "Delete", danger: true, run: () => void run(() => appos.files.folders.delete(host, d.id), `Couldn't delete ${d.name}`) },
+  ];
+}
+
+async function newFolder(host: string, parent: string) {
+  const name = await askName("New folder", "untitled folder", "Create");
+  if (name) await run(() => appos.files.folders.create(host, name, parent), "Couldn't make the folder");
+}
+
+async function emptyTrash() {
+  const n = trash.length;
+  if (!(await confirmIt("Empty Trash?", `${n} ${n === 1 ? "file is" : "files are"} deleted for good, for everyone who had access. This can't be undone.`, "Empty Trash"))) return;
+  await run(() => appos.files.emptyTrash(), "Couldn't empty Trash");
+  await loadTrash();
+}
+
+function go(next: View) {
+  view = next;
+  selected = "";
+  if (menu?.open) menu = { ...menu, open: false };
+  if (next.level === "trash") void loadTrash();
+  redraw();
+}
+
+function up() {
+  if (view.level === "trash") go({ level: "host", host: view.host, folder: "" });
+  else if (view.level === "host" && view.folder) {
+    const folder = view.folder;
+    go({ level: "host", host: view.host, folder: index?.folders.find((f) => f.id === folder)?.parent ?? "" });
+  } else if (view.level === "host") go({ level: "hosts" });
+}
+
+function setLayout(l: "grid" | "list") {
+  layout = l;
+  keep("layout", l);
+  redraw();
+}
+
+function setSort(s: SortBy) {
+  sort = s;
+  keep("sort", s);
+  redraw();
+}
+
+// --- Dragging a file or folder onto a folder (or a crumb, or the open folder's empty space).
+
+const DRAG = "application/x-appos-file";
+
+/** What makes `node` take a dragged file or folder into `folder`; `id` names it while one is over it. */
+function dropProps(id: string, host: string, folder: string) {
+  return {
+    onDragOver: (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes(DRAG)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (over !== id) ((over = id), redraw());
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (over === id && !e.currentTarget.contains(e.relatedTarget as Node | null)) ((over = ""), redraw());
+    },
+    onDrop: (e: React.DragEvent) => {
+      over = "";
+      redraw();
+      const raw = e.dataTransfer.getData(DRAG);
+      if (!raw) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { kind, key } = JSON.parse(raw) as { kind: "file" | "folder"; key: string };
+      if (kind === "file") void run(() => appos.files.move(key, folder), "Couldn't move it");
+      else if (key !== folder) void run(() => appos.files.folders.move(host, key, folder), "Couldn't move the folder");
+    },
+  };
+}
+const dragProps = (kind: "file" | "folder", key: string) => ({
+  draggable: true,
+  onDragStart: (e: React.DragEvent) => e.dataTransfer.setData(DRAG, JSON.stringify({ kind, key })),
+});
+const DROP = "ring-2 ring-inset ring-brand/60";
+
+// --- Drawing
+
+/** An icon: big on a tile, small on a list row. */
+const ICON = "size-6 group-data-[layout=grid]/pane:size-11";
+
+function AppIcon({ name, icon }: { name: string; icon?: string }) {
+  if (icon) return <img className={cn(ICON, "rounded-md object-cover group-data-[layout=grid]/pane:rounded-surface")} src={icon} alt="" />;
+  return (
+    <span aria-hidden className={cn(ICON, "grid place-items-center rounded-md bg-muted-foreground text-11 text-background group-data-[layout=grid]/pane:rounded-surface group-data-[layout=grid]/pane:text-xl")}>
+      {name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+function HostIcon({ id }: { id: string }) {
+  const Icon = id === "device" ? Monitor : id === "cloud" ? Cloud : Server;
+  return <Icon aria-hidden strokeWidth={1.25} className={cn(ICON, "text-muted-foreground")} />;
+}
+
+const FolderIcon = () => <Folder aria-hidden strokeWidth={1.25} className={cn(ICON, "fill-brand/10 text-brand")} />;
+
+function SharedMark({ f }: { f: IndexedFile }) {
+  if (!f.shared) return null;
+  const label = f.role && f.role !== "owner" ? "Shared with you" : where(f) === "shared by link" ? "Shared by link" : "Shared";
+  return (
+    <span role="img" aria-label={label} title={label} className="inline-grid shrink-0 text-muted-foreground">
+      <Users className="size-3.5" />
+    </span>
+  );
+}
+
+/** Where a menu hangs from: a point on the page, as the menu's trigger takes it. */
+function MenuPoint({ x, y, ref, ...props }: { x: number; y: number; ref?: React.Ref<HTMLSpanElement> } & React.HTMLAttributes<HTMLSpanElement>) {
+  return createPortal(<span ref={ref} {...props} aria-hidden className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />, document.body);
+}
+
+/** One thing in the pane: selects on click, opens on double-click (a tap on touch), menu on right-click or "…". */
+function Entry(p: { id: string; label: string; icon: ReactNode; meta: string; cols: string[]; open: () => void; items: () => Item[]; extra?: ReactNode; ext?: string; selected: boolean; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
+  const { id, label, icon, meta, cols, open, items, extra, ext, selected: on, className, ...rest } = p;
+  const menuAt = (x: number, y: number, back: HTMLElement) => openMenu(x, y, items(), back);
+  return (
+    <div
+      {...rest}
+      role="option"
+      tabIndex={0}
+      aria-selected={on}
+      data-selected={on}
+      className={cn(
+        "group/item relative cursor-default rounded-surface outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50 hover:bg-foreground/[0.04] data-[selected=true]:bg-foreground/[0.07]",
+        "group-data-[layout=grid]/pane:grid group-data-[layout=grid]/pane:content-start group-data-[layout=grid]/pane:justify-items-center group-data-[layout=grid]/pane:gap-2 group-data-[layout=grid]/pane:px-2 group-data-[layout=grid]/pane:pt-4 group-data-[layout=grid]/pane:pb-3 group-data-[layout=grid]/pane:text-center",
+        "group-data-[layout=list]/pane:grid group-data-[layout=list]/pane:min-h-row group-data-[layout=list]/pane:grid-cols-subgrid group-data-[layout=list]/pane:col-span-full group-data-[layout=list]/pane:items-center group-data-[layout=list]/pane:rounded-control group-data-[layout=list]/pane:px-2 group-data-[layout=list]/pane:py-1",
+        className,
+      )}
+      onClick={(e) => {
+        if (touch) return open();
+        selected = id;
+        redraw();
+        e.currentTarget.focus();
+      }}
+      onDoubleClick={open}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter") open();
+        else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) items().find((i) => i.danger)?.run();
+        else if (e.key === "F2") items().find((i) => i.label === "Rename…")?.run();
+        else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+          e.preventDefault();
+          const r = e.currentTarget.getBoundingClientRect();
+          menuAt(r.left + 16, r.top + 16, e.currentTarget);
+        }
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        menuAt(e.clientX, e.clientY, e.currentTarget);
+      }}
+    >
+      <span className="grid shrink-0 place-items-center">{icon}</span>
+      <span className="grid w-full min-w-0 group-data-[layout=grid]/pane:justify-items-center">
+        <span className="flex max-w-full min-w-0 items-center gap-1 group-data-[layout=grid]/pane:justify-center">
+          {/* The extension is the app's, for show: dimmed, never part of the name. */}
+          <span className="truncate text-13 font-medium group-data-[layout=grid]/pane:line-clamp-2 group-data-[layout=grid]/pane:whitespace-normal group-data-[layout=grid]/pane:break-words">
+            {label}
+            {ext && <span className="font-normal text-muted-foreground">.{ext}</span>}
+          </span>
+          {extra}
+        </span>
+        {meta && <span className="max-w-full truncate text-meta text-muted-foreground group-data-[layout=list]/pane:hidden max-sm:group-data-[layout=list]/pane:block">{meta}</span>}
+      </span>
+      {cols.map((c, i) => (
+        <span key={i} className="hidden truncate text-meta text-muted-foreground group-data-[layout=list]/pane:block max-sm:group-data-[layout=list]/pane:hidden">
+          {c}
+        </span>
+      ))}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`More for ${label}`}
+        className="text-muted-foreground opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 group-data-[selected=true]/item:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 group-data-[layout=grid]/pane:absolute group-data-[layout=grid]/pane:top-1 group-data-[layout=grid]/pane:right-1"
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = e.currentTarget.getBoundingClientRect();
+          menuAt(r.left, r.bottom, e.currentTarget);
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <Ellipsis />
+      </Button>
+    </div>
+  );
+}
+
+function Crumbs({ v }: { v: typeof shown }) {
+  const crumb = (label: string, to: View | undefined, drop?: { host: string; folder: string }) => {
+    if (!to)
+      return (
+        <span key={`here:${label}`} aria-current="page" className="truncate px-1.5 font-semibold">
+          {label}
+        </span>
+      );
+    const id = drop ? `crumb:${drop.folder}` : "";
+    return (
+      <Button key={`${label}:${JSON.stringify(to)}`} variant="ghost" size="sm" className={cn("min-w-0 px-1.5 text-body text-muted-foreground", v.over === id && id && DROP)} onClick={() => go(to)} {...(drop && dropProps(id, drop.host, drop.folder))}>
+        <span className="truncate">{label}</span>
+      </Button>
+    );
+  };
+  const sep = (i: number) => (
+    <span key={`sep${i}`} aria-hidden className="text-muted-foreground/70">
+      ›
+    </span>
+  );
+  const parts: ReactNode[] = [];
+  const view = v.view;
+  if (view.level === "hosts") parts.push(crumb("Files", undefined));
+  else {
+    const host = hostOf(view.host);
+    parts.push(crumb("Files", { level: "hosts" }), sep(0));
+    if (view.level === "trash") parts.push(crumb(host?.label ?? view.host, { level: "host", host: view.host, folder: "" }), sep(1), crumb("Trash", undefined));
+    else {
+      const at = view.host;
+      const path = v.index ? pathTo(v.index, at, view.folder) : [];
+      parts.push(crumb(host?.label ?? at, path.length ? { level: "host", host: at, folder: "" } : undefined, { host: at, folder: "" }));
+      path.forEach((p, i) => parts.push(sep(i + 1), crumb(p.name, i < path.length - 1 ? { level: "host", host: at, folder: p.id } : undefined, { host: at, folder: p.id })));
+    }
+  }
+  return (
+    <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-0.5 text-body max-sm:min-h-bar max-sm:basis-full">
+      {parts}
+    </nav>
+  );
+}
+
+/** A tool in the bar: its icon, and its name beside it on a wide screen. */
+function Tool({ label, icon, onClick }: { label: string; icon: ReactNode; onClick: () => void }) {
+  return (
+    <Button variant="ghost" size="sm" aria-label={label} title={label} onClick={onClick} className="max-sm:size-control max-sm:px-0">
+      {icon}
+      <span className="max-sm:hidden">{label}</span>
+    </Button>
+  );
+}
+
+function Tools({ v }: { v: typeof shown }) {
+  const view = v.view;
+  const out: ReactNode[] = [];
+  if (view.level === "host") {
+    const host = hostOf(view.host);
+    // New file: the shell's New dialog, here; the user picks the app, and it opens there.
+    if (view.host !== "device") out.push(<Tool key="new" label="New file" icon={<FilePlus />} onClick={() => void run(() => appos.files.newFile(view.host, view.folder), "Couldn't make the file")} />);
+    if (host?.folders) out.push(<Tool key="folder" label="New folder" icon={<FolderPlus />} onClick={() => void newFolder(view.host, view.folder)} />);
+    if (host?.trash)
+      out.push(
+        <Button key="trash" variant="ghost" size="icon-sm" aria-label="Trash" title="Trash" onClick={() => go({ level: "trash", host: view.host })}>
+          <Trash2 />
+        </Button>,
+      );
+    out.push(
+      <DropdownMenu key="sort">
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="Sort by" title="Sort by">
+            <ArrowUpDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto">
+          <DropdownMenuRadioGroup value={v.sort} onValueChange={(s) => setSort(s === "date" ? "date" : "name")}>
+            <DropdownMenuRadioItem value="name">Name</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="date">Date opened</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+  }
+  if (view.level === "trash" && v.trash.length)
+    out.push(
+      <Button key="empty" variant="ghost" size="sm" onClick={() => void emptyTrash()}>
+        Empty Trash
+      </Button>,
+    );
+  if (view.level !== "trash")
+    out.push(
+      <div key="view" role="group" aria-label="View" className={cn(SEGMENTS, "ml-1")}>
+        {(
+          [
+            ["grid", "Icons", LayoutGrid],
+            ["list", "List", List],
+          ] as const
+        ).map(([l, label, Icon]) => (
+          <button key={l} type="button" aria-label={label} title={label} aria-pressed={v.layout === l} className={cn(SEGMENT, "px-1.5 pointer-coarse:px-2", v.layout === l && SEGMENT_ON)} onClick={() => setLayout(l)}>
+            <Icon className="size-4" />
+          </button>
+        ))}
+      </div>,
+    );
+  return <div className="flex shrink-0 items-center gap-0.5 max-sm:pb-1.5">{out}</div>;
+}
+
+function Hosts({ v }: { v: typeof shown }) {
+  return hostTiles(v.index!).map((h) => {
+    const open = () => go({ level: "host", host: h.id, folder: "" });
+    return (
+      <Entry
+        key={h.id}
+        id={`host:${h.id}`}
+        label={h.label}
+        icon={<HostIcon id={h.id} />}
+        meta={hostMeta(h)}
+        cols={[String(h.count), h.size !== undefined ? formatSize(h.size) : ""]}
+        selected={v.selected === `host:${h.id}`}
+        open={open}
+        items={() => [{ label: "Open", run: open }, ...(h.trash ? [{ label: "Open Trash", run: () => go({ level: "trash", host: h.id }) }] : [])]}
+      />
+    );
+  });
+}
+
+function Host({ v, view }: { v: typeof shown; view: Extract<View, { level: "host" }> }) {
+  const index = v.index!;
+  const { folders, files } = itemsIn(index, view.host, view.folder, v.sort);
+  if (!folders.length && !files.length) {
+    const host = hostOf(view.host);
+    return <Empty>{view.folder ? "This folder is empty." : host?.id === "device" ? "No files on this device." : `No files on ${host?.label ?? view.host} yet.`}</Empty>;
+  }
+  return (
+    <>
+      {folders.map((d) => (
+        <Entry
+          key={d.id}
+          id={`folder:${d.id}`}
+          label={d.name}
+          icon={<FolderIcon />}
+          meta="Folder"
+          cols={["Folder", "", ""]}
+          selected={v.selected === `folder:${d.id}`}
+          open={() => go({ level: "host", host: view.host, folder: d.id })}
+          items={() => folderItems(view.host, d)}
+          className={cn(v.over === `folder:${d.id}` && DROP)}
+          {...dragProps("folder", d.id)}
+          {...dropProps(`folder:${d.id}`, view.host, d.id)}
+        />
+      ))}
+      {files.map((f) => (
+        <Entry
+          key={f.key}
+          id={f.key}
+          label={f.title}
+          ext={f.app.ext}
+          icon={<AppIcon name={f.app.name} icon={f.app.icon} />}
+          meta={fileMeta(f)}
+          cols={[f.app.name, f.size !== undefined ? formatSize(f.size) : "", f.at !== undefined ? ago(f.at) : ""]}
+          extra={<SharedMark f={f} />}
+          selected={v.selected === f.key}
+          open={() => openFile(f)}
+          items={() => fileItems(f)}
+          {...(ownsFile(index, f) && dragProps("file", f.key))}
+        />
+      ))}
+    </>
+  );
+}
+
+function Trash({ v }: { v: typeof shown }) {
+  if (!v.trash.length) return <Empty>Trash is empty.</Empty>;
+  return v.trash.map((t) => {
+    const left = daysLeft(t.purgeAt);
+    return (
+      <div key={t.key} className="grid min-h-row grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-control px-2 py-1.5 max-sm:grid-cols-[1.5rem_minmax(0,1fr)]">
+        <AppIcon name={t.app.name} icon={t.app.icon} />
+        <span className="grid min-w-0">
+          <span className="truncate text-13 font-medium">{t.title}</span>
+          <span className="truncate text-meta text-muted-foreground">{`${t.app.name} · deleted ${ago(t.deleted)} · gone for good in ${left} ${left === 1 ? "day" : "days"}`}</span>
+        </span>
+        <span className="flex gap-1.5 max-sm:col-start-2">
+          <Button variant="outline" size="sm" onClick={() => void run(() => appos.files.restore(t.key), `Couldn't restore ${t.title}`).then(loadTrash)}>
+            Restore
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={async () => {
+              if (!(await confirmIt(`Delete ${t.title} forever?`, "It's deleted for good, for everyone who had access. This can't be undone.", "Delete forever"))) return;
+              await run(() => appos.files.purge(t.key), `Couldn't delete ${t.title}`);
+              await loadTrash();
+            }}
+          >
+            Delete forever
+          </Button>
+        </span>
+      </div>
+    );
+  });
+}
+
+const Empty = ({ children }: { children: ReactNode }) => <p className="col-span-full pt-6 text-center text-muted-foreground">{children}</p>;
+
+function Pane({ v }: { v: typeof shown }) {
+  if (!v.index) return null;
+  const view = v.view;
+  const level = view.level;
+  const listView = v.layout === "list" && level !== "trash";
+  const heads = level === "hosts" ? ["Files", "Size"] : ["Kind", "Size", "Opened"];
+  // The list's columns: icon, name, then each column, then "…" (the name alone between them on a phone).
+  const cols = level === "hosts" ? "grid-cols-[1.5rem_minmax(0,1fr)_5rem_5rem_auto]" : "grid-cols-[1.5rem_minmax(0,1fr)_8.75rem_5rem_5rem_auto]";
+  const newFolderMenu = (e: React.MouseEvent) => {
+    if (view.level !== "host" || !hostOf(view.host)?.folders) return;
+    e.preventDefault();
+    const { host, folder } = view;
+    openMenu(e.clientX, e.clientY, [{ label: "New folder", run: () => void newFolder(host, folder) }]);
+  };
+  return (
+    <div
+      role="listbox"
+      aria-label={level === "hosts" ? "Hosts" : level === "trash" ? "Trash" : "Files"}
+      data-layout={level === "trash" ? "trash" : v.layout}
+      className={cn(
+        "group/pane min-h-50 content-start rounded-surface",
+        listView ? cn("grid gap-x-3", cols, "max-sm:grid-cols-[1.5rem_minmax(0,1fr)_auto]") : level === "trash" ? "grid gap-0.5" : "grid grid-cols-[repeat(auto-fill,minmax(8.25rem,1fr))] gap-2 max-sm:grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))]",
+        v.over === "pane" && DROP,
+      )}
+      // Right-click on the empty part of a folder: New folder.
+      onContextMenu={newFolderMenu}
+      {...(view.level === "host" && dropProps("pane", view.host, view.folder))}
+    >
+      {listView && (
+        <div aria-hidden className="col-span-full grid h-subbar grid-cols-subgrid items-center border-b px-2 text-meta text-muted-foreground">
+          <span />
+          <span>Name</span>
+          {heads.map((c) => (
+            <span key={c} className="max-sm:hidden">
+              {c}
+            </span>
+          ))}
+        </div>
+      )}
+      {level === "hosts" ? <Hosts v={v} /> : level === "trash" ? <Trash v={v} /> : <Host v={v} view={view} />}
+    </div>
+  );
+}
+
+function AskDialog({ a }: { a: NonNullable<typeof shown.asking> | undefined }) {
+  return (
+    <Dialog open={!!a} onOpenChange={(open) => !open && answer(null)}>
+      {a && (
+        <DialogContent
+          showCloseButton={false}
+          {...(!a.text && { "aria-describedby": undefined })}
+          // Back to what it was asked from (an item, a tool), so the keyboard carries on from there.
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (a.back?.isConnected) a.back.focus();
+          }}
+        >
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const field = e.currentTarget.elements.namedItem("value") as HTMLInputElement | HTMLSelectElement | null;
+              answer(field ? field.value : "");
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>{a.title}</DialogTitle>
+              {a.text && <DialogDescription>{a.text}</DialogDescription>}
+            </DialogHeader>
+            {a.name !== undefined && <Input name="value" onFocus={(e) => e.currentTarget.select()} defaultValue={a.name} aria-label="Name" maxLength={120} required autoComplete="off" className="h-control-lg" />}
+            {a.targets && (
+              <select
+                name="value"
+                aria-label="Move to"
+                className="h-control-lg w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+              >
+                {a.targets.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.path}
+                  </option>
+                ))}
+              </select>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => answer(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant={a.danger ? "destructive" : "default"}>
+                {a.action}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      )}
+    </Dialog>
+  );
+}
+
+/**
+ * The menu for an item or the pane. Not modal: a right-click or a "…" elsewhere opens that one's menu at once, where it
+ * was asked for (each is its own menu, by `n`), and the menu stands just below the pointer, so letting go of the
+ * button picks nothing.
+ */
+function Menu({ m }: { m: typeof shown.menu }) {
+  if (!m) return null;
+  return (
+    <DropdownMenu key={m.n} modal={false} open={m.open} onOpenChange={(open) => !open && closeMenu()}>
+      <DropdownMenuTrigger asChild>
+        <MenuPoint x={m.x} y={m.y} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        className="w-auto min-w-44"
+        // Back to the thing the menu was for, unless an item opened the dialog (which takes focus itself) or another
+        // menu took its place (focus there would close it).
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          if (!asking && menu?.n === m.n && m.back?.isConnected) m.back.focus();
+        }}
+      >
+        {m.items.map((i) => (
+          <DropdownMenuItem key={i.label} variant={i.danger ? "destructive" : "default"} onSelect={() => i.run()}>
+            {i.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const subscribe = (r: () => void) => (redraws.add(r), () => void redraws.delete(r));
+
+function Files() {
+  const v = useSyncExternalStore(subscribe, () => shown);
+  return (
+    <div className="min-h-dvh text-body">
+      <header className="sticky top-0 z-10 border-b bg-background pt-[env(safe-area-inset-top)]">
+        {/* On a phone the tools go under the path, so the path reads in full. */}
+        <div className="mx-auto flex h-bar max-w-5xl items-center gap-2 px-gutter max-sm:h-auto max-sm:flex-wrap">
+          <Crumbs v={v} />
+          <Tools v={v} />
+        </div>
+      </header>
+      <main className="mx-auto max-w-5xl px-gutter pt-3 pb-12">
+        <p role="status" aria-live="polite" className="mb-3 text-meta text-muted-foreground empty:hidden">
+          {v.status}
+        </p>
+        <Pane v={v} />
+      </main>
+      <Menu m={v.menu} />
+      <AskDialog a={v.asking} />
+    </div>
+  );
+}
+
+// Backspace or ⌘↑: up one level.
+window.addEventListener("keydown", (e) => {
+  // Not while typing, in the dialog or in a menu (the sort menu too).
+  if (asking || (e.target as HTMLElement).closest("input, select, textarea, [role=menu]")) return;
+  if ((e.key === "ArrowUp" && e.metaKey) || (e.key === "Backspace" && !e.metaKey)) up();
+});
+
+let loading: Promise<void> | undefined;
+async function load() {
+  // One listing at a time; a call meanwhile waits for it, then lists again.
+  while (loading) await loading;
+  loading = (async () => {
+    try {
+      const all = await appos.files.all();
+      // A shell from before folders lists none.
+      index = { ...all, folders: all.folders ?? [] };
+      if (status === "Loading…") status = "";
+    } catch (e) {
+      index = undefined;
+      status = e instanceof CloudError && e.code === "forbidden" ? "Only the Files app from the App Store can list your files." : `Couldn't list your files: ${why(e)}`;
+    }
+    redraw();
+  })();
+  await loading;
+  loading = undefined;
+}
+
+async function loadTrash() {
+  try {
+    trash = await appos.files.trash();
+  } catch (e) {
+    trash = [];
+    status = `Couldn't read Trash: ${why(e)}`;
+  }
+  redraw();
+}
+
+// Back from another app: what changed there.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void load().then(() => (view.level === "trash" ? loadTrash() : undefined));
+});
+status = "Loading…";
+createRoot(document.getElementById("root")!).render(<Files />);
+redraw();
+void load();

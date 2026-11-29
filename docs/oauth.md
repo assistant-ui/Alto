@@ -32,12 +32,15 @@ answer CORS for any origin. The consent page's own calls are `POST /api/cloud/oa
 
 ## Clients
 
-- **Client ID Metadata Documents first.** A `client_id` that is an https URL (port 443, a public host, a path, no
+- **appOS's own clients** are built in with fixed ids (`APPOS_CLIENTS` in `cloud/oauth.ts`): `appos-git`, the git
+  credential helper ("git" below), a native client on a loopback port. The consent page shows such a client as
+  appOS's own, and Deny and errors go back to it. appOS's own tools never register themselves.
+- **Client ID Metadata Documents.** A `client_id` that is an https URL (port 443, a public host, a path, no
   query, fragment, credentials or dot segments) is fetched once per cache lifetime: at most 16 KB, 5 s, no
   redirects, through the cloud's public fetch (no private or special-use hosts). Its `client_id` must be its own
   URL. Kept as its `Cache-Control: max-age` says, between 5 minutes and a day.
 - **Dynamic registration** is the fallback (`client_id` `dcr_…`). The consent page says such a client registered
-  itself and appOS can't check its name.
+  itself and appOS can't check its name. Deny ends on the page: its redirect URI is unverified (RFC 9700 §4.11.2).
 - **Public clients only:** `token_endpoint_auth_method` `none` (absent means none). PKCE is the proof.
 - **Redirect URIs** are https, or http on `localhost`, `127.0.0.1` or `[::1]`, and match exactly. A native client's
   loopback URI matches at any port (RFC 8252 §7.3). A client is native when its `application_type` is `"native"`,
@@ -239,9 +242,8 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
   stdout): the person pastes the address the browser ended on, and it counts as the redirect would, with the same
   checks. A forwarded port still works. Without a terminal, only the loopback does. git gets `username=appos`,
   the access token as `password`, and `password_expiry_utc`.
-- **Client:** the helper registers itself once per appOS (RFC 7591: `git on <hostname>`, native, loopback,
-  `appos_via: "git"`), so the consent page shows it as unverified. `APPOS_GIT_CLIENT_ID` names a client metadata
-  document instead. appOS's own hosts can't publish one, so none is published yet.
+- **Client:** the helper is appOS's own client `appos-git` ("Clients" above), so the consent page shows it as
+  appOS's own, and Deny tells git at once that the person declined.
 - **Tokens** live in `~/.config/appos/git/` (0700), one file per resource (0600), written whole. Never printed, never
   in a URL, never in the repository's config.
 - **One git at a time:** appOS takes a refresh token once, and a second use ends the grant, so each file's refresh
