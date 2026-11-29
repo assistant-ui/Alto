@@ -33,7 +33,7 @@ import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { Usage } from "./args.ts";
-import { SignedOut, auth, hostOf, isLoopback } from "./auth.ts";
+import { SignedOut, auth, isLoopback, signInAt } from "./auth.ts";
 import { NONE } from "./boards.ts";
 import { CHANNEL_PLUGIN_ID, channelAfter, channelAllowlisted, channelInstalled, channelPreflight, readStatus } from "./channel-check.ts";
 import { CodexError } from "./codex.ts";
@@ -175,7 +175,7 @@ type Readiness = { none: boolean; signedOut: string[] };
  */
 export async function readiness(): Promise<Readiness> {
   const entries = Object.values(boards());
-  const hosts = [...new Set(entries.filter((e) => e.dev === undefined).map((e) => hostOf(e.url)))];
+  const hosts = [...new Set(entries.filter((e) => e.dev === undefined).map((e) => signInAt(e.url)))];
   const signedOut: string[] = [];
   for (const host of hosts) if (!(await (await auth(host)).whoami())) signedOut.push(host);
   return { none: !entries.length, signedOut };

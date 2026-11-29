@@ -145,8 +145,14 @@ export async function auth(url: string, fetcher: typeof fetch = fetch, sleep?: (
   };
 }
 
-/** What to sign in to again for a URL: its host, or the URL itself for an app other than the Board on a personal host. */
-const signInAt = (url: string) => (appIn(url) !== BOARD_APP && hostIssuer(hostOf(url)) === hostOf(url) ? url : hostOf(url));
+/**
+ * What to sign in at for a URL (`board login <it>`): its host, where one sign-in serves every app (a host that names
+ * another provider) or for the Board; else, on a personal host, the URL itself, whose app the sign-in is for.
+ */
+export function signInAt(url: string): string {
+  const host = hostOf(url);
+  return (hostIssuer(host) ?? host) !== host || appIn(url) === BOARD_APP ? host : url;
+}
 
 /**
  * Runs a renewal to the end even if the process is asked to stop meanwhile: a refresh token spent at accounts but not
