@@ -124,7 +124,7 @@ export async function signInToCloud(page: Page, who: string) {
   await expect(page.locator(".home")).toBeVisible();
 }
 /** A host's sign-in metadata (RFC 8414), as an appOS host serves it at /.well-known/oauth-authorization-server. */
-export const hostMetadata = (origin: string) => ({
+export const hostMetadata = (origin: string, extra: Record<string, unknown> = {}) => ({
   issuer: origin,
   authorization_endpoint: `${origin}/appos-host/authorize`,
   token_endpoint: `${origin}/appos-host/v1/token`,
@@ -132,6 +132,7 @@ export const hostMetadata = (origin: string) => ({
   code_challenge_methods_supported: ["S256"],
   dpop_signing_alg_values_supported: ["ES256"],
   authorization_response_iss_parameter_supported: true,
+  ...extra,
 });
 /** Add account → Custom…: types the host's address and presses Enter; the host's sign-in is next. */
 export async function startHostSignIn(page: Page, address: string) {

@@ -166,9 +166,12 @@ nothing.
 - **The shell** (a signed-in appOS page) sends an app's requests with a credential the app never sees. It finds a
   personal host's sign-in from its address: `GET <origin>/.well-known/oauth-authorization-server` (RFC 8414, CORS
   for any origin) names the host's own origin as `issuer`, its `authorization_endpoint` on that origin, the
-  `token_endpoint` `<origin>/appos-host/v1/token`, and `code`, `S256` and `ES256` among what it supports. The token
-  answer may say who signed in (`account: { name?, email?, picture? }`) for the shell's account list. Kit version 10
-  (`discoverHost`, `parseHostInput`, `hostAccount`). Details: the Docs app's "LiveWorkers" page, "Other hosts".
+  `token_endpoint` `<origin>/appos-host/v1/token`, and `code`, `S256` and `ES256` among what it supports. A host
+  that stays up (a home server, a VPS, not a computer that sleeps) adds `appos_always_on: true`: the New dialog
+  counts it as a server for an app that asks for one (`appos.placement: "server"`), whatever its name, and any other
+  host as a device. The shell reads the document again each time it starts. The token answer may say who signed in
+  (`account: { name?, email?, picture? }`) for the shell's account list. Kit version 14 (`discoverHost`,
+  `parseHostInput`, `hostAccount`). Details: the Docs app's "LiveWorkers" page, "Other hosts".
 - **A CLI** trades its device access token for an app token and calls the LiveWorker by one URL:
   - `POST <host>/api/cloud/cli/token` with `Authorization: Bearer <device access token>` and
     `{ "app": "<DID>" }` or `{ "url": "<an actor's CLI URL>" }` → `{ token, user, app, exp, expiresAt, lifetime }`;

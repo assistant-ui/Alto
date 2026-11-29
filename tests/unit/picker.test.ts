@@ -14,7 +14,7 @@ vi.stubGlobal("localStorage", {
 const { lastPlace, rememberPlace, titled } = await import("../../src/lib/picker");
 const { isServerHost, registerLiveWorkerHost, setDefaultLiveWorkerHost } = await import("../../src/lib/live-workers/hosts");
 
-const host = (id: string) => ({ id, create: async () => ({ id: "" }), list: async () => [], files: async () => [], fetch: async () => new Response() }) as unknown as LiveWorkerHost;
+const host = (id: string, alwaysOn?: boolean) => ({ id, alwaysOn, create: async () => ({ id: "" }), list: async () => [], files: async () => [], fetch: async () => new Response() }) as unknown as LiveWorkerHost;
 
 beforeEach(() => {
   saved.clear();
@@ -60,10 +60,14 @@ it("junk in storage, or storage that throws, means the default host's top", () =
   expect(lastPlace("did:key:za")).toBeUndefined();
 });
 
-it("a server host is the cloud or a public name; loopback, IPs and local names are devices", () => {
-  for (const h of ["cloud", "home.simonfarshid.com", "box.example.org:8443", "mini.tail1234.ts.net"]) expect(isServerHost(h), h).toBe(true);
-  for (const h of ["localhost:8787", "127.0.0.1:8787", "192.168.1.20", "mac-mini.local", "nas.lan", "pi.home.arpa", "box.internal", "mini.test"])
-    expect(isServerHost(h), h).toBe(false);
+it("a server host is the cloud or a host that says it's always on, whatever its name; any other is a device", () => {
+  const off = [registerLiveWorkerHost(host("mac-mini.local", true)), registerLiveWorkerHost(host("home.example.com")), registerLiveWorkerHost(host("box.example.org:8443", false))];
+  try {
+    for (const h of ["cloud", "mac-mini.local"]) expect(isServerHost(h), h).toBe(true);
+    for (const h of ["home.example.com", "box.example.org:8443", "nas.lan"]) expect(isServerHost(h), h).toBe(false);
+  } finally {
+    for (const f of off) f();
+  }
 });
 
 it("names a file made through New after what was typed there, not the app's own name", () => {

@@ -148,10 +148,13 @@ describe("adding a host", () => {
 
   it("finds a host's sign-in in its RFC 8414 metadata, fetched without credentials or redirects", async () => {
     const host = serving(metadata());
-    expect(await discoverHost(URL_, host.fetch)).toEqual({ origin: URL_, authorizationEndpoint: `${URL_}/appos-host/authorize`, iss: true });
+    expect(await discoverHost(URL_, host.fetch)).toEqual({ origin: URL_, authorizationEndpoint: `${URL_}/appos-host/authorize`, iss: true, alwaysOn: false });
     expect(host.seen[0].url).toBe(`${URL_}/.well-known/oauth-authorization-server`);
     expect(host.seen[0].init).toMatchObject({ credentials: "omit", redirect: "error" });
     expect((await discoverHost(URL_, serving(metadata({ authorization_response_iss_parameter_supported: undefined })).fetch)).iss).toBe(false);
+    // A host that stays up says so; only true counts.
+    expect((await discoverHost(URL_, serving(metadata({ appos_always_on: true })).fetch)).alwaysOn).toBe(true);
+    expect((await discoverHost(URL_, serving(metadata({ appos_always_on: "yes" })).fetch)).alwaysOn).toBe(false);
   });
 
   it("refuses a host that isn't an appOS host or would sign in somewhere else", async () => {
@@ -175,7 +178,7 @@ describe("adding a host", () => {
 
   it("sends the user to the host's authorization endpoint with the metadata URL as client_id, PKCE S256, a state and the login hint", async () => {
     const a = await newAuthorization();
-    const signIn = { origin: URL_, authorizationEndpoint: `${URL_}/signin?tenant=me&state=old`, iss: true };
+    const signIn = { origin: URL_, authorizationEndpoint: `${URL_}/signin?tenant=me&state=old`, iss: true, alwaysOn: false };
     const u = new URL(authorizeUrl(signIn, { clientId: CLIENT, redirectUri: REDIRECT, challenge: a.challenge, state: a.state, loginHint: "simon@home.example.com" }));
     expect(u.origin + u.pathname).toBe(`${URL_}/signin`);
     expect(Object.fromEntries(u.searchParams)).toEqual({

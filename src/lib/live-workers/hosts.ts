@@ -9,7 +9,6 @@
 // through CloudSide). The others are backends the shell is signed in to
 // (host-client.ts); they plug in with registerLiveWorkerHost.
 import { CLOUD, parseLiveWorkerId, type LiveWorkerRef, type Role } from "./model";
-import { isPublicHost } from "../swbn/identity";
 
 export interface LiveWorkerEntry {
   id: string;
@@ -80,6 +79,8 @@ export interface HostedApp {
 export interface LiveWorkerHost {
   /** Its name in LiveWorker ids: its URL's host, like "home.example.com". Never "cloud". */
   readonly id: string;
+  /** It says it's always on (`appos_always_on` in its sign-in metadata): a server, not a computer that sleeps. */
+  readonly alwaysOn?: boolean;
   /** `home`: the user's home file of this app there, made the first time (POST /actors/<Class>?home). */
   create(app: HostedApp, name: string, opts?: { home?: boolean }): Promise<{ id: string }>;
   list(app: HostedApp): Promise<LiveWorkerEntry[]>;
@@ -105,14 +106,12 @@ export function liveWorkerHosts(): LiveWorkerHost[] {
 }
 
 /**
- * Whether a host is an always-on server, as far as its name tells: the appOS cloud, or a host with a public DNS name
- * (a home server or a VPS that has one). A host on loopback (this device), an IP address, or a local or special-use
- * name (.local, .lan, .home.arpa, …) is a device: a computer that sleeps, which agents reach only while it's awake
- * and services on the internet can't reach at all. A name is all the shell knows of a host, so an always-on box on a
- * LAN name counts as a device. The New dialog warns before an app with appos.placement "server" makes a file on one.
+ * Whether a host is an always-on server: the appOS cloud, or a host whose sign-in metadata says so (alwaysOn). Any
+ * other is a device: a computer that sleeps, which agents reach only while it's awake. The New dialog warns before
+ * an app with appos.placement "server" makes a file on one.
  */
 export function isServerHost(host: string): boolean {
-  return host === CLOUD || isPublicHost(host.replace(/:\d+$/, ""));
+  return host === CLOUD || hosts.get(host)?.alwaysOn === true;
 }
 
 /** Where new LiveWorkers go now: "cloud" or a registered host's id. */
