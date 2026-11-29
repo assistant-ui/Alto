@@ -34,7 +34,7 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { statewireFile, type AppOSAuth, type FileEvents } from "appos-statewire/server";
+import { statewireFile, type AppOSClaims, type FileEvents } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
@@ -51,8 +51,8 @@ export interface BlueprintsFile {
   view(p: Proposal): unknown;
 }
 
-const callerOf = (ctx: StatewireHost.Ctx) => ctx.caller.auth as AppOSAuth;
-const canWrite = (caller: AppOSAuth) => caller.roles.includes("owner") || caller.roles.includes("editor");
+const callerOf = (ctx: StatewireHost.Ctx) => ctx.caller.claims as AppOSClaims;
+const canWrite = (caller: AppOSClaims) => caller.roles.includes("owner") || caller.roles.includes("editor");
 
 /** The caller of the command whose store call runs now: the store tells of its changes synchronously, inside it. */
 let caller: StatewireHost.Caller | undefined;

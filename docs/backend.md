@@ -222,7 +222,7 @@ Outside one there is no caller:
   the caller there. Keep who a socket belongs to in its attachment at
   accept time (`ws.serializeAttachment({ user })`); Statewire does this
   for you: `authorize`'s result rides the attachment, and commands read
-  `this.caller.auth`.
+  `this.caller.auth` (the user's id) and `this.caller.claims.roles`.
 
 ### Profiles
 
@@ -980,8 +980,8 @@ const { state, commands } = useStatewire({ transport: cloudTransport(notes) }); 
 ```
 
 - `statewireFile(host, env)` is one fetch handler: `/sw/stream` and `/sw/frames` are the host's state over
-  StatewireHttp, `/mcp` (onMcp's request) is the MCP server, and any other path is 404. Its `authorize` returns `{ user, roles }` from
-  the verified caller, so commands read `this.caller.auth`. Build it on the first request (env.appos is ready then).
+  StatewireHttp, `/mcp` (onMcp's request) is the MCP server, and any other path is 404. Its `authorize` returns the verified caller's
+  user id with their roles as the claims, so commands read `this.caller.auth` (the id) and `this.caller.claims.roles`. Build it on the first request (env.appos is ready then).
 - The data lives in the LiveWorker's own SQLite; the host's state is what the page shows, read from there when the
   host is built. Blueprints and Harvest keep only a `head` in it, which moves with every change, and the page reads
   what changed over its own routes.

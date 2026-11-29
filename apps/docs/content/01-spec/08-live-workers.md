@@ -138,7 +138,7 @@ export class Board extends DurableObject {
 - Every call carries `{ app, user, roles }`. The platform verifies the user and assigns the role. The app never sees a token.
 - Roles: `owner` (whoever created it), `editor`, `viewer`.
 - The platform lets in anyone with a role. What each role may do is the app's call.
-- A `fetch()` handler gets the same claims, and `x-appos-user` and `x-appos-roles` headers. `env.appos.passport.validate(request)` answers them as a Passport principal (`sub`, `scopes` = roles, `claims: { app, roles, via?, agent? }`), or `null` for a request nobody the platform vouches for sent. Statewire commands read `this.caller.auth.roles`.
+- A `fetch()` handler gets the same claims, and `x-appos-user` and `x-appos-roles` headers. `env.appos.passport.validate(request)` answers them as a Passport principal (`sub`, `scopes` = roles, `claims: { app, roles, via?, agent? }`), or `null` for a request nobody the platform vouches for sent. Statewire commands read the user's id as `this.caller.auth` and their roles as `this.caller.claims.roles`.
 - Outside a request there is no caller. In `onSchedule`, and in a hibernated WebSocket's message handler, the code acts as the owner. Keep who a socket belongs to in its attachment; Statewire's `this.caller.auth` already does.
 
 ## Profiles

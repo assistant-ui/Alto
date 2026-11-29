@@ -45,9 +45,9 @@ const refusal = async (p: unknown) => {
 
 describe("appOSStatewireOptions", () => {
   it("authorizes as the user the platform stamped, with their roles", async () => {
-    expect(await authorizeWith(envOf([SHELL]), stamped)).toEqual({ user: "ada", roles: ["editor"] });
+    expect(await authorizeWith(envOf([SHELL]), stamped)).toMatchObject({ identity: "ada", claims: { roles: ["editor"] } });
     // A CLI's attach is the same principal as its person's page: Statewire binds a client id to it.
-    expect(await authorizeWith(envOf([SHELL]), { ...stamped, "x-appos-via": "cli" })).toEqual({ user: "ada", roles: ["editor"] });
+    expect(await authorizeWith(envOf([SHELL]), { ...stamped, "x-appos-via": "cli" })).toMatchObject({ identity: "ada", claims: { roles: ["editor"] } });
   });
 
   it("refuses (403) an attach with no stamped user, and never reads a user from the client's first frame", async () => {
@@ -65,7 +65,7 @@ describe("appOSStatewireOptions", () => {
 
   it("on a host whose runtime has neither field: the stamped headers, and no origin check (as before)", async () => {
     const old = { appos: { identity: {} } };
-    expect(await authorizeWith(old, stamped)).toEqual({ user: "ada", roles: ["editor"] });
+    expect(await authorizeWith(old, stamped)).toMatchObject({ identity: "ada", claims: { roles: ["editor"] } });
     expect(await refusal(authorizeWith(old, {}))).toBe(403);
     expect((appOSStatewireOptions(old).allowedOrigins as (o: string) => boolean)("https://evil.example")).toBe(true);
   });

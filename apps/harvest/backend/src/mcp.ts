@@ -38,7 +38,7 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { statewireFile, type AppOSAuth, type FileEvents } from "appos-statewire/server";
+import { statewireFile, type AppOSClaims, type FileEvents } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
@@ -79,8 +79,8 @@ export function untilOf(when: string, now = Date.now()): number | undefined {
   return rel ? now + Number(rel[1]) * UNIT[rel[2] as keyof typeof UNIT] : sinceOf(when, now);
 }
 
-const canTriage = (caller: AppOSAuth) => caller.roles.includes("owner") || caller.roles.includes("editor");
-const callerOf = (ctx: StatewireHost.Ctx) => ctx.caller.auth as AppOSAuth;
+const canTriage = (caller: AppOSClaims) => caller.roles.includes("owner") || caller.roles.includes("editor");
+const callerOf = (ctx: StatewireHost.Ctx) => ctx.caller.claims as AppOSClaims;
 
 /** An item as list answers it and `posted` carries it (items.ts Listed). */
 const ITEM = {

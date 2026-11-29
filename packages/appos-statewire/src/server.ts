@@ -10,7 +10,8 @@
 // and agents reach its MCP server (statewire/mcp's useMcpServer, declared by the manifest's appos.mcp) at /mcp.
 // What appOS adds to Statewire:
 //   - every attach and MCP request is authorized as the user the platform verified (env.appos.passport), so
-//     command handlers read `this.caller.auth` (AppOSAuth: the user and their roles on the file);
+//     command handlers read `this.caller.auth` (the user's id) and `this.caller.claims` (AppOSClaims: their roles on
+//     the file);
 //   - an attach from a page is let in only from the shell's own origins (env.appos.origins); a CLI or an agent sends
 //     no Origin.
 //
@@ -19,12 +20,11 @@
 // in the constructor, keeps them, so a cursor resumes after a restart or an upgrade, and every change raises its event
 // through it, so one made while the host isn't built yet is kept too. A command passes its caller,
 // events.emit(name, payload, this.caller), and the MCP session whose request ran it doesn't hear it back.
-import { statewire, type StatewireHost } from "statewire/host";
+import { credential, statewire, type StatewireHost } from "statewire/host";
 import type { StatewireMcp } from "statewire/mcp";
 
-/** What command handlers see as `this.caller.auth`. */
-export interface AppOSAuth {
-  user: string;
+/** What command handlers see as `this.caller.claims`; `this.caller.auth` is the user's id. */
+export interface AppOSClaims {
   /** The caller's roles in this LiveWorker: ["owner"], ["editor"] or ["viewer"]. */
   roles: ("owner" | "editor" | "viewer")[];
 }
@@ -41,7 +41,8 @@ const refused = () => new Response(null, { status: 403 });
 
 /**
  * Statewire's two checks for an appOS LiveWorker, read from env.appos at each attach:
- *   - authorize: the user the platform verified (env.appos.passport), as { user, roles }; an attach with none (the
+ *   - authorize: the user the platform verified (env.appos.passport): their id is the identity, their roles the claims
+ *     (AppOSClaims); an attach with none (the
  *     open web) is refused with 403. Identity is read from httpHeaders only (statewire 0.28.3 split them: those are
  *     the request's own, what the supervisor set; clientHeaders are the client's first frame), so a client can never
  *     name a user.
@@ -50,7 +51,7 @@ const refused = () => new Response(null, { status: 403 });
 export function appOSStatewireOptions(env: unknown): Pick<StatewireHost.Config, "authorize" | "allowedOrigins"> {
   const appos = () => (env as AppOSEnv | undefined)?.appos;
   return {
-    authorize: async ({ httpHeaders }): Promise<AppOSAuth> => {
+    authorize: async ({ httpHeaders }) => {
       const passport = appos()?.passport;
       if (passport) {
         let principal: { sub: string; scopes: string[] } | null;
@@ -60,13 +61,13 @@ export function appOSStatewireOptions(env: unknown): Pick<StatewireHost.Config, 
           throw refused();
         }
         if (!principal) throw refused();
-        return { user: principal.sub, roles: principal.scopes as AppOSAuth["roles"] };
+        return credential(principal.sub, { claims: { roles: principal.scopes as AppOSClaims["roles"] } satisfies AppOSClaims });
       }
       // A host whose runtime predates env.appos.passport: the supervisor's headers, read the same way.
       const user = httpHeaders["x-appos-user"] ?? httpHeaders["X-Appos-User"];
       if (!user) throw refused();
-      const roles = (httpHeaders["x-appos-roles"] ?? httpHeaders["X-Appos-Roles"] ?? "").split(",").filter(Boolean) as AppOSAuth["roles"];
-      return { user, roles };
+      const roles = (httpHeaders["x-appos-roles"] ?? httpHeaders["X-Appos-Roles"] ?? "").split(",").filter(Boolean) as AppOSClaims["roles"];
+      return credential(user, { claims: { roles } satisfies AppOSClaims });
     },
     // A host that doesn't name its origins (an older runtime) gets the check it had before: the platform strips
     // cookies, so statewire's default let every attach through there.
@@ -83,7 +84,7 @@ const AT = "/file/this";
 /**
  * The file's Statewire host as one fetch handler: its state for the page at /sw/stream and /sw/frames (Statewire over
  * HTTP, cloudTransport), and its MCP server (useMcpServer) at /mcp, which is onMcp's request; any other path is 404.
- * Who calls is the person the platform verified (appOSStatewireOptions: `this.caller.auth` is AppOSAuth), and a page's
+ * Who calls is the person the platform verified (appOSStatewireOptions: `this.caller.auth` is their id, `this.caller.claims` AppOSClaims), and a page's
  * attach comes only from the shell's origins. Build it once per LiveWorker, on its first request (env.appos is ready
  * then).
  */

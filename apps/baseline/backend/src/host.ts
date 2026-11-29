@@ -15,7 +15,7 @@
 // its caller (`by`), so the MCP session that made a note doesn't hear it back. Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as
 // tap's react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
-import { statewireFile, type AppOSAuth, type FileEvents } from "appos-statewire/server";
+import { statewireFile, type AppOSClaims, type FileEvents } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
@@ -65,7 +65,7 @@ export interface BaselineFile {
 }
 
 const canWrite = (ctx: StatewireHost.Ctx) => {
-  const { roles } = ctx.caller.auth as AppOSAuth;
+  const { roles } = ctx.caller.claims as AppOSClaims;
   return roles.includes("owner") || roles.includes("editor");
 };
 

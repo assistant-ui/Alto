@@ -3,12 +3,12 @@
 // Built to dist/backend.js and declared in the manifest's appos.actors.
 import { resource } from "@assistant-ui/tap";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
-import type { AppOSAuth } from "appos-statewire/server";
 import { StatewireLiveWorker, durable } from "./live-worker";
 import { MAX_STROKES, validStroke, type BoardState, type Stroke } from "../src/board";
 
-type Ctx = { caller: { auth: unknown } };
-const userOf = (ctx: Ctx) => (ctx.caller.auth as AppOSAuth).user;
+// Every attach is authorized (appOSStatewireOptions), so the caller's identity, the user's id, is always there.
+type Ctx = { caller: { auth: string | undefined } };
+const userOf = (ctx: Ctx) => ctx.caller.auth!;
 
 const BoardHost = resource((restored: unknown) => {
   const [state] = useStatewireState<BoardState>(() => {
