@@ -532,7 +532,10 @@ describe("reviews", () => {
     expect(shown.principles).toEqual(["It works", "The API surface is minimal", "Its size fits what it does", "One rule lives in one place"]);
     const kinds = (await req(file, HOST, "GET", "/changes?after=0")).body.changes.map((c: { kind: string; data: { complete?: boolean } }) => `${c.kind}${c.data.complete ? "!" : ""}`);
     expect(kinds).toEqual(["proposed", "acknowledged", "reviewed", "answered", "answered", "answered", "answered!", "missed!"]);
-    expect((await req(file, PAGE, "GET", "/blueprints/engineering-philosophy")).body.reviews).toBe(1);
+    // The miss picker offers each name a review rests on, even one that opens another of them.
+    const both = (await req(file, HOST, "POST", "/reviews", { ...REVIEW, hunches: [REVIEW.hunches[2], { ...REVIEW.hunches[2], id: "h4", restsOn: "One rule" }] })).body.review.id;
+    expect((await req(file, PAGE, "GET", `/reviews/${both}`)).body.principles).toEqual(["It works", "The API surface is minimal", "Its size fits what it does", "One rule lives in one place", "One rule"]);
+    expect((await req(file, PAGE, "GET", "/blueprints/engineering-philosophy")).body.reviews).toBe(2);
   });
 
   it("counts trust per principle over its last reviews: hunches the code bore out, and the owner's agreement less misses", async () => {

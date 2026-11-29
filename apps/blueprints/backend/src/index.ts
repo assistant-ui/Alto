@@ -329,8 +329,9 @@ export class Blueprints extends DurableObject<Env> {
    * first version), then the names the review's hunches used that open none of them.
    */
   #principles(blueprint: string, proposal: number | undefined, used: string[]): string[] {
-    const out = this.#reviews.principles(blueprint, proposal);
-    for (const p of used) if (!lineOf(p, out)) out.push(p);
+    const lines = this.#reviews.principles(blueprint, proposal);
+    const out = [...lines];
+    for (const p of used) if (!lineOf(p, lines) && !out.some((q) => principleKey(q) === principleKey(p))) out.push(p);
     return out;
   }
 
