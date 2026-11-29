@@ -42,7 +42,8 @@ interface Env {
   AUI_ORIGIN_CLIENT_KEY?: string;
   /** Tests: the local sandbox's app origins for the CSP (http://*.localhost:10072). */
   APPOS_APPS_SRC?: string;
-  /** Organization slugs whose members see the App Store, comma separated (default: assistant-ui). */
+  /** More emails that see the App Store once verified, comma separated (a secret; dashboard/store.ts). */
+  STORE_EXTRA_MEMBERS?: string;
   /** Dynamic client registrations (POST /oauth/register) per client IP (an IPv6 /64) per minute, before the cloud. */
   REGISTER_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
@@ -128,12 +129,13 @@ async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response
   return out;
 }
 
-// --- The App Store: assistant-ui accounts only.
+// --- The App Store: assistant-ui accounts and a short list of others.
 //
 // The catalog (/apps/catalog.json) and the apps listed only in the store
 // (/apps/<dir>/ for STORE_ONLY_DIRS) answer 401 signed out and 403 to anyone
-// whose account email isn't @assistant-ui.com (accounts' staff flag also lets
-// in; dashboard/store.ts). Docs and Draw stay public: their install links and
+// whose account email isn't @assistant-ui.com or a verified one that
+// STORE_EXTRA_MEMBERS lists (accounts' staff flag also lets in;
+// dashboard/store.ts). Docs and Draw stay public: their install links and
 // update feeds predate the store, and anyone's installed copy updates from
 // them. Install links (/?install=<url>) don't go through the store.
 
@@ -143,9 +145,9 @@ async function storeFile(request: Request, env: Env, ctx: Ctx): Promise<Response
   let res: Response;
   if (!session) {
     res = Response.json({ error: "sign-in-required", message: "Sign in to see the App Store." }, { status: 401 });
-  } else if (!isStoreMember(session)) {
+  } else if (!isStoreMember(session, env.STORE_EXTRA_MEMBERS)) {
     res = Response.json(
-      { error: "not-a-member", message: "The App Store is for assistant-ui accounts." },
+      { error: "not-a-member", message: "The App Store is for @assistant-ui.com emails and a few listed others." },
       { status: 403 },
     );
   } else {

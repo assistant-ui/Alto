@@ -1,10 +1,12 @@
 // Who sees the App Store (dashboard/store.ts): which paths are gated, and
-// who counts as an assistant-ui account.
+// who counts as a member: an assistant-ui account or a listed verified email.
 import type { Session } from "aui-auth";
 import { describe, expect, it } from "vitest";
 import { isStoreMember, isStorePath } from "../../dashboard/store.ts";
 
-function session(over: { email?: string | null; orgs?: { id: string; slug: string; role: string }[]; staff?: boolean; orgsMore?: boolean } = {}) {
+function session(
+  over: { email?: string | null; emailVerified?: boolean; orgs?: { id: string; slug: string; role: string }[]; staff?: boolean; orgsMore?: boolean } = {},
+) {
   const orgs = over.orgs ?? [];
   return {
     user: { id: "u1", email: over.email === undefined ? "a@example.com" : over.email, name: "A", image: null },
@@ -14,7 +16,7 @@ function session(over: { email?: string | null; orgs?: { id: string; slug: strin
     scope: [],
     accessToken: "at",
     expiresAt: Date.now() + 60_000,
-    principal: { orgsMore: over.orgsMore ?? false },
+    principal: { orgsMore: over.orgsMore ?? false, claims: over.emailVerified === undefined ? {} : { email_verified: over.emailVerified } },
   } as unknown as Session;
 }
 
@@ -64,5 +66,43 @@ describe("isStoreMember", () => {
   });
   it("doesn't count organization membership", () => {
     expect(isStoreMember(session({ orgs: [{ id: "o", slug: "assistant-ui", role: "member" }] }))).toBe(false);
+  });
+
+  const list = "friend@example.com, Other.Friend@Example.org";
+
+  it("lets in a listed verified email, in any case and spacing", () => {
+    for (const email of ["friend@example.com", " Friend@Example.COM ", "other.friend@example.org"]) {
+      expect(isStoreMember(session({ email, emailVerified: true }), list), email).toBe(true);
+    }
+    expect(isStoreMember(session({ email: "friend@example.com", emailVerified: true }), " FRIEND@example.com ,")).toBe(true);
+  });
+  it("turns away a listed email that isn't verified", () => {
+    for (const emailVerified of [false, undefined]) {
+      expect(isStoreMember(session({ email: "friend@example.com", emailVerified }), list), String(emailVerified)).toBe(false);
+    }
+  });
+  it("turns away unlisted emails, partial matches and no email", () => {
+    for (const email of [
+      "stranger@example.com",
+      "friend@example.co",
+      "riend@example.com",
+      "friend@example.com.evil.com",
+      "afriend@example.com",
+      "friend",
+      "example.com",
+      "",
+      null,
+    ]) {
+      expect(isStoreMember(session({ email, emailVerified: true }), list), String(email)).toBe(false);
+    }
+  });
+  it("changes nothing for anyone when the list is unset, empty or only separators", () => {
+    for (const extra of [undefined, "", " , ", ","]) {
+      expect(isStoreMember(session({ email: "member@assistant-ui.com" }), extra)).toBe(true);
+      expect(isStoreMember(session({ staff: true }), extra)).toBe(true);
+      expect(isStoreMember(session({ email: "friend@example.com", emailVerified: true }), extra)).toBe(false);
+      expect(isStoreMember(session({ email: "", emailVerified: true }), extra)).toBe(false);
+      expect(isStoreMember(session({ email: null, emailVerified: true }), extra)).toBe(false);
+    }
   });
 });

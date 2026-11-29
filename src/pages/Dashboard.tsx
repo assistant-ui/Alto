@@ -137,7 +137,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
   });
   const builtins = builtinApps();
   const tabs = useTabs();
-  // The App Store: only for assistant-ui accounts (dashboard/store.ts).
+  // The App Store: only for its members (dashboard/store.ts).
   const store = useStoreAccess();
   const account = useAccount().status;
 

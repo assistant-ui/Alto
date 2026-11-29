@@ -37,9 +37,12 @@ source URL (nomOS does: its release's design scenes, pins as threads to nom).
 Typed URLs and file links (`/a/<did>/<name>#d=<base64url URL>`) work too.
 
 The App Store (`src/store`) is built in, in Apps for people signed in with
-an assistant-ui account: an @assistant-ui.com email, or accounts staff
-(`dashboard/store.ts`). Organization membership isn't enough. The hosted
-worker answers the catalog and store-only app folders (`STORE_ONLY_DIRS`:
+an @assistant-ui.com email, accounts staff, or a verified email the dashboard
+worker's `STORE_EXTRA_MEMBERS` lists, comma separated (`dashboard/store.ts`).
+Set the list with
+`wrangler secret put STORE_EXTRA_MEMBERS -c wrangler.dashboard.jsonc --env=""`.
+Organization membership isn't enough. The hosted worker answers the catalog
+and store-only app folders (`STORE_ONLY_DIRS`:
 `public/apps/riff/`, `public/apps/indexical/`, `public/apps/board/`) with 401
 signed out and 403 to anyone else, and Home shows the store only when the
 catalog loads. Every other app folder (Docs, Draw, Files and the rest) stays public,
