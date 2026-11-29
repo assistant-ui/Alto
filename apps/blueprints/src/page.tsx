@@ -85,7 +85,7 @@ export function Screen({ header, foot, children }: { header: ReactNode; foot?: R
     <div className="flex min-h-dvh flex-col text-body">
       {header}
       <main className="mx-auto w-full max-w-2xl flex-1 px-gutter pt-5 pb-12">{children}</main>
-      {foot && <footer className="sticky bottom-0 z-10 border-t bg-background pb-[env(safe-area-inset-bottom)]">{foot}</footer>}
+      {foot && <footer className="sticky bottom-0 z-10 border-t bg-background pb-[env(safe-area-inset-bottom)] empty:hidden">{foot}</footer>}
     </div>
   );
 }

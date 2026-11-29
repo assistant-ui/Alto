@@ -90,6 +90,11 @@ sandbox origin, so it may use fetch, localStorage and IndexedDB. Use relative
 or root paths (/main.js). For npm packages use an import map to
 https://esm.sh, or build with Vite and push the dist/ folder.
 
+To look like appOS's own apps, build the page with appos-ui
+(packages/appos-ui in the appOS repo): React and Tailwind v4 with the
+tokens, Geist type and components of nomOS and the Board, light and dark.
+Import appos-ui/styles.css from the app's CSS.
+
 To install or update an app from a folder:
 
   export APPOS_URL=<your appOS URL>
