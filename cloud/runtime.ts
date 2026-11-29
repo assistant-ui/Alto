@@ -4,7 +4,8 @@
 // requests with the caller the supervisor verified, and adds the
 // __appos* methods only the supervisor calls (the facet's stub is never
 // handed to anyone else).
-//
+import { AGENT_NAME } from "./auth";
+
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
 export const RUNTIME_VERSION = "17";
@@ -52,8 +53,8 @@ const attached = (self) => {
 const VIAS = new Set(["cli", "mcp", "git"]);
 // An agent's grant on this file (x-appos-grant): its WebSockets carry it, so revoking it closes them.
 const GRANT_RE = /^[A-Za-z0-9_-]{16}$/;
-// The agent a host's login names (x-appos-agent; cloud/auth.ts AGENT_NAME): the caller is that agent of the user's.
-const AGENT_RE = /^[a-z][a-z0-9-]{0,31}$/;
+// The agent a host's login names (x-appos-agent): the caller is that agent of the user's.
+const AGENT_RE = __AGENT_NAME__;
 const agentOf = (agent) => (typeof agent === "string" && AGENT_RE.test(agent) ? { agent } : {});
 
 /**
@@ -397,6 +398,7 @@ export function backendModules(code: string, classes: string[], options: { attac
   return {
     "appos.js": {
       js: RUNTIME.replace("__RESERVED__", JSON.stringify(RESERVED_METHODS))
+        .replace("__AGENT_NAME__", String(AGENT_NAME))
         .replace("__ATTACH_FIRST__", JSON.stringify(!!options.attachFirst))
         .replace("__UNATTACHED__", JSON.stringify(FACET_UNATTACHED))
         .replace("__EXPORTS__", exports),

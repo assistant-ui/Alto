@@ -52,7 +52,7 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
   | `identity` | `{ app, user, roles }` for the request being handled; the owner outside one |
   | `instance` | `{ className, name, owner }` |
   | `caller()` | the verified caller, or undefined: `{ user, roles, role, via?, agent? }` |
-  | `passport` | `validate(request)` → `{ provider: "appos", credential, sub, scopes, claims: { app, roles, via? } }` or `null`: the platform's stamp on a request as a Passport principal, read from the `x-appos-*` headers the host set |
+  | `passport` | `validate(request)` → `{ provider: "appos", credential, sub, scopes, claims: { app, roles, via?, agent? } }` or `null`: the platform's stamp on a request as a Passport principal, read from the `x-appos-*` headers the host set |
   | `origins` | the shell origins whose pages reach this LiveWorker, or undefined: a host passes them as `info.origins` when it attaches the LiveWorker (`__apposAttach`), and the cloud passes `APPOS_SHELL_ORIGINS` |
   | `version` | the build now running |
   | `schedule(delayMs \| Date, data, { key }?)` → id | runs `onSchedule(data, { id, attempt })` later, **at least once**; with a key, replaces the LiveWorker's pending schedule with that key ("Schedules" below) |

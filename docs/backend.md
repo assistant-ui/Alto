@@ -146,7 +146,7 @@ export class Notes extends DurableObject {
 | `identity` | `{ app, user, roles }`: the app's DID, the verified user this code acts for, and their roles here (`["owner"]`, `["editor"]` or `["viewer"]`). That is the caller in a request; the owner in a schedule and anywhere else outside a request ("Identity outside a request" below). Roles and LiveWorkers: apps/docs/content/01-spec/08-live-workers.md. |
 | `instance` | `{ className, name, owner }`: the LiveWorker (its key is `name`) |
 | `caller()` | The verified caller of this request, or undefined: `{ user, roles, role, via?, agent? }`. `role` is the one role they hold; `via: "cli"` when their token was minted for a CLI; `agent`, the name of the person's agent that calls, where the host's sign-in names it (a personal host's CLI, docs/host-contract.md "People"). Only the platform sets these. |
-| `passport` | The platform's stamp as a Passport provider (harness-sdk `pinboard/passport`): `await passport.validate(request)` answers `{ provider: "appos", credential: { header: "x-appos-user" }, sub, scopes, claims: { app, roles, via? } }`, `scopes` being the roles, or `null` when no verified user stands behind the request (the open web, a webhook). It reads the `x-appos-*` headers the supervisor set, never a token: code written against Passport takes appOS's users with no token of its own to check. |
+| `passport` | The platform's stamp as a Passport provider (harness-sdk `pinboard/passport`): `await passport.validate(request)` answers `{ provider: "appos", credential: { header: "x-appos-user" }, sub, scopes, claims: { app, roles, via?, agent? } }`, `scopes` being the roles, or `null` when no verified user stands behind the request (the open web, a webhook). It reads the `x-appos-*` headers the supervisor set, never a token: code written against Passport takes appOS's users with no token of its own to check. |
 | `origins` | The shell origins whose pages reach this file (`APPOS_SHELL_ORIGINS` in the cloud), frozen. A browser's request or WebSocket that gets here carries one of them as its `Origin`; a CLI or an agent sends none. For an origin check such as Statewire's `allowedOrigins`. Undefined on a host that names none. |
 | `version` | The backend version now running. |
 | `schedule(delayMs \| Date, data, { key }?)` | Runs `onSchedule(data, { id, attempt })` later, through the supervisor's alarm. Returns an id. At most 100 pending (the one being delivered doesn't count), 16 KB of data each, a year ahead. With a key, replaces the pending schedule with that key. Delivered at least once ("Schedules" below). |
@@ -163,7 +163,7 @@ export class Notes extends DurableObject {
 - Requests reach `fetch()` with the platform's `x-appos-user`,
   `x-appos-roles` and (for a CLI's or an agent's token) `x-appos-via: cli`, `mcp` or `git` headers, and
   `x-appos-agent: <name>` where the sign-in names the agent. The supervisor sets them and strips anything the frame sent.
-  `env.appos.passport.validate(request)` reads the same three.
+  `env.appos.passport.validate(request)` reads the same headers.
 - `appos-statewire` wires both in: `authorize` is `passport` (an attach
   with no verified user is refused, 403) and `allowedOrigins` is `origins`
   (an attach whose `Origin` isn't a shell's is refused, 403). A class that
