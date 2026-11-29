@@ -237,6 +237,13 @@
   html {
     @apply font-sans;
   }
+  /* Asked for less motion: every enter and exit (tw-animate-css's animate-in and animate-out: the popovers, menus,
+     dialogs and tooltips, and an app's own) ends at once, so nothing zooms, slides or fades. */
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      --tw-animation-duration: 0s;
+    }
+  }
 }
 
 /* A surface on the canvas: lifted by tint and a soft shadow, no outline. */
