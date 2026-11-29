@@ -98,7 +98,7 @@ test("opens a source's scenes as live frames, and a pin goes to the source with 
   // No source yet: the app asks for one.
   await app.getByLabel("Source URL").fill(`${source}lightbox.json`);
   await app.getByRole("button", { name: "Open" }).click();
-  await expect(app.locator(".source-name")).toHaveText("Fixture");
+  await expect(app.getByRole("heading", { level: 1 })).toHaveText("Fixture");
   // A section per surface; each scene on its devices, in the light scheme.
   await expect(app.locator(".section-title")).toHaveText(["Home", "Settings"]);
   await expect(app.locator(".frame")).toHaveCount(5);
