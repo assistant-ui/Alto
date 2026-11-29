@@ -879,7 +879,9 @@ update. Keep local data versioned: an IndexedDB `version` with
     include the signer, and the signer is pinned or endorsed by a pinned key
     (`checkIdentity` with the running identity; no takeover in the cloud);
   - must be a higher build. Nothing moves an instance to a lower one;
-  - restarts the facet with the new class. `onUpgrade(from, to)` runs once,
+  - restarts the facet with the new class, at the first call that reaches it, and
+    ends the event streams the old build answered (their clients reconnect to
+    the new one and resume from their cursors). `onUpgrade(from, to)` runs once,
     before anything else reaches the new build (calls that come meanwhile
     wait for it), from the build that last ran: `from` is that build's
     version, even when a build in between never ran. If it throws, it runs
