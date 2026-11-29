@@ -1,14 +1,21 @@
-// Signed URLs (docs/backend.md, "Signed URLs"): a LiveWorker signs a URL of one path under its file's address
-// (env.appos.signUrl), and GET or HEAD of exactly that path reaches its fetch() with no sign-in until it expires, as
-// nobody, at any address of the file. Everything else (no signature, another path or method, a tampered or expired
-// one, a token beside it, another parameter, a file in Trash) is the address's one answer for nothing. Same stack as
-// api.spec.ts.
+// Signed URLs (docs/backend.md, "Signed URLs"): a LiveWorker of a file its owner opened to the web signs a URL of one
+// path under the file's address (env.appos.signUrl), and GET or HEAD of exactly that path reaches its fetch() with no
+// sign-in until it expires, as nobody, at any address of the file. Everything else (a file not open, no signature,
+// another path or method, a tampered or expired one, a token beside it, another parameter, a file in Trash) is the
+// address's one answer for nothing. Same stack as api.spec.ts.
 import { expect, test } from "@playwright/test";
 import { DASHBOARD } from "./apps";
-import { ownedFile, uniq } from "./agent";
+import { ownedFile, post, uniq } from "./agent";
 
 async function sign(owner: Awaited<ReturnType<typeof ownedFile>>["owner"], liveWorker: string, path: string, ttl?: number) {
   return owner.json(`${liveWorker}/sign?path=${encodeURIComponent(path)}${ttl ? `&ttl=${ttl}` : ""}`);
+}
+
+/** A file its owner opened to the web (appOS's prompt: the shell's _openweb), which a URL needs. */
+async function openFile() {
+  const f = await ownedFile({ openWeb: true });
+  expect((await f.owner.json(`${f.liveWorker}/_openweb`, post({ open: true }))).status).toBe(200);
+  return f;
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -24,7 +31,7 @@ async function nothing(url: string, init: RequestInit = {}) {
 }
 
 test("a signed URL of one path: GET and HEAD reach the app with no sign-in, as nobody", async () => {
-  const { owner, liveWorker, address } = await ownedFile();
+  const { owner, liveWorker, address } = await openFile();
   const signed = await sign(owner, liveWorker, "/echo");
   expect(signed.status).toBe(200);
   expect(signed.body.url).toMatch(new RegExp(`^${escape(address)}/echo\\?appos-sig=\\d+\\.[A-Za-z0-9_-]{43}$`));
@@ -44,8 +51,21 @@ test("a signed URL of one path: GET and HEAD reach the app with no sign-in, as n
   expect(await head.text()).toBe("");
 });
 
+test("only while its owner has the file open to the web: signUrl refuses before, and closing ends every URL it signed", async () => {
+  const { owner, liveWorker } = await ownedFile({ openWeb: true });
+  const refused = await sign(owner, liveWorker, "/echo");
+  expect(refused.status).toBe(400);
+  expect(refused.body.error).toMatch(/^not-allowed: the file's owner hasn't allowed connections from the open web/);
+  expect((await owner.json(`${liveWorker}/_openweb`, post({ open: true }))).status).toBe(200);
+  const { url } = (await sign(owner, liveWorker, "/echo")).body as { url: string };
+  expect((await fetch(url)).status).toBe(200);
+  expect((await owner.json(`${liveWorker}/_openweb`, post({ open: false }))).status).toBe(200);
+  await nothing(url);
+  expect((await sign(owner, liveWorker, "/echo")).body.error).toMatch(/^not-allowed/);
+});
+
 test("the answer goes out without headers that would outlive it, act beyond it or open it to other sites", async () => {
-  const { owner, liveWorker } = await ownedFile();
+  const { owner, liveWorker } = await openFile();
   const res = await fetch((await sign(owner, liveWorker, "/cached")).body.url);
   expect(res.status).toBe(200);
   expect(await res.text()).toBe("cached");
@@ -57,7 +77,7 @@ test("the answer goes out without headers that would outlive it, act beyond it o
 });
 
 test("an event stream at a signed URL ends when the URL expires", async () => {
-  const { owner, liveWorker } = await ownedFile();
+  const { owner, liveWorker } = await openFile();
   const stream = await fetch((await sign(owner, liveWorker, "/events", 3)).body.url);
   expect(stream.status).toBe(200);
   expect(stream.headers.get("content-type")).toContain("text/event-stream");
@@ -71,7 +91,7 @@ test("an event stream at a signed URL ends when the URL expires", async () => {
 });
 
 test("a path is signed and checked in one spelling, and the app gets that spelling", async () => {
-  const { owner, liveWorker, address } = await ownedFile();
+  const { owner, liveWorker, address } = await openFile();
   const { url } = (await sign(owner, liveWorker, "/ech%6F")).body as { url: string };
   expect(url).toMatch(new RegExp(`^${escape(address)}/echo\\?appos-sig=`));
   const sig = new URL(url).searchParams.get("appos-sig")!;
@@ -88,7 +108,7 @@ test("a path is signed and checked in one spelling, and the app gets that spelli
 });
 
 test("everything else at a signed URL is the address's one answer for nothing", async () => {
-  const { owner, liveWorker, address } = await ownedFile();
+  const { owner, liveWorker, address } = await openFile();
   const { url } = (await sign(owner, liveWorker, "/echo")).body as { url: string };
   const sig = new URL(url).searchParams.get("appos-sig")!;
   await nothing(`${address}/echo`);
@@ -104,13 +124,13 @@ test("everything else at a signed URL is the address's one answer for nothing", 
   await nothing(`${url}&appos-sig=${sig}`);
   await nothing(url, { headers: { authorization: "Bearer nope" } });
   // Another file's address with this file's signature, and an address that names nothing.
-  const other = await ownedFile();
+  const other = await openFile();
   await nothing(`${other.address}/echo?appos-sig=${sig}`);
   await nothing(`${DASHBOARD}/nobody-${uniq()}/nothing/echo?appos-sig=${sig}`);
 });
 
-test("a signature works at any address of its file until it expires; only Trash ends it sooner", async () => {
-  const { owner, liveWorker, shell, app, id, sub } = await ownedFile();
+test("a signature works at any address of its file until it expires; only Trash or closing the file ends it sooner", async () => {
+  const { owner, liveWorker, shell, app, id, sub } = await openFile();
   const short = (await sign(owner, liveWorker, "/echo", 1)).body.url as string;
   const long = (await sign(owner, liveWorker, "/echo")).body.url as string;
   const sig = new URL(long).searchParams.get("appos-sig")!;
@@ -134,7 +154,7 @@ test("a signature works at any address of its file until it expires; only Trash 
 });
 
 test("signUrl takes a path under the file and a lifetime of an hour at most", async () => {
-  const { owner, liveWorker } = await ownedFile();
+  const { owner, liveWorker } = await openFile();
   for (const path of ["/_info", "/%5Finfo", "/a/../b", "echo", "/", "/a//b", "/a/", "/%2e%2e", "/a%2Fb", "/a?b"]) {
     const r = await sign(owner, liveWorker, path);
     expect(r.status, path).toBe(400);

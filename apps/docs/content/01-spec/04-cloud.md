@@ -75,11 +75,11 @@ The handle is a channel to appOS, not a network request. appOS adds the app's to
 
 LiveWorkers follow the same rule. They reach appOS through `env.appos`, never through a host name. `network` can't list appOS's own hosts.
 
-Two exceptions, both opt-in: a LiveWorker's webhook URL ([LiveWorkers](08-live-workers.md#webhooks)), and a file its owner opened to the web (below).
+The exception is a public URL to a file: git at its address, its webhook URL ([LiveWorkers](08-live-workers.md#webhooks)), or a URL it signs. Each works only once the file's owner opened it to the web (below).
 
 ## Open a file to the web
 
-Some apps serve programs that can't sign in to appOS, such as `git`. Such an app can ask for one of its files to take git's requests from anywhere, at the file's address.
+Some apps serve programs that can't sign in to appOS, such as `git`, or services that call a URL, such as GitHub's webhooks. Such an app asks for one of its files to be open to the web. Until its owner says yes, the file has no public URL at all: no git at its address, no webhook URL, no signed URL.
 
 ```json
 { "appos": { "actors": { "Repo": { "main": "backend.js" } }, "openWeb": { "maxBody": 12582912 } } }
@@ -89,13 +89,13 @@ Some apps serve programs that can't sign in to appOS, such as `git`. Such an app
 const { open, url } = await appos.requestOpenWeb(); // for the file this frame runs
 ```
 
-- `appos.openWeb` says the app may ask. Declaring it opens nothing. `maxBody` is the largest request body, in bytes: 1 MB unless set, 100 MB at most.
+- `appos.openWeb` says the app may ask. Declaring it opens nothing. `maxBody` is the largest request body at the address, in bytes: 1 MB unless set, 100 MB at most. An app that only needs a webhook URL declares `"openWeb": true`.
 - `appos.requestOpenWeb()` makes appOS ask the file's owner: "Allow connections from the open web to <file>?" The app never sets it. Only the owner opens a file, one file at a time. Already open, it answers at once.
 - Open, `url` is the file's address plus `.git` (`https://appos.assistant-ui.workers.dev/simon/new-repository.git`). Git's smart HTTP there (`<url>/info/refs`, `<url>/git-upload-pack`, `<url>/git-receive-pack`) reaches the LiveWorker's `fetch()` at that route, without an appOS sign-in. Rename or move the file and `url` changes with its address.
 - **Nothing to see for anyone else.** An address that names nothing and every refusal at one that does get the same 401 with a Basic challenge: a file not opened, no token, a wrong one, any 4xx your `fetch()` answers. Refuse a member in your protocol's own words with a 200 (git's `ERR` line) so they see why.
 - **No one the platform vouches for.** `env.appos.caller()` is `{ roles: [], web: true }` and `identity.user` is undefined. `Authorization` arrives untouched. The app decides who gets in, for example with access tokens it gives its members and checks against `env.appos.members()`.
 - Never from a page: a request with an `Origin`, fetch metadata or a cookie is refused, and so is an appOS token (a CLI calls its file's CLI URL instead). Only git's three routes are on the open web. At most 600 requests a minute per file.
-- The owner sees it in App info and the Files app, and closes it there. `_info` (`liveWorker.info()`) answers `openWeb: { url, since }` while it is open.
+- The owner sees it in App info and the Files app, and closes it there. Closing ends the webhook URL for good and every URL the file signed. `_info` (`liveWorker.info()`) answers `openWeb: { url, since }` while it is open.
 - Closed, or deleted, or a build without `appos.openWeb`: the same 401 as an address that names nothing. Files on other hosts have no address and can't be opened to the web yet.
 
 ## Share

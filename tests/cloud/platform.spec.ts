@@ -255,32 +255,39 @@ test.describe("a facet the runtime starts again", () => {
   });
 });
 
+/** The shell's _openweb { open }: appOS's prompt opening a file to the web, or App info closing it. */
+const openWeb = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+/** A webhook sender: GitHub's event header, and the probe's stand-in for a signature. */
+const deliver = (to: string, headers: Record<string, string> = {}, body = '{"action":"opened"}') =>
+  fetch(to, { method: "POST", headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-test-signature": "sesame", ...headers }, body });
+
 test.describe("webhooks", () => {
   test("a LiveWorker's webhook URL delivers a POST to onWebhook with no caller; nothing else reaches it", async () => {
-    const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+    const app = await makeApp({ signer: await newSigner(), version: "1.0.0", appos: { openWeb: true } });
     const alice = await Frame.open(await Shell.as(`w-${uniq()}`), app, "1.0.0");
     const a = await alice.liveWorker();
     const b = await alice.liveWorker();
+    // No URL until its owner opens the file to the web (docs/backend.md, "Open to the web").
+    expect((await alice.rpc(a, "hookUrl")).body.message).toMatch(/^not-allowed: the file's owner hasn't allowed connections from the open web/);
+    expect((await alice.json(`${a}/_openweb`, openWeb({ open: true }))).status).toBe(200);
     const url = (await alice.rpc<string>(a, "hookUrl")).result!;
     expect(url).toMatch(new RegExp(`^${DASHBOARD}/api/cloud/hook/${encodeURIComponent(app.did).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/cloud-Probe-[A-Za-z0-9_-]+/[A-Za-z0-9_-]{32}$`));
     // The same URL every time.
     expect((await alice.rpc<string>(a, "hookUrl")).result).toBe(url);
-    const post = (to: string, headers: Record<string, string> = {}, body = '{"action":"opened"}') =>
-      fetch(to, { method: "POST", headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-test-signature": "sesame", ...headers }, body });
-    const ok = await post(url, { cookie: "aui-appos-test.at=whatever", "x-appos-user": "mallory" });
+    const ok = await deliver(url, { cookie: "aui-appos-test.at=whatever", "x-appos-user": "mallory" });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ ok: true, n: 1 });
     expect(ok.headers.get("x-leak")).toBeNull();
     // No caller, no user header, no cookie; the sender's own headers arrive.
     expect((await alice.rpc(a, "hooks")).result).toEqual([{ body: '{"action":"opened"}', event: "pull_request", caller: { roles: [], webhook: true }, user: null, cookie: null }]);
     // The handler's own check decides.
-    expect((await post(url, { "x-test-signature": "wrong" })).status).toBe(401);
-    // A wrong key, another LiveWorker (it never asked for a URL), an unknown LiveWorker: the same 404.
+    expect((await deliver(url, { "x-test-signature": "wrong" })).status).toBe(401);
+    // A wrong key, another LiveWorker (never opened, never asked for a URL), an unknown LiveWorker: the same 404.
     const wrongKey = url.replace(/[^/]+$/, "A".repeat(32));
     const otherLiveWorker = url.replace(/cloud-Probe-[^/]+/, b.replace("/actor/", ""));
     const unknown = url.replace(/cloud-Probe-[^/]+/, "cloud-Probe-nope");
     for (const bad of [wrongKey, otherLiveWorker, unknown]) {
-      const res = await post(bad);
+      const res = await deliver(bad);
       expect(res.status, bad).toBe(404);
       expect(((await res.json()) as { error: string }).error).toBe("not-found");
     }
@@ -293,15 +300,55 @@ test.describe("webhooks", () => {
     });
     expect((await fetch(wrongKey, { method: "POST", headers: { "x-test-signature": "sesame" }, body: chunked, duplex: "half" } as RequestInit)).status).toBe(404);
     // Never from a page, never a GET, never over 1 MB.
-    expect((await post(url, { origin: "https://evil.example" })).status).toBe(403);
+    expect((await deliver(url, { origin: "https://evil.example" })).status).toBe(403);
     expect((await fetch(url)).status).toBe(405);
-    expect((await post(url, {}, "x".repeat(1024 * 1024 + 10))).status).toBe(413);
+    expect((await deliver(url, {}, "x".repeat(1024 * 1024 + 10))).status).toBe(413);
     // onWebhook can't be called over RPC.
     expect((await alice.rpc(a, "onWebhook")).status).toBe(400);
     expect(((await alice.rpc<unknown[]>(a, "hooks")).result ?? []).length).toBe(1);
     // A deleted LiveWorker's URL is dead.
     expect((await alice.fetch(`${a}/_delete`, { method: "POST", body: "{}" })).status).toBe(200);
-    expect((await post(url)).status).toBe(404);
+    expect((await deliver(url)).status).toBe(404);
+  });
+
+  test("closing the file to the web ends its URL for good; opened again, it gets a new one", async () => {
+    const app = await makeApp({ signer: await newSigner(), version: "1.0.0", appos: { openWeb: true } });
+    const alice = await Frame.open(await Shell.as(`w-${uniq()}`), app, "1.0.0");
+    const a = await alice.liveWorker();
+    expect((await alice.rpc(a, "hookUrl")).status).toBe(400);
+    expect((await alice.json(`${a}/_openweb`, openWeb({ open: true }))).status).toBe(200);
+    const url = (await alice.rpc<string>(a, "hookUrl")).result!;
+    expect((await deliver(url)).status).toBe(200);
+    expect((await alice.json(`${a}/_openweb`, openWeb({ open: false }))).status).toBe(200);
+    expect((await deliver(url)).status).toBe(404);
+    expect((await alice.rpc(a, "hookUrl")).body.message).toMatch(/^not-allowed/);
+    expect((await alice.json(`${a}/_openweb`, openWeb({ open: true }))).status).toBe(200);
+    const again = (await alice.rpc<string>(a, "hookUrl")).result!;
+    expect(again).not.toBe(url);
+    expect((await deliver(url)).status).toBe(404);
+    expect((await deliver(again)).status).toBe(200);
+  });
+
+  test("a URL made before URLs needed the owner's yes keeps working, shown as open, until the owner closes it", async () => {
+    // Its build doesn't declare appos.openWeb, as no app's did then.
+    const app = await makeApp({ signer: await newSigner(), version: "1.0.0" });
+    const alice = await Frame.open(await Shell.as(`w-${uniq()}`), app, "1.0.0");
+    const a = await alice.liveWorker();
+    expect((await alice.rpc(a, "hookUrl")).body.message).toMatch(/^not-allowed/);
+    const { key } = (await alice.json(`${a}/_openweb`, openWeb({ seedOldHook: true }))).body as { key: string };
+    const url = `${DASHBOARD}/api/cloud/hook/${encodeURIComponent(app.did)}/${a.replace("/actor/", "")}/${key}`;
+    // Its sender's next delivery arrives, and the app gets the same URL.
+    expect((await deliver(url)).status).toBe(200);
+    expect((await alice.rpc<string>(a, "hookUrl")).result).toBe(url);
+    // Open to the web from then on, where its owner sees it and closes it (App info, Files).
+    expect((await alice.json(`${a}/_info`)).body.openWeb).toMatchObject({ since: expect.any(Number) });
+    expect(((await alice.json("/actors")).body.actors as { id: string; openWeb?: true }[]).find((x) => a.endsWith(x.id))?.openWeb).toBe(true);
+    expect((await alice.json(`${a}/_openweb`, openWeb({ open: false }))).status).toBe(200);
+    expect((await deliver(url)).status).toBe(404);
+    expect((await alice.rpc(a, "hookUrl")).body.message).toMatch(/^not-allowed/);
+    expect(((await alice.json("/actors")).body.actors as { id: string; openWeb?: true }[]).find((x) => a.endsWith(x.id))?.openWeb).toBeUndefined();
+    // Only a build that declares appos.openWeb may ask again.
+    expect((await alice.json(`${a}/_openweb`, openWeb({ open: true }))).body.error).toBe("not-declared");
   });
 });
 
