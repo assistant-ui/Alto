@@ -7,7 +7,7 @@
 import { Button, cn, Input } from "appos-ui";
 import { useEffect, useState } from "react";
 import type { Answer, Evidence, Hunch, Miss, PrincipleTrust, Review, ReviewSummary, Trust } from "../backend/src/reviews";
-import { CODE, inline, LINK } from "./markdown";
+import { inline } from "./markdown";
 import { call, Colophon, errorText, Header, Lede, Link, post, Quiet, Row, Screen, Section, Tag, Time } from "./page";
 
 type Shown = { review: Review; answers: Answer[]; misses: Miss[]; principles: string[] };
@@ -346,10 +346,10 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
               const place = at ? (
                 href ? (
                   <a href={href} target="_blank" rel="noopener noreferrer">
-                    <code className={cn(CODE, "text-foreground")}>{at}</code>
+                    <code className="inline-code text-foreground">{at}</code>
                   </a>
                 ) : (
-                  <code className={CODE}>{at}</code>
+                  <code className="inline-code">{at}</code>
                 )
               ) : undefined;
               return (
@@ -372,7 +372,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       <header className="mb-4">
         <p className="mb-1 text-meta font-medium text-muted-foreground">{`${s.kind === "pr" ? "Pull request" : s.range?.includes("..") ? "Commits" : "Commit"} · ${s.repo}`}</p>
         <h2 className="mb-1 text-heading">
-          <a href={s.url} target="_blank" rel="noopener noreferrer" className={LINK}>
+          <a href={s.url} target="_blank" rel="noopener noreferrer" className="inline-link">
             {s.title}
           </a>
         </h2>

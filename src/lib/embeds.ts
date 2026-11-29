@@ -16,13 +16,10 @@
 // A page is shown only where its app lists its path in appos.embeddable: the app decides which of its pages make sense
 // inside another app's. One level: a shown page shows no other app's. The pages go with the showing app's document
 // (a reload, a new page) and with its frame.
-import { appForLaunch } from "./updates";
-import { listApps, type InstalledApp } from "./apps";
-import { liveFilesOf } from "./live-files";
-import { grantsOf } from "./permissions";
-import { pushLog } from "./logs";
-import { BASE_FRAME_ALLOW, frameAllow } from "./swbn/manifest";
-import type { launch as Launch } from "./sandbox";
+//
+// It imports nothing: `pnpm host:kit --web-out` ships this file as it is to a shell outside appOS (nomOS's dashboard),
+// which passes in what differs (EmbedShell): how it finds an app, how it starts a page's frame, and where a page that
+// didn't show is reported.
 
 /** What is selected in an app, as it hands it over (appos.setSelection). */
 export type Selection = {
@@ -76,7 +73,7 @@ export function readRect(v: unknown): Rect | null {
 }
 
 /** Whether `path` (with a query, maybe) is one of the pages the app lists in appos.embeddable. */
-export function embeddable(app: Pick<InstalledApp, "embeddable">, path: string): boolean {
+export function embeddable(app: { embeddable?: string[] }, path: string): boolean {
   if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\") || path.length > 2048) return false;
   let pathname: string;
   try {
@@ -87,14 +84,28 @@ export function embeddable(app: Pick<InstalledApp, "embeddable">, path: string):
   return !!app.embeddable?.includes(pathname);
 }
 
+/** What a shell gives serveEmbeds. */
+export type EmbedShell<App extends { embeddable?: string[] }> = {
+  /** The app with this DID, with its appos.embeddable; null when this shell has none to show. */
+  find(did: string): Promise<App | null>;
+  /**
+   * Starts the frame of `app`'s page at `path` in `box`, as a page `embed` shows. `loaded(on)` shows or hides the box;
+   * `fail(why)` takes it away. Answers how to stop it.
+   */
+  mount(box: HTMLDivElement, app: App, path: string, embed: EmbedOf, on: { loaded(on: boolean): void; fail(why: string): void }): Promise<() => void> | (() => void);
+  /** A page that didn't show, in a line. */
+  report(text: string): void;
+};
+
 /**
- * The pages frame `host` (app `app`'s, on `origin`) shows: its appos:embed, appos:embed-end and appos:selection go to
- * `handle`; `reset` when its document goes; `dispose` with the frame. `launchFrame` is sandbox.ts's launch().
+ * The pages frame `host` (of app `by`) shows: its appos:embed, appos:embed-end and appos:selection go to `handle`;
+ * `reset` when its document goes; `dispose` with the frame. `post` sends to the frame.
  */
-export function serveEmbeds(host: HTMLIFrameElement, app: InstalledApp, origin: string, launchFrame: typeof Launch) {
-  // Over the frame, its size and place: the pages are clipped to it and hidden with it.
+export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFrameElement, by: { did: string; name: string }, post: (msg: Record<string, unknown>) => void, shell: EmbedShell<App>) {
+  // Over the frame, its size and place: the pages are clipped to it.
   const layer = document.createElement("div");
   layer.className = "app-embeds";
+  Object.assign(layer.style, { position: "absolute", overflow: "hidden", pointerEvents: "none" });
   host.after(layer);
   const fit = () =>
     Object.assign(layer.style, { left: `${host.offsetLeft}px`, top: `${host.offsetTop}px`, width: `${host.offsetWidth}px`, height: `${host.offsetHeight}px` });
@@ -102,7 +113,6 @@ export function serveEmbeds(host: HTMLIFrameElement, app: InstalledApp, origin: 
   sizes.observe(host);
   fit();
 
-  const by = { did: app.bundleId, name: app.name };
   let selection: EmbeddedSelection | null = null;
   const heard = new Set<() => void>();
   const selected = {
@@ -113,50 +123,46 @@ export function serveEmbeds(host: HTMLIFrameElement, app: InstalledApp, origin: 
     },
   };
 
-  type Shown = { frame: HTMLIFrameElement; app: string; path: string; stop?: () => void };
+  type Shown = { box: HTMLDivElement; app: string; path: string; stop?: () => void };
   const shown = new Map<string, Shown>();
-  const post = (msg: Record<string, unknown>) => host.contentWindow?.postMessage(msg, origin);
-  const place = (frame: HTMLIFrameElement, r: Rect) =>
-    Object.assign(frame.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
+  const place = (box: HTMLDivElement, r: Rect) => Object.assign(box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
   const end = (id: string) => {
     const s = shown.get(id);
     if (!s) return;
     shown.delete(id);
     s.stop?.();
-    s.frame.remove();
+    s.box.remove();
+  };
+  const failed = (id: string, s: Shown, why: string) => {
+    shell.report(`The page ${s.path} of ${s.app} didn't show in ${by.name}: ${why}`);
+    if (shown.get(id) === s) end(id);
   };
 
   const start = async (id: string, s: Shown) => {
-    const refuse = (why: string) => {
-      pushLog(app.id, { level: "error", text: `The page ${s.path} of ${s.app} didn't show: ${why}`, time: Date.now() });
-      if (shown.get(id) === s) end(id);
-    };
-    const listed = (await listApps()).find((a) => a.bundleId === s.app);
-    const target = listed && (await appForLaunch(listed.id));
-    if (!target) return refuse("that app isn't on this device.");
-    if (!embeddable(target, s.path)) return refuse(`${target.name} doesn't list that page in appos.embeddable.`);
-    const [grants, files] = await Promise.all([grantsOf(target.bundleId), liveFilesOf(target.id)]);
+    const fail = (why: string) => failed(id, s, why);
+    const app = await shell.find(s.app);
     if (shown.get(id) !== s) return;
-    s.frame.title = target.name;
-    s.frame.allow = [...BASE_FRAME_ALLOW, ...(grants.microphone === "granted" ? ["microphone"] : []), ...frameAllow(target.permissions)].join("; ");
-    // The app's file the person opened last here (none: the page runs without one); never a new one.
-    s.stop = launchFrame(
-      s.frame,
-      target,
-      { onError: refuse, onAppLoaded: () => s.frame.classList.add("loaded"), onHide: () => s.frame.classList.remove("loaded") },
-      { startPath: s.path, liveFile: files[0], embed: { by, selection: selected, onSize: (height) => post({ type: "appos:embed-size", id, height }) } },
-    );
+    if (!app) return fail("that app isn't here.");
+    if (!embeddable(app, s.path)) return fail("that app doesn't list the page in appos.embeddable.");
+    const onSize = (height: number) => void (shown.get(id) === s && post({ type: "appos:embed-size", id, height }));
+    const loaded = (on: boolean) => {
+      s.box.style.visibility = on ? "visible" : "hidden";
+      s.box.classList.toggle("loaded", on);
+    };
+    const stop = await shell.mount(s.box, app, s.path, { by, selection: selected, onSize }, { loaded, fail });
+    if (shown.get(id) !== s) return stop();
+    s.stop = stop;
   };
 
   return {
     handle(data: Record<string, unknown>) {
-      const id = typeof data.id === "string" && data.id.length <= 64 ? data.id : undefined;
       if (data.type === "appos:selection") {
         const s = readSelection(data.selection);
         selection = s && { ...s, app: by };
         for (const fn of [...heard]) fn();
         return;
       }
+      const id = typeof data.id === "string" && data.id.length <= 64 ? data.id : undefined;
       if (!id) return;
       if (data.type === "appos:embed-end") return end(id);
       const rect = readRect(data.rect);
@@ -164,18 +170,17 @@ export function serveEmbeds(host: HTMLIFrameElement, app: InstalledApp, origin: 
       const had = shown.get(id);
       if (had && (had.app !== data.app || had.path !== data.path)) end(id);
       const now = shown.get(id);
-      if (now) return place(now.frame, rect);
+      if (now) return void place(now.box, rect);
       if (shown.size >= MAX_EMBEDS) return;
-      const frame = document.createElement("iframe");
-      frame.className = "app-embed";
-      place(frame, rect);
-      layer.append(frame);
-      const s: Shown = { frame, app: data.app, path: data.path };
+      // The page's frame goes in here, hidden until it has loaded, the slot's light or dark around it.
+      const box = document.createElement("div");
+      box.className = "app-embed";
+      Object.assign(box.style, { position: "absolute", pointerEvents: "auto", visibility: "hidden", colorScheme: "light dark" });
+      place(box, rect);
+      layer.append(box);
+      const s: Shown = { box, app: data.app, path: data.path };
       shown.set(id, s);
-      void start(id, s).catch((e: unknown) => {
-        pushLog(app.id, { level: "error", text: `The page ${s.path} of ${s.app} didn't show: ${e instanceof Error ? e.message : String(e)}`, time: Date.now() });
-        if (shown.get(id) === s) end(id);
-      });
+      void start(id, s).catch((e: unknown) => failed(id, s, e instanceof Error ? e.message : String(e)));
     },
     /** The frame's document went (a reload, another page): its pages and its selection go with it. */
     reset() {

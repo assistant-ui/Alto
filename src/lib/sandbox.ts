@@ -1,4 +1,4 @@
-import { getApp, onAppsChanged, sha256Hex, updateApp, type InstalledApp, type VerifiedSummary } from "./apps";
+import { getApp, listApps, onAppsChanged, sha256Hex, updateApp, type InstalledApp, type VerifiedSummary } from "./apps";
 import { serveBackend } from "./backend";
 import {
   CloudError,
@@ -12,7 +12,7 @@ import {
   signIn,
 } from "./cloud";
 import { parseLiveWorkerId } from "./live-workers/model";
-import { getLiveFile, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
+import { getLiveFile, liveFilesOf, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
 import { liveFileForLiveWorker, newFile, openHomeFile } from "./files";
 import { listOwn, loadOwnFiles, ownAt, recentOwn } from "./app-files";
 import { canMakeOnHosts, classesOf, createFile, pickFiles } from "./picker";
@@ -22,7 +22,7 @@ import { MAX_FILE_BYTES, byteLength, liveFileUrl } from "../livefile/protocol";
 import { serveLiveFile } from "../livefile/serve";
 import { compareReleases, type Release } from "./swbn/release";
 import { errorReportLog, logFromMessage, markRunning, pushLog } from "./logs";
-import { installVerifiedUpdate, updateNow } from "./updates";
+import { appForLaunch, installVerifiedUpdate, updateNow } from "./updates";
 import { forwardPinch, pinchInPage, readInnerPinch } from "../canvas/pinch";
 import { askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permissions";
 import { pushPolicies } from "./ai-account";
@@ -32,7 +32,8 @@ import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-
 import { forwardFramePinch } from "./frame-pinch";
 import { openExternal } from "./external-link";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
-import { serveEmbeds, type EmbedOf } from "./embeds";
+import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
+import { BASE_FRAME_ALLOW, frameAllow } from "./swbn/manifest";
 
 /**
  * Whose an app's device key is here (kept.ts keepKey): the person signed in to appOS, "" on a shell with no one
@@ -381,6 +382,29 @@ function takeOpenStart() {
 }
 
 /**
+ * How appOS shows another app's page in `app`'s frame (embeds.ts): an app installed here, launched in a frame of its
+ * own with its grants, on the app's file the person opened last here (none: the page runs without one; never a new
+ * one). A page that didn't show goes to `app`'s log.
+ */
+function embedShell(app: InstalledApp): EmbedShell<InstalledApp> {
+  return {
+    async find(did) {
+      const listed = (await listApps()).find((a) => a.bundleId === did);
+      return (listed && (await appForLaunch(listed.id))) ?? null;
+    },
+    async mount(box, target, path, embed, { loaded, fail }) {
+      const [grants, files] = await Promise.all([grantsOf(target.bundleId), liveFilesOf(target.id)]);
+      const frame = document.createElement("iframe");
+      frame.title = target.name;
+      frame.allow = [...BASE_FRAME_ALLOW, ...(grants.microphone === "granted" ? ["microphone"] : []), ...frameAllow(target.permissions)].join("; ");
+      box.append(frame);
+      return launch(frame, target, { onError: fail, onAppLoaded: () => loaded(true), onHide: () => loaded(false) }, { startPath: path, liveFile: files[0], embed });
+    },
+    report: (text) => pushLog(app.id, { level: "error", text, time: Date.now() }),
+  };
+}
+
+/**
  * Opens the app in `iframe`.
  *
  * If the app's private sandbox origin already holds this exact bundle, the
@@ -656,7 +680,7 @@ export function launch(
       case "appos:selection":
         // Another app's page shown in this one, and what is selected here (src/lib/embeds.ts). One level only.
         if (embed || app.remote) break;
-        (embeds ??= serveEmbeds(iframe, app, origin, launch)).handle(data as Record<string, unknown>);
+        (embeds ??= serveEmbeds(iframe, { did: app.bundleId, name: app.name }, post, embedShell(app))).handle(data as Record<string, unknown>);
         break;
       case "appos:embed-size": {
         // A shown page's height (its body's), for the slot the app that shows it keeps.

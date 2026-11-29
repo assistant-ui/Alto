@@ -47,6 +47,8 @@ export interface Deployed {
   openWeb?: OpenWebInfo;
   /** appos.mcp: each file serves MCP at its address + /mcp, the LiveWorker's onMcp. */
   mcp?: true;
+  /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
+  embeddable?: string[];
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -67,18 +69,6 @@ export declare function verifyDeploy(
 ): Promise<{ record: Deployed; code: string; serverCode?: string; swbn: Uint8Array }>;
 export declare function releaseOf(d: { version: string; build?: number }): Release;
 export declare function releaseLess(a: Release | string | undefined, b: Release | string | undefined): boolean;
-
-// --- Manifests (src/lib/swbn/manifest.ts)
-/** What a host that frames an app's page reads of its manifest (manifest.ts ManifestInfo, which has more). */
-export interface ManifestInfo {
-  did?: string;
-  version?: string;
-  build?: number;
-  /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
-  embeddable?: string[];
-}
-/** The manifest of an inner .wbn (innerBundle of a signed one), read as appOS's shell reads it; {} without one. */
-export declare function readManifest(wbn: Uint8Array): ManifestInfo;
 
 // --- The actor wrapper (cloud/runtime.ts)
 export declare const RUNTIME_VERSION: string;

@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.0.5",
+      "build": 5,
+      "src": "markdown-0.0.5-5.swbn",
+      "hash": "f8a77a88b2d5a5936cc24f0347d300731041ad4bae52f00b036f1fdfdf78523dea255142d845d6e3b0f1924a3c8aaeb5b125a64561836eb6761165fca894ed2c"
+    },
+    {
       "version": "0.0.4",
       "build": 4,
       "src": "markdown-0.0.4-4.swbn",

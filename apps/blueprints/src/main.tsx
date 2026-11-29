@@ -23,108 +23,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { unified } from "../backend/src/diff";
-import type { ReviewSummary } from "../backend/src/reviews";
-import type { Blueprint, Constraint, Note, Proposal, VersionMeta } from "../backend/src/store";
+import type { Proposal } from "../backend/src/store";
 import { DiffView, tally } from "./diffview";
 import { inline, render } from "./markdown";
 import { call, Colophon, errorText, go, Header, keepPlace, Link, liveWorker, onNavigate, Page, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
-import { loadReview, loadReviews, ReviewRow, ReviewScreen, ReviewsScreen, type ReviewData, type ReviewsData } from "./reviews";
+import { ReviewRow, ReviewScreen, ReviewsScreen } from "./reviews";
+import { blueprintShown, liveRead, load, routeOf, type Asking, type BlueprintShown, type HistoryShown, type Listed, type Shown, type Summary } from "./routes";
 
-type Listed = Omit<Blueprint, "text"> & { waiting: number; back: number; reads: number; summary: string };
-type Summary = Omit<Proposal, "text"> & { title: string; removal?: true; rule?: string };
-type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string };
-type Page = {
-  blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null;
-  id: string;
-  version?: number;
-  text?: string;
-  previous?: string;
-  removed?: true;
-  constraints: Constraint[];
-  open: View[];
-  history: VersionMeta[];
-  reviews?: number;
-};
-
-// Routing.
-
-type Route =
-  | { name: "list" }
-  | { name: "blueprint"; id: string; focus?: number }
-  | { name: "history"; id: string }
-  | { name: "version"; id: string; version: number }
-  | { name: "reviews" }
-  | { name: "review"; id: number };
-function routeOf(loc: Location): Route {
-  const p = loc.pathname;
-  if (p === "/r") return { name: "reviews" };
-  let m = /^\/r\/(\d{1,12})$/.exec(p);
-  if (m) return { name: "review", id: Number(m[1]) };
-  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})\/history$/.exec(p);
-  if (m) return { name: "history", id: m[1]! };
-  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})\/v\/(\d{1,9})$/.exec(p);
-  if (m) return { name: "version", id: m[1]!, version: Number(m[2]) };
-  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})$/.exec(p);
-  if (m) {
-    const f = new URLSearchParams(loc.search).get("p");
-    return { name: "blueprint", id: m[1]!, ...(f && /^\d+$/.test(f) && { focus: Number(f) }) };
-  }
-  return { name: "list" };
-}
-
-/** The review bar's open field: a comment, or a rejection's reason. */
-type Asking = { kind: "comment" | "reject"; text: string };
-/** A constraint you're writing: a new one, or one you change (its id). */
-type Rule = { id?: number; text: string };
-/**
- * A blueprint, the change in front, what waits for you (everywhere, in order), and what's open on screen: the review
- * bar's field, a constraint you're writing, an action on its way (its button shows it, nothing spins), what that
- * action said went wrong. `whole`: the whole change in front, not only what's new since you last looked. What came in
- * while you read: `newer`, a version newer than the text on screen; `revised`, the change in front as it is now.
- */
-type BlueprintShown = { name: "blueprint"; page: Page; waiting: Summary[]; front?: View; whole?: boolean; asking?: Asking; rule?: Rule; busy?: boolean; failed?: string; newer?: number; revised?: View };
-type HistoryShown = { name: "history"; id: string; page: Page; closed: Summary[]; removing?: boolean; busy?: boolean; failed?: string };
-/** What a route shows, read whole before it replaces what's on screen. */
-type Shown =
-  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; back: Summary[]; reviews: ReviewSummary[] }
-  | BlueprintShown
-  | HistoryShown
-  | { name: "version"; id: string; version: number; page: Page }
-  | ({ name: "reviews" } & ReviewsData)
-  | ({ name: "review" } & ReviewData)
-  | { name: "problem"; text: string; back?: string };
-
-async function blueprintShown(id: string, focus?: number): Promise<BlueprintShown> {
-  const [page, { waiting }] = await Promise.all([call<Page>(`/blueprints/${id}`), call<{ waiting: Summary[] }>("/blueprints")]);
-  // The change asked for: an open one, or any other (an edit that waits, one from its history).
-  let front = page.open.find((v) => v.proposal.id === focus);
-  if (focus !== undefined && !front) {
-    const v = await call<View>(`/proposals/${focus}`);
-    if (v.proposal.blueprint === id) front = v;
-  }
-  return { name: "blueprint", page, waiting, ...(front && { front }) };
-}
-
-async function load(route: Route): Promise<Shown> {
-  switch (route.name) {
-    case "list": {
-      const [list, { reviews }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; back: Summary[] }>("/blueprints"), call<{ reviews: ReviewSummary[] }>("/reviews")]);
-      return { name: "list", ...list, reviews };
-    }
-    case "blueprint":
-      return blueprintShown(route.id, route.focus);
-    case "history": {
-      const [page, closed] = await Promise.all([call<Page>(`/blueprints/${route.id}`), call<{ proposals: Summary[] }>(`/proposals?status=all&blueprint=${route.id}`)]);
-      return { name: "history", id: route.id, page, closed: closed.proposals };
-    }
-    case "version":
-      return { name: "version", id: route.id, version: route.version, page: await call<Page>(`/blueprints/${route.id}?version=${route.version}`) };
-    case "reviews":
-      return { name: "reviews", ...(await loadReviews()) };
-    case "review":
-      return { name: "review", ...(await loadReview(route.id)) };
-  }
-}
 
 let shown: Shown | undefined;
 let setShown: (s: Shown) => void = () => {};
@@ -140,34 +45,22 @@ function patchHistory(p: Partial<HistoryShown>) {
 
 /**
  * What changed in the file while it is on screen, read in without moving what you're reading: rows that came in above
- * keep the one you're on in place (keepPlace); a blueprint's text stays as you opened it, and the change in front stays
- * as you read it, with what's newer one tap away. Nothing is read in while you write or an action is on its way.
+ * keep the one you're on in place (keepPlace). Nothing is read in while you write or an action is on its way.
  */
 async function refresh() {
   const s = shown;
   if (!s || s.name === "problem" || (s.name === "blueprint" && (s.busy || s.asking || s.rule)) || (s.name === "history" && (s.busy || s.removing))) return;
   let next: Shown;
   try {
-    next = await load(routeOf(location));
+    next = await liveRead(s, routeOf(location));
   } catch {
     // Quiet: the next change reads again.
     return;
   }
   if (shown !== s) return;
-  if (next.name === "blueprint" && s.name === "blueprint") next = mergedIn(s, next);
-  const fresh = next;
-  keepPlace(() => setShown(fresh));
+  keepPlace(() => setShown(next));
 }
 
-function mergedIn(old: BlueprintShown, fresh: BlueprintShown): BlueprintShown {
-  if (old.front) {
-    const f = fresh.front;
-    const same = f && f.proposal.revision === old.front.proposal.revision && f.proposal.status === old.front.proposal.status;
-    return { ...old, page: { ...old.page, open: fresh.page.open, constraints: fresh.page.constraints }, waiting: fresh.waiting, revised: same ? undefined : f };
-  }
-  if (fresh.page.version === old.page.version) return { ...fresh, whole: old.whole };
-  return { ...old, page: { ...old.page, open: fresh.page.open }, waiting: fresh.waiting, newer: fresh.page.blueprint?.version };
-}
 
 // What a change is, in words.
 

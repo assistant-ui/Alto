@@ -18,6 +18,8 @@ import { backendModules } from "../../cloud/runtime";
 import { merge3, unified } from "../../apps/blueprints/backend/src/diff";
 import { idOf, summaryOf, tidy, titleOf } from "../../apps/blueprints/backend/src/store";
 
+// The page's reads (src/routes.ts) go through appos-client's LiveWorker, here the file itself (setWorker below).
+vi.mock("appos-client", () => ({ appos: {}, CloudError: class extends Error {} }));
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
     constructor(
@@ -454,6 +456,32 @@ describe("the page's live state", () => {
       client.dispose();
     }
     expect((await req(file, {}, "GET", "/sw/stream")).status).toBe(401);
+  });
+});
+
+describe("the page's reads", () => {
+  it("only opening a blueprint counts as a read: re-reading it as the file changes asks for the version on screen", async () => {
+    const { setWorker } = await import("../../apps/blueprints/src/page");
+    const { liveRead, load } = await import("../../apps/blueprints/src/routes");
+    const file = await seeded();
+    setWorker({ fetch: (path: string, init?: RequestInit) => file.fetch(new Request(`https://actor.local${path}`, { ...init, headers: { ...PAGE, ...init?.headers } })) } as never);
+    const reads = async () => (await req(file, HOST, "GET", "/blueprints")).body.blueprints.find((b: { id: string }) => b.id === "harvest").reads;
+    const blueprint = { name: "blueprint", id: "harvest" } as const;
+    const opened = await load(blueprint);
+    expect(await reads()).toBe(1);
+    // A change elsewhere in the file, then a new version of this one: the page reads both in, and neither is a read.
+    await req(file, HOST, "POST", "/edits", { kind: "spec", text: "# Board\n\nCards.\n", reason: "Board as it is", by: "nom" });
+    const same = await liveRead(opened, blueprint);
+    await req(file, HOST, "POST", "/edits", { blueprint: "harvest", text: `${HARVEST_V1}- More.\n`, reason: "More", by: "nom", base: 1 });
+    const later = await liveRead(same, blueprint);
+    // Its history, opened (a read) and read again (not one).
+    const history = await liveRead(await load({ name: "history", id: "harvest" }), { name: "history", id: "harvest" });
+    expect(await reads()).toBe(2);
+    // The text stays as opened, and the newer version is one tap away.
+    expect(same).toMatchObject({ page: { version: 1 } });
+    expect(same).not.toHaveProperty("newer");
+    expect(later).toMatchObject({ page: { version: 1, text: HARVEST_V1 }, newer: 2 });
+    expect(history).toMatchObject({ name: "history", page: { history: [{ version: 2 }, { version: 1 }] } });
   });
 });
 

@@ -1,0 +1,131 @@
+// What Blueprints' page reads for each of its routes (main.tsx draws it): read whole when you open a route, and again
+// as the file changes while it is on screen (liveRead).
+import type { ReviewSummary } from "../backend/src/reviews";
+import type { Blueprint, Constraint, Note, Proposal, VersionMeta } from "../backend/src/store";
+import { call } from "./page";
+import { loadReview, loadReviews, type ReviewData, type ReviewsData } from "./reviews";
+
+export type Listed = Omit<Blueprint, "text"> & { waiting: number; back: number; reads: number; summary: string };
+export type Summary = Omit<Proposal, "text"> & { title: string; removal?: true; rule?: string };
+export type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string };
+export type Page = {
+  blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null;
+  id: string;
+  version?: number;
+  text?: string;
+  previous?: string;
+  removed?: true;
+  constraints: Constraint[];
+  open: View[];
+  history: VersionMeta[];
+  reviews?: number;
+};
+
+// Routing.
+
+export type Route =
+  | { name: "list" }
+  | { name: "blueprint"; id: string; focus?: number }
+  | { name: "history"; id: string }
+  | { name: "version"; id: string; version: number }
+  | { name: "reviews" }
+  | { name: "review"; id: number };
+export function routeOf(loc: Location): Route {
+  const p = loc.pathname;
+  if (p === "/r") return { name: "reviews" };
+  let m = /^\/r\/(\d{1,12})$/.exec(p);
+  if (m) return { name: "review", id: Number(m[1]) };
+  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})\/history$/.exec(p);
+  if (m) return { name: "history", id: m[1]! };
+  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})\/v\/(\d{1,9})$/.exec(p);
+  if (m) return { name: "version", id: m[1]!, version: Number(m[2]) };
+  m = /^\/b\/([a-z0-9][a-z0-9-]{0,39})$/.exec(p);
+  if (m) {
+    const f = new URLSearchParams(loc.search).get("p");
+    return { name: "blueprint", id: m[1]!, ...(f && /^\d+$/.test(f) && { focus: Number(f) }) };
+  }
+  return { name: "list" };
+}
+
+/** The review bar's open field: a comment, or a rejection's reason. */
+export type Asking = { kind: "comment" | "reject"; text: string };
+/** A constraint you're writing: a new one, or one you change (its id). */
+export type Rule = { id?: number; text: string };
+/**
+ * A blueprint, the change in front, what waits for you (everywhere, in order), and what's open on screen: the review
+ * bar's field, a constraint you're writing, an action on its way (its button shows it, nothing spins), what that
+ * action said went wrong. `whole`: the whole change in front, not only what's new since you last looked. What came in
+ * while you read: `newer`, a version newer than the text on screen; `revised`, the change in front as it is now.
+ */
+export type BlueprintShown = { name: "blueprint"; page: Page; waiting: Summary[]; front?: View; whole?: boolean; asking?: Asking; rule?: Rule; busy?: boolean; failed?: string; newer?: number; revised?: View };
+export type HistoryShown = { name: "history"; id: string; page: Page; closed: Summary[]; removing?: boolean; busy?: boolean; failed?: string };
+/** What a route shows, read whole before it replaces what's on screen. */
+export type Shown =
+  | { name: "list"; blueprints: Listed[]; waiting: Summary[]; back: Summary[]; reviews: ReviewSummary[] }
+  | BlueprintShown
+  | HistoryShown
+  | { name: "version"; id: string; version: number; page: Page }
+  | ({ name: "reviews" } & ReviewsData)
+  | ({ name: "review" } & ReviewData)
+  | { name: "problem"; text: string; back?: string };
+
+/**
+ * A blueprint's page as it is now, which is a read of it, or at version `at`, which isn't (backend/src/index.ts): the
+ * gardener looks at a blueprint sooner the more it is read, so only opening one counts.
+ */
+const pageOf = (id: string, at?: number) => call<Page>(`/blueprints/${id}${at === undefined ? "" : `?version=${at}`}`);
+
+export async function blueprintShown(id: string, focus?: number, at?: number): Promise<BlueprintShown> {
+  const [page, { waiting }] = await Promise.all([pageOf(id, at), call<{ waiting: Summary[] }>("/blueprints")]);
+  // The change asked for: an open one, or any other (an edit that waits, one from its history).
+  let front = page.open.find((v) => v.proposal.id === focus);
+  if (focus !== undefined && !front) {
+    const v = await call<View>(`/proposals/${focus}`);
+    if (v.proposal.blueprint === id) front = v;
+  }
+  return { name: "blueprint", page, waiting, ...(front && { front }) };
+}
+
+/** What `route` shows; `at`: a blueprint's, or its history's, at that version (liveRead). */
+export async function load(route: Route, at?: number): Promise<Shown> {
+  switch (route.name) {
+    case "list": {
+      const [list, { reviews }] = await Promise.all([call<{ blueprints: Listed[]; waiting: Summary[]; back: Summary[] }>("/blueprints"), call<{ reviews: ReviewSummary[] }>("/reviews")]);
+      return { name: "list", ...list, reviews };
+    }
+    case "blueprint":
+      return blueprintShown(route.id, route.focus, at);
+    case "history": {
+      const [page, closed] = await Promise.all([pageOf(route.id, at), call<{ proposals: Summary[] }>(`/proposals?status=all&blueprint=${route.id}`)]);
+      return { name: "history", id: route.id, page, closed: closed.proposals };
+    }
+    case "version":
+      return { name: "version", id: route.id, version: route.version, page: await pageOf(route.id, route.version) };
+    case "reviews":
+      return { name: "reviews", ...(await loadReviews()) };
+    case "review":
+      return { name: "review", ...(await loadReview(route.id)) };
+  }
+}
+
+/**
+ * The route on screen read again for what changed in the file. A blueprint and its history are read at the version on
+ * screen (or the first, for one that waits for its first version), so a page left open never counts as reading it. A
+ * blueprint's text stays as you opened it, and the change in front stays as you read it: what's newer is one tap away.
+ */
+export async function liveRead(s: Shown, route: Route): Promise<Shown> {
+  const at = s.name === "blueprint" || s.name === "history" ? (s.page.version ?? 1) : undefined;
+  const next = await load(route, at);
+  return next.name === "blueprint" && s.name === "blueprint" ? mergedIn(s, next) : next;
+}
+
+function mergedIn(old: BlueprintShown, fresh: BlueprintShown): BlueprintShown {
+  if (old.front) {
+    const f = fresh.front;
+    const same = f && f.proposal.revision === old.front.proposal.revision && f.proposal.status === old.front.proposal.status;
+    return { ...old, page: { ...old.page, open: fresh.page.open, constraints: fresh.page.constraints }, waiting: fresh.waiting, revised: same ? undefined : f };
+  }
+  const newer = fresh.page.blueprint?.version;
+  if (newer === old.page.version) return { ...fresh, whole: old.whole };
+  return { ...old, page: { ...old.page, open: fresh.page.open }, waiting: fresh.waiting, newer };
+}
