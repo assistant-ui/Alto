@@ -26,8 +26,14 @@
 // with the app token (backend.connect: it sends the token as the
 // appos.bearer.* subprotocol); the client uses SSE (StatewireHttp) through
 // backend.fetch.
+//
+// Its events (useMcpEvent) live in the LiveWorker's SQLite with
+// mcpEventStore(ctx.storage.sql), so a cursor resumes after a restart or an
+// upgrade. A command passes its caller, emit(payload, { by: this.caller }), and
+// the MCP session whose request ran it doesn't hear it back.
 import { StatewireDurableObject, statewireHandlers } from "@statewire/cloudflare";
 import { getStateHost, statewire, type StatewireHost } from "statewire/host";
+import type { StatewireMcp } from "statewire/mcp";
 
 /**
  * A host resource's return value with the durable seam filled in: the
@@ -151,5 +157,43 @@ export function statewireMcp(host: () => ReturnType<StatewireHost.Config["hosts"
   return (request) => {
     const url = new URL(request.url);
     return handler(new Request(new URL(`${PREFIX}/${ID}/mcp${url.search}`, url), request));
+  };
+}
+
+/** The part of a LiveWorker's SQLite (ctx.storage.sql) that mcpEventStore uses. */
+export interface Sql {
+  exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
+}
+
+/**
+ * The file's MCP events, kept in the LiveWorker's SQLite for useMcpServer's `eventStore`: a restart or an upgrade
+ * keeps every cursor, and what an MCP session caused (`by`) still skips that session. Its epoch is made once, with
+ * the tables.
+ */
+export function mcpEventStore(sql: Sql): StatewireMcp.EventStore {
+  const all = (query: string, ...bindings: unknown[]) => sql.exec(query, ...bindings).toArray();
+  all("CREATE TABLE IF NOT EXISTS mcp_events (seq INTEGER PRIMARY KEY, name TEXT NOT NULL, timestamp TEXT NOT NULL, data TEXT NOT NULL, by TEXT)");
+  all("CREATE TABLE IF NOT EXISTS mcp_events_kept (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  all("INSERT OR IGNORE INTO mcp_events_kept (key, value) VALUES ('epoch', ?)", crypto.randomUUID());
+  const epoch = String(all("SELECT value FROM mcp_events_kept WHERE key = 'epoch'")[0]!.value);
+  return {
+    epoch,
+    load: () => ({
+      events: all("SELECT seq, name, timestamp, data, by FROM mcp_events ORDER BY seq").map((r) => ({
+        seq: Number(r.seq),
+        name: String(r.name),
+        timestamp: String(r.timestamp),
+        data: JSON.parse(String(r.data)) as Record<string, unknown>,
+        ...(r.by !== null && { by: JSON.parse(String(r.by)) as unknown }),
+      })),
+      pruned: Object.fromEntries(all("SELECT key, value FROM mcp_events_kept WHERE key LIKE 'pruned:%'").map((r) => [String(r.key).slice("pruned:".length), Number(r.value)])),
+    }),
+    save: (event) => {
+      all("INSERT INTO mcp_events (seq, name, timestamp, data, by) VALUES (?, ?, ?, ?, ?)", event.seq, event.name, event.timestamp, JSON.stringify(event.data), event.by === undefined ? null : JSON.stringify(event.by));
+    },
+    prune: (name, seq) => {
+      all("DELETE FROM mcp_events WHERE name = ? AND seq <= ?", name, seq);
+      all("INSERT OR REPLACE INTO mcp_events_kept (key, value) VALUES (?, ?)", `pruned:${name}`, String(seq));
+    },
   };
 }

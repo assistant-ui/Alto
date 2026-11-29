@@ -2,14 +2,14 @@
   "name": "harvest-backend",
   "private": true,
   "version": "0.0.0",
-  "description": "Harvest's LiveWorker (src/), which aui-build builds and apps/static-app.vite.ts bundles into the app's backend.js. Its MCP host (src/mcp.ts) is statewire 0.31's, the version the rest of the repo is on.",
+  "description": "Harvest's LiveWorker (src/), which aui-build builds and apps/static-app.vite.ts bundles into the app's backend.js. Its MCP host (src/mcp.ts) is statewire 0.32's, the version the rest of the repo is on.",
   "type": "module",
   "dependencies": {
     "@assistant-ui/tap": "0.9.27",
     "@modelcontextprotocol/server": "2.4.0",
     "appos-statewire": "workspace:*",
     "react": "19.3.1",
-    "statewire": "0.31.0",
+    "statewire": "0.32.0",
     "toolport": "0.2.0"
   },
   "peerDependencies": {

@@ -343,6 +343,9 @@ file (2026-11-28, AUI-496).
 - **Serve:** the class's `onMcp(request)`, a fetch handler for MCP's streamable HTTP from any library. Statewire's
   MCP host (`statewire/mcp`) mounts with `statewireMcp(() => Host(this), this.env)` from `appos-statewire/server`:
   one instance, the file, with `appOSStatewireOptions`'s caller and origin checks.
+- **Events:** `useMcpServer({ eventStore: mcpEventStore(ctx.storage.sql) })` keeps them in the file's SQLite, so a
+  cursor resumes after a restart or an upgrade. A command passes its caller, `emit(payload, { by: this.caller })`, and
+  the MCP session (`Mcp-Session-Id`) whose request ran it doesn't hear it back; everyone else does.
 - **The route:** `<file address>/mcp`, and `/actor/<id>/mcp` on the page's and a CLI's backend paths. Who checks
   what, at the address:
   - the edge (AppEntry `#asAgent`): the file token (signature, issuer, `aud` covering the path, the very file it was

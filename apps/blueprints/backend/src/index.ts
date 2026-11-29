@@ -50,6 +50,7 @@
 //   Through appOS, for agents: the file's address + /mcp (mcp.ts, the platform hands it to onMcp), which the manifest
 //   declares (appos.mcp).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
+import { mcpEventStore } from "appos-statewire/server";
 import { blueprintsHost } from "./mcp";
 import { Refusal, STATUSES, Store, byOf, ruleText, seenOf, titleOf, type Change, type Proposal, type Status } from "./store";
 import { unified } from "./diff";
@@ -116,6 +117,7 @@ export class Blueprints extends DurableObject<Env> {
     this.#host ??= blueprintsHost(
       {
         store: this.#store,
+        events: mcpEventStore(this.ctx.storage.sql),
         onChange: (listener) => {
           this.#changed.add(listener);
           return () => void this.#changed.delete(listener);

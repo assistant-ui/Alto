@@ -549,9 +549,9 @@ describe("MCP", () => {
   afterEach(async () => {
     for (const c of cleanups.splice(0).reverse()) await c();
   });
-  async function connect(file: File, headers: Record<string, string>) {
+  async function connect(file: File, headers: Record<string, string>, sessionId?: string) {
     const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } });
-    await client.connect(new StreamableHTTPClientTransport(new URL("https://actor.local/mcp"), { fetch: (url, init) => file.fetch(new Request(url, init)), requestInit: { headers } }));
+    await client.connect(new StreamableHTTPClientTransport(new URL("https://actor.local/mcp"), { fetch: (url, init) => file.fetch(new Request(url, init)), requestInit: { headers }, ...(sessionId && { sessionId }) }));
     cleanups.push(() => client.close());
     return client;
   }
@@ -586,5 +586,19 @@ describe("MCP", () => {
     const viewer = await connect(file, { "x-appos-user": "v", "x-appos-roles": "viewer", "x-appos-via": "mcp" });
     const refused = (await viewer.callTool({ name: "edit", arguments: { blueprint: "harvest", text: "# H\n", reason: "r" } })) as Result;
     expect(refused.isError).toBe(true);
+  });
+
+  it("never tells an agent's MCP session of its own proposals; another session hears them, and both hear the owner decide", async () => {
+    const file = blueprints();
+    const agent = await connect(file, MCP_AS, "s1");
+    const other = await connect(file, MCP_AS, "s2");
+    const { cursor } = ((await agent.callTool({ name: "wait_for_events", arguments: { cursor: "x.0" } })) as Result).structuredContent;
+    const made = (await agent.callTool({ name: "edit", arguments: { kind: "philosophy", text: PHILOSOPHY, reason: "The philosophy", by: "agent-x" } })) as Result;
+    expect(made.structuredContent).toMatchObject({ status: "pending" });
+    expect((await req(file, PAGE, "POST", `/proposals/${made.structuredContent.proposal}/acknowledge`, { revision: 1 })).body.version).toBe(1);
+    const heard = async (client: Client) =>
+      ((await client.callTool({ name: "wait_for_events", arguments: { cursor } })) as Result).structuredContent.events.map((e: { name: string; data: { kind: string } }) => `${e.name} ${e.data.kind}`);
+    expect(await heard(agent)).toEqual(["decided acknowledged"]);
+    expect(await heard(other)).toEqual(["proposed proposed", "decided acknowledged"]);
   });
 });

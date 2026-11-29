@@ -48,7 +48,12 @@
 //     status change through any door (the page too, and the returns to New).
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { ANSWER_CHARS, Items, MAX_BYTES, PREVIEW_CHARS, READ_CHARS, STATES, WHOLE_CHARS, isState, parseMark, parsePost, type By, type From, type Listed, type Mark, type Marked, type Query } from "./items";
+import { mcpEventStore } from "appos-statewire/server";
+import type { StatewireHost } from "statewire/host";
 import { harvestMcp } from "./mcp";
+
+/** Who ran the MCP command that made a change: its session doesn't hear the change back (mcp.ts). */
+type Caller = StatewireHost.Caller;
 
 interface Env {
   appos: {
@@ -83,9 +88,9 @@ const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) 
 
 export class Harvest extends DurableObject<Env> {
   #items: Items;
-  /** Who hears each new item and each status change: the MCP server's `posted` and `marked`. */
-  #posted = new Set<(item: Listed) => void>();
-  #marked = new Set<(item: Marked) => void>();
+  /** Who hears each new item and each status change: the MCP server's `posted` and `marked`, with the caller of the command that made it. */
+  #posted = new Set<(item: Listed, by?: Caller) => void>();
+  #marked = new Set<(item: Marked, by?: Caller) => void>();
   #mcp: ((request: Request) => Promise<Response>) | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -94,31 +99,31 @@ export class Harvest extends DurableObject<Env> {
     this.#items = new Items((query, ...bindings) => sql.exec(query, ...bindings).toArray());
   }
 
-  /** Tells `listeners` of item `id` as list shows it (and `more`). The change is kept either way: a listener's failure never fails it. */
-  #tell<T extends Listed>(listeners: Set<(item: T) => void>, id: string, what: string, more?: Omit<T, keyof Listed>) {
+  /** Tells `listeners` of item `id` as list shows it (and `more`), and the caller who made the change. The change is kept either way: a listener's failure never fails it. */
+  #tell<T extends Listed>(listeners: Set<(item: T, by?: Caller) => void>, id: string, what: string, more?: Omit<T, keyof Listed>, by?: Caller) {
     const item = listeners.size ? this.#items.listedOne(id, PREVIEW_CHARS) : undefined;
     if (item)
       for (const listener of listeners) {
         try {
-          listener({ ...item, ...more } as T);
+          listener({ ...item, ...more } as T, by);
         } catch (e) {
           console.error(`harvest: telling the MCP server of a ${what} failed`, e);
         }
       }
   }
 
-  /** A new item through either door (the webhook, MCP's post); the MCP server hears it when it is new. */
-  #add(post: { text: string; id?: string; from: From }): { id: string; added: boolean } {
+  /** A new item through either door (the webhook, MCP's post, by its caller); the MCP server hears it when it is new. */
+  #add(post: { text: string; id?: string; from: From }, caller?: Caller): { id: string; added: boolean } {
     const added = this.#items.add(post);
-    if (added.added) this.#tell(this.#posted, added.id, "post");
+    if (added.added) this.#tell(this.#posted, added.id, "post", undefined, caller);
     return added;
   }
 
-  /** A triage through any door (the page, the webhook, MCP's mark); the MCP server hears it. false: no such item. */
-  #mark(id: string, mark: Omit<Mark, "at">, by: By): boolean {
+  /** A triage through any door (the page, the webhook, MCP's mark, by its caller); the MCP server hears it. false: no such item. */
+  #mark(id: string, mark: Omit<Mark, "at">, by: By, caller?: Caller): boolean {
     const from = this.#items.mark(id, mark, by);
     if (from === undefined) return false;
-    this.#tell(this.#marked, id, "mark", { from });
+    this.#tell(this.#marked, id, "mark", { from }, caller);
     if (mark.state === "in-progress" || mark.state === "snoozed") void this.#arm().catch((e) => console.error("harvest: scheduling the next return to New failed", e));
     return true;
   }
@@ -138,16 +143,17 @@ export class Harvest extends DurableObject<Env> {
   /** The file's MCP server (backend/mcp.ts): the platform's /mcp, with who calls. Built on its first request. */
   onMcp(request: Request): Promise<Response> {
     const listen =
-      <T>(set: Set<(item: T) => void>) =>
-      (listener: (item: T) => void) => {
+      <T>(set: Set<(item: T, by?: Caller) => void>) =>
+      (listener: (item: T, by?: Caller) => void) => {
         set.add(listener);
         return () => void set.delete(listener);
       };
     this.#mcp ??= harvestMcp(
       {
         items: this.#items,
-        add: (post) => this.#add(post),
-        mark: (id, mark) => this.#mark(id, mark, "agent"),
+        events: mcpEventStore(this.ctx.storage.sql),
+        add: (post, caller) => this.#add(post, caller),
+        mark: (id, mark, caller) => this.#mark(id, mark, "agent", caller),
         onPosted: listen(this.#posted),
         onMarked: listen(this.#marked),
       },

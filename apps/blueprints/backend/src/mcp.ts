@@ -27,7 +27,8 @@
 //           decided    the owner acknowledged it, rejected it, or commented (it went back to its author)
 //
 // No tool decides: acknowledging, rejecting and commenting are the owner's, on the page (index.ts says who that is).
-// Events live in memory; after the LiveWorker restarts, an older cursor answers `truncated` (list_proposals covers it).
+// Events live in the file's SQLite (appos-statewire's mcpEventStore), so a cursor resumes after the LiveWorker restarts
+// or upgrades. A change a command made names its caller (`by`), so the MCP session that made it doesn't hear it back.
 //
 // Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
@@ -35,13 +36,15 @@ import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
 import { appOSStatewireOptions, type AppOSAuth } from "appos-statewire/server";
 import { statewire, StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
+import { useMcpEvent, useMcpServer, waitForEvents, type StatewireMcp } from "statewire/mcp";
 import { tool } from "toolport";
 import { Refusal, STATUSES, byOf, type Change, type Proposal, type Status, type Store } from "./store";
 
 /** The file as the MCP server reads and writes it. Blueprints (index.ts) gives it. */
 export interface BlueprintsFile {
   store: Store;
+  /** Where the events are kept (appos-statewire's mcpEventStore). */
+  events: StatewireMcp.EventStore;
   /** Each change as it is recorded; returns the function that stops it. */
   onChange(listener: (change: Change) => void): () => void;
   /** A proposal with its notes, landing and diff, as GET /proposals/<id> answers it. */
@@ -51,13 +54,19 @@ export interface BlueprintsFile {
 const callerOf = (ctx: StatewireHost.Ctx) => ctx.caller.auth as AppOSAuth;
 const canWrite = (caller: AppOSAuth) => caller.roles.includes("owner") || caller.roles.includes("editor");
 
-/** A store refusal as MCP's, with its code. */
-function run<T>(f: () => T): T {
+/** The caller of the command whose store call runs now: the store tells of its changes synchronously, inside it. */
+let caller: StatewireHost.Caller | undefined;
+
+/** A store call, with a store refusal as MCP's, with its code. A command's names its caller (`by`): the events of the changes it makes skip that caller's MCP session. */
+function run<T>(f: () => T, by?: StatewireHost.Caller): T {
+  caller = by;
   try {
     return f();
   } catch (e) {
     if (e instanceof Refusal) throw new StatewireReject(e.message, { code: e.code });
     throw e;
+  } finally {
+    caller = undefined;
   }
 }
 
@@ -84,8 +93,9 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
     () =>
       file.onChange((c) => {
         state.head = c.seq;
-        if (c.kind === "proposed" || c.kind === "revised") emitProposed(c);
-        else if (c.kind === "acknowledged" || c.kind === "rejected" || c.kind === "returned") emitDecided(c);
+        const by = caller && { by: caller };
+        if (c.kind === "proposed" || c.kind === "revised") emitProposed(c, by);
+        else if (c.kind === "acknowledged" || c.kind === "rejected" || c.kind === "returned") emitDecided(c, by);
       }),
     [file, state, emitProposed, emitDecided],
   );
@@ -96,34 +106,34 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
       return run(() => {
         const p = file.store.edit({ blueprint, kind, text, reason, base, by: byOf(by, "an agent"), via: "mcp" });
         return { proposal: p.id, status: p.status, ...(p.version !== undefined && { version: p.version }) };
-      });
+      }, this.caller);
     },
     revise(id: number, text: string, reason: string, by?: string, base?: number) {
       if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors revise here.", { code: "forbidden" });
       return run(() => {
         const p = file.store.revise(id, { text, reason, base, by: byOf(by, "an agent") });
         return { proposal: p.id, revision: p.revision, status: p.status };
-      });
+      }, this.caller);
     },
     reply(id: number, text: string, by?: string) {
       if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors reply here.", { code: "forbidden" });
-      return run(() => ({ note: file.store.reply(id, { text, by: byOf(by, "an agent") }).id }));
+      return run(() => ({ note: file.store.reply(id, { text, by: byOf(by, "an agent") }).id }), this.caller);
     },
     withdraw(id: number, by?: string) {
       if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors withdraw here.", { code: "forbidden" });
-      return run(() => ({ proposal: file.store.withdraw(id, byOf(by, "an agent")).id, status: "withdrawn" }));
+      return run(() => ({ proposal: file.store.withdraw(id, byOf(by, "an agent")).id, status: "withdrawn" }), this.caller);
     },
     proposeConstraint(blueprint: string, id: number | undefined, text: string | undefined, remove: boolean | undefined, reason: string, by?: string) {
       if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors propose constraints here.", { code: "forbidden" });
-      return run(() => ({ proposal: file.store.constrain({ blueprint, id, text, remove, reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }));
+      return run(() => ({ proposal: file.store.constrain({ blueprint, id, text, remove, reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
     },
     remove(id: string, reason: string, by?: string) {
       if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors propose removing a blueprint here.", { code: "forbidden" });
-      return run(() => ({ proposal: file.store.remove(id, { reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }));
+      return run(() => ({ proposal: file.store.remove(id, { reason, by: byOf(by, "an agent"), via: "mcp", owner: false }).proposal!.id, status: "pending" }), this.caller);
     },
     setCode(id: string, code: unknown) {
       if (!canWrite(callerOf(this))) throw new StatewireReject("Only the file's owner and editors bind code here.", { code: "forbidden" });
-      return run(() => ({ code: file.store.setCode(id, code) }));
+      return run(() => ({ code: file.store.setCode(id, code) }), this.caller);
     },
   });
 
@@ -253,6 +263,7 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
         wait_for_events: waitForEvents(),
       },
       events: { proposed, decided },
+      eventStore: file.events,
     },
   );
   return { state, commands, mcp };

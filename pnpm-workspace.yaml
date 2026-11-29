@@ -18,8 +18,9 @@ allowBuilds:
 # hijacked release has time to be caught first. A version needed sooner goes in
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
-# Published Nov 27 (statewire 0.31 for every app, Harvest's MCP host first); these can go after Nov 30.
+# toolport 0.2.0 (Nov 27) can go after Nov 30; statewire 0.32 (Nov 29: MCP events skip the session that caused
+# them) after Dec 2.
 minimumReleaseAgeExclude:
-  - statewire@0.31.0
   - toolport@0.2.0
-  - "@statewire/cloudflare@0.8.1"
+  - statewire@0.32.0
+  - "@statewire/cloudflare@0.8.2"

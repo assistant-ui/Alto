@@ -2,7 +2,8 @@
 // reaches it (the platform's x-appos-* headers, and the platform module, cloud/runtime.ts, that hands /mcp to
 // onMcp with who calls): the official MCP client (SDK v2, negotiating 2026-07-28) lists the
 // tools, posts, lists and marks as a member; a viewer reads but can't write; `posted` reaches wait_for_events and
-// events/stream for items through either door (the webhook URL, the post tool).
+// events/stream for items through either door (the webhook URL, the post tool), except in the MCP session whose post
+// or mark it was; a restart keeps the events and their cursors (the file's SQLite).
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -33,8 +34,7 @@ const { Harvest } = (await import(/* @vite-ignore */ pathToFileURL(join(dir, "ap
 const MCP = "https://actor.local/mcp";
 type HarvestFile = InstanceType<Bare>;
 
-function harvest(): HarvestFile {
-  const db = new DatabaseSync(":memory:");
+function harvest(db = new DatabaseSync(":memory:")): HarvestFile {
   const sql = { exec: (query: string, ...bindings: unknown[]) => ({ toArray: () => db.prepare(query).all(...(bindings as never[])) as Record<string, unknown>[] }) };
   const file = new Harvest({ storage: { sql } } as never, {} as never);
   const info = { app: "did:web:appos.example:apps:harvest", owner: "simon", version: "1", instance: { className: "Harvest", name: "h1", owner: "simon" }, origins: ["https://appos.example"] };
@@ -50,10 +50,10 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-/** An MCP client acting as `headers`' person, through the LiveWorker's fetch(). */
-async function connect(file: HarvestFile, headers: Record<string, string>) {
+/** An MCP client acting as `headers`' person, through the LiveWorker's fetch(); in MCP session `sessionId` when given. */
+async function connect(file: HarvestFile, headers: Record<string, string>, sessionId?: string) {
   const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } });
-  await client.connect(new StreamableHTTPClientTransport(new URL(MCP), { fetch: (url, init) => file.fetch(new Request(url, init)), requestInit: { headers } }));
+  await client.connect(new StreamableHTTPClientTransport(new URL(MCP), { fetch: (url, init) => file.fetch(new Request(url, init)), requestInit: { headers }, ...(sessionId && { sessionId }) }));
   cleanups.push(() => client.close());
   return client;
 }
@@ -345,6 +345,64 @@ describe("Harvest's MCP server", () => {
       [a, "in-progress", "new", "harvest"],
     ]);
     expect(got[2]!.data.note).toBe("An hour in progress with no mark.");
+  });
+});
+
+describe("Harvest's MCP events and who caused them", () => {
+  type Got = { events: { name: string; data: Listed }[]; cursor: string; truncated?: true };
+  const seen = (got: Got) => got.events.map((e) => [e.name, e.data.text, e.data.status]);
+  const page = (file: HarvestFile, id: string, state: string, note: string) =>
+    file.fetch(new Request(`https://actor.local/items/${id}`, { method: "POST", headers: { "x-appos-user": "simon", "x-appos-roles": "owner" }, body: JSON.stringify({ state, note }) }));
+
+  it("never tells an MCP session of its own posts and marks; other sessions hear them, and everyone hears the page and the webhook", async () => {
+    const file = harvest();
+    const nom = await connect(file, as("simon", "owner"), "s1");
+    const other = await connect(file, as("simon", "owner"), "s2");
+    const plain = await connect(file, as("simon", "owner"));
+    const { cursor } = (await ok(nom, "wait_for_events", { cursor: "x.0" })) as Got;
+
+    const { id: mine } = await ok(nom, "post", { text: "Mine" });
+    const { id: theirs } = await ok(other, "post", { text: "Theirs" });
+    await file.onWebhook(hook({ text: "Hooked" }));
+    await ok(nom, "mark", { id: theirs, status: "park", note: "Later." });
+    await page(file, mine, "kill", "Spam.");
+
+    expect(seen((await ok(nom, "wait_for_events", { cursor })) as Got)).toEqual([
+      ["posted", "Theirs", "new"],
+      ["posted", "Hooked", "new"],
+      ["marked", "Mine", "kill"],
+    ]);
+    expect(seen((await ok(other, "wait_for_events", { cursor })) as Got)).toEqual([
+      ["posted", "Mine", "new"],
+      ["posted", "Hooked", "new"],
+      ["marked", "Theirs", "park"],
+      ["marked", "Mine", "kill"],
+    ]);
+    // A client that names no session hears everything, its own calls too.
+    const { id: own } = await ok(plain, "post", { text: "Own" });
+    expect(seen((await ok(plain, "wait_for_events", { cursor })) as Got).map(([name, text]) => `${name} ${text}`)).toEqual(["posted Mine", "posted Theirs", "posted Hooked", "marked Theirs", "marked Mine", "posted Own"]);
+    expect(own).toMatch(/^h_/);
+  });
+
+  it("keeps its events in the file across a restart: a cursor resumes there, and a session still doesn't hear its own", async () => {
+    const db = new DatabaseSync(":memory:");
+    const before = harvest(db);
+    const nom = await connect(before, as("simon", "owner"), "s1");
+    const { cursor } = (await ok(nom, "wait_for_events", { cursor: "x.0" })) as Got;
+    await ok(nom, "post", { text: "Mine" });
+    await before.onWebhook(hook({ text: "Hooked" }));
+
+    // The LiveWorker starts again on the same SQLite: a new instance, a new MCP server.
+    const after = harvest(db);
+    const again = await connect(after, as("simon", "owner"), "s1");
+    const resumed = (await ok(again, "wait_for_events", { cursor })) as Got;
+    expect(resumed.truncated).toBeUndefined();
+    expect(seen(resumed)).toEqual([["posted", "Hooked", "new"]]);
+    const other = await connect(after, as("simon", "owner"), "s2");
+    expect(seen((await ok(other, "wait_for_events", { cursor })) as Got).map(([, text]) => text)).toEqual(["Mine", "Hooked"]);
+    // Its numbering goes on from there.
+    await ok(other, "post", { text: "Next" });
+    expect(seen((await ok(again, "wait_for_events", { cursor: resumed.cursor })) as Got)).toEqual([["posted", "Next", "new"]]);
   });
 });
 

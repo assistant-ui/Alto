@@ -24,8 +24,8 @@
 //
 // One statewire host serves it (appos-statewire's statewireMcp): one instance, the file, whose commands post and mark
 // as the caller. Its state is empty: the items live in the file's SQLite (items.ts) and the page reads them over REST.
-// Events live in memory, so after the LiveWorker restarts an older cursor answers `truncated` (list with `since`
-// and `changedSince` covers the gap).
+// Events live there too (appos-statewire's mcpEventStore), so a cursor resumes after the LiveWorker restarts or
+// upgrades. A post or a mark names its caller (`by`), so the MCP session that made it doesn't hear it back.
 //
 // Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
@@ -33,21 +33,23 @@ import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
 import { statewireMcp, type AppOSAuth } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
-import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
+import { useMcpEvent, useMcpServer, waitForEvents, type StatewireMcp } from "statewire/mcp";
 import { tool } from "toolport";
 import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, STATES, originOf, parseMark, type From, type Items, type Listed, type Mark, type Marked } from "./items";
 
 /** The file as the MCP server reads and writes it. Harvest (index.ts) gives it. */
 export interface HarvestFile {
   items: Items;
-  /** Adds an item, and tells onPosted's listeners when it is new. */
-  add(post: { text: string; from: From }): { id: string; added: boolean };
-  /** Each new item, through either door; returns the function that stops it. */
-  onPosted(listener: (item: Listed) => void): () => void;
-  /** An agent's triage (items.ts Items.mark), and tells onMarked's listeners. false when there is no such item. */
-  mark(id: string, mark: Omit<Mark, "at">): boolean;
-  /** Each status change, through any door, and each return to New; returns the function that stops it. */
-  onMarked(listener: (item: Marked) => void): () => void;
+  /** Where the events are kept (appos-statewire's mcpEventStore). */
+  events: StatewireMcp.EventStore;
+  /** Adds an item, and tells onPosted's listeners when it is new, with `by`. */
+  add(post: { text: string; from: From }, by: StatewireHost.Caller): { id: string; added: boolean };
+  /** Each new item, through either door, with the caller of the command that posted it; returns the function that stops it. */
+  onPosted(listener: (item: Listed, by?: StatewireHost.Caller) => void): () => void;
+  /** An agent's triage (items.ts Items.mark), and tells onMarked's listeners, with `by`. false when there is no such item. */
+  mark(id: string, mark: Omit<Mark, "at">, by: StatewireHost.Caller): boolean;
+  /** Each status change, through any door, and each return to New, with the caller of the command that marked it; returns the function that stops it. */
+  onMarked(listener: (item: Marked, by?: StatewireHost.Caller) => void): () => void;
 }
 
 /** A page of `list` holds whole items while its JSON fits in this, which an agent reads into its context. An item longer than that comes alone and cut (`size` says how long it is). */
@@ -103,13 +105,13 @@ const HarvestHost = resource((file: HarvestFile) => {
     payload: ITEM,
   });
   const { emit } = posted;
-  useEffect(() => file.onPosted(emit), [file, emit]);
+  useEffect(() => file.onPosted((item, by) => emit(item, by && { by })), [file, emit]);
   const marked = useMcpEvent({
     description: `An item's status was set, on the page, through the file's webhook URL or with mark, or Harvest put it back to New (in-progress an hour with no mark, or a snooze over: changedBy "harvest"): the item as list shows it (its status, changed and changedBy, its note and links), with its text's first ${PREVIEW_CHARS} characters, and from, the status before.`,
     payload: { ...ITEM, properties: { ...ITEM.properties, from: { type: "string", enum: STATES, description: "Its status before." } }, required: [...ITEM.required, "from"] },
   });
   const { emit: emitMarked } = marked;
-  useEffect(() => file.onMarked(emitMarked), [file, emitMarked]);
+  useEffect(() => file.onMarked((item, by) => emitMarked(item, by && { by })), [file, emitMarked]);
 
   const commands = useStatewireCommands({
     /** A new item, its card and where it came from (repo, commit, run, cwd) the caller's word. Answers its id. */
@@ -120,14 +122,14 @@ const HarvestHost = resource((file: HarvestFile) => {
       const key = typeof card === "string" ? card.trim() : card;
       if (key !== undefined && (typeof key !== "string" || !key || key.length > CARD_CHARS))
         throw new StatewireReject(`card is a card's key (AUI-420), up to ${CARD_CHARS} characters.`, { code: "bad-card" });
-      return { id: file.add({ text, from: { ...originOf(origin ?? {}), ...(key && { card: key }) } }).id };
+      return { id: file.add({ text, from: { ...originOf(origin ?? {}), ...(key && { card: key }) } }, this.caller).id };
     },
     /** An agent's triage: the status, why, where it happened, and for snoozed when it comes back (ms; items.ts parseMark). */
     mark(id: string, status: string, note?: string, links?: string[], until?: number) {
       if (!canTriage(callerOf(this))) throw new StatewireReject("Only the file's owner and editors triage.", { code: "forbidden" });
       const mark = parseMark({ status, note, ...(links !== undefined && { links }), ...(until !== undefined && { until }) });
       if ("error" in mark) throw new StatewireReject(mark.error, { code: "bad-mark" });
-      if (typeof id !== "string" || !file.mark(id, mark)) throw new StatewireReject("No such item.", { code: "not-found" });
+      if (typeof id !== "string" || !file.mark(id, mark, this.caller)) throw new StatewireReject("No such item.", { code: "not-found" });
       return { id, status: mark.state };
     },
   });
@@ -203,6 +205,7 @@ const HarvestHost = resource((file: HarvestFile) => {
         wait_for_events: waitForEvents(),
       },
       events: { posted, marked },
+      eventStore: file.events,
     },
   );
   return { state, commands, mcp };
