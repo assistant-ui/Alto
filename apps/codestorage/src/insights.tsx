@@ -158,7 +158,7 @@ export function CommitsChart({ activity, now = Date.now() }: { activity: Activit
                 onFocus={(e) => show(i, e.currentTarget.firstElementChild as HTMLElement)}
                 onBlur={() => setTip(undefined)}
               >
-                <span className="w-full rounded-t-[3px] bg-brand/70 group-hover:bg-brand group-focus-visible:bg-brand" style={{ height: `${(b.commits / top) * 100}%` }} />
+                <span className="mx-auto w-full max-w-5 rounded-t-[3px] bg-brand/70 group-hover:bg-brand group-focus-visible:bg-brand" style={{ height: `${(b.commits / top) * 100}%` }} />
               </div>
             ))}
           </div>

@@ -739,7 +739,7 @@ function AddMenu({ dir }: { dir: string }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm">
+        <Button variant="outline" size="sm" aria-label="Add file">
           <Plus />
           <span className="max-sm:hidden">Add file</span>
           <ChevronDown className="text-muted-foreground" />
@@ -796,7 +796,7 @@ function CloneMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm">
+        <Button size="sm" aria-label="Clone">
           <Code />
           <span className="max-sm:hidden">Clone</span>
           <ChevronDown className="opacity-70" />
@@ -1469,9 +1469,10 @@ function DiffRows({ lines }: { lines: DiffLine[] }) {
               {l.text}
             </div>
           ) : (
-            <div key={i} data-line={l.kind} className={cn("grid grid-cols-[3rem_3rem_1fr]", DIFF_LINE[l.kind as keyof typeof DIFF_LINE])}>
+            <div key={i} data-line={l.kind} className={cn("grid grid-cols-[3rem_3rem_1.25rem_1fr]", DIFF_LINE[l.kind as keyof typeof DIFF_LINE])}>
               <span className="pr-2 text-right text-muted-foreground/70 select-none">{l.old ?? ""}</span>
               <span className="pr-2 text-right text-muted-foreground/70 select-none">{l.new ?? ""}</span>
+              <span aria-hidden className="text-center text-muted-foreground select-none">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}</span>
               <span className="pr-4 whitespace-pre">{l.text || " "}</span>
             </div>
           ),

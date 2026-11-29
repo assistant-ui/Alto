@@ -45,11 +45,11 @@ async function commitReadme(app: ReturnType<typeof appFrame>, text: string, firs
   }
   await app.getByRole("textbox", { name: "Commit message" }).fill("Add README");
   await app.getByRole("button", { name: "Commit to main" }).click();
-  await expect(app.locator(".commit-bar")).toBeHidden();
+  await expect(app.getByRole("region", { name: "Changes" })).toBeHidden();
 }
 
 async function rename(app: ReturnType<typeof appFrame>, page: Page, name: string) {
-  await app.locator(".name").click();
+  await app.getByRole("heading", { level: 1 }).click();
   await app.getByRole("textbox", { name: "Repository name" }).fill(name);
   await app.getByRole("textbox", { name: "Repository name" }).press("Enter");
   await expect(activeTab(page)).toContainText(name);
@@ -66,13 +66,13 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
   const app = appFrame(page);
   await expect(app.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
   // On the server: no "only on this device" notice.
-  await expect(app.locator(".notice")).toHaveCount(0);
+  await expect(app.getByRole("note")).toHaveCount(0);
   await rename(app, page, "Engine");
   await commitReadme(app, "# Engine\n\nOn the server.\n");
-  await expect(app.locator(".viewer .markdown")).toContainText("On the server.");
+  await expect(app.getByRole("region", { name: "README.md" }).locator(".markdown")).toContainText("On the server.");
 
   // Clone: closed until its owner opens it, through appOS's prompt.
-  await app.locator(".tabs").getByRole("button", { name: "Clone" }).click();
+  await app.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Clone" }).click();
   await app.getByRole("button", { name: "Make clonable" }).click();
   const prompt = page.getByRole("dialog", { name: "Allow connections from the open web to Engine?" });
   await expect(prompt).toBeVisible();
@@ -84,7 +84,7 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
   await app.getByRole("button", { name: "Create token" }).click();
   const token = (await app.getByLabel("New token").textContent())!;
   expect(token).toMatch(/^csg_/);
-  await expect(app.locator(".clone .item")).toContainText("laptop");
+  await expect(app.getByRole("list", { name: "Git access tokens" })).toContainText("laptop");
   if (process.env.APPOS_SHOTS) await page.screenshot({ path: join(process.env.APPOS_SHOTS, "codestorage-clone.png") });
 
   // Stock git, with the token as the password.
@@ -100,12 +100,15 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
 
   // The app reads what git pushed.
   await page.reload();
-  await expect(appFrame(page).locator(".row.file", { hasText: "notes.txt" })).toBeVisible();
-  await appFrame(page).locator(".tabs").getByRole("button", { name: "Commits" }).click();
-  await expect(appFrame(page).locator(".history .item .title")).toHaveText(["Notes from git", "Add README"]);
+  await expect(appFrame(page).getByRole("list", { name: "Files" }).getByRole("listitem").filter({ hasText: "notes.txt" })).toBeVisible();
+  await appFrame(page).getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Commits" }).click();
+  const commits = appFrame(page).getByRole("region", { name: "Commits" }).getByRole("listitem");
+  await expect(commits).toHaveCount(2);
+  await expect(commits.nth(0)).toContainText("Notes from git");
+  await expect(commits.nth(1)).toContainText("Add README");
 
   // Revoked: git is refused.
-  await appFrame(page).locator(".tabs").getByRole("button", { name: "Clone" }).click();
+  await appFrame(page).getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Clone" }).click();
   await appFrame(page).getByRole("button", { name: "Revoke" }).click();
   await appFrame(page).getByRole("button", { name: "Revoke?" }).click();
   await expect(appFrame(page).getByText("No tokens yet.")).toBeVisible();
@@ -115,7 +118,7 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
   await rename(appFrame(page), page, "Engine room");
   const moved = `${DASHBOARD}/${me}/Engine%20room.git`;
   await expect(appFrame(page).getByLabel("Clone URL")).toHaveText(moved);
-  await expect(appFrame(page).locator(".clone")).toContainText(`git clone ${moved} engine-room`);
+  await expect(appFrame(page).getByRole("region", { name: "Clone" })).toContainText(`git clone ${moved} engine-room`);
 });
 
 test("a repository from before, on this device, moves to the server with its history", { tag: "@e2e" }, async ({ page }) => {
@@ -128,22 +131,23 @@ test("a repository from before, on this device, moves to the server with its his
   await expect(app.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
   await rename(app, page, "Notebook");
   await commitReadme(app, "# Notebook\n\nFrom this device.\n");
-  await expect(app.locator(".notice")).toContainText("only on this device");
+  await expect(app.getByRole("note")).toContainText("only on this device");
 
   // Signed in, its notice moves it: a new file on the server takes it in, and this one says where it went.
   await signInToCloud(page, `ada-${uniq()}`);
   await clickApp(page, "CodeStorage");
   app = appFrame(page);
-  await expect(app.locator(".notice")).toContainText("only on this device");
-  await app.locator(".notice").getByRole("button", { name: "Move to server" }).click();
+  await expect(app.getByRole("note")).toContainText("only on this device");
+  await app.getByRole("note").getByRole("button", { name: "Move to server" }).click();
   // The shell's New dialog (appos.newLiveFile()): on the cloud, at the top.
   await page.getByRole("dialog", { name: "New CodeStorage file" }).getByRole("button", { name: "Create" }).click();
   const moved = sideFrame(page);
-  await expect(moved.locator(".name")).toHaveText("Notebook");
-  await expect(moved.locator(".readme .markdown")).toContainText("From this device.");
-  await expect(moved.locator(".notice")).toHaveCount(0);
-  await moved.locator(".tabs").getByRole("button", { name: "Commits" }).click();
-  await expect(moved.locator(".history .item .title")).toHaveText(["Add README"]);
+  await expect(moved.getByRole("heading", { level: 1 })).toHaveText("Notebook");
+  await expect(moved.getByRole("region", { name: "README", exact: true }).locator(".markdown")).toContainText("From this device.");
+  await expect(moved.getByRole("note")).toHaveCount(0);
+  await moved.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Commits" }).click();
+  await expect(moved.getByRole("region", { name: "Commits" }).getByRole("listitem")).toHaveCount(1);
+  await expect(moved.getByRole("region", { name: "Commits" }).getByRole("listitem")).toContainText("Add README");
   await expect(app.getByRole("heading", { name: "Notebook moved to the server" })).toBeVisible();
 });
 
@@ -180,7 +184,7 @@ test("Repositories: yours, and the ones opened lately, from appOS (appos.files.l
   await commitReadme(app, "# Engine\n");
 
   // New from the list goes through the shell's New dialog: Website in a new folder, Work.
-  const repos = () => app.locator(".repo-title").getByRole("button", { name: "Repositories" }).click();
+  const repos = () => app.getByRole("navigation", { name: "Repository" }).getByRole("button", { name: "Repositories" }).click();
   await repos();
   await expect(app.getByRole("list", { name: "Your repositories" }).getByRole("listitem")).toHaveCount(1);
   await app.getByRole("toolbar", { name: "Repositories" }).getByRole("button", { name: "New repository" }).click();
@@ -193,7 +197,7 @@ test("Repositories: yours, and the ones opened lately, from appOS (appos.files.l
   // It opens beside this one; named there.
   const side = sideFrame(page);
   await expect(side.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
-  await side.locator(".name").click();
+  await side.getByRole("heading", { level: 1 }).click();
   await side.getByRole("textbox", { name: "Repository name" }).fill("Website");
   await side.getByRole("textbox", { name: "Repository name" }).press("Enter");
   await expect(sideBar(page)).toContainText("Website");
@@ -216,7 +220,7 @@ test("Repositories: yours, and the ones opened lately, from appOS (appos.files.l
   // Website opens in its own tab, beside this one.
   await yours.getByRole("button", { name: "Website" }).click();
   await expect(sideBar(page)).toContainText("Website");
-  await expect(sideFrame(page).locator(".name")).toHaveText("Website");
+  await expect(sideFrame(page).getByRole("heading", { level: 1 })).toHaveText("Website");
 });
 
 test("a repository made through New keeps the name typed there", { tag: "@e2e" }, async ({ page }) => {
@@ -228,7 +232,7 @@ test("a repository made through New keeps the name typed there", { tag: "@e2e" }
   const app = appFrame(page);
   await expect(app.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
   await rename(app, page, "Engine");
-  const repos = () => app.locator(".repo-title").getByRole("button", { name: "Repositories" }).click();
+  const repos = () => app.getByRole("navigation", { name: "Repository" }).getByRole("button", { name: "Repositories" }).click();
   await repos();
   await expect(app.getByRole("list", { name: "Your repositories" }).getByRole("listitem")).toHaveCount(1);
   await app.getByRole("toolbar", { name: "Repositories" }).getByRole("button", { name: "New repository" }).click();
@@ -238,7 +242,7 @@ test("a repository made through New keeps the name typed there", { tag: "@e2e" }
   // The repository, its tab and the list all keep "Gearbox": nothing renames it "New repository".
   const side = sideFrame(page);
   await expect(side.getByRole("heading", { name: "Gearbox is empty" })).toBeVisible();
-  await expect(side.locator(".name")).toHaveText("Gearbox");
+  await expect(side.getByRole("heading", { level: 1 })).toHaveText("Gearbox");
   await expect(sideBar(page)).toContainText("Gearbox");
   await sideBar(page).getByRole("button", { name: "Close the side window" }).click();
   await repos();
@@ -247,5 +251,5 @@ test("a repository made through New keeps the name typed there", { tag: "@e2e" }
   await expect(yours.getByRole("listitem").filter({ hasText: "Gearbox" })).toHaveCount(1);
   // Opened again, it is still Gearbox: the repository keeps the name.
   await yours.getByRole("button", { name: "Gearbox" }).click();
-  await expect(sideFrame(page).locator(".name")).toHaveText("Gearbox");
+  await expect(sideFrame(page).getByRole("heading", { level: 1 })).toHaveText("Gearbox");
 });

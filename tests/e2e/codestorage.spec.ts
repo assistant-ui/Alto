@@ -57,38 +57,42 @@ test("a repository: README, upload, commits with diffs, and a bundle git clones"
   await app.getByRole("textbox", { name: "Author email" }).fill("ada@example.com");
   await app.getByRole("textbox", { name: "Commit message" }).fill("Add README");
   await app.getByRole("button", { name: "Commit to main" }).click();
-  await expect(app.locator(".commit-bar")).toBeHidden();
-  await expect(app.locator(".viewer .markdown")).toContainText("A repository in appOS.");
+  await expect(app.getByRole("region", { name: "Changes" })).toBeHidden();
+  await expect(app.getByRole("region", { name: "README.md" }).locator(".markdown")).toContainText("A repository in appOS.");
 
   // The repository's home: its files, each with its last commit, and the README under them.
-  await app.locator(".tabs").getByRole("button", { name: "Code" }).click();
-  await expect(app.locator(".row.file", { hasText: "README.md" })).toContainText("Add README");
-  await expect(app.locator(".readme .markdown")).toContainText("A repository in appOS.");
+  await app.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Code" }).click();
+  await expect(app.getByRole("list", { name: "Files" }).getByRole("listitem").filter({ hasText: "README.md" })).toContainText("Add README");
+  await expect(app.getByRole("region", { name: "README", exact: true }).locator(".markdown")).toContainText("A repository in appOS.");
 
   // Upload a file: a change until the next commit, highlighted.
-  await app.getByText("Add file", { exact: true }).click();
+  await app.getByRole("button", { name: "Add file" }).click();
   const chooser = page.waitForEvent("filechooser");
-  await app.getByRole("button", { name: "Upload files" }).click();
+  await app.getByRole("menuitem", { name: "Upload files" }).click();
   await (await chooser).setFiles({ name: "app.ts", mimeType: "text/plain", buffer: Buffer.from("export const answer: number = 42;\n") });
-  await expect(app.locator(".row.file.added", { hasText: "app.ts" })).toBeVisible();
-  await app.locator(".row.file", { hasText: "app.ts" }).click();
-  await expect(app.locator(".viewer .hljs-keyword").first()).toHaveText("export");
-  await expect(app.locator(".commit-bar")).toContainText("as Ada Lovelace");
+  const added = app.getByRole("list", { name: "Files" }).getByRole("listitem").filter({ hasText: "app.ts" });
+  await expect(added).toContainText("Added, not committed");
+  await added.click();
+  await expect(app.getByRole("region", { name: "app.ts" }).locator(".hljs-keyword").first()).toHaveText("export");
+  await expect(app.getByRole("region", { name: "Changes" })).toContainText("as Ada Lovelace");
   await app.getByRole("textbox", { name: "Commit message" }).fill("Add the answer");
   await app.getByRole("button", { name: "Commit to main" }).click();
-  await expect(app.locator(".commit-bar")).toBeHidden();
+  await expect(app.getByRole("region", { name: "Changes" })).toBeHidden();
 
-  await app.locator(".tabs").getByRole("button", { name: "Commits" }).click();
-  await expect(app.locator(".history .item .title")).toHaveText(["Add the answer", "Add README"]);
-  await app.locator(".history .item", { hasText: "Add the answer" }).click();
-  await expect(app.locator(".commit")).toContainText("Showing 1 changed file with 1 addition and 0 deletions.");
-  await expect(app.locator(".dl.add .tx")).toHaveText(["export const answer: number = 42;"]);
+  await app.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Commits" }).click();
+  const commits = app.getByRole("region", { name: "Commits" }).getByRole("listitem");
+  await expect(commits).toHaveCount(2);
+  await expect(commits.nth(0)).toContainText("Add the answer");
+  await expect(commits.nth(1)).toContainText("Add README");
+  await commits.filter({ hasText: "Add the answer" }).click();
+  await expect(app.getByRole("region", { name: "Commit" })).toContainText("Showing 1 changed file with 1 addition and 0 deletions.");
+  await expect(app.locator('[data-line="add"] > :last-child')).toHaveText(["export const answer: number = 42;"]);
 
   // Download: every branch as a git bundle, which stock git clones.
-  await app.locator(".tabs").getByRole("button", { name: "Code" }).click();
-  await app.locator(".clone-menu > summary").click();
+  await app.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Code" }).click();
+  await app.getByRole("main").getByRole("button", { name: "Clone" }).click();
   const download = page.waitForEvent("download");
-  await app.getByRole("button", { name: "Download bundle" }).click();
+  await app.getByRole("menuitem", { name: "Download bundle" }).click();
   const file = join(dir, "hello.bundle");
   await (await download).saveAs(file);
   git(dir, "clone", "--quiet", file, "clone");
@@ -109,10 +113,10 @@ test("New makes another repository; Repositories opens it again", async ({ page 
   // On a wide screen it opens beside the first. Name it, then close the side window.
   const side = sideFrame(page);
   await expect(side.getByRole("heading", { name: "New repository is empty" })).toBeVisible();
-  await side.locator(".name").click();
+  await side.getByRole("heading", { level: 1 }).click();
   await side.getByRole("textbox", { name: "Repository name" }).fill("Second");
   await side.getByRole("textbox", { name: "Repository name" }).press("Enter");
-  await expect(side.locator(".name")).toHaveText("Second");
+  await expect(side.getByRole("heading", { level: 1 })).toHaveText("Second");
   // The shell has the name too (the side window's bar) before the window goes.
   await expect(sideBar(page)).toContainText("Second");
   await page.getByRole("button", { name: "Close the side window" }).click();

@@ -9,8 +9,9 @@
 .markdown [align="center"] {
   @apply text-center;
 }
-.markdown img[align="center"] {
-  @apply mx-auto;
+/* Images sit in the text, as a README's badges and centered logos expect (Tailwind makes them blocks). */
+.markdown img {
+  @apply inline;
 }
 .markdown details > summary {
   @apply cursor-pointer;
