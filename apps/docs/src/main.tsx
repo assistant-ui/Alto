@@ -32,7 +32,8 @@ for (const p of pages) {
 const LINK = "block rounded-control px-2.5 py-1.5 text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground aria-[current=page]:bg-foreground/[0.06] aria-[current=page]:font-medium aria-[current=page]:text-foreground pointer-coarse:py-2.5";
 
 function Docs() {
-  const [{ index, section }, setRoute] = useState(current);
+  const [route, setRoute] = useState(current);
+  const { index, section } = route;
   const [open, setOpen] = useState(false);
   const content = useRef<HTMLElement>(null);
   const page = pages[index]!;
@@ -60,9 +61,10 @@ function Docs() {
   useLayoutEffect(() => {
     if (content.current) content.current.scrollTop = 0;
   }, [page]);
+  // Every route, even one that lands where the page already is (an old link to the section showing).
   useLayoutEffect(() => {
     if (section) document.getElementById(section)?.scrollIntoView({ block: "start" });
-  }, [page, section]);
+  }, [route]);
 
   return (
     <div className="flex h-dvh flex-col md:flex-row">
