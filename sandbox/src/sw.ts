@@ -227,6 +227,7 @@ const BOOT_CACHE = "appos-boot";
 const BOOT_PAGE = `${RESERVED_PREFIX}boot.html`;
 const SW_PATH = `${RESERVED_PREFIX}sw.js`;
 const CLOUD_PREFIX = `${RESERVED_PREFIX}cloud/`;
+const FONTS_PREFIX = `${RESERVED_PREFIX}fonts/`;
 const API_PATHS = new Set([
   `${RESERVED_PREFIX}dns`,
   `${RESERVED_PREFIX}did`,
@@ -254,7 +255,9 @@ async function refreshBoot(): Promise<void> {
   await cache.put(BOOT_PAGE, page);
   const keep = new Set([BOOT_PAGE, ...assets]);
   for (const request of await cache.keys()) {
-    if (!keep.has(new URL(request.url).pathname)) await cache.delete(request);
+    const path = new URL(request.url).pathname;
+    // appos-ui's fonts (sandbox/vite.config.ts) stay once a page has needed them: they never change under one name.
+    if (!keep.has(path) && !path.startsWith(FONTS_PREFIX)) await cache.delete(request);
   }
 }
 

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig, type Connect, type Plugin } from "vite";
 import { handleApi } from "./api.ts";
@@ -58,17 +58,19 @@ function sandboxApi(): Plugin {
 }
 
 /**
- * appos-ui's fonts at /__appos/fonts/ on every app's origin. appos-ui bundles Geist's Latin files into each app and
- * loads the other scripts from here only when a page shows them (packages/appos-ui/src/fonts.css), so no app carries
- * them.
+ * appos-ui's fonts at /__appos/fonts/ on every app's origin: the files its fonts.css names there (Geist's scripts
+ * beyond Latin), which apps load only when a page shows them, and their license. Signed apps name these files, so a
+ * name stays and its file never changes: new glyphs come under a new name.
  */
 function apposUiFonts(): Plugin {
-  const dir = resolve(root, "../packages/appos-ui/fonts");
+  const pkg = resolve(root, "../packages/appos-ui");
+  const css = readFileSync(resolve(pkg, "src/fonts.css"), "utf8");
+  const names = [...new Set([...css.matchAll(/url\("\/__appos\/fonts\/([^"]+)"\)/g)].map((m) => m[1]))];
   return {
     name: "appos-ui-fonts",
     generateBundle() {
-      for (const name of readdirSync(dir).filter((f) => f.endsWith(".woff2"))) {
-        this.emitFile({ type: "asset", fileName: `__appos/fonts/${name}`, source: readFileSync(resolve(dir, name)) });
+      for (const name of [...names, "OFL.txt"]) {
+        this.emitFile({ type: "asset", fileName: `__appos/fonts/${name}`, source: readFileSync(resolve(pkg, "fonts", name)) });
       }
     },
   };

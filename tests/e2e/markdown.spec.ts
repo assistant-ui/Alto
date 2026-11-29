@@ -122,4 +122,13 @@ test("the app carries Geist's Latin only, and Cyrillic loads from the sandbox wh
   // Latin (the umlaut and the cedilla too) and Cyrillic, nothing else; each one loaded.
   expect(faces.map((f) => f.status)).toEqual(["loaded", "loaded"]);
   expect(faces.map((f) => f.range).join(" ")).toContain("U+400-45F");
+  // Every file fonts.css names there is served, with its license.
+  const css = readFileSync(join(repo, "packages/appos-ui/src/fonts.css"), "utf8");
+  const paths = [...new Set([...css.matchAll(/url\("(\/__appos\/fonts\/[^"]+)"\)/g)].map((m) => m[1])), "/__appos/fonts/OFL.txt"];
+  expect(paths).toHaveLength(8);
+  const served = await frame.locator("body").evaluate(
+    (_, list) => Promise.all(list.map(async (p) => { const r = await fetch(p); return `${p} ${r.status} ${r.headers.get("content-type")}`; })),
+    paths,
+  );
+  expect(served).toEqual(paths.map((p) => `${p} 200 ${p.endsWith(".txt") ? "text/plain" : "font/woff2"}`));
 });

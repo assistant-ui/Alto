@@ -4,7 +4,8 @@
  * Vite bundles those four files. Cyrillic, Vietnamese and Geist Mono's box drawing load only when a page shows one of
  * their characters (unicode-range), from /__appos/fonts/ on the app's own origin, where appOS's sandbox serves this
  * package's fonts folder (sandbox/vite.config.ts). Off appOS, as in nomOS or the Board's own site, those characters
- * fall back to the system font.
+ * fall back to the system font. Signed apps name the /__appos/fonts/ files, so each name stays, with its file as it is:
+ * new glyphs come under a new name.
  */
 
 @font-face {
