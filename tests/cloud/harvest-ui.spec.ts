@@ -37,7 +37,8 @@ test("Park and Kill ask for a reason first and show it under the item; Keep goes
   const app = appFrame(page);
   await expect(app.getByText("Nothing new.")).toBeVisible();
 
-  // An agent posts through the file's webhook URL, which the page shows.
+  // An agent posts through the file's webhook URL, which the page shows once its owner allowed it in appOS's prompt.
+  await page.getByRole("dialog", { name: /^Allow connections from the open web to / }).getByRole("button", { name: "Allow", exact: true }).click();
   const url = (await app.locator("code").textContent())!;
   for (const text of ["Search is slow\nOn a board with 5k cards.", "Add dark mode"]) {
     const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });

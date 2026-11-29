@@ -89,7 +89,7 @@ test("a workspace reaches the files attached to its agent, of any app, and nothi
   const plan = await file(ada.shell, notesApp, "Probe", "Q4 Plan");
   expect((await plan.frame.rpc(plan.liveWorker, "setNote", "ship the workspace")).status).toBe(200);
   const harvest = await file(ada.shell, harvestApp, "Harvest", "Friction");
-  expect((await harvest.frame.json(`${harvest.liveWorker}/url`)).status).toBe(200);
+  expect((await harvest.frame.json(`${harvest.liveWorker}/items`)).status).toBe(200);
   const secret = await file(ada.shell, notesApp, "Probe", "Secret");
   expect((await secret.frame.rpc(secret.liveWorker, "setNote", "not for agents")).status).toBe(200);
 
@@ -262,7 +262,7 @@ test("Harvest through the workspace answers as through its own /mcp; a viewer's 
   const harvestApp = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend: harvestBackend, appos: { mcp: harvestMcp } });
   const owner = await person("owner");
   const inbox = await file(owner.shell, harvestApp, "Harvest", "Inbox");
-  expect((await inbox.frame.json(`${inbox.liveWorker}/url`)).status).toBe(200);
+  expect((await inbox.frame.json(`${inbox.liveWorker}/items`)).status).toBe(200);
   const own = `${DASHBOARD}/${owner.sub}/Inbox/mcp`;
 
   // The same person, the same file, once at its own /mcp and once through the workspace.

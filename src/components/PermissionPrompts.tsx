@@ -123,7 +123,8 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
 
 /**
  * "Allow connections from the open web to <file>?": appOS asks, never the app. Anyone may then send requests to the
- * file's address; the app decides who gets in. Escape or Don't allow: closed, and the app may ask again.
+ * file, at its address, its webhook URL or a URL it signed; the app decides who gets in. Escape or Don't allow: closed,
+ * and the app may ask again.
  */
 function OpenWebDialog({ prompt }: { prompt: OpenWebPrompt }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -143,8 +144,8 @@ function OpenWebDialog({ prompt }: { prompt: OpenWebPrompt }) {
         <h2 id="open-web-title">Allow connections from the open web to {prompt.fileName}?</h2>
       </div>
       <p className="notice">
-        Anyone on the internet can then send requests to this file at its address. {prompt.appName} decides who gets in, for example with access
-        tokens it gives out. appOS doesn't check them.
+        Anyone on the internet can then send requests to this file, at its address or at links {prompt.appName} makes for it.{" "}
+        {prompt.appName} decides who gets in, for example with access tokens it gives out. appOS doesn't check them.
       </p>
       <p className="notice">You can close it again in App info or Files.</p>
       <div className="app-info-actions permission-actions">

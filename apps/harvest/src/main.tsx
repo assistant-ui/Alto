@@ -309,10 +309,14 @@ function PostUrl() {
   const [why, setWhy] = useState<string>();
   const [copied, setCopied] = useState<string>();
   useEffect(() => {
-    call<{ url: string }>("/url").then(
-      (r) => setUrl(r.url),
-      (e) => setWhy(errorText(e)),
-    );
+    // A public URL needs the owner's yes in appOS's own prompt; an open file answers at once.
+    appos
+      .requestOpenWeb()
+      .then(() => call<{ url: string }>("/url"))
+      .then(
+        (r) => setUrl(r.url),
+        (e) => setWhy(errorText(e)),
+      );
   }, []);
   if (!url && !why) return null;
   return (

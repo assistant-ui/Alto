@@ -27,6 +27,16 @@ test.beforeAll(() => {
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+/** Harvest's appos.openWeb: its webhook URL needs the owner's yes, which only a build that declares it may ask for. */
+const { openWeb } = JSON.parse(readFileSync(join(repoRoot, "apps/harvest/manifest.json"), "utf8")).appos;
+
+/** The file's webhook URL, once it ran and its owner opened it to the web (as Allow in appOS's prompt does). */
+async function hookUrl(owner: Frame, file: string): Promise<string> {
+  expect((await owner.json(`${file}/items`)).status).toBe(200);
+  expect((await owner.json(`${file}/_openweb`, post({ open: true }))).status).toBe(200);
+  return (await owner.json(`${file}/url`)).body.url as string;
+}
+
 /** The harvest CLI with this address, away from this machine's saved one. */
 function harvest(url: string, args: string[], stdin = ""): Promise<{ code: number; out: string; err: string }> {
   return new Promise((done) => {
@@ -41,10 +51,10 @@ function harvest(url: string, args: string[], stdin = ""): Promise<{ code: numbe
 }
 
 test("an agent posts, lists and marks through the file's webhook URL; the page sees its marks", async () => {
-  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend });
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend, appos: { openWeb } });
   const owner = await Frame.open(await Shell.as(`harvest-${uniq()}`), app, "1.0.0");
   const file = await owner.liveWorker("Harvest");
-  const url = (await owner.json(`${file}/url`)).body.url as string;
+  const url = await hookUrl(owner, file);
   expect(url).toContain("/api/cloud/hook/");
 
   // Post: a note with a card, and a log longer than one webhook answer.
@@ -84,13 +94,13 @@ test("an agent posts, lists and marks through the file's webhook URL; the page s
 
 test("at its address, the CLI reads through URLs the file signs: a long item shown again and again, past the webhook's 120 a minute", async () => {
   test.setTimeout(90_000);
-  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend });
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend, appos: { openWeb } });
   const sub = `harvest-${uniq()}`;
   const shell = await Shell.as(sub);
   const owner = await Frame.open(shell, app, "1.0.0");
   const name = `Harvest ${uniq()}`;
   const id = (await owner.json(`/actors/Harvest?name=${encodeURIComponent(name)}`, { method: "POST" })).body.id as string;
-  const url = (await owner.json(`/actor/${id}/url`)).body.url as string;
+  const url = await hookUrl(owner, `/actor/${id}`);
   // The owner's handle, which the file's address starts with.
   expect((await (await shell.fetch("/api/cloud/actors")).json()).handle).toBe(sub);
 

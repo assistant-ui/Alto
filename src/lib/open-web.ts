@@ -1,7 +1,8 @@
 // Open to the web (docs/backend.md, "Open to the web"): a file of an app whose
-// manifest declares appos.openWeb can take git's requests from the open web at
-// its address plus .git, once the file's owner says so in appOS's own prompt
-// ("Allow connections from the open web to <file>?"). The app only asks
+// manifest declares appos.openWeb can be reached from the open web, once the
+// file's owner says so in appOS's own prompt ("Allow connections from the open
+// web to <file>?"): git at its address plus .git, its webhook URL and the URLs
+// it signs. Every public URL to a file needs this one grant. The app only asks
 // (appos.requestOpenWeb()); the grant lives on the LiveWorker in the cloud,
 // and App info and the Files app show it and close it. Closed by default.
 import type { InstalledApp } from "./apps";
