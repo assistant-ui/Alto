@@ -5,10 +5,12 @@ import { appos, CloudError, type LiveWorker } from "appos-client";
 import { Button, cn } from "appos-ui";
 import { ChevronLeft } from "lucide-react";
 import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 
 let worker: LiveWorker | undefined;
 export const setWorker = (w: LiveWorker) => void (worker = w);
+/** The file's LiveWorker, once start() opened it. */
+export const liveWorker = () => worker!;
 
 export const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
@@ -23,10 +25,26 @@ export const post = <T,>(path: string, body: unknown) => call<T>(path, { method:
 let navigate = () => {};
 /** What go() runs once the address changed: the page reads its route again (main.tsx). */
 export const onNavigate = (fn: () => void) => void (navigate = fn);
-export function go(path: string) {
-  if (location.pathname + location.search !== path) history.pushState(null, "", path);
+/** To one of the page's routes; `replace`: in place of this one (a step through what waits, which Back skips). */
+export function go(path: string, replace = false) {
+  if (location.pathname + location.search !== path) history[replace ? "replaceState" : "pushState"](null, "", path);
   window.scrollTo(0, 0);
   navigate();
+}
+
+/**
+ * Draws what `update` sets, and keeps the first row on screen where it was: what came in above it pushes nothing you
+ * read out of place (a live read, main.tsx). Rows say which they are with data-key.
+ */
+export function keepPlace(update: () => void) {
+  const rows = () => [...document.querySelectorAll<HTMLElement>("main [data-key]")];
+  const top = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+  const anchor = rows().find((e) => e.getBoundingClientRect().bottom > top);
+  const key = anchor?.dataset.key;
+  const was = anchor?.getBoundingClientRect().top;
+  flushSync(update);
+  const now = key === undefined ? undefined : rows().find((e) => e.dataset.key === key);
+  if (now && was !== undefined) window.scrollBy(0, now.getBoundingClientRect().top - was);
 }
 
 /** A link to one of the page's routes: a plain click stays in the page; ⌘-click and the like are the browser's. */
@@ -177,7 +195,7 @@ export function Row({ to, title, line, meta, aside }: { to?: string; title?: Rea
   );
   const row = "flex items-start justify-between gap-3 border-b py-3";
   return to ? (
-    <Link to={to} className={cn(row, "outline-none focus-visible:ring-2 focus-visible:ring-ring/50")}>
+    <Link to={to} data-key={to} className={cn(row, "outline-none focus-visible:ring-2 focus-visible:ring-ring/50")}>
       {inner}
     </Link>
   ) : (

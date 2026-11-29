@@ -13,7 +13,7 @@ const lines = (html: string) => [...html.matchAll(/data-line="(\d+)"(?: data-las
 
 describe("a blueprint read whole", () => {
   it("numbers each block by the lines it spans; the title isn't drawn", () => {
-    const text = ["# Writing", "", "Say it once.", "Then stop.", "", "## Lists", "- one", "  more", "- two", "", "```", "code", "```", "", "> quoted", "> on", "", "Constraint: Keep it short. Source: Simon"].join("\n");
+    const text = ["# Writing", "", "Say it once.", "Then stop.", "", "## Lists", "- one", "  more", "- two", "", "```", "code", "```", "", "> quoted", "> on", "", "Owner: Simon"].join("\n");
     expect(lines(renderToStaticMarkup(render(text) as never))).toEqual(["3-4", "6-6", "7-8", "9-9", "11-13", "15-16", "18-18"]);
   });
 });

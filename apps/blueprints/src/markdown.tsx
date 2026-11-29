@@ -1,5 +1,5 @@
-// The page's Markdown: what a blueprint uses (headings, paragraphs, lists, code, quotes, rules, `Label: value` facts and
-// `Constraint: … Source: …` lines), built as React elements, never HTML strings, so nothing in a blueprint runs.
+// The page's Markdown: what a blueprint uses (headings, paragraphs, lists, code, quotes, rules and `Label: value`
+// facts), built as React elements, never HTML strings, so nothing in a blueprint runs.
 import type { ReactNode } from "react";
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*\*)|(\b_[^_\s][^_\n]*_\b)|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)<>]+[^\s)<>.,;:!?'"])/g;
@@ -34,7 +34,6 @@ const ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+/;
 const HEADING = /^#{1,6}\s/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const FACT = /^([A-Z][\w /-]{0,30}):\s+(.+)$/;
-const CONSTRAINT = /^Constraint:\s+(.*?)\s*(?:\bSource:\s*(.*))?$/;
 
 /** A block's text and the lines of the source it spans (from 1), which a selection in it is quoted by (page.tsx reportSelection). */
 type Block = { text: string; first: number; last: number };
@@ -92,7 +91,7 @@ function blocks(text: string): Block[] {
       kind = "quote";
       continue;
     }
-    if (kind === "quote" || /^Constraint:\s/.test(line)) flush();
+    if (kind === "quote") flush();
     if (!kind) kind = "para";
     add(i);
   }
@@ -124,24 +123,10 @@ function body(block: string): string {
 /** Lines that are all `Label: value` facts. */
 const facts = (block: string) => {
   const lines = block.split("\n");
-  return lines.every((l) => FACT.test(l) && !CONSTRAINT.test(l)) ? lines.map((l) => FACT.exec(l)!.slice(1, 3) as [string, string]) : null;
+  return lines.every((l) => FACT.test(l)) ? lines.map((l) => FACT.exec(l)!.slice(1, 3) as [string, string]) : null;
 };
 
 
-/** A constraint's line: marked as one, its rule, and where it comes from. */
-function constraint(text: string): ReactNode | null {
-  const m = CONSTRAINT.exec(text);
-  if (!m) return null;
-  return (
-    <>
-      <span className="mr-1.5 rounded bg-brand/10 px-1.5 py-px align-[1px] text-caption font-medium text-brand">Constraint</span>
-      {inline(m[1]!)}
-      {m[2] && <span className="text-muted-foreground"> Source: {inline(m[2])}</span>}
-    </>
-  );
-}
-
-const CONSTRAINT_LINE = "border-l-2 border-brand/60 pl-3";
 const INDENT = ["", "ml-5", "ml-10", "ml-10", "ml-10"];
 
 /** A block as an element, with the lines it spans (data-line, data-last); a list item says which list it goes in. */
@@ -159,7 +144,6 @@ function blockElement({ text: block, first, last }: Block, k: number): { list?: 
     const H = `h${level}` as "h2";
     return { node: <H key={k} {...at} className={level === 2 ? "pt-4 text-title" : "pt-2 font-semibold"}>{inline(body(block))}</H> };
   }
-  const rule = constraint(body(block));
   if (kind.startsWith("item")) {
     const m = ITEM.exec(block)!;
     const ordered = /\d/.test(m[2]!);
@@ -167,14 +151,13 @@ function blockElement({ text: block, first, last }: Block, k: number): { list?: 
     return {
       list: ordered ? "ol" : "ul",
       node: (
-        <li key={k} {...at} value={ordered ? parseInt(m[2]!, 10) : undefined} className={[INDENT[indent], rule && `-ml-5 list-none ${CONSTRAINT_LINE}`].filter(Boolean).join(" ")}>
-          {rule ?? inline(body(block))}
+        <li key={k} {...at} value={ordered ? parseInt(m[2]!, 10) : undefined} className={INDENT[indent] || undefined}>
+          {inline(body(block))}
         </li>
       ),
     };
   }
   if (kind === "quote") return { node: <blockquote key={k} {...at} className="rounded-xl bg-muted/60 px-3.5 py-2 text-foreground/80">{inline(body(block))}</blockquote> };
-  if (rule) return { node: <p key={k} {...at} className={CONSTRAINT_LINE}>{rule}</p> };
   const f = facts(block);
   if (f)
     return {
