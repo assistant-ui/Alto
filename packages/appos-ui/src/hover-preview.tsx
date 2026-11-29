@@ -70,7 +70,11 @@ function HoverPreview({
           if (tapOpens && touch) press.current = setTimeout(() => ((pointer.current.held = true), show()), LONG_PRESS_MS)
         }}
         onPointerUp={() => clearTimeout(press.current)}
-        onPointerCancel={() => clearTimeout(press.current)}
+        // A press that became a scroll: no click follows, so the next click (Enter, say) isn't a tap.
+        onPointerCancel={() => {
+          clearTimeout(press.current)
+          pointer.current = { touch: false, wasOpen: false, held: false }
+        }}
         onContextMenu={(e) => tapOpens && pointer.current.touch && e.preventDefault()}
         // Keyboard focus only: a mouse click focuses the chip too, and hovering already opened it.
         onFocus={(e) => e.currentTarget.matches(":focus-visible") && later(true, OPEN_MS)}
