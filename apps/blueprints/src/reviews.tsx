@@ -314,7 +314,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       <section key={h.id} id={h.id} className="space-y-2 border-b py-4 [overflow-wrap:break-word]">
         <p className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-meta text-muted-foreground">
           <span className={cn("font-semibold", tone)}>{label}</span>
-          <span>{h.principle}</span>
+          <span>{h.restsOn ?? h.principle}</span>
           {h.unwritten && <Tag>not written yet</Tag>}
         </p>
         <h3 className="font-semibold">{inline(h.hunch)}</h3>

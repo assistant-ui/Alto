@@ -493,14 +493,14 @@ const REVIEW = {
   hunches: [
     { id: "h1", principle: "The API surface is minimal.", hunch: "A new --wait flag for one caller.", verdict: "problem", why: "Only one script passes it.", fix: "Drop the flag.", evidence: [{ path: "cli/steps.ts", line: 88, changed: true, text: "the flag" }, "rg finds 1 caller"] },
     { id: "h2", principle: "Its size fits what it does", hunch: "132 lines for one rule.", found: "h1", verdict: "fine", why: "My hunch was wrong: 100 of them are tests." },
-    { id: "h3", principle: "not in the philosophy", hunch: "The turn rule is written twice.", verdict: "exception", why: "The CLI needs it offline.", philosophy: "An offline client may keep its own copy of a rule." },
+    { id: "h3", principle: "not in the philosophy", restsOn: "One rule lives in one place", hunch: "The turn rule is written twice.", verdict: "exception", why: "The CLI needs it offline.", philosophy: "An offline client may keep its own copy of a rule." },
   ],
   by: "hunch reviewer",
 };
 
 describe("reviews", () => {
-  async function withPhilosophy() {
-    const file = blueprints();
+  async function withPhilosophy(db?: DatabaseSync) {
+    const file = blueprints(db);
     const p = (await req(file, HOST, "POST", "/edits", { kind: "philosophy", text: PHILOSOPHY, reason: "The philosophy", by: "nom" })).body.proposal;
     await req(file, PAGE, "POST", `/proposals/${p.id}/acknowledge`, { revision: 1 });
     return file;
@@ -512,7 +512,7 @@ describe("reviews", () => {
     expect(filed.status, JSON.stringify(filed.body)).toBe(201);
     const id = filed.body.review.id;
     expect(filed.body.review).toMatchObject({ ref: "assistant-ui/board#684", by: "hunch reviewer", via: "host" });
-    expect(filed.body.review.hunches.map((h: { principle: string; unwritten?: boolean }) => [h.principle, h.unwritten])).toEqual([["The API surface is minimal", undefined], ["Its size fits what it does", undefined], ["not in the philosophy", true]]);
+    expect(filed.body.review.hunches.map((h: { principle: string; unwritten?: boolean; restsOn?: string }) => [h.principle, h.unwritten, h.restsOn])).toEqual([["The API surface is minimal", undefined, undefined], ["Its size fits what it does", undefined, undefined], ["not in the philosophy", true, "One rule lives in one place"]]);
     for (const as of [HOST, CLI, MCP_AS, { "x-appos-user": "ed", "x-appos-roles": "editor" }]) {
       expect((await req(file, as, "POST", `/reviews/${id}/answer`, { hunch: "h1", agree: true })).body.error).toBe("owner-only");
       expect((await req(file, as, "POST", `/reviews/${id}/miss`, { text: "x" })).body.error).toBe("owner-only");
@@ -528,30 +528,48 @@ describe("reviews", () => {
     const shown = (await req(file, PAGE, "GET", `/reviews/${id}`)).body;
     expect(shown.answers.map((a: { hunch: string; agree: boolean }) => `${a.hunch}:${a.agree}`).sort()).toEqual(["h1:true", "h2:true", "h3:false"]);
     expect(shown.misses).toMatchObject([{ id: "m1", text: "The CLI should read the served turn." }]);
-    expect(shown.principles).toEqual(["It works", "The API surface is minimal", "Its size fits what it does", "not in the philosophy"]);
+    expect(shown.principles).toEqual(["It works", "The API surface is minimal", "Its size fits what it does", "One rule lives in one place"]);
     const kinds = (await req(file, HOST, "GET", "/changes?after=0")).body.changes.map((c: { kind: string; data: { complete?: boolean } }) => `${c.kind}${c.data.complete ? "!" : ""}`);
     expect(kinds).toEqual(["proposed", "acknowledged", "reviewed", "answered", "answered", "answered", "answered!", "missed!"]);
     expect((await req(file, PAGE, "GET", "/blueprints/engineering-philosophy")).body.reviews).toBe(1);
   });
 
   it("counts trust per principle over its last reviews: hunches the code bore out, and the owner's agreement less misses", async () => {
-    const file = await withPhilosophy();
+    const db = new DatabaseSync(":memory:");
+    const file = await withPhilosophy(db);
     for (let i = 0; i < 12; i++) {
-      const id = (await req(file, HOST, "POST", "/reviews", { ...REVIEW, subject: { ...REVIEW.subject, number: 700 + i } })).body.review.id;
+      // Unwritten hunches count under the name they rest on, in any case.
+      const h3 = { ...REVIEW.hunches[2]!, restsOn: i % 2 ? "One rule lives in one place" : "one rule lives in one place." };
+      const id = (await req(file, HOST, "POST", "/reviews", { ...REVIEW, subject: { ...REVIEW.subject, number: 700 + i }, hunches: [...REVIEW.hunches.slice(0, 2), h3] })).body.review.id;
       // The newest ten: agreed on h1; the two oldest: disagreed, which falls out of the window.
       await req(file, PAGE, "POST", `/reviews/${id}/answer`, { hunch: "h1", agree: i >= 2 });
     }
     const last = (await req(file, HOST, "GET", "/reviews")).body;
     await req(file, PAGE, "POST", `/reviews/${last.reviews[0].id}/miss`, { text: "Missed a leak", principle: "security" });
+    await req(file, PAGE, "POST", `/reviews/${last.reviews[0].id}/miss`, { text: "A third copy", principle: "One rule lives in one place" });
+    await req(file, PAGE, "POST", `/reviews/${last.reviews[0].id}/miss`, { text: "Something off" });
+    // Reviews as filed before: with the bare marker and no name (unnamed), and from before the marker, the name as its
+    // principle (its own row, which a name it rests on joins).
+    const refile = (id: number, h3: Record<string, unknown>) => {
+      const body = JSON.parse((db.prepare("SELECT body FROM reviews WHERE id = ?").get(id) as { body: string }).body);
+      body.hunches[2] = { ...body.hunches[2], restsOn: undefined, ...h3 };
+      db.prepare("UPDATE reviews SET body = ? WHERE id = ?").run(JSON.stringify(body), id);
+    };
+    refile(last.reviews[1].id, {});
+    refile(last.reviews[2].id, { principle: "One rule lives in one place" });
+    const old = (await req(file, PAGE, "GET", `/reviews/${last.reviews[1].id}`)).body;
+    expect(old.principles).toEqual(["It works", "The API surface is minimal", "Its size fits what it does"]);
     const { trust, reviews } = (await req(file, HOST, "GET", "/reviews?blueprint=engineering-philosophy")).body;
     expect(reviews).toHaveLength(12);
-    expect(reviews[0]).toMatchObject({ hunches: 3, problems: 1, exceptions: 1, dropped: 1, answered: 1, agreed: 1, misses: 1, waiting: true });
+    expect(reviews[0]).toMatchObject({ hunches: 3, problems: 1, exceptions: 1, dropped: 1, answered: 1, agreed: 1, misses: 3, waiting: true });
     const api = trust.principles.find((p: { principle: string }) => p.principle === "The API surface is minimal");
     expect(api).toMatchObject({ reviews: 10, hunches: 10, held: 10, dropped: 0, answered: 10, agreed: 10, missed: 0, agreement: 1 });
     expect(trust.principles.find((p: { principle: string }) => p.principle === "Its size fits what it does")).toMatchObject({ held: 0, dropped: 10, answered: 0, agreement: null });
-    expect(trust.principles.find((p: { principle: string }) => p.principle === "not in the philosophy")).toMatchObject({ unwritten: true, hunches: 10 });
-    expect(trust.principles.find((p: { principle: string }) => p.principle === "security")).toMatchObject({ reviews: 1, missed: 1, agreement: 0 });
-    expect(trust.overall).toMatchObject({ reviews: 10, hunches: 30, answered: 10, agreed: 10, missed: 1 });
+    expect(trust.principles.find((p: { principle: string }) => p.principle === "One rule lives in one place")).toMatchObject({ unwritten: true, reviews: 10, hunches: 10, missed: 1 });
+    expect(trust.principles.find((p: { principle: string }) => p.principle === "unnamed")).toMatchObject({ unwritten: true, reviews: 2, hunches: 1, missed: 1 });
+    expect(trust.principles.some((p: { principle: string }) => p.principle === "not in the philosophy")).toBe(false);
+    expect(trust.principles.find((p: { principle: string }) => p.principle === "security")).toMatchObject({ unwritten: true, reviews: 1, missed: 1, agreement: 0 });
+    expect(trust.overall).toMatchObject({ reviews: 10, hunches: 30, answered: 10, agreed: 10, missed: 3 });
   });
 
   it("checks what it files: the change, the philosophy read, hunches with their verdicts' words", async () => {
@@ -572,6 +590,11 @@ describe("reviews", () => {
       'hunches[0].principle is not a principle of engineering-philosophy. Name one as it reads up to its first period or colon: "It works", "The API surface is minimal", "Its size fits what it does"; or "not in the philosophy" when no line covers it, and say so in its why.',
     );
     expect((await req(file, HOST, "POST", "/reviews", { ...REVIEW, hunches: [{ ...REVIEW.hunches[1], found: undefined, principle: "its size fits what it does." }] })).body.review.hunches[0].principle).toBe("Its size fits what it does");
+    // The marker names the principle it rests on, and only the marker does.
+    expect(await bad({ hunches: [{ ...REVIEW.hunches[2], restsOn: undefined }] })).toBe('hunches[0] is not in the philosophy: name the principle it rests on in a few words as its restsOn ("Correctness").');
+    expect(await bad({ hunches: [{ ...REVIEW.hunches[2], restsOn: "Not in the philosophy" }] })).toMatch(/restsOn is the principle's own name/);
+    expect(await bad({ hunches: [{ ...REVIEW.hunches[2], restsOn: "its size fits what it does" }] })).toBe('hunches[0].restsOn is a line of engineering-philosophy: name "Its size fits what it does" as its principle.');
+    for (const restsOn of ["Correctness", "."]) expect(await bad({ hunches: [{ ...REVIEW.hunches[0], restsOn }] })).toMatch(/restsOn goes only with "not in the philosophy"/);
     expect(await bad({ philosophy: { blueprint: "harvest", version: 1 } })).toMatch(/no philosophy here/);
     const range = await req(file, HOST, "POST", "/reviews", { ...REVIEW, subject: { kind: "commits", repo: "assistant-ui/life-hub", range: "9d4b912c8..f6a17b451", title: "Two landings", url: "https://github.com/assistant-ui/life-hub/compare/9d4b912c8...f6a17b451" }, philosophy: { blueprint: "engineering-philosophy", proposal: 3, revision: 1 } });
     expect(range.body.review).toMatchObject({ ref: "assistant-ui/life-hub@9d4b912c8..f6a17b451", philosophy: { version: 0, proposal: 3 } });
