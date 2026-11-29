@@ -1,6 +1,6 @@
-// Who sees the App Store (dashboard/worker.ts): people signed in with an
-// assistant-ui account, an @assistant-ui.com email (or accounts' staff flag),
-// and the verified emails the worker's STORE_EXTRA_MEMBERS lists.
+// Who sees the App Store (dashboard/worker.ts): people signed in with a
+// verified @assistant-ui.com email or one the worker's STORE_EXTRA_MEMBERS
+// lists, and accounts' staff.
 // The catalog and the apps only the store lists answer 401 signed out and 403
 // to anyone else; the dashboard hides the store when the catalog does not load
 // (src/lib/catalog.ts).
@@ -36,20 +36,17 @@ export function isStorePath(pathname: string) {
 }
 
 /**
- * An assistant-ui account: the access token's email is at @assistant-ui.com
- * (exactly that domain, not a subdomain or a look-alike), or accounts' `staff`
- * claim is set. Or a verified email that `extraMembers` (comma separated, any
- * case) lists exactly. Organization membership doesn't count: outside
- * collaborators can be members.
+ * A member: the access token's email is verified and either at
+ * @assistant-ui.com (exactly that domain, not a subdomain or a look-alike) or
+ * one that `extraMembers` (comma separated, any case) lists exactly; or
+ * accounts' `staff` claim is set. Organization membership doesn't count:
+ * outside collaborators can be members.
  */
 export function isStoreMember(session: Session, extraMembers = ""): boolean {
   if (session.staff) return true;
+  if (session.principal.claims.email_verified !== true) return false;
   const email = session.user.email?.trim().toLowerCase() ?? "";
   const at = email.lastIndexOf("@");
-  if (at > 0 && email.slice(at + 1) === STORE_EMAIL_DOMAIN) return true;
-  return (
-    at > 0 &&
-    session.principal.claims.email_verified === true &&
-    extraMembers.split(",").some((m) => m.trim().toLowerCase() === email)
-  );
+  if (at <= 0) return false;
+  return email.slice(at + 1) === STORE_EMAIL_DOMAIN || extraMembers.split(",").some((m) => m.trim().toLowerCase() === email);
 }

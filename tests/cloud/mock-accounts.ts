@@ -32,7 +32,8 @@ const issuer = await createLocalIssuer({ issuer: ORIGIN });
 /**
  * Who is who: alice signs in with an assistant-ui.com email (the App Store's
  * rule, dashboard/store.ts). carol is in the assistant-ui organization with
- * another email, so the store turns her away. bob has neither.
+ * another email, so the store turns her away. bob has neither. Every email
+ * is verified, as accounts' are for anyone who can sign in.
  */
 const EMAILS: Record<string, string> = { alice: "alice@assistant-ui.com" };
 const emailOf = (sub: string) => EMAILS[sub] ?? `${sub}@test`;
@@ -107,7 +108,7 @@ createServer(async (req, res) => {
       res.writeHead(200, { "content-type": "text/plain" });
       return void res.end(
         await issuer.mintAccessToken(
-          { sub, clientId, name, ...(picture ? { picture } : {}), email: emailOf(sub), orgs: orgsOf(sub) },
+          { sub, clientId, name, ...(picture ? { picture } : {}), email: emailOf(sub), email_verified: true, orgs: orgsOf(sub) },
           { ...(expiresIn ? { expiresIn: Number(expiresIn) } : {}), ...(audience ? { audience } : {}) },
         ),
       );
@@ -168,6 +169,7 @@ createServer(async (req, res) => {
       const claims = {
         name: sub,
         email: emailOf(sub),
+        email_verified: true,
         picture: `https://avatars.mock.test/${encodeURIComponent(sub)}.png`,
         orgs: orgsOf(sub),
         logout_hint: logoutHint(sid, clientId),

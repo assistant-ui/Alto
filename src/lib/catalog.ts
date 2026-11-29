@@ -3,8 +3,8 @@
 // on Home through the normal install path (installFromUrl), so it arrives
 // signed, verified against its DID, and follows its manifest's update feed.
 //
-// Only an @assistant-ui.com email, accounts staff or a verified email the
-// worker's STORE_EXTRA_MEMBERS lists (organization membership doesn't count)
+// Only accounts staff or a verified email, @assistant-ui.com or one the
+// worker's STORE_EXTRA_MEMBERS lists (organization membership doesn't count),
 // sees the store: the hosted dashboard's worker answers the catalog with 401
 // signed out and 403 to anyone else (dashboard/store.ts), and Home shows the
 // store only while the catalog loads (useStoreAccess).

@@ -43,9 +43,14 @@ describe("isStorePath", () => {
 });
 
 describe("isStoreMember", () => {
-  it("lets in @assistant-ui.com accounts", () => {
-    expect(isStoreMember(session({ email: "simon@assistant-ui.com" }))).toBe(true);
-    expect(isStoreMember(session({ email: " Harry@Assistant-UI.com " }))).toBe(true);
+  it("lets in verified @assistant-ui.com accounts", () => {
+    expect(isStoreMember(session({ email: "member@assistant-ui.com", emailVerified: true }))).toBe(true);
+    expect(isStoreMember(session({ email: " Member@Assistant-UI.com ", emailVerified: true }))).toBe(true);
+  });
+  it("turns away an @assistant-ui.com email that isn't verified", () => {
+    for (const emailVerified of [false, undefined]) {
+      expect(isStoreMember(session({ email: "member@assistant-ui.com", emailVerified })), String(emailVerified)).toBe(false);
+    }
   });
   it("lets in staff", () => {
     expect(isStoreMember(session({ staff: true }))).toBe(true);
@@ -61,11 +66,11 @@ describe("isStoreMember", () => {
       "",
       null,
     ]) {
-      expect(isStoreMember(session({ email })), String(email)).toBe(false);
+      expect(isStoreMember(session({ email, emailVerified: true })), String(email)).toBe(false);
     }
   });
   it("doesn't count organization membership", () => {
-    expect(isStoreMember(session({ orgs: [{ id: "o", slug: "assistant-ui", role: "member" }] }))).toBe(false);
+    expect(isStoreMember(session({ emailVerified: true, orgs: [{ id: "o", slug: "assistant-ui", role: "member" }] }))).toBe(false);
   });
 
   const list = "friend@example.com, Other.Friend@Example.org";
@@ -98,7 +103,7 @@ describe("isStoreMember", () => {
   });
   it("changes nothing for anyone when the list is unset, empty or only separators", () => {
     for (const extra of [undefined, "", " , ", ","]) {
-      expect(isStoreMember(session({ email: "member@assistant-ui.com" }), extra)).toBe(true);
+      expect(isStoreMember(session({ email: "member@assistant-ui.com", emailVerified: true }), extra)).toBe(true);
       expect(isStoreMember(session({ staff: true }), extra)).toBe(true);
       expect(isStoreMember(session({ email: "friend@example.com", emailVerified: true }), extra)).toBe(false);
       expect(isStoreMember(session({ email: "", emailVerified: true }), extra)).toBe(false);
