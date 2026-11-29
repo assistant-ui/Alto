@@ -4,7 +4,15 @@ import type { Session } from "aui-auth";
 import { describe, expect, it } from "vitest";
 import { isStoreMember, isStorePath } from "../../dashboard/store.ts";
 
-function session(over: { email?: string | null; orgs?: { id: string; slug: string; role: string }[]; staff?: boolean; orgsMore?: boolean } = {}) {
+function session(
+  over: {
+    email?: string | null;
+    verified?: boolean;
+    orgs?: { id: string; slug: string; role: string }[];
+    staff?: boolean;
+    orgsMore?: boolean;
+  } = {},
+) {
   const orgs = over.orgs ?? [];
   return {
     user: { id: "u1", email: over.email === undefined ? "a@example.com" : over.email, name: "A", image: null },
@@ -14,7 +22,7 @@ function session(over: { email?: string | null; orgs?: { id: string; slug: strin
     scope: [],
     accessToken: "at",
     expiresAt: Date.now() + 60_000,
-    principal: { orgsMore: over.orgsMore ?? false },
+    principal: { orgsMore: over.orgsMore ?? false, claims: { email_verified: over.verified ?? true } },
   } as unknown as Session;
 }
 
@@ -64,5 +72,30 @@ describe("isStoreMember", () => {
   });
   it("doesn't count organization membership", () => {
     expect(isStoreMember(session({ orgs: [{ id: "o", slug: "assistant-ui", role: "member" }] }))).toBe(false);
+  });
+});
+
+describe("isStoreMember with STORE_EXTRA_MEMBERS", () => {
+  const extra = " friend@example.com, Other@Example.org ";
+  it("lets in a listed verified email, any case or spacing", () => {
+    expect(isStoreMember(session({ email: "friend@example.com" }), extra)).toBe(true);
+    expect(isStoreMember(session({ email: " FRIEND@Example.com " }), extra)).toBe(true);
+    expect(isStoreMember(session({ email: "other@example.org" }), extra)).toBe(true);
+  });
+  it("turns away a listed email that isn't verified", () => {
+    expect(isStoreMember(session({ email: "friend@example.com", verified: false }), extra)).toBe(false);
+  });
+  it("turns away unlisted emails, partial matches and no email", () => {
+    for (const email of ["stranger@example.com", "friend@example.co", "riend@example.com", "friend@example.com.evil.com", "", null]) {
+      expect(isStoreMember(session({ email }), extra), String(email)).toBe(false);
+    }
+    expect(isStoreMember(session({ email: "" }), "friend@example.com,,")).toBe(false);
+  });
+  it("changes nothing when unset or empty", () => {
+    for (const list of [undefined, "", " , "]) {
+      expect(isStoreMember(session({ email: "friend@example.com" }), list)).toBe(false);
+      expect(isStoreMember(session({ email: "simon@assistant-ui.com" }), list)).toBe(true);
+      expect(isStoreMember(session({ staff: true }), list)).toBe(true);
+    }
   });
 });

@@ -1,5 +1,7 @@
 // Who sees the App Store (dashboard/worker.ts): people signed in with an
-// assistant-ui account, an @assistant-ui.com email (or accounts' staff flag).
+// assistant-ui account, an @assistant-ui.com email (or accounts' staff flag),
+// and the few others whose verified email the worker's STORE_EXTRA_MEMBERS
+// lists.
 // The catalog and the apps only the store lists answer 401 signed out and 403
 // to anyone else; the dashboard hides the store when the catalog does not load
 // (src/lib/catalog.ts).
@@ -39,10 +41,19 @@ export function isStorePath(pathname: string) {
  * (exactly that domain, not a subdomain or a look-alike), or accounts' `staff`
  * claim is set. Organization membership doesn't count: outside collaborators
  * can be members.
+ *
+ * Or the token's email is verified and on `extraMembers`, comma separated, any
+ * case: the worker's STORE_EXTRA_MEMBERS secret, so these addresses stay out
+ * of the repo.
  */
-export function isStoreMember(session: Session): boolean {
+export function isStoreMember(session: Session, extraMembers = ""): boolean {
   if (session.staff) return true;
   const email = session.user.email?.trim().toLowerCase() ?? "";
   const at = email.lastIndexOf("@");
-  return at > 0 && email.slice(at + 1) === STORE_EMAIL_DOMAIN;
+  if (at <= 0) return false;
+  if (email.slice(at + 1) === STORE_EMAIL_DOMAIN) return true;
+  return (
+    session.principal.claims.email_verified === true &&
+    extraMembers.split(",").some((m) => m.trim().toLowerCase() === email)
+  );
 }
