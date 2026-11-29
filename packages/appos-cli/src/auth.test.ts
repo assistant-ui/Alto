@@ -11,7 +11,7 @@ import { BoardClient } from "./client.js";
 
 const home = mkdtempSync(join(tmpdir(), "board-auth-"));
 process.env.XDG_CONFIG_HOME = home;
-// The folder of whichever CLI this runs in (the Board CLI has this file too: auth.ts).
+// Either CLI's config folder: this file runs here and as the Board CLI's copy (auth.ts).
 process.env.APPOS_CONFIG_DIR = process.env.BOARD_CONFIG_DIR = join(home, "config");
 const HOST = "https://host.example";
 const ISSUER = "https://accounts.example";
