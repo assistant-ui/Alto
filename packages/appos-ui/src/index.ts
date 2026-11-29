@@ -7,6 +7,7 @@ export * from "./classes";
 export * from "./cn";
 export * from "./dialog";
 export * from "./dropdown-menu";
+export * from "./hover-preview";
 export * from "./input";
 export * from "./popover";
 export * from "./switch";

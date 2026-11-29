@@ -4,9 +4,8 @@ import { Popover as PopoverPrimitive } from "radix-ui"
 
 /**
  * A box that hangs from a button and holds things a menu can't: a field to type in, links, a value to copy (a branch
- * picker with its filter, a clone address), or a preview that hangs from what it previews (PopoverAnchor in place of
- * the trigger, opened by its owner on hover or focus). Tab moves through it; Escape or a click elsewhere closes it.
- * Shown as the menus are (dropdown-menu.tsx): the popover's color, a hairline and a quick fade and zoom.
+ * picker with its filter, a clone address). Tab moves through it; Escape or a click elsewhere closes it. Shown as the
+ * menus are (dropdown-menu.tsx): the popover's color, a hairline and a quick fade and zoom.
  */
 function Popover({
   ...props
@@ -18,12 +17,6 @@ function PopoverTrigger({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
   return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
-}
-
-function PopoverAnchor({
-  ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Anchor>) {
-  return <PopoverPrimitive.Anchor data-slot="popover-anchor" {...props} />
 }
 
 function PopoverContent({
@@ -50,4 +43,4 @@ function PopoverContent({
   )
 }
 
-export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger }
+export { Popover, PopoverContent, PopoverTrigger }
