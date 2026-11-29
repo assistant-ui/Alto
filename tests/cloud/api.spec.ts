@@ -828,3 +828,46 @@ test.describe("store-only feeds", () => {
     }
   });
 });
+
+test.describe("App Store uploads", () => {
+  // Lightbox: a catalog app no other cloud test uses, so its DID document can name a test key here.
+  const DID = "did:web:appos.assistant-ui.workers.dev:apps:lightbox";
+  const upload = (swbn: Uint8Array, did = DID) => fetch(`${DASHBOARD}/api/cloud/store/${encodeURIComponent(did)}`, { method: "POST", body: swbn as BodyInit });
+
+  test("a signed build above the live one is listed first in the app's feed and served at its bundle path", async () => {
+    const signer = await newSigner();
+    await mockRoute("https://appos.assistant-ui.workers.dev/apps/lightbox/did.json", didDocument(DID, [signer]), "application/did+json");
+    // Above the committed builds, and above what an earlier run left on the same storage.
+    const build = Math.floor(Date.now() / 1000);
+    const app = await makeApp({ signer, did: DID, version: `0.0.${build}`, build, name: "Lightbox" });
+    const listed = { version: `0.0.${build}`, build, hash: app.hash };
+    const up = await upload(app.swbn);
+    expect(up.status).toBe(200);
+    expect(await up.json()).toEqual(listed);
+    // The same bundle again (a retry) answers the same.
+    const again = await upload(app.swbn);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual(listed);
+    // A build that isn't newer, one signed with a key the DID doesn't list, an unsigned one and an app the catalog
+    // doesn't list are refused.
+    const older = await makeApp({ signer, did: DID, version: `0.0.${build - 1}`, build: build - 1 });
+    const refused = await upload(older.swbn);
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toBe("not-newer");
+    const forged = await makeApp({ signer: await newSigner(), did: DID, version: `0.0.${build + 1}`, build: build + 1 });
+    expect((await upload(forged.swbn)).status).toBe(400);
+    const { innerBundle } = await import("../../src/lib/swbn/integrity");
+    expect((await (await upload(innerBundle(forged.swbn))).json()).error).toBe("unsigned");
+    const stranger = await makeApp({ signer, version: "1.0.0", build: 1 });
+    expect((await upload(stranger.swbn, stranger.did)).status).toBe(404);
+
+    const feed = (await (await fetch(`${DASHBOARD}/apps/lightbox/updates.json`)).json()) as { versions: { build: number; src: string; hash: string }[] };
+    expect(feed.versions[0]).toEqual({ ...listed, src: `/api/cloud/bundles/${encodeURIComponent(DID)}/${app.hash}` });
+    expect(feed.versions.map((v) => v.build)).toContain(4); // The committed builds stay listed.
+    const bytes = async (res: Response) => Buffer.from(await res.arrayBuffer());
+    expect((await bytes(await fetch(new URL(feed.versions[0]!.src, DASHBOARD)))).equals(app.swbn)).toBe(true);
+    const bundle = await fetch(`${DASHBOARD}/apps/lightbox/lightbox.swbn`);
+    expect(bundle.headers.get("content-type")).toBe("application/webbundle");
+    expect((await bytes(bundle)).equals(app.swbn)).toBe(true);
+  });
+});
