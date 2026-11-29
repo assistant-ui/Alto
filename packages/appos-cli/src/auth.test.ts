@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { defaultCredentialsFile } from "aui-auth/cli";
-import { BOARD_APP, SignedOut, auth, bearer, deviceToken, discoverIssuer, forgetToken, tokenRoute } from "./auth.js";
+import { BOARD_APP, SignedOut, auth, bearer, deviceToken, discoverIssuer, forgetToken, saveHostIssuer, tokenRoute } from "./auth.js";
 import { BoardClient } from "./client.js";
-import { saveHostIssuer } from "./config.js";
 
 const home = mkdtempSync(join(tmpdir(), "board-auth-"));
 process.env.XDG_CONFIG_HOME = home;
-process.env.APPOS_CONFIG_DIR = join(home, "board");
+// The folder of whichever CLI this runs in (the Board CLI has this file too: auth.ts).
+process.env.APPOS_CONFIG_DIR = process.env.BOARD_CONFIG_DIR = join(home, "config");
 const HOST = "https://host.example";
 const ISSUER = "https://accounts.example";
 const ACTOR = `${HOST}/api/cloud/cli/app/did%3Aweb%3Aboard/actor/cloud-Board-abc`;

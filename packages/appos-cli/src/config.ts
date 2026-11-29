@@ -9,7 +9,7 @@
  * - `sessions/<session>.json`: which agent a harness session is (a session agent is itself; a named agent keeps its id).
  * - `joined/<session>.json`, `plugins/<session>.json`: a session that joined the board, and one whose SessionStart ran
  *   the board plugin's hooks (join.ts, AUI-489: a session with the plugin is dormant until it joins).
- * - `tokens.json`: cached app tokens (0600).
+ * - `tokens.json`: cached app tokens (0600, auth.ts).
  * - `hosts.json`: the issuer each host named at its last sign-in (auth.ts).
  * - `update-nudge.json`: when this machine last said a newer board CLI is out (update.ts).
  * - `update-check.json`, `update-news.json`, `update.lock`: when this CLI last checked its boards for a newer one, what
@@ -129,25 +129,6 @@ export function saveCwdSession(cwd: string, session: string | undefined, only?: 
   else if (!only || all[cwd]?.session === only) delete all[cwd];
   else return;
   writeJson(cwdSessionsFile(), all);
-}
-
-type Token = { token: string; expiresAt: number };
-const tokensFile = () => join(configDir(), "tokens.json");
-export const cachedToken = (url: string): Token | undefined => readJson<Record<string, Token>>(tokensFile(), {})[url];
-export function saveToken(url: string, token: Token | undefined): void {
-  const all = readJson<Record<string, Token>>(tokensFile(), {});
-  if (token) all[url] = token;
-  else delete all[url];
-  writeJson(tokensFile(), all);
-}
-
-const hostsFile = () => join(configDir(), "hosts.json");
-export const hostIssuer = (host: string): string | undefined => readJson<Record<string, { issuer: string }>>(hostsFile(), {})[host]?.issuer;
-export function saveHostIssuer(host: string, issuer: string): void {
-  const all = readJson<Record<string, { issuer: string }>>(hostsFile(), {});
-  if (all[host]?.issuer === issuer) return;
-  all[host] = { issuer };
-  writeJson(hostsFile(), all);
 }
 
 const codingAgentFile = () => join(configDir(), "coding-agent.json");

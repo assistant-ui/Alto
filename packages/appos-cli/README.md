@@ -91,7 +91,7 @@ The rest of this file is the Board CLI's README as of e1b2966a, about the Board 
 
 ## What is here (the Board module)
 
-- `src/cli.ts`: the commands (`board help`). `src/client.ts`: the board over HTTP (`docs/contract.md`). `src/auth.ts`: the app's sign-in (aui-auth's device login) and the app token.
+- `src/cli.ts`: the commands (`board help`). `src/client.ts`: the board over HTTP (`docs/contract.md`). `src/auth.ts`: the app's sign-in (aui-auth's device login) and the app token, the one module every CLI that signs in with an appOS host uses (the Board CLI keeps a copy that its `pnpm sync:appos` makes).
 - `src/remote.ts`: a command this CLI doesn't have, on the board (`POST <url>/cli`), its answer printed as text; with several boards and none named, on each. `scripts/pack.mjs`: this package as a .tgz, which the Board's actor build packs in to serve at `/cli.tgz`.
 - `src/stream.ts`: `board stream` and `board events`. `src/mcp.ts`: `board mcp` (tools `events`, `tasks`; no writes). `src/channel.ts`: `board channel`, the channel server `board agent --channels` loads (`channel-plugin/`).
 - `src/routing.ts`: the routing rule templates and `board routing`.

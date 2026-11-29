@@ -11,7 +11,7 @@ import { after, before, test } from "node:test";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { appos } from "./appos.js";
-import { saveToken } from "./config.js";
+import { saveToken } from "./auth.js";
 import { argumentsOf, toolsText } from "./mcp-app.js";
 import { commandOf, files, lookupFile, surfaceOf } from "./surface.js";
 
