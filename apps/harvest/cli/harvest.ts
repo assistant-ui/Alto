@@ -173,6 +173,7 @@ const listAll = (query: Record<string, unknown>) =>
  * in to as the appOS CLI signs in (a device login only at a terminal), and saved as the file to post to.
  */
 async function login(raw: string) {
+  if (!URL.canParse(raw)) die(`That isn't a link: harvest login <the file's link> (Share in appOS, Copy link).`, 2);
   const say = (line: string) => process.stdout.write(`${line}\n`);
   const human = !!(process.stdin.isTTY && process.stdout.isTTY);
   const signingIn = async <T>(at: string, work: () => Promise<T>): Promise<T> => {
