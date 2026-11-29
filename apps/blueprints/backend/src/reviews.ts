@@ -8,10 +8,11 @@
 //   3. Calibrate  a one-off divergence is error rate; the gardener reads them across reviews and proposes a
 //                 philosophy edit only where one principle diverges again and again (no proposal comes from here).
 //   4. Delegate   trust per principle over its last reviews (trust below), so the owner sees where his gate could
-//                 loosen. Each hunch names one principle as the philosophy states it, or "not in the philosophy"
-//                 when no line covers it (filing refuses any other name), so one principle is counted under one name.
-//                 An unwritten hunch also names the principle it rests on, in a few words; trust counts those by
-//                 that name.
+//                 loosen. Each hunch quotes the opening words of one line of the philosophy as it is now, kept as
+//                 that line, or is "not in the philosophy" when no line covers it (filing refuses any other name), so
+//                 one principle is counted under one name. An unwritten hunch also names the principle it rests on, in
+//                 a few words. Trust counts every name under the line it opens as the philosophy is now, so reviews
+//                 filed before a line changed join it; a name that opens no line is its own row, not written.
 //
 // Agents file reviews (owner or editor, never the owner in person: index.ts); only the owner in person answers and adds
 // misses. A review is kept as filed; the owner's answers and misses are its own rows.
@@ -222,6 +223,22 @@ export const UNWRITTEN = "not in the philosophy";
 /** Trust's row for unwritten hunches and misses that name no principle (filed before restsOn). */
 export const UNNAMED = "unnamed";
 
+/**
+ * The principle a name quotes: the one it is, or else the one it opens (its opening words, ending at a word's end,
+ * "Fix at the lowest layer" of "Fix at the lowest layer you can reach; …"). None when it opens no principle, or several.
+ */
+export function lineOf(name: string, principles: string[]): string | undefined {
+  const key = principleKey(name);
+  if (!key) return undefined;
+  const exact = principles.find((p) => principleKey(p) === key);
+  if (exact) return exact;
+  const opened = principles.filter((p) => {
+    const k = principleKey(p);
+    return k.startsWith(key) && !/[\p{L}\p{N}]/u.test(k[key.length]!);
+  });
+  return opened.length === 1 ? opened[0] : undefined;
+}
+
 function subjectOf(v: unknown): Subject {
   const s = object(v, "subject");
   const kind = s.kind === "pr" || s.kind === "commits" ? s.kind : refuse("bad-review", "subject.kind is pr or commits.");
@@ -297,8 +314,8 @@ function hunchesOf(v: unknown, principles: string[], blueprint: string): Hunch[]
     const evidence = h.evidence === undefined ? [] : Array.isArray(h.evidence) ? h.evidence : refuse("bad-review", `${at}.evidence is a list.`);
     if (evidence.length > MAX_EVIDENCE) refuse("bad-review", `${at} has at most ${MAX_EVIDENCE} pieces of evidence.`);
     const named = principleKey(text(h.principle, `${at}.principle`, 160, { line: true })!);
-    const principle = named === UNWRITTEN ? UNWRITTEN : principles.find((p) => principleKey(p) === named);
-    if (!principle) refuse("bad-review", `${at}.principle is not a principle of ${blueprint}. Name one as it reads up to its first period or colon: ${principles.map((p) => `"${p}"`).join(", ")}; or "${UNWRITTEN}" when no line covers it, and say so in its why.`);
+    const principle = named === UNWRITTEN ? UNWRITTEN : lineOf(named, principles);
+    if (!principle) refuse("bad-review", `${at}.principle opens no one line of ${blueprint} as it is now. Quote the opening words of one exactly: ${principles.map((p) => `"${p}"`).join(", ")}; or "${UNWRITTEN}" when no line covers it, with a short name of its own as its restsOn.`);
     const hunch: Hunch = {
       id,
       principle: principle!,
@@ -312,7 +329,7 @@ function hunchesOf(v: unknown, principles: string[], blueprint: string): Hunch[]
       if (!restsOn) refuse("bad-review", `${at} is not in the philosophy: name the principle it rests on in a few words as its restsOn ("Correctness").`);
       const key = principleKey(restsOn!);
       if (key === UNWRITTEN || key === UNNAMED) refuse("bad-review", `${at}.restsOn is the principle's own name, not "${UNWRITTEN}" or "${UNNAMED}" ("Correctness").`);
-      const line = principles.find((p) => principleKey(p) === key);
+      const line = lineOf(key, principles);
       if (line) refuse("bad-review", `${at}.restsOn is a line of ${blueprint}: name "${line}" as its principle.`);
       hunch.unwritten = true;
       hunch.restsOn = restsOn!;
@@ -483,13 +500,13 @@ export class Reviews {
         missed.set(Number(m.review), list);
       }
     }
-    // A miss's principle is written when it is a line of its review's philosophy as it is now.
-    const lines = new Map<string, Set<string>>();
-    const isLine = (r: Review, p: string) => {
+    // A name counts under the line of its review's philosophy, as it is now, that it opens.
+    const lines = new Map<string, string[]>();
+    const lineIn = (r: Review, name: string) => {
       const at = `${r.philosophy.blueprint}:${r.philosophy.proposal ?? ""}`;
-      let set = lines.get(at);
-      if (!set) lines.set(at, (set = new Set(this.principles(r.philosophy.blueprint, r.philosophy.proposal).map(principleKey))));
-      return set.has(principleKey(p));
+      let list = lines.get(at);
+      if (!list) lines.set(at, (list = this.principles(r.philosophy.blueprint, r.philosophy.proposal)));
+      return lineOf(name, list);
     };
     type Acc = PrincipleTrust & { key: string };
     const by = new Map<string, Acc>();
@@ -499,11 +516,12 @@ export class Reviews {
     // Newest review first: a principle counts its first TRUST_WINDOW.
     for (const r of reviews) {
       const seen = new Set<string>();
-      const take = (principle: string, unwritten: boolean) => {
-        const key = principleKey(principle);
+      const take = (name: string) => {
+        const line = lineIn(r, name);
+        const key = principleKey(line ?? name);
         let acc = by.get(key);
-        if (!acc) by.set(key, (acc = fresh(principle, unwritten)));
-        if (!unwritten) acc.unwritten = false;
+        if (!acc) by.set(key, (acc = fresh(line ?? name, !line)));
+        if (line) acc.unwritten = false;
         if (!seen.has(key)) {
           seen.add(key);
           acc.reviews++;
@@ -512,7 +530,7 @@ export class Reviews {
       };
       const counted = overallReviews++ < TRUST_WINDOW;
       for (const h of r.hunches) {
-        const acc = take(h.unwritten ? nameOf(h) : h.principle, Boolean(h.unwritten));
+        const acc = take(nameOf(h));
         const said = answers.get(`${r.id}:${h.id}`);
         for (const a of [acc, counted ? overall : undefined]) {
           if (!a) continue;
@@ -528,7 +546,7 @@ export class Reviews {
       for (const m of missed.get(r.id) ?? []) {
         // A miss names a line of the philosophy, a name an unwritten hunch rests on, or nothing (unnamed).
         const named = m.principle && principleKey(m.principle) !== UNWRITTEN ? m.principle : undefined;
-        const acc = take(named ?? UNNAMED, !named || !isLine(r, named));
+        const acc = take(named ?? UNNAMED);
         if (acc) acc.missed++;
         if (counted) overall.missed++;
       }
@@ -642,8 +660,8 @@ const fail404 = (): never => {
 };
 
 /**
- * The name trust counts an unwritten hunch under: its restsOn; a review from before the marker named it as its principle;
- * one filed with the bare marker and no name is UNNAMED.
+ * The name trust counts a hunch under: its principle; an unwritten one's restsOn (a review from before the marker named
+ * it as its principle); one filed with the bare marker and no name is UNNAMED.
  */
 const nameOf = (h: Hunch) => h.restsOn ?? (principleKey(h.principle) === UNWRITTEN ? UNNAMED : h.principle);
 
