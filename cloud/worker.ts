@@ -1717,11 +1717,7 @@ export class AppRunner extends DurableObject<Env> {
     this.#facetHash = undefined;
   }
 
-  /**
-   * Ends the running facet and every stream it answered (#track), so their clients reconnect to the next facet and
-   * resume from their cursors. The abort alone leaves a stream open: on Cloudflare an MCP event stream outlived its
-   * facet's upgrade by minutes, its old build still beating, while the new build handled the file's changes.
-   */
+  /** Ends the running facet, and the streams it answered (#cutStreams). */
   #endFacet(reason: string) {
     try {
       this.ctx.facets.abort("app", new Error(reason));
@@ -1729,7 +1725,16 @@ export class AppRunner extends DurableObject<Env> {
       // Not running.
     }
     this.#attached = false;
-    for (const cut of new Set([...this.#streams.values()].flatMap((set) => [...set]))) cut();
+    this.#cutStreams();
+  }
+
+  /**
+   * Ends every stream a facet answered (#track), when that facet is gone, so their clients reconnect to the next one
+   * and resume from their cursors. The abort alone leaves them open: on Cloudflare an MCP event stream outlived its
+   * facet's upgrade by minutes, the old build still beating, while the new one handled the file's changes.
+   */
+  #cutStreams() {
+    for (const cut of [...this.#open]) cut();
   }
 
   async #info(meta: Meta, user: string) {
@@ -2127,6 +2132,7 @@ export class AppRunner extends DurableObject<Env> {
         // (runtime.ts FACET_UNATTACHED): it is attached, and the call made once more.
         if (!again && isUnattached(e)) {
           this.#attached = false;
+          this.#cutStreams();
           continue;
         }
         this.#budget.failed(e, which);
@@ -2496,6 +2502,8 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Each person's open streams (SSE answers from the app), to end when their access ends. */
   #streams = new Map<string, Set<() => void>>();
+  /** Every open stream, a signed URL's too, to end when the facet that answered it does (#cutStreams). */
+  #open = new Set<() => void>();
 
   /**
    * An event stream answer, tracked under `keys` (its person; an agent's also under grant:<id>) so #closeConnections
@@ -2505,6 +2513,7 @@ export class AppRunner extends DurableObject<Env> {
   #track(keys: string[], res: Response, until?: number): Response {
     let sets: (readonly [string, Set<() => void>])[] = [];
     const made = endable(res, until, () => {
+      this.#open.delete(made!.cut);
       for (const [k, set] of sets) {
         set.delete(made!.cut);
         if (!set.size) this.#streams.delete(k);
@@ -2517,6 +2526,7 @@ export class AppRunner extends DurableObject<Env> {
       return [k, set] as const;
     });
     for (const [, set] of sets) set.add(made.cut);
+    this.#open.add(made.cut);
     return made.res;
   }
 
