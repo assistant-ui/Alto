@@ -68,6 +68,18 @@ export declare function verifyDeploy(
 export declare function releaseOf(d: { version: string; build?: number }): Release;
 export declare function releaseLess(a: Release | string | undefined, b: Release | string | undefined): boolean;
 
+// --- Manifests (src/lib/swbn/manifest.ts)
+/** What a host that frames an app's page reads of its manifest (manifest.ts ManifestInfo, which has more). */
+export interface ManifestInfo {
+  did?: string;
+  version?: string;
+  build?: number;
+  /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
+  embeddable?: string[];
+}
+/** The manifest of an inner .wbn (innerBundle of a signed one), read as appOS's shell reads it; {} without one. */
+export declare function readManifest(wbn: Uint8Array): ManifestInfo;
+
 // --- The actor wrapper (cloud/runtime.ts)
 export declare const RUNTIME_VERSION: string;
 export declare const RESERVED_METHODS: string[];

@@ -36,6 +36,8 @@ export {
   revokeHostToken,
 } from "../src/lib/live-workers/host-client";
 export { innerBundle, signBundle, webCryptoSigner, type Signer } from "../src/lib/swbn/integrity";
+// What a bundle's manifest says, read as a shell reads it: a host that frames an app's page checks appos.embeddable.
+export { readManifest, type ManifestInfo } from "../src/lib/swbn/manifest";
 export { sha512Hex } from "../src/lib/swbn/verify";
 export { packFiles } from "../src/lib/pack";
 
@@ -64,4 +66,4 @@ export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobEx
 export { fileBlobObjects } from "./file-blobs";
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 12;
+export const KIT_VERSION = 13;
