@@ -61,8 +61,8 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
   | `notify({ title, body?, user? })` | a notice to a member (the owner by default); 30 an hour per LiveWorker |
   | `members()` | `{ owner, members, roles }` |
   | `profiles()` | `[{ id, role, name?, image? }]`: who the members are to show; never an email |
-  | `webhookUrl()` | a public URL whose POSTs run `onWebhook(request)` with no caller |
-  | `signUrl(path, { ttlSeconds }?)` | a URL of `path` under the file's address that GET and HEAD reach with no sign-in until it expires (docs/backend.md, "Signed URLs"); undefined where the file has no address |
+  | `webhookUrl()` | a public URL whose POSTs run `onWebhook(request)` with no caller, only while the file's owner has it open to the web (docs/backend.md, "Open to the web"); otherwise it throws `not-allowed: …` |
+  | `signUrl(path, { ttlSeconds }?)` | a URL of `path` under the file's address that GET and HEAD reach with no sign-in until it expires (docs/backend.md, "Signed URLs"), only while the file is open to the web (else it throws `not-allowed: …`); undefined where the file has no address |
   | `blobs` | the LiveWorker's files: `put`, `get`, `head`, `delete`, `list` ("Blobs" below); undefined on a host whose platform has no blob calls, so an app checks for it |
 | `host` | `call(name, payload)` → the host's JSON answer: the host's own services for this app, by name. Undefined where the host offers none (the cloud offers none), so an app checks for it. A host that offers calls attaches the LiveWorker with `info.hostCalls: true` and answers `platform.hostCall(name, payload)`; names and payloads are between that host and the app, JSON only. For a name it does not offer, a host answers `{ refused: "unknown_call", message: "This host has no <name>." }` and never throws, so an app can tell a missing service from a failed one (the Board app answers its own caller `capability_off`) |
 
@@ -185,9 +185,11 @@ nothing.
 
 ## 4. Webhooks
 
-`env.appos.webhookUrl()` answers a URL. A POST there runs `onWebhook(request)` with the sender's headers and
-body and no caller; the handler checks the sender. The URL must be reachable by the services that call it
-(GitHub's servers), which decides its shape per host:
+`env.appos.webhookUrl()` answers a URL while the file's owner has it open to the web (docs/backend.md, "Open to the
+web": appOS's own prompt, off by default; on a host without that grant yet, it throws `not-allowed: …`). A POST there
+runs `onWebhook(request)` with the sender's headers and body and no caller; the handler checks the sender. Closing the
+file ends the URL for good. The URL must be reachable by the services that call it (GitHub's servers), which decides
+its shape per host:
 
 - A host on the public internet (the cloud) serves it itself: `<host>/api/cloud/hook/<DID>/<actor id>/<key>`.
 - A host only its owner's devices reach (nomOS is on a tailnet: the shell reaches it from the owner's
@@ -280,7 +282,8 @@ Still to do there, each against this page and none of it in an app:
   pass parts over the process boundary as bytes (a part is at most 1 MB, so no stream is needed), delete the
   folder with the LiveWorker, and add it to the host's backup;
 - webhooks: mount `relayClient` (register per LiveWorker, keep `{ id, url, pull }`, run the pull loop, hand
-  deliveries to `onWebhook`) and answer `webhookUrl()` with the relay's `url`;
+  deliveries to `onWebhook`) and answer `webhookUrl()` with the relay's `url`, only for a file its owner opened to the
+  web (the open web's grant and prompt come first);
 - `schedule()` (mount `Schedules` over Pinboard's `ctx.alarm`), `notify()`, `profiles()`, `webhookUrl()`
   and the hook route;
 - the auth adapter (`singleUserAuth`, with a page that approves device codes behind the host's own sign-in)

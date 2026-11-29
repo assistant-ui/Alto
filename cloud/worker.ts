@@ -237,6 +237,9 @@ function json(body: unknown, status = 200, headers: Record<string, string> = {})
 
 /** What every request without the platform's sign-in gets, unless it reaches a file its owner opened to the web. */
 const signedOut = () => fail("signed-out", "Sign in to appOS to use this app's cloud.", 401);
+/** What env.appos.webhookUrl() and signUrl() throw for a file its owner hasn't opened to the web (AppRunner #openWebGrant). */
+const NOT_OPEN =
+  "not-allowed: the file's owner hasn't allowed connections from the open web to it. The app asks with appos.requestOpenWeb() on its page.";
 
 /**
  * A file's address, refused (AppEntry #atAddress): the one answer for an address that names nothing and for every
@@ -2655,13 +2658,15 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * env.appos.webhookUrl(): <shell origin>/api/cloud/hook/<app DID>/<LiveWorker id>/<key>. The key is made on first
-   * use and never changes; it is in the path because a webhook sender can't carry a fragment or a header of ours,
+   * env.appos.webhookUrl(): <shell origin>/api/cloud/hook/<app DID>/<LiveWorker id>/<key>, only while the file's owner
+   * has it open to the web (#openWebGrant); otherwise it throws NOT_OPEN. The key is made on first use and lasts until
+   * the owner closes the file; it is in the path because a webhook sender can't carry a fragment or a header of ours,
    * so it reaches request logs. It only says "deliver to this LiveWorker": onWebhook checks who sent it.
    */
-  platformWebhookUrl(): string {
+  async platformWebhookUrl(): Promise<string> {
     this.#budget.charge();
     const meta = this.#meta()!;
+    if (!(await this.#openWebGrant())) throw new Error(NOT_OPEN);
     let key = this.#kv.get<string>("hook");
     if (!key) {
       key = toB64(crypto.getRandomValues(new Uint8Array(24)));
@@ -2690,8 +2695,8 @@ export class AppRunner extends DurableObject<Env> {
   /**
    * env.appos.signUrl(path, { ttlSeconds }): a URL of `path` under this file's address that GET and HEAD reach with
    * no sign-in until it expires (15 minutes unless asked, an hour at most): the edge checks the signature and lets
-   * that one path through (AppEntry #atAddress) at any address the file has until then. Undefined while the file has
-   * no address.
+   * that one path through (AppEntry #atAddress) at any address the file has until then. Only while the file's owner
+   * has it open to the web (#openWebGrant), else it throws NOT_OPEN; undefined while the file has no address.
    */
   async platformSignUrl(path: unknown, options: unknown): Promise<string | undefined> {
     this.#budget.charge();
@@ -2699,6 +2704,7 @@ export class AppRunner extends DurableObject<Env> {
     if (!clean) throw new Error("signUrl: the path is one or more URL segments under the file, like /pkg.tgz (none empty, dotted or starting with _).");
     const lifetime = signedUrlLifetime(options);
     if (lifetime === undefined) throw new Error("signUrl: ttlSeconds is a whole number of seconds from 1 to 3600.");
+    if (!(await this.#openWebGrant())) throw new Error(NOT_OPEN);
     const meta = this.#meta();
     const origin = shellOrigins(this.env)[0];
     if (!meta || meta.deleted !== undefined || !origin) return undefined;
@@ -2711,9 +2717,10 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * A GET or HEAD at a signed URL (AppEntry #atAddress checked the signature, the path and the expiry). It reaches the
-   * app's fetch() with no user: the runtime's caller() says { roles: [], signed: true }. Headers as the open web's:
-   * the client's own, minus cookies and anything x-appos-*. An event stream it answers ends when the URL expires.
+   * A GET or HEAD at a signed URL (AppEntry #atAddress checked the signature, the path and the expiry), while the file
+   * is open to the web. It reaches the app's fetch() with no user: the runtime's caller() says { roles: [], signed: true }.
+   * Headers as the open web's: the client's own, minus cookies and anything x-appos-*. An event stream it answers ends
+   * when the URL expires.
    */
   async #signedRequest(request: Request, call: Call): Promise<Response> {
     const meta = this.#meta();
@@ -2722,6 +2729,7 @@ export class AppRunner extends DurableObject<Env> {
     if (!meta || meta.deleted !== undefined || typeof exp !== "number" || meta.app !== call.app || meta.className !== call.target.className || call.target.call !== undefined || !running?.backend?.classes.includes(meta.className)) {
       return signedOut();
     }
+    if (!(await this.#openWebGrant())) return signedOut();
     if (request.method !== "GET" && request.method !== "HEAD") return signedOut();
     const started = Date.now();
     const minute = Math.floor(started / 60_000);
@@ -2750,16 +2758,16 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * A delivery to the LiveWorker's webhook URL (ShellEntry, POST /hook/…): the one path by which a plain URL reaches
-   * a backend (docs/backend.md, "Webhooks"). Only a LiveWorker that asked for its URL has one; a wrong key, an
-   * LiveWorker that never asked, a deleted one and an unknown one all answer the same 404. The app's onWebhook runs
-   * with no caller.
+   * A delivery to the LiveWorker's webhook URL (ShellEntry, POST /hook/…; docs/backend.md, "Webhooks"). Only a
+   * LiveWorker open to the web that asked for its URL has one; a wrong key, a LiveWorker that never asked or was
+   * closed, a deleted one and an unknown one all answer the same 404. The app's onWebhook runs with no caller.
    */
   async #webhook(request: Request, key: string): Promise<Response> {
     const none = () => fail("not-found", "No such webhook.", 404);
     const meta = this.#meta();
     const want = this.#kv.get<string>("hook");
     if (!meta || meta.deleted !== undefined || !want || !timingSafeEqual(key, want) || !this.#running()) return none();
+    if (!(await this.#openWebGrant())) return none();
     const minute = Math.floor(Date.now() / 60_000);
     const rate = this.#kv.get<{ minute: number; n: number }>("hook-rate");
     const n = rate?.minute === minute ? rate.n + 1 : 1;
@@ -2795,9 +2803,21 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- Open to the web (docs/backend.md, "Open to the web")
 
-  /** The owner's grant: set through appOS's own prompt, cleared in App info or Files. */
-  #openWebGrant() {
-    return this.#kv.get<{ at: number; by: string }>("open-web");
+  /**
+   * The owner's grant, which every way a plain URL reaches this LiveWorker needs (its address, its webhook URL, a URL it
+   * signed): set through appOS's own prompt, cleared in App info or Files. A webhook URL made before URLs needed it
+   * counts as allowed once: the grant is written then, and its owner sees it and closes it like any other. Closing
+   * deletes the URL's key, so a key with no grant is only ever one of those.
+   */
+  async #openWebGrant(): Promise<{ at: number; by: string } | undefined> {
+    const grant = this.#kv.get<{ at: number; by: string }>("open-web");
+    const meta = this.#meta();
+    if (grant || !meta || this.#kv.get<string>("hook") === undefined) return grant;
+    const made = { at: Date.now(), by: meta.owner };
+    this.#kv.put("open-web", made);
+    await this.#store(meta.app).setOpenWeb(meta.className, meta.name, true).catch(() => {});
+    log("open-web", { app: meta.app, class: meta.className, open: true, from: "webhook" });
+    return made;
   }
 
   /**
@@ -2806,7 +2826,7 @@ export class AppRunner extends DurableObject<Env> {
    * in their files. The address changes when the file is renamed or moved, or its owner's handle changes.
    */
   async #openWebState(meta: Meta): Promise<{ url?: string; since: number } | null> {
-    const grant = this.#openWebGrant();
+    const grant = await this.#openWebGrant();
     if (!grant) return null;
     const address = await this.#addressOf(meta);
     return { ...(address ? { url: `${address}.git` } : {}), since: grant.at };
@@ -2816,17 +2836,28 @@ export class AppRunner extends DurableObject<Env> {
    * The shell's _openweb { open }: appOS's prompt opened this file to the web, or App info or Files closed it. Only its
    * owner, and never with a CLI's token (an agent on the person's account doesn't open their file to the internet).
    * App frames never reach it: the shell's relay refuses it, as it does Delete (src/lib/backend.ts, shellOnly).
+   * Closing ends the webhook URL for good: opening again makes a new one.
    */
   async #openWebCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the file's owner opens it to the web.", 403);
     if (call.via || call.agent) return fail("forbidden", "Only appOS's own prompt opens a file to the web.", 403);
-    const body = (await request.json().catch(() => null)) as { open?: unknown } | null;
+    const body = (await request.json().catch(() => null)) as { open?: unknown; seedOldHook?: unknown } | null;
+    // Tests only: a webhook URL as appOS made them before URLs needed the grant (a key, no grant), to show it still works.
+    if (this.env.APPOS_ENV === "test" && body?.seedOldHook === true) {
+      const key = toB64(crypto.getRandomValues(new Uint8Array(24)));
+      this.#kv.delete("open-web");
+      this.#kv.put("hook", key);
+      return json({ key });
+    }
     if (typeof body?.open !== "boolean") return fail("bad-request", "Send { open: true } or { open: false }.", 400);
     if (body.open) {
       if (!this.#running()?.openWeb) return fail("not-declared", "This app's build doesn't declare appos.openWeb.", 409);
-      if (!this.#openWebGrant()) this.#kv.put("open-web", { at: Date.now(), by: call.user });
-    } else this.#kv.delete("open-web");
+      if (!(await this.#openWebGrant())) this.#kv.put("open-web", { at: Date.now(), by: call.user });
+    } else {
+      this.#kv.delete("open-web");
+      this.#kv.delete("hook");
+    }
     await this.#store(meta.app).setOpenWeb(meta.className, meta.name, body.open).catch(() => {});
     log("open-web", { app: meta.app, class: meta.className, open: body.open });
     return json({ openWeb: await this.#openWebState(meta) });
@@ -2843,9 +2874,10 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta();
     const running = this.#running();
     const limit = running?.openWeb?.maxBody;
-    if (!meta || meta.deleted !== undefined || !this.#openWebGrant() || !limit || meta.app !== call.app || meta.className !== call.target.className || !running.backend?.classes.includes(meta.className)) {
+    if (!meta || meta.deleted !== undefined || !limit || meta.app !== call.app || meta.className !== call.target.className || !running.backend?.classes.includes(meta.className)) {
       return signedOut();
     }
+    if (!(await this.#openWebGrant())) return signedOut();
     const started = Date.now();
     const minute = Math.floor(started / 60_000);
     const rate = this.#kv.get<{ minute: number; n: number }>("open-web-rate");

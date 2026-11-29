@@ -45,16 +45,20 @@ async function agent(server: URL, access: string) {
 
 test("an agent signed in to a Harvest file lists, posts, marks and hears posted, through either door", async () => {
   test.setTimeout(90_000);
-  // Its manifest's appos.mcp: the platform serves /mcp only for a build that declares it.
-  const { mcp } = JSON.parse(readFileSync(join(repoRoot, "apps/harvest/manifest.json"), "utf8")).appos;
-  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend, appos: { mcp } });
+  // Its manifest's appos.mcp: the platform serves /mcp only for a build that declares it. appos.openWeb: its webhook URL
+  // needs the owner's yes, which only a build that declares it may ask for.
+  const { mcp, openWeb } = JSON.parse(readFileSync(join(repoRoot, "apps/harvest/manifest.json"), "utf8")).appos;
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Harvest", classes: ["Harvest"], backend, appos: { mcp, openWeb } });
   const sub = `harvest-${uniq()}`;
   const shell = await Shell.as(sub);
   const owner = await Frame.open(shell, app, "1.0.0");
   const name = `Harvest ${uniq()}`;
   const id = (await owner.json(`/actors/Harvest?name=${encodeURIComponent(name)}`, { method: "POST" })).body.id as string;
   const file = `/actor/${id}`;
-  // The file runs once (its first call starts it); its webhook URL is the CLI's door.
+  // The file runs once (its first call starts it), and its owner opens it to the web, as Allow in appOS's prompt does:
+  // its webhook URL is the CLI's door.
+  expect((await owner.json(`${file}/items`)).status).toBe(200);
+  expect((await owner.json(`${file}/_openweb`, post({ open: true }))).status).toBe(200);
   const hook = (await owner.json(`${file}/url`)).body.url as string;
   expect(hook).toContain("/api/cloud/hook/");
   expect((await (await shell.fetch("/api/cloud/actors")).json()).handle).toBe(sub);

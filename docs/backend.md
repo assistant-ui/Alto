@@ -400,15 +400,16 @@ that agent) → appOS (sign-in, manifests, routing). Sign-in, grants and attachi
 
 ### Webhooks
 
-The one way a plain URL reaches a backend, for services that can only call
-a URL (GitHub). It is opt-in per LiveWorker and narrows decision 18 instead of
-dropping it: no URL reaches a LiveWorker that didn't ask for one, and the URL
-reaches only `onWebhook`.
+For services that can only call a URL (GitHub). It narrows decision 18 instead of dropping it: no URL reaches a
+LiveWorker whose owner didn't open its file to the web ("Open to the web": appOS's own prompt, off by default) or that
+didn't ask for one, and the URL reaches only `onWebhook`.
 
 - `await env.appos.webhookUrl()` answers
-  `<dashboard>/api/cloud/hook/<DID>/<actor id>/<key>`. The key (24 random
-  bytes) is made on first use and stays. It is in the path, so it reaches
-  request logs: it only says "deliver to this LiveWorker".
+  `<dashboard>/api/cloud/hook/<DID>/<actor id>/<key>` while the file is open to the web. Otherwise it throws
+  `not-allowed: the file's owner hasn't allowed connections from the open web to it. The app asks with
+  appos.requestOpenWeb() on its page.` The key (24 random bytes) is made on first use and lasts until the owner
+  closes the file: closing ends the URL for good, and opening it again makes a new one. It is in the path, so it
+  reaches request logs: it only says "deliver to this LiveWorker".
 - A `POST` there runs the class's `onWebhook(request)` with the sender's
   headers and body. No user stands behind it: `caller()` is
   `{ roles: [], webhook: true }`, and there is no `x-appos-user`. **The
@@ -418,24 +419,34 @@ reaches only `onWebhook`.
   body; no header the app set goes out.
 - Refused: any request with an `Origin` or `Sec-Fetch-Site` (never from a
   page), anything but `POST`, bodies over 1 MB (413), more than 120
-  deliveries a minute per LiveWorker (429). A wrong key, a LiveWorker that never
+  deliveries a minute per LiveWorker (429). A file not open to the web, a wrong key, a LiveWorker that never
   asked for a URL, a deleted or unknown LiveWorker: the same 404.
 - `onWebhook` can't be called over `_rpc`.
+- **URLs from before the grant** (made before 2026-11-29, when any LiveWorker could have one): such a URL counts as
+  allowed once. The LiveWorker's next delivery or call writes the grant, so the URL keeps working and its file shows
+  as open in App info and Files until the owner closes it there. A build that doesn't declare `appos.openWeb` can't
+  ask again after that.
 - A host that the internet can't reach (a Mac on a tailnet) gets its deliveries through this cloud's relay
   (`cloud/relay.ts`; docs/host-contract.md, "Webhooks"): the sender gets 202, the host pulls and acknowledges.
+- Tests: tests/cloud/platform.spec.ts ("webhooks": closed by default, the delivery, closing and opening again, a URL
+  from before the grant), tests/cloud/open-web-ui.spec.ts (the prompt gives the URL, App info's Close ends it).
 
 ### Open to the web
 
-The second way a plain URL reaches a backend (2026-11-26, Simon: "one manifest field, git server in the actor's
-fetch()", and "per actor … a permissions prompt where the app can ask to allow connections from the open web"). It
-is for programs that can't sign in to appOS: `git` cloning a CodeStorage repository, at the file's address plus
-`.git` (Simon, 2026-11-26, of the CLI URL it replaced: "this looks very long! it should just be the file path").
-Like webhooks, it narrows decision 18 instead of dropping it: no URL reaches a LiveWorker its owner didn't open,
-what reaches it carries no identity, and an address answers nobody without access differently from one that names
-nothing.
+The one grant behind every public URL to a file (2026-11-28, Simon: "appOS permission settings shouldn't allow apps
+with endpoints"): git at its address (below), its LiveWorker's webhook URL ("Webhooks") and the URLs it signs
+("Signed URLs") all answer only while its owner has it open to the web. Off by default; the app asks, appOS asks the
+owner, and closing it in App info or Files closes all three.
 
-- **Manifest:** `"appos": { "openWeb": { "maxBody": <bytes> } }` (or `true`, `{}`: 1 MB). The app may ask; declaring
-  it opens nothing. `maxBody` is capped at 100 MB (the Workers runtime's own request limit). Only apps with
+Git at the address is for programs that can't sign in to appOS (2026-11-26, Simon: "one manifest field, git server
+in the actor's fetch()", and "per actor … a permissions prompt where the app can ask to allow connections from the
+open web"): `git` cloning a CodeStorage repository, at the file's address plus `.git` (Simon, 2026-11-26, of the CLI
+URL it replaced: "this looks very long! it should just be the file path"). Like webhooks, it narrows decision 18
+instead of dropping it: no URL reaches a LiveWorker its owner didn't open, what reaches it carries no identity, and
+an address answers nobody without access differently from one that names nothing.
+
+- **Manifest:** `"appos": { "openWeb": { "maxBody": <bytes> } }` (or `true`, `{}`: 1 MB). The app may ask, for any of
+  its public URLs (an app that only wants a webhook URL declares `true`); declaring it opens nothing. `maxBody` is capped at 100 MB (the Workers runtime's own request limit). Only apps with
   `appos.actors` declare it (`parseOpenWeb`, src/lib/swbn/manifest.ts).
 - **The ask:** `appos.requestOpenWeb()` in a frame running a cloud LiveWorker. The shell (src/lib/open-web.ts)
   answers at once when it is open; otherwise it shows its own prompt to the file's owner, "Allow connections from
@@ -480,27 +491,31 @@ nothing.
   `Cache-Control: no-store` and `nosniff`.
 - **Limits:** 600 requests a minute per LiveWorker (the 429 is the 401 above at an address). No WebSockets. Anyone who
   guesses an address can spend that minute's budget, since the count comes before the app's check.
-- Closing it (App info, Files) takes effect on the next request; a build without `appos.openWeb` closes the route
-  while it runs (the grant stays). Trash closes it too.
+- Closing it (App info, Files) takes effect on the next request, and ends the webhook URL and every URL it signed too;
+  a build without `appos.openWeb` closes the git route while it runs (the grant stays). Trash closes it too.
 - Tests: tests/cloud/open-web.spec.ts (closed by default, undeclared refused, owner only and no CLI, headers, one
   answer for nothing, bearer and browser refused, git's routes only, rename, move and handle change, body limit,
-  revoke, delete), tests/cloud/open-web-ui.spec.ts (the prompt, App info's Close), tests/unit/address.test.ts (the
+  revoke, delete), tests/cloud/open-web-ui.spec.ts (the prompt, the webhook URL it allows, App info's Close),
+  tests/unit/address.test.ts (the
   address parser), tests/unit/runtime-web.test.ts (nobody, never the owner).
 
 ### Signed URLs
 
 A URL a LiveWorker signs lets one path under its file's address through, with no sign-in, until it expires: for a
 program that can't sign in, such as `npm i '<signed URL>'` or a one-time `curl -O`. Browsers never use it: a page
-load at an address opens the file in appOS.
+load at an address opens the file in appOS. Like every public URL, only while its owner has the file open to the web
+("Open to the web").
 
 - **`await env.appos.signUrl(path, { ttlSeconds })`** answers `<file address><path>?appos-sig=<expiry>.<mac>`: 15
   minutes unless asked, 1 to 3600 seconds when asked. `path` is one or more segments under the file (`/pkg.tgz`),
   written encoded or not; it is signed in one spelling (each segment decoded and encoded again), and the URL carries
   that spelling. Refused (it throws): an empty segment (`//`, a trailing `/`), `.` or `..` however spelled, a `/`,
-  `\` or control character once decoded, `?` or `#`, and a first segment that is the platform's (`_…`). Undefined
-  while the file has no address.
+  `\` or control character once decoded, `?` or `#`, and a first segment that is the platform's (`_…`); and
+  `not-allowed: …`, as `webhookUrl()` throws it, while the file isn't open to the web. Undefined while the file has
+  no address.
 - **The edge** (AppEntry `#signed`) lets a request through only when all of these hold: GET or HEAD; no
-  `Authorization`, no WebSocket, and `appos-sig` the query's one parameter; the address reaches a cloud file now; and
+  `Authorization`, no WebSocket, and `appos-sig` the query's one parameter; the address reaches a cloud file now, open
+  to the web; and
   the signature verifies for this deployment's origin, that file's app and LiveWorker id, the path under it in its
   one spelling, and an expiry that is still ahead and at most an hour away (checked here, whatever was signed).
   Anything else gets the address's one answer for nothing ("At a file's address" in docs/oauth.md), so a probe
@@ -510,7 +525,7 @@ load at an address opens the file in appOS.
   the expiry. WebCrypto's verify compares in constant time, and a MAC has one spelling. It fits no other deployment,
   app, file or path. It names the file, not its address: until it expires, its `appos-sig` works at any address that
   reaches the file (the new one after a rename, a move or a new owner's handle; the name in another case, or with an
-  extension such as `.git` or `.zip`). Only Trash or deleting the file ends it sooner.
+  extension such as `.git` or `.zip`). Only closing the file to the web, Trash or deleting the file ends it sooner.
 - **What the app gets:** its class's `fetch()` at the path in its one spelling, without the query. Headers are the
   client's own, minus `Authorization`, cookies and every `x-appos-*`. Nobody signed in: `caller()` is
   `{ roles: [], signed: true }`, whoever holds the URL (it says nothing of who had it signed, so never that the owner
@@ -528,7 +543,7 @@ load at an address opens the file in appOS.
 - Tests: tests/unit/signed-url.test.ts (paths, lifetimes, signatures, the answer's headers), tests/unit/streams.test.ts
   (an event stream ends at its expiry), tests/unit/runtime-web.test.ts (nobody, never the owner),
   tests/cloud/signed-url.spec.ts (the edge: GET and HEAD as nobody, one spelling, every refusal the same as nothing,
-  the answer's headers, expiry, an event stream ended, any address of the file, Trash).
+  the answer's headers, expiry, an event stream ended, any address of the file, Trash, only while open to the web).
 
 ## No fetch path to a backend
 
@@ -537,8 +552,8 @@ URL can come from anywhere (a link, a chat message, another site, a
 redirect), so if a URL could name the backend, code that fetches URLs could
 be turned into calls to it.
 
-- **Exceptions:** a LiveWorker's webhook URL ("Webhooks"), a file its owner opened to the web ("Open to the
-  web") and a URL a LiveWorker signed ("Signed URLs"), each the LiveWorker's or its owner's choice and carrying no
+- **Exceptions:** a LiveWorker's webhook URL ("Webhooks"), git at a file's address ("Open to the web") and a URL a
+  LiveWorker signed ("Signed URLs"), each only while the file's owner has it open to the web, and each carrying no
   identity.
 - **Frontends:** the backend has no URL. `backend.fetch(path, init)` and
   `backend.connect(path, protocols)` in `appos-client` post to a
