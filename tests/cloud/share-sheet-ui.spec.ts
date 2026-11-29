@@ -55,7 +55,7 @@ async function openShare(page: Page, liveWorker: string, name: string | RegExp =
   return sheet;
 }
 
-test("Share sheet: people with handles, invite by handle, role menus, one link control; read-only for others", async ({ page, context }) => {
+test("Share sheet: people with handles, invite by handle, role menus, one link control; read-only for others", { tag: "@e2e" }, async ({ page, context }) => {
   test.setTimeout(120_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   if (shots) mkdirSync(shots, { recursive: true });

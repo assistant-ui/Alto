@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// pnpm host:kit [--out <dir>]: builds the appOS host kit (host/kit.ts) into
-// dist-host/appos-host-kit.js with its types (appos-host-kit.d.ts). With
-// --out, also copies both into <dir> as kit.js and kit.d.ts, headed with the
-// commit they came from (how nomOS vendors it).
+// pnpm host:kit [--out <dir>] [--web-out <dir>]: builds the appOS host kit
+// (host/kit.ts) into dist-host/appos-host-kit.js with its types
+// (appos-host-kit.d.ts), and the shell's embed host for the browser
+// (src/lib/embeds.ts, which imports nothing) into dist-host/web/embeds.js with
+// its types. --out copies the kit into <dir> as kit.js and kit.d.ts, and
+// --web-out the embed host as appos-embeds.js and appos-embeds.d.ts, each
+// headed with the commit it came from (how nomOS vendors them).
 import { execFileSync } from "node:child_process";
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -17,18 +20,36 @@ const dts = join(root, "dist-host", "appos-host-kit.d.ts");
 copyFileSync(join(root, "host", "appos-host-kit.d.ts"), dts);
 console.log(`host-kit: ${js}`);
 
-const at = process.argv.indexOf("--out");
-if (at > 0) {
-  const out = resolve(process.argv[at + 1] ?? "");
-  let commit = "unknown";
-  try {
-    commit = execFileSync("git", ["-C", root, "rev-parse", "--short=10", "HEAD"], { encoding: "utf8" }).trim();
-    if (execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).trim()) commit += "-dirty";
-  } catch {
-    /* not a checkout */
-  }
-  const head = `// Generated: the appOS host kit (appos host/kit.ts at ${commit}, \`pnpm host:kit --out\`). Don't edit.\n`;
-  writeFileSync(join(out, "kit.js"), head + readFileSync(js, "utf8"));
-  writeFileSync(join(out, "kit.d.ts"), head + readFileSync(dts, "utf8"));
-  console.log(`host-kit: copied to ${out}`);
+const web = join(root, "dist-host", "web");
+execFileSync(
+  process.execPath,
+  [join(root, "node_modules/typescript/bin/tsc"), "src/lib/embeds.ts", "--ignoreConfig", "--declaration", "--outDir", web, "--target", "es2022", "--module", "esnext", "--lib", "es2022,dom", "--skipLibCheck"],
+  { cwd: root, stdio: "inherit" },
+);
+const webJs = join(web, "embeds.js");
+if (/^\s*import\b/m.test(readFileSync(webJs, "utf8"))) throw new Error("src/lib/embeds.ts imports something: the embed host ships as one file that imports nothing.");
+console.log(`host-kit: ${webJs}`);
+
+let commit = "unknown";
+try {
+  commit = execFileSync("git", ["-C", root, "rev-parse", "--short=10", "HEAD"], { encoding: "utf8" }).trim();
+  if (execFileSync("git", ["-C", root, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).trim()) commit += "-dirty";
+} catch {
+  /* not a checkout */
 }
+const copy = (flag, what, files) => {
+  const at = process.argv.indexOf(flag);
+  if (at < 0) return;
+  const out = resolve(process.argv[at + 1] ?? "");
+  const head = `// Generated: ${what} at ${commit}, \`pnpm host:kit ${flag}\`). Don't edit.\n`;
+  for (const [from, to] of files) writeFileSync(join(out, to), head + readFileSync(from, "utf8"));
+  console.log(`host-kit: copied to ${out}`);
+};
+copy("--out", "the appOS host kit (appos host/kit.ts", [
+  [js, "kit.js"],
+  [dts, "kit.d.ts"],
+]);
+copy("--web-out", "appOS's embed host (appos src/lib/embeds.ts", [
+  [webJs, "appos-embeds.js"],
+  [join(web, "embeds.d.ts"), "appos-embeds.d.ts"],
+]);

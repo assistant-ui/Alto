@@ -125,7 +125,7 @@ const installed = (page: Page) =>
 const row = (page: Page, id: string) => page.locator(`.home .file-row[data-file="${id}"]`);
 const tabLiveFile = (page: Page) => new URL(page.url()).pathname.split("/").pop()!;
 
-test("a host's file whose app isn't here shows on Home; opening it installs the app from the host and opens it on that file", async ({ page }) => {
+test("a host's file whose app isn't here shows on Home; opening it installs the app from the host and opens it on that file", { tag: ["@e2e", "@phone"] }, async ({ page }) => {
   const board = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Life Board", appos: { home: true } });
   const host = await mockHost([{ id: "Board-main", name: "Board", role: "owner", home: true, app: { did: board.did, name: "Life Board", src: "/board-app/board.swbn" } }], {
     "/board-app/board.swbn": board.swbn,
@@ -162,7 +162,7 @@ test("a host's file whose app isn't here shows on Home; opening it installs the 
   await expect(row(page, id)).toContainText("now");
 });
 
-test("src may be the app's update feed: the newest build it lists; a bundle of another app is refused", async ({ page, browserName }) => {
+test("src may be the app's update feed: the newest build it lists; a bundle of another app is refused", { tag: ["@e2e", "@phone"] }, async ({ page, browserName }) => {
   // Feeds are public https, so routed; WebKit doesn't route what the dashboard's service worker fetches.
   test.skip(browserName === "webkit", "routed feeds are Chromium only");
   const signer = await newSigner();

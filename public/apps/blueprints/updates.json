@@ -1,6 +1,24 @@
 {
   "versions": [
     {
+      "version": "0.0.10",
+      "build": 10,
+      "src": "blueprints-0.0.10-10.swbn",
+      "hash": "1c8cf91cc26368eb2c22622983f2e91969e79b64a42c173c05ccd739594a282b11e2db011c862eb94de915972ed4d882eedd1afdc0856225213e6442c457f3e1"
+    },
+    {
+      "version": "0.0.9",
+      "build": 9,
+      "src": "blueprints-0.0.9-9.swbn",
+      "hash": "1e4ea1d0abec2f2ac7871cb4667103547b04308bb7aa8074be87a32f5d2c0851d274ef6a5c3412685b69abfec4638b58eed982efb114dde2d1b9ccb5fd07bc53"
+    },
+    {
+      "version": "0.0.8",
+      "build": 8,
+      "src": "blueprints-0.0.8-8.swbn",
+      "hash": "e1dd3974a334bc8ae448a44017352928508824684534d4bd217e733d63188ce02068170be451d0e33be21e6940bbc1fac56a5e18935702233ed2d6c9b43a80e8"
+    },
+    {
       "version": "0.0.7",
       "build": 7,
       "src": "blueprints-0.0.7-7.swbn",

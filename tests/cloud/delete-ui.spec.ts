@@ -48,7 +48,7 @@ const putLiveFile = (page: Page, liveFile: Record<string, unknown>) =>
 
 const shots = process.env.APPOS_SHOTS;
 
-test("delete from Home: Trash for cloud files, this device's files, a workspace, Cancel, shared files and a refusal", async ({ page, isMobile }) => {
+test("delete from Home: Trash for cloud files, this device's files, a workspace, Cancel, shared files and a refusal", { tag: ["@e2e", "@phone"] }, async ({ page, isMobile }) => {
   test.setTimeout(120_000);
   const form = isMobile ? "phone" : "desktop";
   if (shots) mkdirSync(shots, { recursive: true });

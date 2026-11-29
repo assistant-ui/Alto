@@ -8,7 +8,7 @@ import { Frame, Shell } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
 
-test("opening a file's address opens it for a member, and for nobody else", async ({ page }) => {
+test("opening a file's address opens it for a member, and for nobody else", { tag: "@e2e" }, async ({ page }) => {
   const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Pathy" });
   const tag = uniq();
   const [o, m] = [`pown-${tag}`, `pmem-${tag}`];

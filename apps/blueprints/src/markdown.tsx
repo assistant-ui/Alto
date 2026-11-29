@@ -4,11 +4,10 @@ import type { ReactNode } from "react";
 
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\s][^*\n]*\*)|(\b_[^_\s][^_\n]*_\b)|(\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))|(https?:\/\/[^\s)<>]+[^\s)<>.,;:!?'"])/g;
 
-/** Inline code, as the Board's Markdown draws it. */
-export const CODE = "rounded bg-foreground/[0.07] px-1 py-px font-mono text-[0.9em]";
-export const LINK = "underline decoration-foreground/30 underline-offset-2";
-
-/** A line's inline Markdown: code, bold, italic, links (https only, opened outside). */
+/**
+ * A line's inline Markdown: code, bold, italic, links (https only, opened outside). Drawn with appos-ui's inline-code
+ * and inline-link, so it looks the same in a blueprint (appos-ui's prose) and anywhere else on the page.
+ */
 export function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
@@ -16,13 +15,13 @@ export function inline(text: string): ReactNode[] {
     if (m.index > last) out.push(text.slice(last, m.index));
     const s = m[0];
     const k = m.index;
-    if (m[1]) out.push(<code key={k} className={CODE}>{s.slice(1, -1)}</code>);
+    if (m[1]) out.push(<code key={k} className="inline-code">{s.slice(1, -1)}</code>);
     else if (m[2]) out.push(<strong key={k} className="font-semibold">{inline(s.slice(2, -2))}</strong>);
     else if (m[3] || m[4]) out.push(<em key={k}>{inline(s.slice(1, -1))}</em>);
     else if (m[5]) {
       const [, label, href] = /^\[([^\]]+)\]\((.+)\)$/.exec(s)!;
-      out.push(<a key={k} href={href} target="_blank" rel="noopener noreferrer" className={LINK}>{inline(label!)}</a>);
-    } else out.push(<a key={k} href={s} target="_blank" rel="noopener noreferrer" className={LINK}>{s.replace(/^https?:\/\//, "")}</a>);
+      out.push(<a key={k} href={href} target="_blank" rel="noopener noreferrer" className="inline-link">{inline(label!)}</a>);
+    } else out.push(<a key={k} href={s} target="_blank" rel="noopener noreferrer" className="inline-link">{s.replace(/^https?:\/\//, "")}</a>);
     last = m.index + s.length;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -136,13 +135,13 @@ function blockElement({ text: block, first, last }: Block, k: number): { list?: 
   if (kind === "code") {
     const lines = block.split("\n");
     const code = lines.slice(1, lines[lines.length - 1]!.trim().match(/^(```|~~~)/) ? -1 : undefined).join("\n");
-    return { node: <pre key={k} {...at} className="overflow-x-auto rounded-surface bg-muted px-3 py-2.5 font-mono text-meta"><code>{code}</code></pre> };
+    return { node: <pre key={k} {...at}><code>{code}</code></pre> };
   }
-  if (kind === "rule") return { node: <hr key={k} {...at} className="my-6 h-px border-0 bg-foreground/[0.08]" /> };
+  if (kind === "rule") return { node: <hr key={k} {...at} /> };
   if (kind.startsWith("h")) {
     const level = Math.min(4, Number(kind.slice(1)) + 1);
     const H = `h${level}` as "h2";
-    return { node: <H key={k} {...at} className={level === 2 ? "pt-4 text-title" : "pt-2 font-semibold"}>{inline(body(block))}</H> };
+    return { node: <H key={k} {...at}>{inline(body(block))}</H> };
   }
   if (kind.startsWith("item")) {
     const m = ITEM.exec(block)!;
@@ -157,7 +156,7 @@ function blockElement({ text: block, first, last }: Block, k: number): { list?: 
       ),
     };
   }
-  if (kind === "quote") return { node: <blockquote key={k} {...at} className="rounded-xl bg-muted/60 px-3.5 py-2 text-foreground/80">{inline(body(block))}</blockquote> };
+  if (kind === "quote") return { node: <blockquote key={k} {...at}>{inline(body(block))}</blockquote> };
   const f = facts(block);
   if (f)
     return {
@@ -181,7 +180,7 @@ export function render(text: string): ReactNode {
   const close = () => {
     if (!list) return;
     const L = list.type;
-    out.push(<L key={`l${out.length}`} className={`${L === "ol" ? "list-decimal" : "list-disc"} space-y-1 pl-5`}>{list.items}</L>);
+    out.push(<L key={`l${out.length}`}>{list.items}</L>);
     list = undefined;
   };
   blocks(text).forEach((block, i) => {
@@ -202,5 +201,5 @@ export function render(text: string): ReactNode {
     out.push(b.node);
   });
   close();
-  return <article className="space-y-3 text-message break-words">{out}</article>;
+  return <article className="prose">{out}</article>;
 }

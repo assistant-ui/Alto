@@ -31,7 +31,7 @@ const session = async (page: Page) => (await (await page.request.get("/api/auth/
 const revoked = async (page: Page, token: string) =>
   ((await (await page.request.get(`${ACCOUNTS}/__control/revoked?token=${encodeURIComponent(token)}`)).json()) as { revoked: boolean }).revoked;
 
-test("an answer whose cookies never reached the browser: the spent token is answered from the record, signed in", async ({ page, context }) => {
+test("an answer whose cookies never reached the browser: the spent token is answered from the record, signed in", { tag: "@e2e" }, async ({ page, context }) => {
   await signIn(page, `renewal-lost-${Date.now()}`);
   const first = (await cookie(context, RT))!;
   // A renewal: the access token is gone, so the next request spends `first`.
@@ -51,7 +51,7 @@ test("an answer whose cookies never reached the browser: the spent token is answ
   await expect(cloudAccount(page)).toBeVisible();
 });
 
-test("a tab that slept past a renewal sends its old cookies: nothing is spent and the browser's newer cookies stay", async ({ page, context, playwright }) => {
+test("a tab that slept past a renewal sends its old cookies: nothing is spent and the browser's newer cookies stay", { tag: "@e2e" }, async ({ page, context, playwright }) => {
   await signIn(page, `renewal-stale-${Date.now()}`);
   const first = (await cookie(context, RT))!;
   await context.clearCookies({ name: AT });
@@ -74,7 +74,7 @@ test("a tab that slept past a renewal sends its old cookies: nothing is spent an
   expect((await session(page)).user).not.toBeNull();
 });
 
-test("two tabs renewing at once both stay signed in", async ({ page, context }) => {
+test("two tabs renewing at once both stay signed in", { tag: "@e2e" }, async ({ page, context }) => {
   await signIn(page, `renewal-tabs-${Date.now()}`);
   await context.clearCookies({ name: AT });
   const other = await context.newPage();

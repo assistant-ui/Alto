@@ -19,12 +19,16 @@ Everything below the table is the same. The shared parts are one implementation 
 and a host other than the cloud takes them from the host kit (`pnpm host:kit`, `host/kit.ts`):
 
 - the platform module that wraps an app's class and gives it `env.appos` (`cloud/runtime.ts`);
-- bundle verification (`cloud/deploy.ts`), and a bundle's manifest as the shell reads it (`readManifest`,
-  `src/lib/swbn/manifest.ts`), for a host that frames an app's pages (nomOS checks `appos.embeddable` with it);
+- bundle verification (`cloud/deploy.ts`), whose record carries what a host reads of the manifest (`appos.mcp`,
+  `appos.embeddable`);
 - schedules (`cloud/schedules.ts`);
 - blob storage (`cloud/blobs.ts`; `fileBlobObjects` for a host that keeps files on its own disk);
 - the auth adapter interface and the single-account provider (`cloud/auth.ts`);
 - app tokens (`cloud/token.ts`) and the request checks (`cloud/routing.ts`).
+
+A shell other than appOS's that shows one app's page inside another's (`appos:embed`) takes the embed host for the
+browser from the same command (`pnpm host:kit --web-out`, `src/lib/embeds.ts`), passing in how it finds an app, starts
+a page's frame and reports a page that didn't show.
 
 Where a runtime lacks something below, it is added to the runtime (Pinboard: harness-sdk). An app is never
 changed for a host.

@@ -9,20 +9,7 @@
     <meta name="color-scheme" content="light dark" />
   </head>
   <body>
-    <header class="bar">
-      <div class="actions">
-        <button type="button" data-action="new" title="New document">New</button>
-        <button type="button" data-action="import" title="Open a .md file into this document">Import</button>
-        <button type="button" data-action="link" title="Copy a link: anyone with it can open and edit this document">Copy link</button>
-      </div>
-      <span class="status" role="status" aria-live="polite"></span>
-      <button type="button" class="primary" data-action="edit" aria-pressed="false" title="Edit (⌘E)">Edit</button>
-      <input type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden />
-    </header>
-    <main class="main">
-      <article class="doc" hidden></article>
-      <textarea class="editor" hidden spellcheck="true" aria-label="Markdown" placeholder="# Title&#10;&#10;Write or paste Markdown here, or drop a .md file."></textarea>
-    </main>
-    <script type="module" src="/src/main.ts"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -54,7 +54,7 @@ async function openShare(page: Page, liveWorker: string, isMobile: boolean) {
   return sheet;
 }
 
-test("Connected agents: the owner sees each one and whose it is, and Revoke ends it", async ({ page, isMobile }, info) => {
+test("Connected agents: the owner sees each one and whose it is, and Revoke ends it", { tag: ["@e2e", "@phone"] }, async ({ page, isMobile }, info) => {
   test.setTimeout(120_000);
   const me = `simon-${uniq()}`;
   const bob = `bob-${uniq()}`;

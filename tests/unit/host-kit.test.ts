@@ -23,8 +23,6 @@ type AllSame<A, B> = false extends Fields<A, B>[keyof Fields<A, B>] ? false : tr
 // other fails `pnpm typecheck` here; Fields<…> shows which.
 const recordMatches: AllSame<Deployed, import("../../host/appos-host-kit").Deployed> = true;
 const resultMatches: AllSame<DeployResult, Awaited<ReturnType<Kit["verifyDeploy"]>>> = true;
-// The hand-kept ManifestInfo is the part a host reads of manifest.ts's, each field with its type there.
-const manifestFits = (m: import("../../src/lib/swbn/manifest").ManifestInfo): import("../../host/appos-host-kit").ManifestInfo => m;
 
 /** The fields the hand-kept `interface <name>` declares, read from the .d.ts's text. */
 function declaredFields(dts: string, name: string): string[] {
@@ -68,22 +66,13 @@ describe("host kit", () => {
       server: { routes: ["/api/x"], code: "export default { fetch() { return new Response(); } }" },
       update: "https://example.com/updates.json",
       network: ["example.com"],
-      appos: { mcp: true, openWeb: { maxBody: 2048 } },
+      appos: { mcp: true, openWeb: { maxBody: 2048 }, embeddable: ["/composer", "/__appos/boot.html", "//other"] },
     });
     const { record, ...result } = await kit.verifyDeploy(swbn, undefined);
-    expect(record).toMatchObject({ mcp: true, openWeb: { maxBody: 2048 }, server: { main: "server.js" }, backend: { classes: ["Board"] } });
+    expect(record).toMatchObject({ mcp: true, openWeb: { maxBody: 2048 }, embeddable: ["/composer"], server: { main: "server.js" }, backend: { classes: ["Board"] } });
     const fields = declaredFields(readFileSync(resolve(root, "host/appos-host-kit.d.ts"), "utf8"), "Deployed");
     expect(fields).toEqual(expect.arrayContaining(Object.keys(record)));
     expect(Object.keys(result).sort()).toEqual(["code", "serverCode", "swbn"]);
-  });
-
-  it("reads a signed bundle's manifest as the shell does: appos.embeddable, its own paths only", async () => {
-    expect(manifestFits({})).toEqual({});
-    const signer = await newSigner();
-    const { swbn, did } = await makeApp({ signer, version: "1.2.0", build: 3, appos: { embeddable: ["/composer", "/__appos/boot.html", "//other", "/composer"] } });
-    expect(kit.readManifest(kit.innerBundle(swbn))).toMatchObject({ did, version: "1.2.0", build: 3, embeddable: ["/composer"] });
-    const plain = await makeApp({ signer, version: "1.2.0" });
-    expect(kit.readManifest(kit.innerBundle(plain.swbn)).embeddable).toBeUndefined();
   });
 
   it("signs DPoP proofs a host can check: the key's public half, the request, and the token's hash", async () => {

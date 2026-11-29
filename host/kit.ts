@@ -36,8 +36,6 @@ export {
   revokeHostToken,
 } from "../src/lib/live-workers/host-client";
 export { innerBundle, signBundle, webCryptoSigner, type Signer } from "../src/lib/swbn/integrity";
-// What a bundle's manifest says, read as a shell reads it: a host that frames an app's page checks appos.embeddable.
-export { readManifest, type ManifestInfo } from "../src/lib/swbn/manifest";
 export { sha512Hex } from "../src/lib/swbn/verify";
 export { packFiles } from "../src/lib/pack";
 

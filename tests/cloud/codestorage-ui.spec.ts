@@ -55,7 +55,7 @@ async function rename(app: ReturnType<typeof appFrame>, page: Page, name: string
   await expect(activeTab(page)).toContainText(name);
 }
 
-test("on the server: commit in the browser, make it clonable, a token; stock git clones and pushes; revoked, refused", async ({ page }) => {
+test("on the server: commit in the browser, make it clonable, a token; stock git clones and pushes; revoked, refused", { tag: "@e2e" }, async ({ page }) => {
   test.setTimeout(180_000);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const me = `ada-${uniq()}`;
@@ -118,7 +118,7 @@ test("on the server: commit in the browser, make it clonable, a token; stock git
   await expect(appFrame(page).locator(".clone")).toContainText(`git clone ${moved} engine-room`);
 });
 
-test("a repository from before, on this device, moves to the server with its history", async ({ page }) => {
+test("a repository from before, on this device, moves to the server with its history", { tag: "@e2e" }, async ({ page }) => {
   test.setTimeout(180_000);
   // Signed out, a new file stays on this device, as in v1.
   await page.goto("/");
@@ -167,7 +167,7 @@ async function shots(page: Page, name: string) {
   await page.setViewportSize({ width: 1280, height: 720 });
 }
 
-test("Repositories: yours, and the ones opened lately, from appOS (appos.files.list(), recent()); one opens in its tab", async ({ page }) => {
+test("Repositories: yours, and the ones opened lately, from appOS (appos.files.list(), recent()); one opens in its tab", { tag: "@e2e" }, async ({ page }) => {
   test.setTimeout(180_000);
   const me = `ada-${uniq()}`;
   await signInToCloud(page, me);
@@ -219,7 +219,7 @@ test("Repositories: yours, and the ones opened lately, from appOS (appos.files.l
   await expect(sideFrame(page).locator(".name")).toHaveText("Website");
 });
 
-test("a repository made through New keeps the name typed there", async ({ page }) => {
+test("a repository made through New keeps the name typed there", { tag: "@e2e" }, async ({ page }) => {
   test.setTimeout(120_000);
   await signInToCloud(page, `ada-${uniq()}`);
   await dropFile(page, "codestorage.swbn", bundle);

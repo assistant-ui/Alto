@@ -1,7 +1,7 @@
 import { ArrowUp, Loader2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import type { AgentRun } from "@shared/protocol";
-import { Button } from "@/components/ui/button";
+import { Button } from "appos-ui";
 import { useIsMobile } from "@/hooks/use-mobile";
 
 /** How long the bar waits for an accepted command's run to reach the replicated state before going idle anyway. */
