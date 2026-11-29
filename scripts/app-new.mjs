@@ -60,7 +60,7 @@ export function newApp({ repo, name, title = name[0].toUpperCase() + name.slice(
 
   const did = `did:web:appos.assistant-ui.workers.dev:apps:${name}`;
   mkdirSync(resolve(key, ".."), { recursive: true });
-  const made = execFileSync(process.execPath, [join(repo, "scripts/appos.mjs"), "keygen", key, "--did", did], { encoding: "utf8" });
+  const made = execFileSync(process.execPath, [join(import.meta.dirname, "appos.mjs"), "keygen", key, "--did", did], { encoding: "utf8" });
   const multikey = /^Multikey:\s+(\S+)$/m.exec(made)?.[1];
   if (!multikey) throw new Error("app:new: appos keygen didn't print the key's Multikey.");
   mkdirSync(feed, { recursive: true });

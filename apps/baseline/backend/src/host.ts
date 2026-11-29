@@ -23,7 +23,7 @@ export type Note = { id: number; text: string; at: number };
 export type State = { notes: Note[] };
 export type Commands = {
   add(text: string): { id: number };
-  remove(id: number): void;
+  remove(id: number): { removed: number };
 };
 
 /** The longest note, in characters, and the most notes a file keeps: the page holds them all. */
@@ -93,6 +93,7 @@ const BaselineHost = resource((file: BaselineFile) => {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors remove notes.", { code: "forbidden" });
       if (!Number.isSafeInteger(id) || !file.notes.remove(id)) throw new StatewireReject("No such note.", { code: "not-found" });
       state.notes = state.notes.filter((n) => n.id !== id);
+      return { removed: id };
     },
   });
 
@@ -117,10 +118,7 @@ const BaselineHost = resource((file: BaselineFile) => {
           description: "Removes a note by its id.",
           parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
           annotations: { destructiveHint: true, idempotentHint: true },
-          execute: ({ id }, { commands }) => {
-            commands.remove(id);
-            return { removed: id };
-          },
+          execute: ({ id }, { commands }) => commands.remove(id),
         }),
         wait_for_events: waitForEvents(),
       },
