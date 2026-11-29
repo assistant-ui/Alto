@@ -141,7 +141,9 @@ describe("Harvest's MCP server", () => {
     const file = harvest();
     const client = await connect(file, as("simon", "owner"));
     const log = `A long log\n${"line of the log\n".repeat(400)}`;
-    const { id } = await ok(client, "post", { text: "The step list jumps when a run ends", card: " AUI-392 " });
+    // Where it came from, as the CLI would find it: the caller says.
+    const origin = { repo: "assistant-ui/board", commit: "a".repeat(40), run: "sess-1", cwd: "/w/board" };
+    const { id } = await ok(client, "post", { text: "The step list jumps when a run ends", card: " AUI-392 ", ...origin });
     expect(id).toMatch(/^h_/);
     const { id: logId } = await ok(client, "post", { text: log });
     // Through the other door too: the CLI's webhook post.
@@ -152,7 +154,7 @@ describe("Harvest's MCP server", () => {
     expect(all.items.map((i) => [i.id, i.status, i.card, i.repo])).toEqual([
       [hooked.id, "new", "AUI-420", "assistant-ui/appOS"],
       [logId, "new", undefined, undefined],
-      [id, "new", "AUI-392", undefined],
+      [id, "new", "AUI-392", "assistant-ui/board"],
     ]);
     // Whole: longer than a webhook answer (2,000) and a page's preview.
     expect(all.items[1]!.text).toBe(log);
@@ -169,7 +171,10 @@ describe("Harvest's MCP server", () => {
     // The page: the counts and the mark under its item.
     const page = (await (await file.fetch(new Request("https://actor.local/items", { headers: as("simon", "owner") }))).json()) as Page;
     expect(page.counts).toMatchObject({ new: 1, fixed: 1, invalid: 1 });
-    expect(page.items.find((i) => i.id === id)).toMatchObject({ state: "fixed", from: { card: "AUI-392" }, mark: { state: "fixed", note: "Fixed in the step list." } });
+    expect(page.items.find((i) => i.id === id)).toMatchObject({ state: "fixed", from: { card: "AUI-392", ...origin }, mark: { state: "fixed", note: "Fixed in the step list." } });
+    // Only what the CLI records, each cut short as the webhook cuts it; nothing else the caller sends.
+    const { id: odd } = await ok(client, "post", { text: "Odd", repo: "r".repeat(2000), cwd: "" });
+    expect((await (await file.fetch(new Request(`https://actor.local/items/${odd}`, { headers: as("simon", "owner") }))).json()).from).toEqual({ repo: "r".repeat(1000) });
     // The webhook's list (the CLI's) sees the MCP marks.
     const listed = (await (await file.onWebhook(hook({ op: "list", status: "invalid", text: "" }))).json()) as { items: Listed[] };
     expect(listed.items.map((i) => [i.id, i.note])).toEqual([[logId, "A stale build's log."]]);

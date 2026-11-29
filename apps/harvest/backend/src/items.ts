@@ -156,11 +156,18 @@ export function parsePost(contentType: string | null, body: string): { text: str
       const o = parsed as Record<string, unknown>;
       text = o.text as string;
       if (typeof o.id === "string" && ID.test(o.id)) id = o.id;
-      for (const k of FROM_KEYS) if (typeof o[k] === "string" && o[k]) from[k] = (o[k] as string).slice(0, MAX_FROM_CHARS);
+      Object.assign(from, originOf(o));
     }
   }
   if (!text.trim()) return { error: "Send some text: the body, or a JSON object's `text`." };
   return { text, ...(id && { id }), from };
+}
+
+/** Where a post says it came from, through any door (the webhook's JSON, MCP's post): the From keys it names, each cut short. */
+export function originOf(o: Record<string, unknown>): From {
+  const from: From = {};
+  for (const k of FROM_KEYS) if (typeof o[k] === "string" && o[k]) from[k] = (o[k] as string).slice(0, MAX_FROM_CHARS);
+  return from;
 }
 
 /**

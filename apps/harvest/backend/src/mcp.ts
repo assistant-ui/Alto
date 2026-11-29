@@ -7,7 +7,9 @@
 // request to the LiveWorker's onMcp() with who calls, and this code never sees a token. A call acts as the person
 // the agent acts for, with their role here.
 //
-//   Tools   post { text, card? }                       owner, editor: a new item, as `harvest "<text>" --card` posts one
+//   Tools   post { text, card?, repo?, commit?, run?, cwd? }
+//                                                      owner, editor: a new item, as `harvest "<text>" --card` posts one,
+//                                                      with where it came from as the caller says (the CLI finds it)
 //           list { status?, card?, since?, changedSince?, before? }
 //                                                      anyone on the file: newest first, each text whole; a page holds
 //                                                      what fits in LIST_CHARS, and `next` passed as `before` goes on
@@ -33,7 +35,7 @@ import { statewireMcp, type AppOSAuth } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
-import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, STATES, parseMark, type From, type Items, type Listed, type Mark, type Marked } from "./items";
+import { IN_PROGRESS_MS, MAX_BYTES, PREVIEW_CHARS, STATES, originOf, parseMark, type From, type Items, type Listed, type Mark, type Marked } from "./items";
 
 /** The file as the MCP server reads and writes it. Harvest (index.ts) gives it. */
 export interface HarvestFile {
@@ -110,15 +112,15 @@ const HarvestHost = resource((file: HarvestFile) => {
   useEffect(() => file.onMarked(emitMarked), [file, emitMarked]);
 
   const commands = useStatewireCommands({
-    /** A new item, its card the caller's word. Answers its id. */
-    post(text: string, card?: string) {
+    /** A new item, its card and where it came from (repo, commit, run, cwd) the caller's word. Answers its id. */
+    post(text: string, card?: string, origin?: Record<string, unknown>) {
       if (!canTriage(callerOf(this))) throw new StatewireReject("Only the file's owner and editors post here.", { code: "forbidden" });
       if (typeof text !== "string" || !text.trim()) throw new StatewireReject("Send some text.", { code: "empty" });
       if (new TextEncoder().encode(text).byteLength > MAX_BYTES) throw new StatewireReject("An item is at most 1 MB.", { code: "too-big" });
       const key = typeof card === "string" ? card.trim() : card;
       if (key !== undefined && (typeof key !== "string" || !key || key.length > CARD_CHARS))
         throw new StatewireReject(`card is a card's key (AUI-420), up to ${CARD_CHARS} characters.`, { code: "bad-card" });
-      return { id: file.add({ text, from: key ? { card: key } : {} }).id };
+      return { id: file.add({ text, from: { ...originOf(origin ?? {}), ...(key && { card: key }) } }).id };
     },
     /** An agent's triage: the status, why, where it happened, and for snoozed when it comes back (ms; items.ts parseMark). */
     mark(id: string, status: string, note?: string, links?: string[], until?: number) {
@@ -135,19 +137,23 @@ const HarvestHost = resource((file: HarvestFile) => {
     {
       name: "harvest",
       instructions:
-        "Harvest: friction, ideas and things worth deleting that coding agents post while they work, and their triage. post adds one: say it plainly, with the card it came up in. list reads them newest first, each with its whole text; filter by status, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), keep, park, kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but keep and in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
+        "Harvest: friction, ideas and things worth deleting that coding agents post while they work, and their triage. post adds one: say it plainly, with the card it came up in and where you are (repo, commit, run: your session). list reads them newest first, each with its whole text; filter by status, card, since or changedSince (status changes), and pass next as before for the next page. mark triages one: in-progress when you start on it (mark it again within the hour, or it goes back to New), snoozed until a time when it should wait (it comes back to New then), keep, park, kill, fixed (with a link to the PR, commit or card), invalid or needs-owner, with a note saying why (every status but keep and in-progress needs one). wait_for_events waits for posted, a new item, and marked, a status set on the page, by an agent, or by Harvest itself (back to New).",
       tools: {
         post: tool({
-          description: "Posts an item: friction, an idea, or something worth deleting, in plain words. Answers its id.",
+          description: "Posts an item: friction, an idea, or something worth deleting, in plain words, and where it came from: the repository, the commit and your session, as the harvest CLI records them. Answers its id.",
           parameters: {
             type: "object",
             properties: {
               text: { type: "string", description: "What happened or what you'd change, up to 1 MB." },
               card: { type: "string", description: "The card it came up in, by its key (AUI-420)." },
+              repo: { type: "string", description: "The repository you're working in: owner/name for GitHub (assistant-ui/appOS)." },
+              commit: { type: "string", description: "The commit you're on (git rev-parse HEAD)." },
+              run: { type: "string", description: "Your session's id (Claude Code's CLAUDE_CODE_SESSION_ID, Codex's CODEX_THREAD_ID)." },
+              cwd: { type: "string", description: "The folder you're working in." },
             },
             required: ["text"],
           },
-          execute: ({ text, card }, { commands }) => commands.post(text, card),
+          execute: ({ text, card, repo, commit, run, cwd }, { commands }) => commands.post(text, card, { repo, commit, run, cwd }),
         }),
         list: tool({
           description: `Items, newest first, each with its whole text, its status (changed and changedBy: when and by whom it was last set), and its last mark's note and links. A page holds what fits in about ${LIST_CHARS.toLocaleString("en-US")} characters; pass its next as before for the next one. An item longer than that comes alone, cut (size is its whole length).`,
