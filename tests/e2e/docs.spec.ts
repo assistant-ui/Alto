@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,10 +8,12 @@ import { appFrame, closeActiveTab, dropFile, goHome, homeIcon, homeTab, openApp,
 
 // The Docs app (apps/docs) is an ordinary signed app: the dashboard has no
 // docs of its own. 1) The committed release (public/apps/docs, served by the
-// dashboard like the demo Worker does) installs from its install link and
-// reads well on a phone. 2) Versions made with `pnpm docs:publish` reach an
-// installed copy through the normal update path. DID documents and the
-// sandbox's /__appos/fetch-update are stood in for, as in updates.spec.ts.
+// dashboard like the demo Worker does) installs from its install link.
+// 2) This checkout's Docs app, built and signed here, reads well, on a desktop
+// and on a phone: a change to it is tested before it is published.
+// 3) Versions made with `pnpm docs:publish` reach an installed copy through
+// the normal update path. DID documents and the sandbox's
+// /__appos/fetch-update are stood in for, as in updates.spec.ts.
 
 const run = promisify(execFile);
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -44,45 +46,76 @@ test("the dashboard has no docs; the Docs app installs from its release feed", a
   const feed = JSON.parse(readFileSync(join(ROOT, "public/apps/docs/updates.json"), "utf8"));
   const newest = feed.versions[0] as { version: string; build?: number };
   await expect(frame.getByText(`Version ${newest.version}${newest.build ? ` (${newest.build})` : ""}`)).toBeVisible();
-  await frame.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Updates" }).click();
-  await expect(frame.getByRole("heading", { level: 1, name: "Updates" })).toBeVisible();
-  // Links between pages stay in the app.
-  await frame.getByRole("link", { name: "Signing and identity" }).first().click();
-  await expect(frame.getByRole("heading", { level: 1, name: "Signing and identity" })).toBeVisible();
-  await expect.poll(() => frame.locator("body").evaluate(() => location.hash)).toBe("#/spec/signing");
-  // Folders in content/ are sidebar sections: Spec, then Essays.
-  const nav = frame.getByRole("navigation", { name: "Pages" });
-  await expect(nav.getByRole("heading")).toHaveText(["Spec", "Essays"]);
-  await nav.getByRole("link", { name: "Lowering the cost of hosting apps" }).click();
-  await expect(frame.getByRole("heading", { level: 1, name: "Lowering the cost of hosting apps" })).toBeVisible();
-  await expect.poll(() => frame.locator("body").evaluate(() => location.hash)).toBe("#/essays/lowering-the-cost-of-hosting-apps");
-  // Links from before the folders (#/signing/<heading>) land on the moved page.
-  await frame.locator("body").evaluate(() => (location.hash = "#/updates/version-and-build"));
-  await expect(frame.getByRole("heading", { level: 1, name: "Updates" })).toBeVisible();
-  await expect.poll(() => frame.locator("body").evaluate(() => location.hash)).toBe("#/spec/updates/version-and-build");
-  // The agent tools are listed from src/lib/tool-defs.ts.
-  await frame.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Build with agents" }).click();
-  await expect(frame.locator(".tools li", { hasText: "create_dev_app" })).toBeVisible();
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/docs-desktop.png` });
+});
 
-  // A phone: the pages are behind a menu button.
-  await page.setViewportSize({ width: 390, height: 844 });
-  await frame.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Cloud backends" }).evaluate((a) => (a as HTMLElement).click());
-  const menu = frame.getByRole("button", { name: "Pages" });
-  await expect(menu).toBeVisible();
-  await expect(frame.getByRole("link", { name: "Hosting", exact: true })).not.toBeInViewport();
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/docs-phone.png` });
-  await menu.click();
-  await expect(frame.getByRole("link", { name: "Hosting", exact: true })).toBeInViewport();
-  if (SHOTS) {
-    await page.waitForTimeout(400); // the drawer's slide-in
-    await page.screenshot({ path: `${SHOTS}/docs-phone-menu.png` });
+/** This checkout's Docs app, built and signed with a key of its own (a did:key, so no DID document to stand in for). */
+function buildDocs(dir: string) {
+  const key = join(dir, "key.pem");
+  const keygen = execFileSync(process.execPath, [join(ROOT, "scripts/appos.mjs"), "keygen", key], { encoding: "utf8" });
+  const did = /did:key:\S+/.exec(keygen)![0];
+  const built = join(dir, "dist");
+  const env = { ...process.env, INIT_CWD: ROOT, APPOS_DOCS_DID: did, APPOS_DOCS_VERSION: "0.0.1", APPOS_DOCS_BUILD: "1" };
+  execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/docs/vite.config.ts", "--outDir", built, "--emptyOutDir", "--logLevel", "warn"], { cwd: ROOT, env });
+  const out = join(dir, "docs.swbn");
+  execFileSync(process.execPath, [join(ROOT, "scripts/appos.mjs"), "sign", built, "--key", key, "--out", out, "--no-build"], { cwd: ROOT, env });
+  return readFileSync(out);
+}
+
+test("this checkout's Docs app: pages by folder, links between them, old links, the agent tools, and a phone", async ({ page }) => {
+  test.setTimeout(60_000);
+  const dir = mkdtempSync(join(tmpdir(), "appos-docs-build-"));
+  try {
+    const bundle = buildDocs(dir);
+    await page.goto("/");
+    await dropFile(page, "docs.swbn", bundle);
+    await openApps(page);
+    await expect(homeIcon(page, NAME)).toBeVisible();
+    await openApp(page, NAME);
+    const frame = appFrame(page);
+    await expect(frame.getByRole("heading", { level: 1, name: "App files" })).toBeVisible();
+    await expect(frame.getByText("Version 0.0.1 (1)")).toBeVisible();
+    await frame.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Updates" }).click();
+    await expect(frame.getByRole("heading", { level: 1, name: "Updates" })).toBeVisible();
+    // Links between pages stay in the app.
+    await frame.getByRole("link", { name: "Signing and identity" }).first().click();
+    await expect(frame.getByRole("heading", { level: 1, name: "Signing and identity" })).toBeVisible();
+    await expect.poll(() => frame.locator("body").evaluate(() => location.hash)).toBe("#/spec/signing");
+    // Folders in content/ are sidebar sections: Spec, then Essays.
+    const nav = frame.getByRole("navigation", { name: "Pages" });
+    await expect(nav.getByRole("heading")).toHaveText(["Spec", "Essays"]);
+    await nav.getByRole("link", { name: "Lowering the cost of hosting apps" }).click();
+    await expect(frame.getByRole("heading", { level: 1, name: "Lowering the cost of hosting apps" })).toBeVisible();
+    await expect.poll(() => frame.locator("body").evaluate(() => location.hash)).toBe("#/essays/lowering-the-cost-of-hosting-apps");
+    // Links from before the folders (#/signing/<heading>) land on the moved page.
+    await frame.locator("body").evaluate(() => (location.hash = "#/updates/version-and-build"));
+    await expect(frame.getByRole("heading", { level: 1, name: "Updates" })).toBeVisible();
+    await expect.poll(() => frame.locator("body").evaluate(() => location.hash)).toBe("#/spec/updates/version-and-build");
+    // The agent tools are listed from src/lib/tool-defs.ts.
+    await frame.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Build with agents" }).click();
+    await expect(frame.locator(".tools li", { hasText: "create_dev_app" })).toBeVisible();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/docs-desktop.png` });
+
+    // A phone: the pages are behind a menu button.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await frame.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Cloud backends" }).evaluate((a) => (a as HTMLElement).click());
+    const menu = frame.getByRole("button", { name: "Pages" });
+    await expect(menu).toBeVisible();
+    await expect(frame.getByRole("link", { name: "Hosting", exact: true })).not.toBeInViewport();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/docs-phone.png` });
+    await menu.click();
+    await expect(frame.getByRole("link", { name: "Hosting", exact: true })).toBeInViewport();
+    if (SHOTS) {
+      await page.waitForTimeout(400); // the drawer's slide-in
+      await page.screenshot({ path: `${SHOTS}/docs-phone-menu.png` });
+    }
+    await frame.getByRole("link", { name: "Hosting", exact: true }).click();
+    await expect(frame.getByRole("heading", { level: 1, name: "Hosting" })).toBeVisible();
+    await expect(frame.getByRole("link", { name: "Hosting", exact: true })).not.toBeInViewport();
+    // Nothing scrolls sideways.
+    expect(await frame.locator("body").evaluate((b) => b.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  await frame.getByRole("link", { name: "Hosting", exact: true }).click();
-  await expect(frame.getByRole("heading", { level: 1, name: "Hosting" })).toBeVisible();
-  await expect(frame.getByRole("link", { name: "Hosting", exact: true })).not.toBeInViewport();
-  // Nothing scrolls sideways.
-  expect(await frame.locator("body").evaluate((b) => b.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test.describe("new versions from pnpm docs:publish", () => {
