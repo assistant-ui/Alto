@@ -1616,6 +1616,8 @@ export class AppRunner extends DurableObject<Env> {
     // An agent's grant: its WebSockets are tagged with it, so revoking it closes them (runtime.ts).
     if (agent) headers.set("x-appos-grant", agent.id);
     else headers.delete("x-appos-grant");
+    // Only a personal host's sign-in names an agent (x-appos-agent, docs/host-contract.md "People"); the cloud's never does.
+    headers.delete("x-appos-agent");
     // An agent's git push (AppEntry #asAgent) streams in up to the limit the build declares for git
     // (appos.openWeb.maxBody, as the open web's does), whether or not the file is open to the web, but only when its
     // capped role may write (owner or editor): a viewer's token stays at 1 MB, so it can't stream a large body into an

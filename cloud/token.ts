@@ -37,6 +37,8 @@ export interface AppTokenClaims {
   img?: string;
   /** "cli": minted for a CLI signed in by device login. Never sent by a browser. */
   via?: "cli";
+  /** The device login it was minted for, on a host whose CLIs sign in as an agent (cloud/auth.ts Login.id). */
+  sid?: string;
 }
 
 /** A display name as the cloud keeps it: control characters out, spaces collapsed, at most 100 characters; undefined when empty. */
@@ -80,7 +82,7 @@ function parseJson(segment: string): unknown {
 
 export async function mintAppToken(
   key: SigningKey,
-  claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli" },
+  claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli"; sid?: string },
   now = Date.now(),
 ): Promise<{ token: string; claims: AppTokenClaims }> {
   const iat = Math.floor(now / 1000);
@@ -96,6 +98,7 @@ export async function mintAppToken(
     ...(cleanName(claims.name) ? { name: cleanName(claims.name) } : {}),
     ...(cleanImage(claims.img) ? { img: cleanImage(claims.img) } : {}),
     ...(claims.via === "cli" ? { via: "cli" as const } : {}),
+    ...(typeof claims.sid === "string" ? { sid: claims.sid } : {}),
   };
   const input = `${json({ alg: "EdDSA", typ: TOKEN_TYPE, kid: key.kid })}.${json(full)}`;
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key.privateKey, enc.encode(input)));
@@ -146,6 +149,7 @@ export async function verifyAppToken(
   if (c.iat - SKEW_S > t) throw new TokenError("token from the future");
   if (c.exp - c.iat > TOKEN_LIFETIME_S) throw new TokenError("token lives too long");
   if (c.via !== undefined && c.via !== "cli") throw new TokenError("unknown token kind");
+  if (c.sid !== undefined && typeof c.sid !== "string") throw new TokenError("malformed login");
   return { ...(c as AppTokenClaims), name: cleanName(c.name), img: cleanImage(c.img) };
 }
 

@@ -37,7 +37,9 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
   synchronous turn commit together. The host never reads it; the app never sees the host's.
 - **Requests.** `fetch(request)` with the platform's headers: `x-appos-user` (the verified person's id),
   `x-appos-roles` (`owner`, `editor` or `viewer`), and for an agent's or a CLI's token `x-appos-via` (`cli`, `mcp`
-  or `git`) and `x-appos-grant` (the agent's grant, which tags its WebSockets so revoking it closes them; docs/oauth.md). The host strips anything a client sent under `x-appos-*`,
+  or `git`) and `x-appos-grant` (the agent's grant, which tags its WebSockets so revoking it closes them; docs/oauth.md), and
+  `x-appos-agent` (the agent's name, `nom`) where the sign-in names one: a personal host's CLI is always an agent's ("People" below), and the cloud
+  sets none. The host strips anything a client sent under `x-appos-*`,
   `authorization` and `cookie`. Request bodies up to 1 MB. **Response bodies may stream** (a `ReadableStream`,
   e.g. `text/event-stream`) for as long as the client holds the request; the host passes chunks through as
   they are written and tells the LiveWorker when the client went away (`request.signal`, or the stream's cancel).
@@ -49,7 +51,7 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
   |---|---|
   | `identity` | `{ app, user, roles }` for the request being handled; the owner outside one |
   | `instance` | `{ className, name, owner }` |
-  | `caller()` | the verified caller, or undefined |
+  | `caller()` | the verified caller, or undefined: `{ user, roles, role, via?, agent? }` |
   | `passport` | `validate(request)` → `{ provider: "appos", credential, sub, scopes, claims: { app, roles, via? } }` or `null`: the platform's stamp on a request as a Passport principal, read from the `x-appos-*` headers the host set |
   | `origins` | the shell origins whose pages reach this LiveWorker, or undefined: a host passes them as `info.origins` when it attaches the LiveWorker (`__apposAttach`), and the cloud passes `APPOS_SHELL_ORIGINS` |
   | `version` | the build now running |
@@ -66,7 +68,7 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
   `onWebhook(request)`, and `onMcp(request)` for every request at `/mcp`: the platform module hands it there (never
   to `fetch()`), with the caller, and only with a verified one. A host answers `/mcp` with 404 `no-mcp` for a build
-  that doesn't declare `appos.mcp`, and `GET /agent` for one that does (docs/backend.md, "MCP"). Kit version 11. `onUpgrade` runs once per move to a higher build, before anything else reaches that build,
+  that doesn't declare `appos.mcp`, and `GET /agent` for one that does (docs/backend.md, "MCP"). Kit version 11. Kit version 12: `x-appos-agent` (`caller().agent`) and agent logins ("People"). `onUpgrade` runs once per move to a higher build, before anything else reaches that build,
   whichever request comes first; `from` is the build that last ran. A host keeps that build in its own durable state
   (not with the request that moved it) and runs the hook again before the next call when it throws. A LiveWorker's
   first build runs none.
@@ -137,6 +139,15 @@ nothing.
   against the cloud the issuer is accounts; against a personal host it is the host's own origin. A CLI given
   only a URL on a host finds the issuer there: `GET <origin>/.well-known/oauth-protected-resource` (RFC 9728)
   lists it in `authorization_servers`; a host that serves no such document is its own issuer.
+- **A personal host's CLI is an agent** (`singleUserAuth`, AUI-522). Every device login there is one of the person's
+  agents, never the person: on the approve page the person names the agent (`AGENT_NAME`: lowercase letters, digits
+  and dashes, `nom`) and the one app it may use (`approve(code, { agent, app })`). The login (`Login`: its id, agent,
+  app, the device the CLI named, when it was approved and last renewed) keeps its id, agent and app through every
+  refresh; its access tokens name it (`sid`) and are good only while it lives. The host lists them (`logins()`) and
+  ends one (`revoke(id)`) on the person's own page; ending one ends its access and app tokens at once. A LiveWorker
+  sees such a CLI as its person with `x-appos-via: cli` and `x-appos-agent: <name>` (`caller().agent`): an app
+  that tells the person from their agents reads it, and nothing the agent sends passes for the person in person. Its
+  role is the person's, as an agent's is in the cloud: an app that ignores `via` gives it what it gives them.
 - **Ids.** The id a LiveWorker sees for a person (`x-appos-user`, `identity.user`, `instance.owner`, `members()`,
   `profiles()`) is the adapter's `Person.id`, the same string on every request and in every LiveWorker of that
   host. How a host keys its own records is its business. A host that used a fixed name for its one person
@@ -160,6 +171,8 @@ nothing.
 - **A CLI** trades its device access token for an app token and calls the LiveWorker by one URL:
   - `POST <host>/api/cloud/cli/token` with `Authorization: Bearer <device access token>` and
     `{ "app": "<DID>" }` or `{ "url": "<an actor's CLI URL>" }` → `{ token, user, app, exp, expiresAt, lifetime }`;
+    on a personal host only for the app its login was approved for (403 `wrong-app` for another), and the app
+    token names that login (`sid`), so it ends when the login does;
   - the LiveWorker's CLI URL is `<host>/api/cloud/cli/app/<DID>/actor/<actor id>`; its routes sit under it, with
     `Authorization: Bearer <app token>`;
   - never from a browser: a request with `Origin`, `Sec-Fetch-Site` or (on the token route) `Cookie` is
@@ -167,7 +180,7 @@ nothing.
   - A CLI can't make a LiveWorker or start one that never ran (409 `not-started`).
 - **Errors** are `{ error, message }` with these codes on every host: `signed-out`, `bad-token`,
   `wrong-origin`, `browser`, `not-member`, `no-actor`, `not-started`, `bundle-unknown`, `storage-full`,
-  `too-big`, `rate-limited`, `no-mcp`.
+  `too-big`, `rate-limited`, `no-mcp`; and on a personal host `wrong-app`.
 
 ## 4. Webhooks
 

@@ -251,10 +251,25 @@ export interface SingleUserOptions {
   verificationUri?: string;
   now?: () => number;
 }
+/** An agent's name, as the owner gives it on the approve page (`nom`). */
+export declare const AGENT_NAME: RegExp;
+/** A device login on a host with one account: one of its agents, for one app (cloud/auth.ts). */
+export interface Login {
+  id: string;
+  agent: string;
+  app: string;
+  device?: string;
+  at: number;
+  used?: number;
+  expiresAt: number;
+}
 export interface SingleUserAuth extends AuthAdapter {
+  verify(accessToken: string): Promise<(Person & { login: Login }) | null>;
   handle(request: Request): Promise<Response | null>;
   pending(userCode: string): Promise<{ deviceName?: string; expiresAt: number } | null>;
-  approve(userCode: string): Promise<boolean>;
+  approve(userCode: string, grant: { agent: string; app: string }): Promise<boolean>;
+  logins(): Promise<Login[]>;
+  revoke(id: string): Promise<boolean>;
   revokeAll(): Promise<void>;
 }
 export declare function accountsAuth(config: { issuer: string; audience: string }): AuthAdapter;
@@ -273,6 +288,7 @@ export interface AppTokenClaims {
   name?: string;
   img?: string;
   via?: "cli";
+  sid?: string;
 }
 export interface SigningKey {
   kid: string;
@@ -296,7 +312,7 @@ export declare function importSigningKey(kid: string, jwk: JsonWebKey): Promise<
 export declare function importVerifyingKey(kid: string, jwk: JsonWebKey): Promise<VerifyingKey>;
 export declare function mintAppToken(
   key: SigningKey,
-  claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli" },
+  claims: { sub: string; aud: string; lbl: string; name?: string; img?: string; via?: "cli"; sid?: string },
   now?: number,
 ): Promise<{ token: string; claims: AppTokenClaims }>;
 export declare function verifyAppToken(token: string, keys: VerifyingKey[], now?: number): Promise<AppTokenClaims>;

@@ -196,6 +196,9 @@ describe("a host with one account (singleUserAuth)", () => {
     return { auth, fetcher, kv, advance: (ms: number) => (now += ms) };
   }
 
+  const APP = "did:web:apps.example:board";
+  const NOM = { agent: "nom", app: APP };
+
   it("the same CLI code that signs in to accounts signs in here: device code, the owner's approval, tokens, refresh, revoke", async () => {
     const { auth, fetcher, advance } = make();
     const file = join(mkdtempSync(join(tmpdir(), "appos-auth-")), "credentials.json");
@@ -207,12 +210,18 @@ describe("a host with one account (singleUserAuth)", () => {
       expect(code).toMatch(/^[A-Z]{4}-[A-Z]{4}$/);
       // Nothing is issued before the owner approves on the host's page.
       expect(await auth.pending(code)).toMatchObject({ deviceName: "test laptop" });
-      expect(await auth.approve("ZZZZ-ZZZZ")).toBe(false);
-      expect(await auth.approve(code)).toBe(true);
+      expect(await auth.approve("ZZZZ-ZZZZ", NOM)).toBe(false);
+      // The owner names one of their agents and one app; a name that isn't one approves nothing.
+      for (const agent of ["", "Nom", "agent:nom", "n".repeat(33)]) expect(await auth.approve(code, { agent, app: APP })).toBe(false);
+      expect(await auth.approve(code, { agent: "nom", app: "" })).toBe(false);
+      expect(await auth.approve(code, NOM)).toBe(true);
     });
     expect(user).toMatchObject({ id: "u_owner", name: "Ada Example" });
     const token = (await client.token())!;
-    expect(await auth.verify(token)).toEqual({ id: "u_owner", name: "Ada Example", image: "https://home.example/me.png" });
+    const signedIn = await auth.verify(token);
+    expect(signedIn).toMatchObject({ id: "u_owner", name: "Ada Example", image: "https://home.example/me.png", login: { agent: "nom", app: APP, device: "test laptop" } });
+    const login = signedIn!.login;
+    expect(await auth.logins()).toEqual([login]);
     // Past its ten minutes the CLI refreshes by itself; the old token is no longer good.
     advance(11 * 60_000);
     expect(await auth.verify(token)).toBeNull();
@@ -222,7 +231,9 @@ describe("a host with one account (singleUserAuth)", () => {
     const refreshed = (await (await refresh(saved.tokens.refreshToken)).json()) as { access_token: string; refresh_token: string };
     const fresh = refreshed.access_token;
     expect(fresh).not.toBe(token);
-    expect(await auth.verify(fresh)).toMatchObject({ id: "u_owner" });
+    // The same login goes on: its id, agent and app, and when its refresh token was last spent.
+    expect(await auth.verify(fresh)).toMatchObject({ id: "u_owner", login: { id: login.id, agent: "nom", app: APP, at: login.at } });
+    expect((await auth.logins())[0]!.used).toBeGreaterThan(login.at);
     // Refresh tokens rotate: the spent one is refused.
     expect((await refresh(saved.tokens.refreshToken)).status).toBe(400);
     // Garbage, another host's token, a tampered one.
@@ -231,11 +242,51 @@ describe("a host with one account (singleUserAuth)", () => {
     expect(await auth.verify(`${h}.${p!.slice(0, -2)}xx.${sig}`)).toBeNull();
     const other = make();
     expect(await other.auth.verify(fresh)).toBeNull();
-    // Logout forgets the login here and revokes at the host.
+    // Logout forgets the login here (the refresh token it holds was spent by hand above, so the host ends nothing).
     await client.logout();
     expect(await client.token()).toBeNull();
-    await auth.revokeAll();
+    // Revoking the current refresh token ends the login, and its access tokens with it.
+    await fetcher(`${ORIGIN}/api/auth/device/revoke`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: refreshed.refresh_token }) });
+    expect(await auth.logins()).toEqual([]);
+    expect(await auth.verify(fresh)).toBeNull();
     expect((await refresh(refreshed.refresh_token)).status).toBe(400);
+  });
+
+  it("each login is its own: listed, revoked by id (its access tokens with it), the others untouched", async () => {
+    const { auth, fetcher, kv } = make();
+    const post = (path: string, body: Record<string, string>) => fetcher(`${ORIGIN}/api/auth${path}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) });
+    const signIn = async (grant: { agent: string; app: string }) => {
+      const made = (await (await post("/device/code", { device_name: "mini" })).json()) as { device_code: string; user_code: string };
+      expect(await auth.approve(made.user_code, grant)).toBe(true);
+      return (await (await post("/device/token", { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: made.device_code })).json()) as { access_token: string; refresh_token: string };
+    };
+    const nom = await signIn(NOM);
+    const scout = await signIn({ agent: "scout", app: "did:web:apps.example:harvest" });
+    expect((await auth.logins()).map((l) => [l.agent, l.app])).toEqual([
+      ["nom", APP],
+      ["scout", "did:web:apps.example:harvest"],
+    ]);
+    const nomLogin = (await auth.verify(nom.access_token))!.login;
+    expect(await auth.revoke("nope")).toBe(false);
+    expect(await auth.revoke(nomLogin.id)).toBe(true);
+    expect(await auth.verify(nom.access_token)).toBeNull();
+    expect((await post("/device/token", { grant_type: "refresh_token", refresh_token: nom.refresh_token })).status).toBe(400);
+    expect(await auth.verify(scout.access_token)).toMatchObject({ login: { agent: "scout" } });
+    // An access token signed with the host's own key but naming no login (as before logins named an agent) is no good.
+    const [h, p] = scout.access_token.split(".");
+    const claims = JSON.parse(Buffer.from(p!, "base64url").toString()) as Record<string, unknown>;
+    delete claims.sid;
+    const saved = kv.get("auth:key") as { privateJwk: JsonWebKey };
+    const signer = await crypto.subtle.importKey("jwk", saved.privateJwk, { name: "Ed25519" }, false, ["sign"]);
+    const input = `${h}.${Buffer.from(JSON.stringify(claims)).toString("base64url")}`;
+    const resigned = `${input}.${Buffer.from(await crypto.subtle.sign({ name: "Ed25519" }, signer, new TextEncoder().encode(input))).toString("base64url")}`;
+    expect(await auth.verify(resigned)).toBeNull();
+    // (The same token with its sid back is good: only the login decides.)
+    const withSid = `${h}.${Buffer.from(JSON.stringify({ ...claims, sid: (await auth.logins())[0]!.id })).toString("base64url")}`;
+    expect(await auth.verify(`${withSid}.${Buffer.from(await crypto.subtle.sign({ name: "Ed25519" }, signer, new TextEncoder().encode(withSid))).toString("base64url")}`)).toMatchObject({ login: { agent: "scout" } });
+    await auth.revokeAll();
+    expect(await auth.logins()).toEqual([]);
+    expect(await auth.verify(scout.access_token)).toBeNull();
   });
 
   it("device routes are never a page's; unknown and expired codes get nothing; the app token trade works on its tokens", async () => {
@@ -248,13 +299,13 @@ describe("a host with one account (singleUserAuth)", () => {
     expect([pendingRes.status, ((await pendingRes.json()) as { error: string }).error]).toEqual([400, "authorization_pending"]);
     expect(((await (await post("/device/token", { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: "nope" })).json()) as { error: string }).error).toBe("expired_token");
     advance(11 * 60_000);
-    expect(await auth.approve(made.user_code)).toBe(false);
+    expect(await auth.approve(made.user_code, NOM)).toBe(false);
     expect((await fetcher(`${ORIGIN}/api/auth/oauth2/userinfo`)).status).toBe(401);
     expect(((await (await fetcher(`${ORIGIN}/api/auth/jwks`)).json()) as { keys: unknown[] }).keys.length).toBe(1);
     expect(await auth.handle(new Request(`${ORIGIN}/somewhere/else`))).toBeNull();
     // What a host does with a verified person: the same app token the cloud mints for a CLI.
     const k = await generatePlatformKey();
-    const { token } = await mintAppToken(await importSigningKey(k.kid, k.privateJwk), { sub: "u_owner", aud: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK", lbl: "x", name: "Ada Example", via: "cli" });
-    expect(await verifyAppToken(token, [await importVerifyingKey(k.kid, k.publicJwk)])).toMatchObject({ sub: "u_owner", via: "cli", name: "Ada Example" });
+    const { token } = await mintAppToken(await importSigningKey(k.kid, k.privateJwk), { sub: "u_owner", aud: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK", lbl: "x", name: "Ada Example", via: "cli", sid: "AAAAAAAAAAAAAAAA" });
+    expect(await verifyAppToken(token, [await importVerifyingKey(k.kid, k.publicJwk)])).toMatchObject({ sub: "u_owner", via: "cli", name: "Ada Example", sid: "AAAAAAAAAAAAAAAA" });
   });
 });

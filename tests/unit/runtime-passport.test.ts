@@ -65,6 +65,16 @@ describe("env.appos.passport", () => {
     expect(odd.principal.claims).toEqual({ app: "did:key:zApp", roles: ["owner"] });
   });
 
+  it("carries the agent a host's sign-in names (x-appos-agent), in caller() and the claims; ignores one that isn't a name", async () => {
+    const nom = await ask(attached(), { "x-appos-user": "ada", "x-appos-roles": "owner", "x-appos-via": "cli", "x-appos-agent": "nom" });
+    expect(nom.principal.claims).toEqual({ app: "did:key:zApp", roles: ["owner"], via: "cli", agent: "nom" });
+    expect(nom.caller).toEqual({ user: "ada", roles: ["owner"], role: "owner", via: "cli", agent: "nom" });
+    for (const bad of ["Nom", "agent:nom", "", "n".repeat(33)]) {
+      const odd = await ask(attached(), { "x-appos-user": "ada", "x-appos-roles": "owner", "x-appos-via": "cli", "x-appos-agent": bad });
+      expect(odd.caller.agent).toBeUndefined();
+    }
+  });
+
   it("is null for the open web: no user stamped, whatever token the request carries", async () => {
     const out = await ask(attached(), { authorization: "Bearer eyJhbGciOiJFZERTQSJ9.e30.sig" });
     expect(out.principal).toBeNull();

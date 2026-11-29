@@ -38,21 +38,21 @@ test("Park and Kill ask for a reason first and show it under the item; Keep goes
   await expect(app.getByText("Nothing new.")).toBeVisible();
 
   // An agent posts through the file's webhook URL, which the page shows.
-  const url = (await app.locator("code.url").textContent())!;
+  const url = (await app.locator("code").textContent())!;
   for (const text of ["Search is slow\nOn a board with 5k cards.", "Add dark mode"]) {
     const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
     expect(res.status).toBe(201);
   }
-  const filter = (name: string) => app.locator(".filter button").filter({ hasText: new RegExp(`^${name}`) });
+  const filter = (name: string) => app.getByRole("navigation", { name: "Show" }).getByRole("button", { name: new RegExp(`^${name}`) });
   await filter("New").click();
-  const item = (title: string) => app.locator(".item").filter({ has: app.locator(".title", { hasText: title }) });
+  const item = (title: string) => app.getByRole("article").filter({ hasText: title });
   await expect(item("Search is slow")).toBeVisible();
 
   // Park: the reason field, its button off until it says something; Escape closes it and nothing changes.
   await item("Search is slow").getByRole("button", { name: "Park", exact: true }).click();
   const reason = item("Search is slow").getByRole("textbox", { name: "Why park it?" });
   await expect(reason).toBeFocused();
-  const go = item("Search is slow").locator(".reason-go");
+  const go = item("Search is slow").getByRole("form").getByRole("button", { name: "Park" });
   await expect(go).toBeDisabled();
   await reason.press("Escape");
   await expect(reason).toBeHidden();
@@ -66,7 +66,7 @@ test("Park and Kill ask for a reason first and show it under the item; Keep goes
 
   // Parked, with its reason under it.
   await filter("Parked").click();
-  await expect(item("Search is slow").locator(".mark")).toHaveText("Park: Not this month: the board ships first.");
+  await expect(item("Search is slow").getByText("Park: Not this month: the board ships first.")).toBeVisible();
   if (process.env.APPOS_SHOTS) await page.screenshot({ path: `${process.env.APPOS_SHOTS}/harvest-parked.png` });
 
   // Kill asks too.
@@ -75,7 +75,7 @@ test("Park and Kill ask for a reason first and show it under the item; Keep goes
   await expect(item("Add dark mode").getByRole("textbox", { name: "Why kill it?" })).toBeVisible();
   if (process.env.APPOS_SHOTS) await page.screenshot({ path: `${process.env.APPOS_SHOTS}/harvest-reason.png` });
   await item("Add dark mode").getByRole("textbox", { name: "Why kill it?" }).fill("We have it already.");
-  await item("Add dark mode").locator(".reason-go").click();
+  await item("Add dark mode").getByRole("form").getByRole("button", { name: "Kill" }).click();
   await expect(app.getByText("Nothing new.")).toBeVisible();
 
   // Keep needs no reason: it goes at once, and keeps the one the item had.
@@ -83,7 +83,7 @@ test("Park and Kill ask for a reason first and show it under the item; Keep goes
   await item("Search is slow").getByRole("button", { name: "Keep", exact: true }).click();
   await expect(app.getByText("Nothing parked.")).toBeVisible();
   await filter("Kept").click();
-  await expect(item("Search is slow").locator(".mark")).toHaveText("Park: Not this month: the board ships first.");
+  await expect(item("Search is slow").getByText("Park: Not this month: the board ships first.")).toBeVisible();
   // Back in New asks why.
   await item("Search is slow").getByRole("button", { name: "Keep", exact: true }).click();
   await expect(item("Search is slow").getByRole("textbox", { name: "Why put it back in New?" })).toBeVisible();

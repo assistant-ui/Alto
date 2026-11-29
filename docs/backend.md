@@ -145,7 +145,7 @@ export class Notes extends DurableObject {
 |---|---|
 | `identity` | `{ app, user, roles }`: the app's DID, the verified user this code acts for, and their roles here (`["owner"]`, `["editor"]` or `["viewer"]`). That is the caller in a request; the owner in a schedule and anywhere else outside a request ("Identity outside a request" below). Roles and LiveWorkers: apps/docs/content/01-spec/08-live-workers.md. |
 | `instance` | `{ className, name, owner }`: the LiveWorker (its key is `name`) |
-| `caller()` | The verified caller of this request, or undefined: `{ user, roles, role, via? }`. `role` is the one role they hold; `via: "cli"` when their token was minted for a CLI. Only the platform sets these. |
+| `caller()` | The verified caller of this request, or undefined: `{ user, roles, role, via?, agent? }`. `role` is the one role they hold; `via: "cli"` when their token was minted for a CLI; `agent`, the name of the person's agent that calls, where the host's sign-in names it (a personal host's CLI, docs/host-contract.md "People"). Only the platform sets these. |
 | `passport` | The platform's stamp as a Passport provider (harness-sdk `pinboard/passport`): `await passport.validate(request)` answers `{ provider: "appos", credential: { header: "x-appos-user" }, sub, scopes, claims: { app, roles, via? } }`, `scopes` being the roles, or `null` when no verified user stands behind the request (the open web, a webhook). It reads the `x-appos-*` headers the supervisor set, never a token: code written against Passport takes appOS's users with no token of its own to check. |
 | `origins` | The shell origins whose pages reach this file (`APPOS_SHELL_ORIGINS` in the cloud), frozen. A browser's request or WebSocket that gets here carries one of them as its `Origin`; a CLI or an agent sends none. For an origin check such as Statewire's `allowedOrigins`. Undefined on a host that names none. |
 | `version` | The backend version now running. |
@@ -161,8 +161,8 @@ export class Notes extends DurableObject {
 | `host` | `call(name, payload)`: a service of the host this LiveWorker runs on, by name, JSON in and out. Undefined where the host offers none (the cloud offers none): check for it, and keep working without it. |
 
 - Requests reach `fetch()` with the platform's `x-appos-user`,
-  `x-appos-roles` and (for a CLI's or an agent's token) `x-appos-via: cli`, `mcp` or `git` headers. The
-  supervisor sets them and strips anything the frame sent.
+  `x-appos-roles` and (for a CLI's or an agent's token) `x-appos-via: cli`, `mcp` or `git` headers, and
+  `x-appos-agent: <name>` where the sign-in names the agent. The supervisor sets them and strips anything the frame sent.
   `env.appos.passport.validate(request)` reads the same three.
 - `appos-statewire` wires both in: `authorize` is `passport` (an attach
   with no verified user is refused, 403) and `allowedOrigins` is `origins`
@@ -177,10 +177,12 @@ export class Notes extends DurableObject {
   grows, so a repeat can be told apart. When someone loses access or goes
   from editor to viewer, the platform first ends their open event streams
   (SSE answers) and closes their hibernatable WebSockets (code 4403).
-- Agents: an agent's CLI runs on its person's token for now, so the
+- Agents: in the cloud an agent's CLI runs on its person's token, so the
   platform knows the person and `via: "cli"`, not which agent. An app that
-  tells agents apart takes the agent's own word for it (a header of the
-  app's); that is cooperative until agents get credentials of their own.
+  tells agents apart takes the agent's own word for it there (a header of the
+  app's). On a personal host every CLI signs in as a named agent of its
+  person's, for one app, and the platform says which: `x-appos-agent`
+  (`caller().agent`), which an app takes over its own header.
 - RPC: `POST …/_rpc { method, args }` calls a method of the class. Names
   starting with `_`, `constructor`, `fetch`, `alarm`, `webSocket*`,
   `onSchedule`, `onUpgrade`, `onWebhook`, `onAccess` and `onMcp` can't be called
@@ -320,8 +322,10 @@ Rules:
   runs serves it. It can't make a LiveWorker (`bundle-unknown`) or start one
   that never ran (409 `not-started`: open the file in appOS once), and it
   never upgrades one.
-- The CLI is its user: same roles, same limits. Nothing marks a request as
-  "an agent" for the platform; an app may read its own headers for that.
+- The CLI is its user: same roles, same limits. In the cloud nothing marks a
+  request as "an agent" for the platform beyond `via`; an app may read its own
+  headers for that. On a personal host the CLI's sign-in is an agent's, for one
+  app (docs/host-contract.md, "People").
 
 ### Agents (OAuth)
 

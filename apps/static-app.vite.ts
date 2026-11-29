@@ -6,6 +6,9 @@
 // build). `backend`: the app's LiveWorker, built after the UI into
 // dist/backend.js, one ES module with its dependencies inside, as an appOS
 // LiveWorker module must be (only cloudflare:* and node:* imports stay out).
+// Every app builds with React and Tailwind v4, so one that imports appos-ui (its
+// components, and appos-ui/styles.css from its own CSS) looks like nomOS and the
+// Board; an app that uses neither builds as it would without them.
 // Either an entry file, bundled as it is, or a package folder (its own
 // package.json, tsconfig.json and src/, as apps/harvest/backend), which
 // aui-build from @assistant-ui/x-buildutils (its devDependency) builds first,
@@ -15,6 +18,8 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
 import { build, defineConfig, type Plugin } from "vite";
 
 /**
@@ -123,7 +128,7 @@ export function staticApp(root: string, name: string, port: number, { backend }:
   return defineConfig({
     root,
     base: "/",
-    plugins: [manifest(), ...(backend ? [backendModule(backend)] : [])],
+    plugins: [react(), tailwindcss(), manifest(), ...(backend ? [backendModule(backend)] : [])],
     server: { port, strictPort: true, host: "127.0.0.1" },
     build: { outDir, emptyOutDir: true },
   });
