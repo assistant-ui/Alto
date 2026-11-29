@@ -54,7 +54,7 @@ import { mcpEventStore } from "appos-statewire/server";
 import { blueprintsHost } from "./mcp";
 import { Refusal, STATUSES, Store, byOf, ruleText, seenOf, titleOf, type Change, type Proposal, type Status } from "./store";
 import { unified } from "./diff";
-import { Reviews, principleKey } from "./reviews";
+import { Reviews, UNWRITTEN, principleKey } from "./reviews";
 
 interface Env {
   appos: {
@@ -200,7 +200,7 @@ export class Blueprints extends DurableObject<Env> {
         if (method !== "GET") return fail(405, "method", "GET.");
         const review = this.#reviews.get(id);
         if (!review) return fail(404, "not-found", "No such review.");
-        return json({ review, answers: this.#reviews.answers(id), misses: this.#reviews.misses(id), principles: this.#principles(review.philosophy.blueprint, review.philosophy.proposal, review.hunches.map((h) => h.principle)) });
+        return json({ review, answers: this.#reviews.answers(id), misses: this.#reviews.misses(id), principles: this.#principles(review.philosophy.blueprint, review.philosophy.proposal, review.hunches.map((h) => h.restsOn ?? h.principle).filter((p) => principleKey(p) !== UNWRITTEN)) });
       }
       if (method !== "POST") return fail(405, "method", "POST.");
       simon();
@@ -326,7 +326,7 @@ export class Blueprints extends DurableObject<Env> {
 
   /**
    * What a miss can name: the philosophy's principles as it is now (or the pending proposal the review read, before its
-   * first version), then the ones the review's hunches named.
+   * first version), then the ones the review's hunches named or, unwritten, rest on.
    */
   #principles(blueprint: string, proposal: number | undefined, used: string[]): string[] {
     const out = this.#reviews.principles(blueprint, proposal);
