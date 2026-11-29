@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { makeApp, newSigner } from "../cloud/apps";
 import type { DeployResult, Deployed } from "../../cloud/deploy";
+import type { HostSignIn } from "../../src/lib/live-workers/host-client";
 
 const root = resolve(import.meta.dirname, "../..");
 type Kit = typeof import("../../host/appos-host-kit");
@@ -23,6 +24,9 @@ type AllSame<A, B> = false extends Fields<A, B>[keyof Fields<A, B>] ? false : tr
 // other fails `pnpm typecheck` here; Fields<…> shows which.
 const recordMatches: AllSame<Deployed, import("../../host/appos-host-kit").Deployed> = true;
 const resultMatches: AllSame<DeployResult, Awaited<ReturnType<Kit["verifyDeploy"]>>> = true;
+// Its HostSignIn is what discoverHost answers (src/lib/live-workers/host-client.ts), so a host reads alwaysOn (appOS#211
+// added it to one and not the other).
+const signInMatches: AllSame<HostSignIn, import("../../host/appos-host-kit").HostSignIn> = true;
 
 /** The fields the hand-kept `interface <name>` declares, read from the .d.ts's text. */
 function declaredFields(dts: string, name: string): string[] {
@@ -55,7 +59,7 @@ describe("host kit", () => {
   });
 
   it("its Deployed names every field verifyDeploy sets, for a bundle that declares them all", async () => {
-    expect([recordMatches, resultMatches]).toEqual([true, true]);
+    expect([recordMatches, resultMatches, signInMatches]).toEqual([true, true, true]);
     const signer = await newSigner();
     const { swbn } = await makeApp({
       signer,

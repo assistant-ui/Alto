@@ -158,6 +158,8 @@ export interface HostSignIn {
   origin: string;
   authorizationEndpoint: string;
   iss: boolean;
+  /** It says it's always on (appos_always_on): New counts it as a server. */
+  alwaysOn: boolean;
 }
 export interface HostAccount {
   name?: string;
