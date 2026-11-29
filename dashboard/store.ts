@@ -16,7 +16,7 @@ export const STORE_EMAIL_DOMAIN = "assistant-ui.com";
 export const STORE_ONLY_DIRS = new Set(["riff", "indexical", "board"]);
 
 /** The path as the static assets would resolve it: decoded, no repeated slashes, any case. */
-function normalize(pathname: string) {
+export function normalize(pathname: string) {
   let p = pathname;
   try {
     p = decodeURIComponent(p);

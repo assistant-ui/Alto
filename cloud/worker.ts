@@ -38,6 +38,7 @@ import {
   updateFeedsFromDidDocument,
 } from "../src/lib/swbn/identity";
 import { isStorePath } from "../dashboard/store";
+import { COMMITTED_BUILD, type Upload } from "../dashboard/store-uploads";
 import { BUNDLE_MAX_BYTES, MANIFEST_MAX_BYTES, checkUpdateUrl, parseUpdateManifest, type UpdateEntry } from "../src/lib/swbn/updates";
 import {
   DeployError,
@@ -192,6 +193,8 @@ const shellOrigins = (env: Env) => (env.APPOS_SHELL_ORIGINS ?? "").split(/\s+/).
 const BUNDLES_AFTER_PRUNE = 40;
 /** The newest builds a store never prunes: pages a few builds behind still find theirs. */
 const BUNDLES_KEPT_NEWEST = 10;
+/** The App Store uploads an app's feed lists (AppStore.publish). */
+const STORE_FEED_KEPT = 5;
 export const LIMITS = {
   /** Request bodies from app frames. */
   requestBytes: 1024 * 1024,
@@ -842,6 +845,29 @@ export class AppStore extends DurableObject<Env> {
     return (this.ctx.storage.sql.exec(`SELECT count(*) AS n FROM bundles`).one().n as number) >= LIMITS.bundlesPerApp;
   }
 
+  /** The App Store's uploaded builds of this app, newest first (dashboard/store-uploads.ts). */
+  published(): Upload[] {
+    return this.ctx.storage.kv.get<Upload[]>("store-feed") ?? [];
+  }
+
+  /**
+   * An App Store upload: a signed bundle (put() checks it against the DID's keys) with a build above `floor`, the
+   * newest build the app's committed feed lists, and above the last upload. The same bundle as the last upload
+   * again is a retry and answers the same. The feed keeps the newest STORE_FEED_KEPT.
+   */
+  async publish(bytes: Uint8Array, did: string, floor: number): Promise<Upload> {
+    const record = await this.put(bytes, did);
+    if (record.build === undefined) throw new DeployError("An App Store build needs appos.build in its manifest.", "no-build");
+    const feed = this.published();
+    const upload = { version: record.version, build: record.build, hash: record.bundleHash };
+    if (feed[0]?.hash === upload.hash) return feed[0];
+    const live = Math.max(floor, feed[0]?.build ?? 0);
+    if (upload.build <= live) throw new DeployError(`Build ${upload.build} isn't newer than build ${live}, the live one.`, "not-newer", 409);
+    this.ctx.storage.kv.put("store-feed", [upload, ...feed].slice(0, STORE_FEED_KEPT));
+    log("store-published", { app: did, build: upload.build, hash: upload.hash.slice(0, 16) });
+    return upload;
+  }
+
   /**
    * The store is full: deletes the lowest builds no LiveWorker of the app
    * runs or waits to approve (each one, in Trash too, is asked), down to
@@ -864,6 +890,8 @@ export class AppStore extends DurableObject<Env> {
         );
         for (const h of hashes.flat()) inUse.add(h);
       }
+      // The App Store's feed lists these.
+      for (const u of this.published()) inUse.add(u.hash);
     } catch (e) {
       log("bundle-prune-error", { app: did, message: e instanceof Error ? e.message : String(e) });
       return;
@@ -886,10 +914,11 @@ export class AppStore extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const did = url.searchParams.get("did") ?? "";
-    if (request.method === "POST" && url.pathname === "/put") {
+    if (request.method === "POST" && (url.pathname === "/put" || url.pathname === "/publish")) {
       const bytes = await readRequestCapped(request, MAX_BUNDLE_BYTES);
       if (!bytes) return fail("too-big", "The bundle is over 32 MB.", 413);
       try {
+        if (url.pathname === "/publish") return json(await this.publish(bytes, did, Number(url.searchParams.get("floor")) || 0));
         const record = await this.put(bytes, did);
         return json({ hash: record.bundleHash, version: record.version, build: record.build });
       } catch (e) {
@@ -3836,6 +3865,11 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     return this.ctx.exports.SignInRenewals.getByName("host").put(id, value);
   }
 
+  /** An app's builds uploaded to the App Store, newest first: the dashboard lists them in the app's feed. */
+  storeFeed(did: string): Promise<Upload[]> {
+    return this.ctx.exports.AppStore.getByName(did).published();
+  }
+
   /** The person a verified accounts token names, with the name and avatar it carries. */
   async #person(request: Request): Promise<({ sub: string; handle?: string } & Profile) | undefined> {
     const auth = request.headers.get("authorization");
@@ -4026,6 +4060,20 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         );
       }
       return fail("method", "Not allowed.", 405);
+    }
+    // An App Store upload, from the dashboard with the committed feed's newest build: the signature is the credential.
+    const upload = /^\/store\/([^/]+)$/.exec(path);
+    if (upload && request.method === "POST") {
+      const did = decodeURIComponent(upload[1]);
+      if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
+      const floor = Number(request.headers.get(COMMITTED_BUILD)) || 0;
+      return this.ctx.exports.AppStore.getByName(did).fetch(
+        new Request(`https://store/publish?did=${encodeURIComponent(did)}&floor=${floor}`, {
+          method: "POST",
+          body: request.body,
+          headers: { "content-length": request.headers.get("content-length") ?? "" },
+        }),
+      );
     }
     // An app server's secrets: the publisher's signature is the credential (cloud/secrets.ts).
     const sec = /^\/secrets\/([^/]+)$/.exec(path);
