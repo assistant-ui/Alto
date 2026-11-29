@@ -164,7 +164,7 @@ async function showList() {
               link(
                 `/b/${b.id}`,
                 { className: "row" },
-                el("span", { className: "row-title" }, b.title, b.pending ? el("span", { className: "count" }, b.pending === 1 ? "1 waits" : `${b.pending} wait`) : undefined),
+                el("span", { className: "row-title" }, b.title, b.pending ? el("span", { className: "count" }, b.pending === 1 ? "1 change" : `${b.pending} changes`) : undefined),
                 b.summary ? el("span", { className: "row-line" }, b.summary) : undefined,
                 el("span", { className: "row-meta" }, `Version ${b.version} · `, time(b.updated)),
               ),

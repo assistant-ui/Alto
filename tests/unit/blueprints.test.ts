@@ -216,6 +216,7 @@ describe("philosophies", () => {
     const file = await philosophy();
     const p = (await req(file, CLI, "POST", "/edits", { blueprint: "engineering-philosophy", text: PHILOSOPHY_2, reason: "Tighter", by: "builder" })).body.proposal;
     expect(p).toMatchObject({ status: "pending", via: "cli" });
+    expect((await req(file, HOST, "POST", "/edits", { blueprint: "engineering-philosophy", text: PHILOSOPHY_2, reason: "Again" })).body.error).toBe("duplicate");
     for (const as of [HOST, CLI, MCP_AS, { "x-appos-user": "ed", "x-appos-roles": "editor" }]) {
       for (const action of ["acknowledge", "reject", "comment"]) {
         const r = await req(file, as, "POST", `/proposals/${p.id}/${action}`, { revision: 1, text: "ok" });

@@ -507,6 +507,8 @@ export class Store {
     }
     if (kind === "spec" && merged === null) refuse(409, "conflict", `This was written against version ${base}, and version ${bp!.version} changed the same lines. Read it again and edit against version ${bp!.version}.`);
     if (this.#open(id) >= MAX_OPEN) refuse(429, "too-many", `${id} has ${MAX_OPEN} open proposals already: let Simon get through them, or revise one.`);
+    const [same] = this.#sql(`SELECT id FROM proposals WHERE blueprint = ? AND status IN ('pending', 'returned') AND text = ?`, id, text);
+    if (same) refuse(409, "duplicate", `#${same.id} proposes that text already: it waits for Simon.`);
     const [row] = this.#sql(
       `INSERT INTO proposals (blueprint, kind, base, text, reason, by, via, status, revision, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?) RETURNING *`,
       id,
