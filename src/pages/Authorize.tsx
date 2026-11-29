@@ -11,7 +11,7 @@ import { listApps } from "../lib/apps";
 
 interface Checked {
   request: string;
-  client: { id: string; name: string; kind: "cimd" | "dcr"; host?: string; url?: string; uri?: string; redirectHost: string; localhost: boolean };
+  client: { id: string; name: string; kind: "cimd" | "dcr" | "appos"; host?: string; url?: string; uri?: string; redirectHost: string; localhost: boolean };
   /** The file asked for; absent for a workspace. */
   file?: { name: string; app: string; owner: string; path: string };
   /** The person's own workspace, asked for instead of a file. */
@@ -173,7 +173,9 @@ export function Authorize() {
           <li>
             <span>Client</span>
             <span>
-              {req.client.kind === "cimd" ? (
+              {req.client.kind === "appos" ? (
+                <>appOS's own.</>
+              ) : req.client.kind === "cimd" ? (
                 <>
                   Published at <span className="consent-path">{req.client.url}</span>
                 </>
