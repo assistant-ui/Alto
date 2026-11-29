@@ -44,7 +44,7 @@ export async function startStub(app) {
     load: (id) => (id === "\0cloudflare:workers" ? "export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }" : null),
   };
 
-  let file;
+  let worker;
   let url;
   async function door(req, res, webhook) {
     const headers = new Headers();
@@ -59,7 +59,7 @@ export async function startStub(app) {
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(await Array.fromAsync(req));
     const gone = new AbortController();
     res.on("close", () => gone.abort());
-    const answer = await file.fetch(new Request(url + req.url, { method: req.method, headers, body, signal: gone.signal }));
+    const answer = await worker.fetch(new Request(url + req.url, { method: req.method, headers, body, signal: gone.signal }));
     res.writeHead(answer.status, Object.fromEntries(answer.headers));
     res.flushHeaders();
     if (answer.body) await pipeline(Readable.fromWeb(answer.body), res).catch(() => {});
@@ -88,8 +88,8 @@ export async function startStub(app) {
   const { backendModules } = await server.ssrLoadModule(join(repo, "cloud/runtime.ts"));
   const { durableSql } = await server.ssrLoadModule(join(repo, "tests/unit/durable-sql.ts"));
   modules = backendModules(`export * from ${JSON.stringify(entry)};`, [className]);
-  const Facet = (await server.ssrLoadModule("virtual:app-stub"))[className];
-  file = new Facet({ storage: { sql: durableSql(new DatabaseSync(":memory:")) } }, {});
+  const LiveWorker = (await server.ssrLoadModule("virtual:app-stub"))[className];
+  worker = new LiveWorker({ storage: { sql: durableSql(new DatabaseSync(":memory:")) } }, {});
 
   await server.listen();
   url = `http://127.0.0.1:${server.httpServer.address().port}`;
@@ -99,7 +99,7 @@ export async function startStub(app) {
     webhookUrl: async () => `${url}/__appos/h`,
     schedule: async () => `stub-${++schedules}`,
   };
-  file.__apposAttach(platform, { app: manifest.appos.did, owner: OWNER, version: "0", instance: { className, name: "stub", owner: OWNER }, origins: [url] });
+  worker.__apposAttach(platform, { app: manifest.appos.did, owner: OWNER, version: "0", instance: { className, name: "stub", owner: OWNER }, origins: [url] });
   return { url, close: () => server.close() };
 }
 
