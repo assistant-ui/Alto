@@ -71,9 +71,9 @@ version bump of this package.json from main):
 pnpm add @assistant-ui/appos
 ```
 
-It ships built (`dist/`, committed): the bundle verification and packing code
-it shares with appOS (`src/lib`) is bundled in. After changing either, run
-`pnpm host:build`; a unit test fails while `dist/` is out of date.
+It ships built: the bundle verification and packing code it shares with appOS
+(`src/lib`) is bundled into `dist/`. `pnpm host:build` writes it, and nothing
+in git holds it.
 
 ## Why this name and shape
 
