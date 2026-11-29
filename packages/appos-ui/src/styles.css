@@ -1,0 +1,250 @@
+/*
+ * appOS's look, as nomOS and the Board have it: Tailwind v4, the Geist type, and the tokens below (colors light and
+ * dark, type, layout, radii). An app imports this once from its own CSS (`@import "appos-ui/styles.css";`), and
+ * Tailwind finds the classes of this package's components (the @source below) and of the app's own files.
+ * Dark is the "dark" class appos-client puts on <html>, as the shell says.
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@source "./";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Radix's states as variants (shadcn's): data-open:, data-closed:, data-checked: and the rest. */
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-checked {
+  &:where([data-state="checked"]),
+  &:where([data-checked]:not([data-checked="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-unchecked {
+  &:where([data-state="unchecked"]),
+  &:where([data-unchecked]:not([data-unchecked="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-selected {
+  &:where([data-selected="true"]) {
+    @slot;
+  }
+}
+@custom-variant data-disabled {
+  &:where([data-disabled="true"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
+}
+
+@theme inline {
+  /* The sizes between Tailwind's (xs 12px, sm 14px, base 16px), font size only; new code uses the type tokens below.
+     cn.ts tells cn they're sizes. */
+  --text-11: 11px;
+  --text-13: 13px;
+  /*
+   * The layout tokens: one set for every screen, so margins, bars, rows and type line up across them. Values live in
+   * :root below (some change on a phone or under a finger); these names make them utilities: px-gutter, h-bar,
+   * h-subbar, min-h-row, min-h-item, h-control, rounded-control, text-body and so on.
+   *   gutter       a screen's side margin: 12px on a phone, 16px on a desk
+   *   gutter-read  a reading pane's margin once the pane is 48rem wide (its content capped at 48rem)
+   *   bar          every top bar and pane header (48px; 44px on a touch phone)
+   *   subbar       a column's header, a search row, a section header (40px)
+   *   row          a single-line list row (40px; 44px under a finger)
+   *   item         a menu item, or a bare icon you tap on a phone (28px; 44px under a finger)
+   *   control      a button, chip or icon button (28px; 36px under a finger); control-lg a primary one (36 / 44)
+   * Every touch size is one of these under a finger (36 or 44), not a size of its own.
+   */
+  --spacing-gutter: var(--gutter);
+  --spacing-gutter-read: 1.5rem;
+  --spacing-bar: var(--bar-h);
+  --spacing-subbar: 2.5rem;
+  --spacing-row: var(--row-h);
+  --spacing-item: var(--item-h);
+  --spacing-control: var(--control-h);
+  --spacing-control-lg: var(--control-lg-h);
+  /* Radii by role: a control (button, input, menu item), a surface (card, menu, popover, dialog), a bubble (a message,
+     a composer). Pills and avatars stay rounded-full. */
+  --radius-control: 8px;
+  --radius-surface: 10px;
+  --radius-bubble: 18px;
+  /* The type scale, by role, with its line height. Body is 15px on a phone (a text box under 16px zooms there anyway). */
+  --text-caption: 11px;
+  --text-caption--line-height: 16px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-body: var(--body-size);
+  --text-body--line-height: var(--body-leading);
+  /* Text read at length (a message, a document): body size, with room between lines (24px; 22px on a phone). */
+  --text-message: var(--body-size);
+  --text-message--line-height: var(--message-leading);
+  --text-title: 16px;
+  --text-title--line-height: 24px;
+  --text-title--font-weight: 600;
+  --text-heading: 20px;
+  --text-heading--line-height: 28px;
+  --text-heading--font-weight: 600;
+  --font-heading: var(--font-sans);
+  --font-sans: "Geist Variable", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-brand: var(--brand);
+  --color-sidebar: var(--sidebar);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* The layout tokens' values (named in @theme above). */
+:root {
+  --gutter: 1rem;
+  --row-h: 2.5rem;
+  --item-h: 1.75rem;
+  --control-h: 1.75rem;
+  --control-lg-h: 2.25rem;
+  --bar-h: 3rem;
+  --body-size: 14px;
+  --body-leading: 20px;
+  --message-leading: 24px;
+}
+@media (width < 48rem) {
+  :root {
+    --gutter: 0.75rem;
+    --body-size: 15px;
+    --body-leading: 22px;
+    --message-leading: 22px;
+  }
+}
+/* A touch phone: every top bar is one 44px row, as an iOS app's, its buttons 44px targets filling it. */
+@media (pointer: coarse) and (width < 48rem) {
+  :root {
+    --bar-h: 2.75rem;
+  }
+}
+@media (pointer: coarse) {
+  :root {
+    --row-h: 2.75rem;
+    --item-h: 2.75rem;
+    --control-h: 2.25rem;
+    --control-lg-h: 2.75rem;
+  }
+}
+
+:root {
+  /* The violet of appOS's and nomOS's marks; used sparingly. */
+  --brand: oklch(0.51 0.23 279);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --radius: 0.625rem;
+  /* The canvas surfaces float over (they separate by tint, not lines). */
+  --sidebar: oklch(0.955 0.003 280);
+}
+
+.dark {
+  --brand: oklch(0.7 0.16 281);
+  --background: oklch(0.178 0.002 280);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.215 0.002 280);
+  --popover: oklch(0.225 0.002 280);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --sidebar: oklch(0.135 0.002 280);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    /* Thin, quiet scrollbars that take the theme's border color. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}
+
+/* A surface on the canvas: lifted by tint and a soft shadow, no outline. */
+@utility surface {
+  background-color: var(--background);
+  box-shadow: 0 1px 2px oklch(0 0 0 / 4%), 0 2px 8px -2px oklch(0 0 0 / 5%);
+  @variant dark {
+    box-shadow: 0 1px 2px oklch(0 0 0 / 30%), 0 4px 16px -4px oklch(0 0 0 / 40%);
+  }
+}
