@@ -404,7 +404,10 @@ test("a push up to the limit CodeStorage takes, past 100 MB, goes through within
   console.log(`push of ${(pack / 1e6).toFixed(1)} MB: workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`);
   // This is all of workerd (SQLite, the platform's side of the stream, the allocator). The pack streams into storage
   // and is indexed from there, so it grows by far less than the pack: held whole, a 23 MB push took it up 130 MB.
-  expect(m.grew, `workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`).toBeLessThan(96);
+  // On Linux (CI) it grows about 20 MB, so 96 MB is the limit. macOS's workerd grows 91 to 121 MB here (Nov 30), so it
+  // gets 160 MB: still far under a 100 MB pack held whole.
+  const limit = process.platform === "darwin" ? 160 : 96;
+  expect(m.grew, `workerd grew from ${m.before.toFixed(0)} MB to ${m.peak.toFixed(0)} MB`).toBeLessThan(limit);
   // One more commit whose pack is past the limit (not past what the platform lets through): refused, and main stays
   // where it was.
   const pushed = git(a, "rev-parse", "HEAD").trim();
