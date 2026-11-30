@@ -512,7 +512,12 @@ test("the shell's New warns before an app that wants a server makes a file on a 
   const here1 = (await reply) as { actor: string };
   expect(here1.actor).toMatch(/^mini\.test-Probe-new/);
 
-  // The next New starts there (where the last one went); Create on server makes it on the cloud, at its top.
+  // The next New starts there (where the last one went); Create on server makes it on the cloud, at its top. The
+  // cloud's listing comes late: until it says the cloud is signed in, Create on server waits rather than pick box.test.
+  await page.route("**/api/cloud/actors", async (route) => {
+    await new Promise((r) => setTimeout(r, 1_500));
+    await route.continue();
+  });
   reply = askPicker(page, false, undefined, "appos:files-new");
   await expect(here(dialog)).toHaveText("mini.test");
   await dialog.getByRole("button", { name: "Create on server" }).click();

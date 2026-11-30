@@ -255,7 +255,10 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
   // appos.placement "server" and a device picked: a warning, and Create on server (the default) or Create here anyway.
   const servers = hosts.filter((h) => isServerHost(h) && (h !== CLOUD || !!tree?.signedIn));
   const warn = mode === "new" && app?.placement === "server" && place !== null && !isServerHost(place.host);
-  const server = warn ? servers[0] : undefined;
+  // The cloud counts as a server once its listing says it's signed in. Until then no server is picked (Create on server
+  // waits), or a quick click would make the file on another server.
+  const pending = warn && tree === null && hosts.includes(CLOUD);
+  const server = warn && !pending ? servers[0] : undefined;
   const device = place && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(place.host) ? "this device" : hostLabel(place?.host ?? "");
   /** Create on server: the location switches to the server (where this app's last file there went, else its top), and the file is made there. */
   const createOnServer = () => {
@@ -424,6 +427,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
           className="picker-fields"
           onSubmit={(e) => {
             e.preventDefault();
+            if (pending) return;
             if (server) createOnServer();
             else void create();
           }}
@@ -570,8 +574,8 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
             Cancel
           </button>
           {mode === "new" ? (
-            <button type="button" disabled={busy || !app || !place} onClick={() => (server ? createOnServer() : void create())}>
-              {busy && !making ? "Creating…" : server ? "Create on server" : "Create"}
+            <button type="button" disabled={busy || !app || !place || pending} onClick={() => (server ? createOnServer() : void create())}>
+              {busy && !making ? "Creating…" : server || pending ? "Create on server" : "Create"}
             </button>
           ) : (
             multiple && (
