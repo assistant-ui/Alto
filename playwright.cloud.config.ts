@@ -120,6 +120,8 @@ export default defineConfig({
     { name: "live", grep: /@live/ },
   ],
   // Playwright starts these one at a time, each once the one before answers.
+  // Every build a test runs passes --bypass-lock: Vite 8.4 refuses to build a config while another build of it runs
+  // in the project, and these builds (and the specs' app builds) each write their own folder, so they may.
   webServer: [
     {
       command: "node tests/cloud/mock-accounts.ts",
@@ -128,7 +130,7 @@ export default defineConfig({
     },
     // The dashboard first, so the cloud's readiness check can go through it (and the cloud's STORE_FILES binding finds it).
     {
-      command: `VITE_APPOS_SANDBOX_PORT=${ports.sandbox} pnpm exec vite build --outDir ${dashboardBuild} --emptyOutDir --logLevel warn && pnpm exec wrangler dev -c ${testConfig("wrangler.dashboard.jsonc", "dashboard.json", dashboardBuild)} ${wranglerDev(ports.dashboard, ports.dashboardInspector)}`,
+      command: `VITE_APPOS_SANDBOX_PORT=${ports.sandbox} pnpm exec vite build --bypass-lock --outDir ${dashboardBuild} --emptyOutDir --logLevel warn && pnpm exec wrangler dev -c ${testConfig("wrangler.dashboard.jsonc", "dashboard.json", dashboardBuild)} ${wranglerDev(ports.dashboard, ports.dashboardInspector)}`,
       url: `${dashboard}/`,
       env,
       reuseExistingServer: true,
@@ -136,7 +138,7 @@ export default defineConfig({
     },
     {
       // The sandbox's two builds (package.json sandbox:build), into this run's folder.
-      command: `pnpm exec vite build -c sandbox/vite.config.ts --outDir ${sandboxBuild} --emptyOutDir && pnpm exec vite build -c sandbox/vite.sw.config.ts --outDir ${sandboxBuild} && pnpm exec wrangler dev -c ${testConfig("sandbox/wrangler.jsonc", "sandbox.json", sandboxBuild)} -c ${testConfig("cloud/wrangler.jsonc", "cloud.json")} ${wranglerDev(ports.sandbox, ports.sandboxInspector)} --define 'import.meta.env.VITE_APPOS_TEST_PARENTS:${JSON.stringify(parents)}'`,
+      command: `pnpm exec vite build --bypass-lock -c sandbox/vite.config.ts --outDir ${sandboxBuild} --emptyOutDir && pnpm exec vite build --bypass-lock -c sandbox/vite.sw.config.ts --outDir ${sandboxBuild} && pnpm exec wrangler dev -c ${testConfig("sandbox/wrangler.jsonc", "sandbox.json", sandboxBuild)} -c ${testConfig("cloud/wrangler.jsonc", "cloud.json")} ${wranglerDev(ports.sandbox, ports.sandboxInspector)} --define 'import.meta.env.VITE_APPOS_TEST_PARENTS:${JSON.stringify(parents)}'`,
       // Ready when the dashboard reaches it: the cloud's own 401 for a signed-out token request (503 until then).
       url: `${dashboard}/api/cloud/token`,
       env: { ...env, VITE_APPOS_TEST_PARENTS: parents },

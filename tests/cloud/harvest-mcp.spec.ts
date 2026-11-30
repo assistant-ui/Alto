@@ -22,7 +22,7 @@ test.beforeAll(() => {
   // The real backend module, built as the app's publish builds it.
   const built = join(dir, "dist");
   const env = { ...process.env, INIT_CWD: repoRoot, APPOS_HARVEST_VERSION: "0.0.0", APPOS_HARVEST_BUILD: "1", APPOS_HARVEST_OUT: built };
-  execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/harvest/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
+  execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "--bypass-lock", "-c", "apps/harvest/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
   backend = readFileSync(join(built, "backend.js"), "utf8");
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));

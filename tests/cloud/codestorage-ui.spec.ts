@@ -25,7 +25,7 @@ test.beforeAll(() => {
   // Its own build folder: other suites build the app at the same time.
   const built = join(dir, "dist");
   const env = { ...process.env, INIT_CWD: repoRoot, APPOS_CODESTORAGE_DID: did, APPOS_CODESTORAGE_VERSION: "0.0.2", APPOS_CODESTORAGE_BUILD: "2", APPOS_CODESTORAGE_OUT: built };
-  execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/codestorage/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
+  execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "--bypass-lock", "-c", "apps/codestorage/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
   const out = join(dir, "codestorage.swbn");
   execFileSync(process.execPath, [join(repoRoot, "scripts/appos.mjs"), "sign", built, "--key", key, "--out", out, "--no-build"], { cwd: repoRoot, env });
   bundle = readFileSync(out);

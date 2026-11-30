@@ -22,7 +22,7 @@ test.beforeAll(() => {
   // Its own build folder: other suites build the app at the same time.
   const built = join(dir, "dist");
   const env = { ...process.env, INIT_CWD: repoRoot, APPOS_HARVEST_DID: did, APPOS_HARVEST_VERSION: "0.0.4", APPOS_HARVEST_BUILD: "4", APPOS_HARVEST_OUT: built };
-  execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/harvest/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
+  execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "--bypass-lock", "-c", "apps/harvest/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
   const out = join(dir, "harvest.swbn");
   execFileSync(process.execPath, [join(repoRoot, "scripts/appos.mjs"), "sign", built, "--key", key, "--out", out, "--no-build"], { cwd: repoRoot, env });
   bundle = readFileSync(out);

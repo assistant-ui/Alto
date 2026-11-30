@@ -47,7 +47,7 @@ async function runSigner(): Promise<Signer> {
 
 test.beforeAll(async () => {
   dist = mkdtempSync(join(tmpdir(), "appos-draw-"));
-  execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "--config", "examples/draw/vite.config.ts", "--logLevel", "warn"], {
+  execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "--bypass-lock", "--config", "examples/draw/vite.config.ts", "--logLevel", "warn"], {
     cwd: ROOT,
     env: { ...process.env, APPOS_DRAW_OUT: dist },
     stdio: "inherit",

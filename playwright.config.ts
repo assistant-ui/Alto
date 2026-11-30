@@ -49,7 +49,7 @@ export default defineConfig({
     },
     {
       // Its own outDir: the update test rewrites its sw.js.
-      command: `pnpm exec vite build --outDir dist-e2e --emptyOutDir && pnpm exec vite preview --outDir dist-e2e --port ${previewPort} --strictPort`,
+      command: `pnpm exec vite build --bypass-lock --outDir dist-e2e --emptyOutDir && pnpm exec vite preview --outDir dist-e2e --port ${previewPort} --strictPort`,
       env: { VITE_APPOS_SANDBOX_PORT: String(sandboxPort) },
       url: `http://localhost:${previewPort}/manifest.webmanifest`,
       reuseExistingServer: true,
