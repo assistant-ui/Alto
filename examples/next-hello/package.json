@@ -9,13 +9,13 @@
     "start": "next start"
   },
   "dependencies": {
-    "ai": "7.0.181",
+    "ai": "7.0.183",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "typescript": "7.0.2"
   }
 }

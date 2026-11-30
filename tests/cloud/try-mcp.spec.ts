@@ -33,7 +33,7 @@ test("calls an app's MCP tools by hand", async () => {
   let backend: string;
   try {
     const env = { ...process.env, INIT_CWD: repoRoot, [`APPOS_${name.toUpperCase()}_VERSION`]: "0.0.0", [`APPOS_${name.toUpperCase()}_BUILD`]: "1", [`APPOS_${name.toUpperCase()}_OUT`]: dir };
-    execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "-c", `apps/${name}/vite.config.ts`, "--logLevel", "warn"], { cwd: repoRoot, env });
+    execFileSync(process.execPath, [join(repoRoot, "node_modules/vite/bin/vite.js"), "build", "--bypass-lock", "-c", `apps/${name}/vite.config.ts`, "--logLevel", "warn"], { cwd: repoRoot, env });
     backend = readFileSync(join(dir, "backend.js"), "utf8");
   } finally {
     rmSync(dir, { recursive: true, force: true });

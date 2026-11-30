@@ -67,7 +67,7 @@ function buildDocs(dir: string) {
   const did = /did:key:\S+/.exec(keygen)![0];
   const built = join(dir, "dist");
   const env = { ...process.env, INIT_CWD: ROOT, APPOS_DOCS_DID: did, APPOS_DOCS_VERSION: "0.0.1", APPOS_DOCS_BUILD: "1" };
-  execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/docs/vite.config.ts", "--outDir", built, "--emptyOutDir", "--logLevel", "warn"], { cwd: ROOT, env });
+  execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "--bypass-lock", "-c", "apps/docs/vite.config.ts", "--outDir", built, "--emptyOutDir", "--logLevel", "warn"], { cwd: ROOT, env });
   const out = join(dir, "docs.swbn");
   execFileSync(process.execPath, [join(ROOT, "scripts/appos.mjs"), "sign", built, "--key", key, "--out", out, "--no-build"], { cwd: ROOT, env });
   return readFileSync(out);

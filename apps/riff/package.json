@@ -10,11 +10,11 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "ai": "7.0.181",
+    "ai": "7.0.183",
     "appos-client": "workspace:*",
     "appos-ui": "workspace:*",
     "class-variance-authority": "0.7.1",
-    "lucide-react": "1.79.0",
+    "lucide-react": "1.82.0",
     "motion": "14.14.0",
     "radix-ui": "1.8.1",
     "react": "19.3.1",
@@ -23,11 +23,11 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.3.8"
+    "vite": "8.4.0"
   }
 }

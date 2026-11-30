@@ -21,7 +21,7 @@ test.beforeAll(() => {
   // Its own build folder: another worker (--repeat-each) builds the app at the same time with its own DID.
   const built = join(dir, "dist");
   const env = { ...process.env, INIT_CWD: repo, APPOS_FILES_DID: did, APPOS_FILES_VERSION: "0.0.1", APPOS_FILES_BUILD: "1", APPOS_FILES_OUT: built };
-  execFileSync(process.execPath, [join(repo, "node_modules/vite/bin/vite.js"), "build", "-c", "apps/files/vite.config.ts", "--logLevel", "warn"], { cwd: repo, env });
+  execFileSync(process.execPath, [join(repo, "node_modules/vite/bin/vite.js"), "build", "--bypass-lock", "-c", "apps/files/vite.config.ts", "--logLevel", "warn"], { cwd: repo, env });
   const out = join(dir, "files.swbn");
   execFileSync(process.execPath, [join(repo, "scripts/appos.mjs"), "sign", built, "--key", key, "--out", out, "--no-build"], { cwd: repo, env });
   bundle = readFileSync(out);

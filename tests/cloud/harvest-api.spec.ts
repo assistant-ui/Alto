@@ -22,8 +22,8 @@ test.beforeAll(() => {
   const built = join(dir, "dist");
   const env = { ...process.env, INIT_CWD: repoRoot, APPOS_HARVEST_VERSION: "0.0.0", APPOS_HARVEST_BUILD: "1", APPOS_HARVEST_OUT: built };
   const vite = join(repoRoot, "node_modules/vite/bin/vite.js");
-  execFileSync(process.execPath, [vite, "build", "-c", "apps/harvest/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
-  execFileSync(process.execPath, [vite, "build", "-c", "apps/harvest/cli/vite.config.ts"], { cwd: repoRoot });
+  execFileSync(process.execPath, [vite, "build", "--bypass-lock", "-c", "apps/harvest/vite.config.ts", "--logLevel", "warn"], { cwd: repoRoot, env });
+  execFileSync(process.execPath, [vite, "build", "--bypass-lock", "-c", "apps/harvest/cli/vite.config.ts"], { cwd: repoRoot });
   backend = readFileSync(join(built, "backend.js"), "utf8");
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
