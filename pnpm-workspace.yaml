@@ -16,9 +16,7 @@ allowBuilds:
 # hijacked release has time to be caught first. A version needed sooner goes in
 # minimumReleaseAgeExclude as name@version.
 minimumReleaseAge: 4320
-# toolport 0.2.0 (Nov 27) can go after Nov 30; statewire 0.33 and @statewire/cloudflare 0.9 (Nov 29: the caller's
-# identity is a string) after Dec 2.
+# statewire 0.33 and @statewire/cloudflare 0.9 (Nov 29: the caller's identity is a string) can go after Dec 2.
 minimumReleaseAgeExclude:
-  - toolport@0.2.0
   - statewire@0.33.0
   - "@statewire/cloudflare@0.9.0"
