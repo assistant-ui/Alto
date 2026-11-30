@@ -9,6 +9,7 @@ import { expect, test } from "@playwright/test";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -390,13 +391,15 @@ test("a push up to the limit CodeStorage takes, past 100 MB, goes through within
   const a = join(dir, `big-${uniq()}`);
   git(dir, "init", "-q", a);
   // Random files (they don't compress, so the pack is their size): one 4 MB file, the rest in 256 KB files.
-  const fill = (prefix: string, bytes: number) => {
-    writeFileSync(join(a, `${prefix}-big.bin`), randomBytes(4 * MB));
-    for (let i = 0; i < (bytes - 4 * MB) / (256 * 1024); i++) writeFileSync(join(a, `${prefix}-${i}.bin`), randomBytes(256 * 1024));
-    git(a, "add", ".");
-    git(a, "commit", "-qm", prefix);
+  // Written and committed without blocking this process: wrangler dev closes a connection idle for 15 s, and a fetch
+  // after 15 s of blocking work goes out on the pooled socket before its close is seen ("other side closed").
+  const fill = async (prefix: string, bytes: number) => {
+    await writeFile(join(a, `${prefix}-big.bin`), randomBytes(4 * MB));
+    for (let i = 0; i < (bytes - 4 * MB) / (256 * 1024); i++) await writeFile(join(a, `${prefix}-${i}.bin`), randomBytes(256 * 1024));
+    await run("git", ["add", "."], { cwd: a, env: GIT_ENV });
+    await run("git", ["commit", "-qm", prefix], { cwd: a, env: GIT_ENV });
   };
-  fill("near", GIT_PUSH_MAX - MB);
+  await fill("near", GIT_PUSH_MAX - MB);
   const pack = execFileSync("git", ["pack-objects", "--revs", "--stdout", "-q"], { cwd: a, env: GIT_ENV, input: "HEAD\n", maxBuffer: 256 * MB }).byteLength;
   expect(pack, "what the push carries").toBeGreaterThan(100_000_000);
   const m = await memoryDuring(() => run("git", ["-c", "credential.helper=", "push", "-q", remote, "main"], { cwd: a, env: GIT_ENV, maxBuffer: 64 * MB }));
@@ -411,7 +414,13 @@ test("a push up to the limit CodeStorage takes, past 100 MB, goes through within
   // One more commit whose pack is past the limit (not past what the platform lets through): refused, and main stays
   // where it was.
   const pushed = git(a, "rev-parse", "HEAD").trim();
-  fill("past", GIT_PUSH_MAX + MB / 2);
-  expect(gitFails(a, "push", remote, "main")).toContain(`remote unpack failed: this push is over ${GIT_PUSH_MAX / MB} MB, the most one may bring here: push fewer commits at a time`);
+  await fill("past", GIT_PUSH_MAX + MB / 2);
+  const refused = await run("git", ["-c", "credential.helper=", "push", remote, "main"], { cwd: a, env: GIT_ENV, maxBuffer: 64 * MB }).then(
+    () => {
+      throw new Error("The push past the limit went through.");
+    },
+    (e: { stdout: string; stderr: string }) => `${e.stdout}${e.stderr}`,
+  );
+  expect(refused).toContain(`remote unpack failed: this push is over ${GIT_PUSH_MAX / MB} MB, the most one may bring here: push fewer commits at a time`);
   expect((await owner.json(`${repo}/api/refs`)).body.branches.main).toBe(pushed);
 });
