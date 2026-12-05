@@ -79,7 +79,7 @@ pnpm appos dev examples/todo
 
 ## Instructions for Codex or Claude Code
 
-Paste this into the agent, with your dashboard's URL:
+One agent with these tools is enough for a whole app: in our tests, splitting the work across agents or adding planner and reviewer passes cost more and did no better. Paste this into the agent, with your dashboard's URL:
 
 ```
 You can build and install apps in my appOS at $APPOS_URL.
@@ -112,6 +112,9 @@ To iterate live instead, use the appOS MCP server ($APPOS_URL/__appos/mcp,
 header Authorization: Bearer $APPOS_TOKEN): create_dev_app, write_file,
 open_app, get_app_logs to check for errors, then promote_dev_app to put it
 on the home screen. The appOS page must be open in a browser for tools to run.
+
+Build the whole app yourself, as one agent with these tools: don't split it
+across parallel agents or add a separate planner or reviewer pass.
 ```
 
 ## Tools

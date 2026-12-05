@@ -4,6 +4,10 @@
 
 A PHILOSOPHY.md is Simon's approved intent for the code in its folder: what it's for, what it's not, and the tradeoffs. Read the nearest one before changing an area. Don't edit it; propose changes to Simon.
 
+## One agent per task
+
+Do a task as one agent with your tools: read, change, run the checks, fix. Don't split it across parallel agents or add a separate planner or reviewer pass; a sub-agent for side work that runs on its own (a broad search, a long test run) is fine. In our benchmark, a 2,000-line TypeScript-to-Rust port checked against 600 hidden scenarios, one agent with its tools passed every test as fast as any team of agents, at half the cost.
+
 ## Checking an app's page
 
 To see an app's page live or screenshot it (Blueprints, Harvest), run `pnpm app:stub <app>`: it serves the page against the app's own LiveWorker in memory, with no appOS shell or cloud. scripts/app-stub.mjs says how to act as an agent under the page.
