@@ -61,7 +61,10 @@ WORKDIR /work
 FROM sandbox AS cloud
 COPY dist/bakeoff-runner.mjs firewall.sh /opt/bakeoff/
 ENV XDG_CONFIG_HOME=/data/config BAKEOFF_HOME=/var/lib/bakeoff
-RUN mkdir -m 700 /data && mkdir -p /var/lib/bakeoff \
+# tini is the container's first process: it reaps what a run leaves behind when its slot's processes are killed, which
+# the runner (a child of it) can't, so they don't pile up as zombies.
+RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/* \
+  && mkdir -m 700 /data && mkdir -p /var/lib/bakeoff \
   && for slot in 1 2 3 4 5 6 7 8; do useradd --no-create-home --shell /usr/sbin/nologin --uid $((2000 + slot)) "bakeoff$slot"; done
 VOLUME /data
-ENTRYPOINT ["/bin/bash", "-c", "bash /opt/bakeoff/firewall.sh && exec node /opt/bakeoff/bakeoff-runner.mjs \"$@\"", "bakeoff-runner"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/bin/bash", "-c", "bash /opt/bakeoff/firewall.sh && exec node /opt/bakeoff/bakeoff-runner.mjs \"$@\"", "bakeoff-runner"]
