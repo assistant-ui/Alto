@@ -24,9 +24,9 @@ function Layout({ toolbar, left, right, children, sheet, isPhone }: { toolbar: R
     <div className="flex h-dvh flex-col overflow-hidden bg-panel text-[12px] text-fg">
       {toolbar}
       <div className="relative flex min-h-0 flex-1">
-        {!isPhone && <aside className="w-60 shrink-0 border-r border-line bg-panel">{left}</aside>}
+        {!isPhone && <aside aria-label="Layers" className="w-60 shrink-0 border-r border-line bg-panel">{left}</aside>}
         <main className="relative min-w-0 flex-1">{children}</main>
-        {!isPhone && <aside className="w-60 shrink-0 border-l border-line bg-panel">{right}</aside>}
+        {!isPhone && <aside aria-label="Properties" className="w-60 shrink-0 border-l border-line bg-panel">{right}</aside>}
         {sheet}
       </div>
     </div>
@@ -48,7 +48,7 @@ function StaticToolbar() {
   return (
     <header className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line bg-panel px-2.5">
       <Icon name="logo" className="text-mark" />
-      <span className="text-[12px] font-semibold">Frame</span>
+      <h1 className="text-[12px] font-semibold">Frame</h1>
     </header>
   );
 }
@@ -154,7 +154,7 @@ export function Problem({ title, text, children }: { title: string; text: string
     <Layout isPhone={isPhone} toolbar={<StaticToolbar />} left={empty} right={empty}>
       <div className="flex h-full items-center justify-center bg-canvas p-6">
         <div role="alert" className="w-full max-w-sm rounded-xl border border-line bg-panel p-5 shadow-sm">
-          <h1 className="text-[13px] font-semibold">{title}</h1>
+          <h2 className="text-[13px] font-semibold">{title}</h2>
           <p className="mt-1.5 text-[12px] text-dim">{text}</p>
           {children && <div className="mt-4 flex gap-2">{children}</div>}
         </div>
