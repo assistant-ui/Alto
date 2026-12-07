@@ -14,10 +14,12 @@ appos.setName("Frame");
 
 async function page(): Promise<ReactNode> {
   const { id, actor } = await currentFile();
-  if (!actor) return <App storage={fileStorage(id)} backup={(json) => keepUnreadable(id, json)} />;
   try {
+    // A share link's LiveWorker is joined with the link's key first (launched()); opening it before that is refused.
+    const worker = (await appos.liveWorkers.launched()) ?? (actor ? await appos.liveWorkers.open(actor) : undefined);
+    if (!worker) return <App storage={fileStorage(id)} backup={(json) => keepUnreadable(id, json)} />;
     // The viewport is this device's, kept beside the file's id so it goes when the file does.
-    return <SharedFile worker={await appos.liveWorkers.open(actor)} viewport={fileStorage(`${id}:viewport`)} />;
+    return <SharedFile worker={worker} viewport={fileStorage(`${id}:viewport`)} />;
   } catch (error) {
     console.error("[frame] couldn't open the shared file:", error);
     return <Problem title="This design can't be opened" text={error instanceof CloudError || error instanceof Error ? error.message : String(error)} />;
