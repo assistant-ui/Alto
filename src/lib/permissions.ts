@@ -12,7 +12,7 @@ import { META, req, store } from "./db";
 import { setLimit } from "./ai-budget";
 import type { SpendLimit } from "./ai-spend";
 
-export type Capability = "ai" | "microphone" | "github";
+export type Capability = "ai" | "microphone" | "github" | "atproto";
 export type Grant = "granted" | "denied";
 export type Grants = Partial<Record<Capability, Grant>>;
 
@@ -32,6 +32,11 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
     ask: "wants to use your GitHub",
     detail:
       "appOS makes GitHub calls for it as you: it can read the repositories, pull requests and issues your GitHub account can see. It never sees your GitHub sign-in.",
+  },
+  atproto: {
+    label: "Atmosphere account",
+    ask: "wants to publish to your Atmosphere account",
+    detail: "Anyone can see what it publishes. appOS writes for it as you, only to the kinds of records it names. It never sees your sign-in.",
   },
 };
 
@@ -120,9 +125,10 @@ export function requestPermission(
   const p = (async () => {
     const grant = (await grantsOf(did))[cap];
     if (grant) return grant === "granted";
-    // GitHub's decisions live in the account (src/lib/github-account.ts): one made on another device holds here too.
-    if (cap === "github") {
-      const known = await (await import("./github-account")).accountGithubGrant(did);
+    // GitHub's and the Atmosphere account's decisions live in the account (src/lib/github-account.ts,
+    // src/lib/atproto-account.ts): one made on another device holds here too.
+    if (cap === "github" || cap === "atproto") {
+      const known = cap === "github" ? await (await import("./github-account")).accountGithubGrant(did) : await (await import("./atproto-account")).accountAtprotoGrant(did);
       if (known) {
         await setGrant(did, cap, known);
         return known === "granted";
@@ -158,10 +164,12 @@ export interface SetupNotice {
   appName: string;
   icon?: string;
   appKey: string;
-  /** What to set up: AI (the default), or GitHub (connect it, signed in). */
-  kind?: "github";
-  /** GitHub: appOS isn't signed in, so there is nothing to connect it to yet. */
+  /** What to set up: AI (the default), or a service to connect, signed in: GitHub or the Atmosphere account. */
+  kind?: "github" | "atproto";
+  /** A service: appOS isn't signed in, so there is nothing to connect it to yet. */
   signedOut?: boolean;
+  /** The Atmosphere account is connected, but its sign-in doesn't allow what this app was allowed yet. */
+  more?: boolean;
 }
 
 let setup: SetupNotice | undefined;
@@ -176,10 +184,13 @@ export function askToSetUpAi(app: { name: string; icon?: string; key: string }) 
   changed();
 }
 
-/** "PR Summaries wants to use your GitHub. Connect GitHub in Settings." An app's GitHub call found none connected. */
-export function askToConnectGithub(app: { name: string; icon?: string; key: string }, signedOut = false) {
+/**
+ * "PR Summaries wants to use your GitHub. Connect GitHub in Settings." An app's call found the service not connected
+ * (or, for the Atmosphere account, connected without enough allowed: `more`).
+ */
+export function askToConnect(app: { name: string; icon?: string; key: string }, kind: "github" | "atproto", opts: { signedOut?: boolean; more?: boolean } = {}) {
   if (setup) return;
-  setup = { appName: app.name, icon: app.icon, appKey: app.key, kind: "github", ...(signedOut ? { signedOut } : {}) };
+  setup = { appName: app.name, icon: app.icon, appKey: app.key, kind, ...(opts.signedOut ? { signedOut: true } : {}), ...(opts.more ? { more: true } : {}) };
   changed();
 }
 

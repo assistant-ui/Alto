@@ -33,6 +33,29 @@ The first call asks: "Markdown wants to publish to your Atmosphere account. Anyo
 
 Once allowed, the app may write whenever it calls. Good practice is to write on an explicit action the user takes (a Publish button), and to say what will be public before they take it. appOS doesn't enforce that.
 
+```js
+await appos.permissions.request("atproto"); // "granted" | "denied"
+```
+
+## From the app's page
+
+```js
+import { appos } from "appos-client";
+
+const me = await appos.atproto.whoami(); // { did, handle? } | null
+const { uri } = await appos.atproto.createRecord({
+  collection: "site.standard.document",
+  record: { $type: "site.standard.document", title: "Hello", publishedAt: new Date().toISOString() },
+});
+const { blob } = await appos.atproto.uploadBlob(file); // a File's own type, if the manifest declares it
+
+const off = appos.atproto.onChange(() => refresh()); // connected, disconnected, or allowed differently
+```
+
+- The same calls as a LiveWorker's (below): `whoami`, `getRecord`, `listRecords`, `createRecord`, `putRecord`, `deleteRecord`, `uploadBlob`, `fetchHandler` and `agent()`, as the person using the page.
+- The first call asks the person, and offers Connect when their account isn't connected yet, or when its sign-in doesn't allow what they just allowed this app (`more-scope`).
+- `onChange(fn)` runs when the connected account or this app's grant changes; it answers a function that stops it.
+
 ## From a LiveWorker
 
 ```js

@@ -8,7 +8,7 @@ import { AGENT_NAME } from "./auth";
 
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "20";
+export const RUNTIME_VERSION = "21";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -218,7 +218,7 @@ function makeAtproto(platform) {
     },
     /** Uploads a blob of a type the manifest declares: { blob }, the ref a record points to. */
     async uploadBlob(bytes, mimeType) {
-      const res = await fetchHandler("/xrpc/com.atproto.repo.uploadBlob", { method: "POST", headers: { "content-type": String(mimeType) }, body: bytes });
+      const res = await fetchHandler("/xrpc/com.atproto.repo.uploadBlob", { method: "POST", headers: { "content-type": mimeType ? String(mimeType) : "application/octet-stream" }, body: bytes });
       const out = await res.json().catch(() => ({}));
       if (!res.ok) throw Object.assign(codedError(typeof out.error === "string" ? out.error : "xrpc", typeof out.message === "string" ? out.message : "The PDS answered " + res.status + " for uploadBlob."), { status: res.status });
       return out;

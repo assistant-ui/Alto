@@ -12,6 +12,7 @@ import {
   type SetupNotice,
 } from "../lib/permissions";
 import { OPEN_SETTINGS } from "../lib/sandbox";
+import { startAtprotoConnect } from "../lib/atproto-account";
 import { answerOwnerPrompt, currentOwnerPrompt, onOwnerPrompts, type OwnerPrompt } from "../lib/owner-prompts";
 import { answerInstallPrompt, currentInstallPrompt, onInstallPrompts, type InstallPrompt } from "../lib/app-install";
 import { gb } from "../../cloud/blobs";
@@ -47,16 +48,44 @@ export function PermissionPrompts() {
   );
 }
 
+/** What the setup notice says for each thing to set up: its title, its words, and its button. */
+function setupWords(notice: SetupNotice): { title: string; body: string; action: string } {
+  if (notice.kind === "github") {
+    return {
+      title: "your GitHub",
+      body: notice.signedOut
+        ? "GitHub works through your appOS account. Sign in to appOS, connect GitHub in Settings → GitHub, then try again."
+        : "GitHub isn't connected yet. Connect it in Settings → GitHub, then try again.",
+      action: "Connect GitHub",
+    };
+  }
+  if (notice.kind === "atproto") {
+    return {
+      title: "your Atmosphere account",
+      body: notice.signedOut
+        ? "Your Atmosphere account works through your appOS account. Sign in to appOS, connect it in Settings → Atmosphere, then try again."
+        : notice.more
+          ? "Your Atmosphere account needs to allow more for this app. Connect it again in Settings → Atmosphere, then try again."
+          : "Your Atmosphere account isn't connected yet. Connect it in Settings → Atmosphere, then try again.",
+      action: notice.more ? "Connect again" : "Connect",
+    };
+  }
+  return { title: "AI", body: "No AI key yet. Add your AI key in Settings → AI & voice, then try again.", action: "Set up AI" };
+}
+
 /** "Draw wants to use AI. Set up AI in Settings." The app needs no code for it. */
 function SetupDialog({ notice }: { notice: SetupNotice }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const github = notice.kind === "github";
+  const words = setupWords(notice);
   useEffect(() => {
     ref.current?.showModal();
   }, []);
   const open = () => {
     dismissSetupNotice();
-    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));
+    // Connected, but the sign-in doesn't allow what the person just allowed: sign in again at once, asking for every
+    // allowed app's needs (the PDS sends the browser back to Settings). Anything else is set up in Settings.
+    if (notice.kind === "atproto" && notice.more) void startAtprotoConnect().catch(() => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS)));
+    else window.dispatchEvent(new CustomEvent(OPEN_SETTINGS));
   };
   return (
     <dialog
@@ -69,22 +98,16 @@ function SetupDialog({ notice }: { notice: SetupNotice }) {
       <div className="app-info-head">
         <AppIcon name={notice.appName} icon={notice.icon} appKey={notice.appKey} />
         <h2 id="ai-setup-title">
-          {notice.appName} wants to use {github ? "your GitHub" : "AI"}
+          {notice.appName} wants to use {words.title}
         </h2>
       </div>
-      <p className="notice">
-        {!github
-          ? "No AI key yet. Add your AI key in Settings → AI & voice, then try again."
-          : notice.signedOut
-            ? "GitHub works through your appOS account. Sign in to appOS, connect GitHub in Settings → GitHub, then try again."
-            : "GitHub isn't connected yet. Connect it in Settings → GitHub, then try again."}
-      </p>
+      <p className="notice">{words.body}</p>
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" onClick={dismissSetupNotice}>
           Not now
         </button>
         <button type="button" autoFocus onClick={open}>
-          {github ? "Connect GitHub" : "Set up AI"}
+          {words.action}
         </button>
       </div>
     </dialog>

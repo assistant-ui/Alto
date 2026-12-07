@@ -1163,7 +1163,7 @@ async function shareFile(data: string): Promise<{ url: string; created: boolean 
 // set up (their own key, a device model, later a gateway), holds the keys
 // and the microphone, and asks the user once per app.
 
-export type Capability = "ai" | "microphone" | "github";
+export type Capability = "ai" | "microphone" | "github" | "atproto";
 export type PermissionState = "granted" | "denied" | "prompt";
 
 /** A port to the shell for one AI call or voice session. */
@@ -1349,6 +1349,187 @@ async function githubPermission(owner: string, repo: string): Promise<GithubPerm
 }
 
 const github = { fetch: githubFetch, permission: githubPermission };
+
+// --- The person's Atmosphere account through appOS (the "atproto" capability, 01-spec/10-atproto.md)
+//
+// The person connects their Atmosphere account once in appOS Settings; an app whose manifest declares appos.atproto
+// reads and writes records in their own repo here, and appOS makes each call as them. The app never sees a token.
+// What an app writes is public: anyone can read it, from any app on the network. Good practice is to write on an
+// explicit action the person takes (a Publish button), saying first what will be public.
+
+export interface AtprotoAccount {
+  did: string;
+  handle?: string;
+}
+
+/** An atproto client library's fetchHandler: an XRPC path and init in, the PDS's Response out. */
+export type AtprotoFetchHandler = (path: string, init?: RequestInit) => Promise<Response>;
+
+/** Shaped like @atproto/lex's Agent: new Client(await appos.atproto.agent(), { service }). */
+export interface AtprotoAgent {
+  did: string;
+  fetchHandler: AtprotoFetchHandler;
+}
+
+/** What a record in the person's repo reads as. */
+export interface AtprotoRecord {
+  uri: string;
+  cid?: string;
+  value: Record<string, unknown>;
+}
+
+/** What a write answers: the record's address and the commit it landed in. */
+export interface AtprotoWrite {
+  uri: string;
+  cid: string;
+  commit?: { cid: string; rev: string };
+  validationStatus?: string;
+}
+
+/** The ref a record points to for an uploaded blob. */
+export interface AtprotoBlob {
+  $type: "blob";
+  ref: { $link: string };
+  mimeType: string;
+  size: number;
+}
+
+/** The PDS's answer as the shell relays it. */
+interface AtprotoAnswer {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+}
+
+/** The person's account, asked once per page until appOS says it changed (appos:atproto-changed). */
+let atprotoWho: Promise<AtprotoAccount | null> | undefined;
+let forgetsWho = false;
+
+/**
+ * Calls `fn` when the person's connected Atmosphere account, or what they allowed this app, changes. whoami() asks
+ * appOS again after. Returns an unsubscribe.
+ */
+function onAtprotoChange(fn: () => void): () => void {
+  const origin = parentOrigin();
+  const listener = (e: MessageEvent) => {
+    if (e.source !== window.parent || (origin && e.origin !== origin)) return;
+    if ((e.data as { type?: unknown } | null)?.type !== "appos:atproto-changed") return;
+    atprotoWho = undefined;
+    fn();
+  };
+  addEventListener("message", listener);
+  return () => removeEventListener("message", listener);
+}
+
+/**
+ * { did, handle? }: the person's Atmosphere account, or null when they have none in appOS. The first call asks the
+ * person (appOS's prompt). Throws a CloudError when appOS won't say: "ask", "denied", "not-declared".
+ */
+function atprotoWhoami(): Promise<AtprotoAccount | null> {
+  if (!forgetsWho) {
+    onAtprotoChange(() => {});
+    forgetsWho = true;
+  }
+  const who = (atprotoWho ??= ask<{ whoami: AtprotoAccount | null }>("appos:atproto", { request: { whoami: true } }, 10 * 60_000).then(
+    (r) => r.whoami,
+    (e: unknown) => {
+      if (e instanceof CloudError && e.code === "not-connected") return null;
+      throw e;
+    },
+  ));
+  // A refusal isn't kept: the next call asks again.
+  who.catch(() => {
+    if (atprotoWho === who) atprotoWho = undefined;
+  });
+  return who;
+}
+
+async function atprotoRepo(): Promise<string> {
+  const who = await atprotoWhoami();
+  if (!who) throw new CloudError("not-connected", "The person hasn't connected an Atmosphere account to appOS.");
+  return who.did;
+}
+
+/** A body as the shell takes it: a string, or bytes of the SDK's own, so handing them over never empties the caller's. */
+async function atprotoBody(body: BodyInit | Uint8Array | null | undefined): Promise<string | ArrayBuffer | null> {
+  if (body === undefined || body === null) return null;
+  if (typeof body === "string") return body;
+  if (body instanceof ArrayBuffer) return body.slice(0);
+  if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength).slice().buffer;
+  return new Response(body).arrayBuffer();
+}
+
+/**
+ * Any XRPC request the manifest allows, as the person: the PDS's Response as it is, so an atproto client library's
+ * own error handling works. atproto-proxy and content-type go out. Throws a CloudError when appOS won't make the
+ * call: "not-connected", "ask", "denied", "scope", "more-scope" (they connect again in Settings), "reconnect",
+ * "not-declared", "bad-request", "too-large", "unavailable".
+ */
+async function atprotoFetchHandler(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers: Record<string, string> = {};
+  if (init.headers) new Headers(init.headers).forEach((v, k) => (headers[k] = v));
+  const body = await atprotoBody(init.body);
+  const { answer } = await ask<{ answer: AtprotoAnswer }>(
+    "appos:atproto",
+    { request: { method: init.method ?? "GET", path, headers, body } },
+    10 * 60_000,
+    body instanceof ArrayBuffer ? [body] : [],
+  );
+  return new Response(answer.body === "" ? null : answer.body, { status: answer.status, headers: answer.headers });
+}
+
+/** The JSON of a PDS's answer, or a CloudError with its own error name as the code ("RecordNotFound") and status. */
+async function atprotoJson<T>(res: Response, nsid: string): Promise<T> {
+  const out = (await res.json().catch(() => ({}))) as { error?: unknown; message?: unknown };
+  if (res.ok) return out as T;
+  const code = typeof out.error === "string" ? out.error : "xrpc";
+  throw new CloudError(code, typeof out.message === "string" ? out.message : `The PDS answered ${res.status} for ${nsid}.`, res.status, out);
+}
+
+/** A query (params in the URL) or, with `input`, a procedure (input as JSON) on the person's PDS. */
+async function atprotoXrpc<T>(nsid: string, params: Record<string, string | number | boolean | undefined>, input?: Record<string, unknown>): Promise<T> {
+  const query = new URLSearchParams(Object.entries(params).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]]))).toString();
+  const res = await atprotoFetchHandler(
+    `/xrpc/${nsid}${query && `?${query}`}`,
+    input ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) } : {},
+  );
+  return atprotoJson<T>(res, nsid);
+}
+
+const atproto = {
+  whoami: atprotoWhoami,
+  /** A record in the person's repo. A missing one throws CloudError "RecordNotFound" (status 400). */
+  async getRecord({ collection, rkey }: { collection: string; rkey: string }): Promise<AtprotoRecord> {
+    return atprotoXrpc("com.atproto.repo.getRecord", { repo: await atprotoRepo(), collection, rkey });
+  },
+  /** Records of a collection in the person's repo, a page at a time. */
+  async listRecords(o: { collection: string; limit?: number; cursor?: string; reverse?: boolean }): Promise<{ records: AtprotoRecord[]; cursor?: string }> {
+    return atprotoXrpc("com.atproto.repo.listRecords", { ...o, repo: await atprotoRepo() });
+  },
+  /** Writes a new record. Public: anyone can read what an app writes to the person's repo. */
+  async createRecord(o: { collection: string; record: Record<string, unknown>; rkey?: string; validate?: boolean; swapCommit?: string }): Promise<AtprotoWrite> {
+    return atprotoXrpc("com.atproto.repo.createRecord", {}, { ...o, repo: await atprotoRepo() });
+  },
+  /** Writes a record at rkey, new or replacing the one there. Public, as createRecord. */
+  async putRecord(o: { collection: string; rkey: string; record: Record<string, unknown>; validate?: boolean; swapRecord?: string | null; swapCommit?: string }): Promise<AtprotoWrite> {
+    return atprotoXrpc("com.atproto.repo.putRecord", {}, { ...o, repo: await atprotoRepo() });
+  },
+  async deleteRecord(o: { collection: string; rkey: string; swapRecord?: string; swapCommit?: string }): Promise<{ commit?: { cid: string; rev: string } }> {
+    return atprotoXrpc("com.atproto.repo.deleteRecord", {}, { ...o, repo: await atprotoRepo() });
+  },
+  /** Uploads a blob of a type the manifest declares (a Blob's own type by default), up to 5 MB: the ref for a record. */
+  async uploadBlob(data: Blob | ArrayBuffer | Uint8Array, mimeType?: string): Promise<{ blob: AtprotoBlob }> {
+    const type = mimeType ?? ((data instanceof Blob && data.type) || "application/octet-stream");
+    const res = await atprotoFetchHandler("/xrpc/com.atproto.repo.uploadBlob", { method: "POST", headers: { "content-type": type }, body: await atprotoBody(data) });
+    return atprotoJson(res, "com.atproto.repo.uploadBlob");
+  },
+  fetchHandler: atprotoFetchHandler,
+  /** { did, fetchHandler } for an atproto client library: new Client(await appos.atproto.agent(), { service }). */
+  async agent(): Promise<AtprotoAgent> {
+    return { did: await atprotoRepo(), fetchHandler: atprotoFetchHandler };
+  },
+  onChange: onAtprotoChange,
+};
 
 let launchLink = launchLinkOnce();
 let launchedData = launchDataOnce();
@@ -1669,6 +1850,12 @@ export const appos = {
   voice: { transcribe },
   /** GitHub through appOS, as the person (the "github" capability; appos.github in the manifest): fetch, permission. */
   github,
+  /**
+   * The person's Atmosphere account through appOS (the "atproto" capability; appos.atproto in the manifest): whoami,
+   * records and blobs in their own repo, fetchHandler and agent() for atproto client libraries, onChange. Writes are
+   * public; make them on an explicit action like Publish.
+   */
+  atproto,
   /** Light or dark, from the shell: get(), onChange(fn), autoApply(false). Applied to <html> by default. */
   theme,
 };

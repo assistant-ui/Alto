@@ -28,9 +28,11 @@ import { compareReleases, type Release } from "./swbn/release";
 import { logFromMessage, markRunning, pushLog } from "./logs";
 import { appForLaunch, installVerifiedUpdate, updateNow } from "./updates";
 import { forwardPinch, pinchInPage, readInnerPinch } from "../canvas/pinch";
-import { askToConnectGithub, askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permissions";
+import { askToConnect, askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, onPermissionsChanged, requestPermission } from "./permissions";
 import { pushPolicies } from "./ai-account";
 import { GithubError, githubCall, loadCloudGithub, pushGithubPolicy } from "./github-account";
+import { atprotoCall, loadCloudAtproto, onCloudAtprotoChanged, pushAtprotoPolicy } from "./atproto-account";
+import { ServiceError } from "./cloud-service";
 import { serveAi } from "./capabilities/ai";
 import { serveVoice } from "./capabilities/voice";
 import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-scheme";
@@ -491,6 +493,10 @@ export function launch(
   let embeds: ReturnType<typeof serveEmbeds> | undefined;
   // A shown page hears the selection of the app that shows it as it changes.
   const offSelection = embed?.selection.subscribe(() => iframe.contentWindow?.postMessage({ type: "appos:selection", selection: embed.selection.get() }, origin));
+  // The page hears when the person's Atmosphere account, or its grant for this app, changes (appos.atproto.onChange).
+  const atprotoChanged = () => iframe.contentWindow?.postMessage({ type: "appos:atproto-changed" }, origin);
+  const offAtproto = app.atproto ? onCloudAtprotoChanged(atprotoChanged) : undefined;
+  const offAtprotoGrant = app.atproto ? onPermissionsChanged((did, cap) => did === app.bundleId && cap === "atproto" && atprotoChanged()) : undefined;
 
   const onLoad = () => {
     // A new document: what the last one showed goes.
@@ -710,7 +716,53 @@ export function launch(
           reply({ answer });
         } catch (e) {
           const err = e instanceof GithubError ? e : new GithubError("unavailable", e instanceof Error ? e.message : String(e));
-          if (err.code === "not-connected" || err.code === "reconnect") askToConnectGithub(a, (await loadAccount()).status !== "signed-in");
+          if (err.code === "not-connected" || err.code === "reconnect") askToConnect(a, "github", { signedOut: (await loadAccount()).status !== "signed-in" });
+          reply({ error: err.code, message: err.message });
+        }
+        break;
+      }
+      case "appos:atproto": {
+        // The Atmosphere account (01-spec/10-atproto.md): { request } in (whoami, or an XRPC request), the PDS's
+        // { answer }, { whoami } or { error } out. The cloud makes the call with the person's session, within the
+        // ceiling the app's signed manifest declares; the frame never sees the session. The permission prompt runs on the
+        // first call, and Connect when the account isn't connected or its sign-in doesn't allow enough yet.
+        const msg = event.data as { id?: unknown; request?: unknown };
+        const reply = (body: Record<string, unknown>) => post({ type: "appos:atproto:reply", id: typeof msg.id === "string" ? msg.id : "", ...body });
+        const a = await currentApp();
+        if (a.remote || !a.atproto) {
+          reply({ error: "not-declared", message: "This app doesn't declare appos.atproto in its manifest, so appOS makes no Atmosphere calls for it." });
+          break;
+        }
+        const declared = a.atproto;
+        const whoami = (msg.request as { whoami?: unknown } | null)?.whoami === true;
+        try {
+          if ((await loadAccount()).status !== "signed-in") throw new ServiceError("not-connected", "Sign in to appOS and connect your Atmosphere account in Settings.");
+          let at = await loadCloudAtproto();
+          if (!at?.connected) at = await loadCloudAtproto(true);
+          if (at && !at.configured) throw new ServiceError("not-configured", "Atmosphere accounts aren't set up on this appOS yet.");
+          // whoami may answer from the account the assistant-ui account links; anything else needs a sign-in first.
+          if (!at?.connected && !(whoami && at?.linked)) {
+            if (whoami) {
+              reply({ whoami: null });
+              break;
+            }
+            throw new ServiceError("not-connected", "Connect your Atmosphere account in appOS Settings first.");
+          }
+          if (!(await requestPermission(a, "atproto"))) throw new ServiceError("denied", "The Atmosphere account is turned off for this app. Turn it on in appOS Settings.");
+          let out;
+          try {
+            out = await atprotoCall(a.bundleId, declared, msg.request);
+          } catch (e) {
+            // Allowed here, not yet in the account (it was offline): send the grant, then once more.
+            if (!(e instanceof ServiceError && e.code === "ask")) throw e;
+            await pushAtprotoPolicy(a.bundleId, { allowed: true, ...declared });
+            out = await atprotoCall(a.bundleId, declared, msg.request);
+          }
+          reply(out);
+        } catch (e) {
+          const err = e instanceof ServiceError ? e : new ServiceError("unavailable", e instanceof Error ? e.message : String(e));
+          const signedOut = (await loadAccount()).status !== "signed-in";
+          if (err.code === "not-connected" || err.code === "reconnect" || err.code === "more-scope") askToConnect(a, "atproto", { signedOut, more: err.code === "more-scope" });
           reply({ error: err.code, message: err.message });
         }
         break;
@@ -725,9 +777,10 @@ export function launch(
           break;
         }
         const a = await currentApp();
-        // GitHub only for an app whose signed manifest declares appos.github, signed in to appOS.
-        const noGithub = msg.cap === "github" && (!a.github || a.remote || (await loadAccount()).status !== "signed-in");
-        const state = noGithub
+        // GitHub and the Atmosphere account only for an app whose signed manifest declares them, signed in to appOS.
+        const undeclared = (msg.cap === "github" && !a.github) || (msg.cap === "atproto" && !a.atproto);
+        const unavailable = (msg.cap === "github" || msg.cap === "atproto") && (undeclared || a.remote || (await loadAccount()).status !== "signed-in");
+        const state = unavailable
           ? "denied"
           : msg.request
             ? (await requestPermission(a, msg.cap)) ? "granted" : "denied"
@@ -881,6 +934,8 @@ export function launch(
     offApps();
     offScheme();
     offSelection?.();
+    offAtproto?.();
+    offAtprotoGrant?.();
     embeds?.dispose();
     for (const close of backendPorts) close();
     clearTimeout(timer);

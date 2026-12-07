@@ -23,6 +23,14 @@ import {
   type CloudGithub,
 } from "../lib/github-account";
 import { stopVoice } from "../lib/capabilities/voice";
+import {
+  disconnectAtproto,
+  finishAtprotoConnect,
+  loadCloudAtproto,
+  onCloudAtprotoChanged,
+  startAtprotoConnect,
+  type CloudAtproto,
+} from "../lib/atproto-account";
 
 /** Settings: AI & voice (the user's own keys), and what each app may use. */
 export function Settings() {
@@ -70,6 +78,7 @@ export function Settings() {
         )}
       </section>
       <GithubSection />
+      <AtmosphereSection />
       <AppPermissions />
     </div>
   );
@@ -157,6 +166,110 @@ function GithubSection() {
         <p className="settings-hint">
           For private repositories, <a href={gh.install} target="_blank" rel="noreferrer">install appOS's GitHub App</a> on the account or organization that owns them.
         </p>
+      )}
+      {error && (
+        <p className="settings-hint" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The Atmosphere account (01-spec/10-atproto.md): connected once, in the appOS account, starting from the account the
+ * assistant-ui account links (or a handle typed here). Apps that declare appos.atproto then ask to publish to it; appOS
+ * makes their calls and they never see the session. The PDS sends the browser back to /settings/atmosphere, where this
+ * finishes the sign-in.
+ */
+function AtmosphereSection() {
+  const account = useAccount();
+  const signedIn = account.status === "signed-in";
+  const [at, setAt] = useState<CloudAtproto | null>(null);
+  const [handle, setHandle] = useState("");
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const finishing = useRef(false);
+  useEffect(() => {
+    if (!signedIn) return setAt(null);
+    const load = () => void loadCloudAtproto().then(setAt);
+    load();
+    return onCloudAtprotoChanged(load);
+  }, [signedIn]);
+  // Back from the PDS's sign-in: finish it once, then leave the code out of the address.
+  useEffect(() => {
+    if (location.pathname !== "/settings/atmosphere" || !signedIn || finishing.current) return;
+    const q = new URLSearchParams(location.search);
+    finishing.current = true;
+    void (async () => {
+      if (q.get("error") && !q.get("state")) setError(q.get("error_description") ?? "The Atmosphere account didn't connect.");
+      else await finishAtprotoConnect(location.search.slice(1)).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      navigate("/settings", { replace: true });
+    })();
+  }, [location.pathname, location.search, signedIn, navigate]);
+  // Decisions made on another device show here too.
+  useEffect(() => {
+    if (!at) return;
+    void (async () => {
+      for (const [did, p] of Object.entries(at.apps)) {
+        if (!(await grantsOf(did)).atproto) await setGrant(did, "atproto", p.allowed ? "granted" : "denied");
+      }
+    })();
+  }, [at]);
+  const act = (fn: () => Promise<void>) => {
+    setBusy(true);
+    fn().then(
+      () => setError(undefined),
+      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+    ).finally(() => setBusy(false));
+  };
+  const connect = (e?: FormEvent) => {
+    e?.preventDefault();
+    act(() => startAtprotoConnect(handle.trim() ? { identifier: handle.trim() } : {}));
+  };
+  const linked = at?.linked;
+  return (
+    <section aria-labelledby="atmosphere">
+      <h2 id="atmosphere">Atmosphere</h2>
+      <p className="settings-hint">
+        Connect your Atmosphere account once; apps that publish to it ask you first, and appOS makes their calls as you.
+        What they publish is public. Apps never see your sign-in.
+      </p>
+      {!signedIn ? (
+        <p className="settings-hint">Sign in to appOS to connect your Atmosphere account.</p>
+      ) : !at ? null : !at.configured ? (
+        <p className="settings-hint">Atmosphere accounts aren't set up on this appOS yet.</p>
+      ) : at.connected ? (
+        <div className="settings-row">
+          <span className="settings-saved" data-testid="atproto-account">
+            {at.connected.handle ? `@${at.connected.handle}` : at.connected.did}
+          </span>
+          <button type="button" className="ghost" disabled={busy} onClick={() => act(disconnectAtproto)}>
+            Disconnect
+          </button>
+        </div>
+      ) : linked ? (
+        <div className="settings-row">
+          <span>{linked.handle ? `@${linked.handle}` : linked.did}</span>
+          <button type="button" disabled={busy} onClick={() => connect()}>
+            Connect
+          </button>
+        </div>
+      ) : (
+        <form className="settings-row" onSubmit={connect}>
+          <input
+            type="text"
+            autoComplete="username"
+            spellCheck={false}
+            placeholder="alice.bsky.social"
+            value={handle}
+            onChange={(e) => setHandle(e.target.value)}
+            aria-label="Atmosphere handle"
+          />
+          <button disabled={busy || !handle.trim()}>Connect</button>
+        </form>
       )}
       {error && (
         <p className="settings-hint" role="alert">
@@ -327,7 +440,7 @@ function AppPermissions() {
     <section aria-labelledby="app-permissions">
       <h2 id="app-permissions">App permissions</h2>
       {asked.length === 0 ? (
-        <p className="settings-hint">No app has asked for AI, the microphone or GitHub yet.</p>
+        <p className="settings-hint">No app has asked for AI, the microphone, GitHub or your Atmosphere account yet.</p>
       ) : (
         asked.map((a) => (
           <div key={a.id} className="settings-app">

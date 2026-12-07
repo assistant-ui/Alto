@@ -3,7 +3,7 @@ import { META, req, store } from "./db";
 import { hasKey, signWithKey, signWithNewKey } from "./signing";
 import { labelForId, parseDid } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "./swbn/integrity";
-import { manifestDid, readManifest, type FramePermission, type GithubInfo, type ManifestInfo } from "./swbn/manifest";
+import { manifestDid, readManifest, type AtprotoInfo, type FramePermission, type GithubInfo, type ManifestInfo } from "./swbn/manifest";
 import type { UpdateMode } from "./swbn/updates";
 import { createLiveFile, liveFilesOf } from "./live-files";
 import { hostedBy } from "./remote";
@@ -54,6 +54,8 @@ export interface InstalledApp {
   embeddable?: string[];
   /** The signed manifest's appos.github: the app uses the user's GitHub through appOS, with these scopes (01-spec/09-github.md). */
   github?: GithubInfo;
+  /** The signed manifest's appos.atproto: the app uses the user's Atmosphere account through appOS, within this ceiling (01-spec/10-atproto.md). */
+  atproto?: AtprotoInfo;
   /** The signed manifest's appos.multiple: the picker picks several files, saved as a workspace (src/lib/picker.ts). */
   multiple?: true;
   /** The signed manifest's appos.extension: shown after its files' names, never part of them. */
@@ -344,6 +346,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
     network: ready.manifest.network,
     embeddable: ready.manifest.embeddable,
     github: ready.manifest.github,
+    atproto: ready.manifest.atproto,
   };
   await req((await store("readwrite")).put(app));
   notifyAppsChanged();
@@ -413,6 +416,7 @@ export async function replaceBundle(
     network: ready.manifest.network,
     embeddable: ready.manifest.embeddable,
     github: ready.manifest.github,
+    atproto: ready.manifest.atproto,
     // A re-push or a newer install supersedes what updates had found.
     updates: (existing.updates || followChannel(existing, ready.manifest)) && {
       ...existing.updates,
