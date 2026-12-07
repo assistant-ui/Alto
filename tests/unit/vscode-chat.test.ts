@@ -87,12 +87,13 @@ describe("a chat request as an appOS AI call", () => {
 });
 
 // The shell's side of aiCall: each test sets what the next call streams.
-const shell = vi.hoisted(() => ({ parts: [] as unknown[], fail: undefined as Error | undefined, hang: false, cancelled: 0, calls: [] as unknown[] }));
+const shell = vi.hoisted(() => ({ parts: [] as unknown[], fail: undefined as Error | undefined, hang: false, cancelled: 0, calls: [] as unknown[], models: [] as unknown[] }));
 vi.mock("appos-client", async (actual) => ({
   ...(await actual<typeof import("appos-client")>()),
-  aiCall(options: Record<string, unknown>) {
+  aiCall(options: Record<string, unknown>, model?: string) {
     if (shell.fail) throw shell.fail;
     shell.calls.push(options);
+    shell.models.push(model);
     return new ReadableStream<StreamPart>({
       start(controller) {
         for (const part of shell.parts) controller.enqueue(part as StreamPart);
@@ -104,7 +105,7 @@ vi.mock("appos-client", async (actual) => ({
 }));
 
 describe("the page's end of the port", () => {
-  afterEach(() => Object.assign(shell, { parts: [], fail: undefined, hang: false, cancelled: 0, calls: [] }));
+  afterEach(() => Object.assign(shell, { parts: [], fail: undefined, hang: false, cancelled: 0, calls: [], models: [] }));
 
   async function bridge() {
     const { createAppOSBridgePort } = await import("../../apps/vscode/src/appos-bridge");
@@ -125,6 +126,16 @@ describe("the page's end of the port", () => {
     expect(replies).toEqual([{ id: 7, part: delta("Hello") }, { id: 7, part: delta(" there") }, { id: 7, done: true }]);
     expect(shell.calls).toEqual([{ prompt: [] }]);
     port.close();
+  });
+
+  it("serves the frame's calls, model hint included, through bridgeCall", async () => {
+    const { bridgeCall, createAppOSBridgePort } = await import("../../apps/vscode/src/appos-bridge");
+    shell.parts = [delta("Hi")];
+    const call = bridgeCall(createAppOSBridgePort());
+    const parts: LanguageModelV4StreamPart[] = [];
+    for await (const part of call({ prompt: [] }, new AbortController().signal, "claude-opus-5-5")) parts.push(part);
+    expect(parts).toEqual([delta("Hi")]);
+    expect(shell.models).toEqual(["claude-opus-5-5"]);
   });
 
   it("answers appOS's errors, in the stream or before it, with their code", async () => {

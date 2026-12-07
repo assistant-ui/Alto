@@ -73,6 +73,7 @@ describe("workbenchOptions", () => {
     folder: devHost ? undefined : "f1/Workspace",
     folderUri: { scheme: "appos-device", path: "/f1/Workspace" },
     devHost,
+    takeRun: () => undefined,
   });
 
 

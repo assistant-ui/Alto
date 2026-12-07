@@ -15,7 +15,7 @@ beforeEach(async () => {
   await new Promise((resolve) => (indexedDB.deleteDatabase("vscode").onsuccess = resolve));
   db = await openStore();
   const post = vi.fn<EmbedHost["post"]>();
-  host = { start: vi.fn(async () => {}), reopen: vi.fn(), post, posted: () => post.mock.calls.map(([m]) => m.type) };
+  host = { start: vi.fn(async () => {}), run: vi.fn(async () => {}), reopen: vi.fn(), post, posted: () => post.mock.calls.map(([m]) => m.type) };
 });
 
 // serveEmbed's listener stays on the window; each test removes its own.
@@ -35,6 +35,15 @@ describe("an embedded editor", () => {
     send(SEED);
     await vi.waitFor(() => expect(host.posted()).toEqual(["vscode:ready", "vscode:seeded"]));
     expect(host.start).toHaveBeenCalledExactlyOnceWith("example", ["src/index.ts"]);
+  });
+
+  it("runs the seed's command once its workspace is open, and only then", async () => {
+    const manifest = JSON.stringify({ contributes: { commands: [{ command: "aui.openChat" }] } });
+    await serveEmbed(db, null, host);
+    send({ ...SEED, files: { ...SEED.files, "package.json": manifest }, run: "aui.openChat" });
+    await vi.waitFor(() => expect(host.run).toHaveBeenCalledExactlyOnceWith("aui.openChat"));
+    expect(host.start.mock.invocationCallOrder[0]).toBeLessThan(host.run.mock.invocationCallOrder[0]);
+    expect(host.posted()).toEqual(["vscode:ready", "vscode:seeded"]);
   });
 
   it("opens ?folder= at once, and stays on it when the page sends the seed it already gave", async () => {

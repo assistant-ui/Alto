@@ -8,7 +8,7 @@ import { CloudError } from "appos-client";
 import type { CallOptions } from "./chat-request";
 import { type Call, shellCall } from "./language-model";
 
-export type BridgeRequest = { type: "chat"; id: number; options: CallOptions } | { type: "cancel"; id: number };
+export type BridgeRequest = { type: "chat"; id: number; options: CallOptions; model?: string } | { type: "cancel"; id: number };
 export interface BridgeError {
   code: string;
   message: string;
@@ -27,7 +27,7 @@ export function serveAppOSBridge(port: MessagePort): void {
     const controller = new AbortController();
     calls.set(data.id, controller);
     try {
-      for await (const part of shellCall(data.options, controller.signal)) reply({ id: data.id, part });
+      for await (const part of shellCall(data.options, controller.signal, data.model)) reply({ id: data.id, part });
       reply({ id: data.id, done: true });
     } catch (error) {
       console.warn("[vscode] AI call failed", error);
@@ -50,7 +50,7 @@ export function bridgeCall(port: MessagePort): Call {
   const calls = new Map<number, (reply: BridgeReply) => void>();
   let lastId = 0;
   port.onmessage = ({ data }: MessageEvent<BridgeReply>) => calls.get(data.id)?.(data);
-  return async function* (options, signal) {
+  return async function* (options, signal, model) {
     if (signal.aborted) return;
     const id = ++lastId;
     const queue: BridgeReply[] = [];
@@ -62,7 +62,7 @@ export function bridgeCall(port: MessagePort): Call {
     });
     const cancel = () => port.postMessage({ type: "cancel", id } satisfies BridgeRequest);
     signal.addEventListener("abort", cancel, { once: true });
-    port.postMessage({ type: "chat", id, options } satisfies BridgeRequest);
+    port.postMessage({ type: "chat", id, options, model } satisfies BridgeRequest);
     try {
       for (;;) {
         while (!queue.length) await new Promise<void>((resolve) => (wake = resolve));

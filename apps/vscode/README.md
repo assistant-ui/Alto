@@ -121,10 +121,14 @@ Embedded by a site (appos-host), the app opens a workspace the page sends
 
 1. The app posts `{ type: "vscode:ready" }` to its parent.
 2. The parent answers `{ type: "vscode:seed", version: 1, name, files,
-   open? }`: `name` a folder name, `files` an object of relative paths
+   open?, run? }`: `name` a folder name, `files` an object of relative paths
    (`"src/index.ts"`) to contents (a string, UTF-8, or a `Uint8Array`), `open`
    paths from `files` to open, the first focused. Up to 5,000 files and
-   32 MiB.
+   32 MiB. `run`, a command the seed's `package.json` contributes
+   (`contributes.commands`), starts debugging as F5 does once the workspace
+   is open (`workbench.action.debug.start`) and runs that command in the
+   Extension Development Host when it's up, once; any other command is
+   refused, so the page can start the seed's own extension and nothing else.
 3. The app writes the files into the workspace `name` on this device,
    replacing what's there only when the seed's files changed since they were
    last written there (so a reader's edits survive their next visit), opens
@@ -143,7 +147,11 @@ until the page sends a seed this device doesn't hold yet.
 Extensions get appOS's AI as a language model:
 `vscode.lm.selectChatModels({ vendor: "appos" })` returns one model, "appOS"
 (id `appos`), in any window of the app, and its `sendRequest` streams the
-reply, text and tool calls both ways. The built-in extension only names the
+reply, text and tool calls both ways. A string in `sendRequest`'s
+`modelOptions.model` goes to the shell as the model the extension asks for
+(the runner's shim passes the extension's own model id, so
+`anthropic("claude-opus-5-5")` asks for that model, which the Anthropic
+provider serves). The built-in extension only names the
 vendor; the workbench serves the model from the page
 (`languageModelProvider`, `embedder-language-model.patch`, `src/language-model.ts`), which makes
 each call with appos-client's `aiCall`, so nothing of appOS's AI reaches the
@@ -193,9 +201,17 @@ extension, the runner (`extensions/runner/`), contributes the
   runs, so before the `appos-device:` file system does, while the user data
   store (`vscode-userdata:`) is the workbench's own. Restart reloads the dev
   host; Stop (Shift+F5) or its × closes it; its Editor button and the status
-  bar's "Extension Development Host" switch between the two. Its extension
+  bar's "Extension Development Host" switch between the two. It follows
+  appOS's light or dark as the editor does, changes included. Its extension
   host's console shows in the Debug Console. `envFile` is ignored, with a
   notice.
+
+To run an extension from your disk, such as the one the assistant-ui blog's
+"Building VS Code Extensions with assistant-ui" builds, run `npm install` in
+its folder, then drag everything in the folder, `node_modules` and `.vscode`
+included (Cmd+Shift+. shows dot folders in Finder), onto the Explorer's
+workspace folder. Code-OSS copies it into the workspace through the app's
+file system, and F5 then builds it and opens the Extension Development Host.
 
 The manifest declares `clipboard-read` (`appos.permissions`), so Paste in the
 workbench's menus can read the clipboard. appOS asks once as the app opens and

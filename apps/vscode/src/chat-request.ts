@@ -30,6 +30,8 @@ export interface Message {
 
 /** The request options the extension host passes through (vscode.LanguageModelChatRequestOptions). */
 export interface RequestOptions {
+  /** The extension's own options; `model` is a hint for the shell (the runner's AI SDK shim sends its model id). */
+  modelOptions?: { model?: unknown };
   tools?: { name: string; description: string; inputSchema?: object }[];
   toolMode?: number;
 }

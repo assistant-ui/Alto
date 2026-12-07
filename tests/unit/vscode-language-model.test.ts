@@ -10,9 +10,10 @@ const delta = (delta: string): LanguageModelV4StreamPart => ({ type: "text-delta
 
 /** A call that streams `parts`, then fails with `error` if given, and records what it was asked and whether it was aborted. */
 function fakeCall(parts: LanguageModelV4StreamPart[], error?: unknown) {
-  const seen = { options: [] as unknown[], aborted: false };
-  const call: Call = async function* (options, signal) {
+  const seen = { options: [] as unknown[], models: [] as (string | undefined)[], aborted: false };
+  const call: Call = async function* (options, signal, model) {
     seen.options.push(options);
+    seen.models.push(model);
     signal.addEventListener("abort", () => (seen.aborted = true));
     for (const part of parts) yield part;
     if (error) throw error;
@@ -39,6 +40,15 @@ describe("the appos model on the workbench's main thread", () => {
     expect(await collect(response.stream)).toEqual([{ type: "text", value: "Hi" }, { type: "tool_use", toolCallId: "c1", name: "now", parameters: {} }]);
     await expect(response.result).resolves.toBeUndefined();
     expect(seen.options).toEqual([{ prompt: [{ role: "user", content: [{ type: "text", text: "Time?" }] }] }]);
+  });
+
+  it("passes the extension's model id to the call as a hint, and none for anything but a string", async () => {
+    const { call, seen } = fakeCall([]);
+    const provider = languageModelProvider(call);
+    for (const options of [{ modelOptions: { model: "claude-opus-5-5" } }, { modelOptions: { model: 5 } }, {}]) {
+      await collect((await provider.sendChatRequest("appos", [], options, new AbortController().signal)).stream);
+    }
+    expect(seen.models).toEqual(["claude-opus-5-5", undefined, undefined]);
   });
 
   it("ends with the LanguageModelError the extension host rebuilds, from appOS's error code", async () => {

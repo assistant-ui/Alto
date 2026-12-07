@@ -7,6 +7,8 @@ import { DEV_HOST_CLOSE, DEV_HOST_OPEN, DEV_HOST_SHOW, type DevHostEvent } from 
 
 /** The frame's query parameter: the extension to run, as a URI. */
 const PARAM = "devhost";
+/** The sandbox's event for the shell's light or dark (sandbox/src/inject.ts), which appos-client's theme hears. */
+const SCHEME_EVENT = "appos:color-scheme";
 /** How the workbench prints its extension host's console here (MainThreadConsole, base/common/console.ts's log()). */
 const LABEL = "%c[Extension Host]";
 
@@ -15,17 +17,21 @@ type FrameMessage = { type: "devhost:hello" } | { type: "devhost:output"; level:
 export interface DevHost {
   extension: string;
   bridge: MessagePort;
+  /** A command to run once the dev host is up (an embed's seed `run`). */
+  run?: string;
 }
 
 /**
  * The dev host's commands, for the page's workbench; `notify` passes what happens in the dev host to the runner. The
- * dev host's language model reaches appOS's AI through a port this page serves.
+ * dev host's language model reaches appOS's AI through a port this page serves. `takeRun` gives the next dev host a
+ * command to run, once.
  */
-export function devHostCommands(notify: (event: DevHostEvent) => unknown) {
+export function devHostCommands(notify: (event: DevHostEvent) => unknown, takeRun: () => string | undefined = () => undefined) {
   let frame: HTMLIFrameElement | undefined;
+  window.addEventListener(SCHEME_EVENT, (event) => frame?.parentElement?.style.setProperty("color-scheme", (event as CustomEvent<string>).detail));
   window.addEventListener("message", (event: MessageEvent<FrameMessage>) => {
     if (!frame?.contentWindow || event.source !== frame.contentWindow || event.origin !== location.origin) return;
-    if (event.data.type === "devhost:hello") frame.contentWindow.postMessage({ type: "devhost:bridge" }, location.origin, [createAppOSBridgePort()]);
+    if (event.data.type === "devhost:hello") frame.contentWindow.postMessage({ type: "devhost:bridge", run: takeRun() }, location.origin, [createAppOSBridgePort()]);
     else notify({ type: "output", level: event.data.level, text: event.data.text });
   });
   const close = () => {
@@ -84,19 +90,31 @@ function forwardConsole() {
   }
 }
 
-/** In the dev host's frame: the extension to run, and the port to appOS's AI the page hands over. */
+/**
+ * The page's light or dark on this frame, now and as it changes: the sandbox sets it on the page only. The frame's
+ * workbench follows it through appos-client's theme, as the page's does.
+ */
+export function followScheme(parent: Window) {
+  const apply = (scheme: string | undefined) => {
+    const root = document.documentElement;
+    if (!scheme || root.dataset.apposColorScheme === scheme) return;
+    root.dataset.apposColorScheme = scheme;
+    window.dispatchEvent(new CustomEvent(SCHEME_EVENT, { detail: scheme }));
+  };
+  apply(parent.document.documentElement.dataset.apposColorScheme);
+  parent.addEventListener(SCHEME_EVENT, (event) => apply((event as CustomEvent<string>).detail));
+}
+
+/** In the dev host's frame: the extension to run, the port to appOS's AI the page hands over, and a command to run. */
 export async function devHostOf(): Promise<DevHost | undefined> {
   const extension = new URL(location.href).searchParams.get(PARAM);
   if (!extension || window.parent === window) return undefined;
-  // The sandbox sets the shell's light or dark on the page only: this frame follows the page.
-  const scheme = window.parent.document.documentElement.dataset.apposColorScheme;
-  if (scheme) document.documentElement.dataset.apposColorScheme = scheme;
+  followScheme(window.parent);
   forwardConsole();
-  const bridge = await new Promise<MessagePort>((resolve) => {
-    window.addEventListener("message", (event) => {
-      if (event.source === window.parent && event.data?.type === "devhost:bridge") resolve(event.ports[0]);
+  return new Promise<DevHost>((resolve) => {
+    window.addEventListener("message", (event: MessageEvent<{ type?: string; run?: string }>) => {
+      if (event.source === window.parent && event.data?.type === "devhost:bridge") resolve({ extension, bridge: event.ports[0], run: event.data.run });
     });
     window.parent.postMessage({ type: "devhost:hello" } satisfies FrameMessage, location.origin);
   });
-  return { extension, bridge };
 }

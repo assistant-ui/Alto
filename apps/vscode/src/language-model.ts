@@ -6,13 +6,16 @@ import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { aiCall } from "appos-client";
 import { type CallOptions, estimateTokens, fromStreamPart, languageModelError, type Message, type RequestOptions, toCallOptions } from "./chat-request";
 
-/** An appOS AI call's stream parts. An appOS error ends it, thrown with its code. */
-export type Call = (options: CallOptions, signal: AbortSignal) => AsyncIterable<LanguageModelV4StreamPart>;
+/**
+ * An appOS AI call's stream parts. An appOS error ends it, thrown with its code. `model` is the extension's hint
+ * (`modelOptions.model`, "claude-opus-5-5"), which the shell's provider takes when it serves that model.
+ */
+export type Call = (options: CallOptions, signal: AbortSignal, model?: string) => AsyncIterable<LanguageModelV4StreamPart>;
 
 /** The shell's AI, from this page (appos-client's aiCall). Aborting, or leaving early, cancels the call. */
-export const shellCall: Call = async function* (options, signal) {
+export const shellCall: Call = async function* (options, signal, model) {
   if (signal.aborted) return;
-  const reader = aiCall(options as unknown as Record<string, unknown>).getReader();
+  const reader = aiCall(options as unknown as Record<string, unknown>, model).getReader();
   const cancel = () => void reader.cancel().catch(() => {});
   signal.addEventListener("abort", cancel, { once: true });
   try {
@@ -52,7 +55,9 @@ export function languageModelProvider(call: Call) {
     label: "appOS",
     models: [MODEL],
     async sendChatRequest(_modelId: string, messages: readonly unknown[], options: unknown, signal: AbortSignal) {
-      const parts = call(toCallOptions(messages as Message[], (options ?? {}) as RequestOptions), signal);
+      const request = (options ?? {}) as RequestOptions;
+      const model = request.modelOptions?.model;
+      const parts = call(toCallOptions(messages as Message[], request), signal, typeof model === "string" ? model : undefined);
       let settle!: { resolve(): void; reject(error: unknown): void };
       const result = new Promise<void>((resolve, reject) => (settle = { resolve, reject }));
       // The workbench hears the error from the stream as well.

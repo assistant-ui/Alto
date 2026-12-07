@@ -31,6 +31,8 @@ export interface OptionContext {
   readonly folder: string | undefined;
   readonly folderUri: Uri;
   readonly devHost: DevHost | undefined;
+  /** The command the next Extension Development Host runs once it's up (an embed's seed `run`), once; workbench.ts. */
+  readonly takeRun: () => string | undefined;
 }
 
 export type Options = Record<string, unknown>;

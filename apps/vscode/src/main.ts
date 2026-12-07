@@ -7,7 +7,7 @@ import { appos, CloudError, type LiveFile } from "appos-client";
 import { devHostOf } from "./devhost";
 import { serveEmbed } from "./seed";
 import { ensureDirectory, openStore, remove } from "./store";
-import { startWorkbench } from "./workbench";
+import { startWorkbench, type Workbench } from "./workbench";
 
 const DEFAULT_FOLDER = "Workspace";
 
@@ -34,12 +34,14 @@ if (devHost) {
 } else if (file === "site") {
   const parentOrigin = location.ancestorOrigins?.[0] ?? "*";
   const url = new URL(location.href);
+  let workbench: Workbench | undefined;
   await serveEmbed(db, url.searchParams.get("folder"), {
     async start(folder, open) {
       await ensureDirectory(db, `/${folder}`);
       document.getElementById("waiting")?.remove();
-      await startWorkbench(db, folder, open);
+      workbench = await startWorkbench(db, folder, open);
     },
+    run: async (command) => workbench?.run(command),
     reopen() {
       url.searchParams.delete("folder");
       location.replace(url);

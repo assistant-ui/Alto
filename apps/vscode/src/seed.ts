@@ -1,7 +1,8 @@
 // A workspace from the page that embeds the app (README, "VS Code"): framed by a site rather than appOS, the app posts
-// { type: "vscode:ready" } to its parent, which answers { type: "vscode:seed", version: 1, name, files, open? }. The
-// files go into the workspace `name` on this device, replacing what's there only when the seed changed since it was
-// last written there, so a reader's edits to the same seed survive their next visit.
+// { type: "vscode:ready" } to its parent, which answers { type: "vscode:seed", version: 1, name, files, open?, run? }.
+// The files go into the workspace `name` on this device, replacing what's there only when the seed changed since it was
+// last written there, so a reader's edits to the same seed survive their next visit. `run` then starts the seed's
+// extension as F5 does and runs one of its commands there.
 import { seedOf, writeSeed } from "./store";
 
 export interface Seed {
@@ -10,6 +11,8 @@ export interface Seed {
   files: Map<string, Uint8Array>;
   /** Files to open, the first focused. */
   open: string[];
+  /** A command the seed's extension contributes, to run in an Extension Development Host started as F5 does. */
+  run?: string;
 }
 
 /** Big enough for a docs example with assets, small enough that a page can't fill the origin's storage by accident. */
@@ -26,7 +29,7 @@ const isSegment = (s: string) => s !== "" && s !== "." && s !== ".." && !s.inclu
 /** The seed in a vscode:seed message, { error } for one that doesn't check out, null for any other message. */
 export function readSeed(data: unknown): Seed | { error: string } | null {
   if (typeof data !== "object" || data === null || (data as { type?: unknown }).type !== "vscode:seed") return null;
-  const { version, name, files, open = [] } = data as { version?: unknown; name?: unknown; files?: unknown; open?: unknown };
+  const { version, name, files, open = [], run } = data as { version?: unknown; name?: unknown; files?: unknown; open?: unknown; run?: unknown };
   if (version !== 1) return { error: `Seed version ${String(version)} isn't supported; send version 1.` };
   if (typeof name !== "string" || name.length > MAX_NAME || !isSegment(name)) return { error: "The seed's name must be a folder name (no slashes), up to 128 characters." };
   if (typeof files !== "object" || files === null || Object.getPrototypeOf(files) !== Object.prototype) return { error: "The seed's files must be an object of paths to contents." };
@@ -49,7 +52,20 @@ export function readSeed(data: unknown): Seed | { error: string } | null {
     }
   }
   if (!Array.isArray(open) || !open.every((p) => typeof p === "string" && out.has(p))) return { error: "open lists paths from files." };
-  return { name, files: out, open };
+  if (run === undefined) return { name, files: out, open };
+  // Only the seed's own extension's commands: the page picks what runs in the dev host, not any workbench command.
+  if (typeof run !== "string" || !contributedCommands(out.get("package.json")).includes(run)) return { error: "run names a command the seed's package.json contributes." };
+  return { name, files: out, open, run };
+}
+
+/** The commands a package.json contributes (contributes.commands[].command), none for anything else. */
+function contributedCommands(manifest: Uint8Array | undefined): string[] {
+  try {
+    const { contributes } = JSON.parse(new TextDecoder().decode(manifest)) as { contributes?: { commands?: { command?: unknown }[] } };
+    return (contributes?.commands ?? []).flatMap(({ command }) => (typeof command === "string" ? [command] : []));
+  } catch {
+    return [];
+  }
 }
 
 /** SHA-256 of the seed's files, hex: each path with its length and bytes, in path order. */
@@ -78,6 +94,8 @@ export async function applySeed(db: IDBDatabase, seed: Seed): Promise<"written" 
 export interface EmbedHost {
   /** Opens the workbench on the workspace folder, with `open` (paths in it) open. */
   start(folder: string, open?: string[]): Promise<void>;
+  /** Once the workspace is open: starts debugging as F5 does and runs `command` in the Extension Development Host. */
+  run(command: string): Promise<void>;
   /** Loads this page again without ?folder=, so it opens the seed's workspace. */
   reopen(): void;
   post(message: { type: string; message?: string }): void;
@@ -103,6 +121,7 @@ export async function serveEmbed(db: IDBDatabase, folder: string | null, host: E
       if (folder && result === "written") return host.reopen();
       if (!folder) await host.start(seed.name, seed.open);
       host.post({ type: "vscode:seeded" });
+      if (seed.run) await host.run(seed.run);
     } catch (error) {
       console.error("[vscode] seed failed", error);
       host.post({ type: "vscode:seed-failed", message: error instanceof Error ? error.message : String(error) });

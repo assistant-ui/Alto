@@ -144,6 +144,16 @@ describe("a seed from the embedding page", () => {
     for (const data of bad) expect(readSeed(data), JSON.stringify(data, (_, v) => (v instanceof Map ? "Map" : v))).toEqual({ error: expect.any(String) });
   });
 
+  it("runs only a command the seed's own package.json contributes", () => {
+    const manifest = JSON.stringify({ contributes: { commands: [{ command: "aui.openChat", title: "Assistant: Open Chat" }] } });
+    const files = { "package.json": manifest, "src/index.ts": "" };
+    expect(readSeed(message({ files, run: "aui.openChat" }))).toMatchObject({ run: "aui.openChat" });
+    expect(readSeed(message())).not.toHaveProperty("run");
+    for (const over of [{ files, run: "workbench.action.openSettings" }, { files, run: 1 }, { run: "aui.openChat" }, { files: { ...files, "package.json": "{" }, run: "aui.openChat" }]) {
+      expect(readSeed(message(over))).toEqual({ error: expect.stringContaining("contributes") });
+    }
+  });
+
   it("refuses more files or bytes than a seed may hold", () => {
     const many = Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`f${i}.txt`, ""]));
     expect(readSeed(message({ files: many, open: [] }))).toEqual({ error: expect.stringContaining("5000") });
