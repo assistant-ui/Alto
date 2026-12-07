@@ -30,6 +30,8 @@ export interface FakeAtprotoOptions {
   clientJwks?(uri: string): Promise<{ keys: JsonWebKey[] }>;
   /** Where the authorization page sends the browser instead of redirect_uri's origin (the cloud suite's http shell). */
   redirectOrigin?: string;
+  /** A proxied service's own answer (atproto-proxy), passed through as a PDS does; by default the call echoed back. */
+  service?(nsid: string, aud: string): Response | undefined;
 }
 
 interface Token {
@@ -170,6 +172,11 @@ export function createFakeAtproto(options: FakeAtprotoOptions) {
     const proxy = req.headers.get("atproto-proxy");
     if (proxy) {
       if (!allowed.allowsRpc({ lxm: nsid, aud: proxy })) return record(403, { error: "ScopeMissingError", message: `Missing required scope "rpc:${nsid}?aud=${proxy}"` }, token.scope);
+      const own = options.service?.(nsid, proxy);
+      if (own) {
+        calls.push({ nsid, method: req.method, scope: token.scope, status: own.status });
+        return own;
+      }
       return record(200, { proxied: proxy, nsid, params: Object.fromEntries(q) }, token.scope);
     }
     if (nsid === "com.atproto.repo.getRecord" || nsid === "com.atproto.repo.listRecords") {

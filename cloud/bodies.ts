@@ -85,6 +85,38 @@ export async function readRequestCapped(request: Request, max: number): Promise<
 }
 
 /**
+ * Reads at most `max` bytes of a response; undefined if it is bigger, told by its content-length or found while reading
+ * (the rest is never read). A request's: readRequestCapped.
+ */
+export async function readResponseCapped(res: Response, max: number): Promise<Uint8Array | undefined> {
+  if (Number(res.headers.get("content-length")) > max) {
+    await res.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  if (!res.body) return new Uint8Array();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
+/**
  * A request's body for app code that streams it, cut at `limit`: past it the app's stream errors (an app never takes a
  * body over its limit for whole) and the rest is read and dropped. `over()`: whether it went past. `rest()`, before the
  * platform's own answer (the 413, or the error the app's code threw): the rest read, at once if there is none. A body

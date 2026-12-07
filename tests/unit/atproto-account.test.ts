@@ -19,7 +19,7 @@ const memory = (): AtprotoStore & { data: Map<string, unknown> } => {
   return { data, get: (k) => structuredClone(data.get(k)) as never, put: (k, v) => void data.set(k, structuredClone(v)), delete: (k) => void data.delete(k) };
 };
 
-async function setup(opts: { clientKey?: boolean } = {}) {
+async function setup(opts: { clientKey?: boolean; service?: Parameters<typeof createFakeAtproto>[0]["service"] } = {}) {
   const key = await generateClientAssertionKey("k1", "ES256");
   const store = memory();
   const aes = await keysKey(SECRET);
@@ -27,6 +27,7 @@ async function setup(opts: { clientKey?: boolean } = {}) {
   const down = { pds: false };
   let account!: AtprotoAccountCore;
   const fake = createFakeAtproto({
+    ...(opts.service ? { service: opts.service } : {}),
     // The authorization server reads appOS's metadata from its client_id URL, as a real one does.
     async clientMetadata(clientId) {
       const scope = scopeOfClientPath(new URL(clientId).pathname);
@@ -167,6 +168,22 @@ describe("AtprotoAccountCore", () => {
     const r = await account.call({ app: APP, declared: knot }, feed);
     expect(JSON.parse((r as { ok: { body: string } }).ok.body)).toEqual({ proxied: "did:web:knotless.dev#knotless_appview", nsid: "dev.knotless.getFeed", params: { limit: "5" } });
     expect(code(await account.call({ app: APP, declared: knot }, { ...feed, headers: { "atproto-proxy": "did:web:evil.example#svc" } }))).toBe("scope");
+  });
+
+  it("passes a proxied service's 401 back to the app, and keeps the session", async () => {
+    const knot = { collections: [], blobs: [], rpc: [{ lxm: ["dev.knotless.getFeed"], aud: "did:web:knotless.dev#knotless_appview" }] };
+    const { account, fake, connect } = await setup({
+      service: (nsid) =>
+        nsid === "dev.knotless.getFeed"
+          ? new Response(JSON.stringify({ error: "ScopeMissingError", message: "no" }), { status: 401, headers: { "content-type": "application/json", "www-authenticate": 'DPoP error="invalid_token"' } })
+          : undefined,
+    });
+    await connect({ identifier: fake.handle, add: knot });
+    account.setPolicies("u1", { [APP]: { allowed: true, ...knot } });
+    const feed = { method: "GET", path: "/xrpc/dev.knotless.getFeed", headers: { "atproto-proxy": "did:web:knotless.dev#knotless_appview" }, body: null };
+    const r = await account.call({ app: APP, declared: knot }, feed);
+    expect(code(r)).toBe(401);
+    expect(account.summary().connected).not.toBeNull();
   });
 
   it("refreshes an expired token, and asks to reconnect once the PDS revoked appOS", async () => {

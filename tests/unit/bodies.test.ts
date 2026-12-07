@@ -2,7 +2,7 @@
 // body is still coming loses its connection under the answer, and a body cancelled under a runner's answer fails the
 // edge's request (agents.spec.ts's 413s came back as 500s and resets, AUI-500).
 import { describe, expect, it } from "vitest";
-import { DRAIN_BYTES, cappedStream, drainRequest, readRequestCapped } from "../../cloud/bodies";
+import { DRAIN_BYTES, cappedStream, drainRequest, readRequestCapped, readResponseCapped } from "../../cloud/bodies";
 
 const MB = 1024 * 1024;
 
@@ -27,6 +27,24 @@ function source(chunks: number, size: number) {
 }
 const post = (body: ReadableStream<Uint8Array>, headers: Record<string, string> = {}) =>
   new Request("https://cloud.test/x", { method: "POST", body, headers, duplex: "half" } as RequestInit);
+
+describe("a response body capped (readResponseCapped)", () => {
+  it("up to the cap: its bytes; past it, undefined and the rest never read", async () => {
+    expect((await readResponseCapped(new Response(source(4, 1000).stream), MB))!.byteLength).toBe(4000);
+    expect((await readResponseCapped(new Response(null, { status: 204 }), MB))!.byteLength).toBe(0);
+    const { stream, seen } = source(Infinity, 256 * 1024);
+    expect(await readResponseCapped(new Response(stream), MB)).toBeUndefined();
+    expect(seen.cancelled).toBe(true);
+    expect(seen.pulled).toBeLessThan(8);
+  });
+
+  it("a Content-Length past the cap: undefined without reading", async () => {
+    const { stream, seen } = source(Infinity, 64 * 1024);
+    expect(await readResponseCapped(new Response(stream, { headers: { "content-length": String(2 * MB) } }), MB)).toBeUndefined();
+    expect(seen.cancelled).toBe(true);
+    expect(seen.pulled).toBeLessThan(4);
+  });
+});
 
 describe("a request body capped (readRequestCapped)", () => {
   it("up to the cap: its bytes", async () => {

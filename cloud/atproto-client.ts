@@ -32,6 +32,7 @@ import {
   type AtprotoPolicy,
   type AtprotoRefusalCode,
 } from "./atproto";
+import { readResponseCapped } from "./bodies";
 
 /** A sign-in started in Settings has this long to come back. */
 export const CONNECT_TTL_MS = 10 * 60_000;
@@ -352,15 +353,19 @@ export class AtprotoAccountCore {
       if (e instanceof AtprotoRefusal) throw e;
       throw refusal("unavailable");
     }
-    // The library already refreshed and tried again: a 401 now means the PDS no longer takes this session.
-    if (res.status === 401) {
+    // The library already refreshed and tried again: the PDS saying invalid_token now means it no longer takes this
+    // session. Only the PDS's own word counts: a proxied service's 401 (an app's declared service answering as it
+    // likes) goes back to the app as its answer, and the session stays.
+    const proxied = "atproto-proxy" in req.headers;
+    if (res.status === 401 && !proxied && /error="invalid_token"/.test(res.headers.get("www-authenticate") ?? "")) {
       await res.body?.cancel().catch(() => {});
       this.#forget();
       throw refusal("reconnect");
     }
-    const text = await res.text();
-    if (text.length > MAX_ATPROTO_ANSWER) throw refusal("too-large");
-    if (res.status === 403 && /"error"\s*:\s*"(ScopeMissingError|InsufficientScope)"/.test(text)) throw refusal("more-scope");
+    const bytes = await readResponseCapped(res, MAX_ATPROTO_ANSWER);
+    if (!bytes) throw refusal("too-large");
+    const text = new TextDecoder().decode(bytes);
+    if (res.status === 403 && !proxied && /"error"\s*:\s*"(ScopeMissingError|InsufficientScope)"/.test(text)) throw refusal("more-scope");
     const headers: Record<string, string> = {};
     for (const h of ANSWER_HEADERS) {
       const v = res.headers.get(h);

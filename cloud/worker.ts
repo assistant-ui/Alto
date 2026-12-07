@@ -94,7 +94,7 @@ import { storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { invocationLine, type TracedInvocation } from "./invocation-log";
 import { RUNNER_RESET, isCodeReset, resetAnswer, toRunner } from "./runner-reset";
-import { cappedStream, drainRequest, readRequestCapped } from "./bodies";
+import { cappedStream, drainRequest, readRequestCapped, readResponseCapped } from "./bodies";
 import { BLOB_LIMITS, BlobError, Blobs, type BlobObjects, type BlobRoom } from "./blobs";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
@@ -337,32 +337,6 @@ function didFetcher(env: Env) {
   return (u: string) => fetchDidDocument(new URL(u, "https://cloud.invalid"), pf);
 }
 
-/** Reads at most `max` bytes of a response; undefined if it is bigger. A request's: readRequestCapped (cloud/bodies.ts). */
-async function readCapped(body: ReadableStream<Uint8Array> | null, max: number, declared?: string | null) {
-  if (Number(declared) > max) return undefined;
-  if (!body) return new Uint8Array();
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > max) {
-      await reader.cancel().catch(() => {});
-      return undefined;
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.length;
-  }
-  return out;
-}
-
 /**
  * A request's body as bytes for app code, capped at LIMITS.requestBytes (undefined above it, once the rest is read:
  * cloud/bodies.ts; null without a body). Never forward the stream itself: a Worker can't read its request once it has
@@ -397,7 +371,7 @@ async function getPublicWith(env: Env, raw: string, max: number, timeoutMs: numb
       : await publicFetch(env)(url.href, init);
   if (res.status >= 300 && res.status < 400) throw new Error(`${url.href} redirects; redirects are not followed`);
   if (!res.ok) throw new Error(`${url.host} answered ${res.status}`);
-  const bytes = await readCapped(res.body, max, res.headers.get("content-length"));
+  const bytes = await readResponseCapped(res, max);
   if (!bytes) throw new Error(`${url.href} is too big`);
   return { bytes, cacheControl: res.headers.get("cache-control") };
 }

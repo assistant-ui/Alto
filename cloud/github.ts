@@ -6,6 +6,7 @@
 // This file is the rules, with no Workers imports (unit tests run it): which requests a scope allows, which headers
 // go out and come back, and GitHub's OAuth calls (sign-in, refresh, revoke).
 import type { GithubScope } from "../src/lib/swbn/manifest";
+import { readResponseCapped } from "./bodies";
 
 export const GITHUB_API = "https://api.github.com";
 export const GITHUB_WEB = "https://github.com";
@@ -163,31 +164,8 @@ export async function answerOf(res: Response): Promise<GithubAnswer> {
     const v = res.headers.get(name);
     if (v !== null) headers[name] = v;
   }
-  if (Number(res.headers.get("content-length")) > MAX_GITHUB_ANSWER) {
-    await res.body?.cancel().catch(() => {});
-    throw refusal("too-large");
-  }
-  const reader = res.body?.getReader();
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  if (reader) {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_GITHUB_ANSWER) {
-        await reader.cancel().catch(() => {});
-        throw refusal("too-large");
-      }
-      parts.push(value);
-    }
-  }
-  const all = new Uint8Array(size);
-  let at = 0;
-  for (const p of parts) {
-    all.set(p, at);
-    at += p.byteLength;
-  }
+  const all = await readResponseCapped(res, MAX_GITHUB_ANSWER);
+  if (!all) throw refusal("too-large");
   return { status: res.status, headers, body: new TextDecoder().decode(all) };
 }
 
