@@ -12,6 +12,7 @@ import { merge, type Progress, type Report } from "../../apps/bakeoff/backend/sr
 import type { Detail, Run } from "../../apps/bakeoff/backend/src/store";
 import { activityParser, imageName, outcome, reportOf, runCraft, type Sandbox, type Shown, type Status } from "../../apps/bakeoff/runner/craft";
 import { Bakeoff as RunnerFile, type Built } from "../../apps/bakeoff/runner/runner";
+import { cloudRefusal, cloudSettings, runCloud } from "../../apps/bakeoff/runner/cloud";
 import { PAGE, agent, agentOf, bakeoff, call, cleanups, detail, dir, memoryBlobs, ok, page, repo, type File } from "./bakeoff-harness";
 
 // The runner keeps each run's folder under BAKEOFF_HOME: a temporary one, never this machine's ~/.bakeoff.
@@ -72,7 +73,7 @@ async function claimed(file: File, craft: Record<string, unknown> = { request: "
 }
 
 const lines = (path: string) => readFileSync(path, "utf8").trim().split("\n").map((l) => JSON.parse(l) as unknown);
-const CLAUDE = "sk-ant-oat01-test-token";
+const CLAUDE = { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token" };
 const report = (questions: Report["questions"], checks: Report["checks"] = []): Report => ({ status: "building", label: "Building", step: "build", questions, checks });
 const question = { id: "q1", kind: "question" as const, title: "Which colour?", choices: ["Near-white", "Blue"], text: true };
 
@@ -306,7 +307,7 @@ describe("Bakeoff's runner on Craft Anything", () => {
       if (card) void p.commands.answer(run.id, card.id, { choice: "Near-white" }).catch(() => {});
     }, 20);
     // As if the builder had put the token in its question, a check and the page it built.
-    await runCraft(file, run, "near-white box", { open: (d) => sandbox(d, join(home, "secret.jsonl")), pollMs: 10 });
+    await runCraft(file, run, { CLAUDE_CODE_OAUTH_TOKEN: "near-white box" }, { open: (d) => sandbox(d, join(home, "secret.jsonl")), pollMs: 10 });
     clearInterval(answering);
     const { craft, log } = await detail(p, run.id, (d) => d.craft?.step === "done" && d.log.length > 0);
     expect(craft!.cards[0]!.detail).toBe("The original uses a [CLAUDE_CODE_OAUTH_TOKEN].");
@@ -319,7 +320,7 @@ describe("Bakeoff's runner on Craft Anything", () => {
     const { p, run, file } = await claimed(host);
     let work = "";
     const calls = join(home, "answers.jsonl");
-    const going = runCraft(file, run, "sk-ant-oat01-test-token", { open: (d) => sandbox((work = d), calls), pollMs: 20 });
+    const going = runCraft(file, run, { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-test-token" }, { open: (d) => sandbox((work = d), calls), pollMs: 20 });
 
     // The card the stand-in's builder asks, answered on the page.
     const asking = await detail(p, run.id, (d) => !!d.craft?.cards.some((c) => !c.closed));
@@ -352,12 +353,12 @@ describe("Bakeoff's runner on Craft Anything", () => {
       const card = (blinking.p.documents?.get("default", [String(blinking.run.id)]) as Detail | undefined)?.craft?.cards.find((c) => !c.closed && !c.answer);
       if (card) void blinking.p.commands.answer(blinking.run.id, card.id, { choice: "Near-white" }).catch(() => {});
     }, 20);
-    await runCraft(blinking.file, blinking.run, "token", { open: (d) => sandbox(d, join(home, "blinks.jsonl"), "blinks"), pollMs: 10 });
+    await runCraft(blinking.file, blinking.run, { CLAUDE_CODE_OAUTH_TOKEN: "token" }, { open: (d) => sandbox(d, join(home, "blinks.jsonl"), "blinks"), pollMs: 10 });
     clearInterval(answering);
     expect((await blinking.p.until((s) => s.runs.find((r) => r.id === blinking.run.id)?.status !== "running")).runs.find((r) => r.id === blinking.run.id)).toMatchObject({ status: "done" });
 
     const gone = await claimed(host, { request: "A pomodoro timer" });
-    await runCraft(gone.file, gone.run, "token", { open: (d) => sandbox(d, join(home, "gone.jsonl"), "gone"), pollMs: 10 });
+    await runCraft(gone.file, gone.run, { CLAUDE_CODE_OAUTH_TOKEN: "token" }, { open: (d) => sandbox(d, join(home, "gone.jsonl"), "gone"), pollMs: 10 });
     const failed = (await gone.p.until((s) => s.runs.find((r) => r.id === gone.run.id)?.status === "failed")).runs.find((r) => r.id === gone.run.id)!;
     expect(failed.error).toContain("isn't a project folder");
   });
@@ -366,10 +367,63 @@ describe("Bakeoff's runner on Craft Anything", () => {
     const host = bakeoff();
     const { p, run, file } = await claimed(host);
     const calls = join(home, "stops.jsonl");
-    await runCraft(file, run, "token", { open: (d) => sandbox(d, calls, "stuck"), pollMs: 20, timeoutMs: 100 });
+    await runCraft(file, run, { CLAUDE_CODE_OAUTH_TOKEN: "token" }, { open: (d) => sandbox(d, calls, "stuck"), pollMs: 20, timeoutMs: 100 });
     const failed = (await p.until((s) => s.runs.find((r) => r.id === run.id)?.status === "failed")).runs.find((r) => r.id === run.id)!;
     expect(failed.error).toBe("Stopped after 0 minutes.");
     expect(lines(calls)).toEqual([{ tool: "rebuild_stop" }]);
+    expect(failed.app).toBeUndefined();
+  });
+});
+
+describe("appOS Cloud's runner", () => {
+  it("runs on an API key or a gateway, never a Claude Code sign-in, within limits it reads from its environment", () => {
+    expect(cloudSettings({ ANTHROPIC_API_KEY: "sk-ant-api03-key", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" })).toEqual({ error: expect.stringContaining("never uses a Claude Code sign-in") });
+    expect(cloudSettings({})).toEqual({ error: expect.stringContaining("ANTHROPIC_API_KEY, or ANTHROPIC_BASE_URL") });
+    expect(cloudSettings({ ANTHROPIC_API_KEY: "sk-ant-api03-key", HOME: "/root", APPOS_CONFIG_DIR: "/data" })).toEqual({ claude: { ANTHROPIC_API_KEY: "sk-ant-api03-key" }, concurrency: 2, timeoutMs: 30 * 60_000, tokens: 2_000_000 });
+    expect(cloudSettings({ ANTHROPIC_BASE_URL: "https://gateway.example/v1", BAKEOFF_CONCURRENCY: "4", BAKEOFF_RUN_MINUTES: "10", BAKEOFF_RUN_TOKENS: "500000" })).toEqual({ claude: { ANTHROPIC_BASE_URL: "https://gateway.example/v1" }, concurrency: 4, timeoutMs: 10 * 60_000, tokens: 500_000 });
+    expect(cloudSettings({ ANTHROPIC_API_KEY: "k", BAKEOFF_CONCURRENCY: "50" })).toEqual({ error: "BAKEOFF_CONCURRENCY is a whole number from 1 to 8." });
+    expect(cloudSettings({ ANTHROPIC_API_KEY: "k", BAKEOFF_RUN_TOKENS: "lots" })).toEqual({ error: "BAKEOFF_RUN_TOKENS is a whole number from 10000 to 50000000." });
+  });
+
+  it("is never queued anything but a Clean room craft of a web address, and fails one it's handed anyway, before starting anything", async () => {
+    const host = bakeoff();
+    const owner = await agent(host, agentOf("simon", "owner"));
+    expect((await call(owner, "craft", { request: "A pomodoro timer", on: "cloud" })).content[0]!.text).toContain("appOS Cloud rebuilds a web address");
+    const { p, run, file } = await claimed(host);
+    let opened = false;
+    const settings = { claude: { ANTHROPIC_API_KEY: "sk-ant-api03-key" }, concurrency: 1, timeoutMs: 60_000, tokens: 1_000 };
+    await runCloud(file, { ...run, craft: { mode: "deep", target: "https://example.com" } }, settings, () => ((opened = true), sandbox(home, join(home, "never.jsonl"))));
+    const failed = (await p.until((s) => s.runs.find((r) => r.id === run.id)?.status === "failed")).runs.find((r) => r.id === run.id)!;
+    expect([failed.error, opened]).toEqual(["appOS Cloud runs only Clean room crafts: run Deep on this computer.", false]);
+    expect(cloudRefusal({ ...run, craft: { mode: "clean" } })).toContain("rebuilds a web address");
+    expect(cloudRefusal(run)).toBeUndefined();
+  });
+
+  it("gives each of its slots a runner of its own, so one slot's claim doesn't fail another's run", async () => {
+    const host = bakeoff();
+    const owner = await agent(host, agentOf("simon", "owner"));
+    const { id: first } = await ok(owner, "craft", { request: "A copy", target: "https://example.com", on: "cloud" });
+    const { id: second } = await ok(owner, "craft", { request: "Another copy", target: "https://example.org", on: "cloud" });
+    const claim = (runner: string) => ok(owner, "claim", { runner, agents: ["claude-code"], kinds: ["craft"], on: "cloud" });
+    expect((await claim("cloud-mini-1")).run).toMatchObject({ id: first });
+    expect((await claim("cloud-mini-2")).run).toMatchObject({ id: second });
+    expect((await ok(owner, "list")).runs.map((r: Run) => [r.id, r.status])).toEqual([[second, "running"], [first, "running"]]);
+  });
+
+  it("stops a run whose builder passes its token budget, and fails it", async () => {
+    const host = bakeoff(new DatabaseSync(":memory:"), memoryBlobs());
+    const { p, run, file } = await claimed(host);
+    const answering = setInterval(() => {
+      const card = (p.documents?.get("default", [String(run.id)]) as Detail | undefined)?.craft?.cards.find((c) => !c.closed && !c.answer);
+      if (card) void p.commands.answer(run.id, card.id, { choice: "Near-white" }).catch(() => {});
+    }, 20);
+    const calls = join(home, "budget.jsonl");
+    await runCraft(file, run, { ANTHROPIC_API_KEY: "sk-ant-api03-test-key" }, { open: (d) => sandbox(d, calls), pollMs: 10, tokens: 20 });
+    clearInterval(answering);
+    const failed = (await p.until((s) => s.runs.find((r) => r.id === run.id)?.status === "failed")).runs.find((r) => r.id === run.id)!;
+    // The recording's builder used 10 tokens in and 20 out.
+    expect(failed.error).toBe("Stopped at its budget of 20 tokens (the builder had used 30).");
+    expect(lines(calls)).toContainEqual({ tool: "rebuild_stop" });
     expect(failed.app).toBeUndefined();
   });
 });

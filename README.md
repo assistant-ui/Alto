@@ -405,6 +405,21 @@ agent said in Markdown, and each tool call with its result.
   questions and approvals into cards you answer on the page, keeps its check pictures, and on Ready signs the site it
   built as an appOS app you can open.
 
+**appOS Cloud's runner** takes the craft runs queued for appOS Cloud (`runner/cloud.ts`). It runs only Clean room
+crafts of a web address and fails anything else at once. Claude Code there pays from an API key, never anyone's Claude
+subscription, and the runner won't start with `CLAUDE_CODE_OAUTH_TOKEN` set. It takes at most `BAKEOFF_CONCURRENCY`
+runs at once (2 unless set, at most 8) and stops each past `BAKEOFF_RUN_MINUTES` (30) or `BAKEOFF_RUN_TOKENS` (2,000,000,
+the builder's tokens as Craft Anything counts them). Build its image with `pnpm bakeoff:cloud-image`, then on a
+container host, with the key in the environment:
+
+```sh
+docker run -d --name bakeoff-cloud --restart unless-stopped --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=1 --shm-size 2g -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e BAKEOFF_CONCURRENCY -e BAKEOFF_RUN_MINUTES -e BAKEOFF_RUN_TOKENS -v bakeoff-cloud:/data bakeoff-cloud-runner --kind cloud <the Bakeoff file's CLI URL>
+```
+
+On its first start it signs in as the appOS CLI does: `docker logs bakeoff-cloud` shows the link and code to approve.
+The sign-in stays in the `bakeoff-cloud` volume. Leave `ANTHROPIC_API_KEY` unset and set `ANTHROPIC_BASE_URL` to go
+through a gateway.
+
 In the App Store. Release: `pnpm bakeoff:publish` (key `~/.config/appos/keys/appos-bakeoff.pem`); commit and push.
 Install: `https://app-os.assistant-ui.workers.dev/?install=/apps/bakeoff/bakeoff.swbn`. Tests: `tests/unit/bakeoff.test.ts`, `tests/unit/bakeoff-craft.test.ts`.
 

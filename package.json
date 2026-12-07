@@ -69,7 +69,8 @@
     "desktop:demo": "pnpm -C apps/desktop install && pnpm -C apps/desktop demo",
     "desktop:smoke": "pnpm -C apps/desktop smoke",
     "desktop:build": "pnpm -C apps/desktop install && pnpm -C apps/desktop build",
-    "desktop:release": "pnpm -C apps/desktop install && pnpm -C apps/desktop release"
+    "desktop:release": "pnpm -C apps/desktop install && pnpm -C apps/desktop release",
+    "bakeoff:cloud-image": "pnpm bakeoff:runner && docker build --target cloud -t bakeoff-cloud-runner apps/bakeoff/runner"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.110",

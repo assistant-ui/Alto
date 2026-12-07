@@ -2,23 +2,29 @@
 // network and no token, the run's folder at /work and appOS's kit at /appos, both read-only). A convert run's agent
 // left the built app in /work/dist. A craft run's is Craft Anything's app/ folder, mounted at /work, whose site is
 // where Craft Anything looks for it (dist/, build/ or out/, or app/ itself); argv[1] is JSON then, { craft: <the
-// app's name> }, and a site without a web app manifest gets one by that name. A copy of it gets the manifest's
+// app's name> }, and a site without a web app manifest gets one by that name. appOS Cloud's runner signs in its own
+// container, where argv[1] also says where the run's folder and the kit are ({ work, kit }; /work and /appos unless
+// given). A copy of it gets the manifest's
 // identity cleared (no appos.did, update or channels: the app is signed as the did:key of a key made here, for this run
 // alone) and must say appos.network "none". Then appOS's own CLI makes the key and signs the bundle, and the key goes
 // with the container. It prints one JSON line, { name, did, bundle } (the bundle base64), or exits 1 with why on
 // stderr.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+// Where the copy, the key and the bundle are made: gone when it ends, however it ends (appOS Cloud's container stays).
+const tmp = mkdtempSync(join(tmpdir(), "bakeoff-sign-"));
 const fail = (why) => {
+  rmSync(tmp, { recursive: true, force: true });
   process.stderr.write(`${why}\n`);
   process.exit(1);
 };
-const { craft } = JSON.parse(process.argv[1] ?? "{}");
-const dist = craft === undefined ? "/work/dist" : ["/work/dist", "/work/build", "/work/out", "/work"].find((d) => existsSync(join(d, "index.html")));
-if (!dist || !existsSync(join(dist, "index.html"))) fail(`There's no built app: ${craft === undefined ? "/work/dist/index.html is missing" : "app/ has no index.html, in dist/, build/, out/ or itself"}.`);
-const app = "/tmp/app";
+const { craft, work = "/work", kit = "/appos" } = JSON.parse(process.argv[1] ?? "{}");
+const dist = craft === undefined ? join(work, "dist") : ["dist", "build", "out", "."].map((d) => join(work, d)).find((d) => existsSync(join(d, "index.html")));
+if (!dist || !existsSync(join(dist, "index.html"))) fail(`There's no built app: ${craft === undefined ? "dist/index.html is missing" : "app/ has no index.html, in dist/, build/, out/ or itself"}.`);
+const app = join(tmp, "app");
 // Links are followed: what they point at in this container is copied, nothing outside it.
 cpSync(dist, app, { recursive: true, dereference: true });
 
@@ -49,17 +55,19 @@ appos.network = "none";
 manifest.appos = appos;
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
-const cli = (args) => execFileSync(process.execPath, ["/appos/scripts/appos.mjs", ...args], { cwd: "/tmp", encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-const key = "/tmp/key.pem";
+const cli = (args) => execFileSync(process.execPath, [join(kit, "scripts/appos.mjs"), ...args], { cwd: tmp, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const key = join(tmp, "key.pem");
 let did;
 try {
   did = /did:key:z[1-9A-HJ-NP-Za-km-z]+/.exec(cli(["keygen", key]))?.[0];
   if (!did) fail("appos keygen made no did:key.");
-  cli(["sign", app, "--key", key, "--out", "/tmp/app.swbn", "--no-build"]);
+  cli(["sign", app, "--key", key, "--out", join(tmp, "app.swbn"), "--no-build"]);
 } catch (e) {
   fail(`appos couldn't sign the app: ${(e.stderr || e.message || String(e)).toString().trim().split("\n").slice(-5).join(" ")}`);
 } finally {
   rmSync(key, { force: true });
 }
 const name = String(manifest.name || manifest.short_name || "App").slice(0, 100);
-process.stdout.write(`${JSON.stringify({ name, did, bundle: readFileSync("/tmp/app.swbn").toString("base64") })}\n`);
+const bundle = readFileSync(join(tmp, "app.swbn")).toString("base64");
+rmSync(tmp, { recursive: true, force: true });
+process.stdout.write(`${JSON.stringify({ name, did, bundle })}\n`);

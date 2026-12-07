@@ -1,8 +1,9 @@
 // A craft run (backend/src/craft.ts): Craft Anything rebuilding a target from the run's prompt, driven over its MCP
 // server, which runs in the run's sandbox and keeps the build going inside it for as long as it lives:
 //
-//   1. The sandbox starts Craft Anything's MCP server (craft.sh: the run's firewall, then as `node` with no
-//      capabilities, Claude Code as its builder, Clean room or Deep as the run asks), on the run's folder.
+//   1. The sandbox starts Craft Anything's MCP server (craft.sh: as `node` with no capabilities behind the run's
+//      firewall, Claude Code as its builder, Clean room or Deep as the run asks), on the run's folder: in a container
+//      of the run's own on this computer (dockerSandbox), or in appOS Cloud's runner container (cloud.ts).
 //   2. rebuild_start makes the project at <folder>/project and starts it. Craft Anything asks before it runs a coding
 //      agent; the person said yes by queuing the run, so allow-start.mjs answers that one approval, in a container of
 //      its own with no network.
@@ -15,7 +16,8 @@
 //      app/ is read as the run's files (collect.mjs, which makes it a repository first), and on Ready packed and signed
 //      as an appOS app as a convert run's is (sign.mjs). Then `finish`, and the sandbox and the folder go.
 //
-// A run that takes longer than TIMEOUT_MS is stopped with rebuild_stop and fails.
+// A run that takes longer than TIMEOUT_MS, or whose builder uses more tokens than its budget (appOS Cloud's, cloud.ts),
+// is stopped with rebuild_stop and fails.
 import { mkdirSync, rmSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
@@ -69,6 +71,8 @@ export interface Shown {
   status_label: string;
   note?: string | null;
   questions: Request[];
+  /** The project's usage so far: the builder's tokens, as its agent reports them each turn. */
+  usage?: { input_tokens?: number; output_tokens?: number };
   checks: { round: number; check: string; passed: boolean; similarity?: number | null; note: string; artifacts?: string[]; claims?: { title: string; passed: boolean; detail?: string }[] }[];
   conversation: { items: unknown[] };
 }
@@ -188,8 +192,11 @@ export interface Sandbox {
   stop(): void;
 }
 
-/** The sandbox on this machine: Craft Anything in a container of the run's own (the image's craft-anything-cli). */
-export function dockerSandbox(run: Run, dir: string, token: string): Sandbox {
+/**
+ * The sandbox on this machine: Craft Anything in a container of the run's own (the image's craft-anything-cli), with
+ * `env` (Claude Code's token) in its environment.
+ */
+export function dockerSandbox(run: Run, dir: string, env: Record<string, string>): Sandbox {
   ensureImage();
   const name = `bakeoff-${run.id}-${process.pid}`;
   const app = join(dir, "project", "app");
@@ -203,10 +210,10 @@ export function dockerSandbox(run: Run, dir: string, token: string): Sandbox {
         "--cap-add", "NET_ADMIN", "--sysctl", "net.ipv6.conf.all.disable_ipv6=1",
         "--memory", "8g", "--cpus", "4", "--pids-limit", "4096", "--shm-size", "1g",
         "-v", `${dir}:/work`, "-w", "/work",
-        "-e", "CLAUDE_CODE_OAUTH_TOKEN", "-e", "ENABLE_CLAUDEAI_MCP_SERVERS=false", "-e", "DISABLE_AUTOUPDATER=1",
+        ...Object.keys(env).flatMap((name) => ["-e", name]), "-e", "ENABLE_CLAUDEAI_MCP_SERVERS=false", "-e", "DISABLE_AUTOUPDATER=1",
         IMAGE, "bash", "-c", withFirewall(craftSh), "craft", run.craft!.mode,
       ],
-      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CLAUDE_CODE_OAUTH_TOKEN: token },
+      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env },
       stderr: "pipe",
     },
     work: "/work",
@@ -229,17 +236,24 @@ async function sendImage(file: Pick<Bakeoff, "call">, id: number, name: string, 
   }
 }
 
-/** How a craft run runs: its sandbox (by the run's folder), how often the runner looks, and how long it may take. */
+/**
+ * How a craft run runs: its sandbox (by the run's folder), how often the runner looks, how long it may take, and how
+ * many of the builder's tokens it may use (no limit unless given).
+ */
 export interface CraftOptions {
   open?: (dir: string) => Sandbox;
   pollMs?: number;
   timeoutMs?: number;
+  tokens?: number;
 }
 
-/** Runs one claimed craft run to its end, reporting as it goes. */
-export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: string, { open = (dir) => dockerSandbox(run, dir, token), pollMs = POLL_MS, timeoutMs = TIMEOUT_MS }: CraftOptions = {}): Promise<void> {
+/**
+ * Runs one claimed craft run to its end, reporting as it goes. `secrets` are what Claude Code gets to reach Claude
+ * (CLAUDE_CODE_OAUTH_TOKEN here, an API key in appOS Cloud), each redacted wherever it would show.
+ */
+export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: Record<string, string>, { open = (dir) => dockerSandbox(run, dir, secrets), pollMs = POLL_MS, timeoutMs = TIMEOUT_MS, tokens = Infinity }: CraftOptions = {}): Promise<void> {
   const craft = run.craft!;
-  const redact = redactor({ CLAUDE_CODE_OAUTH_TOKEN: token });
+  const redact = redactor(secrets);
   const dir = join(RUNS, `run-${run.id}-${run.started ?? Date.now()}`);
   mkdirSync(dir, { recursive: true });
   const { pending, flush } = output(file, run.id, redact);
@@ -330,6 +344,12 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
       const end = outcome(status, shown);
       if (end) {
         failed = end.failed;
+        break;
+      }
+      const used = (shown.usage?.input_tokens ?? 0) + (shown.usage?.output_tokens ?? 0);
+      if (used > tokens) {
+        failed = `Stopped at its budget of ${tokens.toLocaleString("en")} tokens (the builder had used ${used.toLocaleString("en")}).`;
+        await call("rebuild_stop", { project }).catch(() => {});
         break;
       }
       if (Date.now() > deadline) {
