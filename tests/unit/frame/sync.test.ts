@@ -23,6 +23,11 @@ describe("the optimistic fold", () => {
     expect(server.nodes.r!.name).toBe("r");
   });
 
+  it("never shows a batch that would put a group inside itself", () => {
+    const grouped: State = { nodes: { g: shape("group", "g"), h: shape("group", "h", { parentId: "g" }), r: shape("rect", "r", { parentId: "h" }) }, presence: {} };
+    expect(applyOptimistic(grouped, (draft) => optimistic(draft, { method: "apply", params: [[{ type: "set", id: "g", props: { parentId: "h" } }]] }))).toEqual(grouped);
+  });
+
   it("deletes what a batch deletes, and leaves presence to the server", () => {
     expect(applyOptimistic(server, (draft) => optimistic(draft, { method: "apply", params: [[{ type: "delete", id: "r" }]] })).nodes).toEqual({});
     expect(applyOptimistic(server, (draft) => optimistic(draft, { method: "presence", params: [{ cursor: { x: 1, y: 1 }, selection: [] }] }))).toBe(server);

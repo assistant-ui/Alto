@@ -2,7 +2,7 @@
 // and the file's Statewire host (backend/src/host.ts). SharedFile.tsx wires them to useStatewire.
 import type { Statewire } from "statewire";
 import type { Commands, Presence, State } from "../backend/src/host";
-import { emptyDoc, transact, type Vec } from "./model";
+import { apply, emptyDoc, transact, treeError, type Vec } from "./model";
 
 /**
  * Statewire's optimistic reducer: the file's nodes as the server has them, with each of this page's batches it hasn't
@@ -11,6 +11,8 @@ import { emptyDoc, transact, type Vec } from "./model";
  */
 export function optimistic(draft: State, command: Statewire.Command<Commands>) {
   if (command.method !== "apply") return;
+  // A batch that breaks the tree is one the server refuses: it never shows, and transact() never walks a cycle.
+  if (treeError(apply({ ...emptyDoc(), nodes: draft.nodes }, command.params[0]).doc.nodes)) return;
   const after = transact({ ...emptyDoc(), nodes: draft.nodes }, command.params[0]).doc.nodes;
   for (const id of Object.keys(draft.nodes)) if (!after[id]) delete draft.nodes[id];
   for (const [id, node] of Object.entries(after)) if (draft.nodes[id] !== node) draft.nodes[id] = node;

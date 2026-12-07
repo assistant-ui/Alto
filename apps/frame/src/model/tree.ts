@@ -37,10 +37,13 @@ export function isContainer(node: SceneNode): boolean {
 /** Ancestors of `id`, nearest first. */
 export function ancestorsOf(doc: Doc, id: string): SceneNode[] {
   const result: SceneNode[] = [];
+  // A node inside itself (a broken file, a hostile batch) would loop forever; it stops at the first repeat.
+  const seen = new Set([id]);
   let parentId = doc.nodes[id]?.parentId ?? null;
-  while (parentId !== null) {
+  while (parentId !== null && !seen.has(parentId)) {
     const parent = doc.nodes[parentId];
     if (!parent) break;
+    seen.add(parentId);
     result.push(parent);
     parentId = parent.parentId;
   }

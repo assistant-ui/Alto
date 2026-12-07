@@ -12,7 +12,7 @@
 // with nothing written.
 import { resource } from "@assistant-ui/tap";
 import { statewireFile, type AppOSClaims } from "appos-statewire/server";
-import { emptyDoc, parseNode, parseOps, transact, treeError, type Op, type SceneNode, type Vec } from "frame/model";
+import { apply, emptyDoc, parseNode, parseOps, transact, treeError, type Op, type SceneNode, type Vec } from "frame/model";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 
 export type Presence = { cursor: Vec | null; selection: string[]; at: number };
@@ -87,6 +87,10 @@ function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, ops: unknown):
   if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`A change is at most ${MAX_OPS} ops.`, { code: "too-many" });
   const parsed = parseOps(ops);
   if (!parsed.ok) throw invalid(`Not a valid change (${parsed.error}).`);
+  // The tree is checked before transact() too: its group fits and auto layout walk parents and children, which a
+  // node put inside itself would never let end.
+  const raw = treeError(apply({ ...emptyDoc(), nodes }, parsed.value).doc.nodes);
+  if (raw) throw invalid(`That change would break the layers (${raw}).`);
   const after = transact({ ...emptyDoc(), nodes }, parsed.value).doc.nodes;
   const changed: Record<string, SceneNode | null> = {};
   for (const id of new Set([...Object.keys(nodes), ...Object.keys(after)])) {

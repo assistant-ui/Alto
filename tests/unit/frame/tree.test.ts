@@ -70,6 +70,12 @@ describe("tree helpers", () => {
     expect(depthOf(doc, "r")).toBe(2);
   });
 
+  it("stops walking up at a node it has seen, in a tree that loops", () => {
+    const loop = docWith((d) => add(d, "group", "a", { parentId: "b" }), (d) => add(d, "group", "b", { parentId: "a" }));
+    expect(ancestorsOf(loop, "a").map((n) => n.id)).toEqual(["b"]);
+    expect(depthOf(loop, "b")).toBe(1);
+  });
+
   it("stops walking up at a parent that's gone", () => {
     const orphan = docWith((d) => add(d, "rect", "o", { parentId: "ghost" }));
     expect(ancestorsOf(orphan, "o")).toEqual([]);

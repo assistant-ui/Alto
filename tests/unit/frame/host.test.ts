@@ -112,6 +112,16 @@ describe("a Frame file", () => {
     expect([nodes.outer!.parentId, nodes.inner!.parentId, nodes.inner!.index]).toEqual([null, "outer", "a0"]);
   });
 
+  it("refuses a group put inside its own child before deriving anything, so the file never hangs", async () => {
+    const db = new DatabaseSync(":memory:");
+    const owner = page(frameFile(db), "simon", "owner");
+    await ready(owner);
+    await owner.commands.apply(create(shape("group", "ga"), shape("group", "gb", { parentId: "ga" }), shape("rect", "gr", { parentId: "gb" })));
+    // transact() fits groups deepest first, walking each one's parents: with ga inside gb that walk would never end.
+    await expect(owner.commands.apply([{ type: "set", id: "ga", props: { parentId: "gb" } }])).rejects.toMatchObject({ failure: { code: "invalid", message: expect.stringMatching(/inside itself/) } });
+    expect((await ready(page(frameFile(db), "simon", "owner"))).nodes.ga!.parentId).toBeNull();
+  });
+
   it(`keeps at most ${MAX_NODES} layers`, async () => {
     const owner = page(frameFile(), "simon", "owner");
     await ready(owner);
