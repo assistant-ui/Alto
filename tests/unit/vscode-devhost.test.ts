@@ -84,3 +84,33 @@ describe("the dev host's light or dark", () => {
     expect(heard).toEqual(["dark", "light"]);
   });
 });
+
+describe("the dev host's frame", () => {
+  it("asks the page for its bridge, takes the command to run, and passes its extension host's console up", async () => {
+    const { devHostOf } = await import("../../apps/vscode/src/devhost");
+    const posted: unknown[] = [];
+    const parent = Object.assign(new EventTarget(), {
+      document: { documentElement: { dataset: { apposColorScheme: "dark" } } },
+      postMessage: (message: unknown) => posted.push(message),
+    });
+    const realParent = Object.getOwnPropertyDescriptor(window, "parent");
+    const levels = ["log", "info", "warn", "error", "debug"] as const;
+    const saved = levels.map((level) => console[level]);
+    Object.defineProperty(window, "parent", { value: parent, configurable: true });
+    history.replaceState(null, "", "/?devhost=vscode-userdata%3A%2Fext");
+    try {
+      const host = devHostOf();
+      expect(posted).toEqual([{ type: "devhost:hello" }]);
+      const { port1 } = new MessageChannel();
+      window.dispatchEvent(new MessageEvent("message", { source: parent as unknown as Window, data: { type: "devhost:bridge", run: "aui.openChat" }, ports: [port1] }));
+      expect(await host).toMatchObject({ extension: "vscode-userdata:/ext", run: "aui.openChat", bridge: port1 });
+      expect(document.documentElement.dataset.apposColorScheme).toBe("dark");
+      console.log("%c[Extension Host]%c built", "color: blue", "", { files: 2 });
+      console.log("not the extension host's");
+      expect(posted.slice(1)).toEqual([{ type: "devhost:output", level: "log", text: 'built {"files":2}' }]);
+    } finally {
+      levels.forEach((level, i) => (console[level] = saved[i]));
+      if (realParent) Object.defineProperty(window, "parent", realParent);
+    }
+  });
+});
