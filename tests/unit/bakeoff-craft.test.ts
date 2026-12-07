@@ -298,6 +298,21 @@ describe("Bakeoff's runner on Craft Anything", () => {
     expect(craft!.checks[0]!.images).toEqual([]);
   });
 
+  it("redacts a secret wherever Craft Anything's words repeat it: its cards, checks and activity", async () => {
+    const host = bakeoff(new DatabaseSync(":memory:"), memoryBlobs());
+    const { p, run, file } = await claimed(host);
+    const answering = setInterval(() => {
+      const card = (p.documents?.get("default", [String(run.id)]) as Detail | undefined)?.craft?.cards.find((c) => !c.closed && !c.answer);
+      if (card) void p.commands.answer(run.id, card.id, { choice: "Near-white" }).catch(() => {});
+    }, 20);
+    // As if the builder had put the token in its question, a check and the page it built.
+    await runCraft(file, run, "near-white box", { open: (d) => sandbox(d, join(home, "secret.jsonl")), pollMs: 10 });
+    clearInterval(answering);
+    const { craft, log } = await detail(p, run.id, (d) => d.craft?.step === "done" && d.log.length > 0);
+    expect(craft!.cards[0]!.detail).toBe("The original uses a [CLAUDE_CODE_OAUTH_TOKEN].");
+    expect(JSON.stringify({ craft, log })).not.toContain("near-white box");
+  });
+
   it("drives Craft Anything from start to Ready: allows its start, sends its activity and progress, hands over a card's answer, and keeps its pictures, files and app", async () => {
     const blobs = memoryBlobs();
     const host = bakeoff(new DatabaseSync(":memory:"), blobs);

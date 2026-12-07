@@ -45,4 +45,8 @@ RUN git config --system user.name "Bakeoff agent" \
   && git config --system user.email "agent@bakeoff.invalid" \
   && git config --system init.defaultBranch main \
   && git config --system safe.directory '*'
+# Chromium renders whatever page a craft run studies, without its own sandbox (above): it starts with none of the
+# builder's credentials in its environment. They stay readable to a process of the same user, so this narrows the reach
+# of a compromised renderer rather than closing it; Chromium's own sandbox would.
+RUN echo 'unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL' > /etc/chromium.d/bakeoff-no-secrets
 WORKDIR /work

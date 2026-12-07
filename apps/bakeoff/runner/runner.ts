@@ -699,7 +699,7 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
     if (kit && !failed) {
       // The app: packed and signed in a container of its own.
       try {
-        const app = await signApp(file, run.id, dir);
+        const app = await signApp(file, run.id, dir, [], redact);
         pending.push({ kind: "note", text: `Packed and signed ${app.name} as ${app.did}, with a key made for this run and thrown away after.` });
       } catch (e) {
         failed = cut(`Bakeoff couldn't pack the app: ${e instanceof Error ? e.message : String(e)}`, LIMITS.error);
@@ -730,18 +730,18 @@ export const script = (args: string[], input: string, mounts: string[]) =>
 
 /**
  * Packs and signs the app in `dir` (sign.mjs, with `args`) in a container with no network and no token, as the did:key
- * of a key made there for this run alone and gone with it, and sends it to the file with add_app. Answers the app's
- * name and did.
+ * of a key made there for this run alone and gone with it, and sends it to the file with add_app, its name (the agent's
+ * manifest's) redacted. Answers the app's name and did.
  */
-export async function signApp(file: Pick<Bakeoff, "call">, id: number, dir: string, args: string[] = []): Promise<{ name: string; did: string }> {
+export async function signApp(file: Pick<Bakeoff, "call">, id: number, dir: string, args: string[], redact: (text: string) => string): Promise<{ name: string; did: string }> {
   const app = JSON.parse(await script([sign, ...args], "", ["-v", `${dir}:/work:ro`, "-v", `${ensureKit()}:/appos:ro`])) as { name: string; did: string; bundle: string };
   const bytes = (app.bundle.length * 3) / 4;
   if (bytes > LIMITS.app) throw new Error(`The app is ${Math.round(bytes / 1e6)} MB; Bakeoff keeps apps up to ${LIMITS.app / 1024 / 1024} MB.`);
   for (let part = 0; part * LIMITS.appPart < app.bundle.length; part++) {
     const last = (part + 1) * LIMITS.appPart >= app.bundle.length;
-    await file.call("add_app", { id, part, data: app.bundle.slice(part * LIMITS.appPart, (part + 1) * LIMITS.appPart), ...(last && { app: { name: cut(app.name, 100), did: app.did } }) });
+    await file.call("add_app", { id, part, data: app.bundle.slice(part * LIMITS.appPart, (part + 1) * LIMITS.appPart), ...(last && { app: { name: cut(redact(app.name), 100), did: app.did } }) });
   }
-  return { name: app.name, did: app.did };
+  return { name: redact(app.name), did: app.did };
 }
 
 /** Takes queued runs for good: claims one, runs it, and when none waits, waits for `queued`. */

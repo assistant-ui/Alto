@@ -183,8 +183,8 @@ export interface Sandbox {
   run(source: string, args: unknown): Promise<string>;
   /** The files of the app Craft Anything built (collect.mjs). */
   built(): Promise<Built>;
-  /** Packs and signs that app as `name` and sends it to the file (sign.mjs). */
-  sign(file: Pick<Bakeoff, "call">, id: number, name: string): Promise<{ name: string; did: string }>;
+  /** Packs and signs that app as `name` and sends it to the file (sign.mjs), its name redacted. */
+  sign(file: Pick<Bakeoff, "call">, id: number, name: string, redact: (text: string) => string): Promise<{ name: string; did: string }>;
   stop(): void;
 }
 
@@ -212,7 +212,7 @@ export function dockerSandbox(run: Run, dir: string, token: string): Sandbox {
     work: "/work",
     run: (source, args) => script([source, JSON.stringify(args)], "", ["-v", `${dir}:/work`]),
     built: () => readBuilt(app, traceDir, {}, {}, true, true),
-    sign: (file, id, appName) => signApp(file, id, app, [JSON.stringify({ craft: appName })]),
+    sign: (file, id, appName, redact) => signApp(file, id, app, [JSON.stringify({ craft: appName })], redact),
     stop: () => {
       spawn("docker", ["rm", "-f", name], { stdio: "ignore" });
       rmSync(traceDir, { recursive: true, force: true });
@@ -315,7 +315,9 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
         }
       }
 
-      const { answers } = await file.call<{ answers: (Answer & { id: string })[] }>("progress", { id: run.id, ...reportOf(status, shown, images) });
+      // Every word of it is the builder's or the target's, which could repeat a secret: redacted, as the output is.
+      const report = JSON.parse(redact(JSON.stringify(reportOf(status, shown, images)))) as Report;
+      const { answers } = await file.call<{ answers: (Answer & { id: string })[] }>("progress", { id: run.id, ...report });
       for (const answer of answers) {
         try {
           const { shown: said } = await call<{ shown: string }>("project_inbox_answer", { project, ...answer });
@@ -348,7 +350,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
     }
     if (!failed) {
       try {
-        const app = await box.sign(file, run.id, shown?.name || "App");
+        const app = await box.sign(file, run.id, shown?.name || "App", redact);
         pending.push({ kind: "note", text: `Packed and signed ${app.name} as ${app.did}, with a key made for this run and thrown away after.` });
       } catch (e) {
         failed = cut(`Bakeoff couldn't pack the app: ${e instanceof Error ? e.message : String(e)}`, LIMITS.error);
