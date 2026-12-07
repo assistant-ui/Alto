@@ -1,0 +1,83 @@
+import { apply } from "./apply";
+import { parentBounds, rotate, transformVector, unionRects } from "./geometry";
+import { childrenOf, depthOf } from "./tree";
+import type { Doc, FrameNode, Op } from "./types";
+
+const EPSILON = 1e-6;
+
+export interface TransactResult {
+  doc: Doc;
+  /** Everything that was applied, including derived layout ops: what a peer should receive. */
+  ops: Op[];
+  inverse: Op[];
+}
+
+/** Positions for the children of an auto layout frame, in order along its direction. */
+export function layoutFrameOps(doc: Doc, frame: FrameNode): Op[] {
+  if (frame.layoutDirection === "none") return [];
+  const horizontal = frame.layoutDirection === "horizontal";
+  const ops: Op[] = [];
+  let cursor = frame.layoutPadding;
+  for (const child of childrenOf(doc, frame.id)) {
+    if (!child.visible) continue;
+    // Place by the child's bounding box so rotated children don't overlap.
+    const bounds = parentBounds(child);
+    const x = horizontal ? cursor + (child.x - bounds.x) : frame.layoutPadding + (child.x - bounds.x);
+    const y = horizontal ? frame.layoutPadding + (child.y - bounds.y) : cursor + (child.y - bounds.y);
+    cursor += (horizontal ? bounds.width : bounds.height) + frame.layoutGap;
+    if (Math.abs(x - child.x) > EPSILON || Math.abs(y - child.y) > EPSILON) ops.push({ type: "set", id: child.id, props: { x, y } });
+  }
+  return ops;
+}
+
+/**
+ * Keeps a group's box equal to its children's bounds without moving anything on
+ * screen, or deletes the group when it has no children left.
+ */
+export function fitGroupOps(doc: Doc, groupId: string): Op[] {
+  const group = doc.nodes[groupId];
+  if (group?.type !== "group") return [];
+  const children = childrenOf(doc, groupId);
+  const bounds = unionRects(children.map(parentBounds));
+  if (!bounds) return [{ type: "delete", id: groupId }];
+  const unchanged =
+    Math.abs(bounds.x) < EPSILON && Math.abs(bounds.y) < EPSILON && Math.abs(bounds.width - group.width) < EPSILON && Math.abs(bounds.height - group.height) < EPSILON;
+  if (unchanged) return [];
+  // The child-space point `bounds.x/y` must stay put while the rotation center moves:
+  // x' = x + c - c' + R(m + c' - c), with c, c' the old and new half sizes.
+  const c = { x: group.width / 2, y: group.height / 2 };
+  const c2 = { x: bounds.width / 2, y: bounds.height / 2 };
+  const turned = transformVector(rotate(group.rotation), { x: bounds.x + c2.x - c.x, y: bounds.y + c2.y - c.y });
+  const ops: Op[] = [
+    {
+      type: "set",
+      id: groupId,
+      props: { x: group.x + c.x - c2.x + turned.x, y: group.y + c.y - c2.y + turned.y, width: bounds.width, height: bounds.height },
+    },
+  ];
+  for (const child of children) ops.push({ type: "set", id: child.id, props: { x: child.x - bounds.x, y: child.y - bounds.y } });
+  return ops;
+}
+
+/**
+ * Applies `ops`, then the derived fixes that keep the document consistent: group
+ * boxes fit their children (deepest first) and auto layout frames place theirs.
+ */
+export function transact(doc: Doc, ops: readonly Op[]): TransactResult {
+  let current = apply(doc, ops);
+  const all: Op[] = [...ops];
+  let inverse = current.inverse;
+  const run = (more: Op[]) => {
+    if (more.length === 0) return;
+    const next = apply(current.doc, more);
+    all.push(...more);
+    inverse = [...next.inverse, ...inverse];
+    current = next;
+  };
+  const groups = Object.values(current.doc.nodes)
+    .filter((n) => n.type === "group")
+    .sort((a, b) => depthOf(current.doc, b.id) - depthOf(current.doc, a.id));
+  for (const group of groups) run(fitGroupOps(current.doc, group.id));
+  for (const node of Object.values(current.doc.nodes)) if (node.type === "frame") run(layoutFrameOps(current.doc, node));
+  return { doc: current.doc, ops: all, inverse };
+}

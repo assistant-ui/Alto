@@ -377,6 +377,18 @@ and edits it live (`appos.shareFile()`, `appos.liveText()`; docs/backend.md,
 `/a/<app DID>/<name>#d=<data>`, still open (`appos.launchData()`), but
 Markdown no longer makes them.
 
+## Frame
+
+`apps/frame` (did:web:appos.assistant-ui.workers.dev:apps:frame, DID document `public/apps/frame/did.json`) is a
+design tool on an infinite canvas: frames, rectangles, ellipses, lines, pen paths and text, with snapping and smart
+guides, align and distribute, groups, a layers tree, a properties panel (auto layout on frames), undo, copy and paste,
+and PNG or SVG export of a selection or a frame. Each file is one design, kept in the app origin's IndexedDB under the
+live file id (`src/storage.ts`), viewport included. `src/model/` is the document as plain data: nodes keyed by id,
+each with its parent and a fractional index among its siblings, changed only by batches of `create`, `delete` and
+`set` ops that `apply()` answers with their inverse. Undo replays the inverse, and a shared file can send the same
+batches. Unit tests: `tests/unit/frame/` (`pnpm frame:coverage` checks its thresholds); e2e: `tests/e2e/frame.spec.ts`.
+Not in the store yet: `pnpm frame:publish` signs its first build into `public/apps/frame/`.
+
 ## Bakeoff
 
 `apps/bakeoff` (did:web:appos.assistant-ui.workers.dev:apps:bakeoff) runs a coding agent on a prompt and shows what it

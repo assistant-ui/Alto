@@ -1,0 +1,66 @@
+/* The look is appOS's (packages/appos-ui): its tokens, Geist and dark class. Frame's own names below map onto them,
+   plus its mark (vermilion: the selection, the pressed tool, the primary action) and the cobalt of snap guides. */
+@import "appos-ui/styles.css";
+
+:root {
+  --panel: var(--background);
+  --canvas: var(--sidebar);
+  --field: var(--secondary);
+  --hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
+  --line: var(--border);
+  --fg: var(--foreground);
+  --dim: var(--muted-foreground);
+  /* White text on it reads at 4.5:1 and up. */
+  --mark: oklch(0.56 0.19 36);
+  --mark-foreground: oklch(1 0 0);
+  --mark-soft: oklch(0.95 0.03 40);
+  --guide: oklch(0.58 0.2 258);
+}
+
+.dark {
+  --mark-soft: oklch(0.32 0.07 36);
+  --guide: oklch(0.7 0.16 258);
+}
+
+@theme inline {
+  --color-panel: var(--panel);
+  --color-canvas: var(--canvas);
+  --color-field: var(--field);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-dim: var(--dim);
+  --color-mark: var(--mark);
+  --color-mark-foreground: var(--mark-foreground);
+  --color-mark-soft: var(--mark-soft);
+  --color-guide: var(--guide);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    overscroll-behavior: none;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--mark);
+    outline-offset: 1px;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--mark), transparent 70%);
+  }
+  button {
+    cursor: default;
+  }
+}
+
+@utility cursor-rotate {
+  cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M6 15a7 7 0 1 0 2-8' fill='none' stroke='white' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M6 15a7 7 0 1 0 2-8' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3Cpath d='M4 4v5h5' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M4 4v5h5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      12 12,
+    alias;
+}
