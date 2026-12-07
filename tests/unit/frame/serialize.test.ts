@@ -55,4 +55,21 @@ describe("serialization", () => {
     expect(parseClipboard("hello")).toBeUndefined();
     expect(parseClipboard(JSON.stringify({ kind: "other" }))).toBeUndefined();
   });
+
+  it("refuses pasted nodes that would break the tree", () => {
+    const clip = copyNodes(sample, ["g"])!;
+    const child = clip.nodes.findIndex((n) => n.parentId === "g");
+    expect(child).toBeGreaterThan(0);
+    const broken = (change: (c: typeof clip) => void) => {
+      const copy = structuredClone(clip);
+      change(copy);
+      return parseClipboard(JSON.stringify(copy));
+    };
+    // Its own parent: cloning the subtree would never end.
+    expect(broken((c) => void (c.nodes[child]!.parentId = c.nodes[child]!.id))).toBeUndefined();
+    expect(broken((c) => void (c.nodes[child]!.index = "!!"))).toBeUndefined();
+    expect(broken((c) => void (c.nodes[0]!.parentId = c.nodes[child]!.id))).toBeUndefined();
+    expect(broken((c) => void c.nodes.push(c.nodes[child]!))).toBeUndefined();
+    expect(broken((c) => void c.roots.push("nowhere"))).toBeUndefined();
+  });
 });

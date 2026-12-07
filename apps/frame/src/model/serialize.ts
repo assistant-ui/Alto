@@ -125,12 +125,23 @@ export function parseDoc(json: string): ParseResult<Doc> {
   return error ? { ok: false, error } : { ok: true, value: doc };
 }
 
-/** Parses clipboard text written by `copyNodes`; anything else is rejected. */
+/**
+ * Parses clipboard text written by `copyNodes`; anything else is rejected. Pasted text can come from anywhere, so the
+ * nodes get the document's tree checks too: copyNodes writes each root at the top (parentId null), and a node that is
+ * its own ancestor would never stop being cloned.
+ */
 export function parseClipboard(text: string): ClipboardData | undefined {
+  let raw: unknown;
   try {
-    const result = clipboardSchema.safeParse(JSON.parse(text));
-    return result.success ? result.data : undefined;
+    raw = JSON.parse(text);
   } catch {
     return undefined;
   }
+  const result = clipboardSchema.safeParse(raw);
+  if (!result.success) return undefined;
+  const clip: ClipboardData = result.data;
+  const nodes = Object.fromEntries(clip.nodes.map((n) => [n.id, n]));
+  const isWellFormed =
+    Object.keys(nodes).length === clip.nodes.length && clip.roots.every((id) => nodes[id]?.parentId === null) && !treeError(nodes);
+  return isWellFormed ? clip : undefined;
 }
