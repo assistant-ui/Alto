@@ -408,8 +408,9 @@ agent said in Markdown, and each tool call with its result.
 **appOS Cloud's runner** takes the craft runs queued for appOS Cloud (`runner/cloud.ts`). It runs only Clean room
 crafts of a web address and fails anything else at once. Claude Code there pays from an API key, never anyone's Claude
 subscription, and the runner won't start with `CLAUDE_CODE_OAUTH_TOKEN` set. It takes at most `BAKEOFF_CONCURRENCY`
-runs at once (2 unless set, at most 8) and stops each past `BAKEOFF_RUN_MINUTES` (30) or `BAKEOFF_RUN_TOKENS` (2,000,000,
-the builder's tokens as Craft Anything counts them). Build its image with `pnpm bakeoff:cloud-image`, then on a
+runs at once (2 unless set, at most 8), each as a user of its own that no other run can reach, and stops each past
+`BAKEOFF_RUN_MINUTES` (30) or `BAKEOFF_RUN_TOKENS` (2,000,000). The token count is Craft Anything's, kept where the
+builder could change it, so give the key a spend limit of its own: that one the builder can't get past. Build its image with `pnpm bakeoff:cloud-image`, then on a
 container host, with the key in the environment:
 
 ```sh

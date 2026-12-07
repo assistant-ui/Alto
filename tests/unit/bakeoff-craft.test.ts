@@ -323,7 +323,7 @@ describe("Bakeoff's runner on Craft Anything", () => {
     }, 20);
     // Across a card's 4,000 characters and a program's line's 500.
     const secret = "sk-ant-oat01-cut-here-secret";
-    await runCraft(file, run, secret, { open: (d) => sandbox(d, join(home, "cut.jsonl"), `secret:${secret}`), pollMs: 10 });
+    await runCraft(file, run, { CLAUDE_CODE_OAUTH_TOKEN: secret }, { open: (d) => sandbox(d, join(home, "cut.jsonl"), `secret:${secret}`), pollMs: 10 });
     clearInterval(answering);
     const { craft, log } = await detail(p, run.id, (d) => d.craft?.step === "done" && d.log.length > 0);
     expect(craft!.cards[0]!.detail).toMatch(/^x{3990}\[CLAUDE/);
@@ -409,7 +409,7 @@ describe("appOS Cloud's runner", () => {
     const { p, run, file } = await claimed(host);
     let opened = false;
     const settings = { claude: { ANTHROPIC_API_KEY: "sk-ant-api03-key" }, concurrency: 1, timeoutMs: 60_000, tokens: 1_000 };
-    await runCloud(file, { ...run, craft: { mode: "deep", target: "https://example.com" } }, settings, () => ((opened = true), sandbox(home, join(home, "never.jsonl"))));
+    await runCloud(file, { ...run, craft: { mode: "deep", target: "https://example.com" } }, settings, 1, () => ((opened = true), sandbox(home, join(home, "never.jsonl"))));
     const failed = (await p.until((s) => s.runs.find((r) => r.id === run.id)?.status === "failed")).runs.find((r) => r.id === run.id)!;
     expect([failed.error, opened]).toEqual(["appOS Cloud runs only Clean room crafts: run Deep on this computer.", false]);
     expect(cloudRefusal({ ...run, craft: { mode: "clean" } })).toContain("rebuilds a web address");

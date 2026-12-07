@@ -804,7 +804,7 @@ if (import.meta.main && process.argv[2] === "--kind" && process.argv[3] === "clo
   await Promise.all(
     Array.from({ length: settings.concurrency }, (_, i) => {
       const file = fileAt(link);
-      return serve(file, `${runner}-${i + 1}`, { agents: ["claude-code"], kinds: ["craft"], on: "cloud" }, (run) => runCloud(file, run, settings));
+      return serve(file, `${runner}-${i + 1}`, { agents: ["claude-code"], kinds: ["craft"], on: "cloud" }, (run) => runCloud(file, run, settings, i + 1));
     }),
   ).catch((error: unknown) => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
