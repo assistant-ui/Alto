@@ -307,3 +307,12 @@ describe("pack", () => {
     expect(new Bundle(readFileSync(r.out)).urls.sort()).toEqual(["/", "/index.html", "/lib/index.js"]);
   });
 });
+
+describe("the Node entry points", () => {
+  // server.ts and pack.ts say Node runs them as they are, with type stripping: every relative import needs its .ts.
+  it.each(["server", "pack"])("%s.ts loads in plain Node", async (name) => {
+    const { execFileSync } = await import("node:child_process");
+    const url = new URL(`../../packages/appos-host/src/${name}.ts`, import.meta.url).href;
+    expect(execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(url)}); console.log("ok")`], { encoding: "utf8" })).toBe("ok\n");
+  });
+});
