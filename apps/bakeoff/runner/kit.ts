@@ -22,6 +22,9 @@ const KIT_FILES = import.meta.glob(
     "./apps/static-app.vite.ts",
     "./scripts/appos.mjs",
     "./src/lib/pack.ts",
+    // What pack.ts imports: the chunk table of a bundle's large files, and the hash it takes.
+    "./src/lib/swbn/chunks.ts",
+    "./src/lib/swbn/sha256.ts",
     "./apps/bakeoff/runner/kit/README.md",
   ],
   { base: "../../../", query: "?raw", import: "default", eager: true },

@@ -16,6 +16,7 @@ import { backendModules } from "../../cloud/runtime";
 import type { Commands, State } from "../../apps/bakeoff/backend/src/host";
 import type { Detail, File as RunFile, Run } from "../../apps/bakeoff/backend/src/store";
 import { Bakeoff as RunnerFile, Refused, antigravityParser, antigravitySecrets, copyRuns, entriesOf, redactor, sendFiles, sendLog, sendTrace, type Built, type Traced } from "../../apps/bakeoff/runner/runner";
+import { kitFiles } from "../../apps/bakeoff/runner/kit";
 import { baseOfQuery, compare, defaultBase, totals } from "../../apps/bakeoff/src/compare";
 import { traceDocument } from "../../apps/bakeoff/src/trace";
 import { atifActionKey, atifLineage } from "../../packages/atif-ui/src/atif-ui/atif";
@@ -447,6 +448,23 @@ describe("Bakeoff's runner", () => {
     // Nothing queued: the wait ends at its time with the same place.
     expect(await runner.queued(next, 300)).toBe(next);
   });
+  it("gives a convert run a kit whose packer has everything it imports", () => {
+    // appOS's CLI signs with the kit's src/lib/pack.ts (scripts/appos.mjs); a file it imports that the kit leaves out
+    // fails every signing with ERR_MODULE_NOT_FOUND, as pack.ts's swbn/chunks.ts once did.
+    const kit = kitFiles();
+    const missing: string[] = [];
+    const follow = (path: string) => {
+      for (const [, spec] of kit[path]!.matchAll(/from\s+["'](\.{1,2}\/[^"']+)["']/g)) {
+        const at = join(dirname(path), spec!).replace(/^\.\//, "");
+        const found = [at, `${at}.ts`].find((p) => p in kit);
+        if (!found) missing.push(`${path} imports ${spec}`);
+        else follow(found);
+      }
+    };
+    follow("src/lib/pack.ts");
+    expect(missing).toEqual([]);
+  });
+
   it("cuts Claude Code's stream-json to entries: text, each tool call and its result by the call's id, and notes", () => {
     const line = (event: object) => JSON.stringify(event);
     expect(entriesOf(line({ type: "system", subtype: "init", claude_code_version: "2.1.0", model: "claude-x" }))).toEqual([{ kind: "note", text: "Claude Code 2.1.0, claude-x" }]);
