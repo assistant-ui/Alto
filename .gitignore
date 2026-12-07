@@ -19,3 +19,5 @@ public/appos-cli.json
 next-env.d.ts
 # The VS Code app's workbench, built from Code-OSS by `pnpm vscode:workbench` (apps/vscode/workbench/build.ts).
 apps/vscode/public/vscode/
+# The terminal's Linux source, assembled by `pnpm vscode:linux-source` to publish beside the bundle.
+apps/vscode/linux-source/

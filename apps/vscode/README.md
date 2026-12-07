@@ -10,8 +10,9 @@ clones the pinned tag (1.148.0, pinned there) into
 its `.nvmrc` (through fnm) and copies the build, trimmed
 (`apps/vscode/workbench/trim.ts`), into `apps/vscode/public/vscode/`
 (gitignored), which `vite build` puts in the bundle. The signed bundle is
-67 MiB, under the 80 MiB the local relay takes (`scripts/relay.ts`), with
-TypeScript's language features and the extension runner's esbuild in; Mermaid, HTML's language server, Markdown math, the Agents
+73 MiB, under the 80 MiB the local relay takes (`scripts/relay.ts`), with
+TypeScript's language features, the extension runner's esbuild and the
+terminal's Linux in; Mermaid, HTML's language server, Markdown math, the Agents
 window, tree-sitter and KaTeX are out. The patches apply in name order;
 none builds on another's lines:
 
@@ -74,6 +75,30 @@ enables for it alone (`enabledExtensionProposedApi`; their typings are in
 Visual Studio Marketplace's terms allow only Microsoft's products). Webviews
 run on `https://<uuid>.vscode-cdn.net/stable/<commit>/…` for now; serving
 them from appOS needs a wildcard origin and its own service worker.
+
+The terminal is Linux: [unkernel](https://github.com/pithings/unkernel),
+Linux compiled to WebAssembly, with its base system (BusyBox) and no network.
+The page boots it at the first terminal, in a Web Worker (`src/linux.ts`),
+with the window's folder at `/workspace` (`src/terminal-fs.ts`, served to the
+guest over 9p from the store), and each terminal is a login shell of its own
+there. The built-in extension contributes the "Linux" terminal profile; its
+terminals relay keys, output, size and close to the page over the store
+port (`src/terminal.ts`, `src/options/store-port.ts`), so the guest reaches the
+window's folder and nothing else, and the page tells the extension what the
+guest changed, for the Explorer. With no process host on the web the workbench
+never opens a default profile itself (Ctrl+` only shows the panel, and New
+Terminal asks which profile), so the extension binds Ctrl+` (while there's no
+terminal) and Ctrl+Shift+` to its New Linux Terminal. The kernel ships gzipped
+in `linux/` (12.7 MB, 4.8 MB so) next to its licenses (`LICENSE`, GPL-2.0, for
+Linux and BusyBox; `LICENSE-MIT` for unkernel's SDK; `THIRD-PARTY.md`) and
+`SOURCE.md`, which names the complete corresponding source and carries the
+GPL-2.0 written offer (`linux-source.ts`). `pnpm vscode:linux-source` downloads
+that source, checked, into `apps/vscode/linux-source/<unkernel version>/` (in
+parts under 24 MiB), to publish beside the bundle at the address `SOURCE.md`
+gives; bumping unkernel fails the build until its pins are updated. It
+needs JSPI (Chrome and Edge 137 or later) and runs on one CPU, since the app's
+frame isn't cross-origin isolated. Files keep no modes, so `chmod +x` doesn't
+stick.
 
 Extensions, built-in ones too, run on the app's companion origin
 (`<label>-companion.<suffix>`, `sandbox/src/config.ts`), never the app's: the

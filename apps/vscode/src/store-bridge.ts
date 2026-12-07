@@ -4,7 +4,7 @@
 // (options/store-port.ts, `messagePorts`):
 // each call by name and id, its result or StoreError back. Every extension shares the extension host's realm, so any
 // of them could take that port: this page answers only for the folder the window opened.
-import { createDirectory, filesUnder, pathsUnder, readDirectory, readFile, remove, rename, stat, StoreError, type StoreErrorCode, writeFile } from "./store";
+import { type ChangeType, createDirectory, filesUnder, pathsUnder, readDirectory, readFile, remove, rename, stat, StoreError, type StoreErrorCode, writeFile } from "./store";
 
 /** The store calls the extension makes, by name; each takes the database first, which this page passes. */
 const CALLS = { stat, readDirectory, readFile, createDirectory, writeFile, remove, rename, pathsUnder, filesUnder };
@@ -54,26 +54,27 @@ export function serveStore(port: MessagePort, db: IDBDatabase, root: string): vo
   port.start();
 }
 
-/** A new port for the built-in extension to the workspace in `db`, for paths in the folder `root` (serveStore). */
-export function createStorePort(db: IDBDatabase, root: string): MessagePort {
-  const { port1, port2 } = new MessageChannel();
-  serveStore(port1, db, root);
-  return port2;
+/** A change to the workspace made on the page, by the terminal's Linux (terminal-fs.ts), for the extension to report. */
+export interface StoreChange {
+  type: "changed";
+  change: ChangeType;
+  path: string;
 }
 
 /** The extension's end of the port: the ipc proposal's vscode.MessagePassingProtocol. */
-interface Protocol {
+export interface Protocol {
   readonly onDidReceiveMessage: (listener: (message: unknown) => unknown) => { dispose(): void };
   postMessage(message: unknown): void;
 }
 
-/** The store calls, made on the page over `port`; a StoreError from there is thrown here as one. */
-export function storeOverPort(port: Protocol) {
+/** The store calls, made on the page over `port`; a StoreError from there is thrown here as one. `changed` hears the page's own changes. */
+export function storeOverPort(port: Protocol, changed?: (type: ChangeType, path: string) => void) {
   const pending = new Map<string, (reply: StoreReply) => void>();
   let lastId = 0;
   const subscription = port.onDidReceiveMessage((message) => {
-    const reply = message as StoreReply;
+    const reply = message as StoreReply | StoreChange;
     if (reply?.type === "store") pending.get(reply.id)?.(reply);
+    if (reply?.type === "changed") changed?.(reply.change, reply.path);
   });
   const call = <K extends Call>(name: K, ...args: Args<K>) =>
     new Promise<Awaited<ReturnType<Calls[K]>>>((resolve, reject) => {

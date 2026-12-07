@@ -11,6 +11,12 @@ export const READY_COMMAND = "workspaceFs.ready";
 export const FILE = 1;
 export const DIRECTORY = 2;
 
+/** vscode.FileChangeType's values. */
+export const CHANGED = 1;
+export const CREATED = 2;
+export const DELETED = 3;
+export type ChangeType = typeof CHANGED | typeof CREATED | typeof DELETED;
+
 export interface Entry {
   type: typeof FILE | typeof DIRECTORY;
   ctime: number;

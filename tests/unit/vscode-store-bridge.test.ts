@@ -3,9 +3,10 @@
 // MessageChannel and fake IndexedDB.
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createDirectory, openStore, StoreError, writeFile } from "../../apps/vscode/src/store";
-import { createStorePort, inFolder, storeOverPort } from "../../apps/vscode/src/store-bridge";
+import { CREATED, createDirectory, openStore, StoreError, writeFile } from "../../apps/vscode/src/store";
+import { inFolder, serveStore, type StoreChange, storeOverPort } from "../../apps/vscode/src/store-bridge";
 
+let pagePort: MessagePort;
 let port: MessagePort;
 let store: ReturnType<typeof storeOverPort>;
 
@@ -16,7 +17,10 @@ beforeEach(async () => {
   await createDirectory(db, "/Other");
   await writeFile(db, "/Other/secret.txt", new TextEncoder().encode("theirs"), { create: true, overwrite: false });
   await createDirectory(db, "/W");
-  port = createStorePort(db, "/W");
+  const channel = new MessageChannel();
+  serveStore(channel.port1, db, "/W");
+  pagePort = channel.port1;
+  port = channel.port2;
   // The extension's end, as the ipc proposal's vscode.MessagePassingProtocol.
   store = storeOverPort({
     onDidReceiveMessage: (listener) => {
@@ -63,6 +67,25 @@ describe("the workspace over the extension's port", () => {
     port.postMessage({ type: "store", id: "x", call: "writeSeed", args: [] });
     const reply = await new Promise<{ id: string; error?: { message: string } }>((resolve) => port.addEventListener("message", (e) => e.data?.id === "x" && resolve(e.data)));
     expect(reply.error?.message).toContain("no store call writeSeed");
+  });
+
+  it("tells the extension about changes made on the page, beside its own calls' replies", async () => {
+    const heard: [number, string][] = [];
+    const watching = storeOverPort(
+      {
+        onDidReceiveMessage: (listener) => {
+          const handler = (e: MessageEvent) => listener(e.data);
+          port.addEventListener("message", handler);
+          return { dispose: () => port.removeEventListener("message", handler) };
+        },
+        postMessage: (message) => port.postMessage(message),
+      },
+      (type, path) => heard.push([type, path]),
+    );
+    pagePort.postMessage({ type: "changed", change: CREATED, path: "/W/from-shell.txt" } satisfies StoreChange);
+    expect(await watching.call("readDirectory", "/W")).toEqual([]);
+    expect(heard).toEqual([[CREATED, "/W/from-shell.txt"]]);
+    watching.dispose();
   });
 });
 

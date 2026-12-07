@@ -27,8 +27,8 @@ import { DOCUMENT_TOOL_DEFS, TOOL_DEFS } from "../src/lib/tool-defs.ts";
 import { createDocuments, DocError, type Documents } from "./documents.ts";
 
 /**
- * The biggest upload the relay takes. 80 MiB: the VS Code app's signed bundle is 67 MiB with Code-OSS's workbench
- * (63 MiB) and its extension runner's esbuild (4 MiB, gzipped).
+ * The biggest upload the relay takes. 80 MiB: the VS Code app's signed bundle is 73 MiB with Code-OSS's workbench
+ * (63 MiB), its extension runner's esbuild (4 MiB, gzipped) and its terminal's Linux kernel (5 MiB, gzipped).
  */
 export const MAX_UPLOAD = 80 * 1024 * 1024;
 const PUSH_TIMEOUT_MS = 20_000;

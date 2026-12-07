@@ -1,17 +1,25 @@
 // The workspace on this device: the file system for appos-device: URIs, kept in the app origin's IndexedDB
 // (src/store.ts), with search in it (search.ts). It also contributes the "appos" language model vendor, whose model the
-// workbench serves from the page (src/language-model.ts). A built-in extension (builtins.ts), so it runs in the
+// workbench serves from the page (src/language-model.ts), and the Linux terminal profile (src/terminal.ts). A built-in extension (builtins.ts), so it runs in the
 // extension host's worker, on the app's companion origin: the page makes its store calls (src/store-bridge.ts), over
 // the port it gives this extension (src/options/store-port.ts).
 import * as vscode from "vscode";
 import { findMatches, fuzzyMatches, type Position, textOf } from "./search";
 import { READY_COMMAND, SCHEME, StoreError } from "../../src/store";
 import { storeOverPort } from "../../src/store-bridge";
+import { terminalsOverPort } from "../../src/terminal";
+
+/** The terminal profile and the command in package.json. */
+const TERMINAL_PROFILE = "appos.linux";
+const NEW_TERMINAL_COMMAND = "workspaceFs.newLinuxTerminal";
 
 export function activate(context: vscode.ExtensionContext) {
-  const store = context.messagePassingProtocol && storeOverPort(context.messagePassingProtocol);
   const changed = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
   const fire = (type: vscode.FileChangeType, ...uris: vscode.Uri[]) => changed.fire(uris.map((uri) => ({ type, uri })));
+  const port = context.messagePassingProtocol;
+  // The terminal's Linux changes files on the page (src/terminal-fs.ts), which tells this provider so it can report them.
+  const store = port && storeOverPort(port, (type, path) => fire(type, vscode.Uri.from({ scheme: SCHEME, path })));
+  const terminals = port && terminalsOverPort(port);
   /** Runs a store call, with its errors as the FileSystemErrors the workbench understands. */
   const run = async <T>(uri: vscode.Uri, fn: (s: NonNullable<typeof store>) => Promise<T>): Promise<T> => {
     // A workbench started without the page's port (README, "VS Code") can't reach the workspace.
@@ -85,9 +93,34 @@ export function activate(context: vscode.ExtensionContext) {
     },
   };
 
+  // Linux (src/terminal.ts): each terminal relays its keys, output, size and close to a shell on the page.
+  const linux = (open: NonNullable<typeof terminals>["open"]): vscode.ExtensionTerminalOptions => {
+    const output = new vscode.EventEmitter<string>();
+    const exit = new vscode.EventEmitter<number | void>();
+    let shell: ReturnType<typeof open> | undefined;
+    const pty: vscode.Pseudoterminal = {
+      onDidWrite: output.event,
+      onDidClose: exit.event,
+      open: (size) => (shell = open(size?.columns ?? 80, size?.rows ?? 24, { output: (data) => output.fire(data), exit: (code) => exit.fire(code) })),
+      handleInput: (data) => shell?.input(data),
+      setDimensions: ({ columns, rows }) => shell?.resize(columns, rows),
+      close() {
+        shell?.close();
+        output.dispose();
+        exit.dispose();
+      },
+    };
+    return { name: "Linux", pty, iconPath: new vscode.ThemeIcon("terminal-linux") };
+  };
+
   context.subscriptions.push(
     changed,
     { dispose: () => store?.dispose() },
+    { dispose: () => terminals?.dispose() },
+    vscode.window.registerTerminalProfileProvider(TERMINAL_PROFILE, { provideTerminalProfile: () => terminals && new vscode.TerminalProfile(linux(terminals.open)) }),
+    // With no process host on the web the workbench never opens the default profile itself: its Ctrl+` only shows the
+    // panel, and New Terminal asks which profile. This command (package.json binds those keys to it) opens Linux.
+    vscode.commands.registerCommand(NEW_TERMINAL_COMMAND, () => terminals && vscode.window.createTerminal(linux(terminals.open)).show()),
     vscode.workspace.registerFileSystemProvider(SCHEME, provider, { isCaseSensitive: true }),
     vscode.workspace.registerFileSearchProvider2(SCHEME, fileSearch),
     vscode.workspace.registerTextSearchProvider2(SCHEME, textSearch),
