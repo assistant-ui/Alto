@@ -22,6 +22,7 @@
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { Bundle } from "wbn";
 import { parseBuild } from "./release";
+import { isValidDid, isValidNsid } from "@atproto/syntax";
 
 export { compareVersions, parseVersion } from "./release";
 
@@ -90,6 +91,12 @@ export interface ManifestInfo {
    * and "write" for an app that changes things). appOS holds the token and makes the calls; the app never sees it.
    */
   github?: GithubInfo;
+  /**
+   * appos.atproto: the app uses the user's Atmosphere account through appOS (01-spec/10-atproto.md): the collections it
+   * may write, the blob types it may upload, and the services it may query through the user's PDS. A ceiling: the user
+   * allows it once, and appOS makes every call with the session it holds.
+   */
+  atproto?: AtprotoInfo;
   /** appos.actors as the code to run (module and classes), when well formed. */
   backend?: BackendInfo;
   /** appos.actors. */
@@ -151,6 +158,51 @@ export function parseGithub(v: unknown): GithubInfo | undefined {
   const known = new Set(list.filter((s): s is GithubScope => typeof s === "string" && (GITHUB_SCOPES as readonly string[]).includes(s)));
   if (!known.size) return undefined;
   return { scopes: known.has("write") ? ["read", "write"] : ["read"] };
+}
+
+/** A service the app queries through the user's PDS (atproto-proxy): these methods, at that service. */
+export interface AtprotoRpc {
+  lxm: string[];
+  aud: string;
+}
+export interface AtprotoInfo {
+  collections: string[];
+  blobs: string[];
+  rpc: AtprotoRpc[];
+}
+
+const ATPROTO_LIST_MAX = 32;
+const listOf = (v: unknown, ok: (s: unknown) => s is string) => (Array.isArray(v) ? [...new Set(v.filter(ok))].slice(0, ATPROTO_LIST_MAX) : []);
+// NSIDs and DIDs are checked with @atproto/syntax. Blob types and services follow the grammar blob and rpc scopes take
+// (@atproto/oauth-scopes, which the cloud builds scopes with): that parser brings zod and @atproto/did, about 80 KB
+// of the sandbox's service worker, which reads manifests too.
+const isNsid = (s: unknown): s is string => isValidNsid(s);
+/** "type/subtype", "type/*" or "*\/*", with RFC 6838's name characters. */
+const MIME_RE = /^(\*\/\*|[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/(\*|[a-z0-9][a-z0-9!#$&^_.+-]{0,126}))$/;
+const isMime = (s: unknown): s is string => typeof s === "string" && MIME_RE.test(s);
+/** A service DID with its fragment (did:web:knotless.dev#knotless_appview), never "*": an app names who it queries. */
+const isService = (s: unknown): s is string => {
+  if (typeof s !== "string") return false;
+  const [did, fragment, ...rest] = s.split("#");
+  return !rest.length && isValidDid(did) && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(fragment ?? "");
+};
+
+/**
+ * appos.atproto: { "collections": [NSID…], "blobs": [MIME…], "rpc": [{ "lxm": [NSID…], "aud": "did:web:…#…" }] }, each
+ * optional (true or {} is whoami only). MIME types are case-insensitive and kept lowercase, as requests send them.
+ * Entries appOS can't read are ignored, as with appos.github; a value of another shape is no declaration.
+ */
+export function parseAtproto(v: unknown): AtprotoInfo | undefined {
+  if (v === true) return { collections: [], blobs: [], rpc: [] };
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const d = v as { collections?: unknown; blobs?: unknown; rpc?: unknown };
+  const rpc: AtprotoRpc[] = [];
+  for (const r of Array.isArray(d.rpc) ? d.rpc : []) {
+    const { lxm, aud } = (r ?? {}) as { lxm?: unknown; aud?: unknown };
+    const methods = listOf(lxm, isNsid);
+    if (isService(aud) && methods.length && rpc.length < ATPROTO_LIST_MAX) rpc.push({ lxm: methods, aud });
+  }
+  return { collections: listOf(d.collections, isNsid), blobs: listOf(Array.isArray(d.blobs) ? d.blobs.map((b) => (typeof b === "string" ? b.toLowerCase() : b)) : d.blobs, isMime), rpc };
 }
 
 /** A page's path as appos.embeddable lists it: on the app's origin, never the sandbox's own (/__appos/). */
@@ -376,6 +428,8 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
       if (embeddable) out.embeddable = embeddable;
       const github = parseGithub(m.appos.github);
       if (github) out.github = github;
+      const atproto = parseAtproto(m.appos.atproto);
+      if (atproto) out.atproto = atproto;
     }
     if (m.version !== undefined) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
     const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";

@@ -193,9 +193,9 @@ test.describe("GitHub service", () => {
     // The app's own authorization header goes nowhere; the caller it sees carries no ticket; GitHub's answer comes back.
     const pull = (await frame.json(`${file}/pull?path=/repos/acme/private/pulls/7`)).body;
     expect(pull).toMatchObject({ status: 200, body: { title: "Pull 7 of acme/private" } });
-    expect(pull.caller).not.toContain("github");
+    expect(pull.caller).not.toContain("ticket");
     expect(pull.headers).toContain("x-appos-user");
-    expect(pull.headers).not.toContain("x-appos-github");
+    expect(pull.headers).not.toContain("x-appos-ticket");
     const seen = (await githubCalls()).filter((x) => x.path === "/repos/acme/private/pulls/7");
     expect(seen.at(-1)!.authorization).toMatch(/^Bearer ghu_mock_gh-a-/);
     // Read scope: no writes.
@@ -216,6 +216,6 @@ test.describe("GitHub service", () => {
     const file = await frame.liveWorker();
     expect((await frame.json(`${file}/access?repo=acme/private`)).body).toMatchObject({ read: false, code: "not-declared" });
     // A ticket a client makes up in the header is dropped before the app runs.
-    expect((await frame.json(`${file}/access?repo=acme/private`, { headers: { "x-appos-github": "a".repeat(32) } })).body.code).toBe("not-declared");
+    expect((await frame.json(`${file}/access?repo=acme/private`, { headers: { "x-appos-ticket": "a".repeat(32) } })).body.code).toBe("not-declared");
   });
 });

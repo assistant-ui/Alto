@@ -26,7 +26,7 @@
 //   LiveFile    one per live file: no owner, the link is the key; text + live sync (livefile.ts)
 //   FileQuota   one per client IP: how many live files it made lately (livefile.ts)
 import { DurableObject, WorkerEntrypoint, type DurableObjectState, type FacetStub } from "cloudflare:workers";
-import { MEMBERS_ONLY, NotAMember, SignInUnavailable, accountsAuth, sharedVerify } from "./auth";
+import { MEMBERS_ONLY, NotAMember, SignInUnavailable, accountsAuth, sharedVerify, type Person } from "./auth";
 import { fetchDidDocument } from "../sandbox/api";
 import {
   checkIdentity,
@@ -101,7 +101,11 @@ import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
 import { isAiKey } from "./ai-keys";
 import { GithubAccount, parseGithubPolicy, type GithubPolicy, type GithubResult } from "./github-account";
 import { REFUSAL_MESSAGES as GITHUB_REFUSALS, type GithubRefusalCode } from "./github";
-import { parseGithub } from "../src/lib/swbn/manifest";
+import { parseAtproto, parseGithub } from "../src/lib/swbn/manifest";
+import { AtprotoAccount, atprotoClientKey, atprotoOrigins } from "./atproto-account";
+import { parseAtprotoPolicy, type AtprotoResult } from "./atproto-client";
+import { ATPROTO_CALLBACK_PATH, MAX_ATPROTO_BLOB, REFUSAL_MESSAGES as ATPROTO_REFUSALS, clientMetadataInput, scopeOfClientPath, type AtprotoPolicy, type AtprotoRefusalCode } from "./atproto";
+import { Keyset, buildClientMetadata } from "@atcute/oauth-node-client";
 import { NO_KEY_MESSAGE, costMicros, overLimitMessage } from "../src/lib/ai-spend";
 import { SecretsError, verifySecrets } from "./secrets";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
@@ -163,6 +167,10 @@ export interface Env {
   GITHUB_APP_SLUG?: string;
   /** Tests only: GitHub's web and API on the mock (…/web, …/api). Refused in production. */
   APPOS_TEST_GITHUB?: string;
+  /** appOS's atproto OAuth client assertion key (cloud/atproto-account.ts): a private ES256 JWK, a Worker secret. Without it Atmosphere accounts are off. */
+  ATPROTO_CLIENT_KEY?: string;
+  /** Tests only: the fake Atmosphere on the mock (tests/fake-atproto.ts). Refused in production. */
+  APPOS_TEST_ATPROTO?: string;
   /** Tests only: a LiveWorker's facet restarts after this many env.appos calls (FACET_BUDGET.restartAt). */
   APPOS_TEST_FACET_RESTART_AT?: string;
   /** Tests only: an app's store reads its feeds this often (ms) instead of FEED_POLL_MS. Refused in production. */
@@ -250,8 +258,8 @@ export const LIMITS = {
   // MAX_OUTPUT_TOKENS a call (cloud/ai.ts).
 } as const;
 
-/** The longest a request's env.appos.github ticket lives, even while the request still runs (AppRunner #githubTicket). */
-const GITHUB_TICKET_MS = 5 * 60_000;
+/** The longest a request's caller ticket lives, even while the request still runs (AppRunner #callerTicket). */
+const CALLER_TICKET_MS = 5 * 60_000;
 
 const NO_STORE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -1409,6 +1417,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   github(ticket: unknown, request: unknown) {
     return this.#runner().platformGithub(ticket, request);
   }
+  atproto(ticket: unknown, request: unknown) {
+    return this.#runner().platformAtproto(ticket, request);
+  }
   signUrl(path: unknown, options: unknown) {
     return this.#runner().platformSignUrl(path, options);
   }
@@ -1496,11 +1507,12 @@ export class AppRunner extends DurableObject<Env> {
   /** What the running facet called through env.appos, and when to restart it (cloud/facet-budget.ts). */
   #budget: FacetBudget;
   /**
-   * env.appos.github's link to the person a request runs for: a random ticket per request into the facet, for a build
-   * that declares appos.github, kept here only while that request runs (and never past GITHUB_TICKET_MS). The facet
-   * names the ticket, never a user, so app code can't make GitHub calls as anyone but the person it is serving now.
+   * env.appos.github's and env.appos.atproto's link to the person a request runs for: a random ticket per request into
+   * the facet, for a build that declares either, kept here only while that request runs (and never past
+   * CALLER_TICKET_MS). The facet names the ticket, never a user, so app code can't make GitHub or Atmosphere calls as
+   * anyone but the person it is serving now.
    */
-  #githubTickets = new Map<string, { user: string; exp: number }>();
+  #callerTickets = new Map<string, { user: string; exp: number }>();
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
   /**
@@ -1717,10 +1729,10 @@ export class AppRunner extends DurableObject<Env> {
       if (!body || typeof body.method !== "string") return fail("bad-rpc", "Send { method, args }.", 400);
       try {
         await this.#changesFirst();
-        const ticket = this.#githubTicket(user);
+        const ticket = this.#callerTicket(user);
         const result = await this.#withFacet((facet) =>
-          facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles, ...(via ? { via } : {}), ...(ticket ? { github: ticket } : {}) }),
-        ).finally(() => ticket && this.#githubTickets.delete(ticket));
+          facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }),
+        ).finally(() => ticket && this.#callerTickets.delete(ticket));
         this.#noteChange();
         return json({ result: result === undefined ? null : result });
       } catch (e) {
@@ -1742,10 +1754,10 @@ export class AppRunner extends DurableObject<Env> {
     else headers.delete("x-appos-grant");
     // Only a personal host's sign-in names an agent (x-appos-agent, docs/host-contract.md "People"); the cloud's never does.
     headers.delete("x-appos-agent");
-    // env.appos.github's ticket for this request (#githubTicket), for a build that declares appos.github.
-    const ticket = this.#githubTicket(user);
-    if (ticket) headers.set("x-appos-github", ticket);
-    else headers.delete("x-appos-github");
+    // The caller ticket for this request (#callerTicket), for a build that declares appos.github or appos.atproto.
+    const ticket = this.#callerTicket(user);
+    if (ticket) headers.set("x-appos-ticket", ticket);
+    else headers.delete("x-appos-ticket");
     // An agent's git push (AppEntry #asAgent) streams in up to the limit the build declares for git
     // (appos.openWeb.maxBody, as the open web's does), whether or not the file is open to the web, but only when its
     // capped role may write (owner or editor): a viewer's token stays at 1 MB, so it can't stream a large body into an
@@ -1776,7 +1788,7 @@ export class AppRunner extends DurableObject<Env> {
       if (capped?.over()) return tooBig(pushLimit!);
       throw e;
     } finally {
-      if (ticket) this.#githubTickets.delete(ticket);
+      if (ticket) this.#callerTickets.delete(ticket);
     }
     if (capped?.over()) {
       await res.body?.cancel().catch(() => {});
@@ -2838,18 +2850,25 @@ export class AppRunner extends DurableObject<Env> {
    * the owner closes the file; it is in the path because a webhook sender can't carry a fragment or a header of ours,
    * so it reaches request logs. It only says "deliver to this LiveWorker": onWebhook checks who sent it.
    */
-  /** A ticket for env.appos.github in a request `user` makes, when the running build declares appos.github. */
-  #githubTicket(user: string): string | undefined {
-    if (!this.#running()?.github) return undefined;
+  /** A caller ticket for a request `user` makes, when the running build declares appos.github or appos.atproto. */
+  #callerTicket(user: string): string | undefined {
+    const running = this.#running();
+    if (!running?.github && !running?.atproto) return undefined;
     const now = Date.now();
-    for (const [t, v] of this.#githubTickets) if (v.exp < now) this.#githubTickets.delete(t);
+    for (const [t, v] of this.#callerTickets) if (v.exp < now) this.#callerTickets.delete(t);
     const ticket = toB64(crypto.getRandomValues(new Uint8Array(24)));
-    this.#githubTickets.set(ticket, { user, exp: now + GITHUB_TICKET_MS });
+    this.#callerTickets.set(ticket, { user, exp: now + CALLER_TICKET_MS });
     return ticket;
   }
 
+  /** The person whose request holds `ticket` (#callerTicket), while it runs. */
+  #callerOf(ticket: unknown): string | undefined {
+    const held = typeof ticket === "string" ? this.#callerTickets.get(ticket) : undefined;
+    return held && held.exp >= Date.now() ? held.user : undefined;
+  }
+
   /**
-   * env.appos.github: one GitHub call for the person whose request holds `ticket` (#githubTicket), made by their
+   * env.appos.github: one GitHub call for the person whose request holds `ticket` (#callerTicket), made by their
    * GithubAccount with their token under what they allowed this app (cloud/github-account.ts). Answers GitHub's
    * { status, headers, body }, or { refused, message }: no ticket (a schedule, a webhook, the open web), not
    * connected, not allowed, a scope the app lacks.
@@ -2859,12 +2878,27 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta();
     const declared = this.#running()?.github?.scopes;
     if (!meta || !declared) return { refused: "not-declared", message: GITHUB_REFUSALS["not-declared"] };
-    const held = typeof ticket === "string" ? this.#githubTickets.get(ticket) : undefined;
-    if (!held || held.exp < Date.now()) {
-      return { refused: "no-caller", message: GITHUB_REFUSALS["no-caller"] };
-    }
-    const r: GithubResult = await this.ctx.exports.GithubAccount.getByName(held.user).call({ app: meta.app, declared }, request);
+    const user = this.#callerOf(ticket);
+    if (!user) return { refused: "no-caller", message: GITHUB_REFUSALS["no-caller"] };
+    const r: GithubResult = await this.ctx.exports.GithubAccount.getByName(user).call({ app: meta.app, declared }, request);
     log("github", { app: meta.app, via: "liveworker", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
+    return r;
+  }
+
+  /**
+   * env.appos.atproto: one call on the Atmosphere account of the person whose request holds `ticket`, made by their
+   * AtprotoAccount under what they allowed this app (cloud/atproto-client.ts). Answers the PDS's { status, headers,
+   * body }, { whoami }, or { refused, message }.
+   */
+  async platformAtproto(ticket: unknown, request: unknown): Promise<AtprotoResult> {
+    this.#budget.charge();
+    const meta = this.#meta();
+    const declared = this.#running()?.atproto;
+    if (!meta || !declared) return { refused: "not-declared", message: ATPROTO_REFUSALS["not-declared"] };
+    const user = this.#callerOf(ticket);
+    if (!user) return { refused: "no-caller", message: ATPROTO_REFUSALS["no-caller"] };
+    const r: AtprotoResult = await this.ctx.exports.AtprotoAccount.getByName(user).call({ app: meta.app, declared }, request);
+    log("atproto", { app: meta.app, via: "liveworker", ...atprotoOutcome(r) });
     return r;
   }
 
@@ -4049,7 +4083,7 @@ function forwardedHeaders(request: Request): Headers {
 
 let verifyShared: ReturnType<typeof sharedVerify> | undefined;
 
-export { ShareRoom, LiveFile, FileQuota, AiAccount, GithubAccount, HookRelay, SignInRenewals, OAuthClients };
+export { ShareRoom, LiveFile, FileQuota, AiAccount, GithubAccount, AtprotoAccount, HookRelay, SignInRenewals, OAuthClients };
 
 /** On an app server's response: a model call it made was refused ("ask", "denied", "no-key", "over-limit"). */
 const AI_REFUSED_HEADER = "x-appos-ai-refused";
@@ -4072,7 +4106,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   /** The person a verified accounts token names, with the name and avatar it carries. */
-  async #person(request: Request): Promise<({ sub: string; handle?: string } & Profile) | undefined> {
+  async #person(request: Request): Promise<({ sub: string; handle?: string; atproto?: Person["atproto"] } & Profile) | undefined> {
     const auth = request.headers.get("authorization");
     if (!auth?.startsWith("Bearer ")) return undefined;
     // This host's auth adapter (cloud/auth.ts): assistant-ui accounts.
@@ -4083,7 +4117,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // sign-in only the cloud verifies. Only the dashboard's binding reaches this entrypoint, with headers it wrote.
     const members = request.headers.get(MEMBERS_ONLY);
     if (p && members !== null && !p.member?.(members)) throw new NotAMember();
-    return p ? { sub: p.id, name: p.name, image: p.image, handle: p.handle } : undefined;
+    return p ? { sub: p.id, name: p.name, image: p.image, handle: p.handle, ...(p.atproto ? { atproto: p.atproto } : {}) } : undefined;
   }
 
   async #user(request: Request): Promise<string | undefined> {
@@ -4382,12 +4416,17 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // Live files have no owner: the link's key is the credential, so no sign-in.
     const file = await liveFileRoute(request, path, this.ctx.exports);
     if (file) return file;
+    // appOS's atproto client metadata (cloud/atproto.ts): public, for PDSes' authorization servers.
+    const clientScope = request.method === "GET" ? scopeOfClientPath(path) : undefined;
+    if (clientScope) return atprotoClientMetadata(clientScope, this.env);
     const person = await this.#person(request);
     const user = person?.sub;
     const shared = await shareRoute(request, path, user, this.ctx.exports);
     if (shared) return shared;
     if (path === "/me" && request.method === "GET") {
       // Their handle (cloud/handles.ts), claimed from their email's local part the first time.
+      // The Atmosphere account their assistant-ui account links, for env.appos.atproto's whoami (cloud/atproto-client.ts).
+      if (user) this.ctx.waitUntil(this.ctx.exports.AtprotoAccount.getByName(user).link(user, person!.atproto ?? null).catch(() => {}));
       return json({ user: user ?? null, ...(user ? { handle: await this.ctx.exports.Directory.getByName("all").claim(user, person!.handle) } : {}) });
     }
     if (!user) return fail("signed-out", "Sign in with assistant-ui.", 401);
@@ -4502,6 +4541,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/github" || path.startsWith("/github/")) return githubRoute(request, path, user, this.env, this.ctx.exports);
+    if (path === "/atproto" || path.startsWith("/atproto/")) return atprotoRoute(request, path, user, person!.atproto ?? null, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });
     }
@@ -4597,6 +4637,9 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
   return fail("not-found", "Not found", 404);
 }
 
+/** What an Atmosphere call came to, for its log line: the PDS's status, a whoami, or appOS's refusal. */
+const atprotoOutcome = (r: AtprotoResult) => ("ok" in r ? { status: r.ok.status } : "whoami" in r ? { whoami: true } : { refused: r.refused });
+
 /** How each GitHub refusal answers (cloud/github.ts): what the shell tells the person, or the app. */
 const GITHUB_STATUS: Record<GithubRefusalCode, number> = {
   "bad-request": 400,
@@ -4669,6 +4712,119 @@ async function githubRoute(request: Request, path: string, user: string, env: En
       const r: GithubResult = await account.call({ app, declared }, call);
       log("github", { app, via: "shell", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
       return "ok" in r ? json(r.ok) : refused(r);
+    }
+  } catch (e) {
+    if (e instanceof SyntaxError) return fail("bad-request", "Send JSON, under 2 MB.", 400);
+    throw e;
+  }
+  return fail("not-found", "Not found", 404);
+}
+
+/** How each Atmosphere refusal answers (cloud/atproto.ts). */
+const ATPROTO_STATUS: Record<AtprotoRefusalCode, number> = {
+  "bad-request": 400,
+  "not-configured": 503,
+  "not-connected": 403,
+  "not-declared": 403,
+  ask: 403,
+  denied: 403,
+  scope: 403,
+  "more-scope": 403,
+  reconnect: 403,
+  "too-large": 502,
+  unavailable: 502,
+  "no-caller": 403,
+};
+
+/** appOS's client metadata document for one scope (GET /atproto-client/<scope>.json, cloud/atproto.ts). */
+function atprotoClientMetadata(scope: string, env: Env): Response {
+  const key = atprotoClientKey(env);
+  if (!key) return fail("not-configured", ATPROTO_REFUSALS["not-configured"], 404);
+  const { client, redirects } = atprotoOrigins(env);
+  const metadata = buildClientMetadata(clientMetadataInput(client, redirects, scope) as Parameters<typeof buildClientMetadata>[0], new Keyset([key]));
+  return new Response(JSON.stringify(metadata), { headers: { "content-type": "application/json", "cache-control": "public, max-age=300" } });
+}
+
+/**
+ * Settings' Atmosphere (01-spec/10-atproto.md): GET /atproto (configured?, linked and connected accounts, each app's
+ * decision), POST /atproto/connect { identifier?, app?, atproto? } (the PDS's sign-in URL, asking for what allowed apps
+ * and the app being allowed need) and { query } (finish it with what the PDS sent back), DELETE /atproto (disconnect),
+ * PUT /atproto/apps (decisions by DID), POST /atproto/call { app, atproto, request } (an app frame's call, which the
+ * shell relays with the ceiling the app's signed manifest declares), and POST /atproto/blob?app=…&atproto=… with the
+ * blob as the body. Every request first notes the account the person's assistant-ui account links. The session never
+ * leaves the user's AtprotoAccount.
+ */
+async function atprotoRoute(request: Request, path: string, user: string, linked: { did: string; handle?: string } | null, env: Env, exports: any): Promise<Response> {
+  const account = exports.AtprotoAccount.getByName(user);
+  await account.link(user, linked);
+  const body = async () => {
+    const raw = await readRequestCapped(request, 2 * 1024 * 1024);
+    if (!raw) throw new SyntaxError("too big");
+    return JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
+  };
+  const refused = (r: { refused: AtprotoRefusalCode; message: string }) => fail(r.refused, r.message, ATPROTO_STATUS[r.refused] ?? 403);
+  const answer = (app: string, r: AtprotoResult) => {
+    log("atproto", { app, via: "shell", ...atprotoOutcome(r) });
+    return "refused" in r ? refused(r) : json("ok" in r ? r.ok : r);
+  };
+  try {
+    if (path === "/atproto" && request.method === "GET") return json(await account.summary());
+    if (path === "/atproto" && request.method === "DELETE") {
+      const out = await account.disconnect();
+      log("atproto-disconnected", { revoked: out.revoked });
+      return json(out);
+    }
+    if (path === "/atproto/connect" && request.method === "POST") {
+      if (!env.APPOS_AI_KEYS_SECRET) return fail("unavailable", "This cloud can't keep Atmosphere sign-ins yet.", 503);
+      const { identifier, atproto, query } = await body();
+      if (query === undefined) {
+        // The PDS sends the browser back to the page that asked: one of the shell's own origins (the dashboard forwards
+        // the request at its own URL, and only writes from that origin).
+        const origin = new URL(request.url).origin;
+        if (!shellOrigins(env).includes(origin)) return fail("bad-origin", "Connect your Atmosphere account from appOS's own page.", 403);
+        if (identifier !== undefined && (typeof identifier !== "string" || identifier.length > 300)) return fail("bad-request", "identifier is a handle or a DID.", 400);
+        const add = atproto === undefined ? undefined : parseAtproto(atproto);
+        const { client } = atprotoOrigins(env);
+        const r = await account.startConnect(user, `${env.APPOS_TEST_ATPROTO ? client : origin}${ATPROTO_CALLBACK_PATH}`, { ...(identifier ? { identifier } : {}), ...(add ? { add } : {}) });
+        return "refused" in r ? refused(r) : json(r);
+      }
+      if (typeof query !== "string" || query.length > 4096) return fail("bad-request", "Send { query }: what the PDS sent back.", 400);
+      const r = await account.finishConnect(user, query);
+      if ("refused" in r) return refused(r);
+      log("atproto-connected", {});
+      return json(r);
+    }
+    if (path === "/atproto/apps" && request.method === "PUT") {
+      const raw = await body();
+      const patch: Record<string, AtprotoPolicy | null> = {};
+      for (const [did, v] of Object.entries(raw)) {
+        const p = parseAtprotoPolicy(v);
+        if (!parseDid(did) || p === undefined) return fail("bad-policy", `Not a policy for ${did.slice(0, 80)}.`, 400);
+        patch[did] = p;
+      }
+      if (Object.keys(patch).length > LIMITS.appsPerUser) return fail("bad-policy", "Too many apps at once.", 400);
+      await account.setPolicies(user, patch);
+      return json({ ok: true });
+    }
+    if (path === "/atproto/call" && request.method === "POST") {
+      const { app, atproto, request: call } = await body();
+      if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
+      return answer(app, await account.call({ app, declared: parseAtproto(atproto) }, (call ?? {}) as Record<string, unknown>));
+    }
+    if (path === "/atproto/blob" && request.method === "POST") {
+      const url = new URL(request.url);
+      const app = url.searchParams.get("app") ?? "";
+      if (!parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
+      let declared;
+      try {
+        declared = parseAtproto(JSON.parse(url.searchParams.get("atproto") ?? "null"));
+      } catch {
+        return fail("bad-request", "atproto is the app's appos.atproto, as JSON.", 400);
+      }
+      const bytes = await readRequestCapped(request, MAX_ATPROTO_BLOB);
+      if (!bytes) return fail("too-big", `Blobs are capped at ${MAX_ATPROTO_BLOB >> 20} MB.`, 413);
+      const call = { method: "POST", path: "/xrpc/com.atproto.repo.uploadBlob", headers: { "content-type": request.headers.get("content-type") ?? "" }, body: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+      return answer(app, await account.call({ app, declared }, call));
     }
   } catch (e) {
     if (e instanceof SyntaxError) return fail("bad-request", "Send JSON, under 2 MB.", 400);

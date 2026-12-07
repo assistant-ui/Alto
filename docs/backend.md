@@ -439,9 +439,9 @@ declare `appos.github`, and the token never reaches one.
   `redirect_uri` `<shell origin>/settings/github`; `{ code, state }` finishes), `DELETE /github` (revokes the grant
   at GitHub: `DELETE /applications/<client>/grant`), `PUT /github/apps`, and `POST /github/call { app, scopes,
   request }`, an app frame's call. The shell names the scopes from the bundle it verified, as it names the app for AI.
-- **LiveWorkers.** For a build that declares `appos.github`, the supervisor gives each request and RPC into the facet a
-  random ticket (`x-appos-github`, or the RPC's caller), mapped to the caller's user id in the AppRunner only while
-  that call runs (5 minutes at most). `env.appos.github` sends the ticket, never a user, with each call
+- **LiveWorkers.** For a build that declares `appos.github` (or `appos.atproto`), the supervisor gives each request and
+  RPC into the facet a random caller ticket (`x-appos-ticket`, or the RPC's caller), mapped to the caller's user id in
+  the AppRunner only while that call runs (5 minutes at most). `env.appos.github` sends the ticket, never a user, with each call
   (`InstanceApi.github` → `AppRunner.platformGithub`), so app code can only act as the person it is serving now;
   `caller()` never shows the ticket. No ticket (schedules, webhooks, the open web): `no-caller`.
 - **Config.** Worker secrets `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` on appos-cloud (nomOS secrets
@@ -450,6 +450,43 @@ declare `appos.github`, and the token never reaches one.
   mock (tests/cloud/mock-github.ts).
 - Tests: tests/unit/github.test.ts, tests/cloud/github.spec.ts (Settings' connect and disconnect, a page's calls by
   scope, a LiveWorker's write-access check as TraceHub makes it, no-caller in onSchedule, an undeclared app).
+
+### Atmosphere accounts
+
+The user's Atmosphere account as a service (apps/docs/content/01-spec/10-atproto.md): connected once in Settings with
+atproto OAuth, used by apps that declare `appos.atproto`, and the session never reaches one.
+
+- **Where it lives.** One `AtprotoAccount` Durable Object per user (cloud/atproto-account.ts) around
+  `AtprotoAccountCore` (cloud/atproto-client.ts, host-neutral): the DPoP-bound session and the sign-ins in flight
+  (AES-GCM with `APPOS_AI_KEYS_SECRET`, bound to `atproto:<user>`), who it is, the account accounts links, and each
+  app's decision `{ allowed, collections, blobs, rpc }`. Every call runs there with @atcute/oauth-node-client, which
+  does PAR, PKCE, DPoP nonces, private_key_jwt and refresh. The PDS's 401 after a refresh forgets the session
+  (`reconnect`).
+- **Scopes and client IDs.** A sign-in asks for `atproto` plus repo, blob and rpc permissions covering every allowed
+  app (`scopeFor`, written with @atproto/oauth-scopes). A PDS takes only scopes a client's metadata lists word for word
+  and keeps metadata 10 minutes, so each scope is its own client_id, `<shell origin>/atproto-client/<base64url
+  scope>.json`, made from its URL alone (dashboard → ShellEntry, public, no session). Only `atproto` + repo/blob/rpc
+  scopes get a document.
+- **The rules** (cloud/atproto.ts, unit tested): getRecord and listRecords, createRecord, putRecord and deleteRecord on
+  the user's own repo in a declared collection; uploadBlob of a declared type; a query with `atproto-proxy` for a
+  declared method at its declared service; nothing else. A call the session's scope doesn't cover is `more-scope`.
+- **Linked accounts.** accounts puts `atproto_did` (and `atproto_handle`, when it verified one) in the access token
+  when the assistant-ui account links an Atmosphere account (cloud/auth.ts `atprotoClaims`). `GET /me` and every
+  `/atproto…` request store it in the AtprotoAccount, for whoami before any sign-in and as the account Connect starts
+  from. The handle is a hint; the connected account's handle comes from resolving its DID.
+- **Shell routes** (ShellEntry `/atproto…`): `GET /atproto`, `POST /atproto/connect` (`{ identifier?, atproto? }`
+  starts, asking also for the app being allowed; `{ query }` finishes with what the PDS sent back to
+  `<shell origin>/settings/atmosphere`), `DELETE /atproto` (revokes at the PDS), `PUT /atproto/apps`,
+  `POST /atproto/call { app, atproto, request }` and `POST /atproto/blob?app=…&atproto=…` with the blob as the body.
+- **LiveWorkers.** The caller ticket, as for GitHub: `env.appos.atproto` (cloud/runtime.ts) → `InstanceApi.atproto` →
+  `AppRunner.platformAtproto`. No ticket: `no-caller`.
+- **Config.** Worker secret `ATPROTO_CLIENT_KEY` on appos-cloud: a private ES256 JWK with a `kid` (`node -e
+  'import("@atcute/oauth-node-client").then(async (m) => console.log(JSON.stringify(await
+  m.generateClientAssertionKey("appos-1", "ES256"))))'`). Without it `GET /atproto` says `configured: false` and
+  calls fail `not-configured`. Tests point `APPOS_TEST_ATPROTO` at the fake (tests/cloud/mock-atproto.ts), with a
+  test-only key in wrangler.jsonc.
+- Tests: tests/unit/atproto.test.ts, tests/unit/atproto-account.test.ts (the whole OAuth flow against
+  tests/fake-atproto.ts), tests/cloud/atproto.spec.ts.
 
 ### Webhooks
 

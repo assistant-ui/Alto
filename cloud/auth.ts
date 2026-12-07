@@ -13,6 +13,7 @@ import { cleanImage, cleanName } from "./token";
 import { handleFrom } from "./handles";
 import { isMember } from "../dashboard/store";
 import { AGENT_SCOPES, agentScopes, type AgentScope } from "../src/lib/agent-scopes";
+import { isValidDid, isValidHandle } from "@atproto/syntax";
 
 /** A person as a host knows them: an opaque id, and what to show. Never an email. */
 export interface Person {
@@ -26,6 +27,19 @@ export interface Person {
    * sign-ins say; the email stays in here.
    */
   member?(extraMembers: string): boolean;
+  /**
+   * The Atmosphere account their assistant-ui account links (accounts' atproto_did and atproto_handle claims): the DID
+   * alone counts, and the handle is a hint (accounts verified it when it was linked). Absent when none is linked.
+   */
+  atproto?: { did: string; handle?: string };
+}
+
+/** accounts' atproto_did and atproto_handle claims, when the DID is one: the handle is kept only beside a DID. */
+export function atprotoClaims(claims: Record<string, unknown>): Person["atproto"] {
+  const did = claims.atproto_did;
+  if (typeof did !== "string" || !isValidDid(did)) return undefined;
+  const handle = claims.atproto_handle;
+  return { did, ...(typeof handle === "string" && isValidHandle(handle) ? { handle } : {}) };
 }
 
 /** On a CLI's request while appOS is for members only: the extra members' emails (the dashboard's STORE_EXTRA_MEMBERS). */
@@ -51,11 +65,13 @@ export function accountsAuth(config: { issuer: string; audience: string | string
     async verify(token) {
       const p = await verifier.verify(token);
       if (!p || p.kind !== "user" || p.actor) return null;
+      const atproto = atprotoClaims(p.claims);
       return {
         id: p.sub,
         ...(cleanName(p.name) ? { name: cleanName(p.name) } : {}),
         ...(cleanImage(p.picture) ? { image: cleanImage(p.picture) } : {}),
         ...(p.email ? { handle: handleFrom(p.email) } : {}),
+        ...(atproto ? { atproto } : {}),
         member: (extraMembers) => isMember({ staff: p.staff, email: p.email, emailVerified: p.claims.email_verified === true }, extraMembers),
       };
     },

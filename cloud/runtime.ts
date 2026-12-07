@@ -8,7 +8,7 @@ import { AGENT_NAME } from "./auth";
 
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "19";
+export const RUNTIME_VERSION = "20";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -67,24 +67,25 @@ function stampOf(headers) {
   const roles = (headers.get("x-appos-roles") ?? "").split(",").filter(Boolean);
   const via = headers.get("x-appos-via");
   const grant = headers.get("x-appos-grant");
-  const github = headers.get("x-appos-github");
+  const ticket = headers.get("x-appos-ticket");
   return {
     user,
     roles,
     ...(VIAS.has(via) ? { via } : {}),
     ...agentOf(headers.get("x-appos-agent")),
     ...(grant && GRANT_RE.test(grant) ? { grant } : {}),
-    ...(github && TICKET_RE.test(github) ? { github } : {}),
+    ...(ticket && TICKET_RE.test(ticket) ? { ticket } : {}),
   };
 }
 
-// env.appos.github's ticket for the request being served (x-appos-github, or the RPC's caller): the supervisor's
-// handle on the person it runs for, valid while that request runs. The app never needs it: env.appos.github sends it.
+// The caller ticket for the request being served (x-appos-ticket, or the RPC's caller): the supervisor's handle on the
+// person it runs for, valid while that request runs. The app never needs it: env.appos.github and env.appos.atproto
+// send it.
 const TICKET_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const PERMISSIONS = ["admin", "maintain", "push", "triage", "pull"];
 const LEVELS = { push: "write", pull: "read" };
 
-/** An error with appOS's code, as env.appos.github throws it. */
+/** An error with appOS's code, as env.appos.github and env.appos.atproto throw it. */
 function codedError(code, message) {
   const e = new Error(message);
   e.code = code;
@@ -95,7 +96,7 @@ function makeGithub(platform) {
   const call = async (path, init) => {
     const p = platform();
     if (typeof p.github !== "function") throw codedError("not-configured", "This host offers no GitHub service.");
-    const ticket = als.getStore()?.github;
+    const ticket = als.getStore()?.ticket;
     const i = init ?? {};
     const headers = {};
     if (i.headers) for (const [k, v] of new Headers(i.headers)) headers[k] = v;
@@ -138,6 +139,99 @@ function makeGithub(platform) {
   });
 }
 
+// What each caller's request learned of their Atmosphere account (their DID), so one request asks once.
+const atprotoWho = new WeakMap();
+
+function makeAtproto(platform) {
+  const call = (request) => {
+    const p = platform();
+    if (typeof p.atproto !== "function") throw codedError("not-configured", "This host offers no Atmosphere service.");
+    const store = als.getStore();
+    return p.atproto(store?.ticket ?? null, request).then((r) => {
+      if (r.refused) throw codedError(r.refused, r.message);
+      return r;
+    });
+  };
+  const whoami = async () => {
+    const store = als.getStore();
+    if (store && atprotoWho.has(store)) return atprotoWho.get(store);
+    const who = await call({ whoami: true }).then(
+      (r) => r.whoami,
+      (e) => {
+        if (e.code === "not-connected") return null;
+        throw e;
+      },
+    );
+    if (store) atprotoWho.set(store, who);
+    return who;
+  };
+  /** The PDS's answer to an XRPC request, as a Response. */
+  const fetchHandler = async (path, init) => {
+    const i = init ?? {};
+    const headers = {};
+    if (i.headers) for (const [k, v] of new Headers(i.headers)) headers[k] = v;
+    const body = i.body === undefined || i.body === null ? null : typeof i.body === "string" ? i.body : i.body instanceof ArrayBuffer ? i.body : ArrayBuffer.isView(i.body) ? i.body.buffer.slice(i.body.byteOffset, i.body.byteOffset + i.body.byteLength) : await new Response(i.body).arrayBuffer();
+    const r = await call({ method: i.method ?? "GET", path: String(path), headers, body });
+    return new Response(r.ok.body === "" ? null : r.ok.body, { status: r.ok.status, headers: r.ok.headers });
+  };
+  /** An XRPC call's JSON, or an error with the PDS's own error name as its code ("RecordNotFound"). */
+  const xrpc = async (nsid, params, input) => {
+    const query = params ? "?" + new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])) : "";
+    const res = await fetchHandler("/xrpc/" + nsid + query, input === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const e = codedError(typeof out.error === "string" ? out.error : "xrpc", typeof out.message === "string" ? out.message : "The PDS answered " + res.status + " for " + nsid + ".");
+      e.status = res.status;
+      throw e;
+    }
+    return out;
+  };
+  const repo = async () => {
+    const who = await whoami();
+    if (!who) throw codedError("not-connected", "The person hasn't connected an Atmosphere account to appOS.");
+    return who.did;
+  };
+  return Object.freeze({
+    /**
+     * { did, handle? }: the Atmosphere account of the person this request runs for, or null when they have none in
+     * appOS. Throws with a code when appOS won't say: "ask" (the person hasn't allowed this app yet), "denied",
+     * "no-caller" (no person: a schedule, a webhook, the open web), "not-declared" (no appos.atproto in the manifest).
+     */
+    whoami,
+    /** A record in the person's repo: { uri, cid, value }. */
+    async getRecord({ collection, rkey }) {
+      return xrpc("com.atproto.repo.getRecord", { repo: await repo(), collection, rkey });
+    },
+    /** Records of a collection in the person's repo: { records, cursor? }. */
+    async listRecords({ collection, limit, cursor, reverse }) {
+      return xrpc("com.atproto.repo.listRecords", { repo: await repo(), collection, limit, cursor, reverse });
+    },
+    /** Writes a new record. Public: anyone can read what an app writes to the person's repo. */
+    async createRecord({ collection, record, rkey, validate, swapCommit }) {
+      return xrpc("com.atproto.repo.createRecord", undefined, { repo: await repo(), collection, record, rkey, validate, swapCommit });
+    },
+    async putRecord({ collection, rkey, record, validate, swapRecord, swapCommit }) {
+      return xrpc("com.atproto.repo.putRecord", undefined, { repo: await repo(), collection, rkey, record, validate, swapRecord, swapCommit });
+    },
+    async deleteRecord({ collection, rkey, swapRecord, swapCommit }) {
+      return xrpc("com.atproto.repo.deleteRecord", undefined, { repo: await repo(), collection, rkey, swapRecord, swapCommit });
+    },
+    /** Uploads a blob of a type the manifest declares: { blob }, the ref a record points to. */
+    async uploadBlob(bytes, mimeType) {
+      const res = await fetchHandler("/xrpc/com.atproto.repo.uploadBlob", { method: "POST", headers: { "content-type": String(mimeType) }, body: bytes });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw Object.assign(codedError(typeof out.error === "string" ? out.error : "xrpc", typeof out.message === "string" ? out.message : "The PDS answered " + res.status + " for uploadBlob."), { status: res.status });
+      return out;
+    },
+    /** Any XRPC request the manifest's ceiling allows, as an atproto client's fetchHandler: the PDS's Response. */
+    fetchHandler,
+    /** { did, fetchHandler }: an agent for an atproto client (new Client(await env.appos.atproto.agent(), …)). */
+    async agent() {
+      return Object.freeze({ did: await repo(), fetchHandler });
+    },
+  });
+}
+
 function makeAppos(state) {
   const platform = () => {
     if (!state.platform) throw new Error("env.appos is ready once the first request arrives, not in the constructor.");
@@ -161,6 +255,7 @@ function makeAppos(state) {
     },
   });
   const github = makeGithub(platform);
+  const atproto = makeAtproto(platform);
   return Object.freeze({
     /**
      * { app, user, roles }: the app's DID, the verified user this code acts
@@ -197,8 +292,8 @@ function makeAppos(state) {
     caller() {
       const c = als.getStore();
       if (!c || !c.user) return c;
-      // The grant and the GitHub ticket are the platform's own handles, not the app's to know.
-      const { grant: _g, github: _t, ...rest } = c;
+      // The grant and the caller ticket are the platform's own handles, not the app's to know.
+      const { grant: _g, ticket: _t, ...rest } = c;
       return Object.freeze({ ...rest, role: c.roles?.[0] });
     },
     /**
@@ -304,6 +399,15 @@ function makeAppos(state) {
       return typeof p.github === "function" ? github : undefined;
     },
     /**
+     * The person's Atmosphere account through appOS, for an app whose manifest declares appos.atproto
+     * (01-spec/10-atproto.md): whoami, records in their repo, blobs and declared queries, as the person the current
+     * request comes from. Undefined on a host without the service.
+     */
+    get atproto() {
+      const p = platform();
+      return typeof p.atproto === "function" ? atproto : undefined;
+    },
+    /**
      * A public URL that delivers a POST to this LiveWorker's onWebhook(request): for services that can only call a
      * URL (GitHub). Whoever has the URL reaches onWebhook, so the handler must check the sender (a signature).
      */
@@ -404,11 +508,11 @@ function wrap(Base, name) {
         return als.run({ user: undefined, roles: [], webhook: true }, () => this.onWebhook(clean));
       }
       const stamp = stampOf(request.headers);
-      // The GitHub ticket is the platform's: the app's code never reads it (env.appos.github sends it), so it can't
-      // keep one person's for another's request.
-      if (request.headers.has("x-appos-github")) {
+      // The caller ticket is the platform's: the app's code never reads it (env.appos.github and env.appos.atproto send
+      // it), so it can't keep one person's for another's request.
+      if (request.headers.has("x-appos-ticket")) {
         const headers = new Headers(request.headers);
-        headers.delete("x-appos-github");
+        headers.delete("x-appos-ticket");
         request = new Request(request, { headers });
       }
       // The file's MCP server (appos.mcp; docs/backend.md, "MCP"): the platform's /mcp reaches onMcp(request), never
@@ -433,7 +537,7 @@ function wrap(Base, name) {
     }
     async __apposRpc(method, args, caller) {
       attached(this);
-      const { user, roles, via, agent, github } = caller ?? {};
+      const { user, roles, via, agent, ticket } = caller ?? {};
       if (typeof method !== "string" || method.startsWith("_") || RESERVED.has(method)) {
         throw new Error("Method " + method + " can't be called.");
       }
@@ -446,7 +550,7 @@ function wrap(Base, name) {
       }
       if (!fn) throw new Error("No method " + method + ".");
       return als.run(
-        { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof github === "string" && TICKET_RE.test(github) ? { github } : {}) },
+        { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof ticket === "string" && TICKET_RE.test(ticket) ? { ticket } : {}) },
         () => fn.apply(this, Array.isArray(args) ? args : []),
       );
     }

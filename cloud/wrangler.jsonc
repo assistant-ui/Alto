@@ -19,7 +19,8 @@
     { "tag": "v7", "new_sqlite_classes": ["Drive", "Directory"] },
     { "tag": "v8", "new_sqlite_classes": ["OAuthClients"] },
     { "tag": "v9", "new_sqlite_classes": ["Workspace"] },
-    { "tag": "v10", "new_sqlite_classes": ["GithubAccount"] }
+    { "tag": "v10", "new_sqlite_classes": ["GithubAccount"] },
+    { "tag": "v11", "new_sqlite_classes": ["AtprotoAccount"] }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
   // Blob storage for actors (env.appos.blobs, cloud/blobs.ts): each actor's files under a prefix of its own.
@@ -62,6 +63,10 @@
         "GITHUB_CLIENT_ID": "Iv1.test-client",
         "GITHUB_CLIENT_SECRET": "test-client-secret",
         "APPOS_TEST_GITHUB": "http://localhost:10125/__mock/github",
+        // appOS's atproto client key (production's is a Worker secret; this one is for tests only and signs in to
+        // nothing real), and the Atmosphere on the mock's fake (tests/cloud/mock-atproto.ts).
+        "ATPROTO_CLIENT_KEY": "{\"key_ops\":[\"sign\"],\"ext\":true,\"kty\":\"EC\",\"x\":\"Ust8KtMGX1Jpl3GEnUBEcs79fX45zKknb7-Br9MWmN4\",\"y\":\"Lh7pXrUyuzFtU_t1ZiBW2Wb51y7H6fiPlswrVM-DODg\",\"crv\":\"P-256\",\"d\":\"6JaLvh2dcF00FG5E3bLe6O1mZCu9tYXhtrG5VW7JLi4\",\"alg\":\"ES256\",\"kid\":\"appos-test\"}",
+        "APPOS_TEST_ATPROTO": "http://localhost:10125/__mock/atproto",
         // Facets restart after 25 env.appos calls (production: FACET_BUDGET.restartAt), so every suite runs through restarts.
         "APPOS_TEST_FACET_RESTART_AT": "25",
         // An app's store reads its feeds every 2 s (production: every minute), so the feed suites don't wait.

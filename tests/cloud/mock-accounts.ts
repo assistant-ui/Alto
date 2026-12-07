@@ -21,11 +21,15 @@
 // /__control/ai-calls lists them.
 //
 // GitHub: its sign-in and a few API routes under /__mock/github (APPOS_TEST_GITHUB), in mock-github.ts.
+//
+// Atmosphere: a PLC directory, a PDS and its authorization server under /__mock/atproto (APPOS_TEST_ATPROTO), in
+// mock-atproto.ts. ?atproto_did= and ?atproto_handle= on /__control/token give a token accounts' link claims.
 import { createHmac, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createLocalIssuer } from "aui-auth/testing";
 import { fakeAnthropicResponse, type FakeCall } from "./fake-anthropic.ts";
 import { mockGithub } from "./mock-github.ts";
+import { mockAtproto } from "./mock-atproto.ts";
 import { ports } from "./ports.ts";
 
 const PORT = ports.accounts;
@@ -89,6 +93,8 @@ createServer(async (req, res) => {
     if (url.pathname === "/health") return void res.end("ok");
     // GitHub, for appOS's GitHub service (APPOS_TEST_GITHUB; tests/cloud/mock-github.ts).
     if (await mockGithub(req, res, url, () => body(req))) return;
+    // The fake Atmosphere, for appOS's Atmosphere service (APPOS_TEST_ATPROTO; tests/cloud/mock-atproto.ts).
+    if (await mockAtproto(req, res, url, () => body(req))) return;
 
     if (url.pathname === "/__control/route" && req.method === "POST") {
       const r = JSON.parse((await body(req)).toString()) as { url: string; status?: number; contentType?: string; body: string };
@@ -110,10 +116,12 @@ createServer(async (req, res) => {
       const picture = url.searchParams.get("picture");
       const expiresIn = url.searchParams.get("expiresIn");
       const audience = url.searchParams.get("audience");
+      const atprotoDid = url.searchParams.get("atproto_did");
+      const atprotoHandle = url.searchParams.get("atproto_handle");
       res.writeHead(200, { "content-type": "text/plain" });
       return void res.end(
         await issuer.mintAccessToken(
-          { sub, clientId, name, ...(picture ? { picture } : {}), email: emailOf(sub), email_verified: true, orgs: orgsOf(sub) },
+          { sub, clientId, name, ...(picture ? { picture } : {}), email: emailOf(sub), email_verified: true, orgs: orgsOf(sub), ...(atprotoDid ? { atproto_did: atprotoDid } : {}), ...(atprotoHandle ? { atproto_handle: atprotoHandle } : {}) },
           { ...(expiresIn ? { expiresIn: Number(expiresIn) } : {}), ...(audience ? { audience } : {}) },
         ),
       );

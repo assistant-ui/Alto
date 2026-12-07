@@ -73,7 +73,9 @@ export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobEx
 export { fileBlobObjects } from "./file-blobs";
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 17;
+// 18: records carry appos.atproto, and the platform module's caller ticket for env.appos.github (and now
+// env.appos.atproto) is x-appos-ticket, the RPC caller's `ticket` (was x-appos-github, `github`).
+export const KIT_VERSION = 18;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

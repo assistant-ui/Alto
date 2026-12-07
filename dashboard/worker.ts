@@ -69,6 +69,8 @@ const isSecretsPath = (p: string) => p.startsWith("/api/cloud/secrets/");
 const isHookPath = (p: string) => p.startsWith("/api/cloud/hook/");
 /** A build uploaded to the App Store (dashboard/store-uploads.ts): its signature is the credential. */
 const isStoreUploadPath = (p: string) => p.startsWith("/api/cloud/store/");
+/** appOS's atproto client metadata, one document per scope (cloud/atproto.ts): public, for PDSes' authorization servers. */
+const isAtprotoClientPath = (p: string) => /^\/atproto-client\/[A-Za-z0-9_-]{1,2048}\.json$/.test(p);
 
 /** Production signs in only once the origin client's key is in place. */
 function signInReady(env: Env) {
@@ -706,6 +708,9 @@ export default {
       res = iss
         ? Response.json({ resource: new URL(request.url).origin, authorization_servers: [new URL(iss).origin] }, { headers: { "Cache-Control": "public, max-age=300" } })
         : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+    } else if (isAtprotoClientPath(pathname)) {
+      // No session and no cookies go along: the document is the same for everyone, made from its URL.
+      res = env.CLOUD ? await env.CLOUD.fetch(new Request(new URL(`/api/cloud${pathname}`, request.url))) : Response.json({ error: "no-cloud" }, { status: 404 });
     } else if (pathname === "/oauth-client.json") {
       res = Response.json(clientMetadata(new URL(request.url).origin), { headers: { "Cache-Control": "public, max-age=300" } });
     } else if (isStorePath(pathname)) {

@@ -56,6 +56,8 @@ export interface Deployed {
   embeddable?: string[];
   /** appos.github: the user's GitHub through env.appos.github, with these scopes. A host without the service ignores it. */
   github?: { scopes: ("read" | "write")[] };
+  /** appos.atproto: the user's Atmosphere account through env.appos.atproto, within this ceiling. Kit 18. A host without the service ignores it. */
+  atproto?: { collections: string[]; blobs: string[]; rpc: { lxm: string[]; aud: string }[] };
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
