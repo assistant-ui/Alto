@@ -1,0 +1,96 @@
+diff --git a/src/vs/workbench/browser/web.api.ts b/src/vs/workbench/browser/web.api.ts
+index dfeba376..f468af07 100644
+--- a/src/vs/workbench/browser/web.api.ts
++++ b/src/vs/workbench/browser/web.api.ts
+@@ -174,6 +174,12 @@ export interface IWorkbenchConstructionOptions {
+ 	 */
+ 	readonly webviewEndpoint?: string;
+ 
++	/**
++	 * An origin other than the workbench's that serves the workbench's files at the same paths, for the web worker
++	 * extension host's frame: extensions then run on that origin and its storage, not the workbench's.
++	 */
++	readonly webWorkerExtensionHostOrigin?: string;
++
+ 	/**
+ 	 * A factory for web sockets.
+ 	 */
+diff --git a/src/vs/workbench/services/extensions/browser/webWorkerExtensionHost.ts b/src/vs/workbench/services/extensions/browser/webWorkerExtensionHost.ts
+index 3d0f306a..6fac14e2 100644
+--- a/src/vs/workbench/services/extensions/browser/webWorkerExtensionHost.ts
++++ b/src/vs/workbench/services/extensions/browser/webWorkerExtensionHost.ts
+@@ -93,6 +93,12 @@ export class WebWorkerExtensionHost extends Disposable implements IExtensionHost
+ 
+ 		const iframeModulePath: AppResourcePath = `vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html`;
+ 		if (platform.isWeb) {
++			const extensionHostOrigin = this._environmentService.options?.webWorkerExtensionHostOrigin;
++			if (extensionHostOrigin) {
++				const res = new URL(`${FileAccess.asBrowserUri(iframeModulePath).path}${suffix}`, extensionHostOrigin);
++				res.searchParams.set('parentOrigin', mainWindow.origin);
++				return res.toString();
++			}
+ 			const webEndpointUrlTemplate = this._productService.webEndpointUrlTemplate;
+ 			const commit = this._productService.commit;
+ 			const quality = this._productService.quality;
+@@ -151,6 +157,8 @@ export class WebWorkerExtensionHost extends Disposable implements IExtensionHost
+ 
+ 		const vscodeWebWorkerExtHostId = generateUuid();
+ 		iframe.setAttribute('src', `${webWorkerExtensionHostIframeSrc}&vscodeWebWorkerExtHostId=${vscodeWebWorkerExtHostId}`);
++		// The NLS messages and the extensions' message ports go only to a page on the frame's own origin.
++		const iframeOrigin = new URL(webWorkerExtensionHostIframeSrc, mainWindow.location.href).origin;
+ 
+ 		const barrier = new Barrier();
+ 		let port!: MessagePort;
+@@ -203,7 +211,7 @@ export class WebWorkerExtensionHost extends Disposable implements IExtensionHost
+ 							language: getNLSLanguage()
+ 						}
+ 					}
+-				}, '*');
++				}, iframeOrigin);
+ 				return;
+ 			}
+ 			const { data } = event.data;
+@@ -228,7 +236,7 @@ export class WebWorkerExtensionHost extends Disposable implements IExtensionHost
+ 
+ 		// Send over message ports for extension API
+ 		const messagePorts = this._environmentService.options?.messagePorts ?? new Map();
+-		iframe.contentWindow!.postMessage({ type: 'vscode.init', data: messagePorts }, '*', [...messagePorts.values()]);
++		iframe.contentWindow!.postMessage({ type: 'vscode.init', data: messagePorts }, iframeOrigin, [...messagePorts.values()]);
+ 
+ 		port.onmessage = (event) => {
+ 			const { data } = event;
+diff --git a/src/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html b/src/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html
+index 3c3c5863..0f737fb4 100644
+--- a/src/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html
++++ b/src/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html
+@@ -4,8 +4,8 @@
+ 		<meta http-equiv="Content-Security-Policy" content="
+ 			default-src 'none';
+ 			child-src 'self' data: blob:;
+-			script-src 'self' 'unsafe-eval' 'sha256-daEgfo2VIXpx2Np71KqCCbkeQwv+68vPrx54XRcbdcs=' https: http://localhost:* blob:;
+-			connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*;"/>
++			script-src 'self' 'unsafe-eval' 'sha256-ruTkTjbrgMXUtR0Ejf4FzXWUK2UX5Mggx6v7S4QxZdE=' https: http://localhost:* blob:;
++			connect-src 'self' data: https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*;"/>
+ 	</head>
+ 	<body>
+ 	<script>
+@@ -18,6 +18,10 @@
+ 	const parentOriginParam = searchParams.get('parentOrigin');
+ 	const parentOrigin = parentOriginParam || window.origin;
+ 	const salt = searchParams.get('salt');
++	// appOS: on an app's companion origin (webWorkerExtensionHostOrigin), the app's origin, the one parent whose
++	// extensions it runs. The VS Code app's build puts the sandbox's rule here (apps/vscode/vite.config.ts); unbuilt,
++	// there is none, and the page takes only its own origin as its parent.
++	const companionOf = undefined/*appos:companion-app*/;
+ 
+ 	(async function () {
+ 		const hostnameValidationMarker = 'v--';
+@@ -29,7 +33,7 @@
+ 			// user into navigating to this static page could supply their own `parentOrigin`, receive
+ 			// the bootstrap handshake, and cause the iframe to `import()` attacker-controlled worker
+ 			// code inside the authenticated origin.
+-			if (parentOriginParam && parentOriginParam !== window.origin) {
++			if (parentOriginParam && parentOriginParam !== window.origin && parentOriginParam !== companionOf) {
+ 				return sendError(new Error(`Refusing to load: 'parentOrigin' does not match window origin and hostname validation is not enabled.`));
+ 			}
+ 			return start();

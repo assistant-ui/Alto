@@ -8,5 +8,7 @@ export default defineConfig({
   test: {
     include: ["tests/unit/**/*.test.{ts,tsx}"],
     environment: "node",
+    // The VS Code app's runner imports Tailwind's stylesheets with ?raw, which reads as "" for CSS vitest doesn't process.
+    css: { include: [/\/tailwindcss\/[^/]+\.css/] },
   },
 });

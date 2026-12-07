@@ -466,6 +466,14 @@ agent that signs in at the file's address plus `/mcp` (appOS's OAuth, docs/oauth
 In the App Store. Release: `pnpm switchboard:publish` (key `~/.config/appos/keys/appos-switchboard.pem`); commit and
 push. Install: `https://app-os.assistant-ui.workers.dev/?install=/apps/switchboard/switchboard.swbn`. Tests:
 `tests/unit/switchboard.test.ts`.
+## VS Code
+
+`apps/vscode` (did:web:appos.assistant-ui.workers.dev:apps:vscode) is Code-OSS, the MIT core of VS Code, built from
+source. The workspace lives on this device, extensions come from Open VSX and run on the app's companion origin,
+extensions get appOS's AI as a language model, and F5 runs a web extension in an Extension Development Host. How it's
+built, patched and extended is in `apps/vscode/README.md`. `pnpm vscode:workbench` builds the workbench (slow, once per
+Code-OSS version), then `pnpm vscode:dev` serves the page. Tests: `tests/unit/vscode*.test.ts`.
+
 ## CodeStorage
 
 `apps/codestorage` (did:web:appos.assistant-ui.workers.dev:apps:codestorage,

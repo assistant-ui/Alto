@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" data-appos-theme="manual">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>VS Code</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+      /* The runner's Extension Development Host (src/devhost.ts), over the editor as a window of its own. */
+      .dev-host {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        background: Canvas;
+        color: CanvasText;
+      }
+      .dev-host[hidden] {
+        display: none;
+      }
+      .dev-host header {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0 4px 0 10px;
+        height: 28px;
+        font: 12px system-ui, sans-serif;
+        border-bottom: 1px solid GrayText;
+      }
+      .dev-host header span {
+        flex: 1;
+      }
+      .dev-host button {
+        border: 0;
+        border-radius: 4px;
+        padding: 2px 8px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      .dev-host button:hover {
+        background: color-mix(in srgb, CanvasText 10%, transparent);
+      }
+      .dev-host iframe {
+        flex: 1;
+        border: 0;
+      }
+      #waiting {
+        margin: 16px;
+        font: 13px system-ui, sans-serif;
+        color: GrayText;
+      }
+    </style>
+  </head>
+  <body>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

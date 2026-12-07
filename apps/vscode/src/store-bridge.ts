@@ -1,0 +1,91 @@
+// The workspace on this device for the extension host (README, "VS Code"). The extension host's worker runs on the
+// app's companion origin, apart from the app's storage, so the built-in extension's file system and search
+// (extensions/workspace-fs/extension.ts) make their store.ts calls on this page, over the extension's port
+// (options/store-port.ts, `messagePorts`):
+// each call by name and id, its result or StoreError back. Every extension shares the extension host's realm, so any
+// of them could take that port: this page answers only for the folder the window opened.
+import { createDirectory, filesUnder, pathsUnder, readDirectory, readFile, remove, rename, stat, StoreError, type StoreErrorCode, writeFile } from "./store";
+
+/** The store calls the extension makes, by name; each takes the database first, which this page passes. */
+const CALLS = { stat, readDirectory, readFile, createDirectory, writeFile, remove, rename, pathsUnder, filesUnder };
+type Calls = typeof CALLS;
+type Call = keyof Calls;
+type Args<K extends Call> = Calls[K] extends (db: IDBDatabase, ...args: infer A) => unknown ? A : never;
+
+export interface StoreRequest {
+  type: "store";
+  id: string;
+  call: Call;
+  args: unknown[];
+}
+export interface StoreReply {
+  type: "store";
+  id: string;
+  result?: unknown;
+  error?: { code?: StoreErrorCode; path?: string; message: string };
+}
+
+/** How many of each call's first arguments are paths. */
+const PATHS: Record<Call, number> = { stat: 1, readDirectory: 1, readFile: 1, createDirectory: 1, writeFile: 1, remove: 1, rename: 2, pathsUnder: 1, filesUnder: 1 };
+
+/** Whether `path` is `root` or in it: a plain absolute path, with no "." or ".." segment to leave it by. */
+export function inFolder(path: unknown, root: string): boolean {
+  if (typeof path !== "string" || !path.startsWith("/") || path.split("/").some((segment, i) => (i > 0 && !segment) || segment === "." || segment === "..")) return false;
+  return path === root || path.startsWith(`${root}/`);
+}
+
+/** Answers the store calls that come in on `port` (the page's end) against `db`, for paths in the folder `root` only. */
+export function serveStore(port: MessagePort, db: IDBDatabase, root: string): void {
+  port.addEventListener("message", async ({ data }: MessageEvent<StoreRequest | { type?: unknown }>) => {
+    if (data.type !== "store") return;
+    const { id, call, args } = data as StoreRequest;
+    let reply: StoreReply;
+    try {
+      if (!Object.hasOwn(CALLS, call)) throw new Error(`There's no store call ${call}.`);
+      const outside = args.slice(0, PATHS[call]).find((path) => !inFolder(path, root));
+      if (outside !== undefined || args.length < PATHS[call]) throw new StoreError("NoPermissions", String(outside));
+      const run = CALLS[call] as (db: IDBDatabase, ...args: unknown[]) => Promise<unknown>;
+      reply = { type: "store", id, result: await run(db, ...args) };
+    } catch (error) {
+      reply = { type: "store", id, error: error instanceof StoreError ? { code: error.code, path: error.path, message: error.message } : { message: error instanceof Error ? error.message : String(error) } };
+    }
+    port.postMessage(reply);
+  });
+  port.start();
+}
+
+/** A new port for the built-in extension to the workspace in `db`, for paths in the folder `root` (serveStore). */
+export function createStorePort(db: IDBDatabase, root: string): MessagePort {
+  const { port1, port2 } = new MessageChannel();
+  serveStore(port1, db, root);
+  return port2;
+}
+
+/** The extension's end of the port: the ipc proposal's vscode.MessagePassingProtocol. */
+interface Protocol {
+  readonly onDidReceiveMessage: (listener: (message: unknown) => unknown) => { dispose(): void };
+  postMessage(message: unknown): void;
+}
+
+/** The store calls, made on the page over `port`; a StoreError from there is thrown here as one. */
+export function storeOverPort(port: Protocol) {
+  const pending = new Map<string, (reply: StoreReply) => void>();
+  let lastId = 0;
+  const subscription = port.onDidReceiveMessage((message) => {
+    const reply = message as StoreReply;
+    if (reply?.type === "store") pending.get(reply.id)?.(reply);
+  });
+  const call = <K extends Call>(name: K, ...args: Args<K>) =>
+    new Promise<Awaited<ReturnType<Calls[K]>>>((resolve, reject) => {
+      // Strings, so they never meet the language model's numbered calls on the same port.
+      const id = `store-${++lastId}`;
+      pending.set(id, (reply) => {
+        pending.delete(id);
+        if (!reply.error) return resolve(reply.result as Awaited<ReturnType<Calls[K]>>);
+        const { code, path, message } = reply.error;
+        reject(code && path !== undefined ? new StoreError(code, path) : new Error(message));
+      });
+      port.postMessage({ type: "store", id, call: name, args } satisfies StoreRequest);
+    });
+  return { call, dispose: () => subscription.dispose() };
+}

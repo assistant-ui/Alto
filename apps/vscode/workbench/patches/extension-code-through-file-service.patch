@@ -1,0 +1,50 @@
+diff --git a/src/vs/workbench/api/browser/mainThreadExtensionService.ts b/src/vs/workbench/api/browser/mainThreadExtensionService.ts
+index 4cfaf6a5..56c1d88e 100644
+--- a/src/vs/workbench/api/browser/mainThreadExtensionService.ts
++++ b/src/vs/workbench/api/browser/mainThreadExtensionService.ts
+@@ -4,10 +4,10 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { toAction } from '../../../base/common/actions.js';
+-import { VSBuffer } from '../../../base/common/buffer.js';
++import { encodeBase64, VSBuffer } from '../../../base/common/buffer.js';
+ import { CancellationToken } from '../../../base/common/cancellation.js';
+ import { SerializedError, transformErrorFromSerialization } from '../../../base/common/errors.js';
+-import { FileAccess } from '../../../base/common/network.js';
++import { FileAccess, Schemas } from '../../../base/common/network.js';
+ import Severity from '../../../base/common/severity.js';
+ import { URI, UriComponents } from '../../../base/common/uri.js';
+ import { localize } from '../../../nls.js';
+@@ -15,6 +15,7 @@ import { ICommandService } from '../../../platform/commands/common/commands.js';
+ import { ILocalExtension } from '../../../platform/extensionManagement/common/extensionManagement.js';
+ import { areSameExtensions } from '../../../platform/extensionManagement/common/extensionManagementUtil.js';
+ import { ExtensionIdentifier, IExtensionDescription } from '../../../platform/extensions/common/extensions.js';
++import { IFileService } from '../../../platform/files/common/files.js';
+ import { INotificationService } from '../../../platform/notification/common/notification.js';
+ import { IRemoteConnectionData, ManagedRemoteConnection, RemoteConnection, RemoteConnectionType, ResolvedAuthority, WebSocketRemoteConnection } from '../../../platform/remote/common/remoteAuthorityResolver.js';
+ import { ExtHostContext, ExtHostExtensionServiceShape, MainContext, MainThreadExtensionServiceShape } from '../common/extHost.protocol.js';
+@@ -46,6 +47,7 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
+ 		@ITimerService private readonly _timerService: ITimerService,
+ 		@ICommandService private readonly _commandService: ICommandService,
+ 		@IWorkbenchEnvironmentService protected readonly _environmentService: IWorkbenchEnvironmentService,
++		@IFileService private readonly _fileService: IFileService,
+ 	) {
+ 		this._extensionHostKind = extHostContext.extensionHostKind;
+ 
+@@ -190,7 +192,15 @@ export class MainThreadExtensionService implements MainThreadExtensionServiceSha
+ 	}
+ 
+ 	async $asBrowserUri(uri: UriComponents): Promise<UriComponents> {
+-		return FileAccess.uriToBrowserUri(URI.revive(uri));
++		const browserUri = FileAccess.uriToBrowserUri(URI.revive(uri));
++		if (browserUri.scheme === Schemas.http || browserUri.scheme === Schemas.https || browserUri.scheme === Schemas.data) {
++			return browserUri;
++		}
++		// A scheme only the file service reads (vscode-userdata, an embedder's own): the extension host fetches what it
++		// gets back, so it gets the file as a data URL. Not a blob URL: the extension host may run on an origin of its
++		// own (webWorkerExtensionHostOrigin), which can't fetch this window's blob URLs.
++		const content = await this._fileService.readFile(browserUri);
++		return URI.from({ scheme: Schemas.data, path: `text/javascript;base64,${encodeBase64(content.value)}` });
+ 	}
+ }
+ 

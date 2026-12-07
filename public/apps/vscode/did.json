@@ -1,0 +1,25 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/did/v1",
+    "https://w3id.org/security/multikey/v1"
+  ],
+  "id": "did:web:appos.assistant-ui.workers.dev:apps:vscode",
+  "verificationMethod": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:vscode#appos",
+      "type": "Multikey",
+      "controller": "did:web:appos.assistant-ui.workers.dev:apps:vscode",
+      "publicKeyMultibase": "z6MkrStmSut8ZEuV2wAEoNGKwAsNtY58DEemSWdbTxX7VAJ8"
+    }
+  ],
+  "assertionMethod": [
+    "did:web:appos.assistant-ui.workers.dev:apps:vscode#appos"
+  ],
+  "service": [
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:vscode#updates",
+      "type": "AppOSUpdates",
+      "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/vscode/updates.json"
+    }
+  ]
+}

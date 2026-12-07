@@ -1,0 +1,315 @@
+diff --git a/src/vs/workbench/api/browser/mainThreadLanguageModels.ts b/src/vs/workbench/api/browser/mainThreadLanguageModels.ts
+index 49b55797..2ef3d1c2 100644
+--- a/src/vs/workbench/api/browser/mainThreadLanguageModels.ts
++++ b/src/vs/workbench/api/browser/mainThreadLanguageModels.ts
+@@ -18,7 +18,7 @@ import { ILogService } from '../../../platform/log/common/log.js';
+ import { IProductService } from '../../../platform/product/common/productService.js';
+ import { resizeImage } from '../../contrib/chat/browser/chatImageUtils.js';
+ import { ILanguageModelIgnoredFilesService } from '../../contrib/chat/common/ignoredFiles.js';
+-import { IChatMessage, IChatResponsePart, ILanguageModelChatResponse, ILanguageModelChatSelector, ILanguageModelsService } from '../../contrib/chat/common/languageModels.js';
++import { IChatMessage, IChatResponsePart, ILanguageModelChatMetadata, ILanguageModelChatResponse, ILanguageModelChatSelector, ILanguageModelsService } from '../../contrib/chat/common/languageModels.js';
+ import { IAuthenticationAccessService } from '../../services/authentication/browser/authenticationAccessService.js';
+ import { AuthenticationSession, AuthenticationSessionsChangeEvent, IAuthenticationProvider, IAuthenticationService, INTERNAL_AUTH_PROVIDER_PREFIX } from '../../services/authentication/common/authentication.js';
+ import { IExtHostContext, extHostNamedCustomer } from '../../services/extensions/common/extHostCustomers.js';
+@@ -216,6 +216,10 @@ export class MainThreadLanguageModels implements MainThreadLanguageModelsShape {
+ 		return this._chatProviderService.selectLanguageModels(selector);
+ 	}
+ 
++	async $lookupLanguageModel(identifier: string): Promise<ILanguageModelChatMetadata | undefined> {
++		return this._chatProviderService.lookupLanguageModel(identifier);
++	}
++
+ 	async $tryStartChatRequest(extension: ExtensionIdentifier, modelIdentifier: string, requestId: number, messages: SerializableObjectWithBuffers<IChatMessage[]>, options: {}, token: CancellationToken): Promise<void> {
+ 		this._logService.trace('[CHAT] request STARTED', extension.value, requestId);
+ 
+diff --git a/src/vs/workbench/api/common/extHost.protocol.ts b/src/vs/workbench/api/common/extHost.protocol.ts
+index b95596fd..5bf36dee 100644
+--- a/src/vs/workbench/api/common/extHost.protocol.ts
++++ b/src/vs/workbench/api/common/extHost.protocol.ts
+@@ -74,7 +74,7 @@ import { ChatResponseClearToPreviousToolInvocationReason, IChatContentInlineRefe
+ import { IChatSessionItem, IChatSessionProviderOptionGroup, IChatSessionProviderOptionItem } from '../../contrib/chat/common/chatSessionsService.js';
+ import { IChatRequestVariableValue } from '../../contrib/chat/common/attachments/chatVariables.js';
+ import { ChatAgentLocation } from '../../contrib/chat/common/constants.js';
+-import { IChatMessage, IChatResponsePart, ILanguageModelChatInfoOptions, ILanguageModelChatMetadataAndIdentifier, ILanguageModelChatRequestOptions, ILanguageModelChatSelector } from '../../contrib/chat/common/languageModels.js';
++import { IChatMessage, IChatResponsePart, ILanguageModelChatInfoOptions, ILanguageModelChatMetadata, ILanguageModelChatMetadataAndIdentifier, ILanguageModelChatRequestOptions, ILanguageModelChatSelector } from '../../contrib/chat/common/languageModels.js';
+ import { IPreparedToolInvocation, IStreamedToolInvocation, IToolInvocation, IToolInvocationPreparationContext, IToolInvocationStreamContext, IToolProgressStep, IToolResult, ToolDataSource } from '../../contrib/chat/common/tools/languageModelToolsService.js';
+ import { IPromptFileContext, IPromptFileResource } from '../../contrib/chat/common/promptSyntax/service/promptsService.js';
+ import { DebugConfigurationProviderTriggerKind, IAdapterDescriptor, IConfig, IDebugSessionReplMode, IDebugTestRunReference, IDebugVisualization, IDebugVisualizationContext, IDebugVisualizationTreeItem, MainThreadDebugVisualization } from '../../contrib/debug/common/debug.js';
+@@ -1512,6 +1512,7 @@ export interface MainThreadLanguageModelsShape extends IDisposable {
+ 	$reportResponsePart(requestId: number, chunk: SerializableObjectWithBuffers<IChatResponsePart | IChatResponsePart[]>): Promise<void>;
+ 	$reportResponseDone(requestId: number, error: SerializedError | undefined): Promise<void>;
+ 	$selectChatModels(selector: ILanguageModelChatSelector): Promise<string[]>;
++	$lookupLanguageModel(identifier: string): Promise<ILanguageModelChatMetadata | undefined>;
+ 	$countTokens(modelId: string, value: string | IChatMessage, token: CancellationToken): Promise<number>;
+ 	$cancelLanguageModelChatRequest(requestId: number): void;
+ 	$fileIsIgnored(uri: UriComponents, token: CancellationToken): Promise<boolean>;
+diff --git a/src/vs/workbench/api/common/extHostLanguageModels.ts b/src/vs/workbench/api/common/extHostLanguageModels.ts
+index 47c1d508..a94f61fc 100644
+--- a/src/vs/workbench/api/common/extHostLanguageModels.ts
++++ b/src/vs/workbench/api/common/extHostLanguageModels.ts
+@@ -136,6 +136,8 @@ export class ExtHostLanguageModels implements ExtHostLanguageModelsShape {
+ 	private readonly _languageModelProviders = new Map<string, LanguageModelProviderData>();
+ 	// TODO @lramos15 - Remove the need for both info and metadata as it's a lot of redundancy. Should just need one
+ 	private readonly _localModels = new Map<string, { group: string | undefined; metadata: ILanguageModelChatMetadata; info: vscode.LanguageModelChatInformation }>();
++	/** Models no provider in this extension host serves, such as an embedder's on the main thread, as the main thread describes them. */
++	private readonly _remoteModels = new Map<string, { group: string | undefined; metadata: ILanguageModelChatMetadata; info: vscode.LanguageModelChatInformation }>();
+ 	private readonly _modelAccessList = new ExtensionIdentifierMap<ExtensionIdentifierSet>();
+ 	private readonly _pendingRequest = new Map<number, { languageModelId: string; res: LanguageModelResponse }>();
+ 	private readonly _pendingCancelCTS = new DisposableMap<number, CancellationTokenSource>();
+@@ -447,7 +449,8 @@ export class ExtHostLanguageModels implements ExtHostLanguageModelsShape {
+ 			this._logService.trace(`[LanguageModelProxy](${extension.identifier.value}) Could not find model '${modelId}' in local cache. Trying to resolve model again.`);
+ 			// Call proxy directly: routing through `selectLanguageModels` would recurse here for every identifier and blow up when the cache stays empty (provider in another ext host).
+ 			await this._proxy.$selectChatModels({ vendor, extension: extension.identifier });
+-			if (!this._localModels.has(modelId)) {
++			await this._resolveRemoteModels([modelId]);
++			if (!this._localModels.has(modelId) && !this._remoteModels.has(modelId)) {
+ 				this._logService.warn(`[LanguageModelProxy](${extension.identifier.value}) Could not find model '${modelId}' in local cache after re-resolving models.`);
+ 				return undefined;
+ 			}
+@@ -475,8 +478,22 @@ export class ExtHostLanguageModels implements ExtHostLanguageModelsShape {
+ 		return model;
+ 	}
+ 
++	/** Asks the main thread about the models among `identifiers` that no provider here serves. */
++	private async _resolveRemoteModels(identifiers: readonly string[]): Promise<void> {
++		for (const identifier of identifiers) {
++			if (this._localModels.has(identifier) || this._remoteModels.has(identifier)) {
++				continue;
++			}
++			const metadata = await this._proxy.$lookupLanguageModel(identifier);
++			if (metadata) {
++				const info = { id: metadata.id, name: metadata.name, family: metadata.family, version: metadata.version, maxInputTokens: metadata.maxInputTokens, maxOutputTokens: metadata.maxOutputTokens, capabilities: {} };
++				this._remoteModels.set(identifier, { group: undefined, metadata, info });
++			}
++		}
++	}
++
+ 	private async _createLanguageModelChatApi(extension: IExtensionDescription, modelId: string): Promise<vscode.LanguageModelChat | undefined> {
+-		const model = this._localModels.get(modelId);
++		const model = this._localModels.get(modelId) ?? this._remoteModels.get(modelId);
+ 		if (!model) {
+ 			return undefined;
+ 		}
+@@ -513,13 +530,13 @@ export class ExtHostLanguageModels implements ExtHostLanguageModelsShape {
+ 			},
+ 			maxInputTokens: model.metadata.maxInputTokens,
+ 			countTokens(text, token) {
+-				if (!that._localModels.has(modelId)) {
++				if (!that._localModels.has(modelId) && !that._remoteModels.has(modelId)) {
+ 					throw extHostTypes.LanguageModelError.NotFound(modelId);
+ 				}
+ 				return that._computeTokenLength(modelId, text, token ?? CancellationToken.None);
+ 			},
+ 			sendRequest(messages, options, token) {
+-				if (!that._localModels.has(modelId)) {
++				if (!that._localModels.has(modelId) && !that._remoteModels.has(modelId)) {
+ 					throw extHostTypes.LanguageModelError.NotFound(modelId);
+ 				}
+ 				return that._sendChatRequest(extension, modelId, messages, options ?? {}, token ?? CancellationToken.None);
+@@ -534,6 +551,7 @@ export class ExtHostLanguageModels implements ExtHostLanguageModelsShape {
+ 
+ 		// this triggers extension activation
+ 		const models = await this._proxy.$selectChatModels({ ...selector, extension: extension.identifier });
++		await this._resolveRemoteModels(models);
+ 
+ 		// Skip the warn/retry path in `getLanguageModelByIdentifier`: identifiers are fresh, so a missing local entry means the provider lives in another ext host and re-resolving will not help.
+ 		const modelResults = await Promise.all(models.map(identifier => this._createLanguageModelChatApi(extension, identifier)));
+@@ -545,9 +563,9 @@ export class ExtHostLanguageModels implements ExtHostLanguageModelsShape {
+ 		const internalMessages: IChatMessage[] = this._convertMessages(extension, messages);
+ 
+ 		const from = extension.identifier;
+-		const metadata = this._localModels.get(languageModelId)?.metadata;
++		const metadata = (this._localModels.get(languageModelId) ?? this._remoteModels.get(languageModelId))?.metadata;
+ 
+-		if (!metadata || !this._localModels.has(languageModelId)) {
++		if (!metadata) {
+ 			throw extHostTypes.LanguageModelError.NotFound(`Language model '${languageModelId}' is unknown.`);
+ 		}
+ 
+@@ -675,6 +693,9 @@ export class ExtHostLanguageModels implements ExtHostLanguageModelsShape {
+ 
+ 	private async _computeTokenLength(modelId: string, value: string | vscode.LanguageModelChatMessage2, token: vscode.CancellationToken): Promise<number> {
+ 
++		if (this._remoteModels.has(modelId)) {
++			return this._proxy.$countTokens(modelId, (typeof value === 'string' ? value : typeConvert.LanguageModelChatMessage2.from(value)), token);
++		}
+ 		const data = this._localModels.get(modelId);
+ 		if (!data) {
+ 			throw extHostTypes.LanguageModelError.NotFound(`Language model '${modelId}' is unknown.`);
+diff --git a/src/vs/workbench/browser/web.api.ts b/src/vs/workbench/browser/web.api.ts
+index f468af07..4c3f8b12 100644
+--- a/src/vs/workbench/browser/web.api.ts
++++ b/src/vs/workbench/browser/web.api.ts
+@@ -26,6 +26,31 @@ import type { IAuthenticationProvider } from '../services/authentication/common/
+  *
+  * Note: Changes to this interface need to be announced and adopted.
+  */
++export interface IEmbedderLanguageModel {
++	readonly id: string;
++	readonly name: string;
++	readonly family: string;
++	readonly version: string;
++	readonly maxInputTokens: number;
++	readonly maxOutputTokens: number;
++	readonly toolCalling?: boolean;
++}
++
++export interface IEmbedderLanguageModelProvider {
++	readonly vendor: string;
++	/** The built-in extension that contributes the vendor. */
++	readonly extensionId: string;
++	/** Who serves the models, as the consent prompt names it. */
++	readonly label: string;
++	readonly models: readonly IEmbedderLanguageModel[];
++	/**
++	 * `messages`, `options` and the stream's parts are the workbench's own (`IChatMessage`,
++	 * `ILanguageModelChatRequestOptions` and `IChatResponsePart` in contrib/chat/common/languageModels.ts).
++	 */
++	sendChatRequest(modelId: string, messages: readonly unknown[], options: unknown, signal: AbortSignal): Promise<{ stream: AsyncIterable<unknown>; result: Promise<unknown> }>;
++	provideTokenCount(modelId: string, message: unknown): Promise<number>;
++}
++
+ export interface IWorkbench {
+ 
+ 	commands: {
+@@ -308,6 +333,13 @@ export interface IWorkbenchConstructionOptions {
+ 	 */
+ 	readonly commands?: readonly ICommand[];
+ 
++	/**
++	 * A language model the embedder serves from this page, for a vendor a built-in extension contributes
++	 * (`languageModelChatProviders`). Extensions reach it through the workbench, which asks before each extension's
++	 * first request; nothing of it enters the extension host.
++	 */
++	readonly languageModelProvider?: IEmbedderLanguageModelProvider;
++
+ 	/**
+ 	 * Optional default layout to apply on first time the workspace is opened
+ 	 * (unless `force` is specified). This includes visibility of views and
+diff --git a/src/vs/workbench/contrib/chat/browser/embedderLanguageModel.contribution.ts b/src/vs/workbench/contrib/chat/browser/embedderLanguageModel.contribution.ts
+new file mode 100644
+index 00000000..f2e6a70e
+--- /dev/null
++++ b/src/vs/workbench/contrib/chat/browser/embedderLanguageModel.contribution.ts
+@@ -0,0 +1,109 @@
++/*---------------------------------------------------------------------------------------------
++ *  Copyright (c) Microsoft Corporation. All rights reserved.
++ *  Licensed under the MIT License. See License.txt in the project root for license information.
++ *--------------------------------------------------------------------------------------------*/
++
++import { CancellationToken } from '../../../../base/common/cancellation.js';
++import { Event } from '../../../../base/common/event.js';
++import { Disposable } from '../../../../base/common/lifecycle.js';
++import { localize } from '../../../../nls.js';
++import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
++import { ExtensionIdentifier } from '../../../../platform/extensions/common/extensions.js';
++import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
++import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
++import { IEmbedderLanguageModelProvider } from '../../../browser/web.api.js';
++import { IBrowserWorkbenchEnvironmentService } from '../../../services/environment/browser/environmentService.js';
++import { IExtensionService } from '../../../services/extensions/common/extensions.js';
++import { IChatMessage, IChatResponsePart, ILanguageModelChatProvider, ILanguageModelChatResponse, ILanguageModelsService } from '../common/languageModels.js';
++
++/** An error the extension host turns back into a vscode.LanguageModelError (extHostTypes.ts). */
++function languageModelError(code: 'NoPermissions', message: string): Error {
++	return Object.assign(new Error(message), { name: 'LanguageModelError', code });
++}
++
++/**
++ * The embedder's language model (`languageModelProvider` in the workbench's options), registered on this main thread
++ * once its vendor's extension point is read. The extension host shares one realm among all extensions, so the
++ * workbench asks here, on the main thread, before each extension's first request, and remembers the answer.
++ */
++class EmbedderLanguageModelContribution extends Disposable implements IWorkbenchContribution {
++
++	static readonly ID = 'workbench.contrib.embedderLanguageModel';
++
++	constructor(
++		@IBrowserWorkbenchEnvironmentService environmentService: IBrowserWorkbenchEnvironmentService,
++		@ILanguageModelsService private readonly languageModelsService: ILanguageModelsService,
++		@IDialogService private readonly dialogService: IDialogService,
++		@IStorageService private readonly storageService: IStorageService,
++		@IExtensionService private readonly extensionService: IExtensionService,
++	) {
++		super();
++		const embedder = environmentService.options?.languageModelProvider;
++		if (!embedder) {
++			return;
++		}
++		const register = () => {
++			if (!this.languageModelsService.getVendors().some(v => v.vendor === embedder.vendor)) {
++				return false;
++			}
++			this._register(this.languageModelsService.registerLanguageModelProvider(embedder.vendor, this.provider(embedder)));
++			return true;
++		};
++		if (!register()) {
++			const listener = this._register(this.languageModelsService.onDidChangeLanguageModelVendors(() => {
++				if (register()) {
++					listener.dispose();
++				}
++			}));
++		}
++	}
++
++	private provider(embedder: IEmbedderLanguageModelProvider): ILanguageModelChatProvider {
++		const extension = new ExtensionIdentifier(embedder.extensionId);
++		const identifier = (id: string) => `${embedder.vendor}/${id}`;
++		const modelId = (identifier: string) => identifier.slice(embedder.vendor.length + 1);
++		return {
++			onDidChange: Event.None,
++			provideLanguageModelChatInfo: async () => embedder.models.map(m => ({
++				identifier: identifier(m.id),
++				metadata: {
++					extension, vendor: embedder.vendor, id: m.id, name: m.name, family: m.family, version: m.version,
++					maxInputTokens: m.maxInputTokens, maxOutputTokens: m.maxOutputTokens, isDefaultForLocation: {},
++					capabilities: { toolCalling: !!m.toolCalling, agentMode: !!m.toolCalling },
++				},
++			})),
++			sendChatRequest: async (id: string, messages: IChatMessage[], from: ExtensionIdentifier | undefined, options, token: CancellationToken): Promise<ILanguageModelChatResponse> => {
++				if (from) {
++					await this.checkAccess(embedder, from);
++				}
++				const controller = new AbortController();
++				token.onCancellationRequested(() => controller.abort());
++				const response = await embedder.sendChatRequest(modelId(id), messages, options, controller.signal);
++				return response as { stream: AsyncIterable<IChatResponsePart>; result: Promise<unknown> };
++			},
++			provideTokenCount: (id: string, message: string | IChatMessage) => embedder.provideTokenCount(modelId(id), message),
++		};
++	}
++
++	/** Asks once whether `from` may use the embedder's models; refuses with NoPermissions when the person says no. */
++	private async checkAccess(embedder: IEmbedderLanguageModelProvider, from: ExtensionIdentifier): Promise<void> {
++		const key = `embedderLanguageModel.access.${embedder.vendor}`;
++		const allowed: string[] = JSON.parse(this.storageService.get(key, StorageScope.APPLICATION, '[]'));
++		if (allowed.includes(from.value) || ExtensionIdentifier.equals(from, embedder.extensionId)) {
++			return;
++		}
++		const description = await this.extensionService.getExtension(from.value);
++		const name = description?.displayName || description?.name || from.value;
++		const { confirmed } = await this.dialogService.confirm({
++			message: localize('embedderLanguageModel.confirm', "The extension '{0}' wants to use the language models provided by {1}.", name, embedder.label),
++			detail: localize('embedderLanguageModel.detail', "Its requests use your {0} AI.", embedder.label),
++			primaryButton: localize('embedderLanguageModel.allow', "Allow"),
++		});
++		if (!confirmed) {
++			throw languageModelError('NoPermissions', localize('embedderLanguageModel.denied', "The extension '{0}' may not use {1}'s language models.", name, embedder.label));
++		}
++		this.storageService.store(key, JSON.stringify([...allowed, from.value]), StorageScope.APPLICATION, StorageTarget.MACHINE);
++	}
++}
++
++registerWorkbenchContribution2(EmbedderLanguageModelContribution.ID, EmbedderLanguageModelContribution, WorkbenchPhase.BlockRestore);
+diff --git a/src/vs/workbench/workbench.web.main.ts b/src/vs/workbench/workbench.web.main.ts
+index ae70f342..15c53871 100644
+--- a/src/vs/workbench/workbench.web.main.ts
++++ b/src/vs/workbench/workbench.web.main.ts
+@@ -190,4 +190,7 @@ import './contrib/processExplorer/browser/processExplorer.web.contribution.js';
+ // Browser View
+ import './contrib/browserView/browser/browserView.contribution.js';
+ 
++// Embedder language model
++import './contrib/chat/browser/embedderLanguageModel.contribution.js';
++
+ //#endregion

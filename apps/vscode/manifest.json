@@ -1,0 +1,14 @@
+{
+  "name": "VS Code",
+  "short_name": "VS Code",
+  "description": "Code-OSS, the open source core of VS Code, on files kept on this device.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:vscode",
+    "update": "https://appos.assistant-ui.workers.dev/apps/vscode/updates.json",
+    "permissions": ["clipboard-read"],
+    "companion": ["/vscode/out/vs/workbench/services/extensions/worker/webWorkerExtensionHostIframe.html"]
+  }
+}

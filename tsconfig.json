@@ -23,6 +23,7 @@
     "examples/*/backend",
     "examples/*/vite.config.ts",
     "apps/*/src",
+    "apps/*/extensions",
     "apps/*/backend",
     "apps/*/vite.config.ts",
     "scripts",

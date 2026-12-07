@@ -17,3 +17,5 @@ apps/docs/content/*notes/
 public/appos-cli.tgz
 public/appos-cli.json
 next-env.d.ts
+# The VS Code app's workbench, built from Code-OSS by `pnpm vscode:workbench` (apps/vscode/workbench/build.ts).
+apps/vscode/public/vscode/
