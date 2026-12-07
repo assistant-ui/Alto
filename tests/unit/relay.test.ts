@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Bundle } from "wbn";
-import { createRelay } from "../../scripts/relay";
+import { createRelay, MAX_UPLOAD } from "../../scripts/relay";
 
 const TOKEN = "t".repeat(32);
 let server: Server;
@@ -176,6 +176,13 @@ describe("push", () => {
     for (let n = 0; n < 50 && got.length === 0; n++) await new Promise((r) => setTimeout(r, 10));
     expect(got).toEqual(["later"]);
     d.close();
+  });
+
+  it("takes a bundle as big as the VS Code app's, and refuses one past the cap", async () => {
+    const push = (bytes: number) =>
+      fetch(`${base}/__appos/push?slot=big`, { method: "POST", headers: { ...auth, "content-type": "application/webbundle" }, body: new Uint8Array(bytes) }).catch(() => undefined);
+    expect((await push(70 * 2 ** 20))?.status).toBe(202);
+    expect((await push(MAX_UPLOAD + 1))?.status).not.toBe(202);
   });
 });
 

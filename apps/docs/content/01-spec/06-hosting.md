@@ -6,6 +6,8 @@ Every app runs on its own sandbox origin, served by a service worker from the bu
 
 Apps run at `https://<app-key>.apps.auiusercontent.com`. `auiusercontent.com` is on the Public Suffix List, so each app is its own site: no shared cookies or storage between apps, or with appOS.
 
+An app's companion origin, `https://<app-key>-companion.apps.auiusercontent.com`, is a site of its own too. The sandbox's service worker serves the app's verified bundle there for code the app runs but doesn't trust, such as VS Code's extensions, on storage apart from the app's. The same wildcard host and certificate cover it. It opens only the pages the app's manifest lists in `appos.companion`, in frames of the app, and serves only the bundle the app vouches for; erasing the app erases it too.
+
 Build the dashboard with the sandbox origin template:
 
 ```sh

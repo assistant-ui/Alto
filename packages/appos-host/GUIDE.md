@@ -82,11 +82,14 @@ in git holds it.
 - `<AppOSApp src>` reads like `<iframe src>` or `<video src>`: one element,
   one URL. Everything else is optional.
 - `services` is keyed by capability (`ai`), the same names apps ask for
-  and appOS grants. A capability with no service is unavailable to the app.
+  and appOS grants. `ai` with no service is unavailable to the app.
 - `permissions` takes appOS's three states. `"granted"` and `"denied"`
   answer without asking; `"prompt"` (the default) asks the visitor once per
   page load, with a small built-in dialog over the frame, or your own
-  `onPermissionRequest`.
+  `onPermissionRequest`. `clipboard` is reading the clipboard, for an app
+  that declares `clipboard-read` (`appos.permissions`): it is asked before
+  the app loads, since the frame's `allow` is set then, and the browser asks
+  the visitor too.
 - A service is a function from one call to a stream of parts, so it can be
   your backend (`aiGateway`), a model in the page, or a fake in tests.
   `aiGateway` streams NDJSON over `fetch`, because that is what every
@@ -101,7 +104,7 @@ or `sandbox` reloads the app):
 | --- | --- |
 | `src` | a `.swbn` (URL or bytes), or a `.wbn` URL on this site |
 | `services` | `{ ai?: AiService }` |
-| `permissions` | `{ ai?: "granted" \| "denied" \| "prompt" }` |
+| `permissions` | `{ ai?, clipboard?: "granted" \| "denied" \| "prompt" }` |
 | `spendLimit` | the app's AI spend limit, US dollars per UTC day; default `5`, `null` for none; see [Spend limit](#spend-limit) |
 | `colorScheme` | `"light" \| "dark" \| "system"` (default); see [Light and dark](#light-and-dark) |
 | `sandbox` | origin template with `{key}`; default `https://{key}.apps.auiusercontent.com` |
@@ -273,7 +276,9 @@ shell. So:
   (`location.ancestorOrigins`) and every ancestor is an embedder, with no
   appOS shell and no app origin among them;
 - every app page, even one served straight from the service worker, stops
-  before its own scripts run when an app origin is among its ancestors.
+  before its own scripts run when an app origin is among its ancestors. Its
+  own origin right above it doesn't count: that is a frame its own page made
+  (VS Code's extension host), the same app on the same storage.
 
 Limits of this choice:
 

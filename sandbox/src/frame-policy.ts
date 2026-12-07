@@ -16,6 +16,15 @@
 // ancestor may be appOS or an app. Browsers without ancestorOrigins only
 // get embeds from shells.
 //
+// One exception: the app's own frames. A frame an app page makes on its own
+// origin (VS Code's Extension Development Host, a second workbench) has that
+// page right above it. It is the same app, on the same storage, so it gains
+// nothing, and that page acts as no shell: those ancestors (`self`, the
+// frame's own origin, at the start of the chain) are skipped and the frames
+// above them decide, as they do for the page. An app further up, or between
+// them and the shell, is still refused. Code the app doesn't trust runs on its
+// companion origin instead (config.ts), whose pages this policy never sees.
+//
 // Self-contained (no imports, no outer names): the injected agent
 // (inject.ts) runs a stringified copy inside every app document.
 
@@ -28,6 +37,7 @@ export function frameParent(
   referrer: string | undefined,
   shells: string[],
   appSuffixes: string[],
+  self?: string,
 ): FrameParent {
   const host = (origin: string) => {
     try {
@@ -53,6 +63,10 @@ export function frameParent(
     refOrigin = referrer ? new URL(referrer).origin : undefined;
   } catch {
     refOrigin = undefined;
+  }
+  if (chain && self) {
+    const above = chain.findIndex((o) => o !== self);
+    chain = above < 0 ? [] : chain.slice(above);
   }
   const origin = chain && chain.length ? chain[0] : refOrigin;
   if (!origin) return { refused: "This frame's parent is unknown." };

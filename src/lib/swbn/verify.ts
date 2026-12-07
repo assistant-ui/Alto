@@ -145,20 +145,22 @@ async function checkRelease(
 /**
  * Re-checks a stored .swbn before it is served: signatures, the SHA-512 it
  * is stored under, appos.did and the label. (The DID's keys are re-checked
- * separately, on a timer, because that needs the network.)
+ * separately, on a timer, because that needs the network.) Resolves with
+ * the inner bundle that checked out.
  */
 export async function verifyStored(
   swbn: Uint8Array | undefined,
   bundleHash: string,
   label: string | undefined,
   identity: VerifiedIdentity,
-): Promise<void> {
+): Promise<Uint8Array> {
   if (!swbn) throw new VerifyError("The stored app is missing its signed bundle.");
   const { signed, signers, bundleHash: actual } = await checkBytes(swbn, label);
   if (actual !== bundleHash) throw new VerifyError("The stored app does not match the hash it was stored under.");
   if (signed.webBundleId !== identity.id || !signers.some((s) => identity.pinnedKeys.includes(s))) {
     throw new VerifyError("The stored app no longer matches its verified identity.");
   }
+  return signed.bundle;
 }
 
 /** A bundle loaded from its URL by range reads (range.ts), checked like an install. */

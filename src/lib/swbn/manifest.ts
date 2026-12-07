@@ -18,7 +18,9 @@
 // "appos.permissions" lists what the app's frame needs from the browser,
 // delegated when the frame is made (an iframe's allow is fixed then):
 // "local-network" lets it reach private addresses (Chrome's Local Network
-// Access); the browser still asks the user on the first such request.
+// Access), "clipboard-read" lets it read what the user copied (Paste in a
+// menu), once the user allows it in appOS; the browser still asks the user
+// on the first such request.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { Bundle } from "wbn";
 import { parseBuild } from "./release";
@@ -55,6 +57,11 @@ export interface ServerInfo {
 export interface ManifestInfo {
   /** appos.did; non-strings are stringified so they never match a DID. */
   did?: string;
+  /**
+   * appos.companion: the pages (paths in the bundle) the app opens on its companion origin, for code it runs but doesn't
+   * trust (sandbox/src/config.ts). That origin's service worker opens no other page.
+   */
+  companion?: string[];
   /** "version", if present (validated by verifyBundle, see release.ts). */
   version?: string;
   /** "description": what the app is, in a line (its start page shows it), at most DESCRIPTION_MAX characters. */
@@ -122,7 +129,7 @@ export interface ManifestInfo {
 }
 
 /** What appos.permissions may list, and the iframe allow feature each delegates. */
-export const FRAME_PERMISSIONS = { "local-network": "local-network-access" } as const;
+export const FRAME_PERMISSIONS = { "local-network": "local-network-access", "clipboard-read": "clipboard-read" } as const;
 export type FramePermission = keyof typeof FRAME_PERMISSIONS;
 
 /** appos.permissions: the known names, once each; anything else is ignored (a newer appOS may know it). */
@@ -163,21 +170,31 @@ export function parseEmbeddable(v: unknown): string[] | undefined {
   return out.length ? out : undefined;
 }
 
-/**
- * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
- * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
- */
 /** The longest app description kept from a manifest; the rest is cut. */
 export const DESCRIPTION_MAX = 300;
 
 /** appos.extension: 1 to 16 lowercase letters or digits, no dot. */
 export const EXTENSION_RE = /^[a-z0-9]{1,16}$/;
 
+/**
+ * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
+ * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
+ */
 export const BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"] as const;
 
-/** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS). */
-export function frameAllow(permissions: readonly FramePermission[] | undefined): string[] {
-  return (permissions ?? []).map((p) => FRAME_PERMISSIONS[p]);
+/**
+ * Declared permissions the frame gets only once the user allows the app this capability (src/lib/permissions.ts).
+ * Chrome keys a delegated permission on the top-level origin, so after one browser grant every frame whose allow
+ * names it would use it silently, whichever app runs there.
+ */
+export const ASKED_FRAME_PERMISSIONS = { "clipboard-read": "clipboard" } as const satisfies Partial<Record<FramePermission, string>>;
+export type AskedCapability = (typeof ASKED_FRAME_PERMISSIONS)[keyof typeof ASKED_FRAME_PERMISSIONS];
+
+/** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS), less what the user hasn't allowed. */
+export function frameAllow(permissions: readonly FramePermission[] | undefined, allowed: (cap: AskedCapability) => boolean): string[] {
+  return (permissions ?? [])
+    .filter((p) => !Object.hasOwn(ASKED_FRAME_PERMISSIONS, p) || allowed(ASKED_FRAME_PERMISSIONS[p as keyof typeof ASKED_FRAME_PERMISSIONS]))
+    .map((p) => FRAME_PERMISSIONS[p]);
 }
 
 const MODULE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.m?js$/;
@@ -301,6 +318,12 @@ export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo,
   return out;
 }
 
+/** appos.companion: up to 16 absolute paths ("/a/page.html"); undefined if malformed or empty. */
+export function parseCompanion(v: unknown): string[] | undefined {
+  if (!Array.isArray(v) || !v.length || v.length > 16) return undefined;
+  return v.every((p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//") && !p.includes("\\")) ? [...new Set(v as string[])] : undefined;
+}
+
 /** A channel name: lowercase, like "beta" or "dev". */
 export const CHANNEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** The channel appos.update is. */
@@ -384,6 +407,10 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
       const build = parseBuild(m.appos.build);
       if (build === undefined) out.buildError = "appos.build must be a whole number from 1 to 2147483647.";
       else out.build = build;
+    }
+    if (m.appos && typeof m.appos === "object" && "companion" in m.appos) {
+      const companion = parseCompanion(m.appos.companion);
+      if (companion) out.companion = companion;
     }
     if (m.appos && typeof m.appos === "object" && "channels" in m.appos) {
       const channels = parseChannels(m.appos.channels);

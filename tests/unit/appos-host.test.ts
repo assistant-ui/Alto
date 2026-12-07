@@ -306,4 +306,51 @@ describe("pack", () => {
     const r = await pack({ dir, out: join(dir, "out", "app.wbn") });
     expect(new Bundle(readFileSync(r.out)).urls.sort()).toEqual(["/", "/index.html", "/lib/index.js"]);
   });
+
+  it("keeps a build's own node_modules and TypeScript's standard library, which the VS Code app serves as files", async () => {
+    const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { Bundle } = await import("wbn");
+    const { pack } = await import("../../packages/appos-host/src/pack");
+    const dir = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    mkdirSync(join(dir, "node_modules"));
+    mkdirSync(join(dir, "vscode/node_modules/vscode-oniguruma"), { recursive: true });
+    mkdirSync(join(dir, "ts"));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
+    writeFileSync(join(dir, "node_modules", "dep.js"), "export {};");
+    writeFileSync(join(dir, "vscode/node_modules/vscode-oniguruma", "onig.wasm"), "wasm");
+    writeFileSync(join(dir, "ts", "lib.d.ts"), "interface Array<T> {}");
+    writeFileSync(join(dir, "ts", "lib.es2015.core.d.ts"), "interface Array<T> {}");
+    writeFileSync(join(dir, "ts", "index.d.ts"), "export {};");
+    const r = await pack({ dir, out: join(dir, "out", "app.wbn") });
+    expect(new Bundle(readFileSync(r.out)).urls.sort()).toEqual([
+      "/",
+      "/index.html",
+      "/ts/lib.d.ts",
+      "/ts/lib.es2015.core.d.ts",
+      "/vscode/node_modules/vscode-oniguruma/onig.wasm",
+    ]);
+  });
+
+  it("packs no install's node_modules from a project folder and follows no symlink out of the folder", async () => {
+    const { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { Bundle } = await import("wbn");
+    const { pack } = await import("../../packages/appos-host/src/pack");
+    const base = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    const dir = join(base, "app");
+    mkdirSync(join(dir, "backend/node_modules/dep"), { recursive: true });
+    mkdirSync(join(base, "outside"));
+    writeFileSync(join(dir, "package.json"), "{}");
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
+    writeFileSync(join(dir, "backend/node_modules/dep/index.js"), "x");
+    writeFileSync(join(dir, "backend/main.js"), "x");
+    writeFileSync(join(base, "outside/secret.txt"), "x");
+    symlinkSync(join(base, "outside"), join(dir, "linked"));
+    symlinkSync(join(base, "outside/secret.txt"), join(dir, "secret.txt"));
+    const r = await pack({ dir, out: join(base, "app.wbn") });
+    expect(new Bundle(readFileSync(r.out)).urls.sort()).toEqual(["/", "/backend/main.js", "/index.html", "/package.json"]);
+  });
 });

@@ -19,8 +19,7 @@ import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, updateLi
 import { isBrowserId, isBuiltinId, isStartId, isStoreId, isTerminalId } from "../terminal/bridge";
 import { StorePane } from "../store/StorePane";
 import { StartPane } from "../start/StartPane";
-import { grantsOf, onPermissionsChanged } from "../lib/permissions";
-import { BASE_FRAME_ALLOW, frameAllow } from "../lib/swbn/manifest";
+import { askDeclared, frameAllowFor, grantsOf, onPermissionsChanged, type Grants } from "../lib/permissions";
 import { TerminalPane } from "../terminal/TerminalPane";
 import { appPathIn, appUrl, cleanAppPath } from "../lib/app-url";
 import { BrowserPane } from "../browser/BrowserPane";
@@ -163,15 +162,17 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
   const at = useRef<string | undefined>(undefined);
   const navigateNow = useRef(navigate);
   navigateNow.current = navigate;
-  // The mic is delegated into the frame only once the app has the grant
-  // (src/lib/permissions.ts). A change applies from its next navigation, so
-  // a running app is never reloaded for it; appos.voice needs no delegation.
-  const [mic, setMic] = useState(false);
+  // The mic and the clipboard go into the frame only once the app has the grant (frameAllowFor in
+  // src/lib/permissions.ts); appos.voice needs no delegation. A declared clipboard-read is asked for as the app opens.
+  // The frame launches once they're read: its allow counts only when it navigates.
+  const [grants, setGrants] = useState<Grants>();
+  const grantsRead = grants !== undefined;
   useEffect(() => {
     if (!app) return;
     const did = app.bundleId;
-    const load = () => void grantsOf(did).then((g) => setMic(g.microphone === "granted"));
+    const load = () => void grantsOf(did).then(setGrants);
     load();
+    askDeclared(app, app.permissions);
     return onPermissionsChanged(load);
   }, [app]);
 
@@ -210,7 +211,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
   }, [id]);
 
   useEffect(() => {
-    if (!app || !frame.current) return;
+    if (!app || !frame.current || !grantsRead) return;
     setError(null);
     setErrorCode(undefined);
     setLoaded(false);
@@ -251,9 +252,9 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
       // Closed before the app ran (a share link reopening its tab): the next launch lands on the link instead.
       if (startPath && !ran) returnStartPath(id, startPath);
     };
-    // `takeover` is read once per launch; a generation bump starts it.
+    // `takeover` is read once per launch; a generation bump starts it. A changed grant waits for the next launch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app, generation]);
+  }, [app, generation, grantsRead]);
 
   // The URL moved (back or forward, a tab's link): a page it names goes to the app, which moves as for its own back
   // (appos:navigate); the file's URL alone shows where the app is.
@@ -347,9 +348,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
           ref={frame}
           className={`app-frame${loaded && !error ? " loaded" : ""}`}
           title={app.name}
-          // Copying and the wake lock (BASE_FRAME_ALLOW), then what the app
-          // declared (appos.permissions) or was granted (the mic).
-          allow={[...BASE_FRAME_ALLOW, ...(mic ? ["microphone"] : []), ...frameAllow(app.permissions)].join("; ")}
+          allow={frameAllowFor(app.permissions, grants ?? {})}
         />
       )}
     </div>

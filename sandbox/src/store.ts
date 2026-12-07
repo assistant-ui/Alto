@@ -121,6 +121,23 @@ export async function writeUrlBundle(db: IDBDatabase, parsed: ParsedBundle, meta
   return done(tx);
 }
 
+/**
+ * What the app's page hands its companion origin (config.ts, companion.ts)
+ * with the bundle: the app's own record of it, stored there as it is here.
+ */
+export type CompanionBundle =
+  | { kind: "signed"; meta: BundleMeta }
+  | { kind: "url"; meta: UrlBundleMeta }
+  // A range-loaded app (RangeMeta): its integrity block travels as the message's bytes, not in the record.
+  | { kind: "range"; meta: Omit<RangeMeta, "block"> };
+
+/**
+ * What the app vouches for when it hands its companion origin a bundle: a whole bundle's SHA-512, or for a range-loaded
+ * one its RangeMeta hash ("range:" + SHA-256 of the integrity block). The block is the head the files are checked
+ * against, so pinning it pins every byte the companion serves.
+ */
+export const companionPin = ({ kind, meta }: CompanionBundle): string => (kind === "range" ? meta.hash : meta.bundleHash);
+
 export interface RemoteMeta {
   /** The app's normalized URL; this origin's label is its hash. */
   base: string;
@@ -169,6 +186,34 @@ export function parseBundle(bytes: Uint8Array): ParsedBundle {
       ? "/"
       : "/index.html";
   return { primaryPath, records };
+}
+
+/**
+ * What a response must be to be served: its status, its headers and the
+ * SHA-256 of its body. Equal only for the same response.
+ */
+export async function recordDigest(record: Pick<StoredResponse, "status" | "headers" | "body">): Promise<string> {
+  const headers = Object.entries(record.headers).map(([k, v]) => [k.toLowerCase(), v]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `${record.status} ${JSON.stringify(headers)} ${await sha256Hex(record.body)}`;
+}
+
+/**
+ * Each path's recordDigest in a bundle (its inner .wbn) that was just
+ * verified. The service worker keeps them and checks every stored row
+ * against them before serving it (matchesBundle), so a row changed in
+ * IndexedDB after the bundle was checked is never served.
+ */
+export async function bundleDigests(wbn: Uint8Array): Promise<Map<string, string>> {
+  const bundle = new Bundle(wbn);
+  const digests = new Map<string, string>();
+  for (const url of bundle.urls) digests.set(urlToPath(url), await recordDigest(bundle.getResponse(url)));
+  return digests;
+}
+
+/** Whether a stored row is the response the verified bundle has at its path. */
+export async function matchesBundle(record: StoredResponse, digests: Map<string, string>): Promise<boolean> {
+  const expected = digests.get(record.path);
+  return expected !== undefined && expected === (await recordDigest(record));
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {

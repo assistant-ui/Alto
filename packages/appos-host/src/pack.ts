@@ -8,7 +8,7 @@
 //
 // Imports carry .ts so Node can run this file with type stripping.
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { packFiles } from "../../../src/lib/pack.ts";
 
@@ -28,20 +28,27 @@ export interface PackResult {
   files: number;
 }
 
-const SKIP = new Set([".DS_Store", ".git", "node_modules"]);
+const SKIP = new Set([".DS_Store", ".git"]);
 
-function walk(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    if (SKIP.has(name)) return [];
-    const path = join(dir, name);
-    return statSync(path).isDirectory() ? walk(path) : [path];
+/**
+ * The files under `dir`. A symlink is neither file nor folder here (readdir describes the link, not its target), so
+ * none leads out of `dir` (a pnpm install is all links). A node_modules is an install and stays out, except below the
+ * top of a build's output (`built`), where it is a library the app serves as files (the VS Code app's workbench). In
+ * a project folder packed as it is, any node_modules is an install, a subproject's too.
+ */
+function walk(dir: string, built: boolean, top = true): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (SKIP.has(e.name) || (e.name === "node_modules" && (top || !built))) return [];
+    const path = join(dir, e.name);
+    return e.isDirectory() ? walk(path, built, false) : e.isFile() ? [path] : [];
   });
 }
 
 /** Packs `dir` into a .wbn at `out`. `/index.html` is also served at `/`, the primary URL. */
 export async function pack({ dir, out }: PackOptions): Promise<PackResult> {
   const root = resolve(dir);
-  const files = walk(root).map((f) => ({ path: "/" + relative(root, f).split(sep).join("/"), body: new Uint8Array(readFileSync(f)) }));
+  // A package.json at the top: a project folder, not a build's output.
+  const files = walk(root, !existsSync(join(root, "package.json"))).map((f) => ({ path: "/" + relative(root, f).split(sep).join("/"), body: new Uint8Array(readFileSync(f)) }));
   const wbn = packFiles(files);
   const hash = createHash("sha256").update(wbn).digest("hex");
   const target = resolve(out.replaceAll("[hash]", hash.slice(0, 12)));

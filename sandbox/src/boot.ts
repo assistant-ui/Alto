@@ -2,6 +2,7 @@ import { bundleUrlId, checkIdentity, IdentityError, KeysChangedError, labelForUr
 import { isSigned, isWebBundle } from "../../src/lib/swbn/integrity";
 import { normalizeAppUrl } from "../../src/lib/remote";
 import { originLabel } from "./config";
+import { eraseCompanion } from "./companion";
 import { parentFrame } from "./parent";
 import { appPath } from "./app-path";
 import {
@@ -202,7 +203,7 @@ async function recheck(db: IDBDatabase, identity: VerifiedIdentity): Promise<Ver
   }
 }
 
-/** Erases everything this origin stores, except the sandbox's own records. */
+/** Erases everything this origin stores, except the sandbox's own records, and its companion origin's. */
 async function eraseAppData() {
   try {
     localStorage.clear();
@@ -231,6 +232,7 @@ async function eraseAppData() {
     const name = c.split("=")[0].trim();
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
   }
+  await eraseCompanion(location.origin);
 }
 
 /** Who may drive this page: an appOS shell, or an embedding site (frame-policy.ts). */

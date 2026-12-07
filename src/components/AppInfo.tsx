@@ -261,9 +261,10 @@ export function networkDetail(network: "public" | string[]): string {
     : `Declared by the app. Its backend can reach ${network.join(", ")} over https.`;
 }
 
-/** appos.permissions as App info shows them: the app declares them, and the browser asks before the first use. */
+/** appos.permissions as App info shows them: the app declares them, and the browser asks before the first use (the clipboard after appOS's own prompt). */
 const DECLARED: Record<FramePermission, { label: string; detail: string }> = {
   "local-network": { label: "Local network", detail: "Declared by the app. Your browser asks before it first reaches a device on your network." },
+  "clipboard-read": { label: "Clipboard", detail: "Declared by the app. appOS asks you first, then your browser asks before it first reads what you copied." },
 };
 
 const MODE_LABELS: Record<UpdateMode, string> = {

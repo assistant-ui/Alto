@@ -65,12 +65,16 @@ export function normalizePath(input: string): string {
 /**
  * TypeScript declarations and their maps, which a library build (aui-build)
  * writes beside its JavaScript. An app has no use for them, so a pack skips them.
+ * TypeScript's own standard library (lib.dom.d.ts, lib.es2022.d.ts, …) is the
+ * exception: an editor in the app reads it as data (the VS Code app's tsserver).
  */
 const DECLARATION = /\.d\.[cm]?ts(\.map)?$/;
+const TS_LIB = /\/lib(\.[\w.-]+)?\.d\.ts$/;
 
 /**
  * Builds a .wbn. `/index.html` is also served at `/`, the primary URL, and
- * `/a/index.html` at `/a`. Declaration files (.d.ts, .d.ts.map) stay out.
+ * `/a/index.html` at `/a`. Declaration files (.d.ts, .d.ts.map) stay out,
+ * but for TypeScript's standard library.
  * A file of CHUNK_CUTOFF bytes or more gets its chunk table beside it, under
  * /__appos/chunks/ (swbn/range.ts), so it can stream from a static host.
  * Files are stored as they are, uncompressed, so any of them can be read
@@ -79,7 +83,7 @@ const DECLARATION = /\.d\.[cm]?ts(\.map)?$/;
 export function packFiles(files: PackFile[]): Uint8Array {
   const sorted = files
     .map((f) => ({ ...f, path: normalizePath(f.path) }))
-    .filter((f) => !DECLARATION.test(f.path))
+    .filter((f) => !DECLARATION.test(f.path) || TS_LIB.test(f.path))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const index = sorted.find((f) => f.path === "/index.html");
   if (!index) throw new Error("An app needs an index.html at its root");

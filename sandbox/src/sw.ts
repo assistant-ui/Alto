@@ -1,12 +1,32 @@
 /// <reference lib="webworker" />
-import { ALLOWED_PARENTS, RESERVED_PREFIX, originLabel } from "./config";
-import { agentScript, injectIntoHtml } from "./inject";
-import { lookup, openStore, readMeta, readRange, readRemote, readSignedBundle, readUrlBundle, sha512Hex, toResponse, type RemoteMeta, type StoredResponse } from "./store";
+import { ALLOWED_PARENTS, APP_HOST_SUFFIXES, COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, RESERVED_PREFIX, companionApp, companionOrigin, originLabel } from "./config";
+import { agentScript, companionRelayScript, injectIntoHtml } from "./inject";
+import {
+  bundleDigests,
+  clearBundle,
+  lookup,
+  matchesBundle,
+  openStore,
+  readHighest,
+  readMeta,
+  readRange,
+  readRemote,
+  readSignedBundle,
+  readUrlBundle,
+  sha256Hex,
+  sha512Hex,
+  toResponse,
+  type CompanionBundle,
+  type RemoteMeta,
+  type StoredResponse,
+} from "./store";
 import { verifyStored, verifyStoredHead } from "../../src/lib/swbn/verify";
-import { bundleKey, HttpRangeSource, RangeBundle, type FileEntry } from "../../src/lib/swbn/range";
+import { bundleKey, hex, HttpRangeSource, parseHead, RangeBundle, sha256, type FileEntry } from "../../src/lib/swbn/range";
 import { bundleUrl, cacheStorageBytes, pruneRangeCaches } from "./range";
 import { labelForUrl } from "../../src/lib/swbn/identity";
-import { parseServer } from "../../src/lib/swbn/manifest";
+import { isSigned, parseSignedBundle } from "../../src/lib/swbn/integrity";
+import { manifestPaths, parseCompanion, parseServer, readManifest } from "../../src/lib/swbn/manifest";
+import { asRelease, releaseLabel, releaseLess } from "../../src/lib/swbn/release";
 import { compile } from "../../packages/appos-host/src/next/routes";
 
 declare const self: ServiceWorkerGlobalScope;
@@ -30,47 +50,158 @@ function getDb() {
   return db;
 }
 
-const AGENT = agentScript(ALLOWED_PARENTS);
-const LABEL = originLabel(self.location.hostname);
+/** On an app's companion origin (config.ts), the app's origin: this worker then serves that app's bundle. */
+const APP_ORIGIN = companionApp(self.location.origin, APP_HOST_SUFFIXES);
+const AGENT = agentScript(ALLOWED_PARENTS, undefined, APP_ORIGIN ? undefined : companionOrigin(self.location.origin, APP_HOST_SUFFIXES));
+/** The label the stored bundle must belong to: this origin's, or on a companion origin its app's. */
+const LABEL = originLabel(new URL(APP_ORIGIN ?? self.location.origin).hostname);
 
-let verified = false;
-/**
- * True if the stored bundle checks out for this origin: its .swbn is read
- * back and its signatures, SHA-512, appos.did and label are checked again
- * (verify.ts), so nothing unverified is ever served. Once true it stays
- * true for this worker: the label can't change, and a revoked app's
- * records are deleted.
- */
-async function storeIsVerified(database: IDBDatabase): Promise<boolean> {
-  if (verified) return true;
-  const meta = await readMeta(database);
-  if (!LABEL || !meta) return false;
-  try {
-    await verifyStored(await readSignedBundle(database, meta.bundleHash), meta.bundleHash, LABEL, meta.identity);
-    verified = true;
-  } catch (error) {
-    console.error("[appos] stored app failed verification", error);
-  }
-  return verified;
+/** The bundle this origin serves, checked: what each of its responses must be (bundleDigests), and its manifest's pages for a companion origin. */
+interface Verified {
+  bundleHash: string;
+  digests: Map<string, string>;
+  companion: string[];
+  /** The app's record of it, on the app's origin only (companionBundle). */
+  record?: CompanionBundle;
+  /** On a companion origin, a range-loaded app's bundle, read from its URL: its files aren't in this origin's store. */
+  range?: RangeBundle;
 }
 
-let unsignedOk = false;
 /**
- * True if this origin holds an unsigned bundle from a URL (boot.ts,
- * appos:load-url) that belongs here: the URL hashes to this origin's label
- * and the stored .wbn still matches its SHA-512. Checked once per worker.
+ * On a companion origin: what the app vouched for (companionPin in store.ts), the SHA-512 of the bundle it sent or a
+ * range-loaded app's head hash, in companion.ts's allow
+ * message or, after this worker restarted, through a page of this origin (inject.ts's companionRelay). Held only here: this
+ * origin's storage, the stored records included, is open to the code it runs.
  */
-async function urlBundleIsValid(database: IDBDatabase): Promise<boolean> {
-  if (unsignedOk) return true;
-  const meta = await readUrlBundle(database);
-  if (!LABEL || !meta) return false;
-  try {
-    const wbn = await readSignedBundle(database, meta.bundleHash);
-    unsignedOk = !!wbn && LABEL === (await labelForUrl(meta.url)) && (await sha512Hex(wbn)) === meta.bundleHash;
-  } catch {
-    unsignedOk = false;
+let pinned: string | undefined;
+
+let verifying: { bundleHash: string; result: Promise<Verified> } | undefined;
+/**
+ * The stored bundle, if it checks out. On the app's origin, a signed one's
+ * .swbn is read back and its signatures, SHA-512, appos.did and label
+ * checked again (verify.ts); an unsigned one from a URL (boot.ts,
+ * appos:load-url) must be from a URL that hashes to the label and still
+ * match its SHA-512; and neither may be older than the highest release this
+ * origin ran. On a companion origin only the bytes count: they must hash to
+ * the pin, or they are dropped and companion.ts gets the bundle from the app
+ * again; a range-loaded app's pinned head is then what every file read from
+ * its URL is checked against. Checked once per bundle and worker, so nothing
+ * unverified is ever served.
+ */
+async function verifiedBundle(database: IDBDatabase): Promise<Verified | undefined> {
+  let bundleHash: string | undefined;
+  let check: () => Promise<Verified>;
+  if (APP_ORIGIN) {
+    bundleHash = pinned ?? (await repin());
+    if (!bundleHash) return undefined;
+    const hash = bundleHash;
+    check = hash.startsWith("range:")
+      ? async () => {
+          const meta = await readRange(database);
+          if (!meta || `range:${hex(await sha256(meta.block))}` !== hash) throw new Error("The stored bundle head isn't the one the app sent.");
+          const head = parseHead(meta.block);
+          const range = new RangeBundle(sourceFor(bundleUrl(meta.url, DEV_BUNDLE_ORIGINS)), head, cacheStorageBytes(bundleKey(head)));
+          return { bundleHash: hash, digests: new Map(), companion: await rangeCompanionPages(range, meta.primaryPath), range };
+        }
+      : async () => {
+          const bytes = await readSignedBundle(database, hash);
+          const inner = bytes && isSigned(bytes) ? parseSignedBundle(bytes).bundle : bytes;
+          if (!inner || (await sha512Hex(inner)) !== hash) {
+            await clearBundle(database);
+            throw new Error("The stored bundle isn't the one the app sent.");
+          }
+          return { bundleHash: hash, digests: await bundleDigests(inner), companion: readManifest(inner).companion ?? [] };
+        };
+  } else {
+    const meta = await readMeta(database);
+    const record: CompanionBundle | undefined = meta ? { kind: "signed", meta } : await readUrlBundle(database).then((m) => m && { kind: "url", meta: m });
+    if (!LABEL || !record) return undefined;
+    bundleHash = record.meta.bundleHash;
+    const hash = bundleHash;
+    check = async () => {
+      const bytes = await readSignedBundle(database, hash);
+      let inner: Uint8Array;
+      if (record.kind === "signed") inner = await verifyStored(bytes, hash, LABEL, record.meta.identity);
+      else if (bytes && LABEL === (await labelForUrl(record.meta.url)) && (await sha512Hex(bytes)) === hash) inner = bytes;
+      else throw new Error("The stored bundle from a URL doesn't belong to this origin.");
+      const manifest = readManifest(inner);
+      const release = { version: manifest.version ?? "0", ...(manifest.build !== undefined ? { build: manifest.build } : {}) };
+      const highest = await readHighest(database);
+      if (highest && releaseLess(release, asRelease(highest))) {
+        throw new Error(`The stored app is ${releaseLabel(release)}, older than ${releaseLabel(asRelease(highest))}, which already ran here.`);
+      }
+      return { bundleHash: hash, digests: await bundleDigests(inner), companion: manifest.companion ?? [], record };
+    };
   }
-  return unsignedOk;
+  if (verifying?.bundleHash !== bundleHash) {
+    const result = check();
+    verifying = { bundleHash, result };
+    // A check that failed is tried again on the next request.
+    result.catch((error) => {
+      console.error("[appos] stored app failed verification", error);
+      if (verifying?.result === result) verifying = undefined;
+    });
+  }
+  return verifying.result.catch(() => undefined);
+}
+
+let repinning: Promise<string | undefined> | undefined;
+/**
+ * A companion origin's pin after this worker restarted: a page of this origin that opened through companion.ts asks
+ * the app's page for it (inject.ts's companionRelay). Pages only: workers here run the code this origin doesn't trust.
+ */
+function repin(): Promise<string | undefined> {
+  repinning ??= (async () => {
+    for (const client of await self.clients.matchAll({ type: "window" })) {
+      const hash = await new Promise<unknown>((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = (e) => resolve(e.data);
+        setTimeout(() => resolve(undefined), 3000);
+        client.postMessage({ type: "appos:companion-pin" }, [port2]);
+      });
+      if (typeof hash === "string" && PIN.test(hash)) return (pinned ??= hash);
+    }
+    return undefined;
+  })().finally(() => (repinning = undefined));
+  return repinning;
+}
+
+/** A companionPin: a bundle's SHA-512, hex, or "range:" and a head's SHA-256, hex. */
+const PIN = /^(?:[0-9a-f]{128}|range:[0-9a-f]{64})$/;
+
+/** appos.companion from a range-loaded bundle's manifest, found as readManifest finds it. */
+async function rangeCompanionPages(bundle: RangeBundle, primaryPath: string): Promise<string[]> {
+  const read = async (path: string) => {
+    const entry = bundle.find(path, false);
+    return entry && new TextDecoder().decode(await bundle.file(entry));
+  };
+  for (const path of manifestPaths((await read(primaryPath)) ?? "", primaryPath)) {
+    const json = await read(path);
+    if (json === undefined) continue;
+    try {
+      return parseCompanion(JSON.parse(json)?.appos?.companion) ?? [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/**
+ * Finds the stored response for a path in the verified bundle. A row that
+ * isn't the bundle's response for its path was changed after the bundle
+ * was checked: it is refused, and the stored bundle dropped, so the app is
+ * installed again the next time it opens.
+ */
+async function verifiedLookup(database: IDBDatabase, path: string, navigate: boolean): Promise<StoredResponse | "tampered" | undefined> {
+  const verified = await verifiedBundle(database);
+  const record = verified && (await lookup(database, path, { navigate }));
+  if (!verified || !record) return undefined;
+  if (await matchesBundle(record, verified.digests)) return record;
+  console.error(`[appos] ${record.path} doesn't match the app's verified bundle; dropping the stored bundle`);
+  await clearBundle(database);
+  verifying = undefined;
+  return "tampered";
 }
 
 let remote: RemoteMeta | null | undefined;
@@ -197,7 +328,10 @@ async function serveRemote(app: RemoteMeta, request: Request, url: URL): Promise
   return new Response(proxied.body, { status, headers });
 }
 
-/** Serves a stored response; HTML documents get the log/location agent. */
+/**
+ * Serves a stored response. HTML documents get the log/location agent, or on a companion origin, which has no shell,
+ * the relay that lets this worker ask the app for its pin again (inject.ts).
+ */
 function serve(record: StoredResponse): Response {
   const type = Object.entries(record.headers).find(
     ([k]) => k.toLowerCase() === "content-type",
@@ -205,7 +339,8 @@ function serve(record: StoredResponse): Response {
   if (!type?.toLowerCase().startsWith("text/html") || record.status !== 200) {
     return toResponse(record);
   }
-  const html = injectIntoHtml(new TextDecoder().decode(record.body), AGENT);
+  // An external script: the page's own CSP may refuse inline ones, but takes its own origin's.
+  const html = injectIntoHtml(new TextDecoder().decode(record.body), APP_ORIGIN ? `<script src="${COMPANION_RELAY}"></script>` : AGENT);
   const headers = Object.fromEntries(
     Object.entries(record.headers).filter(([k]) => k.toLowerCase() !== "content-length"),
   );
@@ -227,13 +362,13 @@ const AI_GATEWAY_HOST = "ai-gateway.vercel.sh";
 let serverRoutes: { hash: string; match: ((path: string) => unknown)[] } | undefined;
 /** The verified bundle's appos.server routes, as matchers ([] without a server). */
 async function routesOf(database: IDBDatabase): Promise<((path: string) => unknown)[]> {
-  const meta = (await readMeta(database)) ?? (await readUrlBundle(database));
-  if (!meta || !((await storeIsVerified(database)) || (await urlBundleIsValid(database)))) return [];
-  if (serverRoutes?.hash === meta.bundleHash) return serverRoutes.match;
+  const verified = await verifiedBundle(database);
+  if (!verified) return [];
+  if (serverRoutes?.hash === verified.bundleHash) return serverRoutes.match;
   let match: ((path: string) => unknown)[] = [];
   for (const path of ["/manifest.webmanifest", "/manifest.json"]) {
-    const record = await lookup(database, path, { navigate: false });
-    if (!record) continue;
+    const record = await verifiedLookup(database, path, false);
+    if (!record || record === "tampered") continue;
     try {
       const server = parseServer(JSON.parse(new TextDecoder().decode(record.body))?.appos?.server);
       if (!("error" in server)) match = server.routes.map(compile);
@@ -242,7 +377,7 @@ async function routesOf(database: IDBDatabase): Promise<((path: string) => unkno
     }
     break;
   }
-  serverRoutes = { hash: meta.bundleHash, match };
+  serverRoutes = { hash: verified.bundleHash, match };
   return match;
 }
 
@@ -347,9 +482,26 @@ async function refreshBoot(): Promise<void> {
   }
 }
 
+declare const __APPOS_BOOT_DIGESTS__: Record<string, string> | undefined;
+/** Each boot file's SHA-256, from this sandbox build (vite.sw.config.ts); none when built without it. */
+const BOOT_DIGESTS: Record<string, string> = typeof __APPOS_BOOT_DIGESTS__ === "undefined" ? {} : __APPOS_BOOT_DIGESTS__;
+
+/**
+ * A cached boot file, if it is still what this build shipped: the cache is this origin's own storage, which a page of
+ * it could fill with anything. Any other copy is dropped.
+ */
+async function cachedBootFile(cache: Cache, path: string): Promise<Response | undefined> {
+  const hit = await cache.match(path);
+  if (!hit) return undefined;
+  const expected = BOOT_DIGESTS[path];
+  if (expected && expected === (await sha256Hex(new Uint8Array(await hit.clone().arrayBuffer())))) return hit;
+  await cache.delete(path);
+  return undefined;
+}
+
 async function serveBootFile(event: FetchEvent, path: string) {
   const cache = await caches.open(BOOT_CACHE);
-  const hit = await cache.match(path);
+  const hit = await cachedBootFile(cache, path);
   if (hit) {
     // Hashed assets never change; only the page needs revalidating.
     if (path === BOOT_PAGE) event.waitUntil(refreshBoot().catch(() => {}));
@@ -361,7 +513,8 @@ async function serveBootFile(event: FetchEvent, path: string) {
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(refreshBoot().catch(() => {}));
+  // A companion origin has no boot page to keep: its pages come from companion.ts on the network (companionFetch).
+  if (!APP_ORIGIN) event.waitUntil(refreshBoot().catch(() => {}));
   void self.skipWaiting();
 });
 
@@ -370,6 +523,7 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (APP_ORIGIN) return companionFetch(event, APP_ORIGIN);
   const request = event.request;
   const url = new URL(request.url);
   const same = url.origin === self.location.origin;
@@ -381,6 +535,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (!same || !isGet) return;
+  if (url.pathname === COMPANION_PATH) {
+    event.respondWith(companionBundle(url));
+    return;
+  }
   if (url.pathname.startsWith(RESERVED_PREFIX)) {
     // The service worker script and the verification endpoints always go
     // to the network, never through the boot cache.
@@ -400,20 +558,105 @@ function serveApp(event: FetchEvent, url: URL): Promise<Response> {
   return (async () => {
     try {
       const database = await getDb();
-      const app = await remoteApp(database);
+      // A companion origin's storage is open to the code it runs: it serves only the bundle the app sent (verifiedBundle).
+      const app = APP_ORIGIN ? undefined : await remoteApp(database);
       if (app) return await serveRemote(app, event.request, url);
-      const bundle = await rangeApp(database, event.request.mode === "navigate");
+      const navigate = event.request.mode === "navigate";
+      const bundle = APP_ORIGIN ? (await verifiedBundle(database))?.range : await rangeApp(database, navigate);
       if (bundle) return await serveRange(bundle, event.request, url);
-      const record = (await storeIsVerified(database)) || (await urlBundleIsValid(database))
-        ? await lookup(database, url.pathname, { navigate: event.request.mode === "navigate" })
-        : undefined;
-      if (record) return serve(record);
-      // Nothing stored for this origin: let the server's "no app here"
-      // page answer, which tells appOS to boot the app the long way.
-      if (event.request.mode === "navigate") return fetch(event.request);
+      // A companion's navigation is a page of the bundle by its own path, never the app's page in its place.
+      const record = await verifiedLookup(database, url.pathname, navigate && !APP_ORIGIN);
+      if (record && record !== "tampered") return serve(record);
+      // Nothing stored for this origin, or a page that was changed and is now
+      // dropped with the rest: let the server's "no app here" page answer,
+      // which tells appOS to boot the app the long way (on a companion
+      // origin, companion.ts gets the bundle from the app again).
+      if (navigate && (!APP_ORIGIN || record === "tampered")) return fetch(event.request);
+      if (record === "tampered") return text(500, `appOS refused ${url.pathname}: it doesn't match the app's signed bundle. Open the app again to reinstall it.`);
       return text(404, "Not found in bundle");
     } catch (error) {
       return text(500, `appOS sandbox error: ${error}`);
     }
   })();
+}
+
+// --- The app's companion origin (config.ts)
+
+/**
+ * On the app's origin: the verified bundle, for the app's companion origin,
+ * which a page of the app hands it (inject.ts). The app's record of it goes
+ * in a header; with ?have= its hash, or ?record=1, the bundle itself stays
+ * out (204).
+ */
+async function companionBundle(url: URL): Promise<Response> {
+  try {
+    const database = await getDb();
+    // A range-loaded app hands over its checked head (the integrity block) as the bytes, and the companion reads the
+    // files from the bundle's URL as this origin does.
+    const range = await readRange(database);
+    if (range && (await rangeApp(database, false))) {
+      const { block, ...meta } = range;
+      const record: CompanionBundle = { kind: "range", meta };
+      const headers = { "x-appos-companion": encodeURIComponent(JSON.stringify(record)), "cache-control": "no-store" };
+      if (url.searchParams.get("have") === range.hash || url.searchParams.has("record")) return new Response(null, { status: 204, headers });
+      return new Response(block as BodyInit, { headers: { ...headers, "content-type": "application/octet-stream" } });
+    }
+    const verified = await verifiedBundle(database);
+    if (!verified) return text(404, "appOS: this app has no verified bundle to share.");
+    const headers = { "x-appos-companion": encodeURIComponent(JSON.stringify(verified.record)), "cache-control": "no-store" };
+    if (url.searchParams.get("have") === verified.bundleHash || url.searchParams.has("record")) return new Response(null, { status: 204, headers });
+    const bytes = await readSignedBundle(database, verified.bundleHash);
+    if (!bytes) return text(404, "appOS: this app has no verified bundle to share.");
+    return new Response(bytes as BodyInit, { headers: { ...headers, "content-type": "application/octet-stream" } });
+  } catch (error) {
+    return text(500, `appOS sandbox error: ${error}`);
+  }
+}
+
+/** Navigations companion.ts let through, each once, by the nonce in their COMPANION_PARAM: the bundle hash the app sent. */
+const allowed = new Map<string, string>();
+
+self.addEventListener("message", (event) => {
+  const data = event.data as { type?: unknown; nonce?: unknown; bundleHash?: unknown } | null;
+  if (!APP_ORIGIN || data?.type !== "appos:companion-allow" || typeof data.nonce !== "string" || typeof data.bundleHash !== "string" || !PIN.test(data.bundleHash)) return;
+  if (!(event.source && "type" in event.source && event.source.type === "window")) return;
+  allowed.set(data.nonce, data.bundleHash);
+  event.ports[0]?.postMessage(true);
+});
+
+/**
+ * On a companion origin: GETs for the bundle's files, at this origin's URLs
+ * or the app's (its workbench hands its extension host the app's URLs), from
+ * this origin's pages and their workers. A navigation is served only when
+ * companion.ts let it through, which it does in a frame of the app, and only
+ * to a page the app's manifest names (appos.companion); it pins the bundle
+ * hash the app sent. Any other navigation gets companion.ts, from the
+ * network. The sandbox's own paths go to the network too, except this
+ * worker's relay script: nothing here comes from a cache this origin's code
+ * could write.
+ */
+function companionFetch(event: FetchEvent, app: string): void {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== "GET" && request.method !== "HEAD") return;
+  if (url.origin === self.location.origin && url.pathname === COMPANION_RELAY) {
+    event.respondWith(new Response(companionRelayScript(app), { headers: { "content-type": "text/javascript" } }));
+    return;
+  }
+  if ((url.origin !== self.location.origin && url.origin !== app) || url.pathname.startsWith(RESERVED_PREFIX)) return;
+  if (request.mode !== "navigate") return event.respondWith(serveApp(event, url));
+  const nonce = url.searchParams.get(COMPANION_PARAM);
+  const bundleHash = nonce ? allowed.get(nonce) : undefined;
+  if (url.origin !== self.location.origin || !nonce || !bundleHash) return;
+  allowed.delete(nonce);
+  pinned = bundleHash;
+  event.respondWith(
+    (async () => {
+      const verified = await verifiedBundle(await getDb());
+      // Not the app's bundle (now dropped): companion.ts gets it again.
+      if (!verified) return fetch(request);
+      if (!verified.companion.includes(url.pathname)) return text(403, `appOS: ${url.pathname} isn't a page this app opens on its companion origin (appos.companion).`);
+      return serveApp(event, url);
+    })(),
+  );
 }

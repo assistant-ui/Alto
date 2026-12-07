@@ -62,3 +62,37 @@ export function originLabel(hostname: string): string | undefined {
   }
   return undefined;
 }
+
+// An app's companion origin, `<label>-companion.<suffix>` beside the app's
+// `<label>.<suffix>`, runs code the app hosts but doesn't trust (VS Code's
+// extensions). Its service worker serves the app's verified bundle, read-only,
+// for its own URLs and the app's; it has storage of its own and no shell, and
+// its pages open only in a frame of the app (companion.ts). The hyphen keeps
+// it from ever being an app's label (identity.ts).
+
+/** The page the app's companion origin asks for the app's bundle (sw.ts, inject.ts). */
+export const COMPANION_PATH = `${RESERVED_PREFIX}companion`;
+
+/** The script a companion origin's service worker puts in its pages (inject.ts's companionRelay). */
+export const COMPANION_RELAY = `${RESERVED_PREFIX}companion-relay.js`;
+
+/** The query parameter on a companion navigation that companion.ts let through (sw.ts). */
+export const COMPANION_PARAM = "appos-companion";
+
+/**
+ * The companion origin of an app's origin, or the app origin of a companion origin (`toApp`), or undefined: a label of
+ * 52 base32 characters (an app identity's, identity.ts), then `-companion` for a companion, under one of `suffixes`.
+ * Self-contained (no imports, no outer names): the VS Code app's extension host page runs a copy
+ * (apps/vscode/vite.config.ts).
+ */
+export function companionPair(origin: string, suffixes: readonly string[], toApp: boolean): string | undefined {
+  const m = /^(https?:\/\/)([a-z2-7]{52})(-companion)?\.([a-z0-9.-]+?)(:\d+)?$/.exec(origin);
+  if (!m || !suffixes.includes(m[4]) || toApp !== !!m[3]) return undefined;
+  return `${m[1]}${m[2]}${toApp ? "" : "-companion"}.${m[4]}${m[5] ?? ""}`;
+}
+
+/** The companion origin of an app's origin. */
+export const companionOrigin = (origin: string, suffixes: readonly string[] = APP_HOST_SUFFIXES) => companionPair(origin, suffixes, false);
+
+/** The app origin a companion origin belongs to, or undefined if `origin` isn't one. */
+export const companionApp = (origin: string, suffixes: readonly string[] = APP_HOST_SUFFIXES) => companionPair(origin, suffixes, true);

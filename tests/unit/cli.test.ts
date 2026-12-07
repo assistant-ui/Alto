@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -54,6 +54,35 @@ describe("appos keygen / sign / origin", () => {
     const signers = await verifySignatures(signed);
     expect((await checkIdentity(did, signers, await labelForId(did))).method).toBe("key");
     expect(new Bundle(signed.bundle).urls.map((u) => new URL(u, "https://x/").pathname).sort()).toEqual(["/", "/index.html", "/main.js"]);
+  });
+
+  it("sign packs the node_modules inside a build, not the project's own", async () => {
+    mkdirSync(join(dir, "built/node_modules"), { recursive: true });
+    mkdirSync(join(dir, "built/vscode/node_modules/jschardet"), { recursive: true });
+    writeFileSync(join(dir, "built/node_modules/dep.js"), "x");
+    writeFileSync(join(dir, "built/index.html"), "<!doctype html><title>Built</title>");
+    writeFileSync(join(dir, "built/vscode/node_modules/jschardet/jschardet.min.js"), "x");
+    await cli("keygen", "k8.key");
+    await cli("sign", "built", "--key", "k8.key", "--out", "built.swbn", "--no-build");
+    const signed = parseSignedBundle(new Uint8Array(readFileSync(join(dir, "built.swbn"))));
+    expect(new Bundle(signed.bundle).urls.map((u) => new URL(u, "https://x/").pathname).sort()).toEqual(["/", "/index.html", "/vscode/node_modules/jschardet/jschardet.min.js"]);
+  });
+
+  it("sign packs no install's node_modules from a project folder and follows no symlink out of the folder", async () => {
+    // The pack root is the app folder itself (no dist/): its backend's install is not part of the app.
+    mkdirSync(join(dir, "proj/backend/node_modules/dep"), { recursive: true });
+    mkdirSync(join(dir, "outside"), { recursive: true });
+    writeFileSync(join(dir, "proj/package.json"), "{}");
+    writeFileSync(join(dir, "proj/index.html"), "<!doctype html><title>Proj</title>");
+    writeFileSync(join(dir, "proj/backend/node_modules/dep/index.js"), "x");
+    writeFileSync(join(dir, "proj/backend/main.js"), "x");
+    writeFileSync(join(dir, "outside/secret.txt"), "x");
+    symlinkSync(join(dir, "outside"), join(dir, "proj/linked"));
+    symlinkSync(join(dir, "outside/secret.txt"), join(dir, "proj/secret.txt"));
+    await cli("keygen", "k9.key");
+    await cli("sign", "proj", "--key", "k9.key", "--out", "proj.swbn", "--no-build");
+    const signed = parseSignedBundle(new Uint8Array(readFileSync(join(dir, "proj.swbn"))));
+    expect(new Bundle(signed.bundle).urls.map((u) => new URL(u, "https://x/").pathname).sort()).toEqual(["/", "/backend/main.js", "/index.html", "/package.json"]);
   });
 
   it("sign --did signs as a did:web the document must list", async () => {

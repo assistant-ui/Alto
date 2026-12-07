@@ -19,7 +19,7 @@ export interface AppOSAppProps extends Omit<EmbedOptions, "src"> {
   title?: string;
 }
 
-const LABELS: Record<Capability, string> = { ai: "use AI" };
+const LABELS: Record<Capability, string> = { ai: "use AI", clipboard: "read your clipboard" };
 
 /**
  * An appOS app in a sandboxed frame, with this page as its shell. `services`

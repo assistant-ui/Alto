@@ -4,7 +4,7 @@
 // index.html, the "no app here" page, which tells appOS to boot the app.
 // Once the service worker is installed it answers app paths itself.
 import { handleApi, type RateLimiter } from "./api";
-import { ALLOWED_PARENTS, EMBEDDER_SOURCES, RESERVED_PREFIX } from "./src/config";
+import { ALLOWED_PARENTS, EMBEDDER_SOURCES, RESERVED_PREFIX, companionOrigin } from "./src/config";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -74,7 +74,9 @@ export default {
     } else if ((pathname.startsWith(ASSETS_PREFIX) || pathname.startsWith(FONTS_PREFIX)) && res.ok) {
       h.set("Cache-Control", "public, max-age=31536000, immutable");
     } else if ((h.get("Content-Type") ?? "").startsWith("text/html")) {
-      h.set("Content-Security-Policy", PAGE_CSP);
+      // The boot page frames the app's companion origin to erase it with the app (boot.ts).
+      const companion = companionOrigin(new URL(request.url).origin);
+      h.set("Content-Security-Policy", `${PAGE_CSP}; frame-src ${companion ?? "'none'"}`);
       h.set("Cache-Control", "no-cache");
     }
     return out;

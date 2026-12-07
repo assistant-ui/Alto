@@ -30,8 +30,11 @@ import { DEFAULT_LIMIT, parseLimit, type SpendLimit } from "../../../src/lib/ai-
 /** The hosted sandbox: one origin per app identity. */
 export const DEFAULT_SANDBOX = "https://{key}.apps.auiusercontent.com";
 
-/** The capabilities a host can serve. */
-export type Capability = "ai";
+/**
+ * What a host can let an app do: "ai", served by `services.ai`, and "clipboard", reading the clipboard, for an app
+ * that declares clipboard-read (appos.permissions). The browser asks the visitor too, keyed on this page's origin.
+ */
+export type Capability = "ai" | "clipboard";
 export type PermissionState = "granted" | "denied" | "prompt";
 /** Default answers. Missing means "prompt". */
 export type Permissions = Partial<Record<Capability, PermissionState>>;
@@ -375,8 +378,11 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       offPinch();
     });
     iframe.setAttribute("sandbox", SANDBOX_FLAGS);
-    // What the app declared (appos.permissions), before the frame loads: allow is read at navigation.
-    const extra = frameAllow(bundle.permissions);
+    // What the app declared (appos.permissions), before the frame loads: allow is read at navigation. Reading the
+    // clipboard is the "clipboard" capability, so a "prompt" (the default) is asked here, as appOS's shell asks it.
+    const clipboard = bundle.permissions?.includes("clipboard-read") ? await allowed(app, "clipboard") : false;
+    if (destroyed) return;
+    const extra = frameAllow(bundle.permissions, (cap) => cap === "clipboard" && clipboard);
     if (extra.length) iframe.allow = [...new Set([...iframe.allow.split(";").map((f) => f.trim()).filter(Boolean), ...extra])].join("; ");
     iframe.src = `${origin}/__appos/boot.html`;
   })().catch((e) => {

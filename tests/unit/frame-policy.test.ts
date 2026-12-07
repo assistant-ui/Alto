@@ -31,6 +31,24 @@ describe("frameParent", () => {
     expect(decide(["http://xyz.localhost:10032"])).toMatchObject({ appAncestor: true });
   });
 
+  it("lets an app's own frame run where its page runs: same-origin ancestors are skipped", () => {
+    const own = (chain: string[]) => frameParent(chain, undefined, SHELLS, SUFFIXES, APP);
+    expect(own([APP, "https://appos.assistant-ui.workers.dev"])).toEqual({ origin: "https://appos.assistant-ui.workers.dev", trusted: true });
+    expect(own([APP, APP, "http://localhost:10031"])).toEqual({ origin: "http://localhost:10031", trusted: true });
+    expect(own([APP, "https://docs.example.com"])).toEqual({ origin: "https://docs.example.com", trusted: false });
+    // The page itself opened in a tab: nobody above to answer to.
+    expect(own([APP])).toEqual({ refused: expect.any(String) });
+  });
+
+  it("still refuses another app above an app's own frame, wherever it is", () => {
+    const own = (chain: string[]) => frameParent(chain, undefined, SHELLS, SUFFIXES, APP);
+    const OTHER = "https://xyz.apps.auiusercontent.com";
+    expect(own([APP, OTHER, "https://appos.assistant-ui.workers.dev"])).toMatchObject({ appAncestor: true });
+    expect(own([OTHER, APP, "https://appos.assistant-ui.workers.dev"])).toMatchObject({ appAncestor: true });
+    // Only the run right above the frame is its own page: the app further up is another frame of it under a site.
+    expect(own(["https://site.example", APP, "https://top.example"])).toMatchObject({ appAncestor: true });
+  });
+
   it("refuses an embed with appOS above it: it would share appOS's storage", () => {
     expect(decide(["https://site.example", "https://appos.assistant-ui.workers.dev"])).toHaveProperty("refused");
   });

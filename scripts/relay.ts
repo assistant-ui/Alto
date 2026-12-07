@@ -26,7 +26,11 @@ import { packFiles } from "../src/lib/pack.ts";
 import { DOCUMENT_TOOL_DEFS, TOOL_DEFS } from "../src/lib/tool-defs.ts";
 import { createDocuments, DocError, type Documents } from "./documents.ts";
 
-const MAX_UPLOAD = 64 * 1024 * 1024;
+/**
+ * The biggest upload the relay takes. 80 MiB: the VS Code app's signed bundle is 67 MiB with Code-OSS's workbench
+ * (63 MiB) and its extension runner's esbuild (4 MiB, gzipped).
+ */
+export const MAX_UPLOAD = 80 * 1024 * 1024;
 const PUSH_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = 60_000;
 const KEEP_BUNDLES = 20;

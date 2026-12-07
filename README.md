@@ -5,8 +5,17 @@ DID (`did:key`, `did:web` or `did:plc`) and runs on its own sandbox origin,
 `https://<base32(sha256(did))>.apps.auiusercontent.com`, which `sandbox/`
 provides: a boot page at `/__appos/boot.html` that verifies the signature
 and identity before storing a bundle, and a service worker at
-`/__appos/sw.js` that serves only verified bundles from IndexedDB. The rules
-are in `src/lib/swbn/identity.ts` and the Docs app's "Signing and identity"
+`/__appos/sw.js` that serves only verified bundles from IndexedDB, each
+response checked against the verified bundle's digests before it goes out. An
+app's companion origin, `<label>-companion.apps.auiusercontent.com`, serves
+the same bundle, read-only, to code the app runs but doesn't trust (VS Code's
+extensions): it has its own storage and no shell, gets the bundle from a page
+of the app (`sandbox/src/companion.ts`) and opens only in the app's frames,
+only the pages the app's manifest names (`appos.companion`). Its service
+worker trusts nothing it stores: it serves only bytes that hash to the bundle
+the app vouched for (for an app read from a static host, the integrity block
+every file is then checked against), and erasing the app erases it too.
+The rules are in `src/lib/swbn/identity.ts` and the Docs app's "Signing and identity"
 page (`apps/docs/content/01-spec/02-signing.md`).
 
 There is no install step. Home shows apps (app-centric, Nov 20): opening a
@@ -304,7 +313,9 @@ The shell picks the provider from Settings → AI & voice (the user's
 Anthropic key; on-device speech or ElevenLabs), holds the keys in its own
 IndexedDB, and asks once per app (`src/lib/permissions.ts`, grants keyed by
 DID, revocable in Settings and App info). A granted microphone also puts
-`allow="microphone"` on the app's frame from its next launch.
+`allow="microphone"` on the app's frame from its next launch, and so does a
+granted clipboard `allow="clipboard-read"` for an app that declares it
+(`appos.permissions`), asked as the app opens.
 
 ## Embedding apps in a website
 
@@ -455,7 +466,6 @@ agent that signs in at the file's address plus `/mcp` (appOS's OAuth, docs/oauth
 In the App Store. Release: `pnpm switchboard:publish` (key `~/.config/appos/keys/appos-switchboard.pem`); commit and
 push. Install: `https://app-os.assistant-ui.workers.dev/?install=/apps/switchboard/switchboard.swbn`. Tests:
 `tests/unit/switchboard.test.ts`.
-
 ## CodeStorage
 
 `apps/codestorage` (did:web:appos.assistant-ui.workers.dev:apps:codestorage,

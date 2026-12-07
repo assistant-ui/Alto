@@ -1,12 +1,47 @@
-import { resolve } from "node:path";
-import { defineConfig } from "vite";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { defineConfig, type Plugin } from "vite";
 
 // The service worker ships as one classic (non-module) script so it works in
 // every browser that supports service workers.
 const root = import.meta.dirname;
 
+/**
+ * Bakes the SHA-256 of each file the boot page needs (boot.html, /__appos/assets/, /__appos/fonts/), as the main
+ * sandbox build left them in the output folder, into the worker as __APPOS_BOOT_DIGESTS__: it serves a cached copy
+ * only if it still matches (sw.ts, serveBootFile). Run after `vite build -c sandbox/vite.config.ts`.
+ */
+function bootDigests(): Plugin {
+  let outDir = "";
+  const digests = () => {
+    const out: Record<string, string> = {};
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else out[`/${relative(outDir, path).split("\\").join("/")}`] = createHash("sha256").update(readFileSync(path)).digest("hex");
+      }
+    };
+    walk(join(outDir, "__appos"));
+    delete out["/__appos/sw.js"];
+    return out;
+  };
+  return {
+    name: "appos-boot-digests",
+    configResolved: (config) => void (outDir = config.build.outDir),
+    transform(code, id) {
+      if (!id.endsWith("/sandbox/src/sw.ts")) return undefined;
+      const fallback = 'typeof __APPOS_BOOT_DIGESTS__ === "undefined" ? {} : __APPOS_BOOT_DIGESTS__';
+      if (!code.includes(fallback)) throw new Error(`sandbox/src/sw.ts no longer reads ${fallback}`);
+      return code.replace(fallback, JSON.stringify(digests()));
+    },
+  };
+}
+
 export default defineConfig({
   root,
+  plugins: [bootDigests()],
   build: {
     outDir: resolve(root, "dist"),
     emptyOutDir: false,

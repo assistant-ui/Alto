@@ -44,7 +44,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 /** This CLI's version (appOS's own, as in package.json). */
 const CLI_VERSION = "0.0.1";
-const SKIP = new Set(["node_modules", ".git", ".DS_Store"]);
 
 function usage(code = 1) {
   console.error(
@@ -115,11 +114,17 @@ function findToken(flag) {
   die("No token. Set APPOS_TOKEN (see .appos-token in the appOS repo) or pass --token.");
 }
 
-function walk(dir) {
-  return readdirSync(dir).flatMap((name) => {
-    if (SKIP.has(name) || name.startsWith(".")) return [];
-    const full = join(dir, name);
-    return statSync(full).isDirectory() ? walk(full) : [full];
+/**
+ * The files under `dir`. A symlink is neither file nor folder here (readdir describes the link, not its target), so
+ * none leads out of `dir` (a pnpm install is all links). A node_modules is an install and stays out, except below the
+ * top of a build's output (`built`), where it is a library the app serves as files (the VS Code app's workbench). In
+ * a folder packed as it is, any node_modules is an install, a subproject's too.
+ */
+function walk(dir, built, top = true) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.name.startsWith(".") || (e.name === "node_modules" && (top || !built))) return [];
+    const full = join(dir, e.name);
+    return e.isDirectory() ? walk(full, built, false) : e.isFile() ? [full] : [];
   });
 }
 
@@ -550,9 +555,9 @@ function devKey(path, variant) {
 
 // --- Packing folders into .wbn
 
-/** Packs with the repo's own packer if present, else asks appOS to. */
-async function pack(root, opts) {
-  const files = walk(root).map((f) => ({
+/** Packs with the repo's own packer if present, else asks appOS to. `built`: `root` is a build's output (appRoot). */
+async function pack(root, built, opts) {
+  const files = walk(root, built).map((f) => ({
     path: "/" + relative(root, f).split(sep).join("/"),
     body: readFileSync(f),
   }));
@@ -593,7 +598,8 @@ async function load(target, opts) {
   const root = appRoot(path);
   return {
     path,
-    bytes: await pack(root, opts),
+    // A build's output: appRoot's dist/ (or the like), or a folder without a package.json (`appos sign app/dist`).
+    bytes: await pack(root, root !== path || !existsSync(join(root, "package.json")), opts),
     slot: slotFor(path, root),
     declared: manifestDid(root),
     manifest: manifestJson(root),
