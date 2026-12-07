@@ -8,9 +8,9 @@ import { highlight } from "appos-ui/highlight";
 import { ChevronDown, ChevronRight, FileCode, Folder, GitCommitHorizontal, GitCompare, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { AGENTS, type Detail, type File, type Run } from "../backend/src/store";
+import type { Detail, File, Run } from "../backend/src/store";
 import { compare, totals, type Base, type Change, type Compared } from "./compare";
-import { size, titleOf, took } from "./words";
+import { makerOf, size, titleOf, took } from "./words";
 
 /** The empty repository's files, one list for good (compare's memo keys on it). */
 export const EMPTY: File[] = [];
@@ -190,7 +190,7 @@ function BaseBar({ run, runs, base, fallback, baseRun, compared, onBase }: { run
       {baseRun && (
         <p className="flex flex-wrap items-center gap-x-2">
           <a href={`/runs/${baseRun.id}`} className="underline decoration-foreground/20 underline-offset-2 hover:decoration-foreground/60">{`Run ${baseRun.id}`}</a>
-          <span className={differs(baseRun.agent, run.agent)}>{AGENTS[baseRun.agent]}</span>
+          <span className={differs(makerOf(baseRun), makerOf(run))}>{makerOf(baseRun)}</span>
           {baseRun.model && <span className={differs(baseRun.model, run.model)}>{baseRun.model}</span>}
           {baseRun.effort && <span className={differs(baseRun.effort, run.effort)}>{`${baseRun.effort} effort`}</span>}
           {baseRun.started && baseRun.finished && <span>{`took ${took(baseRun.started, baseRun.finished)}`}</span>}

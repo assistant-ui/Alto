@@ -1,0 +1,1050 @@
+{
+ "recorded": "craft-anything-cli 0.6.1, mcp --clean-room, rebuilding https://example.com with a stand-in for Claude Code that asks one question and writes app/index.html (2026-12-07)",
+ "initialize": {
+  "capabilities": {
+   "completions": {},
+   "logging": {},
+   "prompts": {
+    "listChanged": false
+   },
+   "resources": {
+    "listChanged": false,
+    "subscribe": false
+   },
+   "tools": {
+    "listChanged": true
+   }
+  },
+  "instructions": "Craft Anything shows how software works, with evidence. Start with core_investigation_show and core_session_show. Open a target with core_target_open (absolute path), then use focused tools; ask for summaries first and page for detail. Only the Essentials toolset is listed at first: call list_toolsets and enable_toolset to add native, Android, web and other tools. Keep the investigation memory current (core_brief_write, core_plan_update, core_hypothesis_record, core_finding_record with evidence ids, core_handoff_write at the end of each turn). Cite evidence ids, separate observations from inferences, and record open questions as unknowns. Tools that run code or change a device need the user's approval. In Clean room (Deep mode off) only the tools that work from outside are listed: nothing inside a target is read, and a refused tool says how to turn Deep mode on.",
+  "protocolVersion": "2025-06-18",
+  "serverInfo": {
+   "name": "craft-anything",
+   "title": "Craft Anything",
+   "version": "0.6.1"
+  }
+ },
+ "start": {
+  "project": "{project}",
+  "started": true
+ },
+ "answer": {
+  "answered": "1796671634000-95177-0",
+  "shown": "Near-white"
+ },
+ "looks": [
+  {
+   "status": {
+    "last_check": null,
+    "note": "",
+    "project": "{project}",
+    "queued": null,
+    "running": true,
+    "status": "new",
+    "status_label": "New",
+    "waiting": 0
+   },
+   "show": {
+    "app_folder": "{project}/app",
+    "checks": [],
+    "conversation": {
+     "items": [
+      {
+       "User": "A copy of this page"
+      }
+     ],
+     "offset": 0,
+     "total": 1
+    },
+    "folder": "{project}",
+    "last_check": null,
+    "last_reply": "",
+    "name": "example.com",
+    "note": "",
+    "questions": [],
+    "request": "A copy of this page",
+    "stack": "",
+    "status": "new",
+    "status_label": "New",
+    "target": {
+     "kind": "website",
+     "url": "https://example.com"
+    },
+    "updated_ms": 1796671584561,
+    "usage": {
+     "api_billed_usd": 0,
+     "cost_usd": 0,
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "priced": false,
+     "version": 0,
+     "work_ms": 0
+    },
+    "waiting": 0
+   }
+  },
+  {
+   "status": {
+    "last_check": null,
+    "note": "",
+    "project": "{project}",
+    "queued": null,
+    "running": true,
+    "status": "new",
+    "status_label": "New",
+    "waiting": 0
+   },
+   "show": {
+    "app_folder": "{project}/app",
+    "checks": [],
+    "conversation": {
+     "items": [
+      {
+       "User": "A copy of this page"
+      }
+     ],
+     "offset": 0,
+     "total": 1
+    },
+    "folder": "{project}",
+    "last_check": null,
+    "last_reply": "",
+    "name": "example.com",
+    "note": "",
+    "questions": [],
+    "request": "A copy of this page",
+    "stack": "",
+    "status": "new",
+    "status_label": "New",
+    "target": {
+     "kind": "website",
+     "url": "https://example.com"
+    },
+    "updated_ms": 1796671584561,
+    "usage": {
+     "api_billed_usd": 0,
+     "cost_usd": 0,
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "priced": false,
+     "version": 0,
+     "work_ms": 0
+    },
+    "waiting": 0
+   }
+  },
+  {
+   "status": {
+    "last_check": null,
+    "note": "",
+    "project": "{project}",
+    "queued": null,
+    "running": true,
+    "status": "new",
+    "status_label": "New",
+    "waiting": 0
+   },
+   "show": {
+    "app_folder": "{project}/app",
+    "checks": [],
+    "conversation": {
+     "items": [
+      {
+       "User": "A copy of this page"
+      }
+     ],
+     "offset": 0,
+     "total": 1
+    },
+    "folder": "{project}",
+    "last_check": null,
+    "last_reply": "",
+    "name": "example.com",
+    "note": "",
+    "questions": [],
+    "request": "A copy of this page",
+    "stack": "",
+    "status": "new",
+    "status_label": "New",
+    "target": {
+     "kind": "website",
+     "url": "https://example.com"
+    },
+    "updated_ms": 1796671584561,
+    "usage": {
+     "api_billed_usd": 0,
+     "cost_usd": 0,
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "priced": false,
+     "version": 0,
+     "work_ms": 0
+    },
+    "waiting": 0
+   }
+  },
+  {
+   "status": {
+    "last_check": null,
+    "note": "",
+    "project": "{project}",
+    "queued": null,
+    "running": true,
+    "status": "new",
+    "status_label": "New",
+    "waiting": 0
+   },
+   "show": {
+    "app_folder": "{project}/app",
+    "checks": [],
+    "conversation": {
+     "items": [
+      {
+       "User": "A copy of this page"
+      }
+     ],
+     "offset": 0,
+     "total": 1
+    },
+    "folder": "{project}",
+    "last_check": null,
+    "last_reply": "",
+    "name": "example.com",
+    "note": "",
+    "questions": [],
+    "request": "A copy of this page",
+    "stack": "",
+    "status": "new",
+    "status_label": "New",
+    "target": {
+     "kind": "website",
+     "url": "https://example.com"
+    },
+    "updated_ms": 1796671584561,
+    "usage": {
+     "api_billed_usd": 0,
+     "cost_usd": 0,
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "priced": false,
+     "version": 0,
+     "work_ms": 0
+    },
+    "waiting": 0
+   }
+  },
+  {
+   "status": {
+    "last_check": null,
+    "note": "",
+    "project": "{project}",
+    "queued": null,
+    "running": true,
+    "status": "new",
+    "status_label": "New",
+    "waiting": 0
+   },
+   "show": {
+    "app_folder": "{project}/app",
+    "checks": [],
+    "conversation": {
+     "items": [
+      {
+       "User": "A copy of this page"
+      }
+     ],
+     "offset": 0,
+     "total": 1
+    },
+    "folder": "{project}",
+    "last_check": null,
+    "last_reply": "",
+    "name": "example.com",
+    "note": "",
+    "questions": [],
+    "request": "A copy of this page",
+    "stack": "",
+    "status": "new",
+    "status_label": "New",
+    "target": {
+     "kind": "website",
+     "url": "https://example.com"
+    },
+    "updated_ms": 1796671584561,
+    "usage": {
+     "api_billed_usd": 0,
+     "cost_usd": 0,
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "priced": false,
+     "version": 0,
+     "work_ms": 0
+    },
+    "waiting": 0
+   }
+  },
+  {
+   "status": {
+    "last_check": null,
+    "note": "Photographing the page and reading its layout…",
+    "project": "{project}",
+    "queued": null,
+    "running": true,
+    "status": "inspecting",
+    "status_label": "Studying",
+    "waiting": 0
+   },
+   "show": {
+    "app_folder": "{project}/app",
+    "checks": [],
+    "conversation": {
+     "items": [
+      {
+       "User": "A copy of this page"
+      },
+      {
+       "Step": {
+        "step": "study",
+        "text": "Opening https://example.com in a private browser…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_site_open",
+          true
+         ]
+        ]
+       }
+      }
+     ],
+     "offset": 0,
+     "total": 3
+    },
+    "folder": "{project}",
+    "last_check": null,
+    "last_reply": "",
+    "name": "example.com",
+    "note": "Photographing the page and reading its layout…",
+    "questions": [],
+    "request": "A copy of this page",
+    "stack": "Builder's choice",
+    "status": "inspecting",
+    "status_label": "Studying",
+    "target": {
+     "kind": "website",
+     "url": "https://example.com"
+    },
+    "updated_ms": 1796671623038,
+    "usage": {
+     "api_billed_usd": 0,
+     "cost_usd": 0,
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "priced": false,
+     "version": 0,
+     "work_ms": 0
+    },
+    "waiting": 0
+   }
+  },
+  {
+   "status": {
+    "last_check": null,
+    "note": "Building the first version…",
+    "project": "{project}",
+    "queued": null,
+    "running": true,
+    "status": "building",
+    "status_label": "Building",
+    "waiting": 0
+   },
+   "show": {
+    "app_folder": "{project}/app",
+    "checks": [],
+    "conversation": {
+     "items": [
+      {
+       "User": "A copy of this page"
+      },
+      {
+       "Step": {
+        "step": "study",
+        "text": "Opening https://example.com in a private browser…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_site_open",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Step": {
+        "step": "study",
+        "text": "Photographing the page and reading its layout…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_site_capture",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Ask": {
+        "answer": null,
+        "request": {
+         "action": null,
+         "allow_text": true,
+         "choices": [
+          "Near-white",
+          "Blue"
+         ],
+         "created_ms": 1796671634000,
+         "detail": "The original uses a near-white box.",
+         "id": "1796671634000-95177-0",
+         "kind": "question",
+         "title": "Which colour should the box be?"
+        }
+       }
+      }
+     ],
+     "offset": 0,
+     "total": 6
+    },
+    "folder": "{project}",
+    "last_check": null,
+    "last_reply": "",
+    "name": "example.com",
+    "note": "Building the first version…",
+    "questions": [
+     {
+      "action": null,
+      "allow_text": true,
+      "choices": [
+       "Near-white",
+       "Blue"
+      ],
+      "created_ms": 1796671634000,
+      "detail": "The original uses a near-white box.",
+      "id": "1796671634000-95177-0",
+      "kind": "question",
+      "title": "Which colour should the box be?"
+     }
+    ],
+    "request": "A copy of this page",
+    "stack": "Builder's choice",
+    "status": "building",
+    "status_label": "Building",
+    "target": {
+     "kind": "website",
+     "url": "https://example.com"
+    },
+    "updated_ms": 1796671634663,
+    "usage": {
+     "api_billed_usd": 0,
+     "cost_usd": 0,
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "priced": false,
+     "version": 0,
+     "work_ms": 0
+    },
+    "waiting": 1
+   }
+  },
+  {
+   "status": {
+    "last_check": {
+     "artifacts": [
+      "checks/round-1/screenshot-1440.png",
+      "checks/round-1/screenshot-768.png",
+      "checks/round-1/screenshot-390.png"
+     ],
+     "at_ms": 1796671641768,
+     "check": "web-visual",
+     "claims": [
+      {
+       "passed": true,
+       "title": "The start page doesn't scroll sideways at 1440 px"
+      },
+      {
+       "passed": true,
+       "title": "The start page doesn't scroll sideways at 768 px"
+      },
+      {
+       "detail": "it's 980 px wide",
+       "passed": false,
+       "title": "The start page doesn't scroll sideways at 390 px"
+      }
+     ],
+     "note": "1440 px: 89% alike (layout 93%, detail 85%; page height 900 vs 900 px); 768 px: 82% alike (layout 87%, detail 76%; page height 900 vs 900 px); 390 px: 68% alike (layout 80%, detail 56%; page height 935 vs 2262 px); text 11% alike; missing words: de, des, documentation, est, service, un, для, не, agit, al, and, autorisation; text sizes the original uses that the build doesn't: 14px; spacing the original uses that the build doesn't: 14px, 225px, -44px; at 390 px: the page scrolls sideways (980 px wide); the page language isn't set (the original's is en) | 1 of 3 claims don't hold yet: The start page doesn't scroll sideways at 390 px (it's 980 px wide)",
+     "passed": true,
+     "round": 1,
+     "similarity": 79.66070413765209
+    },
+    "note": "Ready: about 80% like the original, 2 of 3 claims hold.",
+    "project": "{project}",
+    "queued": null,
+    "running": true,
+    "status": "ready",
+    "status_label": "Ready",
+    "waiting": 0
+   },
+   "show": {
+    "app_folder": "{project}/app",
+    "checks": [
+     {
+      "artifacts": [
+       "checks/round-1/screenshot-1440.png",
+       "checks/round-1/screenshot-768.png",
+       "checks/round-1/screenshot-390.png"
+      ],
+      "at_ms": 1796671641768,
+      "check": "web-visual",
+      "claims": [
+       {
+        "passed": true,
+        "title": "The start page doesn't scroll sideways at 1440 px"
+       },
+       {
+        "passed": true,
+        "title": "The start page doesn't scroll sideways at 768 px"
+       },
+       {
+        "detail": "it's 980 px wide",
+        "passed": false,
+        "title": "The start page doesn't scroll sideways at 390 px"
+       }
+      ],
+      "note": "1440 px: 89% alike (layout 93%, detail 85%; page height 900 vs 900 px); 768 px: 82% alike (layout 87%, detail 76%; page height 900 vs 900 px); 390 px: 68% alike (layout 80%, detail 56%; page height 935 vs 2262 px); text 11% alike; missing words: de, des, documentation, est, service, un, для, не, agit, al, and, autorisation; text sizes the original uses that the build doesn't: 14px; spacing the original uses that the build doesn't: 14px, 225px, -44px; at 390 px: the page scrolls sideways (980 px wide); the page language isn't set (the original's is en) | 1 of 3 claims don't hold yet: The start page doesn't scroll sideways at 390 px (it's 980 px wide)",
+      "passed": true,
+      "round": 1,
+      "similarity": 79.66070413765209
+     }
+    ],
+    "conversation": {
+     "items": [
+      {
+       "User": "A copy of this page"
+      },
+      {
+       "Step": {
+        "step": "study",
+        "text": "Opening https://example.com in a private browser…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_site_open",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Step": {
+        "step": "study",
+        "text": "Photographing the page and reading its layout…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_site_capture",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Step": {
+        "step": "study",
+        "text": "Opening its menus, pop-ups and tabs…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_page_states_capture",
+          true
+         ],
+         [
+          "web_page_states_capture",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Step": {
+        "step": "build",
+        "text": "Getting the builder ready…"
+       }
+      },
+      {
+       "Step": {
+        "step": "build",
+        "text": "Building the first version…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [
+         "Asking Claude Code…"
+        ],
+        "tools": []
+       }
+      },
+      {
+       "Ask": {
+        "answer": "Near-white",
+        "request": {
+         "action": null,
+         "allow_text": true,
+         "choices": [
+          "Near-white",
+          "Blue"
+         ],
+         "created_ms": 1796671634000,
+         "detail": "The original uses a near-white box.",
+         "id": "1796671634000-95177-0",
+         "kind": "question",
+         "title": "Which colour should the box be?"
+        }
+       }
+      },
+      {
+       "Agent": {
+        "streaming": false,
+        "text": "I built the page in index.html."
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "Write",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Step": {
+        "step": "check",
+        "text": "Checking the build against the original…"
+       }
+      },
+      {
+       "Step": {
+        "step": "check",
+        "text": "Checking the build (1 of 1): web-visual…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_site_open",
+          true
+         ],
+         [
+          "web_site_capture",
+          true
+         ]
+        ]
+       }
+      }
+     ],
+     "offset": 0,
+     "total": 16
+    },
+    "folder": "{project}",
+    "last_check": {
+     "artifacts": [
+      "checks/round-1/screenshot-1440.png",
+      "checks/round-1/screenshot-768.png",
+      "checks/round-1/screenshot-390.png"
+     ],
+     "at_ms": 1796671641768,
+     "check": "web-visual",
+     "claims": [
+      {
+       "passed": true,
+       "title": "The start page doesn't scroll sideways at 1440 px"
+      },
+      {
+       "passed": true,
+       "title": "The start page doesn't scroll sideways at 768 px"
+      },
+      {
+       "detail": "it's 980 px wide",
+       "passed": false,
+       "title": "The start page doesn't scroll sideways at 390 px"
+      }
+     ],
+     "note": "1440 px: 89% alike (layout 93%, detail 85%; page height 900 vs 900 px); 768 px: 82% alike (layout 87%, detail 76%; page height 900 vs 900 px); 390 px: 68% alike (layout 80%, detail 56%; page height 935 vs 2262 px); text 11% alike; missing words: de, des, documentation, est, service, un, для, не, agit, al, and, autorisation; text sizes the original uses that the build doesn't: 14px; spacing the original uses that the build doesn't: 14px, 225px, -44px; at 390 px: the page scrolls sideways (980 px wide); the page language isn't set (the original's is en) | 1 of 3 claims don't hold yet: The start page doesn't scroll sideways at 390 px (it's 980 px wide)",
+     "passed": true,
+     "round": 1,
+     "similarity": 79.66070413765209
+    },
+    "last_reply": "I built the page in index.html.",
+    "name": "example.com",
+    "note": "Checking the build against the original…",
+    "questions": [],
+    "request": "A copy of this page",
+    "stack": "Builder's choice",
+    "status": "checking",
+    "status_label": "Checking",
+    "target": {
+     "kind": "website",
+     "url": "https://example.com"
+    },
+    "updated_ms": 1796671636787,
+    "usage": {
+     "api_billed_usd": 0,
+     "cost_usd": 0.01,
+     "input_tokens": 10,
+     "output_tokens": 20,
+     "priced": true,
+     "version": 1,
+     "work_ms": 52197
+    },
+    "waiting": 0
+   }
+  },
+  {
+   "status": {
+    "last_check": {
+     "artifacts": [
+      "checks/round-1/screenshot-1440.png",
+      "checks/round-1/screenshot-768.png",
+      "checks/round-1/screenshot-390.png"
+     ],
+     "at_ms": 1796671641768,
+     "check": "web-visual",
+     "claims": [
+      {
+       "passed": true,
+       "title": "The start page doesn't scroll sideways at 1440 px"
+      },
+      {
+       "passed": true,
+       "title": "The start page doesn't scroll sideways at 768 px"
+      },
+      {
+       "detail": "it's 980 px wide",
+       "passed": false,
+       "title": "The start page doesn't scroll sideways at 390 px"
+      }
+     ],
+     "note": "1440 px: 89% alike (layout 93%, detail 85%; page height 900 vs 900 px); 768 px: 82% alike (layout 87%, detail 76%; page height 900 vs 900 px); 390 px: 68% alike (layout 80%, detail 56%; page height 935 vs 2262 px); text 11% alike; missing words: de, des, documentation, est, service, un, для, не, agit, al, and, autorisation; text sizes the original uses that the build doesn't: 14px; spacing the original uses that the build doesn't: 14px, 225px, -44px; at 390 px: the page scrolls sideways (980 px wide); the page language isn't set (the original's is en) | 1 of 3 claims don't hold yet: The start page doesn't scroll sideways at 390 px (it's 980 px wide)",
+     "passed": true,
+     "round": 1,
+     "similarity": 79.66070413765209
+    },
+    "note": "Ready: about 80% like the original, 2 of 3 claims hold.",
+    "project": "{project}",
+    "queued": null,
+    "running": false,
+    "status": "ready",
+    "status_label": "Ready",
+    "waiting": 0
+   },
+   "show": {
+    "app_folder": "{project}/app",
+    "checks": [
+     {
+      "artifacts": [
+       "checks/round-1/screenshot-1440.png",
+       "checks/round-1/screenshot-768.png",
+       "checks/round-1/screenshot-390.png"
+      ],
+      "at_ms": 1796671641768,
+      "check": "web-visual",
+      "claims": [
+       {
+        "passed": true,
+        "title": "The start page doesn't scroll sideways at 1440 px"
+       },
+       {
+        "passed": true,
+        "title": "The start page doesn't scroll sideways at 768 px"
+       },
+       {
+        "detail": "it's 980 px wide",
+        "passed": false,
+        "title": "The start page doesn't scroll sideways at 390 px"
+       }
+      ],
+      "note": "1440 px: 89% alike (layout 93%, detail 85%; page height 900 vs 900 px); 768 px: 82% alike (layout 87%, detail 76%; page height 900 vs 900 px); 390 px: 68% alike (layout 80%, detail 56%; page height 935 vs 2262 px); text 11% alike; missing words: de, des, documentation, est, service, un, для, не, agit, al, and, autorisation; text sizes the original uses that the build doesn't: 14px; spacing the original uses that the build doesn't: 14px, 225px, -44px; at 390 px: the page scrolls sideways (980 px wide); the page language isn't set (the original's is en) | 1 of 3 claims don't hold yet: The start page doesn't scroll sideways at 390 px (it's 980 px wide)",
+      "passed": true,
+      "round": 1,
+      "similarity": 79.66070413765209
+     }
+    ],
+    "conversation": {
+     "items": [
+      {
+       "User": "A copy of this page"
+      },
+      {
+       "Step": {
+        "step": "study",
+        "text": "Opening https://example.com in a private browser…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_site_open",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Step": {
+        "step": "study",
+        "text": "Photographing the page and reading its layout…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_site_capture",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Step": {
+        "step": "study",
+        "text": "Opening its menus, pop-ups and tabs…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_page_states_capture",
+          true
+         ],
+         [
+          "web_page_states_capture",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Step": {
+        "step": "build",
+        "text": "Getting the builder ready…"
+       }
+      },
+      {
+       "Step": {
+        "step": "build",
+        "text": "Building the first version…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [
+         "Asking Claude Code…"
+        ],
+        "tools": []
+       }
+      },
+      {
+       "Ask": {
+        "answer": "Near-white",
+        "request": {
+         "action": null,
+         "allow_text": true,
+         "choices": [
+          "Near-white",
+          "Blue"
+         ],
+         "created_ms": 1796671634000,
+         "detail": "The original uses a near-white box.",
+         "id": "1796671634000-95177-0",
+         "kind": "question",
+         "title": "Which colour should the box be?"
+        }
+       }
+      },
+      {
+       "Agent": {
+        "streaming": false,
+        "text": "I built the page in index.html."
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "Write",
+          true
+         ]
+        ]
+       }
+      },
+      {
+       "Step": {
+        "step": "check",
+        "text": "Checking the build against the original…"
+       }
+      },
+      {
+       "Step": {
+        "step": "check",
+        "text": "Checking the build (1 of 1): web-visual…"
+       }
+      },
+      {
+       "Work": {
+        "notes": [],
+        "tools": [
+         [
+          "web_site_open",
+          true
+         ],
+         [
+          "web_site_capture",
+          true
+         ]
+        ]
+       }
+      }
+     ],
+     "offset": 0,
+     "total": 16
+    },
+    "folder": "{project}",
+    "last_check": {
+     "artifacts": [
+      "checks/round-1/screenshot-1440.png",
+      "checks/round-1/screenshot-768.png",
+      "checks/round-1/screenshot-390.png"
+     ],
+     "at_ms": 1796671641768,
+     "check": "web-visual",
+     "claims": [
+      {
+       "passed": true,
+       "title": "The start page doesn't scroll sideways at 1440 px"
+      },
+      {
+       "passed": true,
+       "title": "The start page doesn't scroll sideways at 768 px"
+      },
+      {
+       "detail": "it's 980 px wide",
+       "passed": false,
+       "title": "The start page doesn't scroll sideways at 390 px"
+      }
+     ],
+     "note": "1440 px: 89% alike (layout 93%, detail 85%; page height 900 vs 900 px); 768 px: 82% alike (layout 87%, detail 76%; page height 900 vs 900 px); 390 px: 68% alike (layout 80%, detail 56%; page height 935 vs 2262 px); text 11% alike; missing words: de, des, documentation, est, service, un, для, не, agit, al, and, autorisation; text sizes the original uses that the build doesn't: 14px; spacing the original uses that the build doesn't: 14px, 225px, -44px; at 390 px: the page scrolls sideways (980 px wide); the page language isn't set (the original's is en) | 1 of 3 claims don't hold yet: The start page doesn't scroll sideways at 390 px (it's 980 px wide)",
+     "passed": true,
+     "round": 1,
+     "similarity": 79.66070413765209
+    },
+    "last_reply": "I built the page in index.html.",
+    "name": "example.com",
+    "note": "Checking the build against the original…",
+    "questions": [],
+    "request": "A copy of this page",
+    "stack": "Builder's choice",
+    "status": "checking",
+    "status_label": "Checking",
+    "target": {
+     "kind": "website",
+     "url": "https://example.com"
+    },
+    "updated_ms": 1796671636787,
+    "usage": {
+     "api_billed_usd": 0,
+     "cost_usd": 0.01,
+     "input_tokens": 10,
+     "output_tokens": 20,
+     "priced": true,
+     "version": 1,
+     "work_ms": 52197
+    },
+    "waiting": 0
+   }
+  }
+ ],
+ "activity": [
+  "--- Craft Anything 0.6.1: a run started 2026-12-07 19:26:39 UTC ---",
+  "19:26:39 stage Opening https://example.com in a private browser…",
+  "19:26:39 start web site open",
+  "19:27:03 done  web site open (23 s)",
+  "19:27:03 stage Photographing the page and reading its layout…",
+  "19:27:03 start web site capture",
+  "19:27:13 done  web site capture (10 s)",
+  "19:27:13 stage Opening its menus, pop-ups and tabs…",
+  "19:27:13 start web page states capture",
+  "19:27:14 done  web page states capture",
+  "19:27:14 start web page states capture",
+  "19:27:14 done  web page states capture",
+  "19:27:14 stage Getting the builder ready…",
+  "19:27:14 stage Building the first version…",
+  "19:27:14 note  Asking Claude Code…",
+  "19:27:14 note  Waiting for your answer: Which colour should the box be?",
+  "19:27:16 out   fake claude got: {choice:Near-white,text:null,allow:null,always:false}",
+  "19:27:16 out   fake claude cwd={project} args=-p --output-format stream-json --verbose --append-system-prompt You work inside Craft Anything for a person who doesn't code. The message below is your task.",
+  "19:27:16 out   --model claude-opus-5-5 --tools Bash,PowerShell,Read,Write,Edit,MultiEdit,Glob,Grep,TodoWrite,NotebookEdit --permission-prompt-tool mcp__craft-anything__core_action_approve --disallowedTools AskUserQuestion --settings {\"hooks\":{\"PostToolUse\":[{\"hooks\":[{\"command\":\"\\\"/usr/local/bin/craft-anything-cli\\\" builder-notes \\\"{project}/inbox/notes\\\"\",\"timeout\":10,\"type\":\"command\"}],\"matcher\":\"*\"}]}} --strict-mcp-config --mcp-config {\"mcpServers\":{\"craft-anything\":{\"args\":[\"mcp\",\"--project\",\"/work/…",
+  "19:27:16 said  I built the page in index.html.",
+  "19:27:16 start Writing index.html",
+  "19:27:16 done  Writing index.html: ok",
+  "19:27:16 note  The builder's turn ended (10 tokens in, 20 out)",
+  "19:27:16 stage Checking the build against the original…",
+  "19:27:16 stage Checking the build (1 of 1): web-visual…",
+  "19:27:16 note  Preview at http://127.0.0.1:62391/",
+  "19:27:16 start web site open",
+  "19:27:18 done  web site open (1 s)",
+  "19:27:18 start web site capture",
+  "19:27:21 done  web site capture (3 s)",
+  "19:27:21 start web pixels compare",
+  "19:27:21 done  web pixels compare",
+  "19:27:21 start web pixels compare",
+  "19:27:21 done  web pixels compare",
+  "19:27:21 start web pixels compare",
+  "19:27:21 done  web pixels compare",
+  "19:27:21 done  Check web-visual: 1440 px: 89% alike (layout 93%, detail 85%; page height 900 vs 900 px); 768 px: 82% alike (layout 87%, detail 76%; page height 900 vs 900 px); 390 px: 68% alike (layout 80%, detail 56%; page height 935 vs 2262 px); text 11% alike; missing words: de, des, documentation, est, service, un, для, не, agit, al, and, autorisation; text sizes the original uses that the build doesn't: 14px; spacing the original uses that the build doesn't: 14px, 225px, -44px; at 390 px: the page scrolls sideways (980 px wide); the page language isn't set (the original's is en) | 1 of 3 claims don't ho…",
+  "19:27:21 note  Preview at http://127.0.0.1:62391/",
+  "19:27:21 stage Ready: about 80% like the original, 2 of 3 claims hold."
+ ]
+}

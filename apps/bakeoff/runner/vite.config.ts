@@ -1,6 +1,6 @@
 // The Bakeoff runner as one file, dist/bakeoff-runner.mjs, with the appOS CLI's sign-in and MCP client in it and the
-// sandbox (Dockerfile, sandbox.sh, collect.mjs) as text, so it runs on its own (`pnpm bakeoff:runner`; runner.ts says
-// how). Node's own modules stay imports.
+// sandbox (Dockerfile, firewall.sh, sandbox.sh, craft.sh and the scripts it runs in containers) as text, so it runs on
+// its own (`pnpm bakeoff:runner`; runner.ts says how). Node's own modules stay imports.
 import { defineConfig } from "vite";
 
 export default defineConfig({

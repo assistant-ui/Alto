@@ -5,7 +5,9 @@
 //   - a convert run (Play) starts from the files of the run it converts (seed.mjs), so that run is its base, and the
 //     diff is exactly what its agent changed;
 //   - a build run starts from an empty repository, so against that every file is added. Run on a prompt that ran before
-//     (Run again), its base is the last run of the same prompt that finished: what this attempt did differently.
+//     (Run again), its base is the last run of the same prompt that finished: what this attempt did differently;
+//   - a craft run starts from an empty repository too, and Run again's base is the last craft run of the same request
+//     and target, never a build run of the same words.
 import { lineCounts } from "appos-ui/diff-counts";
 import type { File, Run } from "../backend/src/store";
 
@@ -15,7 +17,8 @@ export type Base = number | "empty";
 /** The base a run is compared with when none is picked, as the top of this file says. */
 export function defaultBase(run: Run, runs: readonly Run[]): Base {
   if (run.from !== undefined) return run.from;
-  const last = runs.filter((r) => r.id < run.id && r.from === undefined && r.status === "done" && r.prompt === run.prompt).sort((a, b) => b.id - a.id)[0];
+  const sameJob = (r: Run) => !r.craft === !run.craft && r.craft?.target === run.craft?.target;
+  const last = runs.filter((r) => r.id < run.id && r.from === undefined && sameJob(r) && r.status === "done" && r.prompt === run.prompt).sort((a, b) => b.id - a.id)[0];
   return last ? last.id : "empty";
 }
 

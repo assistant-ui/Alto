@@ -4,23 +4,26 @@
 // of the owner's (runner/runner.ts) takes each queued run. Drawn with appos-ui; code in color with appos-ui/highlight;
 // a run's output is its agent's trace drawn with atif-ui (trace.tsx), or for a run without one (before build 10), its
 // log as a conversation drawn with assistant-ui (output.tsx). A run's files show against a base (compare.ts): the run
-// it started from or last ran its prompt, or the empty repository (files.tsx).
+// it started from or last ran its prompt, or the empty repository (files.tsx). A craft run (Craft Anything rebuilding a
+// web address) shows its steps, questions and checks too (craft.tsx), and opens the app it made.
 //
 // The app's name is manifest.json's (NAME below): the page says nothing else. Its id, bakeoff, stays.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "appos-client";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, PANEL, SEGMENT, SEGMENT_ON, SEGMENTS, cn } from "appos-ui";
-import { ArrowUp, Bot, ChevronDown, ChevronLeft, Clock, Cpu, FileCode, Gamepad2, Gauge, LoaderCircle, MessageSquare, Play as PlayIcon, RotateCcw, Server } from "lucide-react";
+import { AppWindow, ArrowUp, Bot, ChevronDown, ChevronLeft, Clock, Cloud, Cpu, FileCode, Gamepad2, Gauge, Globe, Hammer, Laptop, LoaderCircle, MessageSquare, Play as PlayIcon, RotateCcw, ScanSearch, Server, ShieldCheck } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import manifest from "../manifest.json";
+import { MODES, PLACES, type Mode, type Place as RunsOn } from "../backend/src/craft";
 import { DETAIL_PROTOCOL, type Commands, type State } from "../backend/src/host";
 import { AGENTS, EFFORTS, MODELS, defaultModel, type Agent, type Detail, type Run } from "../backend/src/store";
 import { baseOfQuery, defaultBase, type Base } from "./compare";
+import { CraftPanel } from "./craft";
 import { EMPTY, Files } from "./files";
-import { ago, plural, size, titleOf, took } from "./words";
+import { ago, errorText, hostOf, makerOf, plural, size, titleOf, took } from "./words";
 
 /** The output's code (assistant-ui and Markdown), loaded when a run's output is first shown. */
 const Output = lazy(() => import("./output").then((m) => ({ default: m.Output })));
@@ -30,7 +33,6 @@ const Trace = lazy(() => import("./trace").then((m) => ({ default: m.Trace })));
 const NAME = manifest.name;
 document.title = NAME;
 
-const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 type Client = ReturnType<typeof useStatewire<State | undefined, Commands>>;
 
 // --- Where the page is: / the runs, /runs/<id> one run (/runs/<id>/output its output), and ?base= the run's files are
@@ -98,29 +100,54 @@ function Status({ run }: { run: Run }) {
   );
 }
 
-/** A run's facts in a row: its status, agent, runner, time taken and age. */
+/** A craft run's mode and where it runs, each with its icon: the composer's pickers and a run's facts show them. */
+const MODE_ICONS: Record<Mode, typeof Bot> = { clean: ShieldCheck, deep: ScanSearch };
+const PLACE_ICONS: Record<RunsOn, typeof Bot> = { local: Laptop, cloud: Cloud };
+
+/** A run's facts in a row: its status, agent (a craft run: Craft Anything, its mode and where it runs), runner, time taken and age. */
 function Facts({ run }: { run: Run }) {
   // A running run's time is in its status.
   const end = run.finished;
   const fact = "inline-flex items-center gap-1 [&_svg]:size-3.5 [&_svg]:shrink-0";
+  const ModeIcon = MODE_ICONS[run.craft?.mode ?? "clean"];
+  const Where = PLACE_ICONS[run.on ?? "local"];
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-meta text-muted-foreground">
       <Status run={run} />
-      <span className={fact}>
-        <Bot aria-hidden />
-        {AGENTS[run.agent]}
-      </span>
-      {run.model && (
-        <span className={fact}>
-          <Cpu aria-hidden />
-          {run.model}
-        </span>
-      )}
-      {run.effort && (
-        <span className={fact}>
-          <Gauge aria-hidden />
-          {`${run.effort} effort`}
-        </span>
+      {run.craft ? (
+        <>
+          <span className={fact}>
+            <Hammer aria-hidden />
+            {makerOf(run)}
+          </span>
+          <span className={fact}>
+            <ModeIcon aria-hidden />
+            {MODES[run.craft.mode]}
+          </span>
+          <span className={fact}>
+            <Where aria-hidden />
+            {PLACES[run.on ?? "local"]}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className={fact}>
+            <Bot aria-hidden />
+            {AGENTS[run.agent]}
+          </span>
+          {run.model && (
+            <span className={fact}>
+              <Cpu aria-hidden />
+              {run.model}
+            </span>
+          )}
+          {run.effort && (
+            <span className={fact}>
+              <Gauge aria-hidden />
+              {`${run.effort} effort`}
+            </span>
+          )}
+        </>
       )}
       {run.runner && (
         <span className={fact}>
@@ -182,7 +209,14 @@ function Picker({ label, icon: Icon, value, options, onPick }: { label: string; 
 const offeredAgents = (said: readonly Agent[] | undefined): Partial<Record<Agent, string>> =>
   Object.fromEntries((said?.length ? said : (["claude-code"] as const)).filter((a) => a in AGENTS).map((a) => [a, AGENTS[a]]));
 
-/** The composer: the prompt, growing with it, and under it the agent, model and effort pickers and the send button. */
+/** The composer's jobs: an agent building from the prompt, or Craft Anything rebuilding a web address from it. */
+type Job = "build" | "craft";
+const JOBS: Record<Job, { label: string; icon: typeof Bot }> = { build: { label: "Build", icon: Bot }, craft: { label: "Craft", icon: Hammer } };
+
+/**
+ * The composer: the job, the prompt, growing with it, and under it the agent, model and effort pickers (for a craft
+ * run, a web address to study, the mode and where it runs) and the send button.
+ */
 function NewRun({ client, from }: { client: Client; from?: Run }) {
   const offered = offeredAgents(client.state?.agents);
   const first = (from && from.agent in offered ? from.agent : (Object.keys(offered)[0] as Agent)) ?? "claude-code";
@@ -191,6 +225,10 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
   const [agent, setAgent] = useState<Agent>(first);
   const [model, setModel] = useState(same ? askedOf(from!) : defaultModel(first));
   const [effort, setEffort] = useState(same && from?.effort ? from.effort : EFFORTS[first].default);
+  const [job, setJob] = useState<Job>(from?.craft ? "craft" : "build");
+  const [target, setTarget] = useState(from?.craft?.target ?? "");
+  const [mode, setMode] = useState<Mode>(from?.craft?.mode ?? "clean");
+  const [on, setOn] = useState<RunsOn>(from?.on ?? "local");
   const [problem, setProblem] = useState<string>();
   const box = useRef<HTMLTextAreaElement>(null);
   // As tall as its text, up to a cap where it scrolls.
@@ -204,18 +242,28 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
   function start(e: FormEvent) {
     e.preventDefault();
     if (!ready) return;
-    client.commands.start(prompt, agent, model, effort).then(
+    // A bare host (example.com) is taken as https, as an address bar takes it.
+    const address = target.trim() && !/^[a-z][\w+.-]*:\/\//i.test(target.trim()) ? `https://${target.trim()}` : target.trim();
+    (job === "craft" ? client.commands.craft(prompt, address || undefined, mode, on) : client.commands.start(prompt, agent, model, effort)).then(
       ({ id }) => go({ run: id }),
       (err: unknown) => setProblem(errorText(err)),
     );
   }
   return (
     <form aria-label="New run" className="flex flex-col gap-3 py-4" onSubmit={start}>
+      <div role="group" aria-label="Job" className={cn(SEGMENTS, "w-fit")}>
+        {Object.entries(JOBS).map(([id, { label, icon: Icon }]) => (
+          <button key={id} type="button" aria-pressed={job === id} className={cn(SEGMENT, "inline-flex items-center gap-1.5", job === id && SEGMENT_ON)} onClick={() => setJob(id as Job)}>
+            <Icon aria-hidden className="size-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
       <div className="flex cursor-text flex-col rounded-bubble border border-foreground/[0.12] bg-background shadow-xs transition-[border-color,box-shadow] focus-within:border-foreground/25 focus-within:shadow-sm dark:bg-foreground/[0.04]" onClick={(e) => e.target === e.currentTarget && box.current?.focus()}>
         <textarea
           ref={box}
           aria-label="Prompt"
-          placeholder="What should the agent build?"
+          placeholder={job === "craft" ? "What should Craft Anything make?" : "What should the agent build?"}
           value={prompt}
           rows={2}
           className="max-h-[40vh] min-h-16 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-message outline-none placeholder:text-muted-foreground"
@@ -224,22 +272,56 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) start(e);
           }}
         />
+        {job === "craft" && (
+          <label className="mx-2 mt-1 flex items-center gap-2 rounded-control bg-foreground/[0.04] px-2.5">
+            <Globe aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <input aria-label="Web address" inputMode="url" autoComplete="url" placeholder="Web address to study (optional)" value={target} className="h-8 min-w-0 flex-1 bg-transparent text-meta outline-none placeholder:text-muted-foreground" onChange={(e) => setTarget(e.target.value)} />
+          </label>
+        )}
         <div className="flex items-end gap-0.5 px-2 pb-2">
           <div className="flex min-w-0 flex-wrap items-center gap-0.5">
-            <Picker
-              label="Agent"
-              icon={Bot}
-              value={agent}
-              options={offered}
-              onPick={(id) => {
-                const next = id as Agent;
-                setAgent(next);
-                setModel(defaultModel(next));
-                setEffort(EFFORTS[next].default);
-              }}
-            />
-            <Picker label="Model" icon={Cpu} value={model} options={MODELS[agent]} onPick={setModel} />
-            <Picker label="Effort" icon={Gauge} value={effort} options={Object.fromEntries(EFFORTS[agent].levels.map((l) => [l, `${l[0]!.toUpperCase()}${l.slice(1)} effort`]))} onPick={setEffort} />
+            {job === "craft" ? (
+              // Deep reads the target's own code, so it runs only on this computer: picking one gives up the other.
+              <>
+                <Picker
+                  label="Mode"
+                  icon={MODE_ICONS[mode]}
+                  value={mode}
+                  options={MODES}
+                  onPick={(m) => {
+                    setMode(m as Mode);
+                    if (m === "deep") setOn("local");
+                  }}
+                />
+                <Picker
+                  label="Run on"
+                  icon={PLACE_ICONS[on]}
+                  value={on}
+                  options={PLACES}
+                  onPick={(p) => {
+                    setOn(p as RunsOn);
+                    if (p === "cloud") setMode("clean");
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                <Picker
+                  label="Agent"
+                  icon={Bot}
+                  value={agent}
+                  options={offered}
+                  onPick={(id) => {
+                    const next = id as Agent;
+                    setAgent(next);
+                    setModel(defaultModel(next));
+                    setEffort(EFFORTS[next].default);
+                  }}
+                />
+                <Picker label="Model" icon={Cpu} value={model} options={MODELS[agent]} onPick={setModel} />
+                <Picker label="Effort" icon={Gauge} value={effort} options={Object.fromEntries(EFFORTS[agent].levels.map((l) => [l, `${l[0]!.toUpperCase()}${l.slice(1)} effort`]))} onPick={setEffort} />
+              </>
+            )}
           </div>
           <span className="flex-1" />
           <button
@@ -254,7 +336,7 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
         </div>
       </div>
       {problem && <p className="px-1 text-meta text-destructive">{problem}</p>}
-      {!prompt && (
+      {!prompt && job === "build" && (
         <ul aria-label="Examples" className="flex flex-wrap gap-2">
           {EXAMPLES.map((text) => (
             <li key={text}>
@@ -287,7 +369,8 @@ function Runs({ client, runs }: { client: Client; runs: Run[] }) {
               <span className="line-clamp-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{titleOf(run)}</span>
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground">
                 <Status run={run} />
-                <span>{AGENTS[run.agent]}</span>
+                <span>{makerOf(run)}</span>
+                {run.craft?.target && <span>{hostOf(run.craft.target)}</span>}
                 {run.model && <span>{run.model}</span>}
                 {run.status === "done" || run.status === "failed" ? <span>{`${plural(run.files, "file")}, ${plural(run.lines, "line")}`}</span> : null}
                 <span>{ago(run.created)}</span>
@@ -331,13 +414,13 @@ async function install(worker: LiveWorker, run: Run): Promise<void> {
 }
 
 /**
- * The run's Play button. A finished run: Play starts its convert run, or follows it while it goes, or installs the app
- * it made. A convert run: plays its app once it has one.
+ * The run's Play button. A finished build run: Play starts its convert run, or follows it while it goes, or installs
+ * the app it made. A convert run: plays its app once it has one. A craft run made its own app: Open installs it.
  */
 function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorker; run: Run; runs: Run[] }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const made = run.from === undefined ? conversionOf(run, runs) : run;
+  const made = run.from === undefined && !run.craft ? conversionOf(run, runs) : run;
   if (run.status !== "done") return null;
   const act = (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -358,7 +441,7 @@ function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorke
       </Button>
     );
   }
-  if (run.from !== undefined && !run.app) return null;
+  if (made === run && !run.app) return null;
   return (
     <span className="flex items-center gap-2">
       {problem && <span className="hidden max-w-64 truncate text-meta text-destructive sm:inline" title={problem}>{problem}</span>}
@@ -368,16 +451,16 @@ function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorke
         title={made?.app ? `Install ${made.app.name} in appOS and open it` : "Have an agent make this an appOS app you can play"}
         onClick={() => act(async () => (made?.app ? install(worker, made) : go({ run: (await client.commands.play(run.id)).id, output: true })))}
       >
-        {busy ? <LoaderCircle className="animate-spin" /> : <PlayIcon aria-hidden />}
-        Play
+        {busy ? <LoaderCircle className="animate-spin" /> : run.craft ? <AppWindow aria-hidden /> : <PlayIcon aria-hidden />}
+        {run.craft ? "Open" : "Play"}
       </Button>
     </span>
   );
 }
 
-/** Where a run and its convert run point at each other. */
+/** Where a build run and its convert run point at each other. */
 function Related({ run, runs }: { run: Run; runs: Run[] }) {
-  const made = run.from === undefined ? conversionOf(run, runs) : undefined;
+  const made = run.from === undefined && !run.craft ? conversionOf(run, runs) : undefined;
   if (run.from === undefined && !made) return null;
   const link = "font-medium text-foreground underline decoration-foreground/20 underline-offset-2 hover:decoration-foreground/60";
   return (
@@ -400,7 +483,7 @@ function Related({ run, runs }: { run: Run; runs: Run[] }) {
   );
 }
 
-function RunPage({ client, run, runs, output, picked, again }: { client: Client; run: Run; runs: Run[]; output: boolean; picked?: Base; again: boolean }) {
+function RunPage({ client, worker, run, runs, output, picked, again }: { client: Client; worker: LiveWorker; run: Run; runs: Run[]; output: boolean; picked?: Base; again: boolean }) {
   const detail = useDetail(client, run.id);
   // The base asked for in the URL, if it's one there is; else the run's default.
   const asked = picked === "empty" || runs.some((r) => r.id === picked && r.id !== run.id) ? picked : undefined;
@@ -417,7 +500,15 @@ function RunPage({ client, run, runs, output, picked, again }: { client: Client;
     <>
       <section aria-label="Prompt" className={cn(PANEL, "mt-4 flex flex-col gap-3")}>
         {run.from === undefined ? (
-          <p className="text-message whitespace-pre-wrap [overflow-wrap:anywhere]">{run.prompt}</p>
+          <>
+            <p className="text-message whitespace-pre-wrap [overflow-wrap:anywhere]">{run.prompt}</p>
+            {run.craft?.target && (
+              <a href={run.craft.target} target="_blank" rel="noopener noreferrer" className="flex w-fit max-w-full items-center gap-1.5 text-meta text-muted-foreground underline decoration-foreground/20 underline-offset-2 hover:text-foreground hover:decoration-foreground/60">
+                <Globe aria-hidden className="size-3.5 shrink-0" />
+                <span className="truncate">{run.craft.target.replace(/^https?:\/\//, "")}</span>
+              </a>
+            )}
+          </>
         ) : (
           <details className="group">
             <summary className="cursor-pointer list-none text-message marker:hidden [&::-webkit-details-marker]:hidden">
@@ -432,6 +523,7 @@ function RunPage({ client, run, runs, output, picked, again }: { client: Client;
         {run.error && <p className="text-meta text-destructive">{run.error}</p>}
       </section>
       {again && <NewRun client={client} from={run} />}
+      {run.craft && <CraftPanel run={run} progress={detail?.craft} loading={!detail} worker={worker} answer={(card, answer) => client.commands.answer(run.id, card, answer)} />}
       <nav aria-label="Show" className={cn(SEGMENTS, "mt-5 w-fit")}>
         {tabs.map(({ label, icon: Icon, on, count }) => (
           <button key={label} type="button" aria-pressed={output === on} className={cn(SEGMENT, "inline-flex items-center gap-1.5", output === on && SEGMENT_ON)} onClick={() => go({ run: run.id, output: on, base: asked })}>
@@ -500,7 +592,7 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
         ) : place.run === undefined ? (
           <Runs client={client} runs={runs} />
         ) : run ? (
-          <RunPage client={client} run={run} runs={runs} output={!!place.output} picked={place.base} again={again} />
+          <RunPage client={client} worker={worker} run={run} runs={runs} output={!!place.output} picked={place.base} again={again} />
         ) : (
           <p className="py-10 text-center text-muted-foreground">No such run.</p>
         )}

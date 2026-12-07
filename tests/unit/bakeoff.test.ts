@@ -5,20 +5,16 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { pathToFileURL } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { StatewireClient } from "statewire";
-import { StatewireHttp } from "statewire/http";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { backendModules } from "../../cloud/runtime";
-import type { Commands, State } from "../../apps/bakeoff/backend/src/host";
-import type { Detail, File as RunFile, Run } from "../../apps/bakeoff/backend/src/store";
+import type { File as RunFile, Run } from "../../apps/bakeoff/backend/src/store";
 import { Bakeoff as RunnerFile, Refused, antigravityParser, antigravitySecrets, copyRuns, entriesOf, redactor, sendFiles, sendLog, sendTrace, type Built, type Traced } from "../../apps/bakeoff/runner/runner";
 import { kitFiles } from "../../apps/bakeoff/runner/kit";
 import { baseOfQuery, compare, defaultBase, totals } from "../../apps/bakeoff/src/compare";
 import { traceDocument } from "../../apps/bakeoff/src/trace";
+import { PAGE, agent, agentOf, bakeoff, call, cleanups, detail, dir, memoryBlobs, ok, page, repo } from "./bakeoff-harness";
 import { atifActionKey, atifLineage } from "../../packages/atif-ui/src/atif-ui/atif";
 
 vi.mock("cloudflare:workers", () => ({
@@ -29,80 +25,10 @@ vi.mock("cloudflare:workers", () => ({
     ) {}
   },
 }));
-const repo = resolve(import.meta.dirname, "../..");
-const dir = mkdtempSync(join(tmpdir(), "bakeoff-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const source = `export { Bakeoff } from ${JSON.stringify(join(repo, "apps/bakeoff/backend/src/index.ts"))};`;
-for (const [name, mod] of Object.entries(backendModules(source, ["Bakeoff"]))) writeFileSync(join(dir, name), mod.js);
-type Bare = typeof import("../../apps/bakeoff/backend/src/index").Bakeoff;
-const { Bakeoff } = (await import(/* @vite-ignore */ pathToFileURL(join(dir, "appos.js")).href)) as { Bakeoff: Bare };
-type File = InstanceType<Bare>;
-
-const SHELL = "https://appos.example";
-/** A host's blob storage, in memory: each blob its parts. */
-function memoryBlobs() {
-  const blobs = new Map<string, Uint8Array[]>();
-  const info = (key: string) => {
-    const parts = blobs.get(key);
-    return parts && { key, size: parts.reduce((n, p) => n + p.length, 0), type: "application/octet-stream", parts: parts.length, at: 0 };
-  };
-  return {
-    blobs,
-    async blobPut(key: string, bytes: ArrayBuffer, options: { append?: boolean }) {
-      blobs.set(key, [...(options.append ? (blobs.get(key) ?? []) : []), new Uint8Array(bytes)]);
-      return info(key);
-    },
-    blobHead: async (key: string) => info(key) ?? null,
-    blobPart: async (key: string, n: number) => blobs.get(key)?.[n]?.slice().buffer ?? null,
-  };
-}
-
-function bakeoff(db = new DatabaseSync(":memory:"), platform: object = {}): File {
-  const sql = { exec: (query: string, ...bindings: unknown[]) => ({ toArray: () => db.prepare(query).all(...(bindings as never[])) as Record<string, unknown>[] }) };
-  const file = new Bakeoff({ storage: { sql } } as never, {} as never);
-  const info = { app: "did:web:appos.example:apps:bakeoff", owner: "simon", version: "1", instance: { className: "Bakeoff", name: "b1", owner: "simon" }, origins: [SHELL] };
-  (file as unknown as { __apposAttach(platform: object, info: object): boolean }).__apposAttach(platform, info);
-  return file;
-}
-
-const PAGE = { "x-appos-user": "simon", "x-appos-roles": "owner", origin: SHELL };
-const agentOf = (user: string, role: string) => ({ "x-appos-user": user, "x-appos-roles": role, "x-appos-via": "cli" });
-
-const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-function page(file: File) {
-  const client = new StatewireClient<State | undefined, Commands>({ transport: StatewireHttp({ url: "https://actor.local/sw", headers: PAGE, fetch: (url, init) => file.fetch(new Request(url, init)) }) });
-  cleanups.push(() => client.dispose());
-  return client;
-}
-
-async function agent(file: File, headers: Record<string, string>) {
-  const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation: { mode: "auto" } });
-  await client.connect(new StreamableHTTPClientTransport(new URL("https://actor.local/mcp"), { fetch: (url, init) => file.fetch(new Request(url, init)), requestInit: { headers } }));
-  cleanups.push(() => client.close());
-  return client;
-}
-
-type Result = { content: { type: string; text: string }[]; isError?: boolean; structuredContent?: any };
-const call = async (client: Client, name: string, args: Record<string, unknown> = {}) => (await client.callTool({ name, arguments: args })) as Result;
-const ok = async (client: Client, name: string, args: Record<string, unknown> = {}) => {
-  const r = await call(client, name, args);
-  expect(r.isError, r.content[0]?.text).toBeFalsy();
-  return r.structuredContent;
-};
-
-/** The run's Detail document, once the page has it and it holds. */
-async function detail(p: StatewireClient<State | undefined, Commands>, id: number, holds: (d: Detail) => boolean): Promise<Detail> {
-  for (let i = 0; i < 200; i++) {
-    const d = p.documents?.get("default", [String(id)]) as Detail | undefined;
-    if (d && holds(d)) return d;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error(`run ${id}'s document never held: ${JSON.stringify(p.documents?.get("default", [String(id)]))}`);
-}
 
 describe("Bakeoff", () => {
   it("queues a run on the page, a runner takes it, and the page follows its output and files", async () => {
@@ -448,7 +374,7 @@ describe("Bakeoff's runner", () => {
     // Nothing queued: the wait ends at its time with the same place.
     expect(await runner.queued(next, 300)).toBe(next);
   });
-  it("gives a convert run a kit whose packer has everything it imports", () => {
+  it("gives a convert or craft run a kit whose packer has everything it imports", () => {
     // appOS's CLI signs with the kit's src/lib/pack.ts (scripts/appos.mjs); a file it imports that the kit leaves out
     // fails every signing with ERR_MODULE_NOT_FOUND, as pack.ts's swbn/chunks.ts once did.
     const kit = kitFiles();

@@ -1,9 +1,12 @@
-// A convert run's app, packed and signed inside a container of its own (runner.ts starts it as `node`, with no network
-// and no token, the run's folder at /work and appOS's kit at /appos, both read-only). The agent left the built app in
-// /work/dist. A copy of it gets the manifest's identity cleared (no appos.did, update or channels: the app is signed
-// as the did:key of a key made here, for this run alone) and must say appos.network "none". Then appOS's own CLI
-// makes the key and signs the bundle, and the key goes with the container. It prints one JSON line,
-// { name, did, bundle } (the bundle base64), or exits 1 with why on stderr.
+// A convert or craft run's app, packed and signed inside a container of its own (runner.ts starts it as `node`, with no
+// network and no token, the run's folder at /work and appOS's kit at /appos, both read-only). A convert run's agent
+// left the built app in /work/dist. A craft run's is Craft Anything's app/ folder, mounted at /work, whose site is
+// where Craft Anything looks for it (dist/, build/ or out/, or app/ itself); argv[1] is JSON then, { craft: <the
+// app's name> }, and a site without a web app manifest gets one by that name. A copy of it gets the manifest's
+// identity cleared (no appos.did, update or channels: the app is signed as the did:key of a key made here, for this run
+// alone) and must say appos.network "none". Then appOS's own CLI makes the key and signs the bundle, and the key goes
+// with the container. It prints one JSON line, { name, did, bundle } (the bundle base64), or exits 1 with why on
+// stderr.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,14 +15,22 @@ const fail = (why) => {
   process.stderr.write(`${why}\n`);
   process.exit(1);
 };
-const dist = "/work/dist";
-if (!existsSync(join(dist, "index.html"))) fail("There's no built app: /work/dist/index.html is missing.");
+const { craft } = JSON.parse(process.argv[1] ?? "{}");
+const dist = craft === undefined ? "/work/dist" : ["/work/dist", "/work/build", "/work/out", "/work"].find((d) => existsSync(join(d, "index.html")));
+if (!dist || !existsSync(join(dist, "index.html"))) fail(`There's no built app: ${craft === undefined ? "/work/dist/index.html is missing" : "app/ has no index.html, in dist/, build/, out/ or itself"}.`);
 const app = "/tmp/app";
 // Links are followed: what they point at in this container is copied, nothing outside it.
 cpSync(dist, app, { recursive: true, dereference: true });
 
-const html = readFileSync(join(app, "index.html"), "utf8");
-const tag = (html.match(/<link\b[^>]*>/gi) ?? []).find((t) => /\brel\s*=\s*["']?manifest\b/i.test(t));
+let html = readFileSync(join(app, "index.html"), "utf8");
+let tag = (html.match(/<link\b[^>]*>/gi) ?? []).find((t) => /\brel\s*=\s*["']?manifest\b/i.test(t));
+if (!tag && craft !== undefined && !existsSync(join(app, "manifest.json"))) {
+  // Craft Anything builds a website, not an app: it gets the manifest an appOS app needs, linked from its page.
+  writeFileSync(join(app, "manifest.json"), JSON.stringify({ name: String(craft).slice(0, 100) || "App", start_url: "/", display: "standalone" }, null, 2));
+  tag = '<link rel="manifest" href="/manifest.json">';
+  html = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${tag}</head>`) : `${tag}\n${html}`;
+  writeFileSync(join(app, "index.html"), html);
+}
 const href = tag && /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
 const manifestPath = href && !/^[a-z]+:/i.test(href) ? resolve(app, `.${href.startsWith("/") ? "" : "/"}${href.replace(/[?#].*$/, "")}`) : join(app, "manifest.json");
 if (!manifestPath.startsWith(`${app}/`) || !existsSync(manifestPath)) fail("The built app has no web app manifest (a <link rel=\"manifest\"> in index.html, or manifest.json).");

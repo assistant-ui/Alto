@@ -7,6 +7,11 @@
 // A run also keeps its trace: the agent's own session files as the agent wrote them (Claude Code's
 // ~/.claude/projects, Antigravity's brain/), sent as they grow. The page reads them as ATIF with packages/atif, as
 // Tracelake does, and draws them with atif-ui. Runs before build 10 have none.
+//
+// A craft run (build 11, craft.ts) is Craft Anything rebuilding a target from the prompt: it keeps its job, where it
+// runs (a runner of the owner's, or appOS's in the cloud) and its progress: Craft Anything's steps, questions and
+// checks.
+import type { Craft, Place, Progress } from "./craft.ts";
 
 export const AGENTS = { "claude-code": "Claude Code", antigravity: "Antigravity" } as const;
 export type Agent = keyof typeof AGENTS;
@@ -36,12 +41,14 @@ export const isEffort = (agent: Agent, effort: unknown): effort is string => typ
 export type Status = "queued" | "running" | "done" | "failed";
 
 /**
- * What a run does: build, an agent on a prompt in an empty repository; or convert, an agent that makes another run's
- * output an appOS app (the run's Play), which the runner then packs and signs with a key made for it alone.
+ * What a run does: build, an agent on a prompt in an empty repository; convert, an agent that makes another run's
+ * output an appOS app (the run's Play), which the runner then packs and signs with a key made for it alone; or craft,
+ * Craft Anything rebuilding a target (craft.ts), whose app the runner packs and signs the same way.
  */
-export type Kind = "build" | "convert";
+export type Kind = "build" | "convert" | "craft";
+export const KINDS_OF_RUN: readonly Kind[] = ["build", "convert", "craft"];
 
-/** The app a convert run made: its name, its DID (a did:key of its own) and its bundle's size. Its bundle is the blob appKey(run). */
+/** The app a convert or craft run made: its name, its DID (a did:key of its own) and its bundle's size. Its bundle is the blob appKey(run). */
 export interface App {
   name: string;
   did: string;
@@ -72,8 +79,12 @@ export interface Run {
   lines: number;
   /** A convert run: the run whose output it makes an app (absent: a build run). */
   from?: number;
-  /** A convert run's app, once the runner has packed and signed it. */
+  /** A convert or craft run's app, once the runner has packed and signed it. */
   app?: App;
+  /** A craft run's job (absent: a build or convert run). */
+  craft?: Craft;
+  /** Where it runs; absent: on a runner of the owner's. */
+  on?: Place;
 }
 
 /**
@@ -127,12 +138,13 @@ export type TracePart = TraceChunk & { at: number };
 /** The converter (packages/atif's converters) that reads each agent's trace. */
 export const TRACE_CONVERTER: Record<Agent, string> = { "claude-code": "claude-code", antigravity: "antigravity-cli" };
 
-/** What a run's page shows beside its row: the output, the files, the commits and the trace. */
+/** What a run's page shows beside its row: the output, the files, the commits and the trace; and a craft run's progress. */
 export interface Detail {
   log: Entry[];
   files: File[];
   commits: Commit[];
   trace: TraceChunk[];
+  craft?: Progress;
 }
 
 /** What a run may hold. A runner cuts to these before it sends, and the file refuses past them. */
@@ -195,7 +207,11 @@ const runOf = (r: Record<string, unknown>): Run => ({
   lines: Number(r.lines),
   ...(r.source != null && { from: Number(r.source) }),
   ...(r.app != null && { app: JSON.parse(String(r.app)) as App }),
+  ...(r.craft != null && { craft: JSON.parse(String(r.craft)) as Craft }),
+  ...(r.place != null && { on: String(r.place) as Place }),
 });
+/** Which kind of run a row is, in SQL. */
+const KIND_SQL = "(CASE WHEN craft IS NOT NULL THEN 'craft' WHEN source IS NULL THEN 'build' ELSE 'convert' END)";
 
 export class Store {
   readonly #sql: Sql;
@@ -212,7 +228,8 @@ export class Store {
     // Build 5: a run's effort, and a tool call's title.
     // Build 7: a convert run's source (the run it converts) and its app.
     // Build 8: whether a run copied in from another file (copy) is still arriving.
-    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"]]) {
+    // Build 11: a craft run's job, where a run runs, and a craft run's progress.
+    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"]]) {
       try {
         sql(`ALTER TABLE ${table} ADD COLUMN ${column}`);
       } catch {
@@ -226,6 +243,20 @@ export class Store {
     // its length as JavaScript counts it (UTF-16 units, which add_trace's offsets are in; SQLite's length() counts code
     // points, one fewer for each emoji).
     sql(`CREATE TABLE IF NOT EXISTS trace (run INTEGER NOT NULL, seq INTEGER NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (run, seq))`);
+    // Build 11: the names of a craft run's images, whose bytes are blobs (craft.ts, imageKey).
+    sql(`CREATE TABLE IF NOT EXISTS images (run INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY (run, name))`);
+  }
+
+  /** Keeps `name` as one of the run's images, if it is one already or the run has fewer than `max`: whether it did. */
+  addImage(id: number, name: string, max: number): boolean {
+    if (this.hasImage(id, name)) return true;
+    if (Number(this.#sql(`SELECT count(*) AS n FROM images WHERE run = ?`, id)[0]!.n) >= max) return false;
+    this.#sql(`INSERT INTO images (run, name) VALUES (?, ?)`, id, name);
+    return true;
+  }
+
+  hasImage(id: number, name: string): boolean {
+    return this.#sql(`SELECT 1 FROM images WHERE run = ? AND name = ?`, id, name).length > 0;
   }
 
   /** The agents the runners heard from in the last RUNNER_TTL_MS run, in AGENTS' order. */
@@ -250,6 +281,22 @@ export class Store {
     return runOf(r!);
   }
 
+  /** A queued craft run: Craft Anything on the request, with its job, to run on `on`. Its builder is Claude Code. */
+  addCraft(prompt: string, craft: Craft, on: Place, now = Date.now()): Run {
+    const [r] = this.#sql(`INSERT INTO runs (prompt, agent, status, created, craft, place) VALUES (?, 'claude-code', 'queued', ?, ?, ?) RETURNING *`, prompt, now, JSON.stringify(craft), on === "local" ? null : on);
+    return runOf(r!);
+  }
+
+  /** A craft run's progress, as its runner last reported it. */
+  setProgress(id: number, progress: Progress): void {
+    this.#sql(`UPDATE runs SET progress = ? WHERE id = ?`, JSON.stringify(progress), id);
+  }
+
+  progress(id: number): Progress | undefined {
+    const [r] = this.#sql(`SELECT progress FROM runs WHERE id = ?`, id);
+    return r?.progress == null ? undefined : (JSON.parse(String(r.progress)) as Progress);
+  }
+
   /** The newest convert run of run `from` that hasn't failed. */
   conversion(from: number): Run | undefined {
     const [r] = this.#sql(`SELECT * FROM runs WHERE source = ? AND status != 'failed' ORDER BY id DESC LIMIT 1`, from);
@@ -269,25 +316,27 @@ export class Store {
   }
 
   /**
-   * The oldest queued run for one of `agents`, of one of `kinds`, now running on `runner`; first, the runs `runner`
-   * left running fail. The runner's agents are kept as what it runs (agents()).
+   * The oldest queued run for one of `agents`, of one of `kinds`, to run on `on`, now running on `runner`; first, the
+   * runs `runner` left running fail. The runner's agents are kept as what it runs (agents()).
    */
-  claim(runner: string, agents: readonly Agent[], kinds: readonly Kind[] = ["build"], now = Date.now()): { run?: Run; abandoned: Run[] } {
+  claim(runner: string, agents: readonly Agent[], kinds: readonly Kind[] = ["build"], on: Place = "local", now = Date.now()): { run?: Run; abandoned: Run[] } {
     this.#sql(`INSERT OR REPLACE INTO runners (name, agents, seen) VALUES (?, ?, ?)`, runner, JSON.stringify(agents), now);
     const abandoned = this.#sql(`UPDATE runs SET status = 'failed', finished = ?, error = 'The runner stopped during this run.' WHERE status = 'running' AND runner = ? RETURNING *`, now, runner).map(runOf);
     if (!agents.length) return { abandoned };
     const [r] = this.#sql(
-      `UPDATE runs SET status = 'running', started = ?, runner = ? WHERE id = (SELECT id FROM runs WHERE status = 'queued' AND agent IN (SELECT value FROM json_each(?)) AND (CASE WHEN source IS NULL THEN 'build' ELSE 'convert' END) IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 1) RETURNING *`,
+      `UPDATE runs SET status = 'running', started = ?, runner = ? WHERE id = (SELECT id FROM runs WHERE status = 'queued' AND agent IN (SELECT value FROM json_each(?)) AND ${KIND_SQL} IN (SELECT value FROM json_each(?)) AND coalesce(place, 'local') = ? ORDER BY id LIMIT 1) RETURNING *`,
       now,
       runner,
       JSON.stringify(agents),
       JSON.stringify(kinds),
+      on,
     );
     return { run: r && runOf(r), abandoned };
   }
 
   detail(id: number): Detail {
     const [r] = this.#sql(`SELECT commits FROM runs WHERE id = ?`, id);
+    const progress = this.progress(id);
     return {
       log: this.#sql(`SELECT kind, text, at, call, error, title FROM log WHERE run = ? ORDER BY seq`, id).map((e) => ({
         kind: String(e.kind) as Entry["kind"],
@@ -306,6 +355,7 @@ export class Store {
       })),
       commits: r ? (JSON.parse(String(r.commits)) as Commit[]) : [],
       trace: this.trace(id),
+      ...(progress && { craft: progress }),
     };
   }
 
@@ -353,8 +403,8 @@ export class Store {
    */
   copyIn(run: Run, commits: readonly Commit[]): Run {
     const [r] = this.#sql(
-      `INSERT INTO runs (id, prompt, agent, model, effort, status, created, started, finished, runner, error, commits, source, app, files, lines, copying)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING *`,
+      `INSERT INTO runs (id, prompt, agent, model, effort, status, created, started, finished, runner, error, commits, source, app, files, lines, craft, place, copying)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING *`,
       run.id,
       run.prompt,
       run.agent,
@@ -371,6 +421,8 @@ export class Store {
       run.app ? JSON.stringify(run.app) : null,
       run.files,
       run.lines,
+      run.craft ? JSON.stringify(run.craft) : null,
+      run.on && run.on !== "local" ? run.on : null,
     );
     return runOf(r!);
   }

@@ -8,10 +8,16 @@
 //   Tools      list {}                               anyone on the file: the runs
 //              get { id }                            anyone: one run with its output, files and commits
 //              start { prompt, agent?, model?, effort? }   owner, editor: queues a run; answers its id
+//              craft { request, target?, mode?, on? }   owner, editor: queues a craft run (craft.ts): Craft Anything
+//                                                    rebuilds the target from the request, on this computer's runner
+//                                                    or appOS's in the cloud; answers its id
+//              answer { id, card, choice?, text?, allow?, always? }   owner, editor: answers a craft run's card; its
+//                                                    runner hands the answer to Craft Anything at its next report
 //              play { id }                           owner, editor: a finished run's convert run, queued now if it
 //                                                    has none that hasn't failed; answers its id
-//              claim { runner, agents, kinds? }      owner, editor (a runner): the oldest queued run for its agents
-//                                                    and kinds (build unless it says convert too), now running
+//              claim { runner, agents, kinds?, on? }   owner, editor (a runner): the oldest queued run for its agents
+//                                                    and kinds (build unless it says convert or craft too) that runs
+//                                                    where it does (on: local unless it says cloud), now running
 //                                                    there, or none; the runs it left running fail first
 //              log { id, entries, model? }           the runner: the agent's output, as it comes: what it said, its
 //                                                    tool calls and their results, and notes; and the model the
@@ -22,9 +28,13 @@
 //              add_trace { id, parts }               the runner: the agent's own session files as they grow, each
 //                                                    part { path, at, text } the text at character `at` of that
 //                                                    file (0 starts it over), in batches under 1 MB
-//              add_app { id, part, data, app? }      the runner: a convert run's signed bundle, base64, part by part
-//                                                    (the first replaces, each next appends); with the last, app
-//                                                    { name, did }: the run's app, which its page can play
+//              add_app { id, part, data, app? }      the runner: a convert or craft run's signed bundle, base64, part
+//                                                    by part (the first replaces, each next appends); with the last,
+//                                                    app { name, did }: the run's app, which its page can play
+//              progress { id, status, label, step?, note?, questions, checks }   the runner: a craft run's progress
+//                                                    at each look; answers the cards' answers to hand Craft Anything
+//              add_image { id, name, part, data }    the runner: a picture a craft run's check took, base64, part by
+//                                                    part, served at /runs/<id>/images/<name>
 //              finish { id, status, commits, error? }   the runner: the run ends
 //              copy { id, run?, commits?, log?, files?, trace?, app?, end? }   the owner: a run of another file
 //                                                    of theirs, as it was there, in pieces under 1 MB: first the run
@@ -41,7 +51,8 @@ import { StatewireReject, getStateHost, useStatewireCommands, useStatewireState,
 import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
-import { AGENTS, EFFORTS, KINDS, LIMITS, MODELS, appKey, convertPrompt, defaultModel, isAgent, isEffort, isModel, type Agent, type Commit, type Detail, type Entry, type File, type Kind, type Run, type Store, type TraceChunk, type TracePart } from "./store";
+import { CRAFT_LIMITS, IMAGE_NAME, MODES, PLACES, STEPS, imageKey, imageType, isPlace, merge, refusal, type Answer, type Check, type Craft, type Mode, type Place, type Report } from "./craft";
+import { AGENTS, EFFORTS, KINDS, KINDS_OF_RUN, LIMITS, MODELS, appKey, convertPrompt, defaultModel, isAgent, isEffort, isModel, type Agent, type Commit, type Detail, type Entry, type File, type Kind, type Run, type Store, type TraceChunk, type TracePart } from "./store";
 
 /** runs: newest first. agents: what the runners heard from lately run (the page offers only those). */
 export type State = { runs: Run[]; agents: Agent[] };
@@ -49,7 +60,11 @@ export type Commands = {
   start(prompt: string, agent?: Agent, model?: string, effort?: string): { id: number };
   open(id: number): Record<string, never>;
   play(id: number): { id: number };
-  claim(runner: string, agents: Agent[], kinds?: Kind[]): { run: Run | null };
+  craft(request: string, target?: string, mode?: Mode, on?: Place): { id: number };
+  answer(id: number, card: string, answer: Answer): Record<string, never>;
+  claim(runner: string, agents: Agent[], kinds?: Kind[], on?: Place): { run: Run | null };
+  progress(id: number, report: Report): { answers: (Answer & { id: string })[] };
+  addImage(id: number, name: string, part: number, data: string): { size: number };
   addApp(id: number, part: number, data: string, app?: { name: string; did: string }): { size: number };
   log(id: number, entries: Omit<Entry, "at">[], model?: string): { entries: number };
   addFiles(id: number, files: File[], removed?: string[]): { files: number };
@@ -120,6 +135,8 @@ const RUN = {
     lines: { type: "integer" },
     from: { type: "integer" },
     app: { type: "object", properties: { name: { type: "string" }, did: { type: "string" }, size: { type: "integer" } } },
+    craft: { type: "object", properties: { target: { type: "string" }, mode: { type: "string", enum: Object.keys(MODES) } } },
+    on: { type: "string", enum: Object.keys(PLACES) },
   },
   required: ["id", "prompt", "agent", "status", "created", "files", "lines"],
 } as const;
@@ -222,15 +239,55 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     return { added, replaced };
   };
 
-  /** A part of run `id`'s app bundle, base64: the first replaces, each next appends. Answers its size so far. */
-  const putApp = async (id: number, part: unknown, data: unknown): Promise<number> => {
-    if (!Number.isSafeInteger(part) || (part as number) < 0 || (part as number) > LIMITS.app / ((LIMITS.appPart * 3) / 4)) reject("part counts from 0.", "bad-part");
+  /** A part of a blob, base64, of at most `max` bytes in all: the first replaces, each next appends. Answers its size so far. */
+  const putBlob = async (key: string, type: string, max: number, part: unknown, data: unknown): Promise<number> => {
+    if (!Number.isSafeInteger(part) || (part as number) < 0 || (part as number) > max / ((LIMITS.appPart * 3) / 4)) reject("part counts from 0.", "bad-part");
     if (typeof data !== "string" || data.length > LIMITS.appPart || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) reject(`data is base64 of at most ${LIMITS.appPart} characters.`, "bad-part");
-    const blobs = file.blobs() ?? reject("This host keeps no files for apps.", "no-blobs");
+    const blobs = file.blobs() ?? reject("This host keeps no files for runs.", "no-blobs");
     const bytes = Uint8Array.from(atob(data as string), (c) => c.charCodeAt(0));
-    const { size } = await blobs.put(appKey(id), bytes, { type: "application/octet-stream", append: (part as number) > 0 });
-    if (size > LIMITS.app) reject(`An app is at most ${LIMITS.app} bytes.`, "too-big");
+    const { size } = await blobs.put(key, bytes, { type, append: (part as number) > 0 });
+    if (size > max) reject(`It is at most ${max} bytes.`, "too-big");
     return size;
+  };
+  /** A part of run `id`'s app bundle. */
+  const putApp = (id: number, part: unknown, data: unknown) => putBlob(appKey(id), "application/octet-stream", LIMITS.app, part, data);
+
+  /** A runner's report on a craft run, checked: Craft Anything's state, its questions waiting and its checks. */
+  const cleanReport = (report: unknown): Report => {
+    if (!report || typeof report !== "object") return reject("A report is { status, label, step?, note?, questions, checks }.", "bad-report");
+    const r = report as Report;
+    const short = (v: unknown, what: string) => text(v, 100, what);
+    const long = (v: unknown, what: string) => text(v, CRAFT_LIMITS.text, what);
+    if (r.step !== undefined && !Object.hasOwn(STEPS, r.step)) reject(`A step is ${Object.keys(STEPS).join(", ")}.`, "bad-report");
+    if (!Array.isArray(r.questions) || r.questions.length > CRAFT_LIMITS.cards) reject(`questions is a list of at most ${CRAFT_LIMITS.cards}.`, "bad-report");
+    if (!Array.isArray(r.checks) || r.checks.length > CRAFT_LIMITS.checks) reject(`checks is a list of at most ${CRAFT_LIMITS.checks}.`, "bad-report");
+    const list = (v: unknown, max: number, what: string) => (Array.isArray(v) && v.length <= max ? (v as unknown[]) : reject(`${what} is a list of at most ${max}.`, "bad-report"));
+    return {
+      status: short(r.status, "A status"),
+      label: short(r.label, "A status's label"),
+      ...(r.step !== undefined && { step: r.step }),
+      ...(r.note !== undefined && { note: long(r.note, "A note") }),
+      questions: r.questions.map((q) => ({
+        id: typeof q?.id === "string" && /^[\w.-]{1,100}$/.test(q.id) ? q.id : reject("A question's id is letters, digits, dots and dashes.", "bad-report"),
+        kind: q.kind === "approval" ? ("approval" as const) : q.kind === "question" ? ("question" as const) : reject("A question's kind is question or approval.", "bad-report"),
+        title: long(q.title, "A question's title"),
+        ...(q.detail !== undefined && { detail: long(q.detail, "A question's detail") }),
+        choices: list(q.choices, CRAFT_LIMITS.choices, "A question's choices").map((c) => short(c, "A choice")),
+        text: q.text === true,
+      })),
+      checks: r.checks.map((c): Check => ({
+        round: whole(c?.round, "A check's round"),
+        check: short(c.check, "A check's name"),
+        passed: c.passed === true,
+        ...(c.similarity !== undefined && { similarity: typeof c.similarity === "number" && c.similarity >= 0 && c.similarity <= 100 ? c.similarity : reject("A similarity is 0 to 100.", "bad-report") }),
+        note: long(c.note, "A check's note"),
+        images: list(c.images, CRAFT_LIMITS.images, "A check's images").map((n) => (typeof n === "string" && IMAGE_NAME.test(n) ? n : reject("An image's name ends in .png, .jpg or .webp.", "bad-report"))),
+        claims: list(c.claims, 50, "A check's claims").map((x) => {
+          const claim = x as Check["claims"][number];
+          return { title: long(claim?.title, "A claim"), passed: claim.passed === true, ...(claim.detail !== undefined && { detail: long(claim.detail, "A claim's detail") }) };
+        }),
+      })),
+    };
   };
 
   const cleanCommits = (commits: unknown): Commit[] => {
@@ -267,7 +324,16 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       lines: whole(run.lines, "lines"),
       ...(run.from !== undefined && { from: whole(run.from, "from") }),
       ...(app !== undefined && { app: { name: text(app.name, 100, "An app's name"), did: app.did, size: whole(app.size, "An app's size") } }),
+      ...(run.craft !== undefined && { craft: cleanCraft(run.craft, run.on ?? "local") }),
+      ...(run.on !== undefined && { on: isPlace(run.on) ? run.on : reject(`A run runs on ${Object.keys(PLACES).join(" or ")}.`, "bad-place") }),
     };
+  };
+
+  /** A craft job, checked (craft.ts, refusal). */
+  const cleanCraft = (craft: Craft, on: Place): Craft => {
+    const why = refusal(craft, on);
+    if (why) reject(why, "bad-craft");
+    return { ...(craft.target !== undefined && { target: craft.target }), mode: craft.mode };
   };
 
   const commands = useStatewireCommands({
@@ -301,13 +367,69 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       file.events.emit("queued", { ...queued }, this.caller);
       return { id: queued.id };
     },
-    claim(runner: string, agents: Agent[], kinds: Kind[] = ["build"]) {
+    craft(request: string, target?: string, mode: Mode = "clean", on: Place = "local") {
+      writer(this, "start runs");
+      text(request, LIMITS.prompt, "A request");
+      if (!request.trim()) reject("Say what to make.", "empty");
+      if (!isPlace(on)) reject(`A run runs on ${Object.keys(PLACES).join(" or ")}.`, "bad-place");
+      const craft = cleanCraft({ ...(target?.trim() && { target: target.trim() }), mode }, on);
+      const run = file.runs.addCraft(request, craft, on);
+      show(run);
+      file.events.emit("queued", { ...run }, this.caller);
+      return { id: run.id };
+    },
+    answer(id: number, card: string, answer: Answer) {
+      writer(this, "answer runs' questions");
+      const run = running(id);
+      const progress = file.runs.progress(run.id);
+      const at = progress?.cards.findIndex((c) => c.id === card) ?? -1;
+      const asked = progress?.cards[at] ?? reject(`Run ${run.id} isn't waiting on ${String(card)}.`, "not-found");
+      if (asked.closed) reject("Craft Anything isn't waiting on that any more.", "closed");
+      if (asked.answer) reject("That's answered already.", "answered");
+      if (!answer || typeof answer !== "object") reject("An answer is { choice?, text?, allow?, always? }.", "bad-answer");
+      const clean: Answer =
+        asked.kind === "approval"
+          ? typeof answer.allow === "boolean"
+            ? { allow: answer.allow, ...(answer.allow && answer.always === true && { always: true }) }
+            : reject("An approval's answer is allow: true or false.", "bad-answer")
+          : {
+              ...(answer.choice !== undefined && { choice: asked.choices.includes(answer.choice) ? answer.choice : reject(`Pick one of ${asked.choices.join(", ")}.`, "bad-answer") }),
+              ...(answer.text !== undefined && asked.text && { text: text(answer.text, CRAFT_LIMITS.text, "An answer") }),
+            };
+      if (asked.kind === "question" && !clean.choice && !clean.text?.trim()) reject(asked.text ? "Pick a choice or write an answer." : "Pick a choice.", "bad-answer");
+      const cards = progress!.cards.map((c, i) => (i === at ? { ...asked, answer: clean } : c));
+      file.runs.setProgress(run.id, { ...progress!, cards });
+      if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+      return {};
+    },
+    progress(id: number, report: Report) {
+      writer(this, "report on runs");
+      const run = running(id);
+      if (!run.craft) reject(`Run ${run.id} isn't a craft run.`, "not-craft");
+      const before = file.runs.progress(run.id);
+      const { progress, answers } = merge(before, cleanReport(report));
+      if (JSON.stringify(progress) !== JSON.stringify(before)) {
+        file.runs.setProgress(run.id, progress);
+        if (mounted.has(run.id)) remount(run.id, file.runs.detail(run.id));
+      }
+      return { answers };
+    },
+    async addImage(id: number, name: string, part: number, data: string) {
+      writer(this, "report on runs");
+      const run = running(id);
+      if (!run.craft) reject(`Run ${run.id} isn't a craft run.`, "not-craft");
+      if (typeof name !== "string" || !IMAGE_NAME.test(name)) reject("An image's name is letters, digits, dots and dashes, ending in .png, .jpg or .webp.", "bad-image");
+      if (!file.runs.addImage(run.id, name, CRAFT_LIMITS.images)) reject(`A run keeps at most ${CRAFT_LIMITS.images} images.`, "full");
+      return { size: await putBlob(imageKey(run.id, name), imageType(name), CRAFT_LIMITS.image, part, data) };
+    },
+    claim(runner: string, agents: Agent[], kinds: Kind[] = ["build"], on: Place = "local") {
       writer(this, "run runs");
       text(runner, 100, "A runner's name");
       if (!runner.trim()) reject("Name the runner.", "empty");
       if (!Array.isArray(agents) || !agents.every(isAgent)) reject(`agents is a list of ${Object.keys(AGENTS).join(", ")}.`, "bad-agent");
-      if (!Array.isArray(kinds) || !kinds.every((k) => k === "build" || k === "convert")) reject("kinds is a list of build, convert.", "bad-kind");
-      const { run, abandoned } = file.runs.claim(runner, agents, kinds);
+      if (!Array.isArray(kinds) || !kinds.every((k) => KINDS_OF_RUN.includes(k))) reject(`kinds is a list of ${KINDS_OF_RUN.join(", ")}.`, "bad-kind");
+      if (!isPlace(on)) reject(`on is ${Object.keys(PLACES).join(" or ")}.`, "bad-place");
+      const { run, abandoned } = file.runs.claim(runner, agents, kinds, on);
       const now = file.runs.agents();
       if (now.join() !== state.agents.join()) state.agents.splice(0, state.agents.length, ...now);
       for (const r of abandoned) show(r);
@@ -342,7 +464,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     async addApp(id: number, part: number, data: string, app?: { name: string; did: string }) {
       writer(this, "report on runs");
       const run = running(id);
-      if (run.from === undefined) reject(`Run ${run.id} builds; only a convert run makes an app.`, "not-convert");
+      if (run.from === undefined && !run.craft) reject(`Run ${run.id} builds; only a convert or craft run makes an app.`, "not-convert");
       if (app !== undefined) {
         text(app?.name, 100, "An app's name");
         if (typeof app.did !== "string" || !DID_KEY.test(app.did)) reject("An app's did is a did:key.", "bad-app");
@@ -402,7 +524,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
     {
       name: "bakeoff",
       instructions:
-        "Bakeoff runs coding agents on prompts, each in a fresh empty repository, and keeps what each built. start queues a run; list and get read them; play makes a finished run's output an appOS app (a convert run). A runner waits for queued (wait_for_events), takes a run with claim, reports the agent's output with log, sends the repository's files with add_files, the agent's own session files with add_trace, a convert run's signed app with add_app, and ends the run with finish.",
+        "Bakeoff runs coding agents on prompts, each in a fresh empty repository, and keeps what each built. start queues a run; craft queues Craft Anything on a request (rebuilding a web address, or from the request alone), and answer answers its questions; list and get read them; play makes a finished run's output an appOS app (a convert run). A runner waits for queued (wait_for_events), takes a run with claim, reports the agent's output with log, sends the repository's files with add_files, the agent's own session files with add_trace, a craft run's progress with progress and its check pictures with add_image, a convert or craft run's signed app with add_app, and ends the run with finish.",
       tools: {
         list: tool({
           description: "Every run, newest first, without output or files; and agents, the agents the file's runners run.",
@@ -435,21 +557,93 @@ const BakeoffHost = resource((file: BakeoffFile) => {
           parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
           execute: ({ id }, { commands }) => commands.play(id),
         }),
+        craft: tool({
+          description: `Queues a craft run: Craft Anything studies target (a web address; none: it builds from the request alone) and has Claude Code rebuild it from request. mode clean (the default, Clean room: only what a visitor sees) or deep (it reads the target's own code; only on: local). on local (the default: a runner on the owner's computer) or cloud (appOS's runner). Answers its id; follow it with get, and answer its questions with answer.`,
+          parameters: {
+            type: "object",
+            properties: {
+              request: { type: "string" },
+              target: { type: "string" },
+              mode: { type: "string", enum: Object.keys(MODES) },
+              on: { type: "string", enum: Object.keys(PLACES) },
+            },
+            required: ["request"],
+          },
+          execute: ({ request, target, mode, on }, { commands }) => commands.craft(request, target, mode as Mode | undefined, on as Place | undefined),
+        }),
+        answer: tool({
+          description: "Answers a card a running craft run waits on (get's craft.cards, the open ones without an answer): a question with choice (one of its choices) or text (if it takes text), an approval with allow (and always, for the rest of the run's project).",
+          parameters: {
+            type: "object",
+            properties: { id: { type: "integer" }, card: { type: "string" }, choice: { type: "string" }, text: { type: "string" }, allow: { type: "boolean" }, always: { type: "boolean" } },
+            required: ["id", "card"],
+          },
+          execute: ({ id, card, ...answer }, { commands }) => commands.answer(id, card, answer as Answer),
+        }),
         claim: tool({
-          description: "For a runner: takes the oldest queued run for one of its agents and kinds, now running there, or answers run: null. The runs this runner left running fail first.",
+          description: "For a runner: takes the oldest queued run for one of its agents and kinds that runs where it does, now running there, or answers run: null. The runs this runner left running fail first.",
           parameters: {
             type: "object",
             properties: {
               runner: { type: "string", description: "This runner's name, the same at every start." },
               agents: { type: "array", items: { type: "string", enum: Object.keys(AGENTS) } },
-              kinds: { type: "array", items: { type: "string", enum: ["build", "convert"] }, description: "The kinds of run it runs: build (the default), and convert (a run with from: make that run's output an appOS app)." },
+              kinds: { type: "array", items: { type: "string", enum: [...KINDS_OF_RUN] }, description: "The kinds of run it runs: build (the default), convert (a run with from: make that run's output an appOS app) and craft (Craft Anything on a request)." },
+              on: { type: "string", enum: Object.keys(PLACES), description: "Where it runs: local (the default), a runner on the owner's computer, or cloud, appOS's." },
             },
             required: ["runner", "agents"],
           },
-          execute: ({ runner, agents, kinds }, { commands }) => commands.claim(runner, agents as Agent[], kinds as Kind[] | undefined),
+          execute: ({ runner, agents, kinds, on }, { commands }) => commands.claim(runner, agents as Agent[], kinds as Kind[] | undefined, on as Place | undefined),
+        }),
+        progress: tool({
+          description: `For a runner, at each look at a running craft run: Craft Anything's status and its label, its step (${Object.keys(STEPS).join(", ")}), its note, the questions it waits on and its checks (each with the names of its pictures, sent with add_image). Answers the answers given to its cards since, to hand Craft Anything.`,
+          parameters: {
+            type: "object",
+            properties: {
+              id: { type: "integer" },
+              status: { type: "string" },
+              label: { type: "string" },
+              step: { type: "string", enum: Object.keys(STEPS) },
+              note: { type: "string" },
+              questions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { id: { type: "string" }, kind: { type: "string", enum: ["question", "approval"] }, title: { type: "string" }, detail: { type: "string" }, choices: { type: "array", items: { type: "string" } }, text: { type: "boolean" } },
+                  required: ["id", "kind", "title", "choices", "text"],
+                },
+              },
+              checks: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    round: { type: "integer" },
+                    check: { type: "string" },
+                    passed: { type: "boolean" },
+                    similarity: { type: "number" },
+                    note: { type: "string" },
+                    images: { type: "array", items: { type: "string" } },
+                    claims: { type: "array", items: { type: "object", properties: { title: { type: "string" }, passed: { type: "boolean" }, detail: { type: "string" } }, required: ["title", "passed"] } },
+                  },
+                  required: ["round", "check", "passed", "note", "images", "claims"],
+                },
+              },
+            },
+            required: ["id", "status", "label", "questions", "checks"],
+          },
+          execute: ({ id, ...report }, { commands }) => commands.progress(id, report as Report),
+        }),
+        add_image: tool({
+          description: `For a runner: a picture a running craft run's check took (.png, .jpg or .webp, up to ${CRAFT_LIMITS.image} bytes), base64 in parts of at most ${LIMITS.appPart} characters from part 0 (which replaces any before it).`,
+          parameters: {
+            type: "object",
+            properties: { id: { type: "integer" }, name: { type: "string" }, part: { type: "integer" }, data: { type: "string" } },
+            required: ["id", "name", "part", "data"],
+          },
+          execute: ({ id, name, part, data }, { commands }) => commands.addImage(id, name, part, data),
         }),
         add_app: tool({
-          description: `For a runner: a running convert run's signed app bundle (.swbn), base64, in parts of at most ${LIMITS.appPart} characters, in order from part 0 (which replaces any before it). With the last part, app { name, did }.`,
+          description: `For a runner: a running convert or craft run's signed app bundle (.swbn), base64, in parts of at most ${LIMITS.appPart} characters, in order from part 0 (which replaces any before it). With the last part, app { name, did }.`,
           parameters: {
             type: "object",
             properties: {

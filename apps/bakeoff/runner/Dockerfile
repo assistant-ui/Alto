@@ -1,11 +1,16 @@
 # The sandbox every Bakeoff run happens in (runner.ts builds it as bakeoff-agent:<this file's hash>): Debian with
-# Node, git, iptables (the run's firewall, sandbox.sh), Claude Code, Antigravity's CLI and a web bundle packer. The agent runs as `node`
+# Node, git, iptables (the run's firewall, firewall.sh), Claude Code, Antigravity's CLI, Craft Anything's CLI with the
+# Chromium it studies websites in (a craft run, craft.sh), and a web bundle packer. The agent runs as `node`
 # (uid 1000) with no capabilities; it sees only its run's folder, mounted at /work (and a convert run appOS's kit,
 # read-only at /appos), and the internet.
 FROM node:24-bookworm
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends iptables \
+  && apt-get install -y --no-install-recommends iptables chromium fonts-liberation fonts-noto-color-emoji \
   && rm -rf /var/lib/apt/lists/*
+# Chromium's own sandbox needs user namespaces, which the container's seccomp profile doesn't allow, so it runs without
+# it: the container is its sandbox (no capabilities, the run's firewall, only the run's folder). Debian's chromium
+# reads its flags from /etc/chromium.d.
+RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"' > /etc/chromium.d/bakeoff-no-sandbox
 RUN npm install -g @anthropic-ai/claude-code@2.1.337 && npm cache clean --force
 # Antigravity's CLI (agy), its Linux build of one version, checked against the sha512 its release manifest gives
 # (antigravity.google/cli/install.sh reads the same manifests). No sign-in in the image: a run of it gets one read-only
@@ -20,6 +25,18 @@ RUN set -eu; \
   tar -xzf /tmp/agy.tar.gz -C /tmp antigravity; \
   install -m 755 /tmp/antigravity /usr/local/bin/agy; \
   rm -f /tmp/agy.tar.gz /tmp/antigravity
+# Craft Anything's CLI (github.com/storytold/craft-anything), its Linux build of one release, checked against the
+# sha256 GitHub gives for that release's asset. It finds Chromium on the PATH.
+RUN set -eu; \
+  case "$(dpkg --print-architecture)" in \
+    arm64) arch=aarch64; sum=b4255ac806e2a598b9fc6dba4e8ed2190e49baafd2f68dd7e037f3294e472941 ;; \
+    amd64) arch=x86_64; sum=83ec0730c9117f399122b315c63ed4c3a8d31ac55bddd74cb8b33cd2f76ef704 ;; \
+  esac; \
+  curl -fsSL -o /tmp/craft.tar.gz "https://github.com/storytold/craft-anything/releases/download/v0.6.1/craft-anything-0.6.1-linux-$arch.tar.gz"; \
+  echo "$sum  /tmp/craft.tar.gz" | sha256sum -c -; \
+  tar -xzf /tmp/craft.tar.gz -C /tmp "craft-anything-0.6.1-linux-$arch/bin/craft-anything-cli"; \
+  install -m 755 "/tmp/craft-anything-0.6.1-linux-$arch/bin/craft-anything-cli" /usr/local/bin/craft-anything-cli; \
+  rm -rf /tmp/craft.tar.gz "/tmp/craft-anything-0.6.1-linux-$arch"
 # The packer appOS's CLI uses (src/lib/pack.ts in its kit, which a convert run mounts at /appos; runner.ts links the
 # kit's node_modules here).
 RUN npm install -g wbn@0.0.10 && npm cache clean --force
