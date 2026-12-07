@@ -305,7 +305,8 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: R
       if (activity.total_lines_read < seen) seen = 0;
       const fresh = activity.total_lines_read - seen;
       if (fresh > activity.lines.length) pending.push({ kind: "note", text: `${fresh - activity.lines.length} lines of Craft Anything's activity came too fast to keep.` });
-      if (fresh > 0) pending.push(...parse(activity.lines.slice(-fresh)));
+      // Redacted before anything cuts it, so a secret cut short can't slip past.
+      if (fresh > 0) pending.push(...parse(activity.lines.slice(-fresh).map(redact)));
       seen = activity.total_lines_read;
 
       const unsent = shown.checks.flatMap((c) => c.artifacts ?? []).filter((a) => !images.has(a) && imageName(a));
@@ -329,9 +330,10 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, secrets: R
         }
       }
 
-      // Every word of it is the builder's or the target's, which could repeat a secret: redacted, as the output is.
-      const report = JSON.parse(redact(JSON.stringify(reportOf(status, shown, images)))) as Report;
-      const { answers } = await file.call<{ answers: (Answer & { id: string })[] }>("progress", { id: run.id, ...report });
+      // Every word of it is the builder's or the target's, which could repeat a secret: redacted, as the output is,
+      // before reportOf cuts any of it.
+      const clean = <T>(value: T) => JSON.parse(redact(JSON.stringify(value))) as T;
+      const { answers } = await file.call<{ answers: (Answer & { id: string })[] }>("progress", { id: run.id, ...reportOf(clean(status), clean(shown), images) });
       for (const answer of answers) {
         try {
           const { shown: said } = await call<{ shown: string }>("project_inbox_answer", { project, ...answer });

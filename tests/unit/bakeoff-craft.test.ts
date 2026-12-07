@@ -46,7 +46,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
  * The sandbox as a test has it: the stand-in server on the run's folder, writing what it was handed to `calls`; the
  * runner's scripts run by this Node; and the app's files and signing as given.
  */
-function sandbox(work: string, calls: string, mode?: "stuck" | "blinks" | "gone"): Sandbox {
+function sandbox(work: string, calls: string, mode?: string): Sandbox {
   return {
     server: { command: process.execPath, args: [join(repo, "tests/unit/fixtures/craft-mcp.mjs"), FIXTURE, work, calls, ...(mode ? [mode] : [])], stderr: "pipe" },
     work,
@@ -312,6 +312,23 @@ describe("Bakeoff's runner on Craft Anything", () => {
     const { craft, log } = await detail(p, run.id, (d) => d.craft?.step === "done" && d.log.length > 0);
     expect(craft!.cards[0]!.detail).toBe("The original uses a [CLAUDE_CODE_OAUTH_TOKEN].");
     expect(JSON.stringify({ craft, log })).not.toContain("near-white box");
+  });
+
+  it("redacts a secret before anything cuts it, so a secret cut short can't slip past", async () => {
+    const host = bakeoff(new DatabaseSync(":memory:"), memoryBlobs());
+    const { p, run, file } = await claimed(host);
+    const answering = setInterval(() => {
+      const card = (p.documents?.get("default", [String(run.id)]) as Detail | undefined)?.craft?.cards.find((c) => !c.closed && !c.answer);
+      if (card) void p.commands.answer(run.id, card.id, { choice: "Near-white" }).catch(() => {});
+    }, 20);
+    // Across a card's 4,000 characters and a program's line's 500.
+    const secret = "sk-ant-oat01-cut-here-secret";
+    await runCraft(file, run, secret, { open: (d) => sandbox(d, join(home, "cut.jsonl"), `secret:${secret}`), pollMs: 10 });
+    clearInterval(answering);
+    const { craft, log } = await detail(p, run.id, (d) => d.craft?.step === "done" && d.log.length > 0);
+    expect(craft!.cards[0]!.detail).toMatch(/^x{3990}\[CLAUDE/);
+    expect(log.some((e) => e.text.startsWith("yyyy"))).toBe(true);
+    expect(JSON.stringify({ craft, log })).not.toContain("sk-a");
   });
 
   it("drives Craft Anything from start to Ready: allows its start, sends its activity and progress, hands over a card's answer, and keeps its pictures, files and app", async () => {

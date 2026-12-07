@@ -9,6 +9,7 @@
 //
 // stuck: the build never ends (the first look, over and over). blinks: the project is missing at one look (as a read
 // between Craft Anything's rename and the bind mount's catching up finds it). gone: it's missing from the first look on.
+// secret:<text>: the text sits across the cuts the runner makes, in its question's detail and a program's output line.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -17,6 +18,11 @@ const [fixturePath, work, calls, mode] = process.argv.slice(2);
 const project = join(work, "project");
 const inbox = join(work, "inbox");
 const fixture = JSON.parse(readFileSync(fixturePath, "utf8").replaceAll("{project}", project));
+const secret = mode?.startsWith("secret:") ? mode.slice("secret:".length) : undefined;
+if (secret) {
+  for (const look of fixture.looks) for (const q of look.show.questions) q.detail = `${"x".repeat(3_990)}${secret}`;
+  fixture.activity.splice(5, 0, `10:00:00 out   ${"y".repeat(495)}${secret}`);
+}
 const looks = mode === "stuck" ? [fixture.looks[0]] : fixture.looks;
 const answered = new Set();
 let at = -1;
