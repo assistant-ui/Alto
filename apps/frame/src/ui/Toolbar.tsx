@@ -107,10 +107,10 @@ export function Toolbar({ sheet, onSheet, isPhone }: { sheet: Sheet; onSheet: (s
   const tool = useEditorState((s) => s.tool);
   return (
     <header data-panel className="relative z-20 flex h-10 shrink-0 items-center gap-1 border-b border-line bg-panel px-1.5">
-      <div className="hidden items-center gap-1.5 pr-2 pl-1 sm:flex">
+      <h1 className="flex items-center gap-1.5 pr-2 pl-1 text-[12px] font-semibold max-sm:sr-only">
         <Icon name="logo" className="text-mark" />
-        <span className="text-[12px] font-semibold">Frame</span>
-      </div>
+        Frame
+      </h1>
       <nav aria-label="Tools" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {TOOLS.map((t) => (
           <IconButton key={t.tool} icon={t.icon} label={t.label} pressed={tool === t.tool} onClick={() => selectTool(editor, t.tool)} />
