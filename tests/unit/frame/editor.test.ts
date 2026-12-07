@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { add, docWith, node } from "./fixtures";
 import { deleteOps, moveOps } from "../../../apps/frame/src/model/commands";
 import { emptyDoc } from "../../../apps/frame/src/model/nodes";
-import type { Doc } from "../../../apps/frame/src/model/types";
+import type { Doc, Op } from "../../../apps/frame/src/model/types";
 import { Editor, EditorContext, useEditor, useEditorState } from "../../../apps/frame/src/state/editor";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -111,6 +111,30 @@ describe("undo and redo", () => {
     editor.redo();
     expect(editor.getState()).toBe(before);
     expect(heard.count).toBe(0);
+  });
+});
+
+describe("a shared file's editor", () => {
+  it("sends each batch it commits, and the batch an undo or redo runs", () => {
+    const sent: (readonly Op[])[] = [];
+    const editor = new Editor(twoRects(), (ops) => sent.push(ops));
+    const move = moveOps(editor.getState().doc, ["a"], 10, 0);
+    editor.commit(move);
+    editor.commit([]);
+    editor.undo();
+    editor.redo();
+    expect(sent).toEqual([move, [{ type: "set", id: "a", props: { x: 0, y: 0 } }], [{ type: "set", id: "a", props: { x: 10, y: 0 } }]]);
+  });
+
+  it("takes the shared nodes in, keeping its viewport, history and the selection that's still there", () => {
+    const editor = new Editor(twoRects());
+    editor.commit(moveOps(editor.getState().doc, ["a"], 10, 0), ["a", "b"]);
+    const heard = notifications(editor);
+    const { b } = editor.getState().doc.nodes;
+    editor.receive({ b: b! });
+    expect(editor.getState()).toMatchObject({ doc: { nodes: { b } }, selection: ["b"], history: { undo: [expect.any(Array)] } });
+    editor.receive(editor.getState().doc.nodes);
+    expect(heard.count).toBe(1);
   });
 });
 

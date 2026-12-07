@@ -4,7 +4,7 @@ import { download } from "./canvas/export";
 import { useKeyboard } from "./canvas/useKeyboard";
 import { emptyDoc, parseDoc, serialize } from "./model";
 import { deleteSelection } from "./state/actions";
-import { Editor, EditorContext, useEditor, useEditorState } from "./state/editor";
+import { Editor, EditorContext, useEditor, useEditorState, type EditorState } from "./state/editor";
 import { IconButton } from "./ui/controls";
 import type { Storage } from "./storage";
 import { Icon } from "./ui/icons";
@@ -53,21 +53,31 @@ function StaticToolbar() {
   );
 }
 
-function useAutosave(editor: Editor, storage: Storage) {
+/**
+ * What a file keeps on this device from the editor's state, saved as its JSON. Compared key by key, so a new object
+ * with the same values saves nothing.
+ */
+export type Kept = (state: EditorState) => Record<string, unknown>;
+
+/** A local file keeps its whole document, viewport included. */
+const keepDocument: Kept = ({ doc, viewport }) => ({ ...doc, viewport });
+
+const sameKept = (a: Record<string, unknown>, b: Record<string, unknown>) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
+
+function useAutosave(editor: Editor, storage: Storage, kept: Kept) {
   useEffect(() => {
-    let saved = { doc: editor.getState().doc, viewport: editor.getState().viewport };
+    let saved = kept(editor.getState());
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
       clearTimeout(timer);
       timer = undefined;
-      const { doc, viewport } = editor.getState();
-      if (doc === saved.doc && viewport === saved.viewport) return;
-      saved = { doc, viewport };
-      storage.save(serialize({ ...doc, viewport })).catch((error: unknown) => console.error("[frame] save failed", error));
+      const now = kept(editor.getState());
+      if (sameKept(now, saved)) return;
+      saved = now;
+      storage.save(JSON.stringify(now)).catch((error: unknown) => console.error("[frame] save failed", error));
     };
     const unsubscribe = editor.subscribe(() => {
-      const { doc, viewport } = editor.getState();
-      if (doc === saved.doc && viewport === saved.viewport) return;
+      if (sameKept(kept(editor.getState()), saved)) return;
       clearTimeout(timer);
       timer = setTimeout(flush, SAVE_DEBOUNCE_MS);
     });
@@ -80,15 +90,15 @@ function useAutosave(editor: Editor, storage: Storage) {
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", onHide);
     };
-  }, [editor, storage]);
+  }, [editor, storage, kept]);
 }
 
-function EditorShell({ storage, isPhone }: { storage: Storage; isPhone: boolean }) {
+function EditorShell({ storage, kept, isPhone, layer }: { storage: Storage; kept: Kept; isPhone: boolean; layer?: ReactNode }) {
   const editor = useEditor();
   const [sheet, setSheet] = useState<Sheet>(null);
   const hasSelection = useEditorState((s) => s.selection.length > 0);
   useKeyboard(editor);
-  useAutosave(editor, storage);
+  useAutosave(editor, storage, kept);
   return (
     <Layout
       isPhone={isPhone}
@@ -104,7 +114,7 @@ function EditorShell({ storage, isPhone }: { storage: Storage; isPhone: boolean 
         )
       }
     >
-      <Canvas />
+      <Canvas>{layer}</Canvas>
       {isPhone && !sheet && (
         <div className="absolute bottom-3 left-3 flex gap-0.5 rounded-lg border border-line bg-panel p-0.5 shadow-sm">
           <HistoryButtons />
@@ -115,13 +125,50 @@ function EditorShell({ storage, isPhone }: { storage: Storage; isPhone: boolean 
   );
 }
 
+/** The editor at work on a file: `kept` is what `storage` keeps of it on this device, `layer` draws over the canvas. */
+export function Workspace({ editor, storage, kept, layer }: { editor: Editor; storage: Storage; kept: Kept; layer?: ReactNode }) {
+  const isPhone = useMediaQuery("(max-width: 767px)");
+  return (
+    <EditorContext.Provider value={editor}>
+      <EditorShell storage={storage} kept={kept} isPhone={isPhone} layer={layer} />
+    </EditorContext.Provider>
+  );
+}
+
+/** The page while a file opens: the frame of the editor, nothing to touch yet. */
+export function Opening() {
+  const isPhone = useMediaQuery("(max-width: 767px)");
+  const empty = <div className="h-full" />;
+  return (
+    <Layout isPhone={isPhone} toolbar={<StaticToolbar />} left={empty} right={empty}>
+      <div className="h-full bg-canvas" role="status" aria-label="Opening the design" />
+    </Layout>
+  );
+}
+
+/** A file that can't be opened: why, and what can be done about it (`children`, its buttons). */
+export function Problem({ title, text, children }: { title: string; text: string; children?: ReactNode }) {
+  const isPhone = useMediaQuery("(max-width: 767px)");
+  const empty = <div className="h-full" />;
+  return (
+    <Layout isPhone={isPhone} toolbar={<StaticToolbar />} left={empty} right={empty}>
+      <div className="flex h-full items-center justify-center bg-canvas p-6">
+        <div role="alert" className="w-full max-w-sm rounded-xl border border-line bg-panel p-5 shadow-sm">
+          <h1 className="text-[13px] font-semibold">{title}</h1>
+          <p className="mt-1.5 text-[12px] text-dim">{text}</p>
+          {children && <div className="mt-4 flex gap-2">{children}</div>}
+        </div>
+      </div>
+    </Layout>
+  );
+}
+
 /**
  * Loads the document from `storage` and runs the editor. A document that can't
  * be read is never overwritten silently: starting fresh first copies it to `backup`.
  */
 export function App({ storage, backup }: { storage: Storage; backup: (json: string) => Promise<void> }) {
   const [status, setStatus] = useState<Status>({ kind: "loading" });
-  const isPhone = useMediaQuery("(max-width: 767px)");
 
   useEffect(() => {
     let cancelled = false;
@@ -146,22 +193,8 @@ export function App({ storage, backup }: { storage: Storage; backup: (json: stri
     };
   }, [storage]);
 
-  if (status.kind === "ready") {
-    return (
-      <EditorContext.Provider value={status.editor}>
-        <EditorShell storage={storage} isPhone={isPhone} />
-      </EditorContext.Provider>
-    );
-  }
-
-  const empty = <div className="h-full" />;
-  if (status.kind === "loading") {
-    return (
-      <Layout isPhone={isPhone} toolbar={<StaticToolbar />} left={empty} right={empty}>
-        <div className="h-full bg-canvas" role="status" aria-label="Opening the design" />
-      </Layout>
-    );
-  }
+  if (status.kind === "ready") return <Workspace editor={status.editor} storage={storage} kept={keepDocument} />;
+  if (status.kind === "loading") return <Opening />;
 
   const startFresh = async () => {
     if (status.raw) await backup(status.raw);
@@ -171,23 +204,15 @@ export function App({ storage, backup }: { storage: Storage; backup: (json: stri
   };
 
   return (
-    <Layout isPhone={isPhone} toolbar={<StaticToolbar />} left={empty} right={empty}>
-      <div className="flex h-full items-center justify-center bg-canvas p-6">
-        <div role="alert" className="w-full max-w-sm rounded-xl border border-line bg-panel p-5 shadow-sm">
-          <h1 className="text-[13px] font-semibold">This document can't be opened</h1>
-          <p className="mt-1.5 text-[12px] text-dim">Its saved copy can't be read. Starting fresh keeps that copy aside.</p>
-          <div className="mt-4 flex gap-2">
-            <button type="button" onClick={() => void startFresh()} className="h-7 rounded-md bg-mark px-3 text-[12px] font-medium text-mark-foreground hover:brightness-110">
-              Start fresh
-            </button>
-            {status.raw && (
-              <button type="button" onClick={() => download(new Blob([status.raw], { type: "application/json" }), "frame-damaged.json")} className="h-7 rounded-md border border-line px-3 text-[12px] hover:bg-hover">
-                Download it
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    </Layout>
+    <Problem title="This document can't be opened" text="Its saved copy can't be read. Starting fresh keeps that copy aside.">
+      <button type="button" onClick={() => void startFresh()} className="h-7 rounded-md bg-mark px-3 text-[12px] font-medium text-mark-foreground hover:brightness-110">
+        Start fresh
+      </button>
+      {status.raw && (
+        <button type="button" onClick={() => download(new Blob([status.raw], { type: "application/json" }), "frame-damaged.json")} className="h-7 rounded-md border border-line px-3 text-[12px] hover:bg-hover">
+          Download it
+        </button>
+      )}
+    </Problem>
   );
 }

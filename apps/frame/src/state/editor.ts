@@ -1,5 +1,21 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import { emptyHistory, record, redo, transact, undo, type Doc, type Guide, type History, type Op, type PathPoint, type Rect, type TextNode, type Vec, type Viewport } from "../model";
+import {
+  emptyHistory,
+  record,
+  redo,
+  transact,
+  undo,
+  type Doc,
+  type Guide,
+  type History,
+  type Op,
+  type PathPoint,
+  type Rect,
+  type SceneNode,
+  type TextNode,
+  type Vec,
+  type Viewport,
+} from "../model";
 
 export type Tool = "move" | "frame" | "rect" | "ellipse" | "line" | "pen" | "text" | "hand";
 
@@ -40,15 +56,21 @@ export interface EditorState {
 
 type Listener = () => void;
 
+/** Where a shared file's editor sends each batch that changed its document (sync.ts). */
+export type Send = (ops: readonly Op[]) => void;
+
 /**
- * Editor state outside React. Every document change goes through `commit`,
- * which is where ops would also be sent to peers.
+ * Editor state outside React. Every document change of its own goes through `commit` or a history step, and each
+ * batch goes to `send` too when the file is shared; `receive` takes the shared document back.
  */
 export class Editor {
   private state: EditorState;
   private listeners = new Set<Listener>();
 
-  constructor(doc: Doc) {
+  constructor(
+    doc: Doc,
+    private readonly send?: Send,
+  ) {
     this.state = {
       doc,
       preview: null,
@@ -93,6 +115,17 @@ export class Editor {
       return;
     }
     this.set({ ...cleared, doc: result.doc, history: record(this.state.history, result.inverse), selection: existing(result.doc, selection) });
+    this.send?.(ops);
+  }
+
+  /**
+   * A shared file's nodes as its sync has them: the server's, with this page's batches still on their way on top.
+   * The selection keeps only nodes that are still there; a gesture's preview stays until it ends.
+   */
+  receive(nodes: Record<string, SceneNode>) {
+    const { doc, selection } = this.state;
+    if (nodes === doc.nodes) return;
+    this.set({ doc: { ...doc, nodes }, selection: existing({ ...doc, nodes }, selection) });
   }
 
   /** Shows `doc` in place of the committed document while a gesture runs. */
@@ -115,6 +148,7 @@ export class Editor {
   private step(result: ReturnType<typeof undo>) {
     if (!result) return;
     this.set({ doc: result.doc, history: result.history, preview: null, selection: existing(result.doc, this.state.selection) });
+    this.send?.(result.ops);
   }
 
   select(ids: readonly string[]) {

@@ -3,7 +3,7 @@
 // fake-indexeddb, and the file id the page runs, outside appOS.
 import "fake-indexeddb/auto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { currentFileId, fileStorage, keepUnreadable } from "../../../apps/frame/src/storage";
+import { currentFile, fileStorage, keepUnreadable } from "../../../apps/frame/src/storage";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -41,8 +41,8 @@ describe("keepUnreadable", () => {
   });
 });
 
-describe("currentFileId", () => {
+describe("currentFile", () => {
   it('is "dev" outside appOS', async () => {
-    expect(await currentFileId()).toBe("dev");
+    expect(await currentFile()).toEqual({ id: "dev" });
   });
 });

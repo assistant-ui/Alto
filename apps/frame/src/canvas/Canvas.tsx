@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { sceneSvg } from "../model";
 import { useEditor, useEditorState } from "../state/editor";
 import { Overlay } from "./Overlay";
@@ -7,8 +7,8 @@ import { useCanvasInput } from "./useCanvasInput";
 
 const TOOL_CURSORS = { move: "default", hand: "grab", text: "text", pen: "crosshair", frame: "crosshair", rect: "crosshair", ellipse: "crosshair", line: "crosshair" };
 
-/** The infinite canvas: the scene as SVG, with the interactive overlay on top. */
-export function Canvas() {
+/** The infinite canvas: the scene as SVG, with the interactive overlay on top and `children` (other people) over that. */
+export function Canvas({ children }: { children?: ReactNode }) {
   const editor = useEditor();
   const ref = useRef<HTMLDivElement>(null);
   useCanvasInput(editor, ref);
@@ -44,6 +44,7 @@ export function Canvas() {
         <g transform={`matrix(${viewport.zoom} 0 0 ${viewport.zoom} ${viewport.x} ${viewport.y})`} dangerouslySetInnerHTML={{ __html: scene }} />
       </svg>
       <Overlay />
+      {children}
       <TextEditor />
       {isEmpty && <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-[13px] text-dim"><span className="pointer-coarse:hidden">Press F to draw a frame</span><span className="hidden pointer-coarse:inline">Pick the frame tool, then drag</span></p>}
     </div>

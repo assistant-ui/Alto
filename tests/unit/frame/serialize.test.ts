@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { copyNodes } from "../../../apps/frame/src/model/commands";
 import { add, docWith } from "./fixtures";
-import { parseClipboard, parseDoc, serialize } from "../../../apps/frame/src/model/serialize";
+import { parseClipboard, parseDoc, parseNode, parseOps, parseViewport, serialize } from "../../../apps/frame/src/model/serialize";
 import type { Doc } from "../../../apps/frame/src/model/types";
 
 const sample = docWith(
@@ -71,5 +71,39 @@ describe("serialization", () => {
     expect(broken((c) => void (c.nodes[0]!.parentId = c.nodes[child]!.id))).toBeUndefined();
     expect(broken((c) => void c.nodes.push(c.nodes[child]!))).toBeUndefined();
     expect(broken((c) => void c.roots.push("nowhere"))).toBeUndefined();
+  });
+
+  it("reads a batch of ops from a peer, each value checked", () => {
+    const ops = [
+      { type: "create", node: sample.nodes.r },
+      { type: "set", id: "t", props: { content: "Bye", fontSize: 12, points: [{ x: 1, y: 2 }] } },
+      { type: "delete", id: "e" },
+    ];
+    expect(parseOps(ops)).toEqual({ ok: true, value: ops });
+    const refused: [unknown, string][] = [
+      [{ type: "delete", id: "e" }, "document"],
+      [[{ type: "move", id: "e" }], "0.type"],
+      [[{ type: "set", id: "t", props: { type: "rect" } }], "0.props"],
+      [[{ type: "set", id: "t", props: { id: "other" } }], "0.props"],
+      [[{ type: "set", id: "t", props: { fontSize: 0 } }], "0.props.fontSize"],
+      [[{ type: "create", node: { ...sample.nodes.r, opacity: 2 } }], "0.node.opacity"],
+    ];
+    for (const [raw, where] of refused) {
+      const result = parseOps(raw);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain(where);
+    }
+  });
+
+  it("checks a node whole, properties of another node type included", () => {
+    expect(parseNode(sample.nodes.t)).toEqual({ ok: true, value: sample.nodes.t });
+    expect(parseNode({ ...sample.nodes.r, content: "Hi" })).toEqual({ ok: false, error: "content: not a property of a rect" });
+    expect(parseNode({ ...sample.nodes.r, cornerRadius: -1 })).toMatchObject({ ok: false, error: expect.stringContaining("cornerRadius") });
+  });
+
+  it("reads back a saved viewport, and nothing else", () => {
+    expect(parseViewport('{"x":1,"y":-2,"zoom":0.5}')).toEqual({ x: 1, y: -2, zoom: 0.5 });
+    expect(parseViewport('{"x":1,"y":-2,"zoom":0}')).toBeUndefined();
+    expect(parseViewport("{")).toBeUndefined();
   });
 });

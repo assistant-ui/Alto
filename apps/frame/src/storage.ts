@@ -1,5 +1,6 @@
-// One design = one appOS live file. Its document is one JSON record in this origin's IndexedDB, keyed by the live
-// file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does).
+// One design = one appOS live file. A local file's document is one JSON record in this origin's IndexedDB, keyed by the
+// live file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does). A
+// cloud file's document is its LiveWorker's (SharedFile.tsx), and only its viewport is kept here, beside it.
 import { appos } from "appos-client";
 
 const DB = "frame";
@@ -56,11 +57,15 @@ appos.onLiveFileRemoved(async (ids) => {
   }
 });
 
-/** This frame's file: its live file id in appOS, or "dev" outside appOS (vite dev). */
-export async function currentFileId(): Promise<string> {
+/**
+ * This frame's file: its live file id in appOS ("dev" outside appOS, in vite dev), and for a cloud file its
+ * LiveWorker, which holds the design instead of this origin's IndexedDB.
+ */
+export async function currentFile(): Promise<{ id: string; actor?: string }> {
   try {
-    return (await appos.liveFile())?.id ?? "primary";
+    const file = await appos.liveFile();
+    return { id: file?.id ?? "primary", ...(file?.actor && { actor: file.actor }) };
   } catch {
-    return "dev";
+    return { id: "dev" };
   }
 }

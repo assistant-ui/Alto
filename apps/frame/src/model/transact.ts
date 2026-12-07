@@ -7,7 +7,10 @@ const EPSILON = 1e-6;
 
 export interface TransactResult {
   doc: Doc;
-  /** Everything that was applied, including derived layout ops: what a peer should receive. */
+  /**
+   * Everything that was applied, derived layout ops included. A shared file sends only the batch it was given: its host
+   * runs transact() again, on the file as it is by then.
+   */
   ops: Op[];
   inverse: Op[];
 }

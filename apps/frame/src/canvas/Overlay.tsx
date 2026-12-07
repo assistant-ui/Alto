@@ -23,10 +23,10 @@ const OUTLINED = new Set<SceneNode["type"]>(["ellipse", "path", "line"]);
 const screenMatrix = (v: Viewport): Matrix => [v.zoom, 0, 0, v.zoom, v.x, v.y];
 const points = (ps: Vec[]) => ps.map((p) => `${round(p.x)},${round(p.y)}`).join(" ");
 
-/** A node's outline in screen space, at a constant 1px (or `width`) regardless of zoom. */
-function Outline({ doc, node, viewport, width = 1 }: { doc: Doc; node: SceneNode; viewport: Viewport; width?: number }) {
+/** A node's outline in screen space, at a constant 1px (or `width`) regardless of zoom, in the accent or `color`. */
+export function Outline({ doc, node, viewport, width = 1, color }: { doc: Doc; node: SceneNode; viewport: Viewport; width?: number; color?: string }) {
   const m = multiply(screenMatrix(viewport), worldMatrix(doc, node));
-  const common = { vectorEffect: "non-scaling-stroke" as const, strokeWidth: width, fill: "none", className: "stroke-mark" };
+  const common = { vectorEffect: "non-scaling-stroke" as const, strokeWidth: width, fill: "none", className: color ? undefined : "stroke-mark", stroke: color };
   let shape: ReactNode;
   if (node.type === "ellipse") shape = <ellipse cx={node.width / 2} cy={node.height / 2} rx={node.width / 2} ry={node.height / 2} {...common} />;
   else if (node.type === "line") shape = <line x1={0} y1={0} x2={node.width} y2={0} {...common} />;
