@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/cli.ts at 485d4f8759b1b3342641dae0d1a44d46d1fc14fe: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/cli.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -332,8 +332,9 @@ Agents
   board agent register [--name <name>] [--named <id>] [--bosun]   Register this session (the plugin does it at start).
   board rename '<name>'            This session's agent's name on every attached board (a new session gets a random
                                    one), kept for its next sessions.
-  board leave                      This session's agent disconnects now (its owner's sessions go to another agent),
-                                   and its hooks and stream go quiet until it joins again (board connect).
+  board leave                      This session's agent disconnects now (its owner's sessions go to another agent;
+                                   a named one holding no task is off each board), and its hooks and stream go quiet
+                                   until it joins again (board connect).
   board agent list | beat | idle | gone
   board agent adopt <agent id>     Take the In progress tasks of an agent of yours that went away.
   board agent assign <KEY> [<agent>] [--none]   Put one of the claimant's agents on a task (this session's agent by

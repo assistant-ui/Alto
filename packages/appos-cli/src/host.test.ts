@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { bundleSource, hostCommand, hostOrigin, signedInHosts } from "./host.js";
 
 const home = mkdtempSync(join(tmpdir(), "appos-host-"));
+after(() => rmSync(home, { recursive: true, force: true }));
 process.env.XDG_CONFIG_HOME = home;
 process.env.APPOS_CONFIG_DIR = join(home, "config");
 const HOST = "https://home.example";

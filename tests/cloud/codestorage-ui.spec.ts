@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { activeTab, appFrame, clickApp, dropFile, newFromStart, sideBar, sideFrame, signInToCloud } from "../e2e/helpers";
 import { DASHBOARD } from "./apps";
+import { GIT_CONFIG_ENV } from "../git";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 // One build for the file's tests.
@@ -32,7 +33,7 @@ test.beforeAll(() => {
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "ada@example.com" };
+const GIT_ENV = { ...process.env, ...GIT_CONFIG_ENV, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "ada@example.com", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "ada@example.com" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "credential.helper=", ...args], { cwd, env: GIT_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 async function commitReadme(app: ReturnType<typeof appFrame>, text: string, first = true) {

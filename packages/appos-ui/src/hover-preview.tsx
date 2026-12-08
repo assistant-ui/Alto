@@ -131,7 +131,7 @@ function HoverPreviewExcerpt({ text, className }: { text: string; className?: st
 /** While the preview is being asked for: two still bars, as the Board draws a wait (AUI-219: nothing pulses or spins). */
 function HoverPreviewLoading() {
   return (
-    <div className="mt-2 space-y-1.5" aria-busy>
+    <div className="mt-2 flex flex-col gap-1.5" aria-busy>
       <div className="h-3 w-3/4 rounded bg-foreground/[0.08]" />
       <div className="h-3 w-1/2 rounded bg-foreground/[0.08]" />
     </div>

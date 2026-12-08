@@ -1,6 +1,24 @@
 {
   "versions": [
     {
+      "version": "0.0.27",
+      "build": 27,
+      "src": "codestorage-0.0.27-27.swbn",
+      "hash": "24b915f3d5fe1641cdb2b9030cc53c7494b2b42bb952be33518580120f6b5ef8a06a2071a9a3ad435425e854cdc3a13d4a0a108c2c9ab752ac73a4a94f89976b"
+    },
+    {
+      "version": "0.0.26",
+      "build": 26,
+      "src": "codestorage-0.0.26-26.swbn",
+      "hash": "ef58a25f7c59d4c4e3fa7957ebdf39899c9186188e95867a94aec7f0131730cd433adfcd9e93457299a50b6d710472ddf3a4f9b87c4e24bef433dd7eefab59ca"
+    },
+    {
+      "version": "0.0.25",
+      "build": 25,
+      "src": "codestorage-0.0.25-25.swbn",
+      "hash": "a460eadb578799bf38125f3cc6b3306fac0f35518ac1ac1f6da97d446b9513b20b354c040bfaafc68a088373a040d635b3e00e6d0d5662342d1ea861abef40e3"
+    },
+    {
       "version": "0.0.24",
       "build": 24,
       "src": "codestorage-0.0.24-24.swbn",
