@@ -21,10 +21,10 @@
 // Access); the browser still asks the user on the first such request.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { Bundle } from "wbn";
-import { parseBuild } from "./release";
+import { parseBuild } from "./release.ts";
 import { isValidDid, isValidNsid } from "@atproto/syntax";
 
-export { compareVersions, parseVersion } from "./release";
+export { compareVersions, parseVersion } from "./release.ts";
 
 function pathOf(url: string, base = "/"): string {
   return new URL(url, new URL(base, "https://bundle.invalid/")).pathname;
@@ -236,16 +236,16 @@ export function parseEmbeddable(v: unknown): string[] | undefined {
   return out.length ? out : undefined;
 }
 
-/**
- * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
- * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
- */
 /** The longest app description kept from a manifest; the rest is cut. */
 export const DESCRIPTION_MAX = 300;
 
 /** appos.extension: 1 to 16 lowercase letters or digits, no dot. */
 export const EXTENSION_RE = /^[a-z0-9]{1,16}$/;
 
+/**
+ * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
+ * dictation, a recipe). Without screen-wake-lock Chrome refuses navigator.wakeLock in the frame by permissions policy.
+ */
 export const BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"] as const;
 
 /** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS). */

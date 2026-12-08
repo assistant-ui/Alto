@@ -21,10 +21,9 @@
 // The shown page reads it with appos.onSelection(fn).
 import { updateRequiredText, upgradeSheet } from "./update-text";
 import { theme } from "./theme";
-import { cliInstallLine, cliUrl } from "./cli-line";
+import { cliInstallLine } from "./cli-line";
 
 export { theme, type ColorScheme } from "./theme";
-export { cliInstallLine, cliUrl } from "./cli-line";
 
 const VERSION_KEY = "appos:version";
 /** Request bodies through the handle, like the cloud's own cap. */
@@ -975,15 +974,22 @@ async function openShare(id: string): Promise<void> {
   await ask("appos:share-sheet", { actor: id });
 }
 
-/** What appOS tells the page when the person's role in a LiveWorker changed: role null once they lost access. */
+/**
+ * What appOS tells the page when the person's role in a LiveWorker changed: their new role (granted, or changed by
+ * its owner), or null once they lost access (revoked, or they left on another device).
+ */
 export interface AccessChange {
   actor: string;
   role: LiveWorkerRole | null;
 }
 
 /**
- * Calls `fn` when appOS finds the signed-in person's access to a LiveWorker
- * changed (revoked, or they left on another device). Returns an unsubscribe.
+ * Calls `fn` when appOS finds the signed-in person's role in a LiveWorker
+ * changed: an answer from it, to this page's calls, says a role other than
+ * the last one did. A role change ends their connections to it: a page
+ * holding an event stream hears the new role when it redials, and a page
+ * holding only a WebSocket on its next fetch or RPC call. Returns an
+ * unsubscribe.
  */
 function onAccess(fn: (change: AccessChange) => void): () => void {
   const origin = parentOrigin();
@@ -1543,7 +1549,7 @@ export const appos = {
   share,
   /** appOS's Share sheet for a LiveWorker: openShare(id). */
   openShare,
-  /** Hears when the person's access to a LiveWorker changed: onAccess(({ actor, role }) => …). */
+  /** Hears when the person's role in a LiveWorker changed, null once they lost access: onAccess(({ actor, role }) => …). */
   onAccess,
   /** { version, previousVersion }: previousVersion only on the first launch after an update. */
   ready,
@@ -1573,11 +1579,11 @@ export const appos = {
   },
   /**
    * This app's command-line tool (manifest `appos.cli`): the line a person pastes into a terminal to install it and run
-   * `command args…` (cliInstallLine), or undefined when the app's DID isn't did:web. Show it where people get the CLI.
+   * `command args…` (cliInstallLine), or undefined when the app's DID isn't did:web or `command` isn't a command name
+   * (a-z, 0-9 and -, up to 32). Show it where people get the CLI.
    */
   async cliLine(command: string, args: readonly string[] = []): Promise<string | undefined> {
-    const url = cliUrl((await getHello()).did, command);
-    return url && cliInstallLine(url, command, args);
+    return cliInstallLine((await getHello()).did, command, args);
   },
   /** Runs once, on the first launch after an update: migrate local data here. */
   onUpgrade(fn: (from: string, to: string) => void | Promise<void>) {
@@ -1833,7 +1839,9 @@ export const appos = {
   /**
    * Hands appOS a signed app bundle (.swbn bytes) to install: appOS asks the person in its own prompt, then installs
    * the app and opens it in a tab. Rejects with code "declined" when they say no. The app it installs is like any
-   * other: its own sandbox, its own data, and its manifest's appos.network.
+   * other: its own sandbox, its own data, and its manifest's appos.network. A bundle of an installed app updates it, and
+   * only with a newer release; the very bundle installed only opens it. For one that isn't newer, appOS tells the
+   * person, and it rejects with "declined" once they close that, as after a no.
    */
   async install(bundle: ArrayBuffer): Promise<{ name: string; did: string }> {
     return (await ask<{ app: { name: string; did: string } }>("appos:install", { bundle }, 600_000, [bundle])).app;

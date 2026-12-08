@@ -10,7 +10,7 @@
 //   { reports: [{ code, message, route?, count }] }   at most MAX_REPORTS → 202 { kept }
 //
 // Pure: the cloud worker reads the wire with readErrorReports; the shell's sending is error-filing.ts.
-import { parseDid } from "./swbn/identity";
+import { parseDid } from "./swbn/identity.ts";
 
 /** One report on the wire: `count` times since the last one sent for the same app, code and message. */
 export interface ErrorReport {

@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/hooks.ts at 485d4f8759b1b3342641dae0d1a44d46d1fc14fe: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/hooks.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
 /**
  * `board hook <Event>`: what the Claude Code, Codex and Antigravity plugins' hooks call, with the hook's JSON on stdin. One call per
  * hook. A hook never fails its harness: every error is swallowed and the exit code is 0, with two deliberate exceptions:
@@ -72,7 +72,7 @@ import { TASK_KEYS_IN_TEXT, type Agent, type DocumentResponse, type Harness, typ
 import { HOOKS, NO_BOARD, OUTCOME, OWNER_WORDS_LINE, fill, hookTexts, startOf, unhandled, type HookTexts, type Served, type Wake } from "./prompts.ts";
 import { pluginKey, streamAlive } from "./listening.ts";
 import { pickLook, type Look } from "./names.ts";
-import { goodbye } from "./presence.ts";
+import { goodbye, lapse } from "./presence.ts";
 import { lines, newEvents } from "./stream.ts";
 import { UNVERIFIED_ANSWER, clip, stepText, word } from "./text.ts";
 import { approvalReason, checkAnswer, checking, inPerson, isYes, unverified } from "./trust.ts";
@@ -827,7 +827,8 @@ async function resumeRuns(session: string, state: HookState, boards: Attached[],
 
 /**
  * What the plugins' hooks run (`board hook <Event>`, runHook): hook() for a session that has joined (join.ts, AUI-489),
- * and nothing for a dormant one, which registers nowhere, is told nothing and beats for no agent. Its SessionStart notes
+ * and nothing for a dormant one, which registers nowhere, is told nothing and beats for no agent (one registered before
+ * its join lapsed leaves its boards first: presence.ts lapse). Its SessionStart notes
  * on this machine that the plugin runs in the session, and when the plugin's monitor starts (`root`: the plugin's folder,
  * CLAUDE_PLUGIN_ROOT), so `board connect` can say how it hears the board; its SessionEnd tidies that up. A joined Claude
  * Code session whose plugin starts its monitor with a skill (the installed plugin's `board:connect`) and has no stream
@@ -865,6 +866,9 @@ export async function pluginHook(event: string, input: HookInput, options: HookO
   };
   if (!joined) {
     dormant = true;
+    // Registered on the boards and off them now (its join's reason is gone): it leaves them, this once (AUI-769).
+    const state = sessionState(session);
+    if (state && !state.leftAt) await lapse(session, state).catch(() => {});
     tidy();
     return { code: 0 };
   }

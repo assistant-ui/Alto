@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/join.ts at 485d4f8759b1b3342641dae0d1a44d46d1fc14fe: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/join.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
 /**
  * A session with the board plugin is dormant until it joins (AUI-489; Simon: "install the plugin but have sessions be
  * dormant unless some sort of activation command runs"). With the plugin on for every session (scripts/install.sh turns
@@ -13,7 +13,8 @@
  *   `board leave`;
  * - or by itself (autoJoin): started by `board agent` (BOARD_LAUNCH), told so by its environment (BOARD_JOIN=on, as
  *   nom), or started in a folder a standing agent registered (`named.json`). Each hook asks again, and once no reason
- *   holds the session is dormant (AUI-767): a join is never kept past the reason it had.
+ *   holds the session is dormant (AUI-767): a join is never kept past the reason it had. A session that registered
+ *   leaves its boards as it lapses (AUI-769, presence.ts lapse), so none keeps waiting for it to hear.
  * `joined/<session>.json` in the CLI's own config directory, keyed by the harness's session id, marks a session that
  * joined, and `by` says why: "choice", or autoJoin's reason.
  *

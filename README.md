@@ -652,8 +652,8 @@ pnpm sandbox:deploy   # builds sandbox/dist, then wrangler deploy
 - `sandbox/wrangler.jsonc`: route `*.apps.auiusercontent.com/*` on the
   `auiusercontent.com` zone, static assets from `sandbox/dist`.
 - `sandbox/api.ts`: same-origin `/__appos/did?id=<did>` (fetches did:web
-  and did:plc documents: HTTPS, no redirects, JSON, 64 KB, 5 s, cached
-  60 s), `/__appos/fetch-update?type=manifest|bundle&url=…` (update
+  and did:plc documents: HTTPS, no redirects, JSON, 64 KB, 5 s, never
+  cached), `/__appos/fetch-update?type=manifest|bundle&url=…` (update
   manifests and bundles for allowed dashboards only: HTTPS on 443 to a
   public host, no redirects, 256 KB / 32 MB, 10 s / 60 s, served inert),
   `/__appos/remote?base=…&url=…` and `/__appos/remote-manifest?base=…`
