@@ -149,6 +149,9 @@ export function checkRequest(req: unknown, ceiling: AtprotoInfo, did: string): C
   if (body !== null && typeof body !== "string" && !(body instanceof ArrayBuffer)) throw refusal("bad-request", "body is a string, or bytes for a blob.");
   if (method === "GET" && body !== null) throw refusal("bad-request", "GET has no body.");
   const params = new URLSearchParams(m[2] ?? "");
+  // Each parameter once: appOS checks the first of a repeated one, and a server might read another (?repo=me&repo=them).
+  const keys = [...params.keys()];
+  if (new Set(keys).size !== keys.length) throw refusal("bad-request", "A query names each parameter once.");
   const proxy = inHeaders["atproto-proxy"];
   const json = (): Record<string, unknown> => {
     if (typeof body !== "string" || contentType !== "application/json") throw refusal("bad-request", `${nsid} takes a JSON body.`);
