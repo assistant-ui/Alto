@@ -110,6 +110,7 @@ or `sandbox` reloads the app):
 | `sandbox` | origin template with `{key}`; default `https://{key}.apps.auiusercontent.com` |
 | `onPermissionRequest` | `({ capability, app }) => boolean \| Promise<boolean>`; replaces the built-in dialog |
 | `onVerified`, `onLoad`, `onError`, `onLog` | progress, the app's console |
+| `forwardErrors` | a URL the app's error reports go to; see [Error reports](#error-reports) |
 | `className`, `style`, `title` | the wrapper and the frame |
 
 Without React: `embedApp(iframe, options)` returns `{ update(options), destroy() }`.
@@ -195,6 +196,56 @@ page sets it: `spendLimit` (dollars per UTC day, `5` when you leave it out,
   yours to set.
 - **It stops a runaway app, not an attacker.** Anyone can call your
   gateway without the page; rate-limit and budget it on the server too.
+
+### Error reports
+
+Inside appOS, the shell files an app's errors where someone can see them.
+Embedded, they go to your site when you say where:
+
+```tsx
+<AppOSApp src="/app.swbn" forwardErrors="/api/app-errors" />;
+```
+
+The app sends a report for each uncaught error, rejection and resource that
+failed to load (appOS's sandbox does it for every app), and for each error
+it caught and showed (`appos.reportError(code, error)`). Your page sends
+them on as appOS's shell does:
+
+- **The wire:** `POST <forwardErrors>`, `content-type: application/json`,
+  `{ app, reports: [{ code, message, route?, count }] }`. `app` is the app's
+  id (its DID, or an unsigned bundle's URL), `message` the error's first
+  line (300 characters at most), `route` the app page's path, with no query.
+- **Batched:** a new report waits 5 s for others, then they go together.
+  A code and message is reported once; its repeats go as a `count`, at
+  most once a minute. A batch can reach your server twice: when it got the
+  request but its answer was lost (a dropped connection, a response CORS
+  blocked), the batch goes again. At most 20 reports and 32 KB a request: a
+  bigger batch goes as several. An embed keeps 500 distinct reports at most.
+- **On close:** what's still waiting goes when the page hides or closes,
+  or the app is removed (`destroy()`, or `<AppOSApp>` unmounting), as
+  keepalive requests, which outlive the page. The browser gives a page
+  64 KiB of keepalive requests in flight, shared with your page's own
+  `sendBeacon` and keepalive fetches: whichever goes first can leave the
+  other none. A batch that doesn't fit, or whose keepalive request fails,
+  goes as a plain request, which an open page sends and a closing page may
+  lose.
+- **Your end** checks the body with `readErrorReports` and logs it.
+  Anyone can call the URL, so treat it as untrusted:
+
+```ts
+import { readErrorReports } from "@assistant-ui/appos/server";
+
+export async function POST(request: Request) {
+  const body = await request.json().catch(() => null);
+  const reports = readErrorReports(body);
+  if (!reports) return new Response(null, { status: 400 });
+  for (const r of reports) console.error(`app error ${body.app} ${r.code} x${r.count} ${r.route ?? ""}: ${r.message}`);
+  return new Response(null, { status: 202 });
+}
+```
+
+A report carries what failed, never what people wrote. Without
+`forwardErrors`, nothing is sent; `onLog` still has the app's console.
 
 ## Security model
 

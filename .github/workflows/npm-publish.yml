@@ -48,6 +48,9 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The package exports the names Simon approved in packages/appos-host/public-exports.json, no others and none
+      # still pending.
+      - run: node scripts/check-exports.mjs --publish
       - run: pnpm host:build
       - name: Is this version on npm yet?
         id: version

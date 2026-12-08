@@ -1,9 +1,10 @@
 // Per-file sharing in the cloud (cloud/acl.ts): the owner's share links, the
 // link each person came by, revoking a person (their link is replaced),
-// keys from before links, what the app hears (onAccess, caller(), people())
-// and a revoked person's open stream ending.
+// keys from before links, what the app hears (onAccess, caller(), people()),
+// a revoked person's open stream ending, and the role each answer says
+// (x-appos-role), with a new role ending the person's stream and WebSocket.
 import { expect, test } from "@playwright/test";
-import { makeApp, newSigner } from "./apps";
+import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
@@ -124,6 +125,46 @@ test("revoking a person replaces their live link, ends their stream, and tells t
   expect((await alice.json(`${a}/_people`)).body.people).toHaveLength(3);
   // profiles() stays the current people only.
   expect((await alice.rpc<any[]>(a, "profiles")).result!.map((p) => p.id)).toEqual([o]);
+});
+
+test("each answer says the caller's role now, never the app's word; a new role ends their stream and closes their WebSocket", async () => {
+  const { ids: [, b], frames: [alice, bob, carol] } = await four();
+  const a = await alice.liveWorker();
+  await alice.json(`${a}/_members`, post({ user: b, role: "viewer" }));
+  // The probe's /echo says x-appos-role: owner itself.
+  const roleOf = async (f: Frame, path = `${a}/echo`, init: RequestInit = {}) => {
+    const res = await f.fetch(path, init);
+    return [res.status, res.headers.get("x-appos-role")];
+  };
+  expect(await roleOf(alice)).toEqual([200, "owner"]);
+  expect(await roleOf(bob)).toEqual([200, "viewer"]);
+  expect(await roleOf(bob, `${a}/_rpc`, post({ method: "identity", args: [] }))).toEqual([200, "viewer"]);
+  expect(await roleOf(bob, `${a}/_info`)).toEqual([200, "viewer"]);
+  // Not on it: no role.
+  expect(await roleOf(carol)).toEqual([403, null]);
+
+  // Bob holds a stream and a WebSocket.
+  const stream = await bob.fetch(`${a}/events`);
+  const reader = stream.body!.getReader();
+  await reader.read();
+  const ended = (async () => {
+    for (;;) if ((await reader.read().catch(() => ({ done: true }))).done) return true;
+  })();
+  const ws = new WebSocket(`${DASHBOARD.replace(/^http/, "ws")}/api/cloud/app/v1${a}/ws`, {
+    headers: { authorization: `Bearer ${bob.token}`, origin: DASHBOARD, "x-appos-client-version": bob.version, "x-appos-client-hash": bob.hash },
+  } as unknown as string[]);
+  const closed = new Promise<number>((resolve) => ws.addEventListener("close", (e) => resolve(e.code)));
+  await new Promise<void>((resolve, reject) => {
+    ws.addEventListener("open", () => resolve());
+    ws.addEventListener("error", () => reject(new Error("websocket failed")));
+  });
+
+  // A higher role: both end, since each was let in as a viewer; the next answer says editor.
+  await alice.json(`${a}/_members`, post({ user: b, role: "editor" }));
+  expect(await Promise.race([ended, new Promise((r) => setTimeout(() => r(false), 5000))])).toBe(true);
+  expect(await closed).toBe(4403);
+  expect(await roleOf(bob)).toEqual([200, "editor"]);
+  expect((await bob.json(`${a}/caller`)).body).toMatchObject({ role: "editor" });
 });
 
 test("an app that throws in onAccess hears the event again before the next request", async () => {

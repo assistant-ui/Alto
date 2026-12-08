@@ -13,10 +13,10 @@
 // Shared by the sandbox (boot page, service worker) and the cloud worker
 // (cloud/), which runs these same checks before it stores or runs an app's
 // backend. WebCrypto only, no IndexedDB.
-import { checkIdentity, labelForId, type VerifiedIdentity } from "./identity";
-import { isSigned, isWebBundle, parseSignedBundle, verifySignatures, type SignedBundle } from "./integrity";
-import { readManifest, type ManifestInfo } from "./manifest";
-import { hex, parseHead, verifyHead, type RangeHead } from "./range";
+import { checkIdentity, labelForId, type VerifiedIdentity } from "./identity.ts";
+import { isSigned, isWebBundle, parseSignedBundle, verifySignatures, type SignedBundle } from "./integrity.ts";
+import { readManifest, type ManifestInfo } from "./manifest.ts";
+import { hex, parseHead, verifyHead, type RangeHead } from "./range.ts";
 import {
   asRelease,
   compareReleases,
@@ -25,7 +25,7 @@ import {
   releaseLabel,
   releaseLess,
   type Release,
-} from "./release";
+} from "./release.ts";
 
 export async function sha512Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-512", bytes as BufferSource);
@@ -49,11 +49,10 @@ export interface VerifiedBundle {
 }
 
 export class VerifyError extends Error {
-  constructor(
-    message: string,
-    readonly code = "verify",
-  ) {
+  readonly code: string;
+  constructor(message: string, code = "verify") {
     super(message);
+    this.code = code;
   }
 }
 

@@ -7,10 +7,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { zipSync } from "fflate";
+import git from "isomorphic-git";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildBundle, parseBundle } from "../../apps/codestorage/src/bundle";
 import { lineDiff } from "appos-ui/diff";
-import { DIFF_MAX } from "appos-ui/diff-counts";
+import { collapsedBecause, DIFF_MAX } from "appos-ui/diff-counts";
 import { asText } from "../../apps/codestorage/src/content";
 import { RepoFs } from "../../apps/codestorage/src/fs";
 import { cleanPath, GITDIR, Repo, type Changes, type FileChange } from "../../apps/codestorage/src/git";
@@ -45,8 +46,8 @@ const tmpDir = () => {
 };
 afterAll(() => tmp.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-// Stock git, away from the machine's own config.
-const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Grace", GIT_AUTHOR_EMAIL: "grace@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com" };
+// Git as Grace (vitest.config.ts keeps it from the machine's own config).
+const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "Grace", GIT_AUTHOR_EMAIL: "grace@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com" };
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: GIT_ENV, encoding: "utf8" });
 let hasGit = true;
 try {
@@ -141,24 +142,31 @@ describe("a repository", () => {
         ["logo.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2])],
       ]),
     });
-    const fields = ({ path, add, del, generated, tooLarge, uncounted }: FileChange) => ({ path, add, del, generated, tooLarge, uncounted });
+    const fields = ({ path, add, del, binary, generated, tooLarge }: FileChange) => ({ path, add, del, binary, generated, tooLarge });
     // A file past DIFF_MAX is counted (one pass, whatever its size) and marked too large to diff; a binary one isn't
-    // text, so it has no lines to count and isn't marked.
-    expect((await repo.changesIn(second)).map(fields)).toEqual([
-      { path: "a.ts", add: 3, del: 1, generated: undefined, tooLarge: undefined, uncounted: undefined },
-      { path: "big.txt", add: 1, del: 1, generated: undefined, tooLarge: true, uncounted: undefined },
-      { path: "gen.ts", add: 1, del: 1, generated: true, tooLarge: undefined, uncounted: undefined },
-      { path: "logo.png", add: undefined, del: undefined, generated: undefined, tooLarge: undefined, uncounted: undefined },
+    // text, so it has no lines, as Bakeoff counts one: 0 and 0, and its box opens like any counted file's.
+    const counted = await repo.changesIn(second);
+    expect(counted.map(fields)).toEqual([
+      { path: "a.ts", add: 3, del: 1, binary: undefined, generated: undefined, tooLarge: undefined },
+      { path: "big.txt", add: 1, del: 1, binary: undefined, generated: undefined, tooLarge: true },
+      { path: "gen.ts", add: 1, del: 1, binary: undefined, generated: true, tooLarge: undefined },
+      { path: "logo.png", add: 0, del: 0, binary: true, generated: undefined, tooLarge: undefined },
     ]);
+    expect(counted.map(collapsedBecause)).toEqual([undefined, "too large", "generated", undefined]);
+    // A submodule (a commit in the tree, not a blob) has no lines either.
+    const { commit } = await repo.readCommit(second);
+    const tree = await git.writeTree({ fs, gitdir: GITDIR, tree: [...(await git.readTree({ fs, gitdir: GITDIR, oid: commit.tree })).tree, { mode: "160000", path: "lib", oid: second, type: "commit" }] });
+    const sub = await git.writeCommit({ fs, gitdir: GITDIR, commit: { ...commit, tree, parent: [second] } });
+    expect((await repo.changesIn(sub)).map(fields)).toEqual([{ path: "lib", add: 0, del: 0, binary: undefined, generated: undefined, tooLarge: undefined }]);
 
-    // One file that can't be read (its object gone) is marked, so the page says not every file was counted rather
+    // One file that can't be read (its object gone) has no count, so the page says not every file was counted rather
     // than totals that leave it out; the rest are counted.
     const third = await repo.commit({ branch: "main", message: "c", author: ada, changes: changes({ "a.ts": lines(2, "x"), "gone.ts": "one\ntwo\n" }) });
     const gone = (await repo.changesIn(third)).find((f) => f.path === "gone.ts")!.after!;
     await fs.promises.unlink(`${GITDIR}/objects/${gone.slice(0, 2)}/${gone.slice(2)}`);
     expect((await repo.changesIn(third)).map(fields)).toEqual([
-      { path: "a.ts", add: 2, del: 12, generated: undefined, tooLarge: undefined, uncounted: undefined },
-      { path: "gone.ts", add: undefined, del: undefined, generated: undefined, tooLarge: undefined, uncounted: true },
+      { path: "a.ts", add: 2, del: 12, binary: undefined, generated: undefined, tooLarge: undefined },
+      { path: "gone.ts", add: undefined, del: undefined, binary: undefined, generated: undefined, tooLarge: undefined },
     ]);
   });
 
@@ -171,10 +179,8 @@ describe("a repository", () => {
     many.set("h.txt", enc("one\n"));
     const c = await repo.commit({ branch: "main", message: "c", author: ada, changes: many });
     const counted = await repo.changesIn(c);
-    expect(counted.filter((f) => f.path.startsWith("f")).every((f) => f.add! > 0 && !f.uncounted)).toBe(true);
+    expect(counted.filter((f) => f.path.startsWith("f")).every((f) => f.add! > 0)).toBe(true);
     expect(counted.find((f) => f.path === "g.txt")).toMatchObject({ add: expect.any(Number), del: 0 });
-    expect(counted.find((f) => f.path === "g.txt")!.uncounted).toBeUndefined();
-    expect(counted.find((f) => f.path === "h.txt")).toMatchObject({ uncounted: true });
     expect(counted.find((f) => f.path === "h.txt")!.add).toBeUndefined();
   });
 

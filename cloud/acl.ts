@@ -103,6 +103,3 @@ function sameHex(a: string, b: string): boolean {
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return d === 0;
 }
-
-/** A role lower than another (editor > viewer): the platform closes the person's connections then too. */
-export const lowered = (was: GrantRole | undefined, now: GrantRole | undefined) => was === "editor" && now === "viewer";

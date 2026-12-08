@@ -5,7 +5,7 @@
 // and each is diffed and drawn in a task of its own after the page shows (AUI-766).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Detail, File, Run } from "../../apps/bakeoff/backend/src/store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,10 +43,18 @@ async function show(r: Run, files: File[], baseFiles: File[]) {
   await act(async () => root!.render(<Files run={r} runs={[r, base]} detail={detail(files)} base={1} fallback={1} baseRun={base} baseFiles={baseFiles} onBase={() => {}} />));
 }
 const box = (path: string) => host.querySelector(`section[aria-label="${path}"]`)!;
-/** Lets the open boxes' diffs, each its own task, run. */
-const tasks = () => act(() => new Promise((r) => setTimeout(r, 0)));
+/**
+ * Runs the open boxes' diffs, each its own task. Timers are fake, so none runs before this: on a slow machine a real
+ * 0 ms timer can fire while act() still waits, and a test would see a diff made before it looked. The clock (Date)
+ * stands still too, so lineDiff's time limit never cuts a diff short on a loaded machine; the test of that limit
+ * runs it on the real clock.
+ */
+const tasks = () => act(() => void vi.runOnlyPendingTimers());
+const TASKS = ["setTimeout", "clearTimeout"] as const;
+beforeEach(() => void vi.useFakeTimers({ toFake: [...TASKS, "Date"] }));
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root?.unmount());
   root = undefined;
   document.body.innerHTML = "";
@@ -69,6 +77,35 @@ describe("A Bakeoff run's files against its base", () => {
       act(() => root!.unmount());
     }
     expect(diffs).toEqual([]);
+  });
+
+  it("shows a changed file kept without its text as uncounted, and the totals say not every file's lines were", async () => {
+    const big = (lines: number): File => ({ path: "data.json", size: lines * 50, lines, skipped: "too-large" });
+    await show(run("done"), [file("a.ts", "a\nb\n")], [file("a.ts", "a\n")]);
+    expect(host.textContent).toContain("+1");
+    act(() => root!.unmount());
+    await show(run("done"), [file("a.ts", "a\nb\n"), big(40_001)], [file("a.ts", "a\n"), big(40_000)]);
+    await tasks();
+    // Never every line rewritten: no count on its box, which starts closed, nor in the totals.
+    expect(box("data.json").querySelector("button")!.getAttribute("aria-expanded")).toBe("false");
+    expect(box("data.json").textContent).toContain("uncounted");
+    expect(host.textContent).not.toMatch(/40,00\d/);
+    expect(host.textContent).toContain("not every file's lines could be counted");
+    expect(box("a.ts").textContent).toContain("+1");
+  });
+
+  it("says a binary file is binary, not +0 −0, and opens its box like any counted file", async () => {
+    const bin = (size: number): File => ({ path: "logo.png", size, lines: 0, skipped: "binary" });
+    await show(run("done"), [file("a.ts", "a\nb\n"), bin(12)], [file("a.ts", "a\n"), bin(10)]);
+    await tasks();
+    const head = box("logo.png").querySelector("button")!;
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(head.textContent).toContain("binary");
+    expect(head.textContent).not.toMatch(/[+−]0|uncounted/);
+    expect(box("logo.png").textContent).toContain("A binary file: 10 B before, 12 B now.");
+    // In the tree too, and the totals count it as no lines.
+    expect(host.querySelector('nav[aria-label="Files"] button[title="logo.png: changed"]')!.textContent).toBe("logo.pngbinary");
+    expect(host.textContent).not.toContain("not every file's lines could be counted");
   });
 
   it("diffs a file only when its box is open, once, and not one too large to diff", async () => {
@@ -104,6 +141,7 @@ describe("A Bakeoff run's files against its base", () => {
   });
 
   it("gives up quickly on a file under DIFF_MAX that differs on every line, and says it's too large", async () => {
+    vi.useFakeTimers({ toFake: [...TASKS] });
     // Two 300 KB lockfiles of different runs: diffing them in full took 23 s, though they pass the size check.
     const lock = (v: string) => Array.from({ length: 15_000 }, (_, i) => `  dep-${i}@${v}.${i}.0:`).join("\n");
     const before = lock("1");

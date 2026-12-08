@@ -128,6 +128,13 @@ test("Play makes a finished run an app through a convert run, and appOS asks, th
   const frame = (await (await page.locator(SIDE_FRAME).elementHandle())!.contentFrame())!;
   expect(await frame.evaluate(() => fetch("https://example.com/").then(() => "reached", () => "blocked"))).toBe("blocked");
   expect(new URL(frame.url()).origin).not.toBe(new URL(page.url()).origin);
+  // Play again hands over the very bundle installed: appOS only opens the app, and its prompt says so.
+  await app.getByRole("button", { name: "Play" }).click();
+  await expect(prompt).toContainText(/Open .+ from Bakeoff\?/);
+  await expect(prompt).toContainText("nothing changes");
+  await prompt.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(prompt).toBeHidden();
+  await expect(app.getByText(/wasn't|not newer/)).toHaveCount(0);
   if (process.env.BAKEOFF_PLAY_SHOTS) {
     await page.waitForTimeout(1000);
     for (const scheme of ["light", "dark"] as const) {
