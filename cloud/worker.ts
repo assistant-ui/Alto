@@ -4749,7 +4749,7 @@ async function atprotoRoute(request: Request, path: string, user: string, linked
     }
     if (path === "/atproto/connect" && request.method === "POST") {
       if (!env.APPOS_AI_KEYS_SECRET) return fail("unavailable", "This cloud can't keep Atmosphere sign-ins yet.", 503);
-      const { identifier, atproto, query } = await body();
+      const { identifier, atproto, app, query } = await body();
       if (query === undefined) {
         // The PDS sends the browser back to the page that asked: one of the shell's own origins (the dashboard forwards
         // the request at its own URL, and only writes from that origin).
@@ -4758,7 +4758,7 @@ async function atprotoRoute(request: Request, path: string, user: string, linked
         if (identifier !== undefined && (typeof identifier !== "string" || identifier.length > 300)) return fail("bad-request", "identifier is a handle or a DID.", 400);
         const add = atproto === undefined ? undefined : parseAtproto(atproto);
         const { client } = atprotoOrigins(env);
-        const r = await account.startConnect(user, `${env.APPOS_TEST_ATPROTO ? client : origin}${ATPROTO_CALLBACK_PATH}`, { ...(identifier ? { identifier } : {}), ...(add ? { add } : {}) });
+        const r = await account.startConnect(user, `${env.APPOS_TEST_ATPROTO ? client : origin}${ATPROTO_CALLBACK_PATH}`, { ...(identifier ? { identifier } : {}), ...(add ? { add } : {}), ...(typeof app === "string" && parseDid(app) ? { app } : {}) });
         return "refused" in r ? refused(r) : json(r);
       }
       if (typeof query !== "string" || query.length > 4096) return fail("bad-request", "Send { query }: what the PDS sent back.", 400);

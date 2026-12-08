@@ -480,6 +480,9 @@ atproto OAuth, used by apps that declare `appos.atproto`, and the session never 
   `POST /atproto/call { app, atproto, request }` and `POST /atproto/blob?app=…&atproto=…` with the blob as the body.
 - **LiveWorkers.** The caller ticket, as for GitHub: `env.appos.atproto` (cloud/runtime.ts) → `InstanceApi.atproto` →
   `AppRunner.platformAtproto`. No ticket: `no-caller`.
+- **Spaces (pilot).** Var `APPOS_ATPROTO_SPACES` on appos-cloud: the app DIDs, space-separated, whose `appos.atproto.spaces`
+  count (`spacesPilot` in AtprotoAccountCore); unset, none. Tests set `*`. Baseline is the one pilot
+  (apps/baseline/backend/src/space.ts); tests/unit/baseline-space.test.ts runs it against the fake.
 - **Config.** Worker secret `ATPROTO_CLIENT_KEY` on appos-cloud: a private ES256 JWK with a `kid` (`node -e
   'import("@atcute/oauth-node-client").then(async (m) => console.log(JSON.stringify(await
   m.generateClientAssertionKey("appos-1", "ES256"))))'`). Without it `GET /atproto` says `configured: false` and

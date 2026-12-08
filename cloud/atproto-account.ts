@@ -17,6 +17,8 @@ export interface AtprotoEnv {
   APPOS_SHELL_ORIGINS?: string;
   /** Tests: the fake Atmosphere on the mock server (tests/cloud/mock-accounts.ts). Refused in production. */
   APPOS_TEST_ATPROTO?: string;
+  /** The apps in the spaces pilot, by DID, space-separated, or "*" for every app (tests). Unset: none. */
+  APPOS_ATPROTO_SPACES?: string;
   APPOS_ENV?: string;
 }
 
@@ -58,6 +60,10 @@ export class AtprotoAccount extends DurableObject<AtprotoEnv> {
       plc: test ? TEST_ATPROTO_PLC : ATPROTO_PLC,
       doh: test ? TEST_ATPROTO_DOH : ATPROTO_DOH,
       ...(test ? { fetch: atprotoFetch(test) } : {}),
+      spacesPilot: (app) => {
+        const pilot = (env.APPOS_ATPROTO_SPACES ?? "").split(/\s+/).filter(Boolean);
+        return pilot.includes("*") || pilot.includes(app);
+      },
     }));
   }
 
@@ -69,7 +75,7 @@ export class AtprotoAccount extends DurableObject<AtprotoEnv> {
     this.#account.link(user, linked);
   }
 
-  startConnect(user: string, redirectUri: string, opts: { identifier?: string; add?: AtprotoInfo }): Promise<{ url: string } | AtprotoRefused> {
+  startConnect(user: string, redirectUri: string, opts: { identifier?: string; add?: AtprotoInfo; app?: string }): Promise<{ url: string } | AtprotoRefused> {
     return this.#account.startConnect(user, redirectUri, opts);
   }
 

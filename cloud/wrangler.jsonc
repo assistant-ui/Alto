@@ -67,6 +67,8 @@
         // nothing real), and the Atmosphere on the mock's fake (tests/cloud/mock-atproto.ts).
         "ATPROTO_CLIENT_KEY": "{\"key_ops\":[\"sign\"],\"ext\":true,\"kty\":\"EC\",\"x\":\"Ust8KtMGX1Jpl3GEnUBEcs79fX45zKknb7-Br9MWmN4\",\"y\":\"Lh7pXrUyuzFtU_t1ZiBW2Wb51y7H6fiPlswrVM-DODg\",\"crv\":\"P-256\",\"d\":\"6JaLvh2dcF00FG5E3bLe6O1mZCu9tYXhtrG5VW7JLi4\",\"alg\":\"ES256\",\"kid\":\"appos-test\"}",
         "APPOS_TEST_ATPROTO": "http://localhost:10125/__mock/atproto",
+        // Every app may use atproto spaces in tests (production: APPOS_ATPROTO_SPACES names the pilot's apps, or none).
+        "APPOS_ATPROTO_SPACES": "*",
         // Facets restart after 25 env.appos calls (production: FACET_BUDGET.restartAt), so every suite runs through restarts.
         "APPOS_TEST_FACET_RESTART_AT": "25",
         // An app's store reads its feeds every 2 s (production: every minute), so the feed suites don't wait.

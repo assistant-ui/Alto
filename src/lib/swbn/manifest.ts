@@ -165,10 +165,17 @@ export interface AtprotoRpc {
   lxm: string[];
   aud: string;
 }
+/** An atproto space type the app keeps data in (a pilot: the host turns it on per app), and the collections in it. */
+export interface AtprotoSpace {
+  type: string;
+  collections: string[];
+}
 export interface AtprotoInfo {
   collections: string[];
   blobs: string[];
   rpc: AtprotoRpc[];
+  /** Spaces: access-controlled, not public (apps/docs/content/01-spec/10-atproto.md, "Spaces"). */
+  spaces?: AtprotoSpace[];
 }
 
 const ATPROTO_LIST_MAX = 32;
@@ -188,21 +195,32 @@ const isService = (s: unknown): s is string => {
 };
 
 /**
- * appos.atproto: { "collections": [NSID…], "blobs": [MIME…], "rpc": [{ "lxm": [NSID…], "aud": "did:web:…#…" }] }, each
- * optional (true or {} is whoami only). MIME types are case-insensitive and kept lowercase, as requests send them.
+ * appos.atproto: { "collections": [NSID…], "blobs": [MIME…], "rpc": [{ "lxm": [NSID…], "aud": "did:web:…#…" }],
+ * "spaces": [{ "type": NSID, "collections": [NSID…] }] }, each optional (true or {} is whoami only). MIME types are case-insensitive and kept lowercase, as requests send them.
  * Entries appOS can't read are ignored, as with appos.github; a value of another shape is no declaration.
  */
 export function parseAtproto(v: unknown): AtprotoInfo | undefined {
   if (v === true) return { collections: [], blobs: [], rpc: [] };
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
-  const d = v as { collections?: unknown; blobs?: unknown; rpc?: unknown };
+  const d = v as { collections?: unknown; blobs?: unknown; rpc?: unknown; spaces?: unknown };
   const rpc: AtprotoRpc[] = [];
   for (const r of Array.isArray(d.rpc) ? d.rpc : []) {
     const { lxm, aud } = (r ?? {}) as { lxm?: unknown; aud?: unknown };
     const methods = listOf(lxm, isNsid);
     if (isService(aud) && methods.length && rpc.length < ATPROTO_LIST_MAX) rpc.push({ lxm: methods, aud });
   }
-  return { collections: listOf(d.collections, isNsid), blobs: listOf(Array.isArray(d.blobs) ? d.blobs.map((b) => (typeof b === "string" ? b.toLowerCase() : b)) : d.blobs, isMime), rpc };
+  const spaces: AtprotoSpace[] = [];
+  for (const sp of Array.isArray(d.spaces) ? d.spaces : []) {
+    const { type, collections } = (sp ?? {}) as { type?: unknown; collections?: unknown };
+    const inside = listOf(collections, isNsid);
+    if (isNsid(type) && inside.length && spaces.length < ATPROTO_LIST_MAX && !spaces.some((x) => x.type === type)) spaces.push({ type, collections: inside });
+  }
+  return {
+    collections: listOf(d.collections, isNsid),
+    blobs: listOf(Array.isArray(d.blobs) ? d.blobs.map((b) => (typeof b === "string" ? b.toLowerCase() : b)) : d.blobs, isMime),
+    rpc,
+    ...(spaces.length ? { spaces } : {}),
+  };
 }
 
 /** What one call may reach: the app's declaration, cut to what the user allowed. */
@@ -213,17 +231,25 @@ export function ceilingOf(declared: AtprotoInfo, policy: AtprotoInfo): AtprotoIn
     const lxm = r.lxm.filter((m) => allowed.includes(m));
     if (lxm.length) rpc.push({ lxm, aud: r.aud });
   }
+  const spaces: AtprotoSpace[] = [];
+  for (const sp of declared.spaces ?? []) {
+    const allowed = policy.spaces?.find((p) => p.type === sp.type)?.collections ?? [];
+    const collections = sp.collections.filter((c) => allowed.includes(c));
+    if (collections.length) spaces.push({ type: sp.type, collections });
+  }
   return {
     collections: declared.collections.filter((c) => policy.collections.includes(c)),
     blobs: declared.blobs.filter((b) => policy.blobs.includes(b)),
     rpc,
+    ...(spaces.length ? { spaces } : {}),
   };
 }
 
 /** Whether `ceiling` holds all of `want`: else the user hasn't seen part of what the app now declares. */
 export function holds(ceiling: AtprotoInfo, want: AtprotoInfo): boolean {
   const c = ceilingOf(want, ceiling);
-  return c.collections.length === want.collections.length && c.blobs.length === want.blobs.length && c.rpc.flatMap((r) => r.lxm).length === want.rpc.flatMap((r) => r.lxm).length;
+  const count = (i: AtprotoInfo) => [i.collections.length, i.blobs.length, i.rpc.flatMap((r) => r.lxm).length, (i.spaces ?? []).flatMap((x) => x.collections).length].join();
+  return count(c) === count(want);
 }
 
 /** A page's path as appos.embeddable lists it: on the app's origin, never the sandbox's own (/__appos/). */

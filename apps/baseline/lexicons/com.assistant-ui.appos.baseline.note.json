@@ -1,0 +1,19 @@
+{
+  "lexicon": 1,
+  "id": "com.assistant-ui.appos.baseline.note",
+  "description": "A note in a Baseline file, written into its author's own repo in the file's space (apps/baseline/backend/src/space.ts, a pilot).",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["text", "createdAt"],
+        "properties": {
+          "text": { "type": "string", "maxLength": 20000, "maxGraphemes": 2000 },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

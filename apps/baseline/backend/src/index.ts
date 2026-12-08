@@ -10,17 +10,21 @@
 // in without one.
 import { DurableObject } from "cloudflare:workers";
 import { fileEvents } from "appos-statewire/server";
-import { baselineHost, Store } from "./host";
+import { baselineHost, Store, type BaselineFile } from "./host";
+import { NoteSpace, type Atproto } from "./space"; // pilot:spaces
 
 export class Baseline extends DurableObject {
   #notes = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
   /** The file's MCP events, kept in its SQLite: made with the file, so none is lost before the host is built. */
   #events = fileEvents(this.ctx.storage.sql);
   #host: ((request: Request) => Promise<Response>) | undefined;
+  #space = new NoteSpace((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray(), () => (this.env as { appos?: { atproto?: Atproto } }).appos?.atproto); // pilot:spaces
 
   /** The file's Statewire host, built on its first request (env.appos is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= baselineHost({ notes: this.#notes, events: this.#events }, this.env);
+    const file: BaselineFile = { notes: this.#notes, events: this.#events };
+    file.space = this.#space; // pilot:spaces
+    this.#host ??= baselineHost(file, this.env);
     return this.#host(request);
   }
 

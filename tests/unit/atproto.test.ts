@@ -369,6 +369,56 @@ describe("client metadata", () => {
   });
 });
 
+describe("spaces (the pilot)", () => {
+  const TYPE = "com.example.notes";
+  const NOTE = "com.example.note";
+  const ME = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa";
+  const THEM = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb";
+  const ceiling = { collections: [], blobs: [], rpc: [], spaces: [{ type: TYPE, collections: [NOTE] }] };
+  const mine = `at:space/${ME}/${TYPE}/self`;
+  const theirs = `at:space/${THEM}/${TYPE}/x`;
+  const post = (nsid: string, input: Record<string, unknown>) => ({ method: "POST", path: `/xrpc/${nsid}`, headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+  const get = (nsid: string, params: Record<string, string>) => ({ path: `/xrpc/${nsid}?${new URLSearchParams(params)}` });
+  const check = (req: unknown) => checkRequest(req, ceiling, ME);
+
+  it("reads spaces from the manifest: a type with collections, once each type", () => {
+    expect(parseAtproto({ spaces: [{ type: TYPE, collections: [NOTE, "bad"] }, { type: TYPE, collections: [NOTE] }, { type: "bad", collections: [NOTE] }, { type: "com.example.empty", collections: [] }] })!.spaces).toEqual([{ type: TYPE, collections: [NOTE] }]);
+    expect(parseAtproto({ collections: [] })!.spaces).toBeUndefined();
+    expect(ceilingOf(ceiling, { collections: [], blobs: [], rpc: [] }).spaces).toBeUndefined();
+    expect(holds({ collections: [], blobs: [], rpc: [] }, ceiling)).toBe(false);
+  });
+
+  it("writes in any space of a declared type, in the person's own repo, in a declared collection", () => {
+    expect(check(post("com.atproto.space.createRecord", { space: theirs, repo: ME, collection: NOTE, record: {} })).needs).toEqual({ space: { target: theirs, op: { action: "create", collection: NOTE } } });
+    expect(check(post("com.atproto.space.deleteRecord", { space: mine, repo: ME, collection: NOTE, rkey: "r" })).needs).toMatchObject({ space: { op: { action: "delete" } } });
+    expect(code(() => check(post("com.atproto.space.createRecord", { space: mine, repo: THEM, collection: NOTE, record: {} })))).toBe("bad-request");
+    expect(code(() => check(post("com.atproto.space.createRecord", { space: mine, repo: ME, collection: "com.example.other", record: {} })))).toBe("scope");
+    expect(code(() => check(post("com.atproto.space.createRecord", { space: `at:space/${ME}/com.example.other/x`, repo: ME, collection: NOTE, record: {} })))).toBe("scope");
+    expect(code(() => check(post("com.atproto.space.createRecord", { space: "not a ref", repo: ME, collection: NOTE, record: {} })))).toBe("bad-request");
+    expect(code(() => check({ ...get("com.atproto.space.createRecord", {}) }))).toBe("bad-request");
+  });
+
+  it("reads the person's own records, makes memberspaces, and manages members only in their own spaces", () => {
+    expect(check(get("com.atproto.space.listRecords", { space: theirs, repo: ME })).needs).toEqual({ space: { target: theirs, op: { action: "read_self" } } });
+    expect(code(() => check(get("com.atproto.space.listRecords", { space: theirs, repo: THEM })))).toBe("bad-request");
+    expect(check(post("com.atproto.space.createSpace", { spaceType: TYPE, policy: { $type: "com.atproto.memberspace.policy" } })).needs).toEqual({ space: { target: { spaceType: TYPE, authority: "self", skey: "*" }, op: { manage: "create" } } });
+    expect(code(() => check(post("com.atproto.space.createSpace", { spaceType: TYPE, policy: { $type: "com.atproto.managedspace.policy" } })))).toBe("bad-request");
+    expect(code(() => check(post("com.atproto.space.createSpace", { spaceType: "com.example.other", policy: { $type: "com.atproto.memberspace.policy" } })))).toBe("scope");
+    expect(check(post("com.atproto.memberspace.putMembers", { space: mine, members: [] })).needs).toMatchObject({ space: { target: { authority: "self", skey: "self" }, op: { manage: "update" } } });
+    expect(check(get("com.atproto.memberspace.listMembers", { space: mine })).needs).toMatchObject({ space: { op: { action: "read_self" } } });
+    expect(code(() => check(post("com.atproto.memberspace.removeMembers", { space: theirs, dids: [] })))).toBe("bad-request");
+    expect(code(() => check(post("com.atproto.space.getRepo", { space: mine })))).toBe("bad-request");
+  });
+
+  it("asks for the space permissions, which cover those calls, and accepts them in a client_id", () => {
+    const scope = scopeFor([ceiling]);
+    expect(scopeCovers(scope, check(post("com.atproto.space.createRecord", { space: theirs, repo: ME, collection: NOTE, record: {} })).needs)).toBe(true);
+    expect(scopeCovers(scope, check(post("com.atproto.space.createSpace", { spaceType: TYPE, policy: { $type: "com.atproto.memberspace.policy" } })).needs)).toBe(true);
+    expect(scopeCovers("atproto", check(post("com.atproto.memberspace.putMembers", { space: mine, members: [] })).needs)).toBe(false);
+    expect(scopeOfClientPath(new URL(clientIdFor("https://appos.example", scope)).pathname)).toBe(scope);
+  });
+});
+
 describe("atprotoFetch", () => {
   const recorder = () => {
     const seen: Request[] = [];

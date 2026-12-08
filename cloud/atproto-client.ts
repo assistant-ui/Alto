@@ -70,6 +70,8 @@ export interface AtprotoHost {
   plc: string;
   doh: string;
   fetch?: typeof fetch;
+  /** Which apps may use spaces (a pilot, off unless the host names the app): for the rest, spaces don't count. */
+  spacesPilot?: (app: string) => boolean;
 }
 
 /** Who the user's assistant-ui account links (accounts' atproto_did and atproto_handle claims). */
@@ -254,14 +256,21 @@ export class AtprotoAccountCore {
    * being allowed now). The account is `identifier` (a handle or DID the user typed), else the one connected, else the
    * one their assistant-ui account links.
    */
-  async startConnect(user: string, redirectUri: string, opts: { identifier?: string; add?: AtprotoInfo } = {}): Promise<{ url: string } | AtprotoRefused> {
+  /** An app's ceiling as this host takes it: without spaces unless the app is in the spaces pilot. */
+  #inPilot(app: string | undefined, ceiling: AtprotoInfo): AtprotoInfo {
+    if (!ceiling.spaces || (app && this.#host.spacesPilot?.(app))) return ceiling;
+    const { spaces: _, ...rest } = ceiling;
+    return rest;
+  }
+
+  async startConnect(user: string, redirectUri: string, opts: { identifier?: string; add?: AtprotoInfo; app?: string } = {}): Promise<{ url: string } | AtprotoRefused> {
     this.#bind(user);
     try {
       const identifier = (opts.identifier?.trim().replace(/^@/, "") || undefined) ?? this.#connection()?.did ?? this.#kv.get<AtprotoLink>("linked")?.did;
       if (!identifier) throw refusal("bad-request", "Enter your Atmosphere handle, like alice.bsky.social.");
       if (!isValidDid(identifier) && !isValidHandle(identifier.toLowerCase())) throw refusal("bad-request", "That isn't a handle or a DID.");
-      const allowed = Object.values(this.#kv.get<Record<string, AtprotoPolicy>>("policies") ?? {}).filter((p) => p.allowed);
-      const scope = scopeFor([...allowed, ...(opts.add ? [opts.add] : [])]);
+      const allowed = Object.entries(this.#kv.get<Record<string, AtprotoPolicy>>("policies") ?? {}).flatMap(([app, p]) => (p.allowed ? [this.#inPilot(app, p)] : []));
+      const scope = scopeFor([...allowed, ...(opts.add ? [this.#inPilot(opts.app, opts.add)] : [])]);
       const client = this.#client(scope);
       const { url } = await client.authorize({ target: { type: "account", identifier: (isValidDid(identifier) ? identifier : identifier.toLowerCase()) as never }, redirectUri, scope });
       return { url: url.toString() };
@@ -321,6 +330,7 @@ export class AtprotoAccountCore {
     try {
       if (!this.#host.client) throw refusal("not-configured");
       if (!caller.declared) throw refusal("not-declared");
+      const declared = this.#inPilot(caller.app, caller.declared);
       const c = this.#connection();
       const linked = this.#kv.get<AtprotoLink>("linked");
       const isWhoami = (request as { whoami?: unknown }).whoami === true;
@@ -334,10 +344,10 @@ export class AtprotoAccountCore {
       }
       // Outside the declaration: the app may never. Declared but not in what the user allowed (a newer build asks for
       // more): the user is asked again.
-      checkRequest(request, caller.declared, c!.did);
+      checkRequest(request, declared, c!.did);
       let req;
       try {
-        req = checkRequest(request, ceilingOf(caller.declared, policy), c!.did);
+        req = checkRequest(request, ceilingOf(declared, policy), c!.did);
       } catch (e) {
         throw e instanceof AtprotoRefusal && e.code === "scope" ? refusal("ask", "This app now asks for more of the Atmosphere account than the user allowed. Ask again with appos.permissions.request(\"atproto\").") : e;
       }

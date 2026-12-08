@@ -19,7 +19,7 @@ const memory = (): AtprotoStore & { data: Map<string, unknown> } => {
   return { data, get: (k) => structuredClone(data.get(k)) as never, put: (k, v) => void data.set(k, structuredClone(v)), delete: (k) => void data.delete(k) };
 };
 
-async function setup(opts: { clientKey?: boolean; service?: Parameters<typeof createFakeAtproto>[0]["service"] } = {}) {
+async function setup(opts: { clientKey?: boolean; service?: Parameters<typeof createFakeAtproto>[0]["service"]; spacesPilot?: (app: string) => boolean } = {}) {
   const key = await generateClientAssertionKey("k1", "ES256");
   const store = memory();
   const aes = await keysKey(SECRET);
@@ -44,6 +44,7 @@ async function setup(opts: { clientKey?: boolean; service?: Parameters<typeof cr
     ...(opts.clientKey === false ? {} : { client: { kind: "confidential" as const, key, origin: TEST_ATPROTO_CLIENT, redirectOrigins: [TEST_ATPROTO_CLIENT] } }),
     plc: TEST_ATPROTO_PLC,
     doh: TEST_ATPROTO_DOH,
+    ...(opts.spacesPilot ? { spacesPilot: opts.spacesPilot } : {}),
     fetch: ((input: RequestInfo | URL, init?: RequestInit) => (down.pds && new Request(input, init).url.startsWith("https://pds.atproto.test/xrpc/") ? Promise.reject(new TypeError("fetch failed")) : fake.fetch(input, init))) as typeof fetch,
   });
   /** The person signs in at their PDS and the browser comes back to Settings. */
@@ -279,6 +280,43 @@ describe("AtprotoAccountCore", () => {
     expect(account.summary().configured).toBe(false);
     expect(code(await account.call({ app: APP, declared: DOCS }, { whoami: true }))).toBe("not-configured");
     expect(await account.startConnect("u1", REDIRECT, { identifier: "alice.atproto.test" })).toMatchObject({ refused: "not-configured" });
+  });
+});
+
+describe("AtprotoAccountCore with spaces (the pilot)", () => {
+  const TYPE = "com.assistant-ui.appos.baseline.notes";
+  const NOTE = "com.assistant-ui.appos.baseline.note";
+  const NOTES = { collections: [], blobs: [], rpc: [], spaces: [{ type: TYPE, collections: [NOTE] }] };
+  const post = (nsid: string, input: Record<string, unknown>) => xrpc(nsid, input);
+
+  it("makes a memberspace, writes the person's note into it, and manages its members, for an app in the pilot", async () => {
+    const { account, fake, connect, allow } = await setup({ spacesPilot: (app) => app === APP });
+    allow(APP, NOTES);
+    await connect({ identifier: fake.handle });
+    expect(account.summary().connected?.scope).toBe(
+      `atproto space:${TYPE}?authority=*&collection=${NOTE}&action=read_self&action=create&action=update&action=delete space:${TYPE}?action=read_self&manage=create&manage=update`,
+    );
+    const caller = { app: APP, declared: NOTES };
+    const made = await account.call(caller, post("com.atproto.space.createSpace", { spaceType: TYPE, policy: { $type: "com.atproto.memberspace.policy" } }));
+    const { space } = JSON.parse((made as { ok: { body: string } }).ok.body) as { space: string };
+    expect(space).toMatch(new RegExp(`^at:space/${fake.did}/${TYPE}/`));
+    expect(code(await account.call(caller, post("com.atproto.space.createRecord", { space, repo: fake.did, collection: NOTE, record: { $type: NOTE, text: "hi" } })))).toBe(200);
+    expect(code(await account.call(caller, post("com.atproto.memberspace.putMembers", { space, members: [{ did: "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb", read: true, write: false }] })))).toBe(200);
+    expect([...fake.spaceRecords.values()].map((r) => r.value)).toEqual([{ $type: NOTE, text: "hi" }]);
+    expect(fake.spaces.get(space)?.members).toEqual([{ did: "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb", read: true, write: false }]);
+    // Outside the declared type or collection, another policy, or someone else's members: never.
+    expect(code(await account.call(caller, post("com.atproto.space.createRecord", { space, repo: fake.did, collection: "app.bsky.feed.post", record: {} })))).toBe("scope");
+    expect(code(await account.call(caller, post("com.atproto.space.createSpace", { spaceType: TYPE, policy: { $type: "com.atproto.personalspace.policy" } })))).toBe("bad-request");
+    expect(code(await account.call(caller, post("com.atproto.memberspace.putMembers", { space: `at:space/did:plc:bbbbbbbbbbbbbbbbbbbbbbbb/${TYPE}/x`, members: [] })))).toBe("bad-request");
+  });
+
+  it("leaves spaces out for an app the host hasn't put in the pilot: not asked for, and refused", async () => {
+    const { account, fake, connect, allow } = await setup();
+    allow(APP, NOTES);
+    await connect({ identifier: fake.handle });
+    expect(account.summary().connected?.scope).toBe("atproto");
+    expect(code(await account.call({ app: APP, declared: NOTES }, post("com.atproto.space.createSpace", { spaceType: TYPE, policy: { $type: "com.atproto.memberspace.policy" } })))).toBe("scope");
+    expect(fake.spaces.size).toBe(0);
   });
 });
 

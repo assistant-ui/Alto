@@ -80,6 +80,9 @@ export function createFakeAtproto(options: FakeAtprotoOptions) {
   /** Nonces each host accepts: the ones it gave out in the last 5 minutes, as a real server rotates them. */
   const nonces = new Map<string, Map<string, number>>();
   const records = new Map<string, FakeRecord>();
+  /** Spaces this account made (by ref), with their policy and members, and the records written into them. */
+  const spaces = new Map<string, { policy: unknown; members: { did: string; read: boolean; write: boolean }[] }>();
+  const spaceRecords = new Map<string, FakeRecord>();
   const blobs: { mime: string; size: number; cid: string }[] = [];
   const seenJtis = new Set<string>();
   /** What reached the PDS, for tests: method, NSID, and the token's scope. */
@@ -223,7 +226,59 @@ export function createFakeAtproto(options: FakeAtprotoOptions) {
       records.set(uri, { uri, cid, value: body.record ?? {} });
       return record(200, { uri, cid }, token.scope);
     }
+    if (nsid.startsWith("com.atproto.space.") || nsid.startsWith("com.atproto.memberspace.")) return space(req, nsid, q, allowed, token.scope, record);
     return record(501, { error: "MethodNotImplemented", message: nsid }, token.scope);
+  }
+
+  /**
+   * Spaces, as the spaces proposal's XRPC methods and com.atproto.space.* lexicons have them: memberspaces the account
+   * makes and manages, and records each member writes into their own repo in a space. Scopes are checked as the PDS
+   * does (allowsSpace), with "self" meaning this account.
+   */
+  async function space(req: Request, nsid: string, q: URLSearchParams, allowed: ScopePermissions, scope: string, record: (status: number, body: unknown, scope?: string) => Response): Promise<Response> {
+    const input = req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : {};
+    const raw = String(input.space ?? q.get("space") ?? "");
+    const parts = /^at:space\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(raw);
+    const target = (authority: string) => ({ spaceType: (parts?.[2] ?? "") as never, authority: authority as never, skey: (parts?.[3] ?? "") as never });
+    const missing = (what: string) => record(403, { error: "ScopeMissingError", message: `Missing required scope for ${what}` }, scope);
+    if (nsid === "com.atproto.space.createSpace") {
+      const type = String(input.spaceType);
+      if (!allowed.allowsSpace({ spaceType: type as never, authority: "self", skey: "*" }, { manage: "create" })) return missing("space create");
+      const ref = `at:space/${did}/${type}/${String(input.skey ?? `3k${random(6).toLowerCase().replace(/[^a-z2-7]/g, "a")}`)}`;
+      if (spaces.has(ref)) return record(400, { error: "SpaceAlreadyExists" }, scope);
+      spaces.set(ref, { policy: input.policy, members: [] });
+      return record(200, { space: ref }, scope);
+    }
+    if (!parts || !spaces.has(raw)) return record(400, { error: "SpaceNotFound", message: raw }, scope);
+    const self = parts[1] === did ? "self" : parts[1]!;
+    if (nsid === "com.atproto.memberspace.putMembers" || nsid === "com.atproto.memberspace.removeMembers") {
+      if (self !== "self") return record(403, { error: "NotAuthorized" }, scope);
+      if (!allowed.allowsSpace(target("self"), { manage: "update" })) return missing("space update");
+      const sp = spaces.get(raw)!;
+      if (nsid === "com.atproto.memberspace.putMembers") {
+        for (const m of input.members as { did: string; read: boolean; write: boolean }[]) sp.members = [...sp.members.filter((x) => x.did !== m.did), m];
+      } else sp.members = sp.members.filter((x) => !(input.dids as string[]).includes(x.did));
+      return record(200, {}, scope);
+    }
+    if (nsid === "com.atproto.memberspace.listMembers") return record(200, { members: spaces.get(raw)!.members }, scope);
+    const action = nsid === "com.atproto.space.createRecord" ? "create" : nsid === "com.atproto.space.putRecord" ? "update" : nsid === "com.atproto.space.deleteRecord" ? "delete" : undefined;
+    if (action) {
+      if (input.repo !== did) return record(400, { error: "InvalidRequest", message: "Wrong repo" }, scope);
+      const collection = String(input.collection);
+      if (!allowed.allowsSpace(target(self), { action, collection: collection as never })) return missing(`space ${action} ${collection}`);
+      const rkey = String(input.rkey ?? `3k${random(6).toLowerCase().replace(/[^a-z2-7]/g, "a")}`);
+      const key = `${raw}/${did}/${collection}/${rkey}`;
+      if (action === "delete") spaceRecords.delete(key);
+      else spaceRecords.set(key, { uri: `${raw}/${did}/${collection}/${rkey}`, cid: `bafyrei${random(20).toLowerCase().replace(/[^a-z2-7]/g, "a")}`, value: (input.record ?? {}) as Record<string, unknown> });
+      return record(200, action === "delete" ? {} : { uri: key, cid: spaceRecords.get(key)!.cid }, scope);
+    }
+    if (nsid === "com.atproto.space.listRecords" || nsid === "com.atproto.space.getRecord") {
+      if (q.get("repo") !== did || !allowed.allowsSpace(target(self), { action: "read_self" })) return missing("space read_self");
+      const prefix = `${raw}/${did}/${q.get("collection") ?? ""}`;
+      const found = [...spaceRecords.values()].filter((r) => r.uri.startsWith(prefix) && (nsid === "com.atproto.space.listRecords" || r.uri === `${prefix}/${q.get("rkey")}`));
+      return nsid === "com.atproto.space.listRecords" ? record(200, { records: found }, scope) : found[0] ? record(200, found[0], scope) : record(400, { error: "RecordNotFound" }, scope);
+    }
+    return record(501, { error: "MethodNotImplemented", message: nsid }, scope);
   }
 
   async function authServer(req: Request, url: URL): Promise<Response> {
@@ -336,6 +391,8 @@ export function createFakeAtproto(options: FakeAtprotoOptions) {
     handle,
     fetch: fetchFake,
     records,
+    spaces,
+    spaceRecords,
     blobs,
     calls,
     /** The person revoked appOS at their PDS: every token and refresh stops working. */

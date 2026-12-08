@@ -6,7 +6,8 @@
 // This file is the rules, with no Workers imports (unit tests run it): what an app's ceiling lets it send, which PDS
 // scopes cover a set of grants, and the client's metadata. Scopes are read and written with @atproto/oauth-scopes,
 // the parser the PDS itself uses, so appOS and the PDS never disagree on what a scope covers.
-import { BlobPermission, RepoPermission, RpcPermission, ScopePermissions } from "@atproto/oauth-scopes";
+import { BlobPermission, RepoPermission, RpcPermission, ScopePermissions, SpacePermission, type SpacePermissionMatchOperation, type SpaceTarget } from "@atproto/oauth-scopes";
+import { SpaceRef } from "@atproto/syntax";
 import type { AtprotoInfo } from "../src/lib/swbn/manifest";
 
 /** The most of a JSON request body, a blob, and an answer appOS passes along. */
@@ -96,6 +97,14 @@ export function scopeFor(ceilings: AtprotoInfo[]): string {
   if (collections.length) out.push(new RepoPermission(collections as [never, ...never[]], ["create", "update", "delete"]).toString());
   if (blobs.length) out.push(new BlobPermission(blobs as [never, ...never[]]).toString());
   for (const [aud, lxm] of [...byAud].sort(([a], [b]) => a.localeCompare(b))) out.push(new RpcPermission(aud as never, [...lxm].sort() as [never, ...never[]]).toString());
+  // Spaces: write the declared collections in any space of the type (each member writes into their own repo there),
+  // and make and manage the person's own spaces of it (createSpace, putMembers).
+  const byType = new Map<string, Set<string>>();
+  for (const sp of ceilings.flatMap((c) => c.spaces ?? [])) for (const col of sp.collections) byType.set(sp.type, (byType.get(sp.type) ?? new Set()).add(col));
+  for (const [type, cols] of [...byType].sort(([a], [b]) => a.localeCompare(b))) {
+    out.push(new SpacePermission("*", type as never, "*", [...cols].sort() as [never, ...never[]], ["read_self", "create", "update", "delete"], undefined).toString());
+    out.push(new SpacePermission("self", type as never, "*", undefined, ["read_self"], ["create", "update"]).toString());
+  }
   return out.join(" ");
 }
 
@@ -116,8 +125,20 @@ export interface CheckedRequest {
   headers: Record<string, string>;
   body: string | ArrayBuffer | null;
   /** What the PDS checks this call against; none for reads, which need no permission. */
-  needs?: { repo: { collection: string; action: "create" | "update" | "delete" } } | { blob: { mime: string } } | { rpc: { lxm: string; aud: string } };
+  needs?:
+    | { repo: { collection: string; action: "create" | "update" | "delete" } }
+    | { blob: { mime: string } }
+    | { rpc: { lxm: string; aud: string } }
+    | { space: { target: SpaceTarget; op: SpacePermissionMatchOperation } };
 }
+
+const SPACE_WRITES: Record<string, "create" | "update" | "delete"> = {
+  "com.atproto.space.createRecord": "create",
+  "com.atproto.space.putRecord": "update",
+  "com.atproto.space.deleteRecord": "delete",
+};
+const SPACE_READS = new Set(["com.atproto.space.getRecord", "com.atproto.space.listRecords"]);
+const MEMBERS = new Set(["com.atproto.memberspace.putMembers", "com.atproto.memberspace.removeMembers"]);
 
 const READS = new Set(["com.atproto.repo.getRecord", "com.atproto.repo.listRecords"]);
 const WRITES: Record<string, "create" | "update" | "delete"> = {
@@ -190,6 +211,65 @@ export function checkRequest(req: unknown, ceiling: AtprotoInfo, did: string): C
     if (bytesOf(body) > MAX_ATPROTO_BLOB) throw refusal("bad-request", `Blobs are capped at ${MAX_ATPROTO_BLOB >> 20} MB.`);
     return { method, nsid, path: r.path, headers: { "content-type": mime }, body, needs: { blob: { mime } } };
   }
+  if (nsid.startsWith("com.atproto.space.") || nsid.startsWith("com.atproto.memberspace.")) return checkSpace(r.path, nsid, method, params, body === null ? undefined : json, ceiling, did);
+  throw refusal("bad-request", `appOS doesn't send ${nsid} for apps.`);
+}
+
+/** A space ref an app names, if it parses and is of a space type the ceiling declares. */
+function spaceOf(raw: unknown, ceiling: AtprotoInfo): { ref: SpaceRef; collections: string[] } {
+  let ref: SpaceRef;
+  try {
+    ref = SpaceRef.parse(String(raw));
+  } catch {
+    throw refusal("bad-request", "space is a space ref: at:space/<authority>/<type>/<skey>.");
+  }
+  const declared = ceiling.spaces?.find((x) => x.type === ref.spaceType);
+  if (!declared) throw refusal("scope", `This app doesn't declare spaces of ${ref.spaceType.slice(0, 120)} in appos.atproto.spaces.`);
+  return { ref, collections: declared.collections };
+}
+
+/**
+ * A call in an atproto space (a pilot): records in the person's own repo in a space of a declared type, in a declared
+ * collection (any space's: each member writes their own); making a memberspace of a declared type; and its members,
+ * in a space the person holds. Reading other members' records takes a space credential, which appOS doesn't get yet.
+ */
+function checkSpace(path: string, nsid: string, method: "GET" | "POST", params: URLSearchParams, json: (() => Record<string, unknown>) | undefined, ceiling: AtprotoInfo, did: string): CheckedRequest {
+  const post = (): Record<string, unknown> => {
+    if (method !== "POST" || !json) throw refusal("bad-request", `${nsid} is a POST with a JSON body.`);
+    return json();
+  };
+  const jsonHeaders = { "content-type": "application/json" };
+  const action = SPACE_WRITES[nsid];
+  if (action) {
+    const input = post();
+    if (input.repo !== did) throw refusal("bad-request", "appOS writes to the user's own repo in a space: repo is their DID.");
+    const { ref, collections } = spaceOf(input.space, ceiling);
+    const collection = typeof input.collection === "string" ? input.collection : "";
+    if (!collections.includes(collection)) throw refusal("scope", `This app doesn't declare ${collection.slice(0, 120) || "that collection"} in its ${ref.spaceType} space.`);
+    return { method, nsid, path, headers: jsonHeaders, body: JSON.stringify(input), needs: { space: { target: ref.toString(), op: { action, collection: collection as never } } } };
+  }
+  if (SPACE_READS.has(nsid)) {
+    if (method !== "GET") throw refusal("bad-request", `${nsid} is a GET.`);
+    if (params.get("repo") !== did) throw refusal("bad-request", "appOS reads the user's own repo in a space: repo is their DID.");
+    const { ref } = spaceOf(params.get("space"), ceiling);
+    return { method, nsid, path, headers: {}, body: null, needs: { space: { target: ref.toString(), op: { action: "read_self" } } } };
+  }
+  if (nsid === "com.atproto.space.createSpace") {
+    const input = post();
+    const type = typeof input.spaceType === "string" ? input.spaceType : "";
+    if (!ceiling.spaces?.some((x) => x.type === type)) throw refusal("scope", `This app doesn't declare spaces of ${type.slice(0, 120) || "that type"} in appos.atproto.spaces.`);
+    if ((input.policy as { $type?: unknown } | undefined)?.$type !== "com.atproto.memberspace.policy") throw refusal("bad-request", "appOS makes memberspaces only: policy is a com.atproto.memberspace.policy.");
+    return { method, nsid, path, headers: jsonHeaders, body: JSON.stringify(input), needs: { space: { target: { spaceType: type as never, authority: "self", skey: "*" }, op: { manage: "create" } } } };
+  }
+  if (MEMBERS.has(nsid) || nsid === "com.atproto.memberspace.listMembers") {
+    const raw = nsid === "com.atproto.memberspace.listMembers" ? (method === "GET" ? params.get("space") : undefined) : post().space;
+    if (raw === undefined) throw refusal("bad-request", `${nsid} is a GET.`);
+    const { ref } = spaceOf(raw, ceiling);
+    if (ref.spaceDid !== did) throw refusal("bad-request", "appOS manages members only in the user's own spaces.");
+    const target = { spaceType: ref.spaceType, authority: "self" as const, skey: ref.skey };
+    if (!MEMBERS.has(nsid)) return { method, nsid, path, headers: {}, body: null, needs: { space: { target, op: { action: "read_self" } } } };
+    return { method, nsid, path, headers: jsonHeaders, body: JSON.stringify(post()), needs: { space: { target, op: { manage: "update" } } } };
+  }
   throw refusal("bad-request", `appOS doesn't send ${nsid} for apps.`);
 }
 
@@ -199,6 +279,7 @@ export function scopeCovers(scope: string, needs: CheckedRequest["needs"]): bool
   const p = new ScopePermissions(scope);
   if ("repo" in needs) return p.allowsRepo(needs.repo);
   if ("blob" in needs) return p.allowsBlob(needs.blob);
+  if ("space" in needs) return p.allowsSpace(needs.space.target, needs.space.op);
   return p.allowsRpc(needs.rpc);
 }
 
@@ -225,7 +306,7 @@ export function scopeOfClientPath(pathname: string): string | undefined {
   if (scope.length > MAX_SCOPE || b64u(scope) !== m[1]) return undefined;
   const [first, ...rest] = scope.split(" ");
   if (first !== "atproto") return undefined;
-  const known = rest.every((t) => RepoPermission.fromString(t) || BlobPermission.fromString(t) || RpcPermission.fromString(t));
+  const known = rest.every((t) => RepoPermission.fromString(t) || BlobPermission.fromString(t) || RpcPermission.fromString(t) || SpacePermission.fromString(t));
   return known && new Set(rest).size === rest.length ? scope : undefined;
 }
 

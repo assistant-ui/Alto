@@ -20,12 +20,17 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import { useEffect } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
+import { spaceCaller, spaceCommands, type NoteSpace } from "./space"; // pilot:spaces
 
 export type Note = { id: number; text: string; at: number };
-export type State = { notes: Note[] };
+export type State = {
+  notes: Note[];
+  space?: string | null; // pilot:spaces
+};
 export type Commands = {
   add(text: string): { id: number };
   remove(id: number): { removed: number };
+  space(): { space: string }; // pilot:spaces
 };
 
 /** The longest note, in characters, and the most notes a file keeps: the page holds them all. */
@@ -62,6 +67,7 @@ export interface BaselineFile {
   notes: Store;
   /** The file's events (appos-statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;
+  space?: NoteSpace; // pilot:spaces
 }
 
 const canWrite = (ctx: StatewireHost.Ctx) => {
@@ -76,13 +82,16 @@ const NOTE = {
 } as const;
 
 const BaselineHost = resource((file: BaselineFile) => {
-  const [state] = useStatewireState<State>(() => ({ notes: file.notes.all() }));
+  const [state] = useStatewireState<State>(() => ({
+    notes: file.notes.all(),
+    ...(file.space?.ref ? { space: file.space.ref } : {}), // pilot:spaces
+  }));
   const added = useMcpEvent({ description: "A new note, added on the page or by an agent.", payload: NOTE });
   const { emit } = added;
   useEffect(() => file.events.attach({ added: emit }), [file, emit]);
 
   const commands = useStatewireCommands({
-    add(text: string) {
+    async add(text: string) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors add notes.", { code: "forbidden" });
       if (typeof text !== "string" || !text.trim()) throw new StatewireReject("Send some text.", { code: "empty" });
       if ([...text].length > MAX_CHARS) throw new StatewireReject(`A note is at most ${MAX_CHARS} characters.`, { code: "too-long" });
@@ -90,14 +99,17 @@ const BaselineHost = resource((file: BaselineFile) => {
       const note = file.notes.add(text.trim());
       state.notes.push(note);
       file.events.emit("added", note, this.caller);
+      await file.space?.added(note, spaceCaller(this.caller)); // pilot:spaces
       return { id: note.id };
     },
-    remove(id: number) {
+    async remove(id: number) {
       if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors remove notes.", { code: "forbidden" });
       if (!Number.isSafeInteger(id) || !file.notes.remove(id)) throw new StatewireReject("No such note.", { code: "not-found" });
       state.notes = state.notes.filter((n) => n.id !== id);
+      await file.space?.removed(id, spaceCaller(this.caller)); // pilot:spaces
       return { removed: id };
     },
+    ...(file.space ? spaceCommands(file.space, state) : {}), // pilot:spaces
   });
 
   const mcp = useMcpServer(

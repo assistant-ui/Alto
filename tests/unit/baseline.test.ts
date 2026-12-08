@@ -149,6 +149,9 @@ describe("app:new", () => {
     const files = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? files(join(d, f)) : [join(d, f)]));
     const texts = files(app).map((f) => readFileSync(f, "utf8"));
     expect(texts.filter((t) => /(?<!-)\b[Bb]aseline\b/.test(t))).toEqual([]);
+    // The baseline's spaces pilot stays behind: its module, its lexicons, its manifest entry and its marked lines.
+    expect(files(app).filter((f) => /space\.ts$|lexicons/.test(f))).toEqual([]);
+    expect(texts.filter((t) => /pilot:spaces|NoteSpace|atproto/.test(t))).toEqual([]);
     // A CSS class is not the app's name.
     expect(readFileSync(join(app, "src/main.tsx"), "utf8")).toContain("items-baseline");
     expect(readFileSync(join(app, "backend/src/index.ts"), "utf8")).toContain("export class Notes extends DurableObject");

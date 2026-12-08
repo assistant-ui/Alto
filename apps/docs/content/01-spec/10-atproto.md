@@ -104,7 +104,21 @@ Settings → Atmosphere:
 - Settings shows the connected account. **Disconnect** revokes appOS's session at the PDS and forgets it.
 - appOS is a confidential client: its sessions last as long as the PDS allows (up to 180 days on Bluesky's) and renew as apps use them.
 
+## Spaces (pilot)
+
+An atproto space keeps records that only its members can read. It is access-controlled, not end-to-end encrypted: every member's PDS operator can read what is written there. Spaces are in public beta, and their spec isn't published yet ([the beta](https://atproto.com/blog/the-spaces-public-beta-is-now-live), [the proposal](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data)).
+
+```json
+"atproto": { "spaces": [{ "type": "com.assistant-ui.appos.baseline.notes", "collections": ["com.assistant-ui.appos.baseline.note"] }] }
+```
+
+- A space type the app declares, with the collections it writes in spaces of it. Only apps the host puts in its pilot get them (the cloud's `APPOS_ATPROTO_SPACES`); for any other app, the spaces it declares are left out of the ceiling and of the sign-in.
+- Through `fetchHandler`: `com.atproto.space.createSpace` (a memberspace of a declared type, in the person's repo), `createRecord`, `putRecord` and `deleteRecord` in the person's own repo in any space of a declared type, `getRecord` and `listRecords` of their own records there, and `com.atproto.memberspace.putMembers`, `removeMembers` and `listMembers` in a space the person holds.
+- The sign-in asks for `space:<type>?authority=*&collection=…&action=read_self&action=create&action=update&action=delete`, and `space:<type>?action=read_self&manage=create&manage=update` for the person's own spaces.
+- Not yet: reading other members' records, which takes a space credential (`authorizeSpaceSync`) that appOS doesn't get.
+- Baseline is the pilot (apps/baseline/backend/src/space.ts): its owner turns a file's space on, each note goes into its author's own repo in it, and the file's people become its members on the owner's next call.
+
 ## Not yet
 
 - Atmosphere accounts in embeds (appos-host). Personal hosts have what they need in the host kit (docs/host-contract.md, "Atmosphere accounts"); nomOS doesn't offer it yet.
-- Writes narrower than a whole collection (create-only, say), private data in atproto spaces, and several Atmosphere accounts per user.
+- Writes narrower than a whole collection (create-only, say), reading other members' records in a space, and several Atmosphere accounts per user.

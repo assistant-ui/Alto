@@ -27,6 +27,9 @@ function Notes({ worker }: { worker: LiveWorker }) {
     }
   }
 
+  // The atproto spaces pilot (backend/src/space.ts): the person allows the app, then the owner's command makes the space. // pilot:spaces
+  const turnOnSpace = () => run(async () => (await appos.permissions.request("atproto")) === "granted" && commands.space()); // pilot:spaces
+
   function add(e: FormEvent) {
     e.preventDefault();
     if (text.trim()) void run(() => commands.add(text).then(() => setText("")));
@@ -52,6 +55,7 @@ function Notes({ worker }: { worker: LiveWorker }) {
       {state && !state.notes.length && <p className="py-6 text-center text-muted-foreground">No notes yet.</p>}
       <footer className="pt-4 pb-8 text-meta text-muted-foreground">
         <p>Agents reach this file with the appOS CLI: appos attach &lt;this file's link, from Share&gt;.</p>
+        {state?.space ? <p>Notes also go to an Atmosphere space (pilot).</p> : state && <Button variant="ghost" size="sm" onClick={() => void turnOnSpace()}>Keep notes in an Atmosphere space (pilot)</Button>} {/* pilot:spaces */}
       </footer>
     </>
   );

@@ -4,7 +4,8 @@
 // state, an MCP server for agents (which the appOS CLI reaches with `appos attach`), and appos-ui's look.
 //
 //   - Copies apps/baseline to apps/<name>, with Baseline and baseline, as whole words, renamed to <Title> and <name>,
-//     and a dev port of its own.
+//     and a dev port of its own. The baseline's atproto spaces pilot stays behind: backend/src/space.ts, its lexicons,
+//     appos.atproto in its manifest and every line marked "pilot:spaces".
 //   - Makes its signing key, ~/.config/appos/keys/appos-<name>.pem (or --key <file>), with `appos keygen`, and its
 //     identity, public/apps/<name>/did.json: did:web:appos.assistant-ui.workers.dev:apps:<name>, which lists its feed.
 //   - Adds `pnpm <name>:dev` and `pnpm <name>:publish` to package.json. Its backend is a workspace package already
@@ -20,7 +21,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 const NAME = /^[a-z][a-z0-9]{0,15}$/;
-const SKIP = new Set(["node_modules", "dist"]);
+const SKIP = new Set(["node_modules", "dist", "space.ts", "lexicons"]);
+/** A line of the baseline's that only its spaces pilot needs (backend/src/space.ts): a new app is made without it. */
+const PILOT_LINE = /^.*pilot:spaces.*\n/gm;
 
 /** apps/<name> in `repo`, from its apps/baseline; its key at `key`. Answers what it made. */
 export function newApp({ repo, name, title = name[0].toUpperCase() + name.slice(1), key = join(homedir(), `.config/appos/keys/appos-${name}.pem`) }) {
@@ -40,10 +43,12 @@ export function newApp({ repo, name, title = name[0].toUpperCase() + name.slice(
     for (const entry of readdirSync(dir)) {
       const path = join(dir, entry);
       if (statSync(path).isDirectory()) walk(path);
-      else writeFileSync(path, rename(readFileSync(path, "utf8")));
+      else writeFileSync(path, rename(readFileSync(path, "utf8").replace(PILOT_LINE, "")));
     }
   };
   walk(app);
+  const manifestFile = join(app, "manifest.json");
+  writeFileSync(manifestFile, readFileSync(manifestFile, "utf8").replace(/^\s*"atproto": .*\n/m, ""));
   // A dev port of its own: the highest free one below the baseline's.
   const config = join(app, "vite.config.ts");
   const taken = new Set(readdirSync(join(repo, "apps")).flatMap((dir) => {

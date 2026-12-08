@@ -11,6 +11,7 @@
     "update": "https://appos.assistant-ui.workers.dev/apps/baseline/updates.json",
     "home": true,
     "actors": { "Baseline": { "main": "backend.js" } },
+    "atproto": { "spaces": [{ "type": "com.assistant-ui.appos.baseline.notes", "collections": ["com.assistant-ui.appos.baseline.note"] }] },
     "mcp": true
   }
 }

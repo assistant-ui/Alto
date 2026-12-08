@@ -57,7 +57,7 @@ export interface Deployed {
   /** appos.github: the user's GitHub through env.appos.github, with these scopes. A host without the service ignores it. */
   github?: { scopes: ("read" | "write")[] };
   /** appos.atproto: the user's Atmosphere account through env.appos.atproto, within this ceiling. Kit 18. A host without the service ignores it. */
-  atproto?: { collections: string[]; blobs: string[]; rpc: { lxm: string[]; aud: string }[] };
+  atproto?: { collections: string[]; blobs: string[]; rpc: { lxm: string[]; aud: string }[]; spaces?: { type: string; collections: string[] }[] };
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -471,6 +471,8 @@ export interface AtprotoHost {
   plc: string;
   doh: string;
   fetch?: typeof fetch;
+  /** Which apps may use spaces (a pilot): for the rest, the spaces they declare don't count. Absent: none. */
+  spacesPilot?: (app: string) => boolean;
 }
 export interface AtprotoLink {
   did: string;
@@ -487,6 +489,8 @@ export interface AtprotoInfo {
   collections: string[];
   blobs: string[];
   rpc: { lxm: string[]; aud: string }[];
+  /** Space types and their collections: a pilot a host turns on per app (spacesPilot). */
+  spaces?: { type: string; collections: string[] }[];
 }
 export interface AtprotoPolicy extends AtprotoInfo {
   allowed: boolean;
@@ -521,7 +525,7 @@ export declare class AtprotoAccountCore {
   summary(): AtprotoSummary;
   /** The account the person's sign-in links, if the host's sign-in names one (accounts' atproto_did); else null. */
   link(user: string, linked: AtprotoLink | null): void;
-  startConnect(user: string, redirectUri: string, opts?: { identifier?: string; add?: AtprotoInfo }): Promise<{ url: string } | AtprotoRefused>;
+  startConnect(user: string, redirectUri: string, opts?: { identifier?: string; add?: AtprotoInfo; app?: string }): Promise<{ url: string } | AtprotoRefused>;
   finishConnect(user: string, params: URLSearchParams): Promise<AtprotoWho | AtprotoRefused>;
   disconnect(): Promise<{ revoked: boolean }>;
   setPolicies(user: string, patch: Record<string, AtprotoPolicy | null>): void;
