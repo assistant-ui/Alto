@@ -8,6 +8,8 @@ packages:
   # An app's backend, a package of its own so aui-build builds it (apps/static-app.vite.ts), as the baseline app's is.
   - "apps/*/backend"
   - "examples/next-hello"
+  # A Next.js app's own @assistant-ui/next, which the Next adapter compiles "use generative" toolkits with (tests/unit/next.test.ts).
+  - "tests/fixtures/next-generative"
 # wrangler works without these install scripts; skip them.
 allowBuilds:
   esbuild: false

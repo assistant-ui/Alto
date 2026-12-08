@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { defaultCredentialsFile } from "aui-auth/cli";
 import { BOARD_APP, SignedOut, auth, bearer, deviceToken, discoverIssuer, forgetToken, saveHostIssuer, tokenRoute } from "./auth.js";
 import { BoardClient } from "./client.js";
 
 const home = mkdtempSync(join(tmpdir(), "board-auth-"));
+after(() => rmSync(home, { recursive: true, force: true }));
 process.env.XDG_CONFIG_HOME = home;
 // Either CLI's config folder: this file runs here and as the Board CLI's copy (auth.ts).
 process.env.APPOS_CONFIG_DIR = process.env.BOARD_CONFIG_DIR = join(home, "config");

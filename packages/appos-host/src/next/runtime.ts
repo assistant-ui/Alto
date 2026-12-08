@@ -19,11 +19,18 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 /** The AI_GATEWAY_API_KEY that sends the gateway provider to appOS (cloud/ai.ts). */
 export const APPOS_GATEWAY_KEY = "appos";
 
-export function serve(table: { pathname: string; mod: RouteModule }[], env: Record<string, string> = {}) {
+/**
+ * `load` imports a route's module. It runs on the route's first request, after
+ * that request's secrets are in process.env, so a module's top-level reads see
+ * them. A module that fails to load answers 500 on each request to its route.
+ */
+export function serve(table: { pathname: string; load: () => Promise<RouteModule> }[]) {
   const g = globalThis as { process?: { env?: Record<string, string | undefined> } };
   g.process ??= {};
-  g.process.env = { AI_GATEWAY_API_KEY: APPOS_GATEWAY_KEY, ...g.process.env, ...env };
-  const routes = table.map((r) => ({ match: compile(r.pathname), mod: r.mod }));
+  // In place: a host's own process.env (a Node test's) stays the object it is.
+  g.process.env ??= {};
+  g.process.env.AI_GATEWAY_API_KEY ??= APPOS_GATEWAY_KEY;
+  const routes = table.map((r) => ({ match: compile(r.pathname), load: r.load, mod: undefined as Promise<RouteModule> | undefined }));
 
   return {
     /** `secrets`: the cloud's env for this app (its server secrets); none in the page. */
@@ -32,9 +39,16 @@ export function serve(table: { pathname: string; mod: RouteModule }[], env: Reco
         for (const [k, v] of Object.entries(secrets)) if (typeof v === "string") g.process!.env![k] = v;
       }
       const path = new URL(request.url).pathname;
-      for (const { match, mod } of routes) {
-        const params = match(path);
+      for (const route of routes) {
+        const params = route.match(path);
         if (!params) continue;
+        let mod: RouteModule;
+        try {
+          mod = await (route.mod ??= route.load());
+        } catch (error) {
+          console.error(error);
+          return new Response("Internal Server Error", { status: 500 });
+        }
         const method = request.method.toUpperCase();
         const handler = (mod[method] ?? (method === "HEAD" ? mod.GET : undefined)) as Handler | undefined;
         const allow = METHODS.filter((m) => typeof mod[m] === "function").join(", ");

@@ -1,8 +1,8 @@
 // The "ai" service a host gives an embedded app. The app calls appos.ai (or
 // apposModel() from appos-client/ai-sdk) exactly as inside appOS; each call
 // reaches the host as one AiService invocation.
-import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call";
-import { costMicros, formatLimit, limitMicros, utcDay, type SpendLimit } from "../../../src/lib/ai-spend";
+import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call.ts";
+import { costMicros, formatLimit, limitMicros, utcDay, type SpendLimit } from "../../../src/lib/ai-spend.ts";
 
 export type { AiStreamPart };
 
