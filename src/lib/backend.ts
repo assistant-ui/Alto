@@ -12,7 +12,7 @@
 import type { InstalledApp } from "./apps";
 import { CloudError, liveWorkerLink, appToken, bundleHash, ensureUploaded, loadAccount, type LazyBundle } from "./cloud";
 import { appBytes, isHosted } from "./hosted";
-import { parseLiveWorkerId } from "./live-workers/model";
+import { isRole, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { createLiveWorker, routeLiveWorker, type LiveWorkerEntry, type CloudSide } from "./live-workers/hosts";
 import { dialLimit } from "./dial";
 import { innerBundle } from "./swbn/integrity";
@@ -274,9 +274,10 @@ async function aiRefusedSince(did: string, since: string): Promise<string | null
 
 /**
  * What a frame's backend call found about the person's access: an answer, signed out, the sign-in not readable just
- * now, or not a member. `liveWorker`: the LiveWorker the call went to. Other refusals say nothing of it.
+ * now, or not a member. `liveWorker`: the LiveWorker the call went to. Other refusals say nothing of it. `role`: their
+ * role in it now, on an answer that says it (the cloud's x-appos-role; a WebSocket's opening can't).
  */
-export type Access = { state: "ok" | "signed-out" | "unreachable" | "not-member"; liveWorker?: string };
+export type Access = { state: "ok" | "signed-out" | "unreachable" | "not-member"; liveWorker?: string; role?: Role };
 
 const liveWorkerOf = (path: string) => {
   const m = /^\/actor\/([^/?]+)/.exec(path);
@@ -287,7 +288,10 @@ const liveWorkerOf = (path: string) => {
 export async function accessOf(res: Response, path: string): Promise<Access | undefined> {
   const liveWorker = liveWorkerOf(path);
   const at = (state: Access["state"]): Access => ({ state, ...(liveWorker && { liveWorker }) });
-  if (res.ok || res.status === 101) return at("ok");
+  if (res.ok || res.status === 101) {
+    const role = res.headers.get("x-appos-role");
+    return isRole(role) && liveWorker ? { ...at("ok"), role } : at("ok");
+  }
   if (res.status !== 401 && res.status !== 403 && res.status !== 503) return undefined;
   const err = (await res.clone().json().catch(() => null)) as { error?: string } | null;
   if (res.status === 401 && err?.error === "signed-out") return at("signed-out");
@@ -305,7 +309,6 @@ export function serveBackend(
   port: MessagePort,
   current: () => Promise<BackendApp>,
   onAiRefused?: (refused: string) => void,
-  onAccessLost?: (liveWorker: string) => void,
   onAccess?: (access: Access) => void,
 ): () => void {
   const aborts = new Map<number, AbortController>();
@@ -341,9 +344,8 @@ export function serveBackend(
       if (refused) onAiRefused?.(refused);
       const access = await accessOf(res, m.path);
       if (access) onAccess?.(access);
-      // The person lost their role in this LiveWorker (revoked, or they left elsewhere): the shell tells the page.
-      if (access?.state === "not-member" && access.liveWorker) onAccessLost?.(access.liveWorker);
-      const headers = [...res.headers].filter(([k]) => !/^x-appos-ai-/i.test(k));
+      // For the shell, not the app: the page hears its role through appos.onAccess.
+      const headers = [...res.headers].filter(([k]) => !/^x-appos-(ai-|role$)/i.test(k));
       send({ op: "head", id: m.id, status: res.status, statusText: res.statusText, headers });
       if (res.body) {
         const reader = res.body.getReader();

@@ -1,10 +1,12 @@
 // Error reports (src/lib/error-reports.ts): a page's report as the shell files it, the wire as the cloud reads it, the
 // shell's dedupe and batching, the host client's POST, and the sandbox script sending them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FIRST_MS, MAX_REPORTS, MAX_REPORTS_BYTES, REPEAT_MS, cleanReport, errorFiler, errorMessage, isReportApp, readErrorReports, urlAppReportId, type ErrorDest, type ErrorReport } from "../../src/lib/error-reports";
+import { FIRST_MS, MAX_REPORTS, MAX_REPORTS_BYTES, REPEAT_MS, SHELL_APP, cleanReport, errorFiler, errorMessage, isReportApp, readErrorReports, urlAppReportId, type ErrorDest, type ErrorReport } from "../../src/lib/error-reports";
 import { APP_HEADER, LiveWorkerHostClient, newDpopKey } from "../../src/lib/live-workers/host-client";
 import { agentScript } from "../../sandbox/src/inject";
-import { fileAppErrorReport, watchShellErrors } from "../../src/lib/error-filing";
+import { fileAppErrorReport, fileErrorReport, watchShellErrors } from "../../src/lib/error-filing";
+import { SIGNED_IN_ANSWER_MS } from "../../src/lib/cloud";
+import { CLOUD } from "../../src/lib/live-workers/model";
 import { labelForUrl } from "../../src/lib/swbn/identity";
 import { registerLiveWorkerHost, type LiveWorkerHost } from "../../src/lib/live-workers/hosts";
 import { getLogs, logFromMessage, pushLog } from "../../src/lib/logs";
@@ -339,6 +341,26 @@ describe("an app page's report in the shell", () => {
     vi.unstubAllGlobals();
     expect(posted).toEqual([["/api/cloud/error-reports", { app: `https://app.example#${key}`, reports: [{ code: "uncaught", message: "y", count: 1 }] }, true]]);
     expect(isReportApp(`https://app.example#${key}`)).toBe(true);
+  });
+});
+
+describe("the shell's report to the cloud", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("with a fetch that never answers, makes at most 2 requests: signedInFetch's one resend, and none after", async () => {
+    vi.useFakeTimers();
+    const posts: (boolean | undefined)[] = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit = {}) => {
+      if (url === "/api/auth/session") return Promise.resolve(Response.json({ user: { id: "u", email: null, name: null, image: null } }));
+      posts.push(init.keepalive);
+      return new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    });
+    fileErrorReport({ host: CLOUD, app: SHELL_APP }, { code: "uncaught", message: "never answered" });
+    await vi.advanceTimersByTimeAsync(FIRST_MS + 4 * SIGNED_IN_ANSWER_MS);
+    expect(posts).toEqual([true, true]);
   });
 });
 

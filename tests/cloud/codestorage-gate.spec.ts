@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
+import { GIT_CONFIG_ENV } from "../git";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const PUSH_MAX: number = JSON.parse(readFileSync(join(repoRoot, "apps/codestorage/manifest.json"), "utf8")).appos.openWeb.maxBody;
@@ -31,7 +32,7 @@ test.beforeAll(() => {
   backend = readFileSync(join(built, "backend.js"), "utf8");
 });
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "a@x" };
+const GIT_ENV = { ...process.env, ...GIT_CONFIG_ENV, GIT_TERMINAL_PROMPT: "0", GIT_AUTHOR_NAME: "Ada", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ada", GIT_COMMITTER_EMAIL: "a@x" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "credential.helper=", "-c", "init.defaultBranch=main", ...args], { cwd, env: GIT_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const withToken = (url: string, token: string) => url.replace("http://", `http://git:${token}@`);
 

@@ -7,16 +7,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { RELEASE_DOMAIN, RELEASE_KEYS, fingerprint, releaseKeyOf, releaseMessage, sha256Of, signRelease, verifyRelease } from "./release.js";
 import { PACKAGE, autoUpdate, fromSite, installLine, newsLine, offerOf, onDisk, packageOf, selfUpdate, siteOf, type Cli } from "./self-update.js";
 import { CLI_DIR, installOf, updateCommand } from "./update.js";
 
-const temp = (name: string) => mkdtempSync(join(tmpdir(), `appos-self-update-${name}-`));
+const scratch = mkdtempSync(join(tmpdir(), "appos-self-update-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+const temp = (name: string) => mkdtempSync(join(scratch, `${name}-`));
 const useConfig = (dir = temp("config")) => ((process.env.APPOS_CONFIG_DIR = dir), dir);
 const SITE = "https://appos.example";
 
@@ -225,8 +227,9 @@ test("the site's files: scripts/site.mjs packs the CLI and writes its release, s
   delete env.APPOS_CLI_RELEASE_KEY;
   execFileSync(process.execPath, [script, bare], { env, stdio: ["ignore", "ignore", "inherit"] });
   assert.equal((JSON.parse(readFileSync(join(bare, "appos-cli.json"), "utf8")) as { signature?: string }).signature, undefined);
-  // The plugin goes in the package, as Claude Code installs it from there (setup.ts), and no Board-repo script does.
+  // The plugin goes in the package, as Claude Code installs it from there (setup.ts), and no Board-repo script does; the
+  // developer commands' script goes in as one file (src/dev-tool.ts).
   const files = execFileSync("tar", ["-tzf", join(out, "appos-cli.tgz")], { encoding: "utf8" }).split("\n");
-  for (const file of ["package/bin/appos.js", "package/dist/appos.js", "package/.claude-plugin/marketplace.json", "package/plugin/hooks/hooks.json", "package/plugin/monitors/monitors.json"]) assert.ok(files.includes(file), file);
+  for (const file of ["package/bin/appos.js", "package/dist/appos.js", "package/dev-tool/appos.mjs", "package/.claude-plugin/marketplace.json", "package/plugin/hooks/hooks.json", "package/plugin/monitors/monitors.json"]) assert.ok(files.includes(file), file);
   assert.ok(!files.some((f) => f.startsWith("package/scripts/") || f.endsWith(".test.js")), "no scripts or tests");
 });
