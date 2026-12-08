@@ -48,7 +48,8 @@ export function peers(presence: Readonly<Record<string, Presence>>, seen: Seen, 
     .map(([user, p]) => ({ user, cursor: p.cursor, selection: p.selection, color: colorOf(user) }));
 }
 
-const COLORS = ["#e5484d", "#f76b15", "#30a46c", "#0090ff", "#8e4ec6", "#d6409f", "#12a594", "#ad7f58"];
+/** Each one carries the cursor's 11px white label at 4.5:1 or more. */
+const COLORS = ["#ce2c31", "#cc4e00", "#18794e", "#0d74ce", "#6550b9", "#c2298a", "#107d98", "#a35829"];
 
 /** A person's color, the same on every page and every visit. */
 export function colorOf(user: string): string {

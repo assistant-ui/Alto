@@ -93,6 +93,17 @@ describe("who shows", () => {
     expect(colorOf("simon")).toMatch(/^#[0-9a-f]{6}$/);
     expect(new Set(["simon", "ada", "lois", "bob", "eve"].map(colorOf)).size).toBeGreaterThan(2);
   });
+
+  it("gives every color a white name label readable at 4.5:1", () => {
+    const luminance = (hex: string) =>
+      [1, 3, 5]
+        .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i]!, 0);
+    const colors = new Set(Array.from({ length: 200 }, (_, i) => colorOf(`user-${i}`)));
+    expect(colors.size).toBeGreaterThan(4);
+    for (const color of colors) expect(1.05 / (luminance(color) + 0.05), color).toBeGreaterThanOrEqual(4.5);
+  });
 });
 
 describe("newest", () => {
