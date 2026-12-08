@@ -6,7 +6,7 @@
 // What needs the whole bundle (a host that runs the app's LiveWorkers and lacks this build) gets it once, fetched from
 // the same URL and checked like an install (appBytes). A bundle signed before file lists existed can't be read by
 // range: it installs as before (installHosted answers null).
-import { listApps, notifyAppsChanged, type AppSource, type AppSummary, type InstalledApp } from "./apps";
+import { didFetcher, listApps, notifyAppsChanged, type AppSource, type AppSummary, type InstalledApp } from "./apps";
 import { readBundleMeta } from "./bundle-meta";
 import { bundleHash, sha512Hex } from "./cloud";
 import { req, store } from "./db";
@@ -15,9 +15,10 @@ import { DEV_REMOTE_ORIGINS } from "./remote-apps";
 import { labelForId, parseDid } from "./swbn/identity";
 import { checkUpdateUrl } from "./swbn/updates";
 import { innerBundle, isSigned, parseSignedBundle, verifySignatures } from "./swbn/integrity";
-import { manifestDid, manifestPaths, readManifest, type ManifestInfo } from "./swbn/manifest";
+import { manifestPaths, readManifest, type ManifestInfo } from "./swbn/manifest";
 import { compareReleases, releaseLabel } from "./swbn/release";
-import { BundleRangeError, hex, HttpRangeSource, KeptSource, sha256, type KeptPart, partialBundle, primaryHtml, RangeBundle, readHead, verifyHead, type RangeHead } from "./swbn/range";
+import { BundleRangeError, hex, HttpRangeSource, KeptSource, sha256, type KeptPart, partialBundle, primaryHtml, RangeBundle, readHead, type RangeHead } from "./swbn/range";
+import { verifyRangeHead } from "./swbn/verify";
 
 /**
  * Whether an app's sandbox can read a bundle at `url` itself: https on a public host (or a dev server's), and not in
@@ -95,8 +96,9 @@ export interface HostedRead {
 
 /**
  * Reads the signed bundle at `url` without downloading it: its head, primary document, manifest and icon, by range
- * requests, each checked against its signed file list. The sandbox checks it all again (DID, keys, rollback) before
- * anything runs. Throws a BundleRangeError with code "no-list" for a bundle signed without the list.
+ * requests, each checked against its signed file list, then the head as its sandbox checks it (verifyRangeHead): every
+ * signature, appos.did, and a signer among the keys its DID lists. The sandbox checks it all again (keys it pinned,
+ * rollback) before anything runs. Throws a BundleRangeError with code "no-list" for a bundle signed without the list.
  */
 export async function readHosted(url: string): Promise<HostedRead> {
   const source = new KeptSource(new HttpRangeSource(url));
@@ -104,7 +106,6 @@ export async function readHosted(url: string): Promise<HostedRead> {
     if (e instanceof BundleRangeError && e.code === "no-list") throw e;
     throw new Error(`Could not read ${url}: ${e.message}`);
   });
-  await verifyHead(head);
   const did = head.signed.webBundleId;
   if (!parseDid(did)) throw new Error(`"${did}" is not a supported DID (did:key, did:web or did:plc).`);
   const bundle = new RangeBundle(source, head);
@@ -126,8 +127,8 @@ export async function readHosted(url: string): Promise<HostedRead> {
     .map((e) => e.path);
   const partial = await partialBundle(bundle, [...paths, ...icons]);
   const manifest = readManifest(partial);
-  const declared = manifestDid(partial);
-  if (declared !== undefined && declared !== did) throw new Error(`The app's manifest says it is ${declared}, but it is signed as ${did}.`);
+  const label = await labelForId(did);
+  await verifyRangeHead(head, manifest, label, { fetcher: didFetcher(label) });
   const meta = readBundleMeta(partial);
   const hash = hex(head.list.wbn);
   keepSeed(hash, source);

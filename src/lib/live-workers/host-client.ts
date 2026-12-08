@@ -530,7 +530,7 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
 
   /**
    * Files errors in the app's pages (src/lib/error-reports.ts), as a keepalive request that outlives the page while
-   * the page's keepalive budget has room (keepalive.ts). With a proof prepareErrorReports signed, fetch is called
+   * the page's keepalive budget has room, and as a plain one otherwise (keepalive.ts). With a proof prepareErrorReports signed, fetch is called
    * before anything is awaited; each proof goes once (hosts refuse a jti seen before). Throws for any answer but 2xx.
    */
   async errorReports(app: HostedApp, reports: ErrorReport[]): Promise<void> {

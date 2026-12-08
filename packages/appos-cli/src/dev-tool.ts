@@ -1,9 +1,9 @@
 /**
  * The developer commands (docs/appos-cli.md, section 10, step 10): `appos push`, `appos dev`, `appos publish` and the rest
- * are the zero-dependency script's (appOS scripts/appos.mjs, also served at /__appos/cli.mjs), so one `appos` does both.
- * This runs that script with the same arguments: the one in the appOS checkout the command runs in (its own build of
- * the tools, as `node scripts/appos.mjs` there), else the copy this package ships (dev-tool/appos.mjs, made at pack
- * time from the same file), which works anywhere as the served one does.
+ * are appOS's scripts/appos.mjs, so one `appos` does both. This runs that script with the same arguments: the one in
+ * the appOS checkout the command runs in (its own build of the tools, as `node scripts/appos.mjs` there), else the copy
+ * this package ships (dev-tool/appos.mjs: the same script built into one file with no dependencies at pack time, as
+ * /__appos/cli.mjs serves it), which works anywhere.
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";

@@ -288,7 +288,12 @@
     @apply pt-2 font-semibold;
   }
   :where(.prose) :where(ul, ol) {
-    @apply space-y-1 pl-5;
+    @apply pl-5;
+  }
+  /* Between items, never with a :last-child test: one that every element is tested against makes WebKit restyle a
+     whole screen when an element is added at its end (AUI-785). */
+  :where(.prose) :where(li + li) {
+    @apply mt-1;
   }
   :where(.prose) :where(ul) {
     @apply list-disc;
