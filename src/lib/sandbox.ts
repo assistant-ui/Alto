@@ -11,7 +11,7 @@ import {
   shareLink,
   signIn,
 } from "./cloud";
-import { parseLiveWorkerId } from "./live-workers/model";
+import { parseLiveWorkerId, type Role } from "./live-workers/model";
 import { fileAppErrorReport } from "./error-filing";
 import { getLiveFile, liveFilesOf, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
 import { newFromDialog, openHomeFile } from "./files";
@@ -457,6 +457,14 @@ export function launch(
     problem = next;
     onAccess?.(next);
   };
+  // The person's role in each LiveWorker this frame's calls reached, as the last answer said (null: not on it). The
+  // first role heard is no change; a role after none (granted) is, and so is none after anything.
+  const roles = new Map<string, Role | null>();
+  const heard = (liveWorker: string, role: Role | null) => {
+    const was = roles.get(liveWorker);
+    roles.set(liveWorker, role);
+    if (role !== was && (role === null || was !== undefined)) iframe.contentWindow?.postMessage({ type: "appos:access", actor: liveWorker, role }, origin);
+  };
   let latest: Promise<InstalledApp> | undefined;
   const currentApp = () => (latest ??= getApp(app.id).then((a) => a ?? app));
   const offApps = onAppsChanged(() => (latest = undefined));
@@ -627,12 +635,13 @@ export function launch(
               if (refused === "no-key") askToSetUpAi(a);
               if (refused === "over-limit") askToRaiseLimit(a);
             },
-            // A request found the person no longer on the file: the page hears it (appos.onAccess).
-            (liveWorker) => post({ type: "appos:access", actor: liveWorker, role: null }),
-            // And the shell says what's wrong over the frame (AppView): signed out, the wrong account, no answer.
-            // Only about the file's own LiveWorkers (an app that only lists files signed out says nothing); any answer
-            // clears signed out and unreachable, and only one from the file's clears not a member.
             (access) => {
+              // The person's role in a LiveWorker, as each answer from it says, or none once one finds them not on
+              // it (revoked, or they left elsewhere): the page hears each change (appos.onAccess).
+              if (access.liveWorker && (access.role || access.state === "not-member")) heard(access.liveWorker, access.role ?? null);
+              // And the shell says what's wrong over the frame (AppView): signed out, the wrong account, no answer.
+              // Only about the file's own LiveWorkers (an app that only lists files signed out says nothing); any
+              // answer clears signed out and unreachable, and only one from the file's clears not a member.
               const own = !!access.liveWorker && [liveFile?.actor, ...(liveFile?.actors ?? [])].includes(access.liveWorker);
               if (access.state !== "ok") {
                 if (own) found(access.state);

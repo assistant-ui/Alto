@@ -1,6 +1,6 @@
 // Chunk tables for big files in a bundle (range.ts has the format). Kept free
-// of other imports so pack.ts, which Node also loads straight from source
-// (scripts/appos.mjs), can write them.
+// of other imports so pack.ts (and @assistant-ui/appos/pack with it) writes
+// them without range.ts's reader and signature checks.
 import { sha256Sync } from "./sha256.ts";
 
 /** Chunks of a big file: 1 MiB each. */

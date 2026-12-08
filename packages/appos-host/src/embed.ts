@@ -13,19 +13,22 @@
 //   boot -> host  appos:loaded { identity }
 //   host -> boot  appos:loaded:reply         `ack`: the boot page waits for it, then navigates to the app
 //   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
+//   app  -> host  appos:error-report { report }   filed to `forwardErrors`, when set (src/lib/error-reports.ts)
 //   host -> frame appos:color-scheme { scheme }  after appos:ready, after each
 //                 app page's appos:location, and on every change
 //   host -> frame appos:pinch-in { x, y, deltaY, deltaMode }  a trackpad pinch
 //                 Chrome gave this page instead of the app (src/lib/frame-pinch.ts)
-import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../src/lib/swbn/identity";
-import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity";
-import { readBundleMeta } from "../../../src/lib/bundle-meta";
-import { frameAllow, readManifest, type FramePermission } from "../../../src/lib/swbn/manifest";
-import { colorSchemeMessage, watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme";
-import { forwardFramePinch } from "../../../src/lib/frame-pinch";
-import { openExternal } from "../../../src/lib/external-link";
-import { aiBudget, browserSpendStore, serveAiPort, type AiService, type SpendStore } from "./ai";
-import { DEFAULT_LIMIT, parseLimit, type SpendLimit } from "../../../src/lib/ai-spend";
+import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../src/lib/swbn/identity.ts";
+import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity.ts";
+import { readBundleMeta } from "../../../src/lib/bundle-meta.ts";
+import { frameAllow, readManifest, type FramePermission } from "../../../src/lib/swbn/manifest.ts";
+import { colorSchemeMessage, watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme.ts";
+import { forwardFramePinch } from "../../../src/lib/frame-pinch.ts";
+import { openExternal } from "../../../src/lib/external-link.ts";
+import { aiBudget, browserSpendStore, serveAiPort, type AiService, type SpendStore } from "./ai.ts";
+import { DEFAULT_LIMIT, parseLimit, type SpendLimit } from "../../../src/lib/ai-spend.ts";
+import { errorFiler, type ErrorDest, type ErrorReport } from "../../../src/lib/error-reports.ts";
+import { withKeepalive } from "../../../src/lib/keepalive.ts";
 
 /** The hosted sandbox: one origin per app identity. */
 export const DEFAULT_SANDBOX = "https://{key}.apps.auiusercontent.com";
@@ -108,6 +111,17 @@ export interface EmbedOptions {
   onError?: (error: EmbedError) => void;
   /** The app's console output and errors. */
   onLog?: (entry: { level: string; text: string; time: number }) => void;
+  /**
+   * A URL the app's error reports go to, as appOS's shell files them: this page POSTs
+   * `{ app, reports: [{ code, message, route?, count }] }` (`app` the app's id), batched, each code and message once
+   * and its repeats as a count, at most 20 reports and 32 KB a request. What is still held goes when the page hides or
+   * closes, or the embed is destroyed, as keepalive requests that outlive the page while the page's 64 KiB of them,
+   * shared with the page's own sendBeacon and keepalive fetches, has room; otherwise, or when one fails, as plain
+   * requests, which a closing page may lose. A batch whose answer was lost after it arrived may arrive twice.
+   * Missing: nothing is sent.
+   * `readErrorReports` (appos-host/server) checks a body.
+   */
+  forwardErrors?: string | URL;
 }
 
 /** What embedApp's handle can change without reloading the app. */
@@ -228,6 +242,23 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   };
   let unwatch = watchColorScheme(preference, setScheme);
 
+  // The app's error reports, held and sent as appOS's shell sends its own (src/lib/error-filing.ts); `host` is the
+  // URL each was filed for. The site's own sendBeacon and keepalive fetches share the page's keepalive budget, which
+  // withKeepalive can't count, so a keepalive request that fails goes once more as a plain one. That may send a batch
+  // twice: a request that reached the site's server but whose answer was lost fails too.
+  const sendReports = (dest: ErrorDest, reports: ErrorReport[]) => {
+    const body = JSON.stringify({ app: dest.app, reports });
+    const post = (keepalive: boolean) =>
+      fetch(dest.host, { method: "POST", headers: { "content-type": "application/json" }, body, cache: "no-store", keepalive });
+    return withKeepalive(body, (keepalive) => (keepalive ? post(true).catch(() => post(false)) : post(false)));
+  };
+  const reports = errorFiler(sendReports);
+  const onHidden = () => {
+    if (document.visibilityState === "hidden") reports.flushNow();
+  };
+  window.addEventListener("pagehide", reports.flushNow);
+  document.addEventListener("visibilitychange", onHidden);
+
   const fail = (error: unknown) => {
     if (destroyed) return;
     const e = error instanceof EmbedError ? error : new EmbedError("error", error instanceof Error ? error.message : String(error));
@@ -307,6 +338,11 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         case "appos:error": {
           const d = event.data as { message?: unknown; code?: unknown };
           fail(new EmbedError(typeof d.code === "string" ? d.code : "sandbox", String(d.message ?? "The sandbox refused the app.")));
+          return;
+        }
+        case "appos:error-report": {
+          const to = live.forwardErrors;
+          if (to) reports.file({ host: new URL(to, location.href).href, app: app.id }, (event.data as { report?: unknown }).report);
           return;
         }
         case "appos:log": {
@@ -395,6 +431,10 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     },
     destroy() {
       destroyed = true;
+      // What the app reported and this page still holds goes now: the app is gone.
+      reports.flushNow();
+      window.removeEventListener("pagehide", reports.flushNow);
+      document.removeEventListener("visibilitychange", onHidden);
       unwatch();
       post = undefined;
       abort.abort();

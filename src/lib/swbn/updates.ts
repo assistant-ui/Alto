@@ -13,9 +13,9 @@
 //
 // Channels are just more feeds: appos.channels { "beta": "…/updates-beta.json" }.
 // Promoting a build means listing the same signed entry in another feed.
-import { isPublicHost } from "./identity";
-import { DEFAULT_CHANNEL } from "./manifest";
-import { compareReleases, compareVersions, parseBuild, parseVersion, releaseError, type Release } from "./release";
+import { isPublicHost } from "./identity.ts";
+import { DEFAULT_CHANNEL } from "./manifest.ts";
+import { compareReleases, compareVersions, parseBuild, parseVersion, releaseError, type Release } from "./release.ts";
 
 export interface UpdateEntry {
   /** Display version; orders entries only when there is no build. */
