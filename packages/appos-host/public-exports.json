@@ -33,9 +33,11 @@
       "AiError",
       "AiErrorData",
       "AiResponseOptions",
+      "ErrorReport",
       "StreamingModel",
       "aiErrorResponse",
-      "aiResponse"
+      "aiResponse",
+      "readErrorReports"
     ],
     "./pack": [
       "PackOptions",
@@ -48,10 +50,5 @@
       "writeApp"
     ]
   },
-  "pending": {
-    "./server": {
-      "ErrorReport": "AUI-757 step 12: Simon's approval of what 0.0.3 holds",
-      "readErrorReports": "AUI-757 step 12: Simon's approval of what 0.0.3 holds"
-    }
-  }
+  "pending": {}
 }

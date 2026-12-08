@@ -1,6 +1,6 @@
 {
   "name": "@assistant-ui/appos",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Embed appOS apps in a website: <AppOSApp src>, host services, default permissions",
   "license": "MIT",
   "repository": {
