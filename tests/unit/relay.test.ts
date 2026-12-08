@@ -1,7 +1,13 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Bundle } from "wbn";
 import { createRelay } from "../../scripts/relay";
+
+const scratch = mkdtempSync(join(tmpdir(), "appos-docs-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const TOKEN = "t".repeat(32);
 let server: Server;
@@ -188,11 +194,8 @@ describe("documents API", () => {
   const origins: (string | undefined)[] = [];
 
   beforeEach(async () => {
-    const { mkdtempSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
     const { createDocuments } = await import("../../scripts/documents");
-    dir = mkdtempSync(join(tmpdir(), "appos-docs-"));
+    dir = mkdtempSync(join(scratch, "docs-"));
     files.clear();
     origins.length = 0;
     cloud = createServer(async (req, res) => {

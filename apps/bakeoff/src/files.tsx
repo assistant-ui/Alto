@@ -3,13 +3,13 @@
 // CodeStorage; a file's line diff is made when its box opens, in a task of its own, never for a closed one.
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, cn } from "appos-ui";
 import { DiffRows, lineDiff, type DiffLine } from "appos-ui/diff";
-import { collapsedBecause, DIFF_MAX, isGenerated, LONG_LINES, openAtFirst, type Counted } from "appos-ui/diff-counts";
+import { collapsedBecause, isGenerated, LONG_LINES, openAtFirst, tooLargeToDiff, type Counted } from "appos-ui/diff-counts";
 import { highlight } from "appos-ui/highlight";
 import { ChevronDown, ChevronRight, FileCode, Folder, GitCommitHorizontal, GitCompare, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { AGENTS, type Detail, type File, type Run } from "../backend/src/store";
-import { compare, totals, type Base, type Change, type Compared } from "./compare";
+import { compare, isBinary, totals, type Base, type Change, type Compared } from "./compare";
 import { size, titleOf, took } from "./words";
 
 /** The empty repository's files, one list for good (compare's memo keys on it). */
@@ -18,20 +18,31 @@ export const EMPTY: File[] = [];
 /** Past this many rows a file's diff also offers the file as it is now: paging through it 2,000 rows at a time is long. */
 const LONG_DIFF = 20_000;
 
+/**
+ * The two texts a changed or removed file's box diffs (FileDiff), or undefined when it shows none: an added or unchanged
+ * file shows as it is (FileBody), and one without both texts says what's known of it (Unshown).
+ */
+function diffed(c: Compared): [before: string, after: string] | undefined {
+  if (c.change === "added" || c.change === "same") return undefined;
+  const before = c.before?.text;
+  const after = c.change === "removed" ? "" : c.file.text;
+  return before === undefined || after === undefined ? undefined : [before, after];
+}
+
 /** A file's change as appos-ui/diff-counts' open rule sees it. */
 const counted = (c: Compared): Counted => {
   const text = c.file.text ?? c.before?.text;
-  // An added file shows as it is (FileBody), never as a diff; a changed or removed one, past DIFF_MAX, can't be diffed.
-  const diffed = c.change === "added" ? 0 : (c.before?.text?.length ?? 0) + (c.change === "removed" ? 0 : (c.file.text?.length ?? 0));
-  return { path: c.path, add: c.add, del: c.del, generated: text !== undefined && isGenerated(text), tooLarge: diffed > DIFF_MAX };
+  const texts = diffed(c);
+  return { path: c.path, add: c.add, del: c.del, generated: text !== undefined && isGenerated(text), tooLarge: !!texts && tooLargeToDiff(...texts) };
 };
 
 /** Why a file starts closed, shown on its box: it is unchanged, or appos-ui/diff-counts' reason. A box closed only by the cap has none. */
 const reason = (c: Compared) => (c.change === "same" ? "unchanged" : collapsedBecause(counted(c)));
 
-/** A file's lines added and removed, in green and red. */
+/** A file's lines added and removed, in green and red; a binary file has none, and says it's binary. */
 function Counts({ c, className }: { c: Compared; className?: string }) {
-  if (c.change === "same") return null;
+  if (c.change === "same" || c.add === undefined || c.del === undefined) return null;
+  if (isBinary(c.file, c.before)) return <span className={cn("shrink-0 text-muted-foreground", className)}>binary</span>;
   return (
     <span className={cn("shrink-0 tabular-nums", className)}>
       {c.change !== "removed" && <span className="text-emerald-600 dark:text-emerald-400">{`+${c.add.toLocaleString("en")}`}</span>}
@@ -166,10 +177,14 @@ function BaseBar({ run, runs, base, fallback, baseRun, compared, onBase }: { run
         {t && (
           <span className="flex flex-wrap items-center gap-x-2">
             {(["added", "changed", "removed", "same"] as const).map((k) => t[k] > 0 && <span key={k}>{`${t[k].toLocaleString("en")} ${CHANGE_WORDS[k]}`}</span>)}
-            <span className="tabular-nums">
-              {t.add > 0 && <span className="text-emerald-600 dark:text-emerald-400">{`+${t.add.toLocaleString("en")}`}</span>}
-              {t.del > 0 && <span className="ml-1 text-red-600 dark:text-red-400">{`−${t.del.toLocaleString("en")}`}</span>}
-            </span>
+            {t.uncounted > 0 ? (
+              <span>{"not every file's lines could be counted"}</span>
+            ) : (
+              <span className="tabular-nums">
+                {t.add > 0 && <span className="text-emerald-600 dark:text-emerald-400">{`+${t.add.toLocaleString("en")}`}</span>}
+                {t.del > 0 && <span className="ml-1 text-red-600 dark:text-red-400">{`−${t.del.toLocaleString("en")}`}</span>}
+              </span>
+            )}
           </span>
         )}
       </div>
@@ -276,8 +291,7 @@ function FileBox({ c, open, onToggle }: { c: Compared; open: boolean; onToggle: 
  * known of the change; past what lineDiff diffs, the file as it is now, on asking.
  */
 function FileDiff({ c }: { c: Compared }) {
-  const after = c.change === "removed" ? "" : c.file.text;
-  const before = c.before?.text;
+  const [before, after] = diffed(c) ?? [];
   const [made, setMade] = useState<{ diff?: DiffLine[] }>();
   useEffect(() => {
     if (before === undefined || after === undefined) return;
@@ -308,7 +322,7 @@ function FileDiff({ c }: { c: Compared }) {
 
 /** A changed file whose texts aren't kept on both sides (binary, too large): what is known of the change. */
 function Unshown({ file, was }: { file: File; was: File }) {
-  const what = file.skipped === "binary" || was.skipped === "binary" ? "A binary file" : "Too large to show here";
+  const what = isBinary(file, was) ? "A binary file" : "Too large to show here";
   return <p className="px-4 py-3 text-meta text-muted-foreground">{`${what}: ${size(was.size)} before, ${size(file.size)} now.`}</p>;
 }
 

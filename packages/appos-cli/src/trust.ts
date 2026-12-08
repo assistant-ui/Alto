@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/trust.ts at 485d4f8759b1b3342641dae0d1a44d46d1fc14fe: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/trust.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
 /**
  * The owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if the backend
  * gets hacked, I don't want someone to be able to send messages as me"). The list lives here, in `devices.json` beside

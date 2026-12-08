@@ -1,6 +1,9 @@
 // appos-host: the AI wire between an embedded app, the host page and the
 // host's gateway, and the bundle checks the host runs before booting.
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import { AiError, sanitizeAiOptions } from "../../packages/appos-host/src/ai-call";
 import { aiBudget, aiGateway, serveAiPort, type AiBudget, type AiService, type SpendStore } from "../../packages/appos-host/src/ai";
 import { aiErrorResponse, aiResponse } from "../../packages/appos-host/src/server";
@@ -8,6 +11,9 @@ import { EmbedError, loadBundle, sandboxOrigin } from "../../packages/appos-host
 import { didKeyFor, labelForId } from "../../src/lib/swbn/identity";
 import { signBundle, webCryptoSigner } from "../../src/lib/swbn/integrity";
 import { packFiles } from "../../src/lib/pack";
+
+const scratch = mkdtempSync(join(tmpdir(), "appos-pack-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const prompt = [{ role: "user", content: [{ type: "text", text: "Hi" }] }];
 
@@ -272,12 +278,10 @@ describe("loadBundle", () => {
 
 describe("pack", () => {
   it("packs a built folder into a .wbn, with the hash in the name", async () => {
-    const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
+    const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
     const { pack } = await import("../../packages/appos-host/src/pack");
-    const dir = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    const dir = mkdtempSync(join(scratch, "pack-"));
     mkdirSync(join(dir, "assets"));
     writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
     writeFileSync(join(dir, "assets", "app.js"), "console.log(1)");
@@ -291,12 +295,10 @@ describe("pack", () => {
   });
 
   it("leaves out the declarations a library build (aui-build) writes beside its JavaScript", async () => {
-    const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
+    const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
     const { pack } = await import("../../packages/appos-host/src/pack");
-    const dir = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    const dir = mkdtempSync(join(scratch, "pack-"));
     mkdirSync(join(dir, "lib"));
     writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
     writeFileSync(join(dir, "lib", "index.js"), "export const x = 1;");

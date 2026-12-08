@@ -4,7 +4,7 @@
 import { structuredPatch } from "diff";
 import { memo, useState } from "react";
 import { cn } from "./cn";
-import { DIFF_MAX } from "./diff-counts";
+import { tooLargeToDiff } from "./diff-counts";
 
 export interface DiffLine {
   kind: "hunk" | "add" | "del" | "same";
@@ -20,9 +20,9 @@ export interface DiffLine {
  */
 const DIFF_MS = 200;
 
-/** A unified diff of two texts, three lines of context; undefined past DIFF_MAX or DIFF_MS, too large to diff. */
+/** A unified diff of two texts, three lines of context; undefined when they're too large to diff (tooLargeToDiff) or past DIFF_MS. */
 export function lineDiff(before: string, after: string): DiffLine[] | undefined {
-  if (before.length + after.length > DIFF_MAX) return undefined;
+  if (tooLargeToDiff(before, after)) return undefined;
   const patch = structuredPatch("a", "b", before, after, "", "", { context: 3, timeout: DIFF_MS });
   if (!patch) return undefined;
   const out: DiffLine[] = [];

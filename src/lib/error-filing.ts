@@ -12,8 +12,8 @@ import { withKeepalive } from "./keepalive";
 const hostOf = (id: string) => liveWorkerHosts().find((h) => h.id === id);
 
 /**
- * Sends a batch as a keepalive request, which outlives the page, while the page's keepalive budget has room
- * (keepalive.ts): one that's closing gets it out. To a host, fetch is called with no await before it
+ * Sends a batch as a keepalive request, which outlives the page, while the page's keepalive budget has room, and as a
+ * plain one otherwise (keepalive.ts): one that's closing gets it out. To a host, fetch is called with no await before it
  * (prepareErrorReports signed a proof for each batch held).
  */
 async function send(dest: ErrorDest, reports: ErrorReport[]): Promise<void> {

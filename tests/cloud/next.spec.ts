@@ -14,12 +14,15 @@ import { clickApp, dropFile, signInToCloud } from "../e2e/helpers";
 import { MOCK } from "./apps";
 
 const ROOT = resolve(import.meta.dirname, "../..");
-const dir = mkdtempSync(join(tmpdir(), "appos-next-cloud-"));
-const swbn = join(dir, "next-hello.swbn");
+// Made in beforeAll, not when the file loads: Playwright loads it in the runner too, where no afterAll runs.
+let dir: string;
+let swbn: string;
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 test.beforeAll(() => {
   test.setTimeout(180_000);
+  dir = mkdtempSync(join(tmpdir(), "appos-next-cloud-"));
+  swbn = join(dir, "next-hello.swbn");
   // A fresh key per run: a new app (did:key), so its cloud starts empty.
   const key = join(dir, "key.pem");
   writeFileSync(key, crypto.generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }));

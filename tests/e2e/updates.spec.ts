@@ -391,6 +391,56 @@ test("an update signed by a key the DID doesn't list is refused, and v1 keeps ru
   await expectRunning(page, "1.0.0");
 });
 
+// stage() in src/lib/updates.ts runs the shell's signer check once, before the sandbox stores the update, and the
+// store takes that answer: the shell resolves the DID once per update, first, and the sandbox once for its own check.
+test("an update resolves its DID once in the shell, before its sandbox stores it, then once in the sandbox", async ({ page }) => {
+  const { pub, key } = await installV1(page, "onecheck");
+  await pub.publish("1.1.0", key);
+  const asked: string[] = [];
+  await page.route(
+    (url) => url.pathname === "/__appos/did" && url.searchParams.get("id") === pub.did,
+    (route) => {
+      asked.push(route.request().frame() === page.mainFrame() ? "shell" : "sandbox");
+      return route.fallback();
+    },
+  );
+  await closeActiveTab(page);
+  const info = await openInfo(page);
+  await info.getByRole("button", { name: "Check for updates" }).click();
+  await expect(info.getByTestId("app-version")).toHaveText("1.1.0");
+  expect(asked).toEqual(["shell", "sandbox"]);
+  await info.getByRole("button", { name: "Done" }).click();
+  await openApp(page, NAME);
+  await expectRunning(page, "1.1.0");
+});
+
+// The shell checks who signed an update before its sandbox stores it (src/lib/updates.ts stage). The sandbox would
+// take it on the keys it pinned while the DID can't be read, and the shell, which pins none, would then refuse to swap
+// it in, leaving the sandbox on a build the shell doesn't hold.
+test("an update waits while its DID document can't be read, v1 keeps running, and it applies once the document is back", async ({ page }) => {
+  const { pub, key } = await installV1(page, "diddown");
+  await pub.publish("1.1.0", key);
+  const down = (url: URL) => url.pathname === "/__appos/did" && url.searchParams.get("id") === pub.did;
+  await page.route(down, (route) => route.fulfill({ status: 502, json: { error: "the publisher could not be asked" }, headers: { "cache-control": "no-store" } }));
+  await closeActiveTab(page);
+  const info = await openInfo(page);
+  await info.getByRole("button", { name: "Check for updates" }).click();
+  await expect(info.getByTestId("update-status")).toHaveText(/Last check: failed .*Could not resolve .*Try again when online/);
+  await expect(info.getByTestId("app-version")).toHaveText("1.0.0");
+  await info.getByRole("button", { name: "Done" }).click();
+  await openApp(page, NAME);
+  await expectRunning(page, "1.0.0");
+
+  await page.unroute(down);
+  await closeActiveTab(page);
+  const again = await openInfo(page);
+  await again.getByRole("button", { name: "Check for updates" }).click();
+  await expect(again.getByTestId("app-version")).toHaveText("1.1.0");
+  await again.getByRole("button", { name: "Done" }).click();
+  await openApp(page, NAME);
+  await expectRunning(page, "1.1.0");
+});
+
 test("a new key the DID lists but no trusted key endorsed is refused, with no takeover", async ({ page }) => {
   let listed: string[] = [];
   const pub = new Publisher("rotated");

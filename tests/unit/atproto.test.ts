@@ -276,6 +276,17 @@ describe("checkRequest", () => {
   });
 });
 
+describe("checkRequest's query", () => {
+  it("refuses a parameter named twice, which a server might read differently than appOS checked it", () => {
+    const did = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa";
+    const ceiling = { collections: ["x.y.z"], blobs: [], rpc: [{ lxm: ["s.v.one"], aud: "did:web:svc.example#svc" }] };
+    expect(code(() => checkRequest({ path: `/xrpc/com.atproto.repo.listRecords?repo=${did}&collection=x.y.z` }, ceiling, did))).toBe("ok");
+    expect(code(() => checkRequest({ path: `/xrpc/com.atproto.repo.listRecords?repo=${did}&repo=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb&collection=x.y.z` }, ceiling, did))).toBe("bad-request");
+    expect(code(() => checkRequest({ path: `/xrpc/com.atproto.repo.getRecord?repo=${did}&collection=x.y.z&collection=a.b.c&rkey=r` }, ceiling, did))).toBe("bad-request");
+    expect(code(() => checkRequest({ path: "/xrpc/s.v.one?a=1&a=2", headers: { "atproto-proxy": "did:web:svc.example#svc" } }, ceiling, did))).toBe("bad-request");
+  });
+});
+
 describe("scopeCovers", () => {
   it("needs nothing for reads", () => {
     expect(scopeCovers("atproto", undefined)).toBe(true);

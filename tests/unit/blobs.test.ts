@@ -1,12 +1,15 @@
 // Blob storage's shared rules (cloud/blobs.ts) over an index in SQLite and two object stores: memory, and plain
 // files (the store of a host that keeps its data on its own disk).
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobExec, type BlobObjects } from "../../cloud/blobs";
 import { fileBlobObjects } from "../../host/file-blobs";
+
+const scratch = mkdtempSync(join(tmpdir(), "appos-blobs-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 function sqlite(): BlobExec {
   const db = new DatabaseSync(":memory:");
@@ -28,7 +31,7 @@ async function read(b: Blobs, key: string) {
 
 for (const [name, make] of [
   ["memory", () => memoryBlobObjects() as BlobObjects],
-  ["files", () => fileBlobObjects(mkdtempSync(join(tmpdir(), "appos-blobs-")))],
+  ["files", () => fileBlobObjects(mkdtempSync(join(scratch, "t-")))],
 ] as const) {
   describe(`blobs over ${name}`, () => {
     it("writes parts in order, reads them back, replaces and deletes", async () => {
@@ -177,7 +180,7 @@ describe("room", () => {
 
 describe("file blob objects", () => {
   it("keeps each part as a file in the LiveWorker's folder and never leaves it", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "appos-blobs-"));
+    const dir = mkdtempSync(join(scratch, "t-"));
     const o = fileBlobObjects(dir);
     await o.put("att_1/0", bytes(4, 5));
     expect(readdirSync(join(dir, "att_1"))).toEqual(["0"]);
