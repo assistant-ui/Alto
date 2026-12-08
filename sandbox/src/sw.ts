@@ -332,12 +332,12 @@ async function serveRemote(app: RemoteMeta, request: Request, url: URL): Promise
  * Serves a stored response. HTML documents get the log/location agent, or on a companion origin, which has no shell,
  * the relay that lets this worker ask the app for its pin again (inject.ts).
  */
-function serve(record: StoredResponse): Response {
+function serve(record: StoredResponse, range: string | null = null): Response {
   const type = Object.entries(record.headers).find(
     ([k]) => k.toLowerCase() === "content-type",
   )?.[1];
   if (!type?.toLowerCase().startsWith("text/html") || record.status !== 200) {
-    return toResponse(record);
+    return toResponse(record, range);
   }
   // An external script: the page's own CSP may refuse inline ones, but takes its own origin's.
   const html = injectIntoHtml(new TextDecoder().decode(record.body), APP_ORIGIN ? `<script src="${COMPANION_RELAY}"></script>` : AGENT);
@@ -566,7 +566,7 @@ function serveApp(event: FetchEvent, url: URL): Promise<Response> {
       if (bundle) return await serveRange(bundle, event.request, url);
       // A companion's navigation is a page of the bundle by its own path, never the app's page in its place.
       const record = await verifiedLookup(database, url.pathname, navigate && !APP_ORIGIN);
-      if (record && record !== "tampered") return serve(record);
+      if (record && record !== "tampered") return serve(record, event.request.headers.get("range"));
       // Nothing stored for this origin, or a page that was changed and is now
       // dropped with the rest: let the server's "no app here" page answer,
       // which tells appOS to boot the app the long way (on a companion

@@ -18,8 +18,11 @@ import { EXCLUDED_EXTENSIONS, keep } from "./trim.ts";
 const VERSION = "1.148.0";
 const COMMIT = "661626d0e72f97806550790a98fb87116c9db825";
 
-/** What `appos push` takes (scripts/relay.ts), less the 4 MiB the app adds (its page and extensions); the build warns past it. */
-const RELAY_CAP = 76 * 2 ** 20;
+/**
+ * What `appos push` takes (scripts/relay.ts, 128 MiB), less the 43 MiB the app adds (its page, extensions, Linux kernel
+ * and distro image); the build warns past it.
+ */
+const RELAY_CAP = 85 * 2 ** 20;
 
 const app = dirname(import.meta.dirname);
 const out = join(app, "public/vscode");

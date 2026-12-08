@@ -101,9 +101,9 @@ async function loadWorker(origin: string, { windows = [] as unknown[], cache = n
   vi.resetModules();
   await import("../../sandbox/src/sw");
   /** The worker's response, or undefined when it lets the request through. */
-  const request = async (url: string, mode: RequestMode = "cors") => {
+  const request = async (url: string, mode: RequestMode = "cors", headers: HeadersInit = {}) => {
     let answer: Promise<Response> | undefined;
-    listeners.get("fetch")!({ request: { url, method: "GET", mode, headers: new Headers() }, clientId: "", respondWith: (p: Promise<Response>) => (answer = p), waitUntil() {} });
+    listeners.get("fetch")!({ request: { url, method: "GET", mode, headers: new Headers(headers) }, clientId: "", respondWith: (p: Promise<Response>) => (answer = p), waitUntil() {} });
     return answer && (await answer);
   };
   const allow = (nonce: string, bundleHash: string, source: unknown = { type: "window" }) =>
@@ -179,6 +179,19 @@ describe("the service worker on an app's origin", () => {
     const page = await (await sw.request(`http://${label}.localhost:10032/`, "navigate"))!.text();
     expect(page).toContain("appos:log");
     expect(page).toContain(`"http://${label}-companion.localhost:10032"`);
+  });
+
+  it("answers a Range request with just those bytes, as a range-loaded bundle does", async () => {
+    const { swbn, label } = await signedApp();
+    await install(swbn, label);
+    const sw = await loadWorker(`http://${label}.localhost:10032`);
+    const part = (await sw.request(`http://${label}.localhost:10032/app.js`, "cors", { range: "bytes=0-6" }))!;
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe("bytes 0-6/18");
+    expect(await part.text()).toBe("console");
+    expect((await sw.request(`http://${label}.localhost:10032/app.js`, "cors", { range: "bytes=-3" }))!.status).toBe(206);
+    expect((await sw.request(`http://${label}.localhost:10032/app.js`, "cors", { range: "bytes=99-" }))!.status).toBe(416);
+    expect(await (await sw.request(`http://${label}.localhost:10032/app.js`))!.text()).toBe("console.log('app')");
   });
 
   it("refuses a row changed after the bundle was verified, and drops the stored bundle", async () => {

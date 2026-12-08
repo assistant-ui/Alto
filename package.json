@@ -64,6 +64,7 @@
     "vscode:publish": "node scripts/app-publish.mjs vscode",
     "vscode:workbench": "node apps/vscode/workbench/build.ts",
     "vscode:linux-source": "node apps/vscode/linux-source.ts",
+    "vscode:linux-image": "node apps/vscode/linux-image/build.ts",
     "app:new": "node scripts/app-new.mjs",
     "app:stub": "node scripts/app-stub.mjs",
     "test:cloud": "playwright test -c playwright.cloud.config.ts",

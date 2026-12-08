@@ -1,5 +1,6 @@
 import { Bundle } from "wbn";
 import type { VerifiedIdentity } from "../../src/lib/swbn/identity";
+import { parseRangeHeader } from "../../src/lib/swbn/range";
 
 /** One HTTP response from a bundle, keyed by its URL path. */
 export interface StoredResponse {
@@ -378,7 +379,21 @@ export async function lookup(
 
 const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
 
-export function toResponse(record: StoredResponse): Response {
+/**
+ * A stored response as the page gets it. With a request's Range header, a 200 answers with just those bytes (206), as
+ * a range-loaded bundle's do (swbn/range.ts): code that reads a big file a piece at a time (the VS Code app's Linux
+ * disk image) needs it from either kind of bundle.
+ */
+export function toResponse(record: StoredResponse, range: string | null = null): Response {
+  const part = record.status === 200 && range ? parseRangeHeader(range, record.body.length) : undefined;
+  if (part === "unsatisfiable") return new Response(null, { status: 416, headers: { "content-range": `bytes */${record.body.length}` } });
+  if (part) {
+    const headers = new Headers(record.headers);
+    headers.set("content-range", `bytes ${part.start}-${part.end - 1}/${record.body.length}`);
+    headers.set("content-length", String(part.end - part.start));
+    headers.set("accept-ranges", "bytes");
+    return new Response(record.body.slice(part.start, part.end) as BodyInit, { status: 206, headers });
+  }
   const body = NULL_BODY_STATUS.has(record.status)
     ? null
     : (record.body as BodyInit);

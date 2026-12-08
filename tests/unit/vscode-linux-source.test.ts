@@ -16,3 +16,19 @@ describe("the Linux source offer", () => {
     expect(offer).toMatch(/at least three years/);
   });
 });
+
+describe("the distro image's GPL packages", () => {
+  it("are the ones packages.txt lists under a GPL, each with the aports commit it was built from", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { gplPackages } = await import("../../apps/vscode/linux-source");
+    const list = join(mkdtempSync(join(tmpdir(), "vscode-packages-")), "packages.txt");
+    writeFileSync(list, "# vscode-3.24.4-x: package version origin aports-commit license\ngit 2.54.1-r0 git abc GPL-2.0-only\nmusl 1.2.5-r9 musl def MIT\nlibgcc 15.2.0-r2 gcc fed GPL-2.0-or-later AND LGPL-2.1-or-later\n");
+    expect(gplPackages(list)).toEqual([
+      { name: "git", version: "2.54.1-r0", origin: "git", commit: "abc", license: "GPL-2.0-only" },
+      { name: "libgcc", version: "15.2.0-r2", origin: "gcc", commit: "fed", license: "GPL-2.0-or-later AND LGPL-2.1-or-later" },
+    ]);
+    expect(gplPackages(join(list, "..", "missing.txt"))).toEqual([]);
+  });
+});

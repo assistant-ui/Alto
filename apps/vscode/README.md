@@ -10,7 +10,7 @@ clones the pinned tag (1.148.0, pinned there) into
 its `.nvmrc` (through fnm) and copies the build, trimmed
 (`apps/vscode/workbench/trim.ts`), into `apps/vscode/public/vscode/`
 (gitignored), which `vite build` puts in the bundle. The signed bundle is
-73 MiB, under the 80 MiB the local relay takes (`scripts/relay.ts`), with
+106 MiB, under the 128 MiB the local relay takes (`scripts/relay.ts`), with
 TypeScript's language features, the extension runner's esbuild and the
 terminal's Linux in; Mermaid, HTML's language server, Markdown math, the Agents
 window, tree-sitter and KaTeX are out. The patches apply in name order;
@@ -77,8 +77,8 @@ run on `https://<uuid>.vscode-cdn.net/stable/<commit>/…` for now; serving
 them from appOS needs a wildcard origin and its own service worker.
 
 The terminal is Linux: [unkernel](https://github.com/pithings/unkernel),
-Linux compiled to WebAssembly, with its base system (BusyBox) and no network.
-The page boots it at the first terminal, in a Web Worker (`src/linux.ts`),
+Linux compiled to WebAssembly, booting Alpine with git and Node.js, with no
+network. The page boots it at the first terminal, in a Web Worker (`src/linux.ts`),
 with the window's folder at `/workspace` (`src/terminal-fs.ts`, served to the
 guest over 9p from the store), and each terminal is a login shell of its own
 there. The built-in extension contributes the "Linux" terminal profile; its
@@ -99,6 +99,27 @@ gives; bumping unkernel fails the build until its pins are updated. It
 needs JSPI (Chrome and Edge 137 or later) and runs on one CPU, since the app's
 frame isn't cross-origin isolated. Files keep no modes, so `chmod +x` doesn't
 stick.
+
+The distro image is `linux/vscode.erofs` in the bundle: Alpine 3.24 aarch64
+with git, Node.js and npm, built by `pnpm vscode:linux-image`
+(`linux-image/build.ts`, Docker on an arm64 host) into `public/linux/`
+(gitignored) the way unkernel builds its own Alpine image. The kernel's worker
+reads it a 1 MiB Range request at a time, through the app's service worker,
+from either kind of bundle: a range-loaded one checks each read against its
+chunk table, and a whole one answers Range from the stored file. The build
+also writes `linux-image/packages.txt`, each package with its license and the
+aports commit it was built from, and `SOURCE.md` and `pnpm vscode:linux-source`
+take the GPL ones' source from it. What the guest changes outside `/workspace`
+(installed packages, its home, npm's cache) is kept on a data disk in the app
+origin's OPFS. One window holds it at a time; another boots without it and
+says so in its terminal.
+
+At 106 MiB the app ships read by Range from a static host, opened by its
+`.swbn`'s URL ("Bundles on a static host" in the root README): the image is
+never downloaded whole, only the 1 MiB chunks the guest reads. The routes that
+take a bundle whole stop at 32 MB: `appos.install(bundle)`, a cloud deploy
+and an update fetched through the sandbox. Only the local dev relay (`appos
+push`, `appos dev`) installs it whole, for development.
 
 Extensions, built-in ones too, run on the app's companion origin
 (`<label>-companion.<suffix>`, `sandbox/src/config.ts`), never the app's: the
