@@ -37,8 +37,9 @@ function argValue(name) {
 const START_URL = startUrl({ argv: process.argv, env: process.env, packaged: app.isPackaged });
 const SHELL_ORIGIN = START_URL.origin;
 const SMOKE = process.env.APPOS_SMOKE === "1";
-// The smoke test runs in a throwaway profile, never the person's own.
-if (SMOKE) app.setPath("userData", require("node:fs").mkdtempSync(path.join(os.tmpdir(), "appos-smoke-")));
+// The smoke test runs in a throwaway profile, never the person's own, removed when it ends (smoke's end).
+const smokeProfile = SMOKE ? require("node:fs").mkdtempSync(path.join(os.tmpdir(), "appos-smoke-")) : undefined;
+if (smokeProfile) app.setPath("userData", smokeProfile);
 // --user-data=<dir>: another profile (tests).
 if (argValue("--user-data")) app.setPath("userData", path.resolve(argValue("--user-data")));
 
@@ -750,8 +751,8 @@ async function smokeBrowser(win) {
 }
 
 async function smokeCwd(win) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "appos-smoke-cwd-")));
   try {
-    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "appos-smoke-cwd-")));
     // What the preload reports for a real drop.
     addDropped(dir);
     const r = await win.webContents.executeJavaScript(`(async () => {
@@ -776,10 +777,11 @@ async function smokeCwd(win) {
       const madeUp = await b.files.dropped(new File(["x"], "made-up"));
       return { pwd: out.includes(want), refused, madeUp, tail: out.slice(-160) };
     })()`);
-    fs.rmSync(dir, { recursive: true, force: true });
     return { ok: r.pwd && r.refused && r.madeUp === null, ...r };
   } catch (e) {
     return { ok: false, why: String(e) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -789,10 +791,14 @@ async function smokeCwd(win) {
  * success. Used to check a build without a GUI session.
  */
 async function smoke(win) {
+  const end = (code) => {
+    killAll();
+    fs.rmSync(smokeProfile, { recursive: true, force: true });
+    app.exit(code);
+  };
   const fail = (why) => {
     console.error(`[smoke] FAIL ${why}`);
-    killAll();
-    app.exit(1);
+    end(1);
   };
   const timer = setTimeout(() => fail("timeout"), 45_000);
   await new Promise((r) => win.webContents.once("did-finish-load", r));
@@ -852,8 +858,7 @@ async function smoke(win) {
       console.log(`[smoke] browser pane ${JSON.stringify(pane)} view ${JSON.stringify(b && { bounds: b.view.getBounds(), visible: b.view.getVisible(), zoom: b.view.webContents.getZoomFactor(), title: b.view.webContents.getTitle(), background: b.background ?? null, radius: b.radius ?? 0 })}`);
     }
     clearTimeout(timer);
-    killAll();
-    app.exit(result.ok ? 0 : 1);
+    end(result.ok ? 0 : 1);
   } catch (e) {
     fail(String(e));
   }

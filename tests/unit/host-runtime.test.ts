@@ -1,14 +1,17 @@
 // What every appOS host shares (docs/host-contract.md): schedules over a runtime's one wake primitive, and
 // the auth adapter of a host with one account, signed in to by the same client code that signs in to accounts.
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { cli } from "aui-auth/cli";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { agentScopes, singleUserAuth, type AuthStore } from "../../cloud/auth";
 import { SCHEDULE_LIMITS, Schedules, type ScheduleExec } from "../../cloud/schedules";
 import { generatePlatformKey, importSigningKey, importVerifyingKey, mintAppToken, verifyAppToken } from "../../cloud/token";
+
+const scratch = mkdtempSync(join(tmpdir(), "appos-auth-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 function sqlite(): ScheduleExec {
   const db = new DatabaseSync(":memory:");
@@ -201,7 +204,7 @@ describe("a host with one account (singleUserAuth)", () => {
 
   it("the same CLI code that signs in to accounts signs in here: device code, the owner's approval, tokens, refresh, revoke", async () => {
     const { auth, fetcher, advance } = make();
-    const file = join(mkdtempSync(join(tmpdir(), "appos-auth-")), "credentials.json");
+    const file = join(mkdtempSync(join(scratch, "t-")), "credentials.json");
     const client = cli({ issuer: ORIGIN, clientId: ORIGIN, audience: ORIGIN, app: ORIGIN, fetch: fetcher, file, deviceName: "test laptop", sleep: async () => {} });
     let shown: { user_code?: string; userCode?: string; verification_uri_complete?: string; verificationUriComplete?: string } = {};
     const user = await client.login(async (authorization) => {
@@ -254,7 +257,7 @@ describe("a host with one account (singleUserAuth)", () => {
 
   it("a CLI that names its app (the grant's resource) is approved for that app only", async () => {
     const { auth, fetcher } = make();
-    const file = join(mkdtempSync(join(tmpdir(), "appos-auth-")), "credentials.json");
+    const file = join(mkdtempSync(join(scratch, "t-")), "credentials.json");
     const client = cli({ issuer: ORIGIN, clientId: ORIGIN, audience: APP, app: ORIGIN, fetch: fetcher, file, sleep: async () => {} });
     await client.login(async (authorization) => {
       const code = (authorization as { userCode: string }).userCode;
@@ -277,7 +280,7 @@ describe("a host with one account (singleUserAuth)", () => {
     expect(agentScopes("openid profile email offline_access")).toEqual([]);
     expect(agentScopes("files:create openid apps:list")).toEqual(["apps:list", "files:create"]);
     expect(agentScopes("files:create files:delete")).toBeNull();
-    const file = join(mkdtempSync(join(tmpdir(), "appos-auth-")), "credentials.json");
+    const file = join(mkdtempSync(join(scratch, "t-")), "credentials.json");
     const scope = "openid profile offline_access apps:list files:create";
     const client = cli({ issuer: ORIGIN, clientId: ORIGIN, audience: ORIGIN, app: ORIGIN, scope, fetch: fetcher, file, deviceName: "mini", sleep: async () => {} });
     await client.login(async (authorization) => {

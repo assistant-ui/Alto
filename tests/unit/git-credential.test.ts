@@ -4,12 +4,15 @@
 // the real server.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+const scratch = mkdtempSync(join(tmpdir(), "appos-git-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const CLI = resolve(import.meta.dirname, "../../scripts/appos.mjs");
 const b64url = (b: Buffer) => b.toString("base64url");
@@ -91,7 +94,7 @@ beforeAll(async () => {
 });
 afterAll(() => server.close());
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "appos-git-"));
+  home = mkdtempSync(join(scratch, "home-"));
 });
 
 const host = () => new URL(as.issuer).host;
@@ -290,6 +293,7 @@ describe("the lock", () => {
     }
   });
 
+  // Its own timeout: three rounds of five gits at once take about 2.5 s on a quiet machine, over 5 s under load.
   it("a dead holder's lock: gits that all find it at once take it over once and spend the refresh token once", async () => {
     await signIn();
     for (let round = 0; round < 3; round++) {
@@ -306,7 +310,7 @@ describe("the lock", () => {
       expect(new Set(runs.map((r) => r.out.password)).size).toBe(1);
       expect(readdirSync(store()).filter((f) => f.endsWith(".lock") || f.endsWith(".stale"))).toEqual([]);
     }
-  });
+  }, 30_000);
 
   it("a refused refresh keeps the newer tokens another git got meanwhile, and asks nobody", async () => {
     await signIn();
@@ -504,7 +508,7 @@ describe("appos git-setup", () => {
 
   it("warns about a helper git runs after appOS's, such as a repository's own", async () => {
     const { setup, git } = machine();
-    const repo = mkdtempSync(join(tmpdir(), "appos-git-repo-"));
+    const repo = mkdtempSync(join(scratch, "repo-"));
     git(repo, "init", "-q");
     git(repo, "config", "credential.helper", "store");
     const got = setup(repo);

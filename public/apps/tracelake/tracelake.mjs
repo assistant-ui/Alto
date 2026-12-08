@@ -6,7 +6,8 @@ import { dirname, join, relative, sep } from "node:path";
 import { constants, zstdCompressSync } from "node:zlib";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 // packages/atif/src/atif.ts
-/** The draft this package follows: RFC 0004 at this commit of its pull request (Dec 5, 2026). */
+/** The draft this package follows: RFC 0004 at this commit of its pull request (Dec 5, 2026), the one atif-ui's types
+* follow. A sync of atif-ui that moves the draft fails tests/unit/tracelake.test.ts until this moves with it. */
 var RFC = {
 	rfc: "0004",
 	url: "https://github.com/harbor-framework/harbor/pull/4134",

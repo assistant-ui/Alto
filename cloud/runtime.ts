@@ -8,7 +8,7 @@ import { AGENT_NAME } from "./auth";
 
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "19";
+export const RUNTIME_VERSION = "20";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -363,12 +363,13 @@ function wrap(Base, name) {
     }
     /**
      * Someone's access changed ({ type: "granted" | "role" | "revoked" | "left", user, role?, was?, rev, at }).
-     * Their WebSockets close when they lost access or a role (4403); then the app's onAccess(event) runs, with no
-     * caller. Throwing keeps the event queued: the platform tries again before the next request.
+     * Their WebSockets close when they lost access or their role changed (4403), since each was let in under the old
+     * one; then the app's onAccess(event) runs, with no caller. Throwing keeps the event queued: the platform tries
+     * again before the next request.
      */
     async __apposAccess(event) {
       attached(this);
-      const out = event.type === "revoked" || event.type === "left" || (event.type === "role" && event.was === "editor" && event.role === "viewer");
+      const out = event.type !== "granted";
       if (out && typeof this.ctx.getWebSockets === "function") {
         for (const ws of this.ctx.getWebSockets("appos.user:" + event.user)) {
           try { ws.close(4403, "access changed"); } catch {}

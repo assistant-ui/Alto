@@ -51,4 +51,30 @@ describe("adding an app its host serves (src/lib/hosted.ts readHosted)", () => {
     expect(reads.reduce((n, [a, b]) => n + b - a, 0), JSON.stringify(sorted)).toBeLessThanOrEqual(swbn.length);
     expect(reads.length, JSON.stringify(sorted)).toBeLessThanOrEqual(2);
   });
+
+  // Adding it or moving an installed app to it (installHosted, moveHosted, moveToCloudBuild) all read it here first.
+  it("refuses a bundle signed by a key its DID doesn't list", async () => {
+    const other = crypto.generateKeyPairSync("ed25519").privateKey;
+    const otherRaw = new Uint8Array(Buffer.from(crypto.createPublicKey(other).export({ format: "jwk" }).x!, "base64url"));
+    const stranger: Signer = { key: { type: "ed25519", raw: otherRaw }, sign: async (data) => new Uint8Array(crypto.sign(null, data, other)) };
+    const swbn = await signBundle(
+      packFiles([
+        { path: "/index.html", body: '<!doctype html><title>Small</title><link rel="manifest" href="app.webmanifest"><h1>hi</h1>' },
+        { path: "/app.webmanifest", body: JSON.stringify({ name: "Small", version: "1.0.0", appos: { build: 2 } }) },
+      ]),
+      did,
+      [stranger],
+    );
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const [, a, b] = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get("range") ?? "")!;
+      return new Response(swbn.slice(Number(a), Number(b) + 1), { status: 206 });
+    }) as typeof fetch;
+    try {
+      const { readHosted } = await import("../../src/lib/hosted");
+      await expect(readHosted("https://host.example/app.swbn")).rejects.toThrow(`This bundle is not signed by the key its DID (${did}) names.`);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
 });

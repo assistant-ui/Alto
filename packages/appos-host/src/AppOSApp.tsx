@@ -7,8 +7,8 @@ import {
   type EmbedOptions,
   type EmbeddedApp,
   type PermissionRequest,
-} from "./embed";
-import { BASE_FRAME_ALLOW } from "../../../src/lib/swbn/manifest";
+} from "./embed.ts";
+import { BASE_FRAME_ALLOW } from "../../../src/lib/swbn/manifest.ts";
 
 export interface AppOSAppProps extends Omit<EmbedOptions, "src"> {
   /** The bundle: a signed .swbn (URL or bytes) or an unsigned .wbn URL on this site. A new value reloads the app. */

@@ -3,8 +3,6 @@
 //   POST /__appos/push          `appos push` uploads an app (token required);
 //                               ?dev=1 (`appos dev`) also tells every open
 //                               dashboard, so open views of it reload
-//   POST /__appos/pack          packs uploaded files into a .wbn for `appos
-//                               push`/`sign` to sign (token required)
 //   POST /__appos/mcp           MCP (streamable HTTP) with the appOS tools (token required)
 //   /__appos/api/documents[/<id>]  Markdown documents for agents (token required, scripts/documents.ts)
 //   GET  /__appos/cli.mjs       the zero-dependency `appos` CLI, for other machines
@@ -24,6 +22,7 @@ import { join } from "node:path";
 import type { Plugin } from "vite";
 import { packFiles } from "../src/lib/pack.ts";
 import { DOCUMENT_TOOL_DEFS, TOOL_DEFS } from "../src/lib/tool-defs.ts";
+import { bundleCli } from "./cli-bundle.ts";
 import { createDocuments, DocError, type Documents } from "./documents.ts";
 
 /**
@@ -100,11 +99,12 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
 export function createRelay(
   token: string,
   {
-    cliPath,
+    cli,
     documents = createDocuments(),
     openDocuments = false,
   }: {
-    cliPath?: string;
+    /** The CLI it serves at /__appos/cli.mjs (bundleCli). */
+    cli?: () => Promise<string>;
     documents?: Documents;
     /** APPOS_DOCUMENTS_NO_AUTH=1: /__appos/api/documents without the token. */
     openDocuments?: boolean;
@@ -319,9 +319,10 @@ export function createRelay(
     if (!p.startsWith("/__appos/")) return next();
 
     try {
-      if (p === "/__appos/cli.mjs" && req.method === "GET" && cliPath) {
+      if (p === "/__appos/cli.mjs" && req.method === "GET" && cli) {
+        const text = await cli();
         res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
-        res.end(readFileSync(cliPath));
+        res.end(text);
         return;
       }
 
@@ -341,7 +342,7 @@ export function createRelay(
       }
 
       const isRelay =
-        p.startsWith("/__appos/relay/") || p === "/__appos/push" || p === "/__appos/pack" || p === "/__appos/mcp";
+        p.startsWith("/__appos/relay/") || p === "/__appos/push" || p === "/__appos/mcp";
       if (!isRelay) return next();
       if (!authorized(req, url)) return json(res, 401, { error: "Bad or missing token" });
 
@@ -393,18 +394,6 @@ export function createRelay(
       }
 
       if (p === "/__appos/push" && req.method === "POST") return await handlePush(req, res, url);
-      if (p === "/__appos/pack" && req.method === "POST") {
-        const parsed = JSON.parse((await readBody(req)).toString("utf8")) as {
-          files?: { path: string; data: string }[];
-        };
-        if (!Array.isArray(parsed.files)) throw new Error("files[] missing");
-        const bundle = packFiles(
-          parsed.files.map((f) => ({ path: f.path, body: Buffer.from(f.data, "base64") })),
-        );
-        res.writeHead(200, { "content-type": "application/webbundle", "cache-control": "no-store" });
-        res.end(bundle);
-        return;
-      }
       if (p === "/__appos/mcp") return await handleMcp(req, res);
       return json(res, 404, { error: "Not found" });
     } catch (error) {
@@ -426,7 +415,7 @@ export function apposRelay(): Plugin {
       const root = server.config.root;
       const token = loadToken(join(root, ".appos-token"));
       const relay = createRelay(token, {
-        cliPath: join(import.meta.dirname, "appos.mjs"),
+        cli: bundleCli,
         documents: createDocuments({
           ...(process.env.APPOS_DOCUMENTS_FILE ? { file: process.env.APPOS_DOCUMENTS_FILE } : {}),
           ...(process.env.APPOS_CLOUD_URL ? { cloud: process.env.APPOS_CLOUD_URL } : {}),

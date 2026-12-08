@@ -3,17 +3,19 @@
 // the attached files but a Board CLI session's (join.ts).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { appos } from "./appos.js";
 import { boardCliSession, joinedOf, markJoined } from "./join.js";
 import { BOARD_PLUGIN_ID, PLUGIN_ID, migrateConfig, SHIM, boardIsAppos, installPlugin, installShim, otherAppos, setup, setupDone, type Run } from "./setup.js";
 import { CLI_DIR, CLI_VERSION } from "./update.js";
 
-const temp = (name: string) => mkdtempSync(join(tmpdir(), `appos-cli-${name}-`));
+const scratch = mkdtempSync(join(tmpdir(), "appos-cli-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+const temp = (name: string) => mkdtempSync(join(scratch, `${name}-`));
 const io = () => {
   const out: string[] = [];
   const err: string[] = [];

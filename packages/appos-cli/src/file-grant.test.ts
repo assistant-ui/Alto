@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { FileSignedOut, fileFetch, fileHost, fileToken, signInToFile, signOutOfFile, signedInToFile } from "./file-grant.js";
 
 const home = mkdtempSync(join(tmpdir(), "appos-file-grant-"));
+after(() => rmSync(home, { recursive: true, force: true }));
 process.env.XDG_CONFIG_HOME = home;
 process.env.APPOS_CONFIG_DIR = join(home, "config");
 const HOST = "https://cloud.example";
