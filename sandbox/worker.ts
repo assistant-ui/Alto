@@ -4,7 +4,7 @@
 // index.html, the "no app here" page, which tells appOS to boot the app.
 // Once the service worker is installed it answers app paths itself.
 import { handleApi, type RateLimiter } from "./api";
-import { ALLOWED_PARENTS, EMBEDDER_SOURCES, RESERVED_PREFIX, companionOrigin } from "./src/config";
+import { ALLOWED_PARENTS, EMBEDDER_SOURCES, RESERVED_PREFIX, companionApp, companionOrigin } from "./src/config";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -35,11 +35,20 @@ const PAGE_CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
-  // appOS shells, and any site embedding an app (appos-host). The boot page
-  // checks the rest itself (src/frame-policy.ts): no appOS and no other
-  // app among the ancestors of an embed.
-  `frame-ancestors ${[...ALLOWED_PARENTS, ...EMBEDDER_SOURCES].join(" ")}`,
 ].join("; ");
+
+/**
+ * A sandbox page's CSP on `origin`. Its frame-ancestors are appOS shells and any site embedding an app (appos-host);
+ * the boot page checks the rest itself (src/frame-policy.ts): no appOS and no other app among the ancestors of an
+ * embed. A companion origin's page also opens in frames of its app (companion.ts; the boot page erasing it), so that
+ * app's origin is an ancestor too, which `https:` covers once deployed but not an app on http://<label>.localhost.
+ * The boot page frames the app's companion origin to erase it with the app (boot.ts).
+ */
+export function pageCsp(origin: string): string {
+  const app = companionApp(origin);
+  const companion = companionOrigin(origin);
+  return `${PAGE_CSP}; frame-ancestors ${[...ALLOWED_PARENTS, ...EMBEDDER_SOURCES, ...(app ? [app] : [])].join(" ")}; frame-src ${companion ?? "'none'"}`;
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -74,9 +83,7 @@ export default {
     } else if ((pathname.startsWith(ASSETS_PREFIX) || pathname.startsWith(FONTS_PREFIX)) && res.ok) {
       h.set("Cache-Control", "public, max-age=31536000, immutable");
     } else if ((h.get("Content-Type") ?? "").startsWith("text/html")) {
-      // The boot page frames the app's companion origin to erase it with the app (boot.ts).
-      const companion = companionOrigin(new URL(request.url).origin);
-      h.set("Content-Security-Policy", `${PAGE_CSP}; frame-src ${companion ?? "'none'"}`);
+      h.set("Content-Security-Policy", pageCsp(new URL(request.url).origin));
       h.set("Cache-Control", "no-cache");
     }
     return out;

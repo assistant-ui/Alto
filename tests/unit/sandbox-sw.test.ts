@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BundleBuilder } from "wbn";
 import { APP_HOST_SUFFIXES, companionApp, companionOrigin, companionPair } from "../../sandbox/src/config";
 import { agentScript, companionRelayScript } from "../../sandbox/src/inject";
+import { pageCsp } from "../../sandbox/worker";
 import { bundleDigests, matchesBundle, openStore, parseBundle, readMeta, writeBundle, writeRange, type StoredResponse } from "../../sandbox/src/store";
 import { hex, parseHead, sha256 } from "../../src/lib/swbn/range";
 import { didKeyFor, isAppLabel, labelForId } from "../../src/lib/swbn/identity";
@@ -121,6 +122,20 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("the sandbox pages' frame-ancestors (worker.ts)", () => {
+  const label = "a".repeat(52);
+  const ancestors = (origin: string) => /frame-ancestors ([^;]*)/.exec(pageCsp(origin))![1].split(" ");
+  it("let a companion origin's page open in a frame of its app, on a local sandbox too", () => {
+    expect(ancestors(`http://${label}-companion.localhost:10072`)).toContain(`http://${label}.localhost:10072`);
+    expect(ancestors(`https://${label}-companion.apps.auiusercontent.com`)).toContain(`https://${label}.apps.auiusercontent.com`);
+  });
+  it("name no app for an app's own pages, which frame only its companion", () => {
+    expect(ancestors(`http://${label}.localhost:10072`).some((a) => a.includes(label))).toBe(false);
+    expect(pageCsp(`http://${label}.localhost:10072`)).toContain(`frame-src http://${label}-companion.localhost:10072`);
+    expect(pageCsp(`http://${label}-companion.localhost:10072`)).toContain("frame-src 'none'");
+  });
 });
 
 describe("companion origins (config.ts)", () => {
