@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# The root file system of the terminal's distro image (build.ts): Alpine's aarch64 minirootfs with git and Node.js
+# The root file system of an app's distro image (image.ts): Alpine's aarch64 minirootfs with the app's packages
 # installed at build time (the guest has no network), unkernel's Alpine files (guest/distro/alpine/rootfs, license
 # headers stripped by its own install_tree) and the account "user" with doas, as unkernel's own Alpine image has them.
 # Needs the named build context `unkernel`: a checkout at the commit the app's unkernel was built from.

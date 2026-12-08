@@ -1,0 +1,5 @@
+{
+  "name": "vscode",
+  "packages": ["git", "nodejs", "npm"],
+  "sourceUrl": "https://appos.assistant-ui.workers.dev/apps/vscode/linux-source/"
+}

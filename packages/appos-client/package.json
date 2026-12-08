@@ -6,15 +6,22 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./ai-sdk": "./src/ai-sdk.ts"
+    "./ai-sdk": "./src/ai-sdk.ts",
+    "./linux": "./src/linux/index.ts",
+    "./linux/vite": "./src/linux/vite.ts"
   },
   "peerDependencies": {
     "@ai-sdk/provider": "^4.0.0"
   },
   "peerDependenciesMeta": {
-    "@ai-sdk/provider": { "optional": true }
+    "@ai-sdk/provider": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@ai-sdk/provider": "4.0.39"
+  },
+  "dependencies": {
+    "unkernel": "0.3.0-261130-3ef745b"
   }
 }

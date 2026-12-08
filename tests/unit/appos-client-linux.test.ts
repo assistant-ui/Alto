@@ -1,5 +1,5 @@
-// The terminal's Linux (apps/vscode/src/linux.ts) with unkernel stood in for: it boots once, at the first terminal,
-// tells that terminal what it's doing, and says when the data disk was left out. unkernel itself needs a browser.
+// appos-client/linux (packages/appos-client/src/linux/index.ts) with unkernel stood in for: it boots once, at the
+// first shell, tells that shell what it's doing, and says when the data disk was left out. unkernel needs a browser.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const kernel = { skippedDisks: [] as { reason: string }[], exited: new Promise(() => {}), spawn: vi.fn(async () => ({ shell: true })) };
@@ -16,8 +16,8 @@ beforeEach(() => {
 
 describe("the terminal's Linux", () => {
   it("boots once, at the first terminal, from the bundle's image with the data disk, and opens each shell in /workspace", async () => {
-    const { linuxShells } = await import("../../apps/vscode/src/linux");
-    const spawn = linuxShells({} as IDBDatabase, "/W", () => {});
+    const { linuxShells } = await import("../../packages/appos-client/src/linux");
+    const spawn = linuxShells({ name: "vscode", mounts: { "/workspace": { fs: {} as never } }, cwd: "/workspace" });
     const said: string[] = [];
     await spawn({ cols: 80, rows: 24 }, (text) => said.push(text));
     await spawn({ cols: 100, rows: 30 }, (text) => said.push(text));
@@ -25,7 +25,7 @@ describe("the terminal's Linux", () => {
     expect(boots).toHaveLength(1);
     expect(boots[0]).toMatchObject({
       distro: { kind: "http", url: "http://app.localhost/linux/vscode.erofs", readOnly: true },
-      disks: [{ kind: "data", backend: "opfs", optional: true }],
+      disks: [{ kind: "data", backend: "opfs", name: "vscode", optional: true }],
     });
     expect(kernel.spawn).toHaveBeenLastCalledWith(undefined, undefined, { cols: 100, rows: 30, cwd: "/workspace" });
   });
@@ -33,9 +33,9 @@ describe("the terminal's Linux", () => {
   it("says when the data disk was left out", async () => {
     kernel.skippedDisks = [{ reason: "another window has it" }];
     vi.resetModules();
-    const { linuxShells } = await import("../../apps/vscode/src/linux");
+    const { linuxShells } = await import("../../packages/appos-client/src/linux");
     const said: string[] = [];
-    await linuxShells({} as IDBDatabase, "/W", () => {})({ cols: 80, rows: 24 }, (text) => said.push(text));
+    await linuxShells({ name: "vscode", mounts: { "/workspace": { fs: {} as never } }, cwd: "/workspace" })({ cols: 80, rows: 24 }, (text) => said.push(text));
     expect(said.at(-1)).toBe("Changes outside /workspace won't be kept: another window has it\r\n");
   });
 });

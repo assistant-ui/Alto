@@ -78,7 +78,9 @@ them from appOS needs a wildcard origin and its own service worker.
 
 The terminal is Linux: [unkernel](https://github.com/pithings/unkernel),
 Linux compiled to WebAssembly, booting Alpine with git and Node.js, with no
-network. The page boots it at the first terminal, in a Web Worker (`src/linux.ts`),
+network, from `appos-client/linux` (`packages/appos-client/src/linux/`), which
+any app can use the same way. The page boots it at the first terminal, in a
+Web Worker (`src/linux.ts`, `linux.json` names the image),
 with the window's folder at `/workspace` (`src/terminal-fs.ts`, served to the
 guest over 9p from the store), and each terminal is a login shell of its own
 there. The built-in extension contributes the "Linux" terminal profile; its
@@ -92,7 +94,8 @@ terminal) and Ctrl+Shift+` to its New Linux Terminal. The kernel ships gzipped
 in `linux/` (12.7 MB, 4.8 MB so) next to its licenses (`LICENSE`, GPL-2.0, for
 Linux and BusyBox; `LICENSE-MIT` for unkernel's SDK; `THIRD-PARTY.md`) and
 `SOURCE.md`, which names the complete corresponding source and carries the
-GPL-2.0 written offer (`linux-source.ts`). `pnpm vscode:linux-source` downloads
+GPL-2.0 written offer (`appos-client/linux/vite` puts them there, from
+`linux.json`). `pnpm vscode:linux-source` downloads
 that source, checked, into `apps/vscode/linux-source/<unkernel version>/` (in
 parts under 24 MiB), to publish beside the bundle at the address `SOURCE.md`
 gives; bumping unkernel fails the build until its pins are updated. It
@@ -102,12 +105,12 @@ stick.
 
 The distro image is `linux/vscode.erofs` in the bundle: Alpine 3.24 aarch64
 with git, Node.js and npm, built by `pnpm vscode:linux-image`
-(`linux-image/build.ts`, Docker on an arm64 host) into `public/linux/`
+(appos-client's `linux/image.ts`, Docker on an arm64 host) into `public/linux/`
 (gitignored) the way unkernel builds its own Alpine image. The kernel's worker
 reads it a 1 MiB Range request at a time, through the app's service worker,
 from either kind of bundle: a range-loaded one checks each read against its
 chunk table, and a whole one answers Range from the stored file. The build
-also writes `linux-image/packages.txt`, each package with its license and the
+also writes `linux-packages.txt`, each package with its license and the
 aports commit it was built from, and `SOURCE.md` and `pnpm vscode:linux-source`
 take the GPL ones' source from it. What the guest changes outside `/workspace`
 (installed packages, its home, npm's cache) is kept on a data disk in the app

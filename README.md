@@ -309,6 +309,10 @@ Apps ask appOS for capabilities by type, never by provider
 (`src/lib/capabilities/`, the Docs app's "AI, voice and permissions"):
 `apposModel(id)` (`appos-client/ai-sdk`) is an AI SDK language model the
 shell serves over a port, `appos.voice.transcribe()` streams text from the shell's microphone.
+`appos-client/linux` boots Linux (unkernel, no network) in an app's page, with
+the app's data mounted and a distro image of its own; `appos-client/linux/vite`
+puts the kernel, its licenses and the GPL source offer in the build (VS Code's
+terminal, `apps/vscode/README.md`).
 The shell picks the provider from Settings → AI & voice (the user's
 Anthropic key; on-device speech or ElevenLabs), holds the keys in its own
 IndexedDB, and asks once per app (`src/lib/permissions.ts`, grants keyed by

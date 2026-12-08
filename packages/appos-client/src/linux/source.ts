@@ -1,27 +1,49 @@
-// The complete corresponding source of the terminal's Linux (src/linux.ts), for GPL-2.0 section 3: unkernel's kernel
-// is Linux with unkernel's patches, and its base system carries Alpine's static BusyBox, both GPL-2.0. The build puts
-// sourceOffer() in the bundle as linux/SOURCE.md, beside the licenses (vite.config.ts); this script assembles the source
-// it names, to be published beside the bundle at SOURCE_URL:
+// The complete corresponding source of an app's Linux (index.ts), for GPL-2.0 section 3: unkernel's kernel is Linux
+// with unkernel's patches, its base system carries Alpine's static BusyBox, and the app's distro image (image.ts) holds
+// Alpine packages, some under a GPL. The app's build puts sourceOffer() in the bundle as linux/SOURCE.md, beside the
+// licenses (vite.ts); this script assembles the source it names, to be published beside the bundle at the app's
+// sourceUrl:
 //
-//   pnpm vscode:linux-source      downloads and checks each file into apps/vscode/linux-source/<unkernel version>/
-//                                 (Docker reads the distro image's packages' APKBUILDs)
+//   node packages/appos-client/src/linux/source.ts <app>/linux.json
+//       downloads and checks each file into <app>/linux-source/<unkernel version>/ (Docker reads the distro image's
+//       packages' APKBUILDs)
 //
-// The pins follow the unkernel the app installs: its kernel/build.sh (LINUX_BASE, Linux v7.3.4) and
+// The pins follow the unkernel appos-client installs: its kernel/build.sh (LINUX_BASE, Linux v7.3.4) and
 // guest/base/pins.sh (busybox-static-1.37.0-r31 from Alpine 3.24) at the commit in its version. Bumping unkernel
 // fails the build until they're updated here.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /** The unkernel this source is for: the version in package.json, whose suffix is its commit. */
 export const UNKERNEL_VERSION = "0.3.0-261130-3ef745b";
 export const UNKERNEL_COMMIT = "3ef745b6d1bbe3c0af1f96cb0ed5591bf7ea2d56";
 const APORTS_COMMIT = "c3ef5d10e6ef6528852c51f0564963e2f8c1be19";
 
-/** Where it's published: beside the app's bundle and DID document (public/apps/vscode/). */
-export const SOURCE_URL = `https://appos.assistant-ui.workers.dev/apps/vscode/linux-source/${UNKERNEL_VERSION}/`;
+/**
+ * An app's Linux, from its linux.json: `name` names its distro image (<name>.erofs) and data disk, `packages` are what
+ * the image adds to Alpine, and `sourceUrl` is where the source is published, beside the app's bundle (this unkernel's
+ * version is a folder under it). `dir` is the app's folder, where linux-packages.txt, public/linux/ and linux-source/
+ * live.
+ */
+export interface LinuxConfig {
+  name: string;
+  packages: string[];
+  sourceUrl: string;
+  dir: string;
+}
+
+export function readConfig(file: string): LinuxConfig {
+  const { name, packages, sourceUrl } = JSON.parse(readFileSync(file, "utf8")) as Omit<LinuxConfig, "dir">;
+  return { name, packages, sourceUrl, dir: dirname(resolve(file)) };
+}
+
+/** The app's distro image's packages, written by image.ts. */
+export const packageList = ({ dir }: Pick<LinuxConfig, "dir">) => join(dir, "linux-packages.txt");
+
+const sourceUrlOf = ({ sourceUrl }: LinuxConfig) => `${sourceUrl}${UNKERNEL_VERSION}/`;
 
 /** Each file of the source: where it comes from, its SHA-256 where upstream publishes one, and what it is. */
 const FILES: { name: string; url: string; sha256?: string; what: string }[] = [
@@ -50,10 +72,10 @@ const FILES: { name: string; url: string; sha256?: string; what: string }[] = [
 ];
 
 /**
- * The distro image's packages under a GPL (linux-image/packages.txt, written by its build): each with the aports commit
- * it was built from, whose folder for it (APKBUILD, patches) and the upstream sources it names are its source.
+ * The distro image's packages under a GPL (packageList, written by image.ts): each with the aports commit it was built
+ * from, whose folder for it (APKBUILD, patches) and the upstream sources it names are its source.
  */
-export function gplPackages(list = join(import.meta.dirname, "linux-image/packages.txt")): { name: string; version: string; origin: string; commit: string; license: string }[] {
+export function gplPackages(list: string): { name: string; version: string; origin: string; commit: string; license: string }[] {
   if (!existsSync(list)) return [];
   return readFileSync(list, "utf8")
     .split("\n")
@@ -75,24 +97,24 @@ const PART = 24 * 2 ** 20;
 export function checkUnkernel(): string {
   const dir = join(createRequire(import.meta.url).resolve("unkernel/package.json"), "..");
   const { version } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string };
-  if (version !== UNKERNEL_VERSION) throw new Error(`unkernel is ${version}; update the source pins in apps/vscode/linux-source.ts (${UNKERNEL_VERSION}).`);
+  if (version !== UNKERNEL_VERSION) throw new Error(`unkernel is ${version}; update the source pins in packages/appos-client/src/linux/source.ts (${UNKERNEL_VERSION}).`);
   return dir;
 }
 
 /** linux/SOURCE.md: where the source is, and the written offer. */
-export const sourceOffer = (): string => `# Source for the terminal's Linux
+export const sourceOffer = (config: LinuxConfig): string => `# Source for this app's Linux
 
-The terminal runs unkernel ${UNKERNEL_VERSION}: Linux 7.3.4 compiled to WebAssembly, with BusyBox 1.37.0 in its base
+This app runs unkernel ${UNKERNEL_VERSION}: Linux 7.3.4 compiled to WebAssembly, with BusyBox 1.37.0 in its base
 system. Both are under the GNU General Public License, version 2 (LICENSE, beside this file).
 
-The complete corresponding source is published beside this app's bundle, at ${SOURCE_URL}:
+The complete corresponding source is published beside this app's bundle, at ${sourceUrlOf(config)}:
 
 ${FILES.map((f) => `- \`${f.name}\`: ${f.what}${f.sha256 ? ` (SHA-256 ${f.sha256})` : ""}.`).join("\n")}
 
 ${(() => {
-  const packages = gplPackages();
+  const packages = gplPackages(packageList(config));
   if (!packages.length) return "";
-  return `The distro image (vscode.erofs) holds Alpine Linux 3.24 packages, each under its own license (its
+  return `The distro image (${config.name}.erofs) holds Alpine Linux 3.24 packages, each under its own license (its
 /lib/apk/db/installed and /usr/share/licenses say which). For each under a GPL, \`alpine/<origin>/\` holds Alpine's
 build of it (its aports folder at the commit the package was built from) and the upstream sources that names:
 
@@ -109,9 +131,9 @@ https://www.assistant-ui.com.
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-function assemble() {
+function assemble(config: LinuxConfig) {
   checkUnkernel();
-  const out = join(import.meta.dirname, "linux-source", UNKERNEL_VERSION);
+  const out = join(config.dir, "linux-source", UNKERNEL_VERSION);
   mkdirSync(out, { recursive: true });
   const sums: string[] = [];
   const write = (name: string, bytes: Uint8Array) => {
@@ -134,7 +156,7 @@ function assemble() {
     console.log(`${file.name}: ${bytes.length} bytes`);
   }
   // The image's GPL packages: each origin's aports folder at its commit, and the sources its APKBUILD names.
-  const origins = new Map(gplPackages().map((p) => [p.origin, p.commit]));
+  const origins = new Map(gplPackages(packageList(config)).map((p) => [p.origin, p.commit]));
   for (const [origin, commit] of origins) {
     const tried = ["main", "community"].map((repo) => `https://gitlab.alpinelinux.org/api/v4/projects/alpine%2Faports/repository/archive.tar.gz?sha=${commit}&path=${repo}/${origin}`);
     const url = tried.find((u) => execFileSync("curl", ["-sfIL", "-o", "/dev/null", "-w", "%{http_code}", u], { encoding: "utf8" }) === "200");
@@ -165,8 +187,8 @@ function assemble() {
     }
   }
   writeFileSync(join(out, "SHA256SUMS"), `${sums.join("\n")}\n`);
-  writeFileSync(join(out, "SOURCE.md"), sourceOffer());
-  console.log(`\n→ ${out}: publish it at ${SOURCE_URL}`);
+  writeFileSync(join(out, "SOURCE.md"), sourceOffer(config));
+  console.log(`\n→ ${out}: publish it at ${sourceUrlOf(config)}`);
 }
 
-if (import.meta.main) assemble();
+if (import.meta.main) assemble(readConfig(process.argv[2] ?? "linux.json"));

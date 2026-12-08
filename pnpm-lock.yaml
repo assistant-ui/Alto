@@ -485,6 +485,10 @@ importers:
         version: 4.6.7
 
   packages/appos-client:
+    dependencies:
+      unkernel:
+        specifier: 0.3.0-261130-3ef745b
+        version: 0.3.0-261130-3ef745b
     devDependencies:
       '@ai-sdk/provider':
         specifier: 4.0.39
@@ -4595,8 +4599,7 @@ snapshots:
   '@cloudflare/workerd-windows-64@1.20261127.1':
     optional: true
 
-  '@cloudflare/workers-types@5.20261127.1':
-    optional: true
+  '@cloudflare/workers-types@5.20261127.1': {}
 
   '@cloudflare/workers-utils@0.58.0(vitest@5.1.2(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)))':
     dependencies:
