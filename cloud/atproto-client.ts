@@ -19,11 +19,10 @@ import {
   WellKnownHandleResolver,
 } from "@atcute/identity-resolver";
 import { isValidDid, isValidHandle } from "@atproto/syntax";
-import { parseAtproto, type AtprotoInfo } from "../src/lib/swbn/manifest";
+import { ceilingOf, parseAtproto, type AtprotoInfo } from "../src/lib/swbn/manifest";
 import {
   AtprotoRefusal,
   MAX_ATPROTO_ANSWER,
-  ceilingOf,
   checkRequest,
   clientMetadataInput,
   refusal,

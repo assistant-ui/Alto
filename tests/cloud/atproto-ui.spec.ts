@@ -93,3 +93,46 @@ test("Settings connects an Atmosphere account by handle; an app's page publishes
   await section.getByRole("button", { name: "Disconnect" }).click();
   await expect(section.getByRole("button", { name: "Connect" })).toBeVisible();
 });
+
+test("a newer build that declares more asks the person again before it can use it", { tag: "@e2e" }, async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await context.route("https://*.atproto.test/**", async (route) => {
+    const url = new URL(route.request().url());
+    const res = await fetch(`${MOCK}/__mock/atproto/${url.host}${url.pathname}${url.search}`, { redirect: "manual" });
+    await route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
+  });
+  const signer = await newSigner();
+  const v1 = await makeApp({ signer, version: "1.0.0", name: "Notes", appos: { atproto: DOCS } });
+  await signInToCloud(page, `simon-${uniq()}`);
+  await page.goto("/settings");
+  const section = page.getByRole("region", { name: "Atmosphere" });
+  await section.getByLabel("Atmosphere handle").fill(FAKE_ATPROTO.handle);
+  await section.getByRole("button", { name: "Connect" }).click();
+  await expect(section.getByTestId("atproto-account")).toHaveText(`@${FAKE_ATPROTO.handle}`);
+
+  await page.goto("/");
+  await dropFile(page, "Notes.swbn", v1.swbn);
+  await expect(page.getByText("Added Notes")).toBeVisible();
+  await clickApp(page, "Notes");
+  const prompt = page.getByTestId("permission-prompt");
+  const first = atprotoFromFrame(page, "v1", { whoami: true });
+  await prompt.getByRole("button", { name: "Allow", exact: true }).click();
+  expect(await first).toMatchObject({ whoami: { did: FAKE_ATPROTO.did } });
+
+  // 1.0.1 also declares posts. Using them asks again; the person says no, and nothing is written.
+  const v2 = await makeApp({ signer, version: "1.0.1", name: "Notes", appos: { atproto: { ...DOCS, collections: [...DOCS.collections, "app.bsky.feed.post"] } } });
+  await page.goto("/");
+  await dropFile(page, "Notes.swbn", v2.swbn);
+  await expect(page.getByText("Added Notes")).toBeVisible();
+  await clickApp(page, "Notes");
+  const post = { ...publish("x"), body: JSON.stringify({ repo: FAKE_ATPROTO.did, collection: "app.bsky.feed.post", record: { $type: "app.bsky.feed.post", text: "x" } }) };
+  const asked = atprotoFromFrame(page, "v2", post);
+  await expect(prompt).toContainText("Notes wants to publish to your Atmosphere account");
+  await prompt.getByRole("button", { name: "Don't allow" }).click();
+  expect(await asked).toMatchObject({ error: "denied" });
+  // The account now holds the no, with the wider ceiling the person saw.
+  await expect.poll(async () => ((await (await page.request.get("/api/cloud/atproto")).json()) as { apps: Record<string, { allowed: boolean; collections: string[] }> }).apps[v2.did]).toMatchObject({
+    allowed: false,
+    collections: ["site.standard.document", "app.bsky.feed.post"],
+  });
+});

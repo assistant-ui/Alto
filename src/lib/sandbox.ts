@@ -28,7 +28,7 @@ import { compareReleases, type Release } from "./swbn/release";
 import { logFromMessage, markRunning, pushLog } from "./logs";
 import { appForLaunch, installVerifiedUpdate, updateNow } from "./updates";
 import { forwardPinch, pinchInPage, readInnerPinch } from "../canvas/pinch";
-import { askToConnect, askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, onPermissionsChanged, requestPermission } from "./permissions";
+import { askToConnect, askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, onPermissionsChanged, requestPermission, setGrant } from "./permissions";
 import { pushPolicies } from "./ai-account";
 import { GithubError, githubCall, loadCloudGithub, pushGithubPolicy } from "./github-account";
 import { atprotoCall, loadCloudAtproto, onCloudAtprotoChanged, pushAtprotoPolicy } from "./atproto-account";
@@ -40,7 +40,7 @@ import { forwardFramePinch } from "./frame-pinch";
 import { openExternal } from "./external-link";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
-import { BASE_FRAME_ALLOW, frameAllow } from "./swbn/manifest";
+import { BASE_FRAME_ALLOW, frameAllow, holds } from "./swbn/manifest";
 
 /**
  * Whose an app's device key is here (kept.ts keepKey): the person signed in to appOS, "" on a shell with no one
@@ -748,14 +748,24 @@ export function launch(
             }
             throw new ServiceError("not-connected", "Connect your Atmosphere account in appOS Settings first.");
           }
-          if (!(await requestPermission(a, "atproto"))) throw new ServiceError("denied", "The Atmosphere account is turned off for this app. Turn it on in appOS Settings.");
+          const denied = () => new ServiceError("denied", "The Atmosphere account is turned off for this app. Turn it on in appOS Settings.");
+          if (!(await requestPermission(a, "atproto"))) throw denied();
           let out;
           try {
             out = await atprotoCall(a.bundleId, declared, msg.request);
           } catch (e) {
-            // Allowed here, not yet in the account (it was offline): send the grant, then once more.
             if (!(e instanceof ServiceError && e.code === "ask")) throw e;
-            await pushAtprotoPolicy(a.bundleId, { allowed: true, ...declared });
+            // The account's decision covers less than this build declares: the person allowed an older one. Forget it
+            // and ask them again, so a wider ceiling never goes to the account without their yes. With no decision there,
+            // the grant made here hasn't arrived yet (offline, or still on its way): send it.
+            const known = (await loadCloudAtproto(true))?.apps[a.bundleId];
+            const grew = known !== undefined && !holds(known, declared);
+            if (grew) {
+              await pushAtprotoPolicy(a.bundleId, null);
+              await setGrant(a.bundleId, "atproto", undefined);
+              if (!(await requestPermission(a, "atproto"))) throw denied();
+            }
+            if (!known || grew) await pushAtprotoPolicy(a.bundleId, { allowed: true, ...declared });
             out = await atprotoCall(a.bundleId, declared, msg.request);
           }
           reply(out);

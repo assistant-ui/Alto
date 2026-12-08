@@ -10,16 +10,14 @@ import {
   MAX_ATPROTO_BODY,
   TEST_ATPROTO_CLIENT,
   atprotoFetch,
-  ceilingOf,
   checkRequest,
   clientIdFor,
   clientMetadataInput,
-  holds,
   scopeCovers,
   scopeFor,
   scopeOfClientPath,
 } from "../../cloud/atproto";
-import { parseAtproto, readManifest, type AtprotoInfo, type AtprotoRpc } from "../../src/lib/swbn/manifest";
+import { ceilingOf, holds, parseAtproto, readManifest, type AtprotoInfo, type AtprotoRpc } from "../../src/lib/swbn/manifest";
 
 const code = (fn: () => unknown) => {
   try {

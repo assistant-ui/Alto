@@ -205,6 +205,27 @@ export function parseAtproto(v: unknown): AtprotoInfo | undefined {
   return { collections: listOf(d.collections, isNsid), blobs: listOf(Array.isArray(d.blobs) ? d.blobs.map((b) => (typeof b === "string" ? b.toLowerCase() : b)) : d.blobs, isMime), rpc };
 }
 
+/** What one call may reach: the app's declaration, cut to what the user allowed. */
+export function ceilingOf(declared: AtprotoInfo, policy: AtprotoInfo): AtprotoInfo {
+  const rpc: AtprotoRpc[] = [];
+  for (const r of declared.rpc) {
+    const allowed = policy.rpc.filter((p) => p.aud === r.aud).flatMap((p) => p.lxm);
+    const lxm = r.lxm.filter((m) => allowed.includes(m));
+    if (lxm.length) rpc.push({ lxm, aud: r.aud });
+  }
+  return {
+    collections: declared.collections.filter((c) => policy.collections.includes(c)),
+    blobs: declared.blobs.filter((b) => policy.blobs.includes(b)),
+    rpc,
+  };
+}
+
+/** Whether `ceiling` holds all of `want`: else the user hasn't seen part of what the app now declares. */
+export function holds(ceiling: AtprotoInfo, want: AtprotoInfo): boolean {
+  const c = ceilingOf(want, ceiling);
+  return c.collections.length === want.collections.length && c.blobs.length === want.blobs.length && c.rpc.flatMap((r) => r.lxm).length === want.rpc.flatMap((r) => r.lxm).length;
+}
+
 /** A page's path as appos.embeddable lists it: on the app's origin, never the sandbox's own (/__appos/). */
 const EMBEDDABLE_PATH = /^\/(?!\/|\\|__appos\/)[^?#\s]{0,255}$/;
 

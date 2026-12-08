@@ -7,7 +7,7 @@
 // scopes cover a set of grants, and the client's metadata. Scopes are read and written with @atproto/oauth-scopes,
 // the parser the PDS itself uses, so appOS and the PDS never disagree on what a scope covers.
 import { BlobPermission, RepoPermission, RpcPermission, ScopePermissions } from "@atproto/oauth-scopes";
-import type { AtprotoInfo, AtprotoRpc } from "../src/lib/swbn/manifest";
+import type { AtprotoInfo } from "../src/lib/swbn/manifest";
 
 /** The most of a JSON request body, a blob, and an answer appOS passes along. */
 export const MAX_ATPROTO_BODY = 1024 * 1024;
@@ -81,27 +81,6 @@ export const refusal = (code: AtprotoRefusalCode, message = REFUSAL_MESSAGES[cod
 /** What the user allowed one app: allowed or not, and the ceiling they saw when they did. */
 export interface AtprotoPolicy extends AtprotoInfo {
   allowed: boolean;
-}
-
-/** What one call may reach: the app's declaration, cut to what the user allowed. */
-export function ceilingOf(declared: AtprotoInfo, policy: AtprotoInfo): AtprotoInfo {
-  const rpc: AtprotoRpc[] = [];
-  for (const r of declared.rpc) {
-    const allowed = policy.rpc.filter((p) => p.aud === r.aud).flatMap((p) => p.lxm);
-    const lxm = r.lxm.filter((m) => allowed.includes(m));
-    if (lxm.length) rpc.push({ lxm, aud: r.aud });
-  }
-  return {
-    collections: declared.collections.filter((c) => policy.collections.includes(c)),
-    blobs: declared.blobs.filter((b) => policy.blobs.includes(b)),
-    rpc,
-  };
-}
-
-/** Whether `ceiling` holds all of `want`: else the user hasn't seen part of what the app now declares. */
-export function holds(ceiling: AtprotoInfo, want: AtprotoInfo): boolean {
-  const c = ceilingOf(want, ceiling);
-  return c.collections.length === want.collections.length && c.blobs.length === want.blobs.length && c.rpc.flatMap((r) => r.lxm).length === want.rpc.flatMap((r) => r.lxm).length;
 }
 
 /**
