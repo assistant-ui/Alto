@@ -103,9 +103,8 @@ import { GithubAccount, parseGithubPolicy, type GithubPolicy, type GithubResult 
 import { REFUSAL_MESSAGES as GITHUB_REFUSALS, type GithubRefusalCode } from "./github";
 import { parseAtproto, parseGithub } from "../src/lib/swbn/manifest";
 import { AtprotoAccount, atprotoClientKey, atprotoOrigins } from "./atproto-account";
-import { parseAtprotoPolicy, type AtprotoResult } from "./atproto-client";
-import { ATPROTO_CALLBACK_PATH, MAX_ATPROTO_BLOB, REFUSAL_MESSAGES as ATPROTO_REFUSALS, clientMetadataInput, scopeOfClientPath, type AtprotoPolicy, type AtprotoRefusalCode } from "./atproto";
-import { Keyset, buildClientMetadata } from "@atcute/oauth-node-client";
+import { atprotoClientMetadata, parseAtprotoPolicy, type AtprotoResult } from "./atproto-client";
+import { ATPROTO_CALLBACK_PATH, MAX_ATPROTO_BLOB, REFUSAL_MESSAGES as ATPROTO_REFUSALS, scopeOfClientPath, type AtprotoPolicy, type AtprotoRefusalCode } from "./atproto";
 import { NO_KEY_MESSAGE, costMicros, overLimitMessage } from "../src/lib/ai-spend";
 import { SecretsError, verifySecrets } from "./secrets";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
@@ -4392,7 +4391,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (file) return file;
     // appOS's atproto client metadata (cloud/atproto.ts): public, for PDSes' authorization servers.
     const clientScope = request.method === "GET" ? scopeOfClientPath(path) : undefined;
-    if (clientScope) return atprotoClientMetadata(clientScope, this.env);
+    if (clientScope) return atprotoClientDocument(clientScope, this.env);
     const person = await this.#person(request);
     const user = person?.sub;
     const shared = await shareRoute(request, path, user, this.ctx.exports);
@@ -4711,11 +4710,11 @@ const ATPROTO_STATUS: Record<AtprotoRefusalCode, number> = {
 };
 
 /** appOS's client metadata document for one scope (GET /atproto-client/<scope>.json, cloud/atproto.ts). */
-function atprotoClientMetadata(scope: string, env: Env): Response {
+function atprotoClientDocument(scope: string, env: Env): Response {
   const key = atprotoClientKey(env);
   if (!key) return fail("not-configured", ATPROTO_REFUSALS["not-configured"], 404);
   const { client, redirects } = atprotoOrigins(env);
-  const metadata = buildClientMetadata(clientMetadataInput(client, redirects, scope) as Parameters<typeof buildClientMetadata>[0], new Keyset([key]));
+  const metadata = atprotoClientMetadata({ kind: "confidential", key, origin: client, redirectOrigins: redirects }, scope);
   return new Response(JSON.stringify(metadata), { headers: { "content-type": "application/json", "cache-control": "public, max-age=300" } });
 }
 

@@ -7,7 +7,7 @@
 // The OAuth client is @atcute/oauth-node-client: PAR, PKCE, DPoP with server nonces, private_key_jwt client
 // assertions and refresh, over web crypto and fetch only, with sessions that store as JSON. No Workers imports here,
 // so unit tests run it against the fake Atmosphere (tests/fake-atproto.ts).
-import { OAuthClient, OAuthCallbackError, OAuthResolverError, OAuthResponseError, TokenInvalidError, TokenRefreshError, TokenRevokedError } from "@atcute/oauth-node-client";
+import { Keyset, OAuthClient, OAuthCallbackError, buildClientMetadata, OAuthResolverError, OAuthResponseError, TokenInvalidError, TokenRefreshError, TokenRevokedError } from "@atcute/oauth-node-client";
 import type { ClientAssertionPrivateJwk, StoredSession, StoredState } from "@atcute/oauth-node-client";
 import {
   CompositeDidDocumentResolver,
@@ -48,17 +48,25 @@ export interface Sealed {
   ct: string;
 }
 
+/**
+ * Which atproto OAuth client a host is. A host whose origin the public internet reaches over https (the cloud) is a
+ * confidential client: its own key, its client metadata served at <origin>/atproto-client/<scope>.json
+ * (atprotoClientMetadata), sessions as long as the PDS allows. A host nothing outside reaches (a personal host on a
+ * Mac) is a loopback client: no key and no metadata to serve, a redirect to 127.0.0.1 that only a browser on the same
+ * machine can follow, and sessions of at most two weeks.
+ */
+export type AtprotoClientConfig =
+  | { kind: "confidential"; key: ClientAssertionPrivateJwk; origin: string; redirectOrigins: string[] }
+  | { kind: "loopback"; redirectUri: string };
+
 /** What a host gives one user's account. */
 export interface AtprotoHost {
   store: AtprotoStore;
   /** Encrypts and decrypts what only this user's account may open (the session, sign-ins in flight). */
   seal(plain: string): Promise<Sealed>;
   open(sealed: Sealed): Promise<string>;
-  /** appOS's client assertion key (a private ES256 JWK). Without one the service is "not-configured". */
-  clientKey?: ClientAssertionPrivateJwk;
-  /** The https origin appOS's client metadata is served from, and the origins the PDS may send people back to. */
-  clientOrigin: string;
-  redirectOrigins: string[];
+  /** The host as an OAuth client. Without one the service is "not-configured". */
+  client?: AtprotoClientConfig;
   plc: string;
   doh: string;
   fetch?: typeof fetch;
@@ -160,15 +168,16 @@ export class AtprotoAccountCore {
   }
 
   #client(scope: string): OAuthClient {
-    const key = this.#host.clientKey;
-    if (!key) throw refusal("not-configured");
+    const config = this.#host.client;
+    if (!config) throw refusal("not-configured");
     let client = this.#clients.get(scope);
     if (client) return client;
     const kv = this.#kv;
     const host = this.#host;
     client = new OAuthClient({
-      metadata: clientMetadataInput(host.clientOrigin, host.redirectOrigins, scope),
-      keyset: [key],
+      ...(config.kind === "confidential"
+        ? { metadata: clientMetadataInput(config.origin, config.redirectOrigins, scope), keyset: [config.key] }
+        : { metadata: { redirect_uris: [config.redirectUri] as [string], scope } }),
       actorResolver: this.#actors,
       ...(host.fetch ? { fetch: host.fetch } : {}),
       createSessionId: () => crypto.randomUUID(),
@@ -224,7 +233,7 @@ export class AtprotoAccountCore {
   summary(): AtprotoSummary {
     const c = this.#connection();
     return {
-      configured: !!this.#host.clientKey,
+      configured: !!this.#host.client,
       linked: this.#kv.get<AtprotoLink>("linked") ?? null,
       connected: c ? { did: c.did, ...(c.handle ? { handle: c.handle } : {}), at: c.at, scope: c.scope } : null,
       apps: this.#kv.get<Record<string, AtprotoPolicy>>("policies") ?? {},
@@ -288,7 +297,7 @@ export class AtprotoAccountCore {
   async disconnect(): Promise<{ revoked: boolean }> {
     const c = this.#connection();
     let revoked = false;
-    if (c && this.#host.clientKey) revoked = await this.#client(c.scope).revoke(c.session).then(() => true, () => false);
+    if (c && this.#host.client) revoked = await this.#client(c.scope).revoke(c.session).then(() => true, () => false);
     this.#forget();
     return { revoked };
   }
@@ -310,7 +319,7 @@ export class AtprotoAccountCore {
    */
   async call(caller: AtprotoCaller, request: AtprotoCall): Promise<AtprotoResult> {
     try {
-      if (!this.#host.clientKey) throw refusal("not-configured");
+      if (!this.#host.client) throw refusal("not-configured");
       if (!caller.declared) throw refusal("not-declared");
       const c = this.#connection();
       const linked = this.#kv.get<AtprotoLink>("linked");
@@ -372,6 +381,14 @@ export class AtprotoAccountCore {
     }
     return { status: res.status, headers, body: text };
   }
+}
+
+/**
+ * A confidential client's metadata document for `scope`, as a PDS's authorization server reads it at the client_id
+ * (scopeOfClientPath gives a request path's scope): public keys only.
+ */
+export function atprotoClientMetadata(config: Extract<AtprotoClientConfig, { kind: "confidential" }>, scope: string) {
+  return buildClientMetadata(clientMetadataInput(config.origin, config.redirectOrigins, scope) as Parameters<typeof buildClientMetadata>[0], new Keyset([config.key]));
 }
 
 /** A policy as the shell sends it, or undefined; null forgets it. */

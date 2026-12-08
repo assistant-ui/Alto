@@ -106,5 +106,5 @@ Settings → Atmosphere:
 
 ## Not yet
 
-- Atmosphere accounts on hosts other than the cloud, and in embeds (appos-host).
+- Atmosphere accounts in embeds (appos-host). Personal hosts have what they need in the host kit (docs/host-contract.md, "Atmosphere accounts"); nomOS doesn't offer it yet.
 - Writes narrower than a whole collection (create-only, say), private data in atproto spaces, and several Atmosphere accounts per user.

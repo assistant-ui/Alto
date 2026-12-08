@@ -25,6 +25,7 @@ and a host other than the cloud takes them from the host kit (`pnpm host:kit`, `
   beside a LAN can't keep it off private addresses. A host enforces a listed `appos.network` itself;
 - schedules (`cloud/schedules.ts`);
 - blob storage (`cloud/blobs.ts`; `fileBlobObjects` for a host that keeps files on its own disk);
+- a person's Atmosphere account for `env.appos.atproto` (`AtprotoAccountCore`, cloud/atproto-client.ts);
 - the auth adapter interface and the single-account provider (`cloud/auth.ts`);
 - app tokens (`cloud/token.ts`) and the request checks (`cloud/routing.ts`).
 
@@ -70,6 +71,7 @@ A class the app's signed bundle exports, one instance per LiveWorker, with:
   | `webhookUrl()` | a public URL whose POSTs run `onWebhook(request)` with no caller, only while the file's owner has it open to the web (docs/backend.md, "Open to the web"); otherwise it throws `not-allowed: …` |
   | `signUrl(path, { ttlSeconds }?)` | a URL of `path` under the file's address that GET and HEAD reach with no sign-in until it expires (docs/backend.md, "Signed URLs"), only while the file is open to the web (else it throws `not-allowed: …`); undefined where the file has no address |
   | `blobs` | the LiveWorker's files: `put`, `get`, `head`, `delete`, `list` ("Blobs" below); undefined on a host whose platform has no blob calls, so an app checks for it |
+  | `atproto` | the calling person's Atmosphere account, for a build that declares `appos.atproto`: `whoami`, `getRecord`, `listRecords`, `createRecord`, `putRecord`, `deleteRecord`, `uploadBlob`, `fetchHandler`, `agent` ("Atmosphere accounts" below); undefined on a host whose platform has no `atproto` call |
 | `host` | `call(name, payload)` → the host's JSON answer: the host's own services for this app, by name. Undefined where the host offers none (the cloud offers none), so an app checks for it. A host that offers calls attaches the LiveWorker with `info.hostCalls: true` and answers `platform.hostCall(name, payload)`; names and payloads are between that host and the app, JSON only. For a name it does not offer, a host answers `{ refused: "unknown_call", message: "This host has no <name>." }` and never throws, so an app can tell a missing service from a failed one (the Board app answers its own caller `capability_off`) |
 
 - **Lifecycle methods the host calls:** `onSchedule(data, { id, attempt })`, `onUpgrade(from, to)`,
@@ -153,6 +155,31 @@ nothing.
   counted. A host never merges them.
 - A host's platform passes the third argument through to `Schedules.schedule(at, data, options)`. Kit
   version 9 adds it.
+
+### Atmosphere accounts
+
+`env.appos.atproto` (apps/docs/content/01-spec/10-atproto.md) is the platform module's (cloud/runtime.ts) on every
+host; the host answers its one platform call, `platform.atproto(ticket, request)`, and the kit gives it the rest:
+
+- **Who is calling.** For a build that declares `appos.atproto` (or `appos.github`), the host gives each request into
+  the LiveWorker a random caller ticket, `x-appos-ticket`, or `ticket` on an RPC's caller, and maps it to the person
+  only while that call runs. `platform.atproto` takes the ticket, never a person: an unknown or expired one answers
+  `{ refused: "no-caller" }`, as from `onSchedule`, a webhook or the open web.
+- **The account.** One `AtprotoAccountCore` per person (host kit), over the host's own storage for that person
+  (`AtprotoStore`: synchronous `get`, `put`, `delete`) and its own sealing (`seal`, `open`: AES-GCM with a secret only
+  the host holds, bound to the person). `platform.atproto` answers `core.call({ app, declared }, request)`, `declared`
+  being the build's `atproto` from its deploy record. The session never leaves the core.
+- **The client.** A host the internet reaches over https is a confidential client, as the cloud is: its own ES256 key
+  (`AtprotoClientConfig` `confidential`), and its client metadata served without sign-in at
+  `<origin>/atproto-client/<scope>.json` (`scopeOfClientPath` reads the scope from the path, `atprotoClientMetadata`
+  makes the document). Any other host is a loopback client (`loopback`, a `redirectUri` on `http://127.0.0.1:<port>`):
+  nothing to serve, but only a browser on the same machine can finish the sign-in, and the PDS keeps its sessions two
+  weeks at most.
+- **Connecting.** The host's own Settings starts and finishes the sign-in (`startConnect`, `finishConnect` with the
+  query the PDS sends back to the redirect), disconnects, and keeps each app's decision (`setPolicies`). A host whose
+  sign-in names a linked Atmosphere account passes it to `link`; a personal host has none, and whoami answers only once
+  the person connects.
+- **The shell.** A shell that frames the app answers `appos:atproto` and sends `appos:atproto-changed` (section 8).
 
 ## 2. People
 
@@ -352,6 +379,8 @@ behave as before.
 | `appos:embed-size` | shown page → shell → app page | page: `{ type: "appos:embed-size", height }`; to the app: `{ type: "appos:embed-size", id, height }` | The shown page's height in CSS px (its body's bottom edge), which appos-client sends as it changes, passed on to the app that shows it, whose slot takes it. |
 | `appos:selection` | app page → shell → shown page | app: `{ type: "appos:selection", selection }`, `selection` `{ address, lines?: [first, last], text }` or `null`; to a shown page: the same with `app: { did, name }` in it | What is selected in the showing app (`appos.setSelection`), for the pages it shows (`appos.onSelection`): the words (at most 20,000 characters), the address of what they are in (the file's address, or the app's own link to the document in it), and their first and last line there, counting from 1. The shell checks it, adds the app it came from, and sends it only to the pages that app shows. No reply. |
 | `embedded`, `selection` | shell → shown page, in the `appos:hello` reply | `embedded: { app: { did, name } }`, `selection` as above or `null` | This frame is a page another app shows, and what is selected there now. Absent in every other frame. |
+| `appos:atproto` | app page → shell | `{ type: "appos:atproto", id, request }`, `request` `{ whoami: true }` or `{ method, path, headers, body }` (an XRPC request; `body` a string, or an `ArrayBuffer` for a blob, transferred) | One call on the person's Atmosphere account, for an app that declares `appos.atproto` (apps/docs/content/01-spec/10-atproto.md): the reply is `{ answer: { status, headers, body } }` (the PDS's answer), `{ whoami: { did, handle? } \| null }`, or `{ error, message }` with a refusal code. The shell asks the person on the first call. appos-client's `appos.atproto` sends it. A shell without the service answers `not-configured`. appOS: `src/lib/sandbox.ts`. |
+| `appos:atproto-changed` | shell → app page | `{ type: "appos:atproto-changed" }` | The person's connected Atmosphere account, or their decision for this app, changed: `appos.atproto.onChange` runs, and whoami asks again. No reply. |
 | `markSpace` | shell → app, in the `appos:hello` reply | `markSpace?: number`, CSS px ≥ 0 | How much of the start of the app's header the shell's own chrome covers (a host page's mark over the frame), so the app pads its header by it. Absent means 0. The SDK reads it with `appos.markSpace()` (0 when absent, not a finite number ≥ 0, or outside a shell). A shell with no such chrome leaves it out; appOS does. |
 
 ## Where each host stands
@@ -383,5 +412,8 @@ Still to do there, each against this page and none of it in an app:
 - `_members`, `_invite`, `_join`, `_profiles`, Trash (`_restore`, `_purge`).
 - MCP: kit version 11's platform module already hands `/mcp` to `onMcp`; the host's part is the `appos.mcp` check
   (404 `no-mcp`) and `GET /agent`.
+- Atmosphere accounts (kit 19): answer `platform.atproto` with an `AtprotoAccountCore` per member over Pinboard's SQLite
+  and the host's secret, as a loopback client unless the host's own URL is public https, with the caller ticket on
+  each request, and a Settings row to connect and disconnect;
 - names and folders (docs/backend.md, "Files and folders"): `title` and `folder` on `GET /files`, the host's folders, and
   rename, move and folder changes with the same rules; until then the Files app lists its files at the top.

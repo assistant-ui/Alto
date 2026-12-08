@@ -9,6 +9,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { makeApp, newSigner } from "../cloud/apps";
 import type { DeployResult, Deployed } from "../../cloud/deploy";
 import type { HostSignIn } from "../../src/lib/live-workers/host-client";
+import type { AtprotoAccountCore, AtprotoResult, AtprotoSummary } from "../../cloud/atproto-client";
+import type { AtprotoPolicy } from "../../cloud/atproto";
 
 const root = resolve(import.meta.dirname, "../..");
 type Kit = typeof import("../../host/appos-host-kit");
@@ -27,6 +29,12 @@ const resultMatches: AllSame<DeployResult, Awaited<ReturnType<Kit["verifyDeploy"
 // Its HostSignIn is what discoverHost answers (src/lib/live-workers/host-client.ts), so a host reads alwaysOn (appOS#211
 // added it to one and not the other).
 const signInMatches: AllSame<HostSignIn, import("../../host/appos-host-kit").HostSignIn> = true;
+// env.appos.atproto's account (kit 19): what a host stores, sends and gets back is typed as the code has it.
+type KitTypes = typeof import("../../host/appos-host-kit");
+const atprotoSummaryMatches: AllSame<AtprotoSummary, import("../../host/appos-host-kit").AtprotoSummary> = true;
+const atprotoPolicyMatches: AllSame<AtprotoPolicy, import("../../host/appos-host-kit").AtprotoPolicy> = true;
+const atprotoResultMatches: Same<AtprotoResult, import("../../host/appos-host-kit").AtprotoResult> = true;
+const atprotoCallMatches: Same<Parameters<AtprotoAccountCore["call"]>, Parameters<InstanceType<KitTypes["AtprotoAccountCore"]>["call"]>> = true;
 
 /** The fields the hand-kept `interface <name>` declares, read from the .d.ts's text. */
 function declaredFields(dts: string, name: string): string[] {

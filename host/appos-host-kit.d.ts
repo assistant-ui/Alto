@@ -442,4 +442,103 @@ export declare function fileBlobObjects(dir: string): BlobObjects;
 /** The DID a signed bundle says it is, not yet verified: what a host finds the app's newest kept build by before verifyDeploy. Kit 17. */
 export declare function signedBundleId(bytes: Uint8Array): string;
 
+// --- env.appos.atproto (docs/host-contract.md, "Atmosphere accounts"). Kit 19.
+
+/** One person's storage: synchronous and durable, theirs alone. */
+export interface AtprotoStore {
+  get<T>(key: string): T | undefined;
+  put(key: string, value: unknown): void;
+  delete(key: string): void;
+}
+export interface Sealed {
+  iv: string;
+  ct: string;
+}
+/** A private ES256 JWK with a kid: a confidential client's assertion key. */
+export type AtprotoClientKey = JsonWebKey & { kid: string; alg: "ES256" };
+/**
+ * The host as an atproto OAuth client: confidential (an https origin the internet reaches, its own key, metadata it
+ * serves with atprotoClientMetadata) or loopback (a redirect to 127.0.0.1, no key, sessions of at most two weeks).
+ */
+export type AtprotoClientConfig = { kind: "confidential"; key: AtprotoClientKey; origin: string; redirectOrigins: string[] } | { kind: "loopback"; redirectUri: string };
+export interface AtprotoHost {
+  store: AtprotoStore;
+  seal(plain: string): Promise<Sealed>;
+  open(sealed: Sealed): Promise<string>;
+  /** Absent: the service is "not-configured". */
+  client?: AtprotoClientConfig;
+  /** The PLC directory and DNS-over-HTTPS resolver: ATPROTO_PLC and ATPROTO_DOH. */
+  plc: string;
+  doh: string;
+  fetch?: typeof fetch;
+}
+export interface AtprotoLink {
+  did: string;
+  handle?: string;
+}
+export interface AtprotoConnected {
+  did: string;
+  handle?: string;
+  at: number;
+  scope: string;
+}
+/** An app's ceiling: appos.atproto as the manifest declares it. */
+export interface AtprotoInfo {
+  collections: string[];
+  blobs: string[];
+  rpc: { lxm: string[]; aud: string }[];
+}
+export interface AtprotoPolicy extends AtprotoInfo {
+  allowed: boolean;
+}
+export interface AtprotoSummary {
+  configured: boolean;
+  linked: AtprotoLink | null;
+  connected: AtprotoConnected | null;
+  apps: Record<string, AtprotoPolicy>;
+}
+export interface AtprotoCaller {
+  app: string;
+  declared: AtprotoInfo | undefined;
+}
+export interface AtprotoAnswer {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+}
+export interface AtprotoWho {
+  did: string;
+  handle?: string;
+}
+export type AtprotoRefusalCode = "bad-request" | "not-configured" | "not-connected" | "not-declared" | "ask" | "denied" | "scope" | "more-scope" | "reconnect" | "too-large" | "unavailable" | "no-caller";
+export type AtprotoRefused = { refused: AtprotoRefusalCode; message: string };
+export type AtprotoResult = { ok: AtprotoAnswer } | { whoami: AtprotoWho } | AtprotoRefused;
+/** whoami, or an XRPC request { method, path: "/xrpc/<nsid>?…", headers, body } as env.appos.atproto sends it. */
+export type AtprotoCall = { whoami: true } | Record<string, unknown>;
+/** One person's Atmosphere account: what platform.atproto(ticket, request) answers with, for the ticket's person. */
+export declare class AtprotoAccountCore {
+  constructor(host: AtprotoHost);
+  summary(): AtprotoSummary;
+  /** The account the person's sign-in links, if the host's sign-in names one (accounts' atproto_did); else null. */
+  link(user: string, linked: AtprotoLink | null): void;
+  startConnect(user: string, redirectUri: string, opts?: { identifier?: string; add?: AtprotoInfo }): Promise<{ url: string } | AtprotoRefused>;
+  finishConnect(user: string, params: URLSearchParams): Promise<AtprotoWho | AtprotoRefused>;
+  disconnect(): Promise<{ revoked: boolean }>;
+  setPolicies(user: string, patch: Record<string, AtprotoPolicy | null>): void;
+  call(caller: AtprotoCaller, request: AtprotoCall): Promise<AtprotoResult>;
+}
+/** How long a sign-in started in Settings may take to come back. */
+export declare const ATPROTO_CONNECT_TTL_MS: number;
+/** A confidential client's metadata document for `scope`, to serve at <origin>/atproto-client/<scope>.json. */
+export declare function atprotoClientMetadata(config: Extract<AtprotoClientConfig, { kind: "confidential" }>, scope: string): Record<string, unknown>;
+/** The scope a client metadata path carries, or undefined when it isn't one appOS asks for. */
+export declare function scopeOfClientPath(pathname: string): string | undefined;
+/** A decision as a shell sends it: { allowed, …ceiling }; null forgets it; undefined is no decision. */
+export declare function parseAtprotoPolicy(v: unknown): AtprotoPolicy | null | undefined;
+export declare const ATPROTO_CALLBACK_PATH: string;
+export declare const ATPROTO_CLIENT_PREFIX: string;
+export declare const ATPROTO_PLC: string;
+export declare const ATPROTO_DOH: string;
+export declare const ATPROTO_REFUSALS: Record<AtprotoRefusalCode, string>;
+
 export declare const KIT_VERSION: number;

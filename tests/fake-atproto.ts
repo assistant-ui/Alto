@@ -127,8 +127,20 @@ export function createFakeAtproto(options: FakeAtprotoOptions) {
     return { jkt: await jwkThumbprint(header.jwk as JsonWebKey) };
   }
 
+  /**
+   * A client's metadata: a loopback client's is its client_id's own query (http://localhost?redirect_uri=…&scope=…, as
+   * the atproto OAuth spec defines it, with no document to fetch); anyone else's is fetched.
+   */
+  async function metadataOf(clientId: string): Promise<Awaited<ReturnType<FakeAtprotoOptions["clientMetadata"]>> & { loopback?: true }> {
+    if (!clientId.startsWith("http://localhost")) return options.clientMetadata(clientId);
+    const q = new URL(clientId).searchParams;
+    return { redirect_uris: q.getAll("redirect_uri"), scope: q.get("scope") ?? "atproto", loopback: true };
+  }
+
   async function checkClient(form: URLSearchParams): Promise<string | Response> {
     const clientId = form.get("client_id") ?? "";
+    // A loopback client is public: no assertion, nothing to verify it by but its redirect and DPoP.
+    if (clientId.startsWith("http://localhost")) return form.has("client_assertion") ? json(401, { error: "invalid_client", error_description: "a public client sends no assertion" }) : clientId;
     if (form.get("client_assertion_type") !== "urn:ietf:params:oauth:client-assertion-type:jwt-bearer") return json(401, { error: "invalid_client", error_description: "private_key_jwt required" });
     const meta = await options.clientMetadata(clientId);
     const jwks = meta.jwks ?? (meta.jwks_uri && options.clientJwks ? await options.clientJwks(meta.jwks_uri) : undefined);
@@ -264,7 +276,7 @@ export function createFakeAtproto(options: FakeAtprotoOptions) {
     const client = await checkClient(form);
     if (client instanceof Response) return client;
     if (url.pathname === "/oauth/par") {
-      const meta = await options.clientMetadata(client);
+      const meta = await metadataOf(client);
       const redirectUri = form.get("redirect_uri") ?? "";
       if (!meta.redirect_uris.includes(redirectUri)) return json(400, { error: "invalid_request", error_description: "redirect_uri" });
       if (form.get("code_challenge_method") !== "S256" || !form.get("code_challenge")) return json(400, { error: "invalid_request", error_description: "PKCE S256 required" });

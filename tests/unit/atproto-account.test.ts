@@ -41,9 +41,7 @@ async function setup(opts: { clientKey?: boolean; service?: Parameters<typeof cr
     store,
     seal: (p) => sealKey(aes, "atproto:u1", p),
     open: (s) => openKey(aes, "atproto:u1", s),
-    ...(opts.clientKey === false ? {} : { clientKey: key }),
-    clientOrigin: TEST_ATPROTO_CLIENT,
-    redirectOrigins: [TEST_ATPROTO_CLIENT],
+    ...(opts.clientKey === false ? {} : { client: { kind: "confidential" as const, key, origin: TEST_ATPROTO_CLIENT, redirectOrigins: [TEST_ATPROTO_CLIENT] } }),
     plc: TEST_ATPROTO_PLC,
     doh: TEST_ATPROTO_DOH,
     fetch: ((input: RequestInfo | URL, init?: RequestInit) => (down.pds && new Request(input, init).url.startsWith("https://pds.atproto.test/xrpc/") ? Promise.reject(new TypeError("fetch failed")) : fake.fetch(input, init))) as typeof fetch,
@@ -281,6 +279,32 @@ describe("AtprotoAccountCore", () => {
     expect(account.summary().configured).toBe(false);
     expect(code(await account.call({ app: APP, declared: DOCS }, { whoami: true }))).toBe("not-configured");
     expect(await account.startConnect("u1", REDIRECT, { identifier: "alice.atproto.test" })).toMatchObject({ refused: "not-configured" });
+  });
+});
+
+describe("AtprotoAccountCore as a loopback client (a personal host)", () => {
+  it("signs in with no key and no metadata to serve, back to 127.0.0.1, and writes as the account", async () => {
+    const aes = await keysKey(SECRET);
+    const fake = createFakeAtproto({ clientMetadata: async () => Promise.reject(new Error("a loopback client has no document")) });
+    const redirectUri = "http://127.0.0.1:7700/settings/atmosphere";
+    const account = new AtprotoAccountCore({
+      store: memory(),
+      seal: (p) => sealKey(aes, "atproto:me", p),
+      open: (s) => openKey(aes, "atproto:me", s),
+      client: { kind: "loopback", redirectUri },
+      plc: TEST_ATPROTO_PLC,
+      doh: TEST_ATPROTO_DOH,
+      fetch: fake.fetch as typeof fetch,
+    });
+    account.setPolicies("me", { [APP]: { allowed: true, ...DOCS } });
+    const started = await account.startConnect("me", redirectUri, { identifier: fake.handle });
+    const url = new URL((started as { url: string }).url);
+    expect(url.searchParams.get("client_id")).toMatch(/^http:\/\/localhost\?/);
+    const back = new URL((await fake.fetch(url, { redirect: "manual" })).headers.get("location")!);
+    expect(`${back.origin}${back.pathname}`).toBe(redirectUri);
+    expect(await account.finishConnect("me", back.searchParams)).toEqual({ did: fake.did, handle: fake.handle });
+    const made = await account.call({ app: APP, declared: DOCS }, xrpc("com.atproto.repo.createRecord", { repo: fake.did, collection: "site.standard.document", record: { title: "From a Mac" } }));
+    expect(code(made)).toBe(200);
   });
 });
 

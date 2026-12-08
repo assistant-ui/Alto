@@ -71,11 +71,16 @@ export { OriginError, bearerOf, checkShell, cliUrlApp } from "../cloud/routing";
 export { RELAY_LIMITS, relayClient, type RelayDelivery } from "../cloud/relay-client";
 export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobExec, type BlobInfo, type BlobObjects, type BlobRoom } from "../cloud/blobs";
 export { fileBlobObjects } from "./file-blobs";
+// env.appos.atproto on a host (docs/host-contract.md, "Atmosphere accounts"): one person's account, the rules each
+// call passes, and a confidential client's metadata document. Kit 19.
+export { AtprotoAccountCore, CONNECT_TTL_MS as ATPROTO_CONNECT_TTL_MS, atprotoClientMetadata, parseAtprotoPolicy, type AtprotoAnswer, type AtprotoCall, type AtprotoCaller, type AtprotoClientConfig, type AtprotoConnected, type AtprotoHost, type AtprotoLink, type AtprotoRefused, type AtprotoResult, type AtprotoStore, type AtprotoSummary, type AtprotoWho, type Sealed } from "../cloud/atproto-client";
+export { ATPROTO_CALLBACK_PATH, ATPROTO_CLIENT_PREFIX, ATPROTO_DOH, ATPROTO_PLC, REFUSAL_MESSAGES as ATPROTO_REFUSALS, scopeOfClientPath, type AtprotoPolicy, type AtprotoRefusalCode } from "../cloud/atproto";
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
 // 18: records carry appos.atproto, and the platform module's caller ticket for env.appos.github (and now
 // env.appos.atproto) is x-appos-ticket, the RPC caller's `ticket` (was x-appos-github, `github`).
-export const KIT_VERSION = 18;
+// 19: env.appos.atproto's account (AtprotoAccountCore), as a confidential or a loopback client.
+export const KIT_VERSION = 19;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host
