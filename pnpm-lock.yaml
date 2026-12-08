@@ -581,6 +581,15 @@ importers:
         specifier: ^0.4.14
         version: 0.4.14(tailwindcss@4.3.5)
 
+  tests/fixtures/next-generative:
+    devDependencies:
+      '@assistant-ui/next':
+        specifier: 0.0.26
+        version: 0.0.26(supports-color@10.2.2)
+      next:
+        specifier: 16.4.6
+        version: 16.4.6(@babel/core@7.29.13(supports-color@10.2.2))(@playwright/test@1.64.1)(@types/node@26.6.11)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+
 packages:
 
   '@ai-sdk/anthropic@4.0.110':
@@ -617,6 +626,9 @@ packages:
         optional: true
       react:
         optional: true
+
+  '@assistant-ui/next@0.0.26':
+    resolution: {integrity: sha512-QosivmNo6a4gAtrvY4tYLyBB5lPDa66a197y+I8RZijNVkNtvthAaobtuZkTwwR93mMT7qUtclAvdlUTQx+QEQ==}
 
   '@assistant-ui/passport@0.1.6':
     resolution: {integrity: sha512-a6gZKjkx37HezGyaqTcNBrRpwHOqClSdRyXuelAUbN+WWEp0PKtkVr+ASvY3Vw/FLliVBPRYD4+Zq2IJrwyD1Q==}
@@ -670,6 +682,9 @@ packages:
   '@assistant-ui/x-buildutils@0.0.33':
     resolution: {integrity: sha512-0HZJBGZZEb4DauA6VLCrz9Iugg7iZh0XmHvtNsDfeq3Iz7l+8T9akCZJRtCFg3EhpOm6OHNX1+WYT9x4Tfbnvg==}
     hasBin: true
+
+  '@assistant-ui/x-generative-compiler@0.0.22':
+    resolution: {integrity: sha512-9QUNwmbofhDqRQnhNzzxTxtciP92aNvmeBBY1ZtsTI7TSRqGWr+/OXXBHKUH5vrovUYLlQOS4oHLLGqPpS0bnA==}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -4368,6 +4383,12 @@ snapshots:
       - ioredis
       - redis
 
+  '@assistant-ui/next@0.0.26(supports-color@10.2.2)':
+    dependencies:
+      '@assistant-ui/x-generative-compiler': 0.0.22(supports-color@10.2.2)
+    transitivePeerDependencies:
+      - supports-color
+
   '@assistant-ui/passport@0.1.6':
     dependencies:
       jose: 6.2.18
@@ -4454,6 +4475,16 @@ snapshots:
       - unplugin-unused
       - unrun
       - vue-tsc
+
+  '@assistant-ui/x-generative-compiler@0.0.22(supports-color@10.2.2)':
+    dependencies:
+      '@babel/generator': 7.29.15
+      '@babel/parser': 7.29.15
+      '@babel/traverse': 7.29.15(supports-color@10.2.2)
+      '@babel/types': 7.29.15
+      semver: 7.8.6
+    transitivePeerDependencies:
+      - supports-color
 
   '@babel/code-frame@7.29.7':
     dependencies:

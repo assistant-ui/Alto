@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { getApp, installBundle, listApps, publisherLabel, type AppSummary } from "../lib/apps";
-import { readBundleMeta } from "../lib/bundle-meta";
+import { getApp, installBundle, listApps, type AppSummary } from "../lib/apps";
 import {
   bundleHash,
   cloudBundleInfo,
@@ -16,9 +15,8 @@ import {
 import { findOrCreateLiveFile } from "../lib/live-files";
 import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { launchLinks, sandboxOrigin } from "../lib/sandbox";
-import { checkIdentity, labelForId, parseDid, updateFeedsFromDidDocument } from "../lib/swbn/identity";
-import { parseSignedBundle, verifySignatures } from "../lib/swbn/integrity";
-import { readManifest, type ManifestInfo } from "../lib/swbn/manifest";
+import { labelForId, parseDid, updateFeedsFromDidDocument } from "../lib/swbn/identity";
+import { parseSignedBundle } from "../lib/swbn/integrity";
 import { compareReleases } from "../lib/swbn/release";
 import { parseUpdateManifest, pickUpdate } from "../lib/swbn/updates";
 import { closeTab, getTabs, setStartPath } from "../lib/tabs";
@@ -38,14 +36,6 @@ import { installVerifiedUpdate } from "../lib/updates";
 // LiveWorker: this device's file for <name> (made on first open, in Recent), and
 // the app gets <data> at launch to fill it (appos.launchData()).
 
-interface Candidate {
-  bytes: ArrayBuffer;
-  name: string;
-  icon?: string;
-  manifest: ManifestInfo;
-  publisher: { text: string; verified: boolean };
-}
-
 /** The DID document's AppOSUpdates feeds, and the highest build they list. */
 async function fromFeed(did: string, origin: string): Promise<ArrayBuffer | undefined> {
   const res = await fetch(`${origin}/__appos/did?id=${encodeURIComponent(did)}`).catch(() => undefined);
@@ -59,33 +49,6 @@ async function fromFeed(did: string, origin: string): Promise<ArrayBuffer | unde
     if (b?.ok) return b.arrayBuffer();
   }
   return undefined;
-}
-
-/** Checks a fetched bundle is this app, signed, and who published it. */
-async function inspect(did: string, bytes: ArrayBuffer, origin: string): Promise<Candidate> {
-  const signed = parseSignedBundle(new Uint8Array(bytes));
-  if (signed.webBundleId !== did) throw new Error(`The link names ${did}, but the bundle is ${signed.webBundleId}.`);
-  const signers = await verifySignatures(signed);
-  const manifest = readManifest(signed.bundle);
-  if (manifest.did !== undefined && manifest.did !== did) throw new Error("The bundle's manifest names another app.");
-  const meta = readBundleMeta(signed.bundle);
-  let verified = false;
-  try {
-    await checkIdentity(did, signers, await labelForId(did), { fetcher: (u) => fetch(`${origin}${u}`) });
-    verified = true;
-  } catch (e) {
-    // Shown as "Unverified publisher"; the sandbox checks again before it runs anything.
-    console.warn("[appos] publisher check:", e instanceof Error ? e.message : e);
-    verified = false;
-  }
-  const label = publisherLabel({ bundleId: did, sandbox: undefined, verifiedId: verified ? did : undefined });
-  return {
-    bytes,
-    name: meta.name ?? "App",
-    icon: meta.icon,
-    manifest,
-    publisher: parseDid(did)?.method === "key" ? { text: "Unverified publisher", verified: false } : label,
-  };
 }
 
 /**
@@ -123,8 +86,9 @@ export async function appForLink(did: string, hint: string | undefined, link: st
     if (hintError?.message.includes("does not match")) throw hintError;
     bytes ??= await fromFeed(did, origin);
     if (!bytes) throw new Error("This app could not be found: the link's build is not in the appOS cloud and its publisher lists none.");
-    await inspect(did, bytes, origin);
-    // Cached, not on Home: the live file below goes to Recent.
+    const got = parseSignedBundle(new Uint8Array(bytes)).webBundleId;
+    if (got !== did) throw new Error(`The link names ${did}, but the bundle is ${got}.`);
+    // Checked as its sandbox checks it (installBundle). Cached, not on Home: the live file below goes to Recent.
     app = await installBundle(bytes, { kind: "url", value: link });
   }
   return app;

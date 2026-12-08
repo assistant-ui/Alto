@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { E2E_PORT_BASE, e2ePortsFor, reservePortBase } from "./tests/ports.ts";
+import "./tests/localhost-dns.ts";
 
 // The dashboard (dev), the sandbox, a production build for the PWA tests, the server apps from a URL come from
 // (tests/e2e/remote.spec.ts) and the static host range-loaded bundles come from (tests/e2e/range.spec.ts), on ports
@@ -37,8 +38,9 @@ export default defineConfig({
     // iPhone Safari: the shell never scrolls; apps open sign-in pages (WebKit, iPhone screen and touch).
     { name: "iphone", testMatch: /(layout|open-external)\.spec\.ts$/, use: { ...devices["iPhone 15"] } },
     // WebKit maps an iframe's color-scheme onto the app's media query; Chromium doesn't. WebKit drops a fetch that
-    // starts after an await in pagehide (error reports sent as the page closes).
-    { name: "webkit", testMatch: /(embed-color-scheme|error-report-close)\.spec\.ts$/, use: { ...devices["Desktop Safari"] } },
+    // starts after an await in pagehide (error reports sent as the page closes, the shell's and an embed's). What an
+    // app asking to install sees of appOS's prompt (blur, focus, resize, visibility) is each engine's own.
+    { name: "webkit", testMatch: /(embed-color-scheme|embed-errors|error-report-close|install-signals)\.spec\.ts$/, use: { ...devices["Desktop Safari"] } },
     // Every open dashboard connects to the dev relay, and pushes and MCP
     // calls go to the newest one. These tests run alone, after the rest.
     { name: "relay", testMatch: /dev\.spec\.ts$/, dependencies: ["main"], workers: 1 },

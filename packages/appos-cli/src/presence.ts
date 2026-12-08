@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/presence.ts at 485d4f8759b1b3342641dae0d1a44d46d1fc14fe: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/presence.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
 /**
  * An agent's presence (AUI-447; the owner, Nov 27: "the agents when disconnecting should disappear", "how to allow
  * graceful disconnect"). Connected is its `board stream` open (the plugin's monitor, for the session's whole life);
@@ -18,7 +18,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { attached, type Attached } from "./boards.ts";
 import { Refused, type Identity } from "./client.ts";
-import { configDir, dropSessionState, readJson, saveSessionState, sessionState, writeJson } from "./config.ts";
+import { configDir, dropSessionState, readJson, saveSessionState, sessionState, writeJson, type SessionState } from "./config.ts";
 import { inboxClient, type InboxClient } from "./inbox.ts";
 import { dropJoined } from "./join.ts";
 
@@ -34,7 +34,7 @@ const SETTLE_MS = 300;
  * boards that don't answer are let be (the stream's close says it anyway); a board from before `reason` is told without
  * it. Answers how many took it.
  */
-export async function goodbye(identity: Identity, reason: GoodbyeReason, boards: Attached[] = attached(identity), inbox: InboxClient | undefined = inboxClient(identity)): Promise<number> {
+export async function goodbye(identity: Identity, reason: GoodbyeReason, boards: Attached[] = attached(identity), inbox: InboxClient | null | undefined = inboxClient(identity)): Promise<number> {
   const agent = identity.agent;
   if (!agent) return 0;
   const quick = <T extends { retry: { budgetMs: number; sleep: (ms: number) => Promise<void> } }>(client: T) => ((client.retry = { ...client.retry, budgetMs: GOODBYE_MS }), client);
@@ -71,6 +71,18 @@ export async function leave(session: string | undefined, identity: Identity): Pr
   if (session) dropJoined(session);
   const took = await goodbye(identity, "leave", boards);
   return { agent, boards: took };
+}
+
+/**
+ * A session that joined the boards by itself, and whose reason is gone (join.ts joinedOf, AUI-767), leaves them once,
+ * at the first hook that finds it dormant (AUI-769): its goodbye (reason `leave`) on each attached board, so none keeps
+ * it as an agent that should hear it, and it goes quiet (`leftAt`). Its owner's workspace is not told: a session agent
+ * harness-launcher runs still answers in its session there.
+ */
+export async function lapse(session: string, state: SessionState): Promise<void> {
+  saveSessionState(session, { ...state, leftAt: Date.now() });
+  dropJoined(session);
+  await goodbye({ agent: state.agent, session }, "leave", undefined, null);
 }
 
 /**

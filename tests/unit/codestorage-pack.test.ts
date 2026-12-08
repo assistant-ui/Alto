@@ -37,7 +37,7 @@ const tmpDir = () => {
   return d;
 };
 afterAll(() => tmp.forEach((d) => rmSync(d, { recursive: true, force: true })));
-const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Grace", GIT_AUTHOR_EMAIL: "grace@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com" };
+const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "Grace", GIT_AUTHOR_EMAIL: "grace@example.com", GIT_COMMITTER_NAME: "Grace", GIT_COMMITTER_EMAIL: "grace@example.com" };
 const sh = (cwd: string, args: string[], input?: string | Uint8Array) => execFileSync("git", args, { cwd, env: GIT_ENV, input, maxBuffer: 64 * MB });
 
 /** A Durable Object's SQLite (./durable-sql). */
@@ -80,7 +80,7 @@ async function packOf(entries: [number[], Uint8Array][]): Promise<Uint8Array> {
   return concat([body, await sha1(body)]);
 }
 
-/** zlib data of `n` zero bytes, made a megabyte at a time: a 256 MB bomb is about 255 KB. */
+/** zlib data of `n` zero bytes, made a megabyte at a time: a megabyte of it is about 1 KB. */
 function zeros(n: number): Uint8Array {
   const parts: Uint8Array[] = [];
   const z = new Zlib({ level: 9 }, (d) => parts.push(d));
@@ -88,8 +88,6 @@ function zeros(n: number): Uint8Array {
   for (let left = n; left > 0; left -= MB) z.push(left > MB ? mb : mb.subarray(0, left), left <= MB);
   return concat(parts);
 }
-let bombData: Uint8Array | undefined;
-const zeros256 = () => (bombData ??= zeros(256 * MB));
 
 /** A copy of `length` bytes from `offset` of the base, as one delta instruction. */
 function copy(offset: number, length: number): number[] {
@@ -508,17 +506,19 @@ describe("a blob too big to hold whole (assistant-ui's 17.4 MB demo.gif, AUI-483
   });
 
   it("whose header lies is refused as it inflates past what the header gives, or short of it", async () => {
-    // Says 20 MB, inflates to 256 MB: stopped at the first byte past the 20 MB.
-    const bomb = await packOf([[header(BLOB, 20 * MB), zeros256()]]);
-    const [, made] = await inflatedBytes(() => expect(indexPack(bomb, { max: OBJECT_MAX, blobMax: BLOB_MAX })).rejects.toThrow("bad pack: an object inflates past the size its header gives"));
-    expect(made).toBe(20 * MB + 1);
-    const short = await packOf([[header(BLOB, 20 * MB), zeros(18 * MB)]]);
-    await expect(indexPack(short, { max: OBJECT_MAX, blobMax: BLOB_MAX })).rejects.toThrow("inflates to less than its header gives");
+    // A blob past `max` is named as it inflates, without being held: with a 1 MB max, a 2 MB one is.
+    const max = MB;
+    // Says 2 MB, inflates to 3 MB: stopped at the first byte past the 2 MB.
+    const bomb = await packOf([[header(BLOB, 2 * MB), zeros(3 * MB)]]);
+    const [, made] = await inflatedBytes(() => expect(indexPack(bomb, { max, blobMax: BLOB_MAX })).rejects.toThrow("bad pack: an object inflates past the size its header gives"));
+    expect(made).toBe(2 * MB + 1);
+    const short = await packOf([[header(BLOB, 2 * MB), zeros(MB + MB / 2)]]);
+    await expect(indexPack(short, { max, blobMax: BLOB_MAX })).rejects.toThrow("inflates to less than its header gives");
     // Past BLOB_MAX by its header: refused before any of it is inflated.
     const over = await packOf([[header(BLOB, BLOB_MAX + 1), new Uint8Array(64)]]);
     await expect(indexPack(over, { max: OBJECT_MAX, blobMax: BLOB_MAX })).rejects.toThrow(new PackError("a blob of 100.1 MB is over the 100 MB limit for one object"));
-    // A tree, commit or tag past OBJECT_MAX is still refused: only a blob is named without being held.
-    const tree = await packOf([[header(2, 17 * MB), zeros(17 * MB)]]);
+    // A tree, commit or tag past OBJECT_MAX is still refused, by its header too: only a blob is named without being held.
+    const tree = await packOf([[header(2, 17 * MB), new Uint8Array(64)]]);
     await expect(indexPack(tree, { max: OBJECT_MAX, blobMax: BLOB_MAX })).rejects.toThrow(new PackError("a tree of 17 MB is over the 16 MB limit for one object"));
   });
 
@@ -581,11 +581,11 @@ describe("a pack it refuses, having stored nothing", () => {
   });
 
   it("an object whose header lies: refused as it inflates past what the header gives, not after", async () => {
-    // Says 100 bytes, inflates to 256 MB.
-    const bomb = await packOf([[header(BLOB, 100), zeros256()]]);
-    expect(bomb.byteLength).toBeLessThan(300 * 1024);
+    // Says 100 bytes, inflates to a megabyte from about a kilobyte.
+    const bomb = await packOf([[header(BLOB, 100), zeros(MB)]]);
+    expect(bomb.byteLength).toBeLessThan(2 * 1024);
     const [, made] = await inflatedBytes(() => expect(indexPack(bomb, { max: OBJECT_MAX })).rejects.toThrow("bad pack: an object inflates past the size its header gives"));
-    // Stopped at the first byte past the 100, not after all 256 MB.
+    // Stopped at the first byte past the 100, not after all of it.
     expect(made).toBe(100 + 1);
     // And a header that says more than the data holds.
     const short = await packOf([[header(BLOB, 1000), zlibSync(new Uint8Array(10))]]);
@@ -959,7 +959,8 @@ describe("a pack it refuses, having stored nothing", () => {
 
   it("over git's receive-pack: the push fails with git's unpack line and why, and no ref moves", async () => {
     const { fs, repo, objects, first, packs } = await server();
-    const bomb = await packOf([[header(BLOB, 256 * MB), zeros256()]]);
+    // Refused by its header, before any of its data is read.
+    const bomb = await packOf([[header(BLOB, 256 * MB), new Uint8Array(64)]]);
     const commands = pkt(`${first} ${"1".repeat(40)} refs/heads/main\0report-status side-band-64k\n`);
     const res = await receivePack({ repo, fs, objects, transaction: (fn) => fn() }, PushBody.of(fs, concat([commands, FLUSH, bomb])));
     const body = new Uint8Array(await res.arrayBuffer());

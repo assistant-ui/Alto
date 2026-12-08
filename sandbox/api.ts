@@ -8,6 +8,8 @@
 //       The DID document of a did:web (https://<host>/.well-known/did.json or
 //       https://<host>/<path>/did.json) or did:plc (https://plc.directory/<did>),
 //       fetched server side because publishers rarely send CORS headers.
+//       Never cached, at the edge or in the browser (no-store): each request
+//       asks the publisher.
 //   GET /__appos/fetch-update?type=manifest|bundle&url=<https URL>
 //       An app's update manifest (updates.json) or a newer .swbn, for the
 //       appOS dashboard (src/lib/updates.ts). Only for allowed dashboard
@@ -35,12 +37,12 @@ const CACHE_SECONDS = 60;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-function json(body: unknown, status: number, cache = false): Response {
+function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Cache-Control": cache ? `public, max-age=${CACHE_SECONDS}` : "no-store",
+      "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
     },
   });
@@ -129,7 +131,7 @@ export async function fetchDidDocument(url: URL, fetcher: Fetch = fetch): Promis
   }
   try {
     if (res.status >= 300 && res.status < 400) return json({ error: "redirects are not followed" }, 502);
-    if (res.status === 404 || res.status === 410) return json({ error: `no DID document at ${target.href}` }, 404, true);
+    if (res.status === 404 || res.status === 410) return json({ error: `no DID document at ${target.href}` }, 404);
     if (!res.ok) return json({ error: `${target.host} answered ${res.status}` }, 502);
     if (!JSON_TYPE.test(res.headers.get("content-type") ?? "")) {
       return json({ error: "the DID document must be served as JSON" }, 502);
@@ -146,7 +148,7 @@ export async function fetchDidDocument(url: URL, fetcher: Fetch = fetch): Promis
       // An answer, not an outage: the publisher serves no document for this DID.
       return json({ error: `the document at ${target.href} is not for ${did.id}` }, 422);
     }
-    return json(parsed, 200, true);
+    return json(parsed, 200);
   } finally {
     await res.body?.cancel().catch(() => {});
   }
@@ -569,15 +571,22 @@ export function handleApi(
   if (request.method !== "GET") return undefined;
   if (url.pathname === DNS_PATH) return cached(request, () => resolveDns(url, fetcher));
   if (url.pathname === DID_PATH) {
-    // The dashboard reads it too, to show who published an app a share link
-    // opens (CORS for allowed dashboards only; DID documents are public).
+    // The app's sandbox fetches it when it stores a bundle, and when it opens
+    // the app if it last checked the keys over 10 minutes ago (recheck,
+    // sandbox/src/boot.ts). The dashboard reads it too (CORS for allowed
+    // dashboards only; DID documents are public): to check who signed a bundle
+    // before it installs or updates it, and to find a shared app's update
+    // feeds. Neither the edge nor the browser keeps it (no-store): another
+    // app's frame could time a fetch of this URL against a kept copy to learn
+    // the app was just opened, and a key the publisher removed would stay
+    // valid while the copy lasted.
     const origin = request.headers.get("origin") ?? "";
-    return cached(request, () => fetchDidDocument(url, fetcher)).then((res) => {
-      if (!ALLOWED_PARENTS.includes(origin)) return res;
-      const out = new Response(res.body, res);
-      out.headers.set("Access-Control-Allow-Origin", origin);
-      out.headers.append("Vary", "Origin");
-      return out;
+    return fetchDidDocument(url, fetcher).then((res) => {
+      if (ALLOWED_PARENTS.includes(origin)) {
+        res.headers.set("Access-Control-Allow-Origin", origin);
+        res.headers.append("Vary", "Origin");
+      }
+      return res;
     });
   }
   if (url.pathname === FETCH_UPDATE_PATH) return fetchUpdate(request, fetcher, ALLOWED_PARENTS, devUpdateOrigins);

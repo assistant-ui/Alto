@@ -6,6 +6,12 @@
 /** Past this many characters of the two texts together, lineDiff doesn't try: its cheap check before its time limit. */
 export const DIFF_MAX = 1024 * 1024;
 
+/**
+ * Whether two texts are too large to diff, by size alone (past DIFF_MAX together): lineDiff's own check, so a page that
+ * counts a file first (CodeStorage's changesIn, Bakeoff's runs) knows it as lineDiff will.
+ */
+export const tooLargeToDiff = (before: string, after: string) => before.length + after.length > DIFF_MAX;
+
 /** A text's lines, as a diff counts them: a last newline ends the last line, it doesn't start another. */
 const linesOf = (text: string) => (text ? text.replace(/\n$/, "").split("\n") : []);
 
@@ -44,14 +50,14 @@ export const LONG_LINES = 400;
  */
 export const OPEN_FILES = 5;
 
-/** A changed file as the open rule sees it: lines added and removed (none when not counted: binary, unread). */
+/** A changed file as the open rule sees it: lines added and removed, none when they weren't counted (a binary file has 0 and 0). */
 export interface Counted {
   path: string;
   add?: number;
   del?: number;
   /** A tool wrote it (isGenerated). */
   generated?: boolean;
-  /** Its two texts are past DIFF_MAX together: its box can only say it's too large to diff. */
+  /** Its two texts are too large to diff (tooLargeToDiff): its box can only say so. */
   tooLarge?: boolean;
 }
 

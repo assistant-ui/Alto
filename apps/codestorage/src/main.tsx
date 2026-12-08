@@ -70,10 +70,11 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { asText, formatSize, imageType } from "./content";
-import { DiffRows, lineDiff } from "appos-ui/diff";
+import { DiffRows } from "appos-ui/diff";
 import { openAtFirst } from "appos-ui/diff-counts";
+import { fileDiff } from "./file-diff";
 import type { RepoFs } from "./fs";
-import { cleanPath, DEFAULT_BRANCH, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
+import { cleanPath, DEFAULT_BRANCH, isSubmodule, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
 import { highlight } from "appos-ui/highlight";
 import { filesFromPick, filesFromZip, nameFrom } from "./importer";
 import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
@@ -1480,46 +1481,31 @@ function DiffBlocks({ add, del }: { add: number; del: number }) {
   );
 }
 
-/** A file's change in a commit: its texts read and diffed (lineDiff). Only for a box that is open: a commit may change hundreds of files. */
-async function fileDiff(f: FileChange, commitOid: string): Promise<ReactNode> {
-  // A file past what the server makes whole (a push may bring one) is too large to show, not a page that fails.
-  let tooBig = false;
-  const read = (oid?: string) =>
-    oid
-      ? repo.readBlob(oid, commitOid).catch((e: unknown) => {
-          if (!(e instanceof CloudError && e.code === "too-big")) throw e;
-          tooBig = true;
-          return new Uint8Array();
-        })
-      : Promise.resolve(new Uint8Array());
-  const [a, b] = await Promise.all([read(f.before), read(f.after)]);
-  const ta = asText(a);
-  const tb = asText(b);
-  if (tooBig) return hint("Too large to show here.");
-  if ((!f.before && f.status !== "added") || (!f.after && f.status !== "deleted")) return hint("A submodule.");
-  if (ta === undefined || tb === undefined) return hint("A binary file.");
-  const lines = lineDiff(ta, tb);
-  if (!lines) return hint("Too large to show here.");
-  if (!lines.length) return hint("Only the file mode changed.");
-  return <DiffRows lines={lines} />;
-}
-
 const hint = (t: string) => <p className={cn(BOX_BODY, "text-muted-foreground")}>{t}</p>;
 
-/** A changed file's box: its lines added and removed (changesIn counts them), and its diff, made once it's open. */
+/**
+ * A changed file's box: its lines added and removed (changesIn counts them), or what it is when it has no lines (binary,
+ * a submodule), and its diff, made once it's open.
+ */
 function FileBox({ f, oid, startOpen }: { f: FileChange; oid: string; startOpen: boolean }) {
   const [open, setOpen] = useState(startOpen);
+  const lineless = f.binary ? "binary" : isSubmodule(f) ? "submodule" : undefined;
   return (
     <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className={cn(BOX, "group")}>
       <summary className={cn(BOX_HEAD, "cursor-pointer list-none [&::-webkit-details-marker]:hidden group-not-open:border-b-0")}>
         <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
-        {f.add !== undefined && f.del !== undefined && (
-          <>
-            <span className="font-mono text-meta">
-              <span className="text-emerald-600 dark:text-emerald-400">{`+${f.add}`}</span> <span className="text-red-600 dark:text-red-400">{`−${f.del}`}</span>
-            </span>
-            <DiffBlocks add={f.add} del={f.del} />
-          </>
+        {lineless ? (
+          <span className="font-mono text-meta text-muted-foreground">{lineless}</span>
+        ) : (
+          f.add !== undefined &&
+          f.del !== undefined && (
+            <>
+              <span className="font-mono text-meta">
+                <span className="text-emerald-600 dark:text-emerald-400">{`+${f.add}`}</span> <span className="text-red-600 dark:text-red-400">{`−${f.del}`}</span>
+              </span>
+              <DiffBlocks add={f.add} del={f.del} />
+            </>
+          )
         )}
         <span className="min-w-0 flex-1 truncate font-mono text-meta font-medium">{f.path}</span>
         <Mark st={f.status} />
@@ -1535,8 +1521,8 @@ function FileDiff({ f, oid }: { f: FileChange; oid: string }) {
   useEffect(() => {
     let live = true;
     // Drawn as soon as it's made (flushSync), not with every other box's diff made before React's next render.
-    fileDiff(f, oid).then(
-      (d) => live && flushSync(() => setBody(d)),
+    fileDiff(f, (blob) => repo.readBlob(blob, oid)).then(
+      (d) => live && flushSync(() => setBody(typeof d === "string" ? hint(d) : <DiffRows lines={d} />)),
       (e: unknown) => live && setBody(hint(`This file couldn't be read: ${e instanceof Error ? e.message : String(e)}`)),
     );
     return () => {
@@ -1594,8 +1580,8 @@ async function commitView(oid: string): Promise<ReactNode> {
       <p className="text-muted-foreground">
         {"Showing "}
         <strong className="text-foreground">{plural(files.length, "changed file")}</strong>
-        {/* Totals that leave a file out would be wrong, so a commit with one says so instead. */}
-        {files.some((f) => f.uncounted) ? (
+        {/* Totals that leave a file out would be wrong, so a commit with one not counted says so instead. */}
+        {files.some((f) => f.add === undefined || f.del === undefined) ? (
           ". Not every file's lines could be counted."
         ) : (
           <>
