@@ -6,8 +6,9 @@
 //   - the file's owner turns it on (turnOn): a memberspace of type SPACE_TYPE in their repo, its ref kept here;
 //   - each note added while it is on is written as a record in its author's own repo in that space, and its author's
 //     remove deletes it there;
-//   - the file's people, as each calls, are written down by their DID, and the owner's next call makes them the space's
-//     members: owners and editors write, viewers read.
+//   - the file's people, as each calls, are written down by their DID, and the owner's next call makes the space's
+//     members those of them the file still has, with the role it has them in now (editors write, viewers read): someone
+//     whose access was taken back stops being a member.
 // The page still reads the notes from SQLite: another member's records need a space credential, which appOS doesn't
 // get yet. A call the space refuses (the pilot off, someone without an Atmosphere account) leaves the note as it is.
 import type { Note } from "./host";
@@ -25,16 +26,20 @@ export interface SpaceCaller {
   user: string;
   roles: readonly string[];
 }
+/** env.appos.members(): who the file has now, and each one's role. */
+export type FileMembers = () => Promise<{ roles: Record<string, string> }>;
 
 export class NoteSpace {
   readonly #sql: Sql;
   readonly #atproto: () => Atproto | undefined;
+  readonly #members: FileMembers;
 
-  constructor(sql: Sql, atproto: () => Atproto | undefined) {
+  constructor(sql: Sql, atproto: () => Atproto | undefined, members: FileMembers) {
     this.#sql = sql;
     this.#atproto = atproto;
+    this.#members = members;
     sql(`CREATE TABLE IF NOT EXISTS space (k TEXT PRIMARY KEY, v TEXT NOT NULL)`);
-    sql(`CREATE TABLE IF NOT EXISTS space_people (user TEXT PRIMARY KEY, did TEXT NOT NULL, write INTEGER NOT NULL)`);
+    sql(`CREATE TABLE IF NOT EXISTS space_people (user TEXT PRIMARY KEY, did TEXT NOT NULL)`);
     sql(`CREATE TABLE IF NOT EXISTS space_notes (note INTEGER PRIMARY KEY, did TEXT NOT NULL, rkey TEXT NOT NULL)`);
   }
 
@@ -83,24 +88,32 @@ export class NoteSpace {
     return at;
   }
 
-  /** The caller's DID, written down with whether they may write, for the members. */
+  /** The caller's DID, written down for the members. */
   async #meet(at: Atproto, caller: SpaceCaller): Promise<string> {
     const who = await at.whoami();
     if (!who) throw Object.assign(new Error("Connect your Atmosphere account in appOS Settings first."), { code: "not-connected" });
-    const write = caller.roles.includes("owner") || caller.roles.includes("editor") ? 1 : 0;
-    this.#sql(`INSERT OR REPLACE INTO space_people (user, did, write) VALUES (?, ?, ?)`, caller.user, who.did, write);
+    this.#sql(`INSERT OR REPLACE INTO space_people (user, did) VALUES (?, ?)`, caller.user, who.did);
     return who.did;
   }
 
-  /** On the owner's call: everyone written down but the owner becomes a member, once each change. */
+  /**
+   * On the owner's call: the space's members become the people written down whom the file has now, with the role it
+   * has them in now; anyone made a member before and no longer one of them is removed. Once each change.
+   */
   async #syncMembers(at: Atproto, caller: SpaceCaller): Promise<void> {
     const space = this.ref;
     if (!space || !caller.roles.includes("owner")) return;
-    const members = this.#sql(`SELECT did, write FROM space_people WHERE user != ? ORDER BY did LIMIT 100`, caller.user).map((r) => ({ did: String(r.did), read: true, write: r.write === 1 }));
-    const seen = JSON.stringify(members);
-    if (!members.length || this.#sql(`SELECT v FROM space WHERE k = 'members'`)[0]?.v === seen) return;
-    await xrpc(at, "com.atproto.memberspace.putMembers", { space, members });
-    this.#sql(`INSERT OR REPLACE INTO space (k, v) VALUES ('members', ?)`, seen);
+    const { roles } = await this.#members();
+    const members = this.#sql(`SELECT user, did FROM space_people WHERE user != ? ORDER BY did`, caller.user)
+      .filter((r) => roles[String(r.user)] === "editor" || roles[String(r.user)] === "viewer")
+      .slice(0, 100)
+      .map((r) => ({ did: String(r.did), read: true, write: roles[String(r.user)] === "editor" }));
+    const before = JSON.parse((this.#sql(`SELECT v FROM space WHERE k = 'members'`)[0]?.v as string | undefined) ?? "[]") as { did: string }[];
+    const gone = before.map((m) => m.did).filter((did) => !members.some((m) => m.did === did));
+    if (JSON.stringify(members) === JSON.stringify(before)) return;
+    if (gone.length) await xrpc(at, "com.atproto.memberspace.removeMembers", { space, dids: gone });
+    if (members.length) await xrpc(at, "com.atproto.memberspace.putMembers", { space, members });
+    this.#sql(`INSERT OR REPLACE INTO space (k, v) VALUES ('members', ?)`, JSON.stringify(members));
   }
 
   async #quietly(what: string, work: (at: Atproto, space: string) => Promise<void>): Promise<void> {

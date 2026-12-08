@@ -412,6 +412,10 @@ describe("spaces (the pilot)", () => {
   it("reads the person's own records, makes memberspaces, and manages members only in their own spaces", () => {
     expect(check(get("com.atproto.space.listRecords", { space: theirs, repo: ME })).needs).toEqual({ space: { target: theirs, op: { action: "read_self" } } });
     expect(code(() => check(get("com.atproto.space.listRecords", { space: theirs, repo: THEM })))).toBe("bad-request");
+    // A collection it names is one the space type declares; getRecord always names one.
+    expect(code(() => check(get("com.atproto.space.listRecords", { space: theirs, repo: ME, collection: NOTE })))).toBe("ok");
+    expect(code(() => check(get("com.atproto.space.listRecords", { space: theirs, repo: ME, collection: "com.example.other" })))).toBe("scope");
+    expect(code(() => check(get("com.atproto.space.getRecord", { space: theirs, repo: ME, rkey: "r" })))).toBe("scope");
     expect(check(post("com.atproto.space.createSpace", { spaceType: TYPE, policy: { $type: "com.atproto.memberspace.policy" } })).needs).toEqual({ space: { target: { spaceType: TYPE, authority: "self", skey: "*" }, op: { manage: "create" } } });
     expect(code(() => check(post("com.atproto.space.createSpace", { spaceType: TYPE, policy: { $type: "com.atproto.managedspace.policy" } })))).toBe("bad-request");
     expect(code(() => check(post("com.atproto.space.createSpace", { spaceType: "com.example.other", policy: { $type: "com.atproto.memberspace.policy" } })))).toBe("scope");

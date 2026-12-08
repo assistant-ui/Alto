@@ -66,8 +66,10 @@ async function setup(pilot: boolean) {
   };
   let calling = owner;
   const db = new DatabaseSync(":memory:");
-  const space = new NoteSpace((q, ...b) => db.prepare(q).all(...(b as never[])) as Record<string, unknown>[], () => calling);
-  return { fake, space, bobCalls, as: (who: "owner" | "bob") => (calling = who === "owner" ? owner : bob) };
+  // Who the file has now (env.appos.members()): bob is an editor until a test changes it.
+  const roles: Record<string, string> = { bob: "editor" };
+  const space = new NoteSpace((q, ...b) => db.prepare(q).all(...(b as never[])) as Record<string, unknown>[], () => calling, async () => ({ roles }));
+  return { fake, space, bobCalls, roles, as: (who: "owner" | "bob") => (calling = who === "owner" ? owner : bob) };
 }
 
 describe("Baseline's notes in an atproto space (pilot)", () => {
@@ -99,6 +101,24 @@ describe("Baseline's notes in an atproto space (pilot)", () => {
     expect([...fake.spaceRecords.values()].map((r) => r.value.text)).toEqual(["Third"]);
     // On already: the same space.
     expect(await space.turnOn(OWNER)).toBe(ref);
+  });
+
+  it("follows the file's roles: a demoted member stops writing, and a removed one stops being a member", async () => {
+    const { fake, space, roles, as } = await setup(true);
+    const ref = await space.turnOn(OWNER);
+    as("bob");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await space.added({ id: 1, text: "Bob's", at: 0 }, EDITOR);
+    as("owner");
+    await space.added({ id: 2, text: "a", at: 0 }, OWNER);
+    expect(fake.spaces.get(ref)?.members).toEqual([{ did: BOB, read: true, write: true }]);
+    roles.bob = "viewer";
+    await space.added({ id: 3, text: "b", at: 0 }, OWNER);
+    expect(fake.spaces.get(ref)?.members).toEqual([{ did: BOB, read: true, write: false }]);
+    delete roles.bob;
+    await space.added({ id: 4, text: "c", at: 0 }, OWNER);
+    expect(fake.spaces.get(ref)?.members).toEqual([]);
+    vi.restoreAllMocks();
   });
 
   it("is turned on by the file's owner's command, which the page's state then shows", async () => {

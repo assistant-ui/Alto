@@ -254,7 +254,9 @@ function checkSpace(path: string, nsid: string, method: "GET" | "POST", params: 
   if (SPACE_READS.has(nsid)) {
     if (method !== "GET") throw refusal("bad-request", `${nsid} is a GET.`);
     if (params.get("repo") !== did) throw refusal("bad-request", "appOS reads the user's own repo in a space: repo is their DID.");
-    const { ref } = spaceOf(params.get("space"), ceiling);
+    const { ref, collections } = spaceOf(params.get("space"), ceiling);
+    const collection = params.get("collection");
+    if ((collection !== null || nsid === "com.atproto.space.getRecord") && !collections.includes(collection ?? "")) throw refusal("scope", `This app doesn't declare ${(collection ?? "that collection").slice(0, 120)} in its ${ref.spaceType} space.`);
     return { method, nsid, path, headers: {}, body: null, needs: { space: { target: ref.toString(), op: { action: "read_self" } } } };
   }
   if (nsid === "com.atproto.space.createSpace") {
