@@ -1,6 +1,6 @@
 # Embed an app in your website
 
-Any website can run an appOS app. Your page becomes the app's shell: the app runs in appOS's sandbox, on an origin of its own, and your page decides what it may use.
+Any https website can run an appOS app, and so can a page on `localhost` while you build. There is no list to join. Your page becomes the app's shell: the app runs in appOS's sandbox, on an origin of its own, and your page decides what it may use.
 
 This guide makes a small app, packs it into one file, and shows it on a page. You need Node.js 22.12 or later.
 
