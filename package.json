@@ -26,6 +26,8 @@
     "cloud:deploy": "wrangler deploy -c cloud/wrangler.jsonc --env=\"\"",
     "docs:dev": "vite -c apps/docs/vite.config.ts",
     "docs:publish": "node scripts/docs-publish.mjs",
+    "site:dev": "node site/serve.ts",
+    "site:build": "node site/build.ts",
     "store:resign": "node scripts/store-resign.mjs",
     "docs:serve": "node scripts/feed-server.mjs",
     "draw:sign": "node scripts/appos.mjs sign examples/draw --key ~/.config/appos/keys/simonfarshid-draw.pem --out examples/draw.swbn",

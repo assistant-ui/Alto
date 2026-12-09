@@ -26,6 +26,7 @@
     "apps/*/backend",
     "apps/*/vite.config.ts",
     "scripts",
+    "site",
     "tests",
     "vite.config.ts",
     "vitest.config.ts",
