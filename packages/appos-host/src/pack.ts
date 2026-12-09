@@ -1,9 +1,9 @@
-// appos-host/pack: packs a built app folder into an unsigned .wbn, for a
+// @assistant-ui/appos/pack: packs a built app folder into an unsigned .wbn, for a
 // site's build to embed (an unsigned bundle's identity is its URL, so it
 // must be served from the embedding site itself). Node only; the CLI has
 // the same step as `appos pack <dir> --out app.wbn`.
 //
-//   import { pack } from "appos-host/pack";
+//   import { pack } from "@assistant-ui/appos/pack";
 //   const { out } = await pack({ dir: "examples/assistant/dist", out: "public/apps/assistant.[hash].wbn" });
 //
 // Imports carry .ts so Node can run this file with type stripping.

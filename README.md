@@ -284,7 +284,7 @@ answers (`tests/cloud/try-mcp.spec.ts`).
 
 An unchanged Next.js app builds into an appOS app: `pnpm appos pack|sign|push|dev
 <dir>` on a Next.js folder runs `next build` with appOS's build adapter
-(`NEXT_ADAPTER_PATH`, `appos-host/next`), which writes `.next/appos/`.
+(`NEXT_ADAPTER_PATH`, `@assistant-ui/appos/next`), which writes `.next/appos/`.
 Prerendered pages and static files become the bundle; route handlers become
 one `export default { fetch }` module, the app's server Worker in the appOS cloud
 (in the page when there is no cloud). `streamText({ model: "openai/gpt-5" })`
@@ -314,8 +314,11 @@ The app runs unchanged in this sandbox, on its own origin; the site answers
 its capability calls with its own services (`@assistant-ui/appos/server` is the
 gateway end) and sets default permissions. Signed `.swbn` bundles keep their
 DID; unsigned `.wbn` bundles from the site itself run on the origin of their
-URL (`appos pack`, or `pack()` from `@assistant-ui/appos/pack`). The site's origin must
-be an allowed sandbox parent (`sandbox/src/config.ts`). `colorScheme` passes
+URL (`appos pack`, or `pack()` from `@assistant-ui/appos/pack`). Any https site, or
+http on `localhost` or `127.0.0.1`, may embed, in browsers that expose
+`location.ancestorOrigins` (Chromium and WebKit do): the sandbox
+checks every ancestor (`sandbox/src/frame-policy.ts`), and `ALLOWED_PARENTS`
+lists only appOS's own shells, which get more of the protocol. `colorScheme` passes
 the site's light or dark to the app, which gets the `dark` class on `<html>`
 before it paints (`appos-client`'s `theme` reads it). Design, security model
 and limits: `packages/appos-host/GUIDE.md`. Published on npm as `@assistant-ui/appos`.
@@ -671,7 +674,8 @@ pnpm sandbox:deploy   # builds sandbox/dist, then wrangler deploy
   pages, and long caching on the hashed assets. Paths with no file get
   `index.html`, the "no app here" page.
 - Allowed dashboards: `ALLOWED_PARENTS` in `sandbox/src/config.ts`. The boot
-  page checks it and the worker turns it into CSP `frame-ancestors`. Add a
+  page checks it and the worker turns it, plus `https:` and local http for
+  embedding sites (`EMBEDDER_SOURCES`), into CSP `frame-ancestors`. Add a
   new dashboard origin there and redeploy. The signature check, not this
   list, is what protects each origin; test dashboards on :10071 are listed.
 

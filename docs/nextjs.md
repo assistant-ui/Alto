@@ -12,7 +12,7 @@ NEXT_ADAPTER_PATH=packages/appos-host/dist/next.js next build   # writes .next/a
 ```
 
 - `next dev`, `next build` and Vercel deploys stay as they are. The adapter is only set for the appOS build.
-- Code: `packages/appos-host/src/next/` (`appos-host/next`), the sandbox's service worker (`sandbox/src/sw.ts`), the cloud's `cloud/ai.ts` and `cloud/secrets.ts`. Example: `examples/next-hello`.
+- Code: `packages/appos-host/src/next/` (`@assistant-ui/appos/next`), the sandbox's service worker (`sandbox/src/sw.ts`), the cloud's `cloud/ai.ts` and `cloud/secrets.ts`. Example: `examples/next-hello`.
 - Tests: `tests/e2e/next.spec.ts` (no cloud: an embed), `tests/cloud/next.spec.ts` (signed in, through the cloud), `tests/cloud/api.spec.ts` ("an app server"), `tests/unit/next-cloud.test.ts`.
 
 ## Adapter, not post-processing
@@ -113,4 +113,4 @@ appos secrets examples/my-app --key app.pem   # .env, .env.production, .env.loca
 
 - Render dynamic RSC pages in the server module by running Next's own page handlers in the server Worker.
 - Run middleware in the page shim for its `fetch`es, and in the server Worker for navigations.
-- Publish `appos-host` on npm, so `NEXT_ADAPTER_PATH=appos-host/next` works anywhere. Then offer the same adapter to other hosts.
+- Offer the same adapter to other hosts. It is on npm as `@assistant-ui/appos/next`, so `NEXT_ADAPTER_PATH=$(node -p 'require.resolve("@assistant-ui/appos/next")')` works in a Next.js app that installs it.

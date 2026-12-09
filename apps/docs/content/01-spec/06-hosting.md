@@ -12,7 +12,7 @@ Build the dashboard with the sandbox origin template:
 VITE_APPOS_SANDBOX_ORIGIN="https://{key}.apps.auiusercontent.com" pnpm build
 ```
 
-The sandbox only accepts bundles from, and only reports logs to, the parent origins in `sandbox/src/config.ts` (`ALLOWED_PARENTS`). The worker turns the same list into the CSP `frame-ancestors`. To allow a production dashboard, add its origin there and deploy:
+Two kinds of parent may frame an app (`sandbox/src/frame-policy.ts`). appOS shells, the origins in `sandbox/src/config.ts` (`ALLOWED_PARENTS`), get the whole protocol: updates, apps from a URL, erase and takeover. Any other https site, or http on `localhost` or `127.0.0.1`, may embed an app with `@assistant-ui/appos`, with less of the protocol (`packages/appos-host/GUIDE.md`, "Who may embed"), in browsers that expose `location.ancestorOrigins`, and only when no ancestor is appOS or an app. The worker turns the list plus `https:` and local http into the CSP `frame-ancestors`. To give a production dashboard the whole protocol, add its origin there and deploy:
 
 ```sh
 pnpm sandbox:deploy

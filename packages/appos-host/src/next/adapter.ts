@@ -1,8 +1,8 @@
-// appos-host/next: a Next.js build adapter (Next 16.2+, `adapterPath`) that
+// @assistant-ui/appos/next: a Next.js build adapter (Next 16.2+, `adapterPath`) that
 // writes the build as an appOS app folder, `<distDir>/appos/`, next to the
 // normal output. The app needs no changes: set the adapter for one build,
 //
-//   NEXT_ADAPTER_PATH=$(node -p 'require.resolve("appos-host/next")') next build
+//   NEXT_ADAPTER_PATH=$(node -p 'require.resolve("@assistant-ui/appos/next")') next build
 //
 // (`appos pack|sign|push|dev <dir>` do this for a Next.js folder), then pack
 // the folder like any app. Without the variable, `next build` and Vercel are

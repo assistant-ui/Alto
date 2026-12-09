@@ -282,7 +282,10 @@ A report carries what failed, never what people wrote. Without
 
 ## Who may embed
 
-Any website. The sandbox knows two kinds of parent
+Any https site, or http on `localhost` or `127.0.0.1` while you build, in
+browsers that expose `location.ancestorOrigins` (Chromium and WebKit do;
+"Limits of this choice" below has the rest). There is no list to join. The sandbox
+knows two kinds of parent
 (`sandbox/src/frame-policy.ts`):
 
 - **appOS shells** (`ALLOWED_PARENTS` in `sandbox/src/config.ts`): the whole
@@ -352,4 +355,3 @@ Locally, `pnpm sandbox` in appOS serves `http://{key}.localhost:10032`.
   fails with `keys-changed` (appOS offers a takeover; the embed doesn't).
 - Apps served file by file from a URL (`appos:remote`); unsigned bundles
   from another origin (sign them).
-- Published packages: install it from git by commit ("Install" above).
