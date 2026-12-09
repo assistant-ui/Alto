@@ -19,8 +19,9 @@ NEXT_ADAPTER_PATH=packages/appos-host/dist/next.js next build   # writes .next/a
 
 - Next 16.2 made the build adapter API stable (`adapterPath`, or `NEXT_ADAPTER_PATH` with no config change). We use it.
 - `onBuildComplete` lists every output by type, with its file and pathname. Scraping `.next/` instead would depend on file layouts that change between versions.
-- `modifyConfig` only sets `images.unoptimized` for the appOS build.
+- `modifyConfig` only sets `images.unoptimized` for the appOS build, after checking esbuild is installed.
 - Route handlers are bundled from their source with esbuild, not from Next's compiled output. Next compiles them for Node, with its server runtime bundled in. Their source already takes a web `Request` and returns a `Response`.
+- esbuild is an optional peer dependency of `@assistant-ui/appos`, so a site that only embeds apps doesn't install it. A Next.js app adds it (`npm install -D esbuild`); without it the adapter stops with that command before `next build` compiles anything.
 - So the bundle skips Next's webpack and Turbopack loaders. The one that changes what a route means, assistant-ui's `"use generative"` compiler (`withAui`), runs as an esbuild plugin instead: toolkits are compiled for the server with the app's own compiler, the one its `@assistant-ui/next` brings, as `next build` does. An app with no `@assistant-ui/next` compiles nothing, as `next build` without `withAui`.
 - Other next.config transforms don't apply to route handlers. The build warns of these by name: `experimental.swcPlugins` and `compiler` transforms; in a Turbopack build, `turbopack.rules` loaders and `turbopack.resolveAlias` entries; in a webpack build, the rules, `resolve.alias` entries and plugins `webpack()` adds when called on an empty config, with a `use` function named "a use function". A `webpack()` that throws there is reported as a whole, not loader by loader. Changes `webpack()` makes to Next's own rules aren't reported.
 

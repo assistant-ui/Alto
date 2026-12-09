@@ -71,6 +71,10 @@ version bump of this package.json from main):
 pnpm add @assistant-ui/appos
 ```
 
+The Next.js adapter, `@assistant-ui/appos/next`, also needs esbuild, an
+optional peer dependency: `pnpm add -D esbuild`. Embedding apps doesn't, so
+a site that only embeds never installs it.
+
 It ships built: the bundle verification and packing code it shares with appOS
 (`src/lib`) is bundled into `dist/`. `pnpm host:build` writes it, and nothing
 in git holds it.

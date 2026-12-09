@@ -33,7 +33,7 @@
 //   symbol, and not a bare URL origin.
 // - Dynamic pages, server actions, middleware and image optimization have no
 //   server here: the build warns, and `next/image` is built unoptimized.
-import { build, type Loader, type Plugin } from "esbuild";
+import type { Loader, Plugin } from "esbuild";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, relative, sep } from "node:path";
@@ -45,6 +45,24 @@ import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 const fromSource = import.meta.url.endsWith(".ts");
 const sibling = (name: "runtime" | "page" | "server") =>
   fileURLToPath(new URL(fromSource ? `./${name}.ts` : `./next-${name}.js`, import.meta.url));
+
+/**
+ * esbuild's entry, which bundles the route handlers and the page shim. It is an
+ * optional peer dependency of @assistant-ui/appos, used only by this adapter, so
+ * a site that only embeds apps doesn't install it. Resolved from this file, as
+ * `import "esbuild"` would be; the message says how to add it.
+ */
+function esbuildEntry(): string {
+  try {
+    return createRequire(import.meta.url).resolve("esbuild");
+  } catch (error) {
+    if ((error as { code?: string }).code !== "MODULE_NOT_FOUND") throw error;
+    throw new Error(
+      "appOS's Next.js adapter (@assistant-ui/appos/next) needs esbuild, an optional peer dependency, to bundle the app's route handlers. Add it next to @assistant-ui/appos: npm install -D esbuild",
+      { cause: error },
+    );
+  }
+}
 
 interface Output {
   id: string;
@@ -255,6 +273,7 @@ function declareServer(out: string, routes: string[]): void {
 
 export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes: string[]; warnings: string[] }> {
   const { outputs, projectDir } = ctx;
+  const { build }: typeof import("esbuild") = await import(/* @vite-ignore */ pathToFileURL(esbuildEntry()).href);
   const out = join(ctx.distDir, "appos");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -524,6 +543,8 @@ const adapter = {
   modifyConfig<C extends { images?: object }>(config: C, { phase }: { phase: string }): C {
     // No image optimizer runs in appOS: next/image serves the files as they are.
     if (phase !== "phase-production-build") return config;
+    // Without esbuild, stop before Next compiles anything, not after.
+    esbuildEntry();
     return { ...config, images: { ...config.images, unoptimized: true } };
   },
   async onBuildComplete(ctx: BuildContext) {
