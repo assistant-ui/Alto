@@ -434,18 +434,22 @@ Install: `https://app-os.assistant-ui.workers.dev/?install=/apps/tracelake/trace
 ## Switchboard
 
 `apps/switchboard` (did:web:appos.assistant-ui.workers.dev:apps:switchboard) is one MCP endpoint for every tool your
-agents use (AUI-721). A file holds your connections: remote MCP servers by URL, each with a key if it needs one. Any
+agents use (AUI-721). A file holds your connections: remote MCP servers by URL, each signed in to, or given its key,
+in appOS's own dialog (apps/docs/content/01-spec/10-connections.md). Any
 agent that signs in at the file's address plus `/mcp` (appOS's OAuth, docs/oauth.md) sees every connection's tools as
 `<connection>.<tool>`, and every call lands in the file's log and raises `called`.
 
-- **The file** (`backend/`): connections, their keys, each one's tool list and the log live in its SQLite
-  (`store.ts`). A key never reaches the page's state, a tool list or the log; it goes only as `Authorization: Bearer`
-  to its own connection, with redirects refused. The owner adds, changes and removes connections; owner and editors
-  call tools; viewers read. `switchboard.connect { name, url }` lets the owner's agent add a connection without a key;
-  keys are typed only on the page.
-- **Connections** (`upstream.ts`): every kind answers `tools()` and `call()`. v1 has remote MCP servers, reached from
-  the cloud through the Gateway (`appos.network: "public"`, cloud/egress.ts). A runner, for tools the cloud can't
-  reach, is the next kind behind the same two calls.
+- **The file** (`backend/`): connections, each one's tool list and the log live in its SQLite (`store.ts`). It holds
+  no key: each connection is an appOS connection added for the file, and the file keeps its id. The owner adds,
+  changes and removes connections; owner and editors call tools; viewers read. `switchboard.connect { name, url }`
+  lets the owner's agent add a connection, which waits until the owner connects it on the page.
+- **Connections** (`upstream.ts`): every kind answers `tools()` and `call()`. v1 has remote MCP servers, reached with
+  `env.appos.connections.fetch` (`appos.connections: { custom: true }`, `appos.network: "none"`): appOS adds the key or
+  sign-in, sends it to that server alone, and follows no redirect. A runner, for tools the cloud can't reach, is the
+  next kind behind the same two calls.
+- **A file from before** kept keys in its own SQLite. Nothing moves by itself and nothing sends them: such a
+  connection reads as not connected, and the page offers its owner **Move keys to appOS** (each becomes the owner's
+  connection for the file, `moveKeys`) or **Delete keys** (`dropKeys`); the column goes with the last key.
 - **Signing in** is appOS's standard MCP OAuth at the file's address, so any MCP client, or a CLI layer wrapping one,
   finds it unaided: 401 with `resource_metadata`, then RFC 9728 and RFC 8414 metadata, PKCE, and client metadata
   documents or dynamic registration. A box with no browser has two ways in: `claude mcp login <name> --no-browser`,
