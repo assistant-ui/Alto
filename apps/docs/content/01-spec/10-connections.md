@@ -44,6 +44,7 @@ const { id } = await appos.connections.add({ url: "https://mcp.example.com/mcp",
 - The key or sign-in goes from appOS's dialog to the appOS cloud. The app's page gets the connection's `id`. If the person cancels, `add` throws `denied`.
 - `label` is the name it shows under in Settings; by default the server's host.
 - `liveWorker`: the file whose LiveWorker is to use the connection; by default the file the page runs. Everyone the app lets use that file then uses the connection, so the dialog names the file. Only the file's owner and editors add one for it. Without a file, only the person's own page uses it.
+- A connection for a file lasts as long as its adder's write access to that file. appOS checks on every `fetch` and `list` that whoever added it is still the file's owner or an editor. When they become a viewer, are removed or leave, the connection comes off the file and out of their account at once, and its calls fail with `not-found`. The same happens when the file is deleted for good. A file in Trash keeps its connections and uses none.
 
 ## Use it
 
@@ -60,6 +61,7 @@ const res = await appos.connections.fetch(id, "https://mcp.example.com/mcp", {
 ```
 
 - `fetch(id, url, { method, headers, body })` takes a full https URL on the connection's own host and answers a `Response`.
+- A key or sign-in is bound to the host, not to a path: the app may call any endpoint on that host, and each call carries it. A connection added as `https://api.example.com/mcp` also reaches `https://api.example.com/admin`. Connect only a host whose every endpoint the app may use with that key.
 - appOS sets `authorization` itself: `Bearer` and the key or token. An app's own `authorization`, `cookie` and `proxy-authorization` are dropped. A custom connection added with no key goes out with none.
 - The answer's headers come back, except `set-cookie`. Bodies are text, up to 8 MB out of the server and 1 MB in. An answer is read to its end before it comes back (two minutes at most), so a stream that never ends is not for `fetch`.
 - Redirects come back as they are. appOS follows none, so a key never goes where a server points.
@@ -98,6 +100,8 @@ The server's own refusals (401, 403, 404) come back as its answer, not as errors
 ## What the person sees and decides
 
 - Settings → Connections lists every custom connection: its name, its server, how it signs in, and the app it is for. **Remove** forgets its key or sign-in at once: the next call through it fails with `not-found`.
+- A file's owner also sees there the connections other people added for that file, without their keys, and **Remove** takes one off the file. It then leaves its adder's account too.
+- Removing a sign-in also ends it at the server: appOS posts the refresh token and the access token to the server's revocation endpoint (RFC 7009), however the connection was removed. This is best effort. When the server names no revocation endpoint, doesn't answer within 10 seconds or refuses, appOS has still deleted its own copies and can never use them again, but the tokens stay valid at the server until they run out or the person ends the session there. A typed key is only deleted: appOS can't end a key, so the person revokes it at the server.
 - Settings → GitHub connects and disconnects GitHub; App info and Settings hold each app's decision.
 - A connection belongs to one app. Another app can't use it, list it or remove it, with or without its id.
 

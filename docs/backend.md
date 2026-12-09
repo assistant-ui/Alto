@@ -454,13 +454,21 @@ chooses.
   app, `{ allowed, scopes }`, and a LiveWorker only as the person it is serving. A custom connection is added for one
   app (its DID), and for one of that app's files when a LiveWorker is to use it; only the file's owner and editors
   add one for it. The file's LiveWorker then uses it whoever it serves, which is what the dialog tells the person.
+  That holds only while whoever added it still writes to the file: the AppRunner reads their role on every `fetch`
+  and `list` (`#connectionsNow`), and anything else is `not-found`. When a role changes or ends (`#setRole`) and when
+  the file is purged, the connections of people who no longer write to it come off the file and out of their
+  accounts (`#dropConnections`). The owner's account lists the ones other people added for their files (`shared`
+  in `GET /connections`), and the owner's `DELETE /connections/custom/<id>` takes one off the file.
   Any other app, and any other file of the same app, gets `not-found`, with or without the id.
 - **Where it lives.** One `ConnectionsAccount` Durable Object per user (cloud/connections-account.ts): each
   credential sealed with AES-GCM under `APPOS_AI_KEYS_SECRET`, bound to the connection and the user
   (`github:<user>`, `custom:<id>:<user>`), who a provider is connected as, each app's decision, the custom
   connections, and pending sign-in states (10 minutes, single use). Every call runs there. Expiring tokens are
   refreshed there, one refresh at a time per connection; a provider's 401 forgets the sign-in (`reconnect`), and a
-  custom sign-in's 401 gets one refresh first. Removing a connection deletes its row, so its next call fails. The
+  custom sign-in's 401 gets one refresh first. Removing a connection deletes its row, so its next call fails, and a
+  sign-in's refresh and access tokens are then posted to the authorization server's `revocation_endpoint` (RFC
+  7009) through the same egress rules, best effort (10 seconds each; a server without one keeps its tokens until
+  they run out). The
   object is still bound as `GithubAccount`, and GitHub's rows keep the names they had (`token`, `who`, `policies`,
   `states`): renaming either rewrites every person's account, which is Simon's to run.
 - **A file's connections.** The file's AppRunner keeps the ids of the custom connections added for it, each with
@@ -493,7 +501,9 @@ chooses.
   (tests/cloud/mock-connections.ts); both are refused in production.
 - Tests: tests/unit/connections.test.ts and tests/unit/github.test.ts (the rules); tests/cloud/connections.spec.ts
   (no app code reads a key, a key goes to its own host only, one app's connection is no other app's, file's or
-  person's, a removed one stops at once, no caller, adopt, MCP's OAuth end to end with a refresh); tests/cloud/connections-ui.spec.ts (appOS's dialog with a key and with the
+  person's, a removed one stops at once, an editor's stops when they stop being an editor in each way that happens
+  and the owner sees and removes it, a removed sign-in's tokens are revoked at the server and one with no
+  revocation endpoint is removed all the same, no caller, adopt, MCP's OAuth end to end with a refresh); tests/cloud/connections-ui.spec.ts (appOS's dialog with a key and with the
   server's sign-in, Settings' list and Remove);
   tests/cloud/github.spec.ts and github-ui.spec.ts (GitHub as apps built before connections use it: Settings' connect
   and disconnect, a page's calls by scope, a LiveWorker's write-access check as TraceHub makes it, no-caller in

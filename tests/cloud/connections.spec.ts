@@ -241,6 +241,93 @@ test.describe("custom connections", () => {
     expect((await calls()).filter((c) => c.host === host)).toHaveLength(before);
   });
 
+  test("a connection an editor added for a shared file works only while they still write to it, and its owner sees it and can take it off", async () => {
+    const host = `f-${uniq()}.connections.test`;
+    const url = `https://${host}/keyed`;
+    const app = await probeApp();
+    const alice = await Shell.as(`alice-${uniq()}`);
+    const bobName = `bob-${uniq()}`;
+    const bob = await Shell.as(bobName);
+    const frame = await Frame.open(alice, app, "1.0.0");
+    const file = await frame.liveWorker();
+    const bobFrame = await Frame.open(bob, app, "1.0.0");
+    const members = (method: "POST" | "DELETE", body: unknown, as = frame) => as.json(`${file}/_members`, { method, headers: JSON_HEADERS, body: JSON.stringify(body) });
+    const summary = async (shell: Shell) => (await (await shell.fetch("/api/cloud/connections")).json()) as { custom: any[]; shared: any[] };
+    const reached = async (key: string) => (await calls()).filter((c) => c.host === host && c.authorization === `Bearer ${key}`).length;
+    const fetchAs = async (f: Frame, id: string) => (await f.json(`${file}/fetch?id=${id}&url=${encodeURIComponent(url)}`)).body;
+    /** Bob, an editor again, adds a connection for alice's file with a new key; alice's request goes out with it. */
+    const bobAdds = async () => {
+      expect((await members("POST", { user: bobName, role: "editor" })).status).toBe(200);
+      const key = `bobs-${uniq()}-secret`;
+      const made = await add(bob, { app: app.did, liveWorker: idOf(file), url, label: "Bob's CRM" }, key);
+      expect(made.status).toBe(200);
+      const id = made.body.id as string;
+      expect((await fetchAs(frame, id)).status).toBe(200);
+      expect(await reached(key)).toBe(1);
+      return { id, key };
+    };
+    /** The connection is off the file: nothing uses it, nothing lists it, nobody's account keeps it, and bob's key went nowhere again. */
+    const gone = async ({ id, key }: { id: string; key: string }, why: string) => {
+      expect((await fetchAs(frame, id)).code, why).toBe("not-found");
+      expect((await frame.rpc<any>(file, "viaRpc", id, url)).body, why).toMatchObject({ error: "rpc-error" });
+      expect((await frame.json(`${file}/list`)).body.list, why).toEqual([]);
+      expect((await summary(alice)).shared, why).toEqual([]);
+      expect((await summary(bob)).custom.filter((c) => c.id === id), why).toEqual([]);
+      // Bob's own page has nothing to call either: his account forgot the key.
+      expect((await pageCall(bob, app.did, id, { url })).body.error, why).toBe("not-found");
+      expect(await reached(key), why).toBe(1);
+    };
+
+    // The owner sees what an editor added for her file, without its key; the editor sees it as his.
+    const first = await bobAdds();
+    const seen = await summary(alice);
+    expect(seen.shared).toEqual([{ id: first.id, label: "Bob's CRM", url, app: app.did, liveWorker: idOf(file), by: bobName, at: expect.any(Number) }]);
+    expect(seen.custom).toEqual([]);
+    expect((await summary(bob)).custom.map((c) => c.id)).toEqual([first.id]);
+    expect(JSON.stringify(seen)).not.toContain(first.key);
+    expect((await frame.json(`${file}/list`)).body.list.map((c: any) => c.id)).toEqual([first.id]);
+    // It is not hers to use anywhere else: her own page, and another file of hers, get nothing.
+    expect((await pageCall(alice, app.did, first.id, { url })).body.error).toBe("not-found");
+
+    // The editor becomes a viewer.
+    expect((await members("POST", { user: bobName, role: "viewer" })).status).toBe(200);
+    await gone(first, "viewer");
+    // A viewer adds none.
+    expect((await add(bob, { app: app.did, liveWorker: idOf(file), url }, "k")).body.error).toBe("no-file");
+
+    // The owner removes the editor.
+    const second = await bobAdds();
+    expect((await members("DELETE", { user: bobName })).status).toBe(200);
+    await gone(second, "removed");
+
+    // The editor leaves.
+    const third = await bobAdds();
+    expect((await members("DELETE", { user: bobName }, bobFrame)).body).toEqual({ left: true });
+    await gone(third, "left");
+
+    // The owner takes it off her file in Settings; the editor stays an editor.
+    const fourth = await bobAdds();
+    expect(await (await alice.fetch(`/api/cloud/connections/custom/${fourth.id}`, { method: "DELETE" })).json()).toEqual({ removed: true });
+    await gone(fourth, "taken off");
+    // Somebody who doesn't own the file takes nothing off it.
+    const fifth = await bobAdds();
+    const carol = await Shell.as(`carol-${uniq()}`);
+    expect(await (await carol.fetch(`/api/cloud/connections/custom/${fifth.id}`, { method: "DELETE" })).json()).toEqual({ removed: false });
+    expect((await fetchAs(frame, fifth.id)).status).toBe(200);
+
+    // The file is deleted for good: the editor's connection, and the owner's own, go with it.
+    const own = (await add(alice, { app: app.did, liveWorker: idOf(file), url }, `alices-${uniq()}`)).body.id as string;
+    expect((await summary(alice)).custom.map((c) => c.id)).toEqual([own]);
+    expect((await frame.json(`${file}/_delete`, { method: "POST", headers: JSON_HEADERS, body: "{}" })).status).toBe(200);
+    // In Trash nothing is lost yet, and nobody adds to it.
+    expect((await summary(bob)).custom.map((c) => c.id)).toEqual([fifth.id]);
+    expect((await add(bob, { app: app.did, liveWorker: idOf(file), url }, "k")).body.error).toBe("no-file");
+    expect((await frame.json(`${file}/_purge`, { method: "POST", headers: JSON_HEADERS, body: "{}" })).status).toBe(200);
+    expect((await summary(bob)).custom).toEqual([]);
+    expect(await summary(alice)).toMatchObject({ custom: [], shared: [] });
+    expect((await pageCall(bob, app.did, fifth.id, { url })).body.error).toBe("not-found");
+  });
+
   test("a LiveWorker uses a connection only while someone is calling, and only the owner's request moves a held key in", async () => {
     const host = `e-${uniq()}.connections.test`;
     const url = `https://${host}/mcp`;
@@ -282,7 +369,7 @@ test.describe("custom connections", () => {
     const shell = await Shell.as(`alice-${uniq()}`);
     const frame = await Frame.open(shell, app, "1.0.0");
     const file = await frame.liveWorker();
-    const url = "https://oauth.connections.test/mcp";
+    const url = "https://oauth-renews.connections.test/mcp";
     const target = { app: app.did, liveWorker: idOf(file), url, label: "Signed in" };
 
     // The dialog asks the cloud first: this server signs people in; a plain one doesn't.
@@ -295,7 +382,7 @@ test.describe("custom connections", () => {
     const started = await post(shell, "/custom/oauth", target);
     expect(started.status).toBe(200);
     const authorize = new URL(started.body.url);
-    expect(authorize.origin + authorize.pathname).toBe("https://auth.connections.test/authorize");
+    expect(authorize.origin + authorize.pathname).toBe("https://auth-renews.connections.test/authorize");
     expect(authorize.searchParams.get("code_challenge_method")).toBe("S256");
     expect(authorize.searchParams.get("redirect_uri")).toBe(`${DASHBOARD}/settings/connections`);
     expect(authorize.searchParams.get("resource")).toBe(url);
@@ -316,12 +403,12 @@ test.describe("custom connections", () => {
     const worker = async () => (await frame.json(`${file}/fetch?id=${id}&url=${encodeURIComponent(url)}`)).body;
     const first = await worker();
     expect(first.status).toBe(200);
-    const tokenOf = async () => (await calls()).filter((c) => c.host === "oauth.connections.test" && c.path === "/mcp").at(-1)!.authorization!;
+    const tokenOf = async () => (await calls()).filter((c) => c.host === "oauth-renews.connections.test" && c.path === "/mcp").at(-1)!.authorization!;
     const firstToken = await tokenOf();
     expect(firstToken).toMatch(/^Bearer mcp_at_/);
 
     // The server ends its access tokens: appOS renews with the refresh token and the call still answers.
-    await fetch(`${MOCK}/__control/connections`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ expire: true }) });
+    await fetch(`${MOCK}/__control/connections`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ host: "auth-renews.connections.test", expire: true }) });
     expect((await worker()).status).toBe(200);
     const secondToken = await tokenOf();
     expect(secondToken).toMatch(/^Bearer mcp_at_/);
@@ -329,7 +416,8 @@ test.describe("custom connections", () => {
 
     // Tokens went to the server they are for, never to the authorization server or anywhere else, and to no app.
     const all = await calls();
-    expect(all.filter((c) => c.authorization?.startsWith("Bearer mcp_at_")).every((c) => c.host === "oauth.connections.test")).toBe(true);
+    expect(all.filter((c) => c.authorization === firstToken || c.authorization === secondToken).every((c) => c.host === "oauth-renews.connections.test")).toBe(true);
+    expect(all.filter((c) => c.host !== "oauth-renews.connections.test" && (c.body?.includes(firstToken.slice(7)) || c.body?.includes(secondToken.slice(7))))).toEqual([]);
     const summary = (await (await shell.fetch("/api/cloud/connections")).json()) as any;
     expect(summary.custom.find((c: any) => c.id === id)).toMatchObject({ auth: "oauth", label: "Signed in" });
     const everything = JSON.stringify([started.body, finished.body, first, summary, (await frame.json(`${file}/list`)).body]);
@@ -337,8 +425,103 @@ test.describe("custom connections", () => {
     expect(everything).not.toContain("mcp_rt_");
 
     // The refresh token ended too: the person signs in again.
-    await fetch(`${MOCK}/__control/connections`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ expire: "all" }) });
+    await fetch(`${MOCK}/__control/connections`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ host: "auth-renews.connections.test", expire: "all" }) });
     expect((await worker()).code).toBe("reconnect");
+  });
+
+  /** Signs `shell` in at the mock MCP server `host` for `target`, as the dialog's window does; answers the connection's id. */
+  const signIn = async (shell: Shell, target: { app: string; liveWorker?: string; url: string }) => {
+    const started = await post(shell, "/custom/oauth", target);
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    const authorize = new URL(started.body.url);
+    const back = await fetch(`${MOCK}/__mock/hosts/${authorize.host}${authorize.pathname}${authorize.search}`, { redirect: "manual" });
+    const to = new URL(back.headers.get("location")!);
+    const finished = await post(shell, "/custom/oauth", { code: to.searchParams.get("code"), state: to.searchParams.get("state") });
+    expect(finished.status, JSON.stringify(finished.body)).toBe(200);
+    return finished.body.id as string;
+  };
+  type Revocation = { host: string; token: string; hint: string | null; client: string | null; live: boolean };
+  const revocations = async () => (await (await fetch(`${MOCK}/__control/connection-revocations`)).json()) as Revocation[];
+
+  test("removing a sign-in ends its tokens at the server that issued them, however it is removed", async () => {
+    const url = "https://oauth-revokes.connections.test/mcp";
+    const app = await probeApp();
+    const alice = await Shell.as(`alice-${uniq()}`);
+    const frame = await Frame.open(alice, app, "1.0.0");
+    const file = await frame.liveWorker();
+    const target = { app: app.did, liveWorker: idOf(file), url };
+    /** The access token a call through `id` carried, seen at the server. */
+    const tokenOf = async (f: Frame, id: string) => {
+      const marker = `m-${uniq()}`;
+      expect((await f.json(`${file}/fetch?id=${id}&url=${encodeURIComponent(`${url}?${marker}`)}`)).body.status).toBe(200);
+      return (await calls()).find((c) => c.path === `/mcp?${marker}`)!.authorization!.slice("Bearer ".length);
+    };
+    /** Both of the connection's tokens were live at the server until appOS revoked them, as the client that got them. */
+    const revoked = async (access: string, why: string) => {
+      const mine = (await revocations()).filter((r) => r.token === access);
+      expect(mine, why).toEqual([{ host: "auth-revokes.connections.test", token: access, hint: "access_token", client: expect.stringMatching(/^client-/), live: true }]);
+      const all = await revocations();
+      const refresh = all[all.findIndex((r) => r.token === access) - 1]!;
+      expect(refresh, why).toMatchObject({ host: "auth-revokes.connections.test", hint: "refresh_token", client: mine[0]!.client, live: true });
+      expect(refresh.token, why).toMatch(/^mcp_rt_/);
+      // The server no longer takes the token from anyone.
+      const again = await fetch(`${MOCK}/__mock/hosts/oauth-revokes.connections.test/mcp`, { headers: { authorization: `Bearer ${access}` } });
+      expect(again.status, why).toBe(401);
+      // The tokens went to the authorization server's revocation endpoint and the MCP server, nowhere else, and to no app.
+      expect((await calls()).filter((c) => c.body?.includes(access) || c.body?.includes(refresh.token)).map((c) => `${c.host}${c.path}`), why).toEqual([
+        "auth-revokes.connections.test/revoke",
+        "auth-revokes.connections.test/revoke",
+      ]);
+    };
+
+    // Settings → Remove.
+    const first = await signIn(alice, target);
+    const firstToken = await tokenOf(frame, first);
+    expect(await (await alice.fetch(`/api/cloud/connections/custom/${first}`, { method: "DELETE" })).json()).toEqual({ removed: true });
+    await revoked(firstToken, "Settings");
+
+    // The app's own remove(id).
+    const second = await signIn(alice, target);
+    const secondToken = await tokenOf(frame, second);
+    expect(await (await alice.fetch(`/api/cloud/connections/custom/${second}?app=${encodeURIComponent(app.did)}`, { method: "DELETE" })).json()).toEqual({ removed: true });
+    await revoked(secondToken, "the app");
+
+    // An editor's sign-in, when the editor loses the file.
+    const bobName = `bob-${uniq()}`;
+    const bob = await Shell.as(bobName);
+    const members = (method: "POST" | "DELETE", body: unknown) => frame.json(`${file}/_members`, { method, headers: JSON_HEADERS, body: JSON.stringify(body) });
+    expect((await members("POST", { user: bobName, role: "editor" })).status).toBe(200);
+    const third = await signIn(bob, target);
+    const thirdToken = await tokenOf(frame, third);
+    expect((await members("DELETE", { user: bobName })).status).toBe(200);
+    await revoked(thirdToken, "role lost");
+
+    // And when the file is deleted for good.
+    const fourth = await signIn(alice, target);
+    const fourthToken = await tokenOf(frame, fourth);
+    await frame.json(`${file}/_delete`, { method: "POST", headers: JSON_HEADERS, body: "{}" });
+    expect((await frame.json(`${file}/_purge`, { method: "POST", headers: JSON_HEADERS, body: "{}" })).status).toBe(200);
+    await revoked(fourthToken, "file deleted");
+  });
+
+  test("a server with no revocation endpoint: the connection is removed all the same, and appOS sends its tokens nowhere", async () => {
+    const url = "https://oauth-keeps.connections.test/mcp";
+    const app = await probeApp();
+    const alice = await Shell.as(`alice-${uniq()}`);
+    const frame = await Frame.open(alice, app, "1.0.0");
+    const file = await frame.liveWorker();
+    const id = await signIn(alice, { app: app.did, liveWorker: idOf(file), url });
+    const marker = `m-${uniq()}`;
+    expect((await frame.json(`${file}/fetch?id=${id}&url=${encodeURIComponent(`${url}?${marker}`)}`)).body.status).toBe(200);
+    const token = (await calls()).find((c) => c.path === `/mcp?${marker}`)!.authorization!.slice("Bearer ".length);
+    const before = (await calls()).filter((c) => c.host === "auth-keeps.connections.test").length;
+
+    expect(await (await alice.fetch(`/api/cloud/connections/custom/${id}`, { method: "DELETE" })).json()).toEqual({ removed: true });
+    expect((await frame.json(`${file}/fetch?id=${id}&url=${encodeURIComponent(url)}`)).body.code).toBe("not-found");
+    // Nothing was posted anywhere, and the token is still good at the server until it runs out: appOS can't end it.
+    expect((await calls()).filter((c) => c.host === "auth-keeps.connections.test")).toHaveLength(before);
+    expect((await revocations()).filter((r) => r.token === token)).toEqual([]);
+    expect((await fetch(`${MOCK}/__mock/hosts/oauth-keeps.connections.test/mcp`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(200);
   });
 });
 

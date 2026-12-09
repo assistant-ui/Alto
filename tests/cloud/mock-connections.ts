@@ -7,44 +7,52 @@
 // - oauth.connections.test is an MCP server that signs people in (MCP's OAuth): its protected resource metadata names
 //   auth.connections.test, which registers public clients (POST /register), signs in whoever asks (GET /authorize
 //   sends the browser back with a code), and trades the code, with its PKCE verifier, or a refresh token for an access
-//   token (POST /token). oauth.connections.test/mcp answers only a live access token.
+//   token (POST /token). oauth.connections.test/mcp answers only a live access token. POST /revoke (RFC 7009) ends
+//   a token and records it (GET /__control/connection-revocations). oauth-keeps.connections.test is the same with
+//   auth-keeps.connections.test, an authorization server that names no revocation endpoint.
 //
 // Every request is recorded with the Authorization it carried (GET /__control/connection-calls), so tests see what
-// reached which host. POST /__control/connections { expire: true } ends every access token (refresh tokens stay);
-// { expire: "all" } ends the refresh tokens too.
+// reached which host. POST /__control/connections { host, expire: true } ends every access token authorization server
+// `host` issued (refresh tokens stay); { host, expire: "all" } ends its refresh tokens too.
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-const RESOURCE = "oauth.connections.test";
-const AUTH = "auth.connections.test";
-const ISSUER = `https://${AUTH}`;
+/** A signing-in MCP server's authorization server: oauth[-<name>].connections.test has auth[-<name>].connections.test. */
+const authOf = (host: string) => (/^oauth(-[a-z0-9]+)?\.connections\.test$/.test(host) ? host.replace(/^oauth/, "auth") : undefined);
+const isAuth = (host: string) => /^auth(-[a-z0-9]+)?\.connections\.test$/.test(host);
+/** Every authorization server has a revocation endpoint but auth-keeps. */
+const revokes = (host: string) => host !== "auth-keeps.connections.test";
+const revocations: { host: string; token: string; hint: string | null; client: string | null; live: boolean }[] = [];
 
 const calls: { host: string; path: string; method: string; authorization: string | null; cookie: string | null; body?: string }[] = [];
 const clients = new Map<string, string[]>();
 const codes = new Map<string, { client: string; challenge: string; redirect: string }>();
-const access = new Set<string>();
-const refresh = new Set<string>();
+/** Live tokens, each with the authorization server that issued it. */
+const access = new Map<string, string>();
+const refresh = new Map<string, string>();
 
 function reply(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", ...headers });
   res.end(body === null ? undefined : JSON.stringify(body));
 }
 
-function issue() {
+function issue(by: string) {
   const a = `mcp_at_${randomBytes(9).toString("hex")}`;
   const r = `mcp_rt_${randomBytes(9).toString("hex")}`;
-  access.add(a);
-  refresh.add(r);
+  access.set(a, by);
+  refresh.set(r, by);
   return { access_token: a, token_type: "Bearer", expires_in: 3600, refresh_token: r };
 }
 
 /** Answers the request if it is one of the connections' servers' (true), else leaves it (false). */
 export async function mockConnections(req: IncomingMessage, res: ServerResponse, url: URL, readBody: () => Promise<Buffer>): Promise<boolean> {
   if (url.pathname === "/__control/connection-calls") return reply(res, 200, calls), true;
+  if (url.pathname === "/__control/connection-revocations") return reply(res, 200, revocations), true;
   if (url.pathname === "/__control/connections" && req.method === "POST") {
-    const b = JSON.parse((await readBody()).toString()) as { expire?: boolean | "all" };
-    if (b.expire) access.clear();
-    if (b.expire === "all") refresh.clear();
+    const b = JSON.parse((await readBody()).toString()) as { expire?: boolean | "all"; host: string };
+    const end = (tokens: Map<string, string>) => [...tokens].forEach(([t, by]) => by === b.host && tokens.delete(t));
+    if (b.expire) end(access);
+    if (b.expire === "all") end(refresh);
     return reply(res, 200, { ok: true }), true;
   }
   const m = /^\/__mock\/hosts\/([^/]+)(\/.*)?$/.exec(url.pathname);
@@ -55,13 +63,15 @@ export async function mockConnections(req: IncomingMessage, res: ServerResponse,
   const authorization = req.headers.authorization ?? null;
   calls.push({ host, path: path + url.search, method: req.method ?? "GET", authorization, cookie: req.headers.cookie ?? null, ...(raw ? { body: raw } : {}) });
 
-  if (host === AUTH) {
+  if (isAuth(host)) {
+    const ISSUER = `https://${host}`;
     if (path === "/.well-known/oauth-authorization-server") {
       reply(res, 200, {
         issuer: ISSUER,
         authorization_endpoint: `${ISSUER}/authorize`,
         token_endpoint: `${ISSUER}/token`,
         registration_endpoint: `${ISSUER}/register`,
+        ...(revokes(host) ? { revocation_endpoint: `${ISSUER}/revoke` } : {}),
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         code_challenge_methods_supported: ["S256"],
@@ -88,24 +98,33 @@ export async function mockConnections(req: IncomingMessage, res: ServerResponse,
       const form = new URLSearchParams(raw);
       if (form.get("grant_type") === "refresh_token") {
         if (!refresh.delete(form.get("refresh_token") ?? "")) return reply(res, 400, { error: "invalid_grant" }), true;
-        reply(res, 200, issue());
+        reply(res, 200, issue(host));
       } else {
         const c = codes.get(form.get("code") ?? "");
         codes.delete(form.get("code") ?? "");
         const challenge = createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url");
         if (!c || c.client !== form.get("client_id") || c.redirect !== form.get("redirect_uri") || c.challenge !== challenge) return reply(res, 400, { error: "invalid_grant" }), true;
-        reply(res, 200, issue());
+        reply(res, 200, issue(host));
       }
+    } else if (path === "/revoke" && req.method === "POST" && revokes(host)) {
+      const form = new URLSearchParams(raw);
+      const token = form.get("token") ?? "";
+      // Both deletes run: a token is one or the other.
+      const live = [access.delete(token), refresh.delete(token)].some(Boolean);
+      revocations.push({ host, token, hint: form.get("token_type_hint"), client: form.get("client_id"), live });
+      reply(res, 200, {});
     } else reply(res, 404, { error: "not_found" });
     return true;
   }
+  const RESOURCE = host;
+  const ISSUER = `https://${authOf(host) ?? ""}`;
 
   if (path.startsWith("/.well-known/")) {
-    if (host === RESOURCE && path.startsWith("/.well-known/oauth-protected-resource")) reply(res, 200, { resource: `https://${RESOURCE}/mcp`, authorization_servers: [ISSUER] });
+    if (authOf(host) && path.startsWith("/.well-known/oauth-protected-resource")) reply(res, 200, { resource: `https://${RESOURCE}/mcp`, authorization_servers: [ISSUER] });
     else reply(res, 404, { error: "not_found" });
     return true;
   }
-  if (host === RESOURCE && !(authorization?.startsWith("Bearer ") && access.has(authorization.slice(7)))) {
+  if (authOf(host) && !(authorization?.startsWith("Bearer ") && access.has(authorization.slice(7)))) {
     return reply(res, 401, { error: "invalid_token" }, { "www-authenticate": `Bearer resource_metadata="https://${RESOURCE}/.well-known/oauth-protected-resource"` }), true;
   }
   if (path === "/redirect") {

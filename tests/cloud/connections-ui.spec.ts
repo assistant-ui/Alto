@@ -3,6 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { clickApp, dropFile, signInToCloud } from "../e2e/helpers";
 import { MOCK, makeApp, newSigner, probePage } from "./apps";
+import { Frame, Shell } from "./client";
 
 const uniq = () => Math.random().toString(36).slice(2, 10);
 
@@ -98,4 +99,50 @@ test("a server that signs people in: appOS's dialog opens its sign-in in a windo
   const answer = await fromFrame(page, "o-2", { op: "fetch", connection: added.connection.id, request: { url, method: "POST", body: "{}" } });
   expect(answer.answer.status).toBe(200);
   expect(JSON.stringify([added, answer])).not.toMatch(/mcp_[ar]t_/);
+});
+
+test("a file's owner sees in Settings a connection an editor added for it, and takes it off the file", { tag: "@e2e" }, async ({ page }) => {
+  test.setTimeout(120_000);
+  const me = `simon-${uniq()}`;
+  const editorName = `ed-${uniq()}`;
+  const host = `shared-${uniq()}.connections.test`;
+  const url = `https://${host}/keyed`;
+  const backend = `
+import { DurableObject } from "cloudflare:workers";
+export class Probe extends DurableObject {
+  async fetch(request) {
+    const u = new URL(request.url);
+    try {
+      const res = await this.env.appos.connections.fetch(u.searchParams.get("id"), u.searchParams.get("url"));
+      return Response.json({ status: res.status });
+    } catch (e) {
+      return Response.json({ code: e.code });
+    }
+  }
+}
+`;
+  const app = await makeApp({ signer: await newSigner(), version: "1.0.0", name: "Tools", backend, appos: { connections: { custom: true } } });
+  // The owner's file, an editor on it, and the editor's connection for it.
+  const owner = await Shell.as(me);
+  const frame = await Frame.open(owner, app, "1.0.0");
+  const file = await frame.liveWorker();
+  const json = { "content-type": "application/json" };
+  expect((await frame.json(`${file}/_members`, { method: "POST", headers: json, body: JSON.stringify({ user: editorName, role: "editor" }) })).status).toBe(200);
+  const editor = await Shell.as(editorName);
+  const made = await editor.fetch("/api/cloud/connections/custom", { method: "POST", headers: json, body: JSON.stringify({ app: app.did, liveWorker: file.slice("/actor/".length), url, label: "Ed's CRM", key: `eds-${uniq()}` }) });
+  const { id } = (await made.json()) as { id: string };
+  const use = async () => (await frame.json(`${file}/x?id=${id}&url=${encodeURIComponent(url)}`)).body;
+  expect(await use()).toEqual({ status: 200 });
+
+  await signInToCloud(page, me);
+  await page.goto("/settings");
+  const row = page.getByTestId("shared-connection");
+  await expect(row).toContainText("Ed's CRM");
+  await expect(row).toContainText(`${host}, for a file of`);
+  await expect(page.getByTestId("connection")).toHaveCount(0);
+  if (process.env.APPOS_SHOTS) await page.getByRole("region", { name: "Connections" }).screenshot({ path: `${process.env.APPOS_SHOTS}/connections-shared.png` });
+  await row.getByRole("button", { name: "Remove" }).click();
+  await expect(row).toHaveCount(0);
+  expect(await use()).toEqual({ code: "not-found" });
+  expect(((await (await editor.fetch("/api/cloud/connections")).json()) as { custom: unknown[] }).custom).toEqual([]);
 });

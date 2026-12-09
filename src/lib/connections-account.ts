@@ -40,9 +40,21 @@ export interface CustomConnection {
   at: number;
 }
 
+/** A connection somebody else added for a file of this person's: theirs to take off the file, never to use elsewhere. */
+export interface SharedConnection {
+  id: string;
+  label: string;
+  url: string;
+  app: string;
+  liveWorker: string;
+  by: string;
+  at: number;
+}
+
 export interface CloudConnections {
   providers: Record<string, CloudProvider>;
   custom: CustomConnection[];
+  shared: SharedConnection[];
 }
 
 export class ConnectionError extends Error {
@@ -141,7 +153,7 @@ export async function connectionList(did: string, declared: ConnectionsInfo | un
   return (await post<{ connections: ConnectionInfo[] }>("/list", { app: did, declared: declared ?? {} })).connections;
 }
 
-/** Removes a custom connection: from Settings, any of the person's; from an app's page (`app`), one added for that app. */
+/** Removes a custom connection: from Settings, any of the person's, or one somebody else added for a file of theirs; from an app's page (`app`), one added for that app. */
 export async function removeConnection(id: string, app?: string): Promise<boolean> {
   const res = await call(`/custom/${encodeURIComponent(id)}${app ? `?app=${encodeURIComponent(app)}` : ""}`, { method: "DELETE" });
   if (!res.ok) throw await failure(res);

@@ -25,6 +25,7 @@ import {
   startConnect,
   type CloudProvider,
   type CustomConnection,
+  type SharedConnection,
 } from "../lib/connections-account";
 import { stopVoice } from "../lib/capabilities/voice";
 
@@ -206,11 +207,19 @@ function ConnectionsSection() {
   const account = useAccount();
   const signedIn = account.status === "signed-in";
   const [custom, setCustom] = useState<CustomConnection[]>([]);
+  const [shared, setShared] = useState<SharedConnection[]>([]);
   const [apps, setApps] = useState<AppSummary[]>([]);
   const [error, setError] = useState<string>();
   useEffect(() => {
-    if (!signedIn) return setCustom([]);
-    const load = () => void loadCloudConnections().then((c) => setCustom(c?.custom ?? []));
+    if (!signedIn) {
+      setShared([]);
+      return setCustom([]);
+    }
+    const load = () =>
+      void loadCloudConnections().then((c) => {
+        setCustom(c?.custom ?? []);
+        setShared(c?.shared ?? []);
+      });
     load();
     return onCloudConnectionsChanged(load);
   }, [signedIn]);
@@ -219,7 +228,9 @@ function ConnectionsSection() {
     load();
     return onAppsChanged(load);
   }, []);
-  if (!signedIn || custom.length === 0) return null;
+  if (!signedIn || custom.length + shared.length === 0) return null;
+  const appName = (did: string) => apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed";
+  const remove = (id: string) => void removeConnection(id).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
   return (
     <section aria-labelledby="connections">
@@ -228,9 +239,20 @@ function ConnectionsSection() {
       {custom.map((c) => (
         <div key={c.id} className="settings-row" data-testid="connection">
           <span>
-            {c.label} <span className="settings-hint">{new URL(c.url).hostname}, {how[c.auth]}, for {apps.find((a) => a.bundleId === c.app)?.name ?? "an app no longer installed"}</span>
+            {c.label} <span className="settings-hint">{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
           </span>
-          <button type="button" className="ghost" onClick={() => void removeConnection(c.id).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
+          <button type="button" className="ghost" onClick={() => remove(c.id)}>
+            Remove
+          </button>
+        </div>
+      ))}
+      {shared.length > 0 && <p className="settings-hint">Added by people you share a file with, for that file. The key or sign-in is theirs. Remove takes it off your file.</p>}
+      {shared.map((c) => (
+        <div key={c.id} className="settings-row" data-testid="shared-connection">
+          <span>
+            {c.label} <span className="settings-hint">{new URL(c.url).hostname}, for a file of {appName(c.app)}, added by an editor</span>
+          </span>
+          <button type="button" className="ghost" onClick={() => remove(c.id)}>
             Remove
           </button>
         </div>

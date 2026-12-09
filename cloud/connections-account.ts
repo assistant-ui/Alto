@@ -85,9 +85,32 @@ export interface CustomSummary {
   at: number;
 }
 
+/**
+ * A custom connection someone else added for a file of this person's: the file's owner sees it in Settings and can
+ * take it off the file. The credential is the other person's, in their account.
+ */
+export interface SharedSummary {
+  id: string;
+  label: string;
+  url: string;
+  app: string;
+  liveWorker: string;
+  /** Who added it (a user id). */
+  by: string;
+  at: number;
+}
+
+/** How long a server gets to answer one token's revocation. */
+const REVOKE_MS = 10_000;
+
+/** The most connections of other people's an account lists for its files. */
+const MAX_SHARED = 1000;
+
 export interface ConnectionsSummary {
   providers: Record<string, ProviderSummary>;
   custom: CustomSummary[];
+  /** Connections other people added for files this person owns. */
+  shared: SharedSummary[];
 }
 
 /** What one call of an app's carries besides the request. */
@@ -241,7 +264,27 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return {
       providers: Object.fromEntries(Object.values(PROVIDERS).map((p) => [p.id, this.#providerSummary(p)])),
       custom: Object.values(this.#custom()).map(({ secret: _s, host: _h, ...shown }) => shown),
+      shared: Object.values(this.#shared()),
     };
+  }
+
+  #shared() {
+    return this.#kv.get<Record<string, SharedSummary>>("shared") ?? {};
+  }
+
+  /** Someone added a connection for a file of this person's (AppRunner platformConnectionBind): Settings lists it. */
+  noteShared(entry: SharedSummary) {
+    const all = this.#shared();
+    if (!all[entry.id] && Object.keys(all).length >= MAX_SHARED) return;
+    this.#kv.put("shared", { ...all, [entry.id]: entry });
+  }
+
+  /** That connection is off the file (removed, or its adder lost their role there). */
+  forgetShared(id: string) {
+    const all = this.#shared();
+    if (!all[id]) return;
+    delete all[id];
+    this.#kv.put("shared", all);
   }
 
   /** Starts a sign-in: the provider's authorize URL, with a state only this user's finishConnect() accepts, once, for 10 minutes. */
@@ -508,16 +551,53 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
   }
 
   /**
-   * Removes a custom connection: its key or tokens are gone from here, so its next call fails "not-found". From an
-   * app's page (`app` given) only one added for that app goes.
+   * Removes a custom connection: its key or tokens are gone from here, so its next call fails "not-found", and a
+   * sign-in's tokens are ended at the server that issued them (#revoke). From an app's page (`app` given) only one
+   * added for that app goes; from a file (`liveWorker` given too) only one added for that file.
    */
-  removeCustom(id: string, app?: string): { removed: boolean; app?: string; liveWorker?: string } {
+  async removeCustom(id: string, app?: string, liveWorker?: string): Promise<{ removed: boolean; app?: string; liveWorker?: string }> {
     const all = this.#custom();
     const row = all[id];
-    if (!row || (app !== undefined && row.app !== app)) return { removed: false };
+    if (!row || (app !== undefined && row.app !== app) || (liveWorker !== undefined && row.liveWorker !== liveWorker)) return { removed: false };
     delete all[id];
     this.#kv.put("custom", all);
+    if (row.auth === "oauth" && row.secret) {
+      // A refresh under way finishes first, so the tokens it gets are ended too (it finds the row gone).
+      const late = await this.#refreshing.get(id)?.catch(() => undefined);
+      const secret = await this.#open(`${CUSTOM}:${id}`, row.secret).then((plain) => JSON.parse(plain) as OAuthSecret, () => undefined);
+      if (secret) await this.#revoke(secret, late ?? secret.tokens);
+    }
     return { removed: true, app: row.app, ...(row.liveWorker ? { liveWorker: row.liveWorker } : {}) };
+  }
+
+  /**
+   * Ends a sign-in's tokens where they were issued (RFC 7009): the refresh token, then the access token, posted to the
+   * authorization server's revocation_endpoint as the public client that got them. Best effort: a server that names
+   * no such endpoint, doesn't answer in 10 seconds or refuses keeps its tokens until they run out by themselves;
+   * appOS has deleted its copies either way.
+   */
+  async #revoke(secret: OAuthSecret, tokens: Tokens): Promise<void> {
+    const endpoint = secret.metadata?.revocation_endpoint;
+    const client = secret.client.client_id;
+    if (typeof endpoint !== "string" || !URL.canParse(endpoint) || typeof client !== "string") return;
+    const hints: [string, string | undefined][] = [
+      ["refresh_token", tokens.refresh],
+      ["access_token", tokens.access],
+    ];
+    for (const [hint, token] of hints) {
+      if (!token) continue;
+      try {
+        const res = await this.#egress(new URL(endpoint), {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+          body: new URLSearchParams({ token, token_type_hint: hint, client_id: client }).toString(),
+          signal: AbortSignal.timeout(REVOKE_MS),
+        });
+        await res.body?.cancel().catch(() => {});
+      } catch {
+        // Best effort: the next token still gets its try.
+      }
+    }
   }
 
   /** A custom connection's access token, refreshed first when it is near its end (or when the server said 401: `force`). */
@@ -550,7 +630,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
         }
         const tokens = tokensOf(got);
         const all = this.#custom();
-        // Removed meanwhile: its new tokens are kept nowhere.
+        // Removed meanwhile: its new tokens are kept nowhere, and removeCustom, which waits for this, ends them.
         if (all[row.id]) {
           all[row.id] = { ...all[row.id]!, secret: await this.#seal(`${CUSTOM}:${row.id}`, JSON.stringify({ ...secret, tokens })) };
           this.#kv.put("custom", all);

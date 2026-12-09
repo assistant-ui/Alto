@@ -91,8 +91,6 @@ export interface ManifestInfo {
    * scopes ("read", and "write" for an app that changes things). `custom`: servers the person chooses.
    */
   connections?: ConnectionsInfo;
-  /** @deprecated The same as `connections.github`: appos.github is how a manifest spelled it before appos.connections. */
-  github?: GithubInfo;
   /** appos.actors as the code to run (module and classes), when well formed. */
   backend?: BackendInfo;
   /** appos.actors. */
@@ -405,7 +403,6 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
       if (embeddable) out.embeddable = embeddable;
       const connections = parseConnections(m.appos.connections, m.appos.github);
       if (connections) out.connections = connections;
-      if (connections?.github) out.github = connections.github;
     }
     if (m.version !== undefined) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
     const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";

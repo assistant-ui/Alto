@@ -99,7 +99,7 @@ import { BLOB_LIMITS, BlobError, Blobs, type BlobObjects, type BlobRoom } from "
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
 import { isAiKey } from "./ai-keys";
-import { ConnectionsAccount, parseConnectionPolicy, type ConnectionPolicy, type CustomInput, type CustomSummary } from "./connections-account";
+import { ConnectionsAccount, parseConnectionPolicy, type ConnectionPolicy, type ConnectionsSummary, type CustomInput, type CustomSummary } from "./connections-account";
 import { CUSTOM_ID, CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "./connections";
 import { providerOf } from "./providers";
 import { connectionsOf, parseConnections } from "../src/lib/swbn/manifest";
@@ -1838,6 +1838,9 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Deletes this LiveWorker and its data for good: Trash after 30 days, or Delete now. */
   async platformPurge() {
+    // The connections added for it go with it: each adder's account forgets its key or ends its sign-in.
+    const purged = this.#meta();
+    if (purged) await this.#dropConnections(purged, Object.keys(this.#boundConnections())).catch((e) => log("connections-drop-error", { message: e instanceof Error ? e.message : String(e) }));
     // Its files go with it (best effort: a bucket that doesn't answer must not keep the LiveWorker alive).
     if (this.env.BLOBS && this.#meta()) await this.#blobs().then((b) => b.clear()).catch((e) => log("blobs-clear-error", { message: e instanceof Error ? e.message : String(e) }));
     this.#blobStore = undefined;
@@ -2454,6 +2457,9 @@ export class AppRunner extends DurableObject<Env> {
     this.#kv.put("grant-via", vias);
     if ((role !== null || was) && !this.#ever()[user]) this.#kv.put("ever", { ...this.#ever(), [user]: Date.now() });
     await this.#store(meta.app).setGrant(meta.className, meta.name, user, role);
+    // No longer an editor: the connections they added for the file come off it now (#connectionsNow checks again
+    // on every use).
+    if (role !== "editor") await this.#sweepConnections(meta);
     // So the file is in their files on every device from now on (ShellEntry GET /actors), opened or not.
     if (role !== null && !was) await this.ctx.exports.Inbox.getByName(user).noteApp(meta.app);
     const rev = this.#bump();
@@ -2856,19 +2862,78 @@ export class AppRunner extends DurableObject<Env> {
     return ticket;
   }
 
-  /** The custom connections added for this file: each one's id, and whose it is. Their accounts decide every call. */
+  /**
+   * The custom connections added for this file: each one's id, and who added it. Their accounts decide every call,
+   * and the file asks only while whoever added one is still its owner or an editor (#connectionsNow).
+   */
   #boundConnections() {
     return this.#kv.get<Record<string, string>>("connections") ?? {};
   }
 
+  #connectionsAccount(user: string) {
+    return this.ctx.exports.GithubAccount.getByName(user);
+  }
+
+  /**
+   * The bound connections the file may use now: those whose adder is its owner or an editor at this moment. The role
+   * is read on every use, not kept from when the connection was added, and never while the file is in Trash. The
+   * others are taken off (#dropConnections), in case the sweep when their adder's role changed didn't finish.
+   */
+  #connectionsNow(meta: Meta): Record<string, string> {
+    const bound = this.#boundConnections();
+    const ok = (user: string) => {
+      const role = this.#roleNow(user);
+      return role === "owner" || role === "editor";
+    };
+    const now = Object.fromEntries(Object.entries(bound).filter(([, user]) => meta.deleted === undefined && ok(user)));
+    const stale = Object.keys(bound).filter((id) => !ok(bound[id]!));
+    if (stale.length) this.ctx.waitUntil(this.#dropConnections(meta, stale));
+    return now;
+  }
+
+  /**
+   * Takes connections off the file for good: the file forgets each id first, then its adder's account forgets the
+   * key or sign-in (ending a sign-in at its server), and the owner's Settings stops listing it.
+   */
+  async #dropConnections(meta: Meta, ids: string[]) {
+    const all = this.#boundConnections();
+    const gone = ids.filter((id) => Object.hasOwn(all, id)).map((id) => [id, all[id]!] as const);
+    if (!gone.length) return;
+    for (const [id] of gone) delete all[id];
+    this.#kv.put("connections", all);
+    const liveWorker = this.#id(meta);
+    await Promise.all(
+      gone.flatMap(([id, user]) => [
+        this.#connectionsAccount(user).removeCustom(id, meta.app, liveWorker).catch(() => {}),
+        ...(user === meta.owner ? [] : [this.#connectionsAccount(meta.owner).forgetShared(id).catch(() => {})]),
+      ]),
+    );
+    log("connection-dropped", { app: meta.app, count: gone.length });
+  }
+
+  /** Someone's role here changed or ended: the connections they added go with their write access. */
+  async #sweepConnections(meta: Meta) {
+    const bound = this.#boundConnections();
+    const stale = Object.keys(bound).filter((id) => {
+      const role = this.#roleNow(bound[id]!);
+      return role !== "owner" && role !== "editor";
+    });
+    await this.#dropConnections(meta, stale);
+  }
+
   /**
    * A custom connection `user` added for this file (the shell's POST /connections/custom): kept here by id, so the
-   * file's LiveWorker can use it whoever it serves. Only for a file of `app` that `user` may write to.
+   * file's LiveWorker can use it whoever it serves, while `user` stays its owner or an editor. Only for a file of
+   * `app` that `user` may write to. The owner's Settings lists one somebody else added.
    */
-  platformConnectionBind(input: { app: string; className: string; user: string; id: string }): { ok: true } | { error: string; message: string } {
+  async platformConnectionBind(input: { app: string; className: string; user: string; id: string; label: string; url: string }): Promise<{ ok: true } | { error: string; message: string }> {
     const no = this.platformConnectionRefusal(input);
     if (no) return no;
+    const meta = this.#meta()!;
     this.#kv.put("connections", { ...this.#boundConnections(), [input.id]: input.user });
+    if (input.user !== meta.owner) {
+      await this.#connectionsAccount(meta.owner).noteShared({ id: input.id, label: input.label, url: input.url, app: meta.app, liveWorker: this.#id(meta), by: input.user, at: Date.now() });
+    }
     return { ok: true };
   }
 
@@ -2881,12 +2946,16 @@ export class AppRunner extends DurableObject<Env> {
     return null;
   }
 
-  /** The connection's owner removed it: the file forgets its id. */
-  platformConnectionUnbind(input: { id: string; user: string }) {
-    const all = this.#boundConnections();
-    if (all[input.id] !== input.user) return;
-    delete all[input.id];
-    this.#kv.put("connections", all);
+  /**
+   * A connection comes off the file: whoever added it removed it (their account already forgot it), or the file's
+   * owner takes off one somebody else added. Answers whether it was on the file and theirs to take off.
+   */
+  async platformConnectionUnbind(input: { id: string; user: string }): Promise<{ removed: boolean }> {
+    const meta = this.#meta();
+    const by = this.#boundConnections()[input.id];
+    if (!meta || by === undefined || (by !== input.user && meta.owner !== input.user)) return { removed: false };
+    await this.#dropConnections(meta, [input.id]);
+    return { removed: true };
   }
 
   /**
@@ -2895,7 +2964,8 @@ export class AppRunner extends DurableObject<Env> {
    *
    * - fetch { id, request }: one call through a connection, made by its owner's account with their credential
    *   (cloud/connections-account.ts). A provider's ("github") is the caller's own, under what they allowed this app.
-   *   A custom one is the one added for this file, whoever it serves now. Answers { ok: { status, headers, body } }
+   *   A custom one is the one added for this file, whoever it serves now, while whoever added it is still the
+   *   file's owner or an editor (#connectionsNow); otherwise "not-found". Answers { ok: { status, headers, body } }
    *   or { refused, message }.
    * - list: the connections fetch would take now.
    * - adopt { url, key, label? }: a key this file already holds becomes its owner's custom connection, for this
@@ -2910,8 +2980,9 @@ export class AppRunner extends DurableObject<Env> {
     const held = typeof ticket === "string" ? this.#callerTickets.get(ticket) : undefined;
     if (!held || held.exp < Date.now()) return refused("no-caller");
     const liveWorker = this.#id(meta);
-    const account = (user: string) => this.ctx.exports.GithubAccount.getByName(user);
-    const bound = this.#boundConnections();
+    const account = (user: string) => this.#connectionsAccount(user);
+    // Read now, on every list, fetch and adopt: a connection whose adder no longer writes to the file isn't there.
+    const bound = this.#connectionsNow(meta);
     const i = (input ?? {}) as { id?: unknown; request?: unknown; url?: unknown; key?: unknown; label?: unknown };
     if (op === "list") {
       const mine: ConnectionInfo[] = await account(held.user).list({ app: meta.app, declared }, "providers");
@@ -2922,11 +2993,12 @@ export class AppRunner extends DurableObject<Env> {
     if (op === "adopt") {
       if (held.user !== meta.owner) return refused("denied", "Only while the file's owner is the caller does a key the file holds become their connection.");
       if (!declared.custom) return refused("not-declared");
+      if (meta.deleted !== undefined) return refused("not-found");
       if (Object.keys(bound).length >= MAX_CUSTOM_PER_FILE) return refused("bad-request", `A file uses at most ${MAX_CUSTOM_PER_FILE} connections.`);
       if (typeof i.url !== "string" || typeof i.key !== "string") return refused("bad-request", "Send { url, key, label? }.");
       const added: CustomSummary | { refused: RefusalCode; message: string } = await account(meta.owner).addCustom(meta.owner, { app: meta.app, liveWorker, url: i.url, ...(typeof i.label === "string" ? { label: i.label } : {}) }, i.key);
       if ("refused" in added) return added;
-      this.#kv.put("connections", { ...bound, [added.id]: meta.owner });
+      this.#kv.put("connections", { ...this.#boundConnections(), [added.id]: meta.owner });
       log("connection-added", { app: meta.app, via: "liveworker" });
       return { id: added.id };
     }
@@ -4748,7 +4820,7 @@ async function connectionsRoute(request: Request, path: string, user: string, en
     if ("refused" in c) return refused(c);
     if (c.liveWorker) {
       const file = runnerOf(c.app, c.liveWorker)!;
-      const bound: { ok: true } | { error: string; message: string } = await file.stub.platformConnectionBind({ app: c.app, className: file.ref.name, user, id: c.id });
+      const bound: { ok: true } | { error: string; message: string } = await file.stub.platformConnectionBind({ app: c.app, className: file.ref.name, user, id: c.id, label: c.label, url: c.url });
       if ("error" in bound) {
         await account.removeCustom(c.id);
         return fail(bound.error, bound.message, 403);
@@ -4806,7 +4878,15 @@ async function connectionsRoute(request: Request, path: string, user: string, en
       const gone: { removed: boolean; app?: string; liveWorker?: string } = await account.removeCustom(id, app);
       if (gone.removed && gone.app && gone.liveWorker) await runnerOf(gone.app, gone.liveWorker)?.stub.platformConnectionUnbind({ id, user }).catch(() => {});
       if (gone.removed) log("connection-removed", { app: gone.app });
-      return json({ removed: gone.removed });
+      if (gone.removed || app !== undefined) return json({ removed: gone.removed });
+      // Not theirs: one somebody else added for a file of theirs, which its owner takes off the file (Settings).
+      const shared = ((await account.summary()) as ConnectionsSummary).shared.find((c) => c.id === id);
+      if (!shared) return json({ removed: false });
+      const off: { removed: boolean } = (await runnerOf(shared.app, shared.liveWorker)?.stub.platformConnectionUnbind({ id, user })) ?? { removed: false };
+      // The file is gone, or no longer lists it: nothing left to show.
+      if (!off.removed) await account.forgetShared(id);
+      else log("connection-removed", { app: shared.app, via: "owner" });
+      return json({ removed: true });
     }
     const m = /^\/connections\/([a-z][a-z0-9-]{0,31})(\/connect|\/apps)?$/.exec(path);
     const provider = m ? providerOf(m[1]!) : undefined;
