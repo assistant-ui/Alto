@@ -1,5 +1,5 @@
 # The appOS libraries (packages/*): appos-client, appos-statewire and appos-ui
-# (the look), which apps import, and appos-host, which a website imports to
+# (the look), which apps import, and @assistant-ui/appos, which a website imports to
 # embed apps.
 packages:
   - "."

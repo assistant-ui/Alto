@@ -1,4 +1,4 @@
-// appos-host from an origin on no list: any https site, or localhost, may
+// @assistant-ui/appos from an origin on no list: any https site, or localhost or 127.0.0.1, may
 // embed (sandbox/src/frame-policy.ts).
 import { expect, test } from "@playwright/test";
 import { signedAiProbe } from "./ai-probe";
@@ -12,7 +12,7 @@ const EMBEDDER = "http://localhost:10199";
 test.use({ launchOptions: { args: ["--disable-features=LocalNetworkAccessChecks"] } });
 
 test("any site can embed: not only appOS's own origins", async ({ page, baseURL }) => {
-  // localhost:10199 is on no list (any https site, or localhost, may
+  // localhost:10199 is on no list (any https site, or localhost or 127.0.0.1, may
   // embed). The page and its modules come from the dev server through the route.
   await page.route(`${EMBEDDER}/**`, async (route) => {
     const u = new URL(route.request().url());

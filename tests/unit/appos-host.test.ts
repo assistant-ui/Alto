@@ -1,4 +1,4 @@
-// appos-host: the AI wire between an embedded app, the host page and the
+// @assistant-ui/appos: the AI wire between an embedded app, the host page and the
 // host's gateway, and the bundle checks the host runs before booting.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

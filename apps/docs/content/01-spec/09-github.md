@@ -89,5 +89,5 @@ Settings → GitHub:
 ## Not yet
 
 - Writes: appOS's GitHub App is read-only. An app that declares `"write"` is asked as such, and its writes go to GitHub, which refuses them until the App's permissions grow.
-- GitHub on hosts other than the cloud, and in embeds (appos-host).
+- GitHub on hosts other than the cloud, and in embeds (@assistant-ui/appos).
 - Several GitHub accounts per user.

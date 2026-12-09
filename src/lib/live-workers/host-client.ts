@@ -108,7 +108,7 @@ export const DISCOVERY_PATH = "/.well-known/oauth-authorization-server";
 export const APP_HEADER = "x-appos-app";
 
 export interface HostConfig {
-  /** The host's origin, https (http only for localhost). */
+  /** The host's origin, https (http only for localhost or 127.0.0.1). */
   url: string;
   /** This shell's host token. */
   token: string;
@@ -130,7 +130,7 @@ export class HostError extends Error {
   }
 }
 
-/** A host URL the shell may add: https, or http on localhost. Its origin, or undefined. */
+/** A host URL the shell may add: https, or http on localhost or 127.0.0.1. Its origin, or undefined. */
 export function hostOrigin(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   let url: URL;
@@ -280,7 +280,7 @@ export function authorizeUrl(
   p: { clientId: string; redirectUri: string; challenge: string; state: string; loginHint?: string },
 ): string {
   const url = sameOrigin(signIn.authorizationEndpoint, hostOrigin(signIn.origin) ?? "-");
-  if (!url) throw new Error("A host signs in on its own https origin (or http on localhost).");
+  if (!url) throw new Error("A host signs in on its own https origin (or http on localhost or 127.0.0.1).");
   const u = new URL(url);
   const q = {
     response_type: "code",
@@ -328,7 +328,7 @@ export async function redeemCode(
   doFetch: typeof fetch = fetch,
 ): Promise<{ token: string; account?: HostAccount }> {
   const origin = hostOrigin(host);
-  if (!origin) throw new Error("A host is https (or http on localhost).");
+  if (!origin) throw new Error("A host is https (or http on localhost or 127.0.0.1).");
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code: p.code,
@@ -442,7 +442,7 @@ export class LiveWorkerHostClient implements LiveWorkerHost {
 
   constructor(config: HostConfig, deps: HostDeps = {}) {
     const origin = hostOrigin(config.url);
-    if (!origin) throw new Error("A host is https (or http on localhost).");
+    if (!origin) throw new Error("A host is https (or http on localhost or 127.0.0.1).");
     if (!isHostToken(config.token)) throw new Error("That is not a host token.");
     this.#origin = origin;
     this.id = new URL(origin).host;

@@ -1,7 +1,7 @@
 // Keepalive requests, which outlive their page, within the page's budget for them: fetch fails a keepalive request
 // when the bodies of the page's keepalive requests in flight would pass 64 KiB with it (Fetch Standard, 4.6
 // "HTTP-network-or-cache fetch", step 10). Chromium and WebKit both do (tests/e2e/error-report-close.spec.ts). The
-// budget is the whole page's: a site that embeds apps (appos-host) spends it with its own sendBeacon and keepalive
+// budget is the whole page's: a site that embeds apps (@assistant-ui/appos) spends it with its own sendBeacon and keepalive
 // fetches, which this count can't see, so the embed resends a refused one itself (packages/appos-host/src/embed.ts).
 
 /** The page's keepalive budget: body bytes in flight together. */

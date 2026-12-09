@@ -1,4 +1,4 @@
-// appos-host's forwardErrors (packages/appos-host/src/embed.ts, AUI-757): an embedded app's error reports reach the
+// @assistant-ui/appos's forwardErrors (packages/appos-host/src/embed.ts, AUI-757): an embedded app's error reports reach the
 // URL the site gave, as appOS's shell sends its own (src/lib/error-reports.ts): after the wait, and when the page
 // closes or navigates away. A real page and a real server, in Chromium and in WebKit (the "webkit" project): WebKit
 // drops a fetch that starts after an await in pagehide, and a request is seen here only if it left the page. The

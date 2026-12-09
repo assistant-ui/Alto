@@ -41,7 +41,7 @@ test("an app opens a sign-in page with Cross-Origin-Opener-Policy through the sh
   await expect(frame.locator("#reply")).toHaveText("ok ");
   await popup.close();
 
-  // Anything but https (or http on localhost) is refused.
+  // Anything but https (or http on localhost, 127.0.0.1 or [::1]) is refused.
   await frame.locator("#bad").click();
   await expect(frame.locator("#reply")).toHaveText("ok bad-request ");
 });

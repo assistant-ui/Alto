@@ -56,7 +56,7 @@ fetch(request, env) ── outbound ──▶ Gateway (the app's appos.network, 
 - **Limits:** 5 s CPU and 50 subrequests a request, 1 MB request bodies, a 4 MB module.
 - **Loading:** each route's module loads on the route's first request. One that throws while loading answers 500 on each request to its route; the other routes still answer.
 - **The service worker** hands every request for a declared route (any method, not navigations) to the page that made it, over a MessagePort, and streams the answer back. A GET or HEAD for a path the bundle has a file at gets the file, as in `next start`: a catch-all route (`app/[...path]/route.js`) leaves `public/` files and `/_next/static/` to the bundle. The Next.js client's `fetch` needs no change, and nothing patches `fetch` for routes.
-- **Fallback: no cloud.** Signed out, outside appOS, or embedded by another site (appos-host), the page shim runs the same module in the page, in the app's origin. That is v1's mode. Server secrets aren't there.
+- **Fallback: no cloud.** Signed out, outside appOS, or embedded by another site (@assistant-ui/appos), the page shim runs the same module in the page, in the app's origin. That is v1's mode. Server secrets aren't there.
 
 ## AI: plain model strings
 

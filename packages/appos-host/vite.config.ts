@@ -1,4 +1,4 @@
-// Builds dist/ (`pnpm host:build`): appos-host imports appOS's own src/lib
+// Builds dist/ (`pnpm host:build`): @assistant-ui/appos imports appOS's own src/lib
 // (bundle verification, identity, packing), so the published package carries
 // a bundle of it. dist/ is a build output: npm Publish builds it before it
 // packs, and the appOS CLI builds it before a Next.js build.

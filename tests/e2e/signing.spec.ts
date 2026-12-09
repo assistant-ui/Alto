@@ -98,7 +98,7 @@ test("an app shows, verified, when the shell reads its appos:loaded late", async
 });
 
 test("a parent that doesn't ask for appos:loaded:reply (no ack) gets the app without waiting for one", async ({ page }) => {
-  // Sites on an appos-host from before the reply never send one: their apps must not wait the boot page's 1 s.
+  // Sites on an @assistant-ui/appos version from before the reply never send one: their apps must not wait the boot page's 1 s.
   await page.goto("/dev");
   const signer = await newSigner();
   const did = didKeyFor(signer.key.raw);

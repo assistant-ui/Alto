@@ -74,7 +74,7 @@ export class EmbedError extends Error {
 export interface EmbedOptions {
   /**
    * The bundle: a signed .swbn (a URL or its bytes), or an unsigned .wbn at
-   * a URL on this page's own origin, https or http on localhost.
+   * a URL on this page's own origin, https or http on localhost or 127.0.0.1.
    */
   src: string | URL | ArrayBuffer | Uint8Array;
   services?: Services;
@@ -119,7 +119,7 @@ export interface EmbedOptions {
    * shared with the page's own sendBeacon and keepalive fetches, has room; otherwise, or when one fails, as plain
    * requests, which a closing page may lose. A batch whose answer was lost after it arrived may arrive twice.
    * Missing: nothing is sent.
-   * `readErrorReports` (appos-host/server) checks a body.
+   * `readErrorReports` (@assistant-ui/appos/server) checks a body.
    */
   forwardErrors?: string | URL;
 }
@@ -187,7 +187,7 @@ export async function loadBundle(src: EmbedOptions["src"], signal?: AbortSignal)
   if (!isSigned(view)) {
     if (!isWebBundle(view)) throw new EmbedError("not-a-bundle", "Not an app bundle (.wbn or .swbn).");
     const id = url ? bundleUrlId(url) : undefined;
-    if (!url || !id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost).");
+    if (!url || !id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost or 127.0.0.1).");
     if (new URL(id).origin !== location.origin) {
       throw new EmbedError("unsigned", `An unsigned bundle must come from this site (${location.origin}). Sign it (appos sign) to embed it from ${new URL(id).origin}.`);
     }

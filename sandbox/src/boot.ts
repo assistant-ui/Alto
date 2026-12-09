@@ -55,8 +55,8 @@ import { bundleUrl, cacheStorageBytes, WorkerSource } from "./range";
 //                     this origin's label must be labelForUrl(url); then the
 //                     service worker serves that server's paths
 //   parent -> boot    appos:load-url { bundle, url, hash, path? }  an unsigned
-//                     .wbn (appos-host embeds): `url` must be on the parent's
-//                     own origin, https (or http on localhost), and this
+//                     .wbn (@assistant-ui/appos embeds): `url` must be on the parent's
+//                     own origin, https (or http on localhost or 127.0.0.1), and this
 //                     origin's label labelForUrl(url). Whoever controls that
 //                     URL controls the app. appos:open finds it again by hash.
 //   parent -> boot    appos:load-range { url, hash?, path?, takeover?, ack? }
@@ -162,7 +162,7 @@ async function navigate(origin: string, loaded: Loaded, path: string | undefined
 /** An unsigned bundle at `url` may run here for `parent`: its own origin, and this origin's label. */
 async function urlBundleAllowed(url: unknown, parent: string): Promise<string> {
   const id = bundleUrlId(url);
-  if (!id || id !== url) throw new Error("An unsigned bundle needs an https URL (or http on localhost), with no query.");
+  if (!id || id !== url) throw new Error("An unsigned bundle needs an https URL (or http on localhost or 127.0.0.1), with no query.");
   const from = new URL(id).origin;
   if (from !== parent) throw new Error(`An unsigned bundle must come from the embedding site's own origin (${parent}), not ${from}.`);
   if (!label || label !== (await labelForUrl(id))) throw new Error(`${location.host} is not the origin of ${id}.`);
@@ -556,7 +556,7 @@ if (!parent) {
   say("This sandbox only runs apps opened from appOS or embedded in a site.");
 } else if (!("trusted" in parent)) {
   say(parent.refused);
-  // Tell the page why, so it can show it (appos-host does).
+  // Tell the page why, so it can show it (@assistant-ui/appos does).
   if (parent.origin) window.parent.postMessage({ type: "appos:error", message: parent.refused, code: "refused-parent" }, parent.origin);
 } else if (!label) {
   say("This origin does not belong to an app.");

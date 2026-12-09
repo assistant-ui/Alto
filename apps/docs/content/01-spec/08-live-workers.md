@@ -79,7 +79,7 @@ A host other than the cloud is its own OAuth authorization server. Any shell con
   }
   ```
 
-- **Finding a host's sign-in.** Manage accounts → Add account → Custom…, with the host's address (`home.example.com`, or `you@home.example.com` like an email address: the part after the @ is the host, and the whole is sent as `login_hint`). https only (http only on localhost), no credentials in the URL. The shell reads the host's authorization server metadata (RFC 8414), with no credentials and no redirects:
+- **Finding a host's sign-in.** Manage accounts → Add account → Custom…, with the host's address (`home.example.com`, or `you@home.example.com` like an email address: the part after the @ is the host, and the whole is sent as `login_hint`). https only (http only on `localhost` or `127.0.0.1`), no credentials in the URL. The shell reads the host's authorization server metadata (RFC 8414), with no credentials and no redirects:
 
   ```json
   GET https://home.example.com/.well-known/oauth-authorization-server

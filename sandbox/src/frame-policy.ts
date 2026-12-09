@@ -2,8 +2,8 @@
 //
 //   shells     appOS itself (ALLOWED_PARENTS in config.ts): the whole protocol,
 //              including updates, apps from a URL, erase and takeover.
-//   embedders  any other https site, or http on localhost for dev
-//              (appos-host): open and load a bundle, nothing else.
+//   embedders  any other https site, or http on localhost or 127.0.0.1 for
+//              dev (@assistant-ui/appos): open and load a bundle, nothing else.
 //
 // What keeps an app's data safe is not the parent's identity: a parent can
 // only run what the app's keys signed (or, unsigned, what its own URL
@@ -65,7 +65,7 @@ export function frameParent(
     return { refused: "This browser doesn't show a frame's ancestors (location.ancestorOrigins), so it can't run embedded appOS apps yet.", origin };
   }
   if (!chain.every(isEmbedder)) {
-    return { refused: `${origin} can't embed appOS apps here: every page around the app must be an https site (or localhost), and not appOS.`, origin };
+    return { refused: `${origin} can't embed appOS apps here: every page around the app must be an https site (or http on localhost or 127.0.0.1), and not appOS.`, origin };
   }
   return { origin, trusted: false };
 }

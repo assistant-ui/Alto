@@ -14,7 +14,7 @@ describe("frameParent", () => {
     expect(decide(undefined, "http://localhost:10031/apps/x")).toEqual({ origin: "http://localhost:10031", trusted: true });
   });
 
-  it("lets any https site, or localhost, embed", () => {
+  it("lets any https site, or localhost or 127.0.0.1, embed", () => {
     expect(decide(["https://docs.example.com"])).toEqual({ origin: "https://docs.example.com", trusted: false });
     expect(decide(["https://mac-mini.taile68139.ts.net:10090"])).toMatchObject({ trusted: false });
     expect(decide(["http://localhost:10081"])).toMatchObject({ trusted: false });

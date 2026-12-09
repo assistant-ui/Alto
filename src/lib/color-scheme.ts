@@ -1,5 +1,5 @@
 // Light or dark: the one style hint a shell (appOS's dashboard, or a site
-// embedding an app with appos-host) passes to the apps it frames.
+// embedding an app with @assistant-ui/appos) passes to the apps it frames.
 //
 // Two channels, both set by the shell for each frame:
 //   - CSS `color-scheme` on the iframe element. WebKit maps it onto the

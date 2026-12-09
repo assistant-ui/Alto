@@ -1,4 +1,4 @@
-// appos-host/next: route matching and the server module for Next.js route
+// @assistant-ui/appos/next: route matching and the server module for Next.js route
 // handlers (docs/nextjs.md). "next build with appOS's adapter" runs a real
 // `next build`; the packed app runs in tests/e2e/next.spec.ts.
 import { spawn, spawnSync } from "node:child_process";

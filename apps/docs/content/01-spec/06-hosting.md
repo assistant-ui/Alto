@@ -20,7 +20,7 @@ pnpm sandbox:deploy
 
 ## Light and dark
 
-- A shell (the dashboard, or a site with `appos-host`) gives each app frame one hint: `light` or `dark`. No colors or fonts.
+- A shell (the dashboard, or a site with `@assistant-ui/appos`) gives each app frame one hint: `light` or `dark`. No colors or fonts.
 - It sets CSS `color-scheme` on the iframe element. WebKit maps that onto the app's `prefers-color-scheme`; Chromium doesn't.
 - It sends `{ type: "appos:color-scheme", scheme }` after `appos:ready`, after each `appos:location`, and on every change. The boot page keeps it in sessionStorage for the app's first paint.
 - The sandbox's script at the top of each app page applies it before the app's scripts run: the `dark` class and `color-scheme` on `<html>`, plus `data-appos-color-scheme`. `<html data-appos-theme="manual">` keeps the class and `color-scheme` off.
@@ -34,7 +34,7 @@ Optional on both sides: an app or a shell that leaves them out works as before (
 - A shell can move an app to a route after boot: `{ type: "appos:navigate", path }`. The sandbox's script does it for every app: `history.pushState`, then `popstate`, so the app's router follows. Only paths on the app's own origin. Nothing happens when the app is already there.
 - `appos.setBadge(count)` asks the shell to show a count on the app's tile or tab; `0` clears it. A shell may ignore it. appOS doesn't show it yet.
 - `await appos.markSpace()`: the CSS px of the shell's own chrome over the start of the app's header, to pad it by. 0 in appOS.
-- `appos.reportError(code, error)` reports an error the app caught and showed (a screen that says something failed). It sends the shell `{ type: "appos:error-report", report: { code, message, route } }`, as the sandbox's script does for uncaught errors: `code` a steady name for what failed (`runs-didnt-load`), `message` the error's first line, `route` the page's path. appOS files it with the host of the file the app has open, or its own log, once per code and message, its repeats as a count. A site that embeds the app with `appos-host` gets it at its `forwardErrors` URL, batched the same way. Never put what people wrote in either. Outside a shell it does nothing.
+- `appos.reportError(code, error)` reports an error the app caught and showed (a screen that says something failed). It sends the shell `{ type: "appos:error-report", report: { code, message, route } }`, as the sandbox's script does for uncaught errors: `code` a steady name for what failed (`runs-didnt-load`), `message` the error's first line, `route` the page's path. appOS files it with the host of the file the app has open, or its own log, once per code and message, its repeats as a count. A site that embeds the app with `@assistant-ui/appos` gets it at its `forwardErrors` URL, batched the same way. Never put what people wrote in either. Outside a shell it does nothing.
 - A shell can keep its own shortcuts while focus is in the app: the sandbox's script sends `{ type: "appos:key", key, code, meta, ctrl, alt, shift }` for a key with ⌘ or Ctrl held that the app didn't take (`preventDefault()` keeps one the app's). Never plain typing or key repeats. appOS ignores it.
 
 ## Development

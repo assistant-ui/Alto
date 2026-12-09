@@ -1,4 +1,4 @@
-// A website embedding an app with appos-host, for embed.spec.ts. The page
+// A website embedding an app with @assistant-ui/appos, for embed.spec.ts. The page
 // is served by the dev dashboard (an allowed sandbox parent); the query says
 // which bundle, sandbox, default permission and color scheme to use, how
 // the fake AI service answers, (inset) a margin around the app, and

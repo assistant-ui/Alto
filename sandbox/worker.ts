@@ -35,7 +35,7 @@ const PAGE_CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
-  // appOS shells, and any site embedding an app (appos-host). The boot page
+  // appOS shells, and any site embedding an app (@assistant-ui/appos). The boot page
   // checks the rest itself (src/frame-policy.ts): no appOS and no other
   // app among the ancestors of an embed.
   `frame-ancestors ${[...ALLOWED_PARENTS, ...EMBEDDER_SOURCES].join(" ")}`,

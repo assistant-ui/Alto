@@ -10,7 +10,7 @@
 //   appos dev <dir> [--name <slot>] [--url <appos>] [--token <t>] [--no-build] [--no-open]
 //   appos sign <dir|file.wbn> --key <keyfile> [--did <did>] [--out <file.swbn>] [--no-build]
 //   appos pack <dir> [--out <file.wbn>] [--no-build]
-//              an unsigned .wbn, for a site that embeds it (appos-host)
+//              an unsigned .wbn, for a site that embeds it (@assistant-ui/appos)
 //   appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]
 //                 [--keep <n>] [--force] [--no-build]
 //   appos prune <dir|feed.json> --keep <n>
@@ -66,7 +66,7 @@ function usage(code = 1) {
       "  appos resign <file.swbn> --key <keyfile> [--out <file.swbn>]\n" +
       "             sign a published bundle again with the key that signed it, adding its signed file list\n" +
       "  appos pack <dir> [--out <file.wbn>] [--no-build]\n" +
-      "             an unsigned .wbn, for a site that embeds it (appos-host)\n" +
+      "             an unsigned .wbn, for a site that embeds it (@assistant-ui/appos)\n" +
       "  appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]\n" +
       "                [--keep <n>] [--force] [--no-build]\n" +
       "  appos prune <dir|feed.json> --keep <n>\n" +
@@ -142,7 +142,7 @@ function isNext(dir, pkg) {
   return ["next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs"].some((f) => existsSync(join(dir, f))) || !!(pkg?.dependencies?.next ?? pkg?.devDependencies?.next);
 }
 
-/** appos-host's Next.js adapter, built from its source first, so it is never out of date. */
+/** @assistant-ui/appos's Next.js adapter, built from its source first, so it is never out of date. */
 function nextAdapter() {
   run("pnpm", ["host:build"], resolve(here, ".."));
   return resolve(here, "../packages/appos-host/dist/next.js");
