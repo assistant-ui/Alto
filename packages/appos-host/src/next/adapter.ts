@@ -50,15 +50,19 @@ const sibling = (name: "runtime" | "page" | "server") =>
  * esbuild's entry, which bundles the route handlers and the page shim. It is an
  * optional peer dependency of @assistant-ui/appos, used only by this adapter, so
  * a site that only embeds apps doesn't install it. Resolved from this file, as
- * `import "esbuild"` would be; the message says how to add it.
+ * `import "esbuild"` would be. The message's install command names the minor
+ * of the esbuild this package is built and tested with (its package.json's
+ * devDependencies), inside the peer range.
  */
 function esbuildEntry(): string {
   try {
     return createRequire(import.meta.url).resolve("esbuild");
   } catch (error) {
     if ((error as { code?: string }).code !== "MODULE_NOT_FOUND") throw error;
+    const pkg = fileURLToPath(new URL(fromSource ? "../../package.json" : "../package.json", import.meta.url));
+    const tested = (JSON.parse(readFileSync(pkg, "utf8")) as { devDependencies: { esbuild: string } }).devDependencies.esbuild;
     throw new Error(
-      "appOS's Next.js adapter (@assistant-ui/appos/next) needs esbuild, an optional peer dependency, to bundle the app's route handlers. Add it next to @assistant-ui/appos: npm install -D esbuild",
+      `appOS's Next.js adapter (@assistant-ui/appos/next) needs esbuild, an optional peer dependency, to bundle the app's route handlers. Add it next to @assistant-ui/appos: npm install -D esbuild@${tested.split(".").slice(0, 2).join(".")}`,
       { cause: error },
     );
   }

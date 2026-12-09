@@ -72,7 +72,8 @@ pnpm add @assistant-ui/appos
 ```
 
 The Next.js adapter, `@assistant-ui/appos/next`, also needs esbuild, an
-optional peer dependency: `pnpm add -D esbuild`. Embedding apps doesn't, so
+optional peer dependency, in the range package.json's `peerDependencies`
+names (the adapter's error prints the install command). Embedding apps doesn't, so
 a site that only embeds never installs it.
 
 It ships built: the bundle verification and packing code it shares with appOS
