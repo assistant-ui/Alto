@@ -54,7 +54,12 @@ export interface Deployed {
   home?: true;
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
   embeddable?: string[];
-  /** appos.github: the user's GitHub through env.appos.github, with these scopes. A host without the service ignores it. */
+  /**
+   * appos.connections: the person's accounts at other services through env.appos.connections (their GitHub with these
+   * scopes; servers they choose). A host without the service ignores it.
+   */
+  connections?: { github?: { scopes: ("read" | "write")[] }; custom?: true };
+  /** A build deployed before appos.connections kept its GitHub declaration here. */
   github?: { scopes: ("read" | "write")[] };
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;

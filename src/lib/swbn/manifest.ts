@@ -86,9 +86,12 @@ export interface ManifestInfo {
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
   embeddable?: string[];
   /**
-   * appos.github: the app uses the user's GitHub through appOS (01-spec/09-github.md), with these scopes ("read",
-   * and "write" for an app that changes things). appOS holds the token and makes the calls; the app never sees it.
+   * appos.connections: the person's accounts at other services the app uses through appOS (01-spec/10-connections.md),
+   * which holds each credential and makes the calls; the app never sees one. `github`: their GitHub, with these
+   * scopes ("read", and "write" for an app that changes things). `custom`: servers the person chooses.
    */
+  connections?: ConnectionsInfo;
+  /** @deprecated The same as `connections.github`: appos.github is how a manifest spelled it before appos.connections. */
   github?: GithubInfo;
   /** appos.actors as the code to run (module and classes), when well formed. */
   backend?: BackendInfo;
@@ -115,7 +118,7 @@ export interface ManifestInfo {
   backendError?: string;
   /**
    * appos.network: the hosts the LiveWorkers may fetch (https only), "public" for any public host (an app that
-   * fetches URLs its user gives it, such as Switchboard), or "none". Missing means "none": a LiveWorker reaches
+   * fetches URLs its user gives it), or "none". Missing means "none": a LiveWorker reaches
    * nothing it did not declare. The Gateway's rules: cloud/egress.ts.
    */
   network?: "none" | "public" | string[];
@@ -151,6 +154,32 @@ export function parseGithub(v: unknown): GithubInfo | undefined {
   const known = new Set(list.filter((s): s is GithubScope => typeof s === "string" && (GITHUB_SCOPES as readonly string[]).includes(s)));
   if (!known.size) return undefined;
   return { scopes: known.has("write") ? ["read", "write"] : ["read"] };
+}
+
+export interface ConnectionsInfo {
+  github?: GithubInfo;
+  /** The app may ask the person to add connections to servers they choose (appos.connections.add). */
+  custom?: true;
+}
+
+/**
+ * appos.connections: { "github": { "scopes": ["read"] }, "custom": true }. Each name is a provider appOS knows, or
+ * "custom"; unknown names are ignored (a newer appOS may know them). `github` is appos.github, how a manifest
+ * declared GitHub before appos.connections: read when connections names no github.
+ */
+export function parseConnections(v: unknown, github?: unknown): ConnectionsInfo | undefined {
+  const c = v && typeof v === "object" && !Array.isArray(v) ? (v as { github?: unknown; custom?: unknown }) : {};
+  const gh = parseGithub(c.github) ?? parseGithub(github);
+  const out: ConnectionsInfo = { ...(gh ? { github: gh } : {}), ...(c.custom === true || (!!c.custom && typeof c.custom === "object" && !Array.isArray(c.custom)) ? { custom: true as const } : {}) };
+  return out.github || out.custom ? out : undefined;
+}
+
+/**
+ * What a build declares, from a record kept before appos.connections (a deployed build, an installed app) as well:
+ * those have `github` alone.
+ */
+export function connectionsOf(kept: { connections?: ConnectionsInfo; github?: GithubInfo } | undefined): ConnectionsInfo | undefined {
+  return kept?.connections ?? (kept?.github ? { github: kept.github } : undefined);
 }
 
 /** A page's path as appos.embeddable lists it: on the app's origin, never the sandbox's own (/__appos/). */
@@ -374,8 +403,9 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
       if (permissions) out.permissions = permissions;
       const embeddable = parseEmbeddable(m.appos.embeddable);
       if (embeddable) out.embeddable = embeddable;
-      const github = parseGithub(m.appos.github);
-      if (github) out.github = github;
+      const connections = parseConnections(m.appos.connections, m.appos.github);
+      if (connections) out.connections = connections;
+      if (connections?.github) out.github = connections.github;
     }
     if (m.version !== undefined) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
     const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";

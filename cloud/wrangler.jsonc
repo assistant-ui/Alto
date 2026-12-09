@@ -62,6 +62,8 @@
         "GITHUB_CLIENT_ID": "Iv1.test-client",
         "GITHUB_CLIENT_SECRET": "test-client-secret",
         "APPOS_TEST_GITHUB": "http://localhost:10125/__mock/github",
+        // The servers custom connections reach, on the mock (tests/cloud/mock-connections.ts).
+        "APPOS_TEST_CONNECTIONS": "http://localhost:10125/__mock/hosts",
         // Facets restart after 25 env.appos calls (production: FACET_BUDGET.restartAt), so every suite runs through restarts.
         "APPOS_TEST_FACET_RESTART_AT": "25",
         // An app's store reads its feeds every 2 s (production: every minute), so the feed suites don't wait.

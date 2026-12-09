@@ -4,7 +4,7 @@
 // did not pass here.
 import { labelForId, type VerifiedIdentity } from "../src/lib/swbn/identity";
 import { parseSignedBundle } from "../src/lib/swbn/integrity";
-import { readBundleFile, type BackendInfo, type GithubInfo, type OpenWebInfo, type ServerInfo } from "../src/lib/swbn/manifest";
+import { readBundleFile, type BackendInfo, type ConnectionsInfo, type GithubInfo, type OpenWebInfo, type ServerInfo } from "../src/lib/swbn/manifest";
 import { asRelease, compareReleases, parseVersion, type Release } from "../src/lib/swbn/release";
 import { verifyBundle, VerifyError } from "../src/lib/swbn/verify";
 
@@ -47,7 +47,9 @@ export interface Deployed {
   home?: true;
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path (src/lib/embeds.ts). */
   embeddable?: string[];
-  /** appos.github: the user's GitHub through env.appos.github, with these scopes (cloud/github.ts, 01-spec/09-github.md). */
+  /** appos.connections: what the build uses through env.appos.connections (cloud/connections.ts, 01-spec/10-connections.md). */
+  connections?: ConnectionsInfo;
+  /** A build deployed before appos.connections kept its GitHub declaration here; read both with connectionsOf. */
   github?: GithubInfo;
   /** SHA-256 of the LiveWorkers' module text, hex; checked again before it runs ("" without LiveWorkers). */
   codeHash: string;
@@ -150,7 +152,7 @@ export async function verifyDeploy(
       ...(manifest.storage ? { storage: true as const } : {}),
       ...(manifest.home ? { home: true as const } : {}),
       ...(manifest.embeddable ? { embeddable: manifest.embeddable } : {}),
-      ...(manifest.github ? { github: manifest.github } : {}),
+      ...(manifest.connections ? { connections: manifest.connections } : {}),
       network: manifest.network ?? "none",
       codeHash: liveWorkers ? await sha256Hex(liveWorkers.file) : "",
       deployedAt: now,

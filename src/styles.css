@@ -2180,6 +2180,33 @@ button.file-row-open {
   margin-right: 0;
 }
 
+/* Add connection (ConnectionDialog): the key's field, as wide as the dialog; its actions, wrapping on a phone. */
+.app-info form.connection-key {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.connection-key .notice {
+  margin: 0;
+}
+
+.connection-key .permission-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.connection-key input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.connection-key .permission-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* The shell's Open and New dialogs (src/components/FilePicker.tsx), as a save sheet: the name, then where (the
    hosts, a host's folders under breadcrumbs, this app's files there), then one primary action. */
 .file-picker {

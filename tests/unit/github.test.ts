@@ -1,26 +1,16 @@
 // appOS's GitHub service rules (cloud/github.ts): what each scope lets an app send, what goes out and comes back,
 // GitHub's token answers, and appos.github in the manifest (src/lib/swbn/manifest.ts).
 import { describe, expect, it } from "vitest";
-import {
-  GithubRefusal,
-  MAX_GITHUB_ANSWER,
-  answerOf,
-  authorizeUrl,
-  checkRequest,
-  githubBases,
-  grantedScopes,
-  isGraphqlWrite,
-  needsRefresh,
-  outgoingHeaders,
-  tokensOf,
-} from "../../cloud/github";
+import { MAX_ANSWER, Refusal, answerOf, grantedScopes, needsRefresh, withCredential } from "../../cloud/connections";
+import { authorizeUrl, checkRequest, github, githubBases, isGraphqlWrite, outgoingHeaders, tokensOf } from "../../cloud/github";
+import { PROVIDERS } from "../../cloud/providers";
 import { parseGithub } from "../../src/lib/swbn/manifest";
 
 const code = (fn: () => unknown) => {
   try {
     fn();
   } catch (e) {
-    return e instanceof GithubRefusal ? e.code : `threw ${String(e)}`;
+    return e instanceof Refusal ? e.code : `threw ${String(e)}`;
   }
   return "ok";
 };
@@ -76,23 +66,36 @@ describe("checkRequest", () => {
   });
 
   it("goes out with appOS's authorization, whatever the app sent", () => {
-    const h = outgoingHeaders({ accept: "text/plain" }, "tok");
+    const h = withCredential(new URL("https://api.github.com/user"), github.hosts, outgoingHeaders({ accept: "text/plain" }), "tok");
     expect(h.get("authorization")).toBe("Bearer tok");
     expect(h.get("accept")).toBe("text/plain");
     expect(h.get("x-github-api-version")).toBe("2022-11-28");
-    expect(outgoingHeaders({}, "t").get("accept")).toBe("application/vnd.github+json");
+    expect(outgoingHeaders({}).get("accept")).toBe("application/vnd.github+json");
+    // The headers GitHub's own rules build carry no token: only withCredential adds one.
+    expect(outgoingHeaders({ authorization: "Bearer stolen" }).get("authorization")).toBe("Bearer stolen");
+    expect(h.get("authorization")).not.toContain("stolen");
+  });
+
+  it("is the provider table's github row: a request by path or by full URL, the token for api.github.com alone", () => {
+    expect(PROVIDERS.github).toBe(github);
+    expect(github.hosts).toEqual(["api.github.com"]);
+    expect(github.check({ path: "/repos/o/r" }, read).url.href).toBe("https://api.github.com/repos/o/r");
+    expect(github.check({ url: "https://api.github.com/repos/o/r?page=2" }, read).url.href).toBe("https://api.github.com/repos/o/r?page=2");
+    expect(code(() => github.check({ url: "https://evil.example/repos/o/r" }, read))).toBe("bad-request");
+    expect(code(() => github.check({ method: "POST", url: "https://api.github.com/repos/o/r/issues", body: "{}" }, read))).toBe("scope");
+    expect(github.scopesOf(["write", "admin"])).toEqual(["read", "write"]);
   });
 });
 
 describe("answers", () => {
   it("passes GitHub's status, a few headers and the body", async () => {
     const res = new Response('{"a":1}', { status: 404, headers: { "content-type": "application/json", etag: '"x"', "set-cookie": "s=1", "x-ratelimit-remaining": "9" } });
-    expect(await answerOf(res)).toEqual({ status: 404, headers: { "content-type": "application/json", etag: '"x"', "x-ratelimit-remaining": "9" }, body: '{"a":1}' });
+    expect(await answerOf(res, github.answerHeader)).toEqual({ status: 404, headers: { "content-type": "application/json", etag: '"x"', "x-ratelimit-remaining": "9" }, body: '{"a":1}' });
   });
 
   it("refuses an answer past the cap", async () => {
-    const big = new Response(new Uint8Array(MAX_GITHUB_ANSWER + 1));
-    await expect(answerOf(big)).rejects.toMatchObject({ code: "too-large" });
+    const big = new Response(new Uint8Array(MAX_ANSWER + 1));
+    await expect(answerOf(big, github.answerHeader)).rejects.toMatchObject({ code: "too-large" });
   });
 });
 

@@ -310,7 +310,23 @@ notification surface for its person (nomOS: its stream and its app's notificatio
 may interrupt). The API, the limit (30 an hour per LiveWorker) and "best effort, never an error the app must
 handle" are the same. A host with no surface yet still accepts and keeps them.
 
-## 6. A LiveWorker the host provides itself
+## 6. Connections
+
+`env.appos.connections` (and `env.appos.github`, its `"github"` connection) is the cloud's alone today
+(docs/backend.md, "Connections"): the person's accounts at other services, with each credential held by the host and
+added to an app's request on the way out, only to the connection's own server.
+
+- A host without it passes a platform with no `connections` method, and the platform module then gives
+  `env.appos.connections` and `env.appos.github` as `undefined`. An app checks for that before it uses either.
+- The deploy record carries what the manifest declares (`connections`; a build kept before has `github` alone,
+  read with `connectionsOf`). A host without the service ignores it, and its shell answers an app page's
+  `appos:connections` and `appos:github` messages with `not-declared` or `not-connected`.
+- A host that adds it keeps the cloud's rules: a credential joins a request in one place, which refuses every host
+  but the connection's own; no call returns one; a provider's connection is used only as the person a request comes
+  from, a custom one only by the app and file it was added for; removing one ends it at once.
+- Switchboard is the app that depends on it: on a host without connections its connections read as not connected.
+
+## 7. A LiveWorker the host provides itself
 
 A host may answer for a LiveWorker id with code of its own instead of a bundle's (nomOS's `Board-main`, its own
 board, is one). That is outside this contract: such an entry need not offer any of it, and the app treats it
@@ -320,7 +336,7 @@ LiveWorker of the app on the host, play the export into it (`POST /api/board/imp
 new LiveWorker as the app's home file and stop answering for the old id. Until that is done the host-provided
 entry stays as it is.
 
-## 7. Proving it
+## 8. Proving it
 
 A host passes when these run unchanged against it, given only its origin and a way to sign a test person in:
 
@@ -329,7 +345,7 @@ A host passes when these run unchanged against it, given only its origin and a w
 3. An app's own end-to-end run (the Board's `apps/board/scripts/e2e-cloud.mjs` in assistant-ui/board, and its
    CLI's `cloud-check.sh`).
 
-## 8. The shell and an app's page
+## 9. The shell and an app's page
 
 The page that frames an app is its shell: appOS, a site with `appos-host`, or a host's own page that plays the
 shell. The two talk over `postMessage`, each checking the other's origin and source. The boot protocol is in

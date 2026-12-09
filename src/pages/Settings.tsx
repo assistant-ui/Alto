@@ -15,14 +15,44 @@ import {
 import { VOICE_PROVIDERS } from "../lib/capabilities/voice";
 import { CAPABILITIES, allGrants, grantsOf, onPermissionsChanged, setGrant, type Capability, type Grants } from "../lib/permissions";
 import {
-  disconnectGithub,
-  finishGithubConnect,
+  disconnect,
+  finishConnect,
+  finishSignIn,
+  loadCloudConnections,
   loadCloudGithub,
-  onCloudGithubChanged,
-  startGithubConnect,
-  type CloudGithub,
-} from "../lib/github-account";
+  onCloudConnectionsChanged,
+  removeConnection,
+  startConnect,
+  type CloudProvider,
+  type CustomConnection,
+} from "../lib/connections-account";
 import { stopVoice } from "../lib/capabilities/voice";
+
+/**
+ * /settings/connections: where a custom connection's own server sends the sign-in window back (appOS's Add connection
+ * dialog opened it). It adds the connection, tells the dialog's window, and closes.
+ */
+export function ConnectionSignIn() {
+  const location = useLocation();
+  const [done, setDone] = useState<{ ok: boolean; message: string }>();
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void finishSignIn(new URLSearchParams(location.search)).then((r) => {
+      setDone(r);
+      if (r.ok) window.close();
+    });
+  }, [location.search]);
+  return (
+    <div className="page settings">
+      <h1>Connections</h1>
+      <p className="settings-hint" role="status">
+        {done ? done.message : "Finishing the sign-in…"}
+      </p>
+    </div>
+  );
+}
 
 /** Settings: AI & voice (the user's own keys), and what each app may use. */
 export function Settings() {
@@ -70,6 +100,7 @@ export function Settings() {
         )}
       </section>
       <GithubSection />
+      <ConnectionsSection />
       <AppPermissions />
     </div>
   );
@@ -83,7 +114,7 @@ export function Settings() {
 function GithubSection() {
   const account = useAccount();
   const signedIn = account.status === "signed-in";
-  const [gh, setGh] = useState<CloudGithub | null>(null);
+  const [gh, setGh] = useState<CloudProvider | null>(null);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const location = useLocation();
@@ -93,7 +124,7 @@ function GithubSection() {
     if (!signedIn) return setGh(null);
     const load = () => void loadCloudGithub().then(setGh);
     load();
-    return onCloudGithubChanged(load);
+    return onCloudConnectionsChanged(load);
   }, [signedIn]);
   // Back from GitHub's sign-in: finish it once, then leave the code out of the address.
   useEffect(() => {
@@ -104,7 +135,7 @@ function GithubSection() {
     finishing.current = true;
     void (async () => {
       if (q.get("error")) setError(q.get("error_description") ?? "GitHub didn't connect.");
-      else if (code && state) await finishGithubConnect(code, state).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      else if (code && state) await finishConnect("github", code, state).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
       navigate("/settings", { replace: true });
     })();
   }, [location.pathname, location.search, signedIn, navigate]);
@@ -141,14 +172,14 @@ function GithubSection() {
             {gh.connected.avatar && <img src={gh.connected.avatar} alt="" width={20} height={20} style={{ borderRadius: "50%" }} />}
             <span data-testid="github-login">@{gh.connected.login}</span>
           </span>
-          <button type="button" className="ghost" disabled={busy} onClick={() => act(disconnectGithub)}>
+          <button type="button" className="ghost" disabled={busy} onClick={() => act(() => disconnect("github"))}>
             Disconnect
           </button>
         </div>
       ) : (
         <div className="settings-row">
           <span>Not connected</span>
-          <button type="button" disabled={busy} onClick={() => act(startGithubConnect)}>
+          <button type="button" disabled={busy} onClick={() => act(() => startConnect("github"))}>
             Connect GitHub
           </button>
         </div>
@@ -158,6 +189,52 @@ function GithubSection() {
           For private repositories, <a href={gh.install} target="_blank" rel="noreferrer">install appOS's GitHub App</a> on the account or organization that owns them.
         </p>
       )}
+      {error && (
+        <p className="settings-hint" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Connections (01-spec/10-connections.md): the servers the person connected for an app in appOS's own dialog, each
+ * with the app it is for. Remove forgets its key or sign-in at once: the app's next call through it fails.
+ */
+function ConnectionsSection() {
+  const account = useAccount();
+  const signedIn = account.status === "signed-in";
+  const [custom, setCustom] = useState<CustomConnection[]>([]);
+  const [apps, setApps] = useState<AppSummary[]>([]);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (!signedIn) return setCustom([]);
+    const load = () => void loadCloudConnections().then((c) => setCustom(c?.custom ?? []));
+    load();
+    return onCloudConnectionsChanged(load);
+  }, [signedIn]);
+  useEffect(() => {
+    const load = () => void listApps().then(setApps);
+    load();
+    return onAppsChanged(load);
+  }, []);
+  if (!signedIn || custom.length === 0) return null;
+  const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
+  return (
+    <section aria-labelledby="connections">
+      <h2 id="connections">Connections</h2>
+      <p className="settings-hint">Servers you connected for an app. appOS keeps each key or sign-in and sends it only to its own server; apps never see one.</p>
+      {custom.map((c) => (
+        <div key={c.id} className="settings-row" data-testid="connection">
+          <span>
+            {c.label} <span className="settings-hint">{new URL(c.url).hostname}, {how[c.auth]}, for {apps.find((a) => a.bundleId === c.app)?.name ?? "an app no longer installed"}</span>
+          </span>
+          <button type="button" className="ghost" onClick={() => void removeConnection(c.id).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
+            Remove
+          </button>
+        </div>
+      ))}
       {error && (
         <p className="settings-hint" role="alert">
           {error}

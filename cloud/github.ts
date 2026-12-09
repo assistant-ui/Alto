@@ -1,28 +1,22 @@
-// appOS's GitHub service (01-spec/09-github.md): what an app may ask GitHub for, and how. The user connects GitHub
-// once (Settings → GitHub, an OAuth sign-in to appOS's GitHub App); their token stays in their GithubAccount
-// (cloud/github-account.ts), and appOS makes each call for the app. Apps send a request without credentials and get
-// GitHub's answer back: status, a few headers, the body. No route returns the token.
+// GitHub, the first provider of appOS's connections (cloud/connections.ts, 01-spec/09-github.md): what an app may ask
+// GitHub for, and how. The user connects GitHub once (Settings → GitHub, an OAuth sign-in to appOS's GitHub App);
+// their token stays in their account (cloud/connections-account.ts), and appOS makes each call for the app. Apps send
+// a request without credentials and get GitHub's answer back: status, a few headers, the body. No route returns the
+// token.
 //
 // This file is the rules, with no Workers imports (unit tests run it): which requests a scope allows, which headers
-// go out and come back, and GitHub's OAuth calls (sign-in, refresh, revoke).
-import type { GithubScope } from "../src/lib/swbn/manifest";
+// go out and come back, and GitHub's OAuth calls (sign-in, refresh, revoke). `github` at the end is its row of the
+// provider table.
+import { GITHUB_SCOPES, parseGithub, type GithubScope } from "../src/lib/swbn/manifest";
+import { MAX_ANSWER, MAX_REQUEST_BODY, Refusal, withCredential, type Bases, type OAuthApp, type Provider, type RefusalCode, type Tokens } from "./connections";
 
 export const GITHUB_API = "https://api.github.com";
 export const GITHUB_WEB = "https://github.com";
-/** A request body an app may send, and the most of an answer appOS passes back. */
-export const MAX_GITHUB_BODY = 1024 * 1024;
-export const MAX_GITHUB_ANSWER = 8 * 1024 * 1024;
-/** How long a sign-in started in Settings may take. */
-export const CONNECT_TTL_MS = 10 * 60_000;
-/** A token this close to its end is refreshed before a call. */
-const REFRESH_EARLY_MS = 5 * 60_000;
+/** Where its token may go, and nowhere else. */
+const HOSTS = [new URL(GITHUB_API).hostname];
 
 /** Where GitHub is: the real one, or a test's mock (APPOS_TEST_GITHUB, never in production). */
-export interface GithubBases {
-  api: string;
-  web: string;
-}
-export const githubBases = (test?: string): GithubBases => (test ? { api: `${test}/api`, web: `${test}/web` } : { api: GITHUB_API, web: GITHUB_WEB });
+export const githubBases = (test?: string): Bases => (test ? { api: `${test}/api`, web: `${test}/web` } : { api: GITHUB_API, web: GITHUB_WEB });
 
 /** An app's call as it sends it. */
 export interface GithubRequest {
@@ -33,37 +27,8 @@ export interface GithubRequest {
   body?: string | null;
 }
 
-/** GitHub's answer, as the app gets it. */
-export interface GithubAnswer {
-  status: number;
-  headers: Record<string, string>;
-  body: string;
-}
-
-export type GithubRefusalCode =
-  | "bad-request"
-  | "not-configured"
-  | "not-connected"
-  | "not-declared"
-  | "ask"
-  | "denied"
-  | "scope"
-  | "reconnect"
-  | "too-large"
-  | "unavailable"
-  | "no-caller";
-
-export class GithubRefusal extends Error {
-  constructor(
-    readonly code: GithubRefusalCode,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 /** The words each refusal goes out with: what the person or the app can do about it. */
-export const REFUSAL_MESSAGES: Record<GithubRefusalCode, string> = {
+export const REFUSAL_MESSAGES: Record<RefusalCode, string> = {
   "bad-request": "That isn't a GitHub API request appOS sends.",
   "not-configured": "GitHub isn't set up on this appOS yet.",
   "not-connected": "Connect GitHub in appOS Settings first.",
@@ -72,12 +37,14 @@ export const REFUSAL_MESSAGES: Record<GithubRefusalCode, string> = {
   denied: "GitHub is turned off for this app. The user can turn it on in appOS Settings.",
   scope: "This app may only read from GitHub: the user allowed it read access, or it declares only \"read\".",
   reconnect: "GitHub no longer accepts appOS's sign-in for this user. Connect GitHub again in appOS Settings.",
-  "too-large": `GitHub's answer is over ${MAX_GITHUB_ANSWER >> 20} MB.`,
+  "too-large": `GitHub's answer is over ${MAX_ANSWER >> 20} MB.`,
   unavailable: "GitHub didn't answer. Try again.",
   "no-caller": "env.appos.github calls GitHub as the person a request comes from, while it runs: there is none here (a schedule, a webhook, the open web).",
+  "not-found": "GitHub is the connection \"github\".",
+  host: "GitHub's token goes only to api.github.com.",
 };
 
-export const refusal = (code: GithubRefusalCode, message = REFUSAL_MESSAGES[code]) => new GithubRefusal(code, message);
+export const refusal = (code: RefusalCode, message = REFUSAL_MESSAGES[code]) => new Refusal(code, message);
 
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 /** A path and query as GitHub's REST API spells them: no scheme, no host, no dot segments, no control characters. */
@@ -133,7 +100,7 @@ export function checkRequest(req: unknown, scopes: readonly GithubScope[]): { me
   if (BLOCKED.some((re) => re.test(bare))) throw refusal("bad-request", `appOS doesn't send ${bare} for apps.`);
   const body = r.body === undefined || r.body === null ? null : r.body;
   if (body !== null && typeof body !== "string") throw refusal("bad-request", "body is a string (JSON for GitHub's API).");
-  if (body !== null && new TextEncoder().encode(body).length > MAX_GITHUB_BODY) throw refusal("bad-request", "The request body is over 1 MB.");
+  if (body !== null && new TextEncoder().encode(body).length > MAX_REQUEST_BODY) throw refusal("bad-request", "The request body is over 1 MB.");
   if ((method === "GET" || method === "HEAD") && body !== null) throw refusal("bad-request", `${method} has no body.`);
   const reads = method === "GET" || method === "HEAD" || (method === "POST" && bare === "/graphql" && !isGraphqlWrite(body));
   if (!reads && !scopes.includes("write")) throw refusal("scope");
@@ -146,71 +113,19 @@ export function checkRequest(req: unknown, scopes: readonly GithubScope[]): { me
   return { method, path, headers, body };
 }
 
-/** The headers a call goes out with: the app's few, then appOS's. */
-export function outgoingHeaders(app: Record<string, string>, token: string): Headers {
+/** The headers a call goes out with: the app's few, then appOS's. The token joins them in withCredential alone. */
+export function outgoingHeaders(app: Record<string, string>): Headers {
   const h = new Headers(app);
   if (!h.has("accept")) h.set("accept", "application/vnd.github+json");
   if (!h.has("x-github-api-version")) h.set("x-github-api-version", "2022-11-28");
-  h.set("authorization", `Bearer ${token}`);
   h.set("user-agent", "appOS");
   return h;
 }
 
-/** GitHub's answer for the app: its status, the headers it may read, and the body (cut off past the cap: too-large). */
-export async function answerOf(res: Response): Promise<GithubAnswer> {
-  const headers: Record<string, string> = {};
-  for (const name of ANSWER_HEADERS) {
-    const v = res.headers.get(name);
-    if (v !== null) headers[name] = v;
-  }
-  if (Number(res.headers.get("content-length")) > MAX_GITHUB_ANSWER) {
-    await res.body?.cancel().catch(() => {});
-    throw refusal("too-large");
-  }
-  const reader = res.body?.getReader();
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  if (reader) {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_GITHUB_ANSWER) {
-        await reader.cancel().catch(() => {});
-        throw refusal("too-large");
-      }
-      parts.push(value);
-    }
-  }
-  const all = new Uint8Array(size);
-  let at = 0;
-  for (const p of parts) {
-    all.set(p, at);
-    at += p.byteLength;
-  }
-  return { status: res.status, headers, body: new TextDecoder().decode(all) };
-}
-
 // --- OAuth: the user's sign-in to appOS's GitHub App (user-to-server tokens)
 
-/** A user's GitHub sign-in as appOS keeps it (sealed in their GithubAccount). */
-export interface GithubTokens {
-  access: string;
-  /** When access ends (ms); none for tokens that don't expire. */
-  expiresAt?: number;
-  refresh?: string;
-  refreshExpiresAt?: number;
-}
-
-export interface GithubApp {
-  clientId: string;
-  clientSecret: string;
-  bases: GithubBases;
-  fetch?: typeof fetch;
-}
-
 /** GitHub's authorize page for this sign-in. */
-export function authorizeUrl(app: Pick<GithubApp, "clientId" | "bases">, redirectUri: string, state: string): string {
+export function authorizeUrl(app: Pick<OAuthApp, "clientId" | "bases">, redirectUri: string, state: string): string {
   const u = new URL(`${app.bases.web}/login/oauth/authorize`);
   u.searchParams.set("client_id", app.clientId);
   u.searchParams.set("redirect_uri", redirectUri);
@@ -220,7 +135,7 @@ export function authorizeUrl(app: Pick<GithubApp, "clientId" | "bases">, redirec
 }
 
 /** A token answer from GitHub's access_token endpoint, as tokens; throws on its error. */
-export function tokensOf(body: unknown, now = Date.now()): GithubTokens {
+export function tokensOf(body: unknown, now = Date.now()): Tokens {
   const b = body as { access_token?: unknown; expires_in?: unknown; refresh_token?: unknown; refresh_token_expires_in?: unknown; error?: unknown; error_description?: unknown } | null;
   if (!b || typeof b.access_token !== "string" || !b.access_token) {
     const why = typeof b?.error_description === "string" ? b.error_description : typeof b?.error === "string" ? b.error : "no token";
@@ -234,7 +149,7 @@ export function tokensOf(body: unknown, now = Date.now()): GithubTokens {
   };
 }
 
-async function tokenCall(app: GithubApp, form: Record<string, string>): Promise<GithubTokens> {
+async function tokenCall(app: OAuthApp, form: Record<string, string>): Promise<Tokens> {
   const f = app.fetch ?? fetch;
   let res: Response;
   try {
@@ -250,16 +165,13 @@ async function tokenCall(app: GithubApp, form: Record<string, string>): Promise<
 }
 
 /** Trades the code GitHub sent the browser back with for the user's tokens. */
-export const exchangeCode = (app: GithubApp, code: string, redirectUri: string) => tokenCall(app, { code, redirect_uri: redirectUri });
+export const exchangeCode = (app: OAuthApp, code: string, redirectUri: string) => tokenCall(app, { code, redirect_uri: redirectUri });
 
 /** New tokens for ones near their end (GitHub rotates the refresh token too). */
-export const refreshTokens = (app: GithubApp, refresh: string) => tokenCall(app, { grant_type: "refresh_token", refresh_token: refresh });
-
-/** Whether access should be refreshed before a call. */
-export const needsRefresh = (t: GithubTokens, now = Date.now()) => t.expiresAt !== undefined && t.expiresAt - now < REFRESH_EARLY_MS;
+export const refreshTokens = (app: OAuthApp, refresh: string) => tokenCall(app, { grant_type: "refresh_token", refresh_token: refresh });
 
 /** Ends the user's authorization of appOS's App at GitHub: every token it gave appOS stops working. Best effort. */
-export async function revokeGrant(app: GithubApp, access: string): Promise<boolean> {
+export async function revokeGrant(app: OAuthApp, access: string): Promise<boolean> {
   const f = app.fetch ?? fetch;
   try {
     const res = await f(`${app.bases.api}/applications/${encodeURIComponent(app.clientId)}/grant`, {
@@ -279,17 +191,50 @@ export async function revokeGrant(app: GithubApp, access: string): Promise<boole
 }
 
 /** Who the token signs in as: their login, id and avatar (never an email). */
-export async function whoIs(app: Pick<GithubApp, "bases" | "fetch">, access: string): Promise<{ login: string; id: number; avatar?: string }> {
+export async function whoIs(app: Pick<OAuthApp, "bases" | "fetch">, access: string): Promise<{ login: string; id: number; avatar?: string }> {
   const f = app.fetch ?? fetch;
-  const res = await f(`${app.bases.api}/user`, { headers: outgoingHeaders({}, access) }).catch(() => undefined);
+  const headers = withCredential(new URL(`${GITHUB_API}/user`), HOSTS, outgoingHeaders({}), access);
+  const res = await f(`${app.bases.api}/user`, { headers }).catch(() => undefined);
   if (!res?.ok) throw refusal(res?.status === 401 ? "reconnect" : "unavailable");
   const u = (await res.json()) as { login?: unknown; id?: unknown; avatar_url?: unknown };
   if (typeof u.login !== "string" || typeof u.id !== "number") throw refusal("unavailable");
   return { login: u.login, id: u.id, ...(typeof u.avatar_url === "string" && u.avatar_url.startsWith("https://") ? { avatar: u.avatar_url } : {}) };
 }
 
-/** The scopes a call runs with: what the app declares and the user allowed it, both. */
-export function grantedScopes(declared: readonly GithubScope[] | undefined, allowed: readonly GithubScope[] | undefined): GithubScope[] {
-  if (!declared?.length || !allowed?.length) return [];
-  return declared.filter((s) => allowed.includes(s));
+/** The GitHub App this cloud signs in to (its client id and secret are Worker secrets), or undefined while it has none. */
+export function githubApp(env: { GITHUB_CLIENT_ID?: unknown; GITHUB_CLIENT_SECRET?: unknown; APPOS_TEST_GITHUB?: unknown; APPOS_ENV?: unknown }, f?: typeof fetch): OAuthApp | undefined {
+  if (env.APPOS_TEST_GITHUB && env.APPOS_ENV === "production") throw new Error("APPOS_TEST_GITHUB is set in production");
+  if (typeof env.GITHUB_CLIENT_ID !== "string" || !env.GITHUB_CLIENT_ID || typeof env.GITHUB_CLIENT_SECRET !== "string" || !env.GITHUB_CLIENT_SECRET) return undefined;
+  const test = typeof env.APPOS_TEST_GITHUB === "string" && env.APPOS_TEST_GITHUB ? env.APPOS_TEST_GITHUB : undefined;
+  return { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET, bases: githubBases(test), ...(f ? { fetch: f } : {}) };
 }
+
+/** GitHub's row of the provider table (cloud/providers.ts). */
+export const github: Provider = {
+  id: "github",
+  label: "GitHub",
+  hosts: HOSTS,
+  scopes: GITHUB_SCOPES,
+  scopesOf: (list) => parseGithub({ scopes: list })?.scopes ?? [],
+  refusals: REFUSAL_MESSAGES,
+  app: githubApp,
+  check(request, scopes) {
+    // An app names GitHub's API by path, or by its full URL (connections.fetch, GitHub's Link headers): the same thing.
+    const r = request as { url?: unknown; path?: unknown } | null;
+    const named = r && typeof r === "object" && typeof r.url === "string" && r.path === undefined ? { ...r, path: r.url } : request;
+    const c = checkRequest(named, scopes as readonly GithubScope[]);
+    return { method: c.method, url: new URL(`${GITHUB_API}${c.path}`), headers: outgoingHeaders(c.headers), body: c.body };
+  },
+  answerHeader: (name) => ANSWER_HEADERS.includes(name),
+  authorizeUrl,
+  exchangeCode,
+  refreshTokens,
+  revoke: revokeGrant,
+  whoIs,
+  extras(env) {
+    const slug = env.GITHUB_APP_SLUG;
+    const extras: Record<string, string> = {};
+    if (typeof slug === "string" && /^[a-z0-9-]{1,64}$/.test(slug)) extras.install = `https://github.com/apps/${slug}/installations/new`;
+    return extras;
+  },
+};
