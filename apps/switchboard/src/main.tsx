@@ -51,7 +51,6 @@ function Switchboard({ worker, title }: { worker: LiveWorker; title?: string }) 
       {problem && <p className="pb-2 text-meta text-destructive">{problem}</p>}
       <section aria-label="Connections" className="pt-4">
         <h2 className={kicker}>Connections</h2>
-        {state && <HeldKeys count={state.connections.filter((c) => c.heldKey).length} run={run} commands={commands} />}
         {state?.connections.map((c) => <ConnectionRow key={c.slug} c={c} worker={worker} run={run} commands={commands} />)}
         {state && !state.connections.length && <p className="py-3 text-muted-foreground">No connections yet. Add an MCP server below.</p>}
         <AddConnection worker={worker} run={run} commands={commands} />
@@ -99,32 +98,6 @@ function Endpoint({ title }: { title?: string }) {
         <p className="text-meta text-muted-foreground">This file's address (Share, then copy its address) plus /mcp.</p>
       )}
     </section>
-  );
-}
-
-/** The keys a file made before appOS kept keys still holds: its owner moves them to appOS or deletes them. */
-function HeldKeys({ count, run, commands }: { count: number; run: Run; commands: Sent }) {
-  if (!count) return null;
-  // Once every key has moved, dropKeys has none to delete and takes the empty column out of the file.
-  const move = async () => {
-    const r = await commands.moveKeys({});
-    if (r.failed.length) return { error: r.failed.map((f) => `${f.slug}: ${f.error}`).join(" ") };
-    return commands.dropKeys({});
-  };
-  return (
-    <div role="status" className="border-b py-2.5 text-meta">
-      <p>
-        {count === 1 ? "1 connection still keeps its key" : `${count} connections still keep their key`} in this file, from before appOS kept keys. Move {count === 1 ? "it" : "them"} to appOS, or delete {count === 1 ? "it" : "them"} and connect again.
-      </p>
-      <div className="mt-1 flex gap-1">
-        <Button variant="secondary" size="sm" onClick={() => void run(move)}>
-          Move keys to appOS
-        </Button>
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(() => commands.dropKeys({}))}>
-          Delete keys
-        </Button>
-      </div>
-    </div>
   );
 }
 

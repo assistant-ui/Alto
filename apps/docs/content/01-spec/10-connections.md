@@ -43,7 +43,7 @@ const { id } = await appos.connections.add({ url: "https://mcp.example.com/mcp",
 - appOS shows its own dialog, "Connect Switchboard to mcp.example.com?". When the server signs people in itself (MCP's OAuth), the person signs in there in a window appOS opens. Otherwise they type a key into the dialog, or connect with none.
 - The key or sign-in goes from appOS's dialog to the appOS cloud. The app's page gets the connection's `id`. If the person cancels, `add` throws `denied`.
 - `label` is the name it shows under in Settings; by default the server's host.
-- `liveWorker`: the file whose LiveWorker is to use the connection; by default the file the page runs. Everyone the app lets use that file then uses the connection, so the dialog names the file. Only the file's owner and editors add one for it. Without a file, only the person's own page uses it.
+- `liveWorker`: the file whose LiveWorker is to use the connection; by default the file the page runs. The file's owner and editors then use the connection through the app, so the dialog names the file and says so. Only the file's owner and editors add one for it. Without a file, only the person's own page uses it.
 - A connection for a file lasts as long as its adder's write access to that file. appOS checks on every `fetch` and `list` that whoever added it is still the file's owner or an editor. When they become a viewer, are removed or leave, the connection comes off the file and out of their account at once, and its calls fail with `not-found`. The same happens when the file is deleted for good. A file in Trash keeps its connections and uses none.
 
 ## Use it
@@ -78,12 +78,11 @@ export class Switchboard extends DurableObject {
 }
 ```
 
-- `env.appos.connections` has `list()` and `fetch(id, url, init)`. A LiveWorker can't ask the person for anything: the app's page does.
+- `env.appos.connections` has `list()` and `fetch(id, url, init)`, and nothing that adds a connection: one is only ever added in appOS's own dialog, by the person. A LiveWorker can't ask the person for anything: the app's page does.
 - `"github"` is the GitHub of the person the current request or RPC comes from, under their decision for this app.
-- A custom connection is one added for this file, whoever the file serves now.
+- A custom connection is one added for this file. appOS itself lets only the file's owner and editors use it: for any other caller (a viewer, someone who joined by a read-only link, an agent of theirs) `fetch` fails with `not-found` and `list` leaves it out, whatever the app's own code checks.
 - Only while a request runs. With no one calling (`onSchedule`, a webhook, the open web, a URL the LiveWorker signed) it fails with `no-caller`.
 - `env.appos.connections` is undefined on a host without the service.
-- `adopt({ url, key, label })` is for an app that kept keys in its own storage before connections: a key the file holds becomes its owner's connection for this file, and answers its `{ id }`. Only while the file's owner is the caller.
 
 ## Errors
 

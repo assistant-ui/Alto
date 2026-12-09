@@ -1,7 +1,7 @@
 // Switchboard's Statewire host: the file's state for the page, its commands, and its MCP server for agents, one
 // instance, served by appos-statewire's statewireFile as the baseline app serves its own.
 //
-//   State     { connections: [{ slug, name, url, connection?, heldKey, status, error?, tools: [{ name, title?,
+//   State     { connections: [{ slug, name, url, connection?, status, error?, tools: [{ name, title?,
 //               description? }], readAt?, addedAt }], log: [{ id, kind, connection, name, by, at, ok, ms, detail }] }
 //               newest log first; `connection` is the id of the appOS connection, never a key
 //   Commands  add { name, url, connection? }      owner: a new connection; with its appOS connection, its tools are
@@ -12,8 +12,6 @@
 //             remove { slug }                     owner; answers the appOS connection it used, for the same reason
 //             refresh { slug }                    owner, editor: read the connection's tools again
 //             call { connection, tool, arguments }   owner, editor: what `<connection>.<tool>` runs
-//             moveKeys {}                         owner: each key the file still keeps becomes an appOS connection
-//             dropKeys {}                         owner: deletes every key the file still keeps
 //   Tools     <connection>.<tool>            every tool of every connection that answered, as it describes itself;
 //                                            owner and editors call them (through the file's appOS connections),
 //                                            viewers don't
@@ -25,8 +23,8 @@
 // The catalog (each connection's tool list) lives in the file, so tools/list answers at once and a call reaches only
 // the connection it names. A call's result passes through exactly as the connection answered it. appOS keeps each
 // connection's key or sign-in and adds it to a request on the way to the connection's own server (upstream.ts): the
-// file holds only the appOS connection's id. A file made when Switchboard kept keys itself still holds them until its
-// owner sends moveKeys or dropKeys; nothing else reads them and nothing sends them.
+// file holds only the appOS connection's id. A file made when Switchboard kept keys itself loses them when it opens
+// (store.ts): its connections wait to be connected again.
 import { resource } from "@assistant-ui/tap";
 import { statewireFile, type AppOSClaims, type FileEvents } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
@@ -47,10 +45,6 @@ export type Commands = {
   refresh(input: { slug: string }): Promise<{ slug: string; tools: number; error?: string }>;
   /** One tool call, as an agent's `<connection>.<tool>` makes it: the connection's answer as it gave it. */
   call(input: { connection: string; tool: string; arguments?: Record<string, unknown> }): Promise<CallToolResult>;
-  /** Each key the file still keeps becomes the owner's appOS connection; a row that fails keeps its key. */
-  moveKeys(input: Record<string, never>): Promise<{ moved: number; failed: { slug: string; error: string }[] }>;
-  /** Deletes every key the file still keeps. */
-  dropKeys(input: Record<string, never>): { dropped: number };
 };
 
 /** Switchboard's own tools go under this name, which no connection takes. */
@@ -59,8 +53,6 @@ export const RESERVED = "switchboard";
 export const MAX_NAME_CHARS = 60;
 /** The longest appOS connection id Switchboard takes. */
 const MAX_ID_CHARS = 200;
-/** What a connection says while the file still keeps its key. */
-const HELD_KEY = "Its key is still kept in this file from before. Move it to appOS on Switchboard's page.";
 /** MCP's tool names: 1 to 128 of these. */
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
@@ -80,7 +72,7 @@ const isOwner = (claims: unknown) => rolesOf(claims).includes("owner");
 const canCall = (claims: unknown) => rolesOf(claims).some((r) => r === "owner" || r === "editor");
 
 /** Why a connection can't be reached yet, when it has no appOS connection. */
-const waiting = (c: Connection) => (c.connection ? undefined : c.heldKey ? HELD_KEY : NOT_CONNECTED);
+const waiting = (c: Connection) => (c.connection ? undefined : NOT_CONNECTED);
 
 /** A connection without an appOS connection reads as an error, whatever was last read from it. */
 const shown = (c: Connection): ShownConnection => ({
@@ -239,32 +231,6 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
     async refresh(input: { slug: string }) {
       if (!canCall(this.caller.claims)) throw new StatewireReject("Only the file's owner and editors refresh connections.", { code: "forbidden" });
       return read(connection(input?.slug).slug);
-    },
-    async moveKeys() {
-      ownerOnly(this, "moves keys to appOS");
-      const connections = file.connections();
-      let moved = 0;
-      const failed: { slug: string; error: string }[] = [];
-      for (const held of store.heldKeys()) {
-        try {
-          if (!connections) throw new Error("This appOS keeps no connections yet. Update appOS, then move the keys.");
-          const { id } = await connections.adopt({ url: held.url, key: held.key, label: held.name });
-          store.moved(held.slug, id);
-          moved++;
-        } catch (e) {
-          failed.push({ slug: held.slug, error: e instanceof Error ? e.message : String(e) });
-          continue;
-        }
-        await forget(held.slug);
-        await read(held.slug);
-      }
-      return { moved, failed };
-    },
-    dropKeys() {
-      ownerOnly(this, "deletes keys");
-      const dropped = store.dropHeldKeys();
-      changed();
-      return { dropped };
     },
   });
 

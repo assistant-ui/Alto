@@ -2,8 +2,8 @@
 // it was last read), and the log.
 //
 // Keys are appOS's: a connection's key or sign-in is sealed there, and the file keeps only the connection's id. A file
-// made when Switchboard kept keys itself still has them in a `key` column, which nothing sends anywhere: the owner
-// moves them to appOS (`heldKeys`, `moved`) or deletes them (`dropHeldKeys`), and the column goes with the last one.
+// made when Switchboard kept keys itself has them in a `key` column: opening it deletes them and the column, and each
+// such connection waits to be connected again.
 //
 // The log is one table for everything that passes through the file: v1 writes `call` entries; incoming events from
 // connections will be `event` entries in the same table (the event half).
@@ -20,8 +20,6 @@ export type Connection = {
   url: string;
   /** Its appOS connection's id, once it is connected. */
   connection?: string;
-  /** Whether the file still keeps a key for it, from when Switchboard kept keys. */
-  heldKey: boolean;
   status: ConnectionStatus;
   /** Why it failed, when it did. */
   error?: string;
@@ -91,8 +89,6 @@ export function parseConnectionUrl(value: unknown): string | undefined {
 
 export class Store {
   readonly #sql: Sql;
-  /** Whether the connections table has the `key` column of a file made when Switchboard kept keys. */
-  #keyColumn: boolean;
 
   constructor(sql: Sql) {
     this.#sql = sql;
@@ -104,17 +100,20 @@ export class Store {
       by TEXT NOT NULL, at INTEGER NOT NULL, ok INTEGER NOT NULL, ms INTEGER NOT NULL, detail TEXT NOT NULL)`);
     const columns = new Set(sql(`PRAGMA table_info(connections)`).map((c) => String(c.name)));
     if (!columns.has("connection")) sql(`ALTER TABLE connections ADD COLUMN connection TEXT`);
-    this.#keyColumn = columns.has("key");
+    // A file from when Switchboard kept keys itself: the keys are deleted, never sent or moved anywhere. Each row
+    // keeps its name, address and tools, has no appOS connection, and so reads as not connected.
+    if (columns.has("key")) {
+      sql(`UPDATE connections SET key = NULL`);
+      sql(`ALTER TABLE connections DROP COLUMN key`);
+    }
   }
 
   connections(): Connection[] {
-    const held = this.#keyColumn ? "key IS NOT NULL" : "0";
-    return this.#sql(`SELECT slug, name, url, connection, ${held} AS held_key, status, error, tools, read_at, added_at FROM connections ORDER BY added_at, slug`).map((r) => ({
+    return this.#sql(`SELECT slug, name, url, connection, status, error, tools, read_at, added_at FROM connections ORDER BY added_at, slug`).map((r) => ({
       slug: String(r.slug),
       name: String(r.name),
       url: String(r.url),
       ...(r.connection != null && { connection: String(r.connection) }),
-      heldKey: Boolean(r.held_key),
       status: r.status === "ok" ? "ok" : "error",
       ...(r.error != null && { error: String(r.error) }),
       tools: JSON.parse(String(r.tools)) as Tool[],
@@ -135,33 +134,11 @@ export class Store {
 
   /**
    * A new URL, a new appOS connection, or both. A new URL without a new connection clears the connection: it was for
-   * the old server. Either one also clears a key the file still kept for the row: that key was for what it replaces.
+   * the old server.
    */
   change(slug: string, change: { url?: string; connection?: string }): void {
     if (change.url !== undefined) this.#sql(`UPDATE connections SET url = ?, connection = ? WHERE slug = ?`, change.url, change.connection ?? null, slug);
     else if (change.connection !== undefined) this.#sql(`UPDATE connections SET connection = ? WHERE slug = ?`, change.connection, slug);
-    else return;
-    if (this.#keyColumn) this.#sql(`UPDATE connections SET key = NULL WHERE slug = ?`, slug);
-  }
-
-  /** The keys the file still keeps, each with where it goes: none in a file without the old column. */
-  heldKeys(): { slug: string; name: string; url: string; key: string }[] {
-    if (!this.#keyColumn) return [];
-    return this.#sql(`SELECT slug, name, url, key FROM connections WHERE key IS NOT NULL ORDER BY added_at, slug`).map((r) => ({ slug: String(r.slug), name: String(r.name), url: String(r.url), key: String(r.key) }));
-  }
-
-  /** The row's key is appOS's now, as `connection`: the file keeps the id and forgets the key. */
-  moved(slug: string, connection: string): void {
-    this.#sql(`UPDATE connections SET connection = ?${this.#keyColumn ? ", key = NULL" : ""} WHERE slug = ?`, connection, slug);
-  }
-
-  /** Deletes every key the file still keeps, and the column that held them. Answers how many keys it deleted. */
-  dropHeldKeys(): number {
-    if (!this.#keyColumn) return 0;
-    const dropped = this.#sql(`UPDATE connections SET key = NULL WHERE key IS NOT NULL RETURNING slug`).length;
-    this.#sql(`ALTER TABLE connections DROP COLUMN key`);
-    this.#keyColumn = false;
-    return dropped;
   }
 
   read(slug: string, result: { tools: Tool[] } | { error: string }, now = Date.now()): void {

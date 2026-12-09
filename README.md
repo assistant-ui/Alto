@@ -447,9 +447,9 @@ agent that signs in at the file's address plus `/mcp` (appOS's OAuth, docs/oauth
   `env.appos.connections.fetch` (`appos.connections: { custom: true }`, `appos.network: "none"`): appOS adds the key or
   sign-in, sends it to that server alone, and follows no redirect. A runner, for tools the cloud can't reach, is the
   next kind behind the same two calls.
-- **A file from before** kept keys in its own SQLite. Nothing moves by itself and nothing sends them: such a
-  connection reads as not connected, and the page offers its owner **Move keys to appOS** (each becomes the owner's
-  connection for the file, `moveKeys`) or **Delete keys** (`dropKeys`); the column goes with the last key.
+- **A file from before** kept keys in its own SQLite. Opening it with this build deletes them (`store.ts` drops the
+  old `key` column): each connection keeps its name, address and tools, reads as not connected, and its owner
+  connects it again on the page.
 - **Signing in** is appOS's standard MCP OAuth at the file's address, so any MCP client, or a CLI layer wrapping one,
   finds it unaided: 401 with `resource_metadata`, then RFC 9728 and RFC 8414 metadata, PKCE, and client metadata
   documents or dynamic registration. A box with no browser has two ways in: `claude mcp login <name> --no-browser`,

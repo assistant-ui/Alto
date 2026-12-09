@@ -49,7 +49,6 @@ export class Probe extends DurableObject {
     const c = this.env.appos.connections;
     if (url.pathname === "/list") return answer(async () => ({ list: await c.list() }));
     if (url.pathname === "/fetch") return answer(() => through(c, q("id"), q("url"), q("method")));
-    if (url.pathname === "/adopt") return answer(() => c.adopt({ url: q("url"), key: q("key"), label: "Adopted" }));
     if (url.pathname === "/direct") return answer(async () => {
       const res = await fetch(q("url"), { headers: { authorization: "Bearer from-the-app" } });
       return { status: res.status, body: (await res.text()).slice(0, 200) };
@@ -125,7 +124,8 @@ test.describe("custom connections", () => {
     const seen = (await frame.json(`${file}/seen`)).body;
     const list = (await frame.json(`${file}/list`)).body;
     expect(list.list).toEqual(listed.body.connections);
-    expect(seen.connections.sort()).toEqual(["adopt", "fetch", "list"]);
+    // A LiveWorker has no way to add a connection: only appOS's dialog does.
+    expect(seen.connections.sort()).toEqual(["fetch", "list"]);
     expect(Object.keys(seen.headers)).not.toContain("x-appos-ticket");
     expect(Object.keys(seen.caller)).not.toContain("ticket");
     const everything = JSON.stringify([summary, listed.body, made.body, fromPage.body, fromWorker, fromRpc, seen, list]);
@@ -328,7 +328,7 @@ test.describe("custom connections", () => {
     expect((await pageCall(bob, app.did, fifth.id, { url })).body.error).toBe("not-found");
   });
 
-  test("a LiveWorker uses a connection only while someone is calling, and only the owner's request moves a held key in", async () => {
+  test("a LiveWorker uses a file's connection only for its owner and editors, and only while one of them is calling", async () => {
     const host = `e-${uniq()}.connections.test`;
     const url = `https://${host}/mcp`;
     const app = await probeApp();
@@ -348,20 +348,33 @@ test.describe("custom connections", () => {
     // A ticket a client makes up in the header is dropped before the app runs.
     expect(Object.keys((await frame.json(`${file}/seen`, { headers: { "x-appos-ticket": "a".repeat(32) } })).body.headers)).not.toContain("x-appos-ticket");
 
-    // adopt: a key the file holds becomes its owner's connection, for this file. An editor's request doesn't do it.
-    const held = `held-${uniq()}-secret`;
-    const adoptUrl = `https://${host}/adopted`;
+    // A viewer's request through the file: the app's code passes it on (the probe checks no role), and appOS itself
+    // refuses it. Nothing reaches the server, by request or RPC, and the viewer's list has no connection.
+    const key = `owners-${uniq()}-secret`;
+    const keyed = (await add(shell, { app: app.did, liveWorker: idOf(file), url }, key)).body.id as string;
+    const members = (user: string, role: string) => frame.json(`${file}/_members`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ user, role }) });
+    const carolName = `carol-${uniq()}`;
+    expect((await members(carolName, "viewer")).status).toBe(200);
+    const carol = await Frame.open(await Shell.as(carolName), app, "1.0.0");
+    const through = async (f: Frame, marker: string) => (await f.json(`${file}/fetch?id=${keyed}&url=${encodeURIComponent(`${url}?${marker}`)}`)).body;
+    // The viewer does reach the file's LiveWorker: it is appOS that stops the call, not a closed door before it.
+    expect((await carol.json(`${file}/seen`)).status).toBe(200);
+    expect((await through(carol, "viewer")).code).toBe("not-found");
+    expect((await carol.rpc<any>(file, "viaRpc", keyed, `${url}?viewer-rpc`)).body).toMatchObject({ error: "rpc-error" });
+    expect((await carol.json(`${file}/fetch?id=${id}&url=${encodeURIComponent(`${url}?viewer-nokey`)}`)).body.code).toBe("not-found");
+    expect((await carol.json(`${file}/list`)).body.list).toEqual([]);
+    expect((await calls()).filter((c) => c.host === host && c.path.includes("viewer"))).toEqual([]);
+    expect((await calls()).filter((c) => c.authorization === `Bearer ${key}`)).toEqual([]);
+
+    // An editor's request goes out with the owner's key; so does the same person's once the owner makes them one.
     const bobName = `bob-${uniq()}`;
-    await frame.json(`${file}/_members`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ user: bobName, role: "editor" }) });
-    const bobFrame = await Frame.open(await Shell.as(bobName), app, "1.0.0");
-    expect((await bobFrame.json(`${file}/adopt?url=${encodeURIComponent(adoptUrl)}&key=${held}`)).body.code).toBe("denied");
-    const adopted = (await frame.json(`${file}/adopt?url=${encodeURIComponent(adoptUrl)}&key=${held}`)).body;
-    expect(adopted.id).toMatch(/^c_/);
-    const custom = ((await (await shell.fetch("/api/cloud/connections")).json()) as any).custom as any[];
-    expect(custom.find((c) => c.id === adopted.id)).toMatchObject({ label: "Adopted", auth: "key", app: app.did, liveWorker: idOf(file) });
-    expect(JSON.stringify(custom)).not.toContain(held);
-    expect((await bobFrame.json(`${file}/fetch?id=${adopted.id}&url=${encodeURIComponent(adoptUrl)}`)).body.status).toBe(200);
-    expect((await calls()).filter((c) => c.host === host && c.path === "/adopted").map((c) => c.authorization)).toEqual([`Bearer ${held}`]);
+    expect((await members(bobName, "editor")).status).toBe(200);
+    const bob = await Frame.open(await Shell.as(bobName), app, "1.0.0");
+    expect((await through(bob, "editor")).status).toBe(200);
+    expect((await bob.json(`${file}/list`)).body.list.map((c: any) => c.id).sort()).toEqual([id, keyed].sort());
+    expect((await members(carolName, "editor")).status).toBe(200);
+    expect((await through(carol, "promoted")).status).toBe(200);
+    expect((await calls()).filter((c) => c.authorization === `Bearer ${key}`).map((c) => c.path)).toEqual(["/mcp?editor", "/mcp?promoted"]);
   });
 
   test("a server that signs people in itself: appOS runs MCP's OAuth, keeps the tokens, renews them, and the app sees none", async () => {

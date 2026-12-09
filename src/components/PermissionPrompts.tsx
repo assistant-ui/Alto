@@ -100,7 +100,7 @@ function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
       </p>
       {prompt.fileName && (
         <p className="notice">
-          It is for {prompt.fileName}: everyone {prompt.appName} lets use that file uses this connection.
+          It is for {prompt.fileName}: its owner and editors use this connection through {prompt.appName}.
         </p>
       )}
       <form

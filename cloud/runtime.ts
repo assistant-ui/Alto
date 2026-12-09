@@ -113,7 +113,8 @@ function makeConnections(platform) {
   const connections = Object.freeze({
     /**
      * The connections this file may use now: [{ id, provider, label, scopes, url? }]. A provider's ("github") is the
-     * caller's own, once they connected it and allowed this app; a custom one is one added for this file.
+     * caller's own, once they connected it and allowed this app; a custom one is one added for this file, for a
+     * caller who is its owner or an editor.
      */
     async list() {
       return (await ask("list")).list;
@@ -121,20 +122,12 @@ function makeConnections(platform) {
     /**
      * One request through connection id, to a full https URL on its own server, with the person's token or key,
      * which the app never sees: answers a Response. Throws with a code when appOS won't make the call: "not-found"
-     * (no such connection for this file: never added, or removed), "host" (a URL that isn't the connection's
+     * (no such connection for this file and this caller: never added, removed, or the caller only reads the file), "host" (a URL that isn't the connection's
      * server), "no-caller" (no person: a schedule, a webhook, the open web), "not-declared", "reconnect",
      * "bad-request", and a provider's "ask", "not-connected", "denied", "scope".
      */
     async fetch(id, url, init) {
       return answer(await call(id, url, init));
-    },
-    /**
-     * For an app that kept keys in its own storage before connections: a key this file holds becomes its owner's
-     * connection { id }, for this file, sealed in appOS. Only while the file's owner is the caller ("denied").
-     */
-    async adopt(input) {
-      const { id } = await ask("adopt", { url: input?.url, key: input?.key, label: input?.label });
-      return { id };
     },
   });
   const github = Object.freeze({

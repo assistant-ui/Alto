@@ -178,7 +178,7 @@ export interface ConnectionPrompt {
   appKey: string;
   /** The server's host, from the address as the cloud will bind it (parseCustomUrl): where the key or sign-in goes. */
   host: string;
-  /** The file whose LiveWorker will use it, whoever it serves; absent when only the app's page will. */
+  /** The file whose LiveWorker will use it, for the file's owner and editors; absent when only the app's page will. */
   fileName?: string;
   /** The server signs people in itself (MCP's OAuth), as the cloud found before this opened. */
   oauth: boolean;

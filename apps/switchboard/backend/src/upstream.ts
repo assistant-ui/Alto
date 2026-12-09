@@ -40,8 +40,6 @@ export class UpstreamError extends Error {
 export interface Connections {
   /** One request through connection `id` to a URL on its own server; throws an Error with a `code` when appOS won't make it. */
   fetch(id: string, url: string, init?: { method?: string; headers?: Record<string, string> | Headers; body?: string | null }): Promise<Response>;
-  /** A key the file holds becomes its owner's connection for this file. */
-  adopt(input: { url: string; key: string; label?: string }): Promise<{ id: string }>;
 }
 
 export const NOT_CONNECTED = "This connection isn't connected yet. Connect it on Switchboard's page in appOS.";

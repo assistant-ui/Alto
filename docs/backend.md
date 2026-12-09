@@ -453,7 +453,9 @@ chooses.
 - **Who may use one.** A provider's connection is the person's: an app uses it under the decision they made for that
   app, `{ allowed, scopes }`, and a LiveWorker only as the person it is serving. A custom connection is added for one
   app (its DID), and for one of that app's files when a LiveWorker is to use it; only the file's owner and editors
-  add one for it. The file's LiveWorker then uses it whoever it serves, which is what the dialog tells the person.
+  add one for it. The file's LiveWorker then uses it for the file's owner and editors, which is what the dialog tells the person:
+  `platformConnections` reads the caller's role too, so a viewer's request through the file gets `not-found` and an
+  empty list whatever the app's code checks.
   That holds only while whoever added it still writes to the file: the AppRunner reads their role on every `fetch`
   and `list` (`#connectionsNow`), and anything else is `not-found`. When a role changes or ends (`#setRole`) and when
   the file is purged, the connections of people who no longer write to it come off the file and out of their
@@ -491,9 +493,7 @@ chooses.
   `env.appos.connections` sends the ticket, never a user, with each call (`InstanceApi.connections` →
   `AppRunner.platformConnections`), so app code can only act as the person it is serving now; `caller()` never shows
   the ticket. No ticket (schedules, webhooks, the open web): `no-caller`. `env.appos.github` is the same calls for
-  the `"github"` connection. `adopt({ url, key, label })` turns a key a file already holds into its owner's custom
-  connection for that file, only while the owner is the caller: for apps that kept keys before connections
-  (Switchboard).
+  the `"github"` connection. A LiveWorker can't add a connection: one is added only in appOS's dialog.
 - **Config.** Worker secrets `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` on appos-cloud (nomOS secrets
   `APPOS_GITHUB_CLIENT_ID`, `APPOS_GITHUB_CLIENT_SECRET`), var `GITHUB_APP_SLUG` for Settings' install link. Without
   them `GET /connections` says `configured: false` for GitHub and its calls fail `not-configured`. Tests point
@@ -503,7 +503,7 @@ chooses.
   (no app code reads a key, a key goes to its own host only, one app's connection is no other app's, file's or
   person's, a removed one stops at once, an editor's stops when they stop being an editor in each way that happens
   and the owner sees and removes it, a removed sign-in's tokens are revoked at the server and one with no
-  revocation endpoint is removed all the same, no caller, adopt, MCP's OAuth end to end with a refresh); tests/cloud/connections-ui.spec.ts (appOS's dialog with a key and with the
+  revocation endpoint is removed all the same, a viewer's request through the file is refused, no caller, MCP's OAuth end to end with a refresh); tests/cloud/connections-ui.spec.ts (appOS's dialog with a key and with the
   server's sign-in, Settings' list and Remove);
   tests/cloud/github.spec.ts and github-ui.spec.ts (GitHub as apps built before connections use it: Settings' connect
   and disconnect, a page's calls by scope, a LiveWorker's write-access check as TraceHub makes it, no-caller in

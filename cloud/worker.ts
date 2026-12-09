@@ -2923,7 +2923,7 @@ export class AppRunner extends DurableObject<Env> {
 
   /**
    * A custom connection `user` added for this file (the shell's POST /connections/custom): kept here by id, so the
-   * file's LiveWorker can use it whoever it serves, while `user` stays its owner or an editor. Only for a file of
+   * file's LiveWorker can use it for its owner and editors, while `user` stays one of them. Only for a file of
    * `app` that `user` may write to. The owner's Settings lists one somebody else added.
    */
   async platformConnectionBind(input: { app: string; className: string; user: string; id: string; label: string; url: string }): Promise<{ ok: true } | { error: string; message: string }> {
@@ -2964,14 +2964,14 @@ export class AppRunner extends DurableObject<Env> {
    *
    * - fetch { id, request }: one call through a connection, made by its owner's account with their credential
    *   (cloud/connections-account.ts). A provider's ("github") is the caller's own, under what they allowed this app.
-   *   A custom one is the one added for this file, whoever it serves now, while whoever added it is still the
+   *   A custom one is the one added for this file, for its owner and editors, while whoever added it is still the
    *   file's owner or an editor (#connectionsNow); otherwise "not-found". Answers { ok: { status, headers, body } }
    *   or { refused, message }.
-   * - list: the connections fetch would take now.
-   * - adopt { url, key, label? }: a key this file already holds becomes its owner's custom connection, for this
-   *   file. Only while the owner is the caller.
+   *   A custom one is also only for a caller who is the file's owner or an editor now: appOS checks that itself, so
+   *   an app that forgets to can't let a viewer, or anyone else it serves, spend the adder's key.
+   * - list: the connections fetch would take now, for this caller.
    */
-  async platformConnections(ticket: unknown, op: unknown, input: unknown): Promise<ConnectionResult | { list: ConnectionInfo[] } | { id: string } | { refused: RefusalCode; message: string }> {
+  async platformConnections(ticket: unknown, op: unknown, input: unknown): Promise<ConnectionResult | { list: ConnectionInfo[] } | { refused: RefusalCode; message: string }> {
     this.#budget.charge();
     const refused = (code: RefusalCode, message = CUSTOM_REFUSALS[code]) => ({ refused: code, message });
     const meta = this.#meta();
@@ -2981,26 +2981,16 @@ export class AppRunner extends DurableObject<Env> {
     if (!held || held.exp < Date.now()) return refused("no-caller");
     const liveWorker = this.#id(meta);
     const account = (user: string) => this.#connectionsAccount(user);
-    // Read now, on every list, fetch and adopt: a connection whose adder no longer writes to the file isn't there.
-    const bound = this.#connectionsNow(meta);
-    const i = (input ?? {}) as { id?: unknown; request?: unknown; url?: unknown; key?: unknown; label?: unknown };
+    // Read now, on every list and fetch: a connection whose adder no longer writes to the file isn't there, and none
+    // is there for a caller who doesn't write to it either.
+    const callerRole = this.#roleNow(held.user);
+    const bound = callerRole === "owner" || callerRole === "editor" ? this.#connectionsNow(meta) : {};
+    const i = (input ?? {}) as { id?: unknown; request?: unknown };
     if (op === "list") {
       const mine: ConnectionInfo[] = await account(held.user).list({ app: meta.app, declared }, "providers");
       const owners = [...new Set(Object.values(bound))];
       const theirs: ConnectionInfo[][] = await Promise.all(owners.map((o) => account(o).list({ app: meta.app, declared, liveWorker }, "custom")));
       return { list: [...mine, ...theirs.flat().filter((c) => Object.hasOwn(bound, c.id))] };
-    }
-    if (op === "adopt") {
-      if (held.user !== meta.owner) return refused("denied", "Only while the file's owner is the caller does a key the file holds become their connection.");
-      if (!declared.custom) return refused("not-declared");
-      if (meta.deleted !== undefined) return refused("not-found");
-      if (Object.keys(bound).length >= MAX_CUSTOM_PER_FILE) return refused("bad-request", `A file uses at most ${MAX_CUSTOM_PER_FILE} connections.`);
-      if (typeof i.url !== "string" || typeof i.key !== "string") return refused("bad-request", "Send { url, key, label? }.");
-      const added: CustomSummary | { refused: RefusalCode; message: string } = await account(meta.owner).addCustom(meta.owner, { app: meta.app, liveWorker, url: i.url, ...(typeof i.label === "string" ? { label: i.label } : {}) }, i.key);
-      if ("refused" in added) return added;
-      this.#kv.put("connections", { ...this.#boundConnections(), [added.id]: meta.owner });
-      log("connection-added", { app: meta.app, via: "liveworker" });
-      return { id: added.id };
     }
     if (op !== "fetch") return refused("bad-request");
     const provider = typeof i.id === "string" ? providerOf(i.id) : undefined;

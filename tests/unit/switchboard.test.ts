@@ -49,8 +49,6 @@ function switchboard(db = new DatabaseSync(":memory:")): File {
 const held = new Map<string, { host: string; key?: string }>();
 /** The ticket the supervisor stamps on a request it verified; the platform makes no call without one. */
 const TICKET = "ticket-0123456789abcdef";
-/** Every adopt the platform got. */
-const adopted: { url: string; key: string; label?: string }[] = [];
 
 /** appOS's dialog, as the person completes it: a connection to `host`, with the key they typed there. Answers its id. */
 function connect(host: string, key?: string): string {
@@ -61,14 +59,8 @@ function connect(host: string, key?: string): string {
 
 type FetchInput = { id: string; request: { method: string; url: string; headers: Record<string, string>; body: string | null } };
 const platform = {
-  async connections(ticket: string | null, op: "fetch" | "list" | "adopt", input: unknown) {
+  async connections(ticket: string | null, op: "fetch" | "list", input: unknown) {
     if (ticket !== TICKET) return { refused: "no-caller", message: "No person stands behind this call." };
-    if (op === "adopt") {
-      const { url, key, label } = input as { url: string; key: string; label?: string };
-      if (new URL(url).host === "refuses.test") return { refused: "bad-request", message: "appOS takes no key for refuses.test." };
-      adopted.push({ url, key, ...(label && { label }) });
-      return { id: connect(new URL(url).host, key) };
-    }
     if (op === "list") return { list: [...held].map(([id, c]) => ({ id, provider: "custom", label: c.host, scopes: [], url: `https://${c.host}/` })) };
     const { id, request } = input as FetchInput;
     const c = held.get(id);
@@ -123,7 +115,6 @@ const servers: Record<string, (request: Request) => Promise<Response>> = {
 beforeEach(() => {
   seen.length = 0;
   held.clear();
-  adopted.length = 0;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -218,7 +209,7 @@ describe("switchboard", () => {
     expect((await call(a, "beta.whoami", { text: "x" })).content[0]!.text).toBe("beta");
     const s = await p.until((x) => x.log.length === 1);
     expect(JSON.stringify(s)).not.toContain(KEY);
-    expect(s.connections[0]).toMatchObject({ slug: "beta", connection: id, heldKey: false, status: "ok" });
+    expect(s.connections[0]).toMatchObject({ slug: "beta", connection: id, status: "ok" });
     expect(JSON.stringify((await a.listTools()).tools)).not.toContain(KEY);
     expect(everything(db)).toContain("beta.test");
     expect(everything(db)).not.toContain(KEY);
@@ -314,7 +305,6 @@ describe("switchboard", () => {
     await expect(editorPage.commands.add({ name: "Mine", url: "https://alpha.test/mcp" })).rejects.toThrow(/owner/);
     await expect(editorPage.commands.change({ slug: "alpha", connection: connect("alpha.test") })).rejects.toThrow(/owner/);
     await expect(editorPage.commands.remove({ slug: "alpha" })).rejects.toThrow(/owner/);
-    await expect(editorPage.commands.dropKeys({})).rejects.toThrow(/owner/);
 
     const editor = await agent(file, agentOf("ada", "editor"));
     expect((await call(editor, "alpha.echo", { text: "e" })).content[0]!.text).toBe("echo: e");
@@ -367,77 +357,36 @@ describe("switchboard: a file from before, which kept keys itself", () => {
     add.run("alpha", "Alpha", "https://alpha.test/mcp", null, JSON.stringify([{ name: "echo", inputSchema: { type: "object" } }]), 2);
     return db;
   }
-  const rowOf = (db: DatabaseSync, slug: string) => db.prepare(`SELECT * FROM connections WHERE slug = ?`).get(slug) as { key?: string | null; connection: string | null };
 
-  it("starts with its keys where they were, sends them nowhere, and moves them to appOS only when its owner says", async () => {
+  it("opens without its keys: they are deleted, sent nowhere, and each connection waits to be connected again", async () => {
     const db = before();
+    expect(everything(db)).toContain(KEY);
     const file = switchboard(db);
+    // Opening it took the column, and the key with it.
+    expect(columns(db)).not.toContain("key");
+    expect(everything(db)).not.toContain(KEY);
+
+    // Each connection keeps its name, address and tools as last read, and reads as not connected.
     const p = page(file);
     const s = await p.until((x) => Array.isArray(x.connections));
-    expect(s.connections.map((c) => [c.slug, c.heldKey, c.connection, c.status])).toEqual([
-      ["beta", true, undefined, "error"],
-      ["alpha", false, undefined, "error"],
+    expect(s.connections.map((c) => [c.slug, c.name, c.url, c.connection, c.status, c.error, c.tools.map((t) => t.name)])).toEqual([
+      ["beta", "Beta", "https://beta.test/mcp", undefined, "error", "This connection isn't connected yet. Connect it on Switchboard's page in appOS.", ["whoami"]],
+      ["alpha", "Alpha", "https://alpha.test/mcp", undefined, "error", "This connection isn't connected yet. Connect it on Switchboard's page in appOS.", ["echo"]],
     ]);
-    expect(s.connections[0]!.error).toContain("still kept in this file from before");
-    expect(s.connections[1]!.error).toContain("isn't connected yet");
     expect(JSON.stringify(s)).not.toContain(KEY);
 
     // Neither answers a call until it is connected, and nothing left the file.
     const a = await agent(file, agentOf("simon", "owner"));
     expect(await names(a)).toEqual(["switchboard.connect", "wait_for_events"]);
-    await expect(p.commands.call({ connection: "beta", tool: "whoami" })).rejects.toThrow(/still kept in this file/);
-    expect(await p.commands.refresh({ slug: "beta" })).toMatchObject({ tools: 0, error: expect.stringContaining("still kept in this file") });
-    expect(rowOf(db, "beta").key).toBe(KEY);
-    expect([seen, adopted, held.size]).toEqual([[], [], 0]);
+    await expect(p.commands.call({ connection: "beta", tool: "whoami" })).rejects.toThrow(/isn't connected yet/);
+    expect(await p.commands.refresh({ slug: "beta" })).toMatchObject({ tools: 0, error: expect.stringContaining("isn't connected yet") });
+    expect([seen, held.size]).toEqual([[], 0]);
 
-    const editorPage = page(file, pageAs("ada", "editor"));
-    await editorPage.until((x) => Array.isArray(x.connections));
-    await expect(editorPage.commands.moveKeys({})).rejects.toThrow(/owner/);
-    expect([rowOf(db, "beta").key, adopted]).toEqual([KEY, []]);
-
-    expect(await p.commands.moveKeys({})).toEqual({ moved: 1, failed: [] });
-    expect(adopted).toEqual([{ url: "https://beta.test/mcp", key: KEY, label: "Beta" }]);
-    const row = rowOf(db, "beta");
-    expect([row.key, held.get(row.connection!)]).toEqual([null, { host: "beta.test", key: KEY }]);
-    expect(everything(db)).not.toContain(KEY);
-    const moved = await p.until((x) => x.connections[0]?.status === "ok");
-    expect(moved.connections[0]).toMatchObject({ slug: "beta", heldKey: false, connection: row.connection });
-    expect((await call(a, "beta.whoami")).content[0]!.text).toBe("beta");
-    expect(toBeta().length).toBeGreaterThan(0);
-    expect(toBeta().every((r) => r.authorization === `Bearer ${KEY}`)).toBe(true);
-
-    expect(columns(db)).toContain("key");
-    expect(await p.commands.dropKeys({})).toEqual({ dropped: 0 });
-    expect(columns(db)).not.toContain("key");
-    // The file works the same without the column, and after a restart.
+    // Connecting it in appOS brings it back, and it stays after a restart.
+    expect(await p.commands.change({ slug: "beta", connection: connect("beta.test", KEY) })).toEqual({ slug: "beta", tools: 1 });
     expect((await call(a, "beta.whoami")).content[0]!.text).toBe("beta");
     expect((await call(await agent(switchboard(db), agentOf("simon", "owner")), "beta.whoami")).content[0]!.text).toBe("beta");
-  });
-
-  it("keeps a key that appOS didn't take", async () => {
-    const db = before();
-    db.prepare(`UPDATE connections SET url = 'https://refuses.test/mcp' WHERE slug = 'beta'`).run();
-    const p = page(switchboard(db));
-    await p.until((x) => Array.isArray(x.connections));
-    expect(await p.commands.moveKeys({})).toEqual({ moved: 0, failed: [{ slug: "beta", error: "appOS takes no key for refuses.test." }] });
-    expect(rowOf(db, "beta")).toMatchObject({ key: KEY, connection: null });
-    expect((await p.until((x) => Array.isArray(x.connections))).connections[0]).toMatchObject({ slug: "beta", heldKey: true });
-  });
-
-  it("deletes its keys when the owner says, and the connection then waits to be connected", async () => {
-    const db = before();
-    const file = switchboard(db);
-    const p = page(file);
-    await p.until((x) => Array.isArray(x.connections));
-    expect(await p.commands.dropKeys({})).toEqual({ dropped: 1 });
-    expect(columns(db)).not.toContain("key");
     expect(everything(db)).not.toContain(KEY);
-    const s = await p.until((x) => x.connections[0]?.heldKey === false);
-    expect(s.connections[0]).toMatchObject({ slug: "beta", status: "error", error: expect.stringContaining("isn't connected yet") });
-    expect([seen, adopted]).toEqual([[], []]);
-
-    // Connecting it in appOS brings it back.
-    expect(await p.commands.change({ slug: "beta", connection: connect("beta.test", KEY) })).toEqual({ slug: "beta", tools: 1 });
   });
 });
 
