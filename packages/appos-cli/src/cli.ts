@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/cli.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/cli.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -42,9 +42,9 @@ import { CLI_VERSION, forgetHeard, isUpdateRequired, movedLine, nudgeLine, updat
 import { autoUpdate, cliName, newsLine, selfUpdate } from "./self-update.ts";
 import { INBOX, NEXT, UNVERIFIED_ASK, agentOf, clip, inInbox, inboxText, isGone, memberName, projectPath, resolveProject, stepText, taskLine, threadText, type Check } from "./text.ts";
 import { clock } from "./when.ts";
-import { CODE_USAGE, devicesText, pair, unpair } from "./pairing.ts";
-import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, devices, inPerson, notePosted, signedFileHash, unverified } from "./trust.ts";
-import { sha256 } from "./signing.ts";
+import { CODE_USAGE, devicesText, findDevice, pairCommand, pairText, tellPaired, unpairCommand } from "./pairing.ts";
+import { answerOf, byAgent, checkAgentMessage, checkEcho, checkMessage, checkOf, checkSessionMessage, checking, inPerson, pairedKeys, notePosted, signedFileHash, unverified } from "./trust.ts";
+import { normalCode, sha256 } from "./signing.ts";
 
 /** The package's version (package.json), as `board version` and `board mcp` give it. */
 export const VERSION: string = CLI_VERSION;
@@ -72,19 +72,21 @@ Sign-in and boards
                                    from the address bar (https://<host>/a/<app>/<id>). A new board is set up
                                    with --name and --prefix. Signs you in first when needed. Your own workspace (its
                                    Inbox and sessions) comes too, where the host lists one and none is attached here.
-                                   --pair <code>: pairs the device that showed it, as board pair does (the Connect
+                                   --pair <code>: finds the device that showed it, as board pair does (the Connect
                                    dialog puts its own device's code here).
   board boards [--json]            The boards attached here, by prefix and name (--json: each one's URL too, the
                                    board's own, which a rename or a move of its file doesn't change).
   board detach <PREFIX>
   board pair <code> [--name <name>]
-                                   Pairs one of your devices with this machine: the code its Board page shows (the menu,
-                                   This device). From then on your words reach your agent as yours only when a device
-                                   paired here signed them; any other message the board says is yours is marked
-                                   unverified. The key comes from your boards and is kept only when it hashes to the code.
+                                   Finds one of your devices by the code its Board page shows (the menu, This device)
+                                   and prints the command that pairs it with this machine: sudo harnessd pair <code>
+                                   --key <key> --name <name>, which you run yourself. From then on your words reach your
+                                   agent as yours only when a device harnessd paired signed them; any other message the
+                                   board says is yours is marked unverified. The key comes from your boards and is
+                                   shown only when it hashes to the code.
   board devices [remove <code>] [--json]
-                                   The devices paired here, each with its code; remove: one no longer trusted (its
-                                   messages are marked unverified from then on).
+                                   The devices harnessd paired here (/etc/harnessd/paired-keys.json), each with its
+                                   code; remove: prints the sudo harnessd unpair command for one no longer trusted.
   board routing [show]             Each board's rule for which new work it takes.
   board routing set <PREFIX> (<text> | --file <path> | --template <name>)
                                    Its owner sets it, or their own agent for them (unless they turned "My agent can
@@ -95,7 +97,7 @@ Read (and the board's own commands below: its tasks, a task, its log, presence, 
   board thread <KEY> [--board <PREFIX>] [--json]
                                    A task's conversation (INBOX: the board's Inbox), each message with its id, author,
                                    time, whole text and files (their ids, for board attachment get). Your owner's words
-                                   are checked here against the devices paired here: one no paired device signed says
+                                   are checked here against the devices harnessd paired: one no paired device signed says
                                    it is unverified.
   board inbox [--all] [--board <PREFIX>] [--json]
                                    Your own Inbox's entries waiting to be placed (--all: placed ones too, with where they
@@ -602,8 +604,7 @@ async function attach(io: Out, args: Args, human = true): Promise<void> {
   const code = flag(args, "pair");
   if (code) {
     try {
-      const paired = await pair(code, [{ prefix: board.prefix, entry: all[board.prefix]!, client }], { via: "attach" });
-      io.out(`Paired ${paired.device.name} (${paired.device.code}): your messages and answers from it reach your agent as yours; any other is marked unverified.`);
+      io.out(pairText(await findDevice(code, [{ prefix: board.prefix, entry: all[board.prefix]!, client }])));
     } catch (error) {
       if (!(error instanceof Usage)) throw error;
       io.err(`Not paired: ${error.message} Later: board pair <code>`);
@@ -2258,20 +2259,20 @@ async function run(command: string, args: Args, io: Out, argv: string[] = [comma
       const code = need(args._[0], `the device's pairing code. ${CODE_USAGE}`);
       const on = flag(args, "board") ? [boardFor({ board: flag(args, "board") })] : attached();
       if (!on.length) throw new Usage("No board is attached here: attach one first (board attach <url>); its page registers the device.");
-      const r = await pair(code, on, { via: "pair", ...(flag(args, "name") && { name: flag(args, "name")! }) });
-      print(io, args, { ok: true, device: { id: r.device.id, code: r.device.code, name: r.device.name }, boards: r.boards }, () =>
-        `${r.again ? "Paired again" : "Paired"}: ${r.device.name} (${r.device.code}). Your messages and answers signed on it reach your agent as yours; any other message the board says is yours is marked unverified. board devices lists what is paired here.`,
-      );
+      const found = await findDevice(code, on, { ...(flag(args, "name") && { name: flag(args, "name")! }) });
+      if (found.paired) await tellPaired(on);
+      print(io, args, { ok: true, device: { code: found.code, name: found.name, key: found.key, paired: found.paired }, boards: found.boards, ...(!found.paired && { run: pairCommand(found) }) }, () => pairText(found));
       return 0;
     }
     case "devices": {
       if (args._[0] === "remove") {
-        const gone = await unpair(need(args._[1], "the device's code (board devices lists them)"), attached());
-        print(io, args, { ok: true, removed: { id: gone.id, code: gone.code, name: gone.name } }, () => `Removed ${gone.name} (${gone.code}): its messages are marked unverified from now on.`);
+        const code = normalCode(need(args._[1], "the device's code (board devices lists them)"));
+        if (!code) throw new Usage(CODE_USAGE);
+        print(io, args, { ok: true, run: unpairCommand(code) }, () => `harnessd keeps the devices paired here: unpair it yourself, in a terminal, and its messages are marked unverified from then on:\n\n  ${unpairCommand(code)}`);
         return 0;
       }
       if (args._.length) throw new Usage("board devices [remove <code>]");
-      const list = devices();
+      const list = pairedKeys();
       print(io, args, { devices: list.map(({ key: _, ...d }) => d) }, () => devicesText(list));
       return 0;
     }
