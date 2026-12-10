@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RELEASE_KEYS, fingerprint, sha256Of, signRelease, verifyRelease, releaseKeyOf } from "../src/release.ts";
 import { cliStamp } from "./stamp.mjs";
+import { bundleCli } from "../../../scripts/cli-bundle.ts";
 import { createPrivateKey } from "node:crypto";
 
 const cli = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,7 +23,7 @@ const cli = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_FILES = ["bin/appos.js", "plugin", "monitor-plugin", "channel-plugin", ".claude-plugin", "README.md", "LICENSE"];
 
 /** The package's bytes and which CLI it is: built in a folder of its own, its package.json without scripts or devDependencies. */
-function pack() {
+async function pack() {
   const work = mkdtempSync(join(tmpdir(), "appos-cli-pack-"));
   try {
     const dir = join(work, "package");
@@ -30,8 +31,9 @@ function pack() {
     const stamp = cliStamp();
     writeFileSync(join(dir, "dist/stamp.json"), `${JSON.stringify(stamp === undefined ? {} : { stamp })}\n`);
     for (const name of PACKAGE_FILES) cpSync(join(cli, name), join(dir, name), { recursive: true });
-    // The developer commands' script (src/dev-tool.ts), as appOS serves it at /__appos/cli.mjs.
-    cpSync(join(cli, "../../scripts/appos.mjs"), join(dir, "dev-tool/appos.mjs"));
+    // The developer commands' script (src/dev-tool.ts) as one file, as appOS serves it at /__appos/cli.mjs.
+    mkdirSync(join(dir, "dev-tool"), { recursive: true });
+    writeFileSync(join(dir, "dev-tool/appos.mjs"), await bundleCli(), { mode: 0o755 });
     const { name, version, description, license, type, bin, files, dependencies, engines, repository } = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
     writeFileSync(join(dir, "package.json"), `${JSON.stringify({ name, version, description, license, type, bin, files, dependencies, engines, repository }, null, 2)}\n`);
     const [packed] = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", work], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }));
@@ -79,7 +81,7 @@ if (signOnly) {
   // A key the CLIs don't pin signs a release none of them takes: said on the run, which still deploys.
   if (!RELEASE_KEYS.includes(key)) console.log(`::warning::The release key ${key} isn't pinned in packages/appos-cli/src/release.ts: installed CLIs won't update to this release.`);
 } else {
-  const { bytes, release } = pack();
+  const { bytes, release } = await pack();
   mkdirSync(out, { recursive: true });
   const build = buildOf(process.env);
   writeFileSync(join(out, "appos-cli.tgz"), bytes);

@@ -1,6 +1,9 @@
 // appos-host: the AI wire between an embedded app, the host page and the
 // host's gateway, and the bundle checks the host runs before booting.
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import { AiError, sanitizeAiOptions } from "../../packages/appos-host/src/ai-call";
 import { aiBudget, aiGateway, serveAiPort, type AiBudget, type AiService, type SpendStore } from "../../packages/appos-host/src/ai";
 import { aiErrorResponse, aiResponse } from "../../packages/appos-host/src/server";
@@ -8,6 +11,9 @@ import { EmbedError, loadBundle, sandboxOrigin } from "../../packages/appos-host
 import { didKeyFor, labelForId } from "../../src/lib/swbn/identity";
 import { signBundle, webCryptoSigner } from "../../src/lib/swbn/integrity";
 import { packFiles } from "../../src/lib/pack";
+
+const scratch = mkdtempSync(join(tmpdir(), "appos-pack-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const prompt = [{ role: "user", content: [{ type: "text", text: "Hi" }] }];
 
@@ -272,12 +278,10 @@ describe("loadBundle", () => {
 
 describe("pack", () => {
   it("packs a built folder into a .wbn, with the hash in the name", async () => {
-    const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
+    const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
     const { pack } = await import("../../packages/appos-host/src/pack");
-    const dir = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    const dir = mkdtempSync(join(scratch, "pack-"));
     mkdirSync(join(dir, "assets"));
     writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
     writeFileSync(join(dir, "assets", "app.js"), "console.log(1)");
@@ -291,12 +295,10 @@ describe("pack", () => {
   });
 
   it("leaves out the declarations a library build (aui-build) writes beside its JavaScript", async () => {
-    const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
+    const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
     const { pack } = await import("../../packages/appos-host/src/pack");
-    const dir = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    const dir = mkdtempSync(join(scratch, "pack-"));
     mkdirSync(join(dir, "lib"));
     writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
     writeFileSync(join(dir, "lib", "index.js"), "export const x = 1;");
@@ -308,9 +310,62 @@ describe("pack", () => {
   });
 });
 
+describe("the Vite plugin", () => {
+  /** A Vite app in a new folder: index.html, a script and a public/ manifest. */
+  async function app() {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const root = mkdtempSync(join(scratch, "vite-"));
+    mkdirSync(join(root, "public"));
+    writeFileSync(join(root, "index.html"), '<!doctype html><title>Vite app</title><script type="module" src="/main.ts"></script>');
+    writeFileSync(join(root, "main.ts"), 'document.title = "ran";');
+    writeFileSync(join(root, "public", "manifest.webmanifest"), '{"name":"Vite app"}');
+    return root;
+  }
+
+  it("packs what vite build writes into out, relative to the root, with [hash] in the name", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { Bundle } = await import("wbn");
+    const { build } = await import("vite");
+    const { appos } = await import("../../packages/appos-host/src/vite");
+    const root = await app();
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos({ out: "../packed/app.[hash].wbn" })] });
+    const packed = join(root, "..", "packed");
+    const [name] = readdirSync(packed);
+    expect(name).toMatch(/^app\.[0-9a-f]{12}\.wbn$/);
+    const urls = new Bundle(readFileSync(join(packed, name))).urls.sort();
+    expect(urls).toEqual(expect.arrayContaining(["/", "/index.html", "/manifest.webmanifest"]));
+    expect(urls.some((u) => /^\/assets\/index-[\w-]+\.js$/.test(u))).toBe(true);
+  });
+
+  it("writes app.wbn in the root by default, and leaves a failed build and vite dev alone", async () => {
+    const { existsSync, writeFileSync } = await import("node:fs");
+    const { build, createServer } = await import("vite");
+    const { appos } = await import("../../packages/appos-host/src/vite");
+    const root = await app();
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(existsSync(join(root, "app.wbn"))).toBe(true);
+
+    const broken = await app();
+    writeFileSync(join(broken, "main.ts"), 'import "./missing.ts";');
+    await expect(build({ root: broken, configFile: false, logLevel: "silent", plugins: [appos()] })).rejects.toThrow(/missing\.ts/);
+    expect(existsSync(join(broken, "app.wbn"))).toBe(false);
+
+    const dev = await app();
+    const server = await createServer({ root: dev, configFile: false, logLevel: "silent", server: { port: 0 }, plugins: [appos()] });
+    try {
+      await server.listen();
+      await server.transformRequest("/main.ts");
+    } finally {
+      await server.close();
+    }
+    expect(existsSync(join(dev, "app.wbn"))).toBe(false);
+  });
+});
+
 describe("the Node entry points", () => {
-  // server.ts and pack.ts say Node runs them as they are, with type stripping: every relative import needs its .ts.
-  it.each(["server", "pack"])("%s.ts loads in plain Node", async (name) => {
+  // server.ts, pack.ts and vite.ts say Node runs them as they are, with type stripping: every relative import needs its
+  // .ts.
+  it.each(["server", "pack", "vite"])("%s.ts loads in plain Node", async (name) => {
     const { execFileSync } = await import("node:child_process");
     const url = new URL(`../../packages/appos-host/src/${name}.ts`, import.meta.url).href;
     expect(execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(url)}); console.log("ok")`], { encoding: "utf8" })).toBe("ok\n");

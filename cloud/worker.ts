@@ -84,7 +84,7 @@ import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal a
 import { OAuthClients } from "./oauth-clients";
 import { oauthRoute } from "./oauth-routes";
 import { OAUTH, capRole, parseResource, parseResourcePath, resourceMetadataUrl, underResource, type ClientKind, type Via as OAuthVia } from "./oauth";
-import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, lowered, makeLink, newLinkId, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
+import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, makeLink, newLinkId, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { HookRelay, relayRoute } from "./relay";
 import { SignInRenewals } from "./renewals";
@@ -1579,6 +1579,9 @@ export class AppRunner extends DurableObject<Env> {
       if (isCodeReset(e)) return resetAnswer();
       return fail(e instanceof UpgradeFailed ? "upgrade-failed" : "backend-error", e instanceof Error ? e.message : String(e), 500);
     });
+    // A person's call hears their role now (none: not on it), whatever the app's answer says: the shell tells the app's
+    // page when it changed (appos.onAccess). An agent's, the open web's and a signed URL's don't.
+    const answer = call.open || call.signed ? res : withRole(res, call.agent ? null : this.#roleNow(call.user));
     // Answered before its body was looked at (a refusal, a Content-Length over a limit): the body is read first, so
     // the edge's stream of it ends whole and the answer reaches the client (cloud/bodies.ts).
     await drainRequest(request);
@@ -1590,7 +1593,7 @@ export class AppRunner extends DurableObject<Env> {
       status: res.status,
       ms: Date.now() - started,
     });
-    return res;
+    return answer;
   }
 
   async #handle(request: Request, call: Call): Promise<Response> {
@@ -2454,8 +2457,9 @@ export class AppRunner extends DurableObject<Env> {
     if (role === was && type !== "revoked" && type !== "left") return;
     // Out: the agents they let in go with them (docs/oauth.md).
     if (role === null) this.#agents().revokeUser(user);
-    // Out or lower: their open connections end now; the next request finds the new role.
-    if (role === null || lowered(was, role)) this.#closeConnections(user);
+    // Out or a new role: their open connections end now, since each was let in under the old one. The page's next
+    // request, a stream's redial too, finds the new role (x-appos-role), and the shell tells the page (appos.onAccess).
+    if (was) this.#closeConnections(user);
     await this.#access({ type, user, ...(role ? { role } : {}), ...(was ? { was } : {}), rev, at: Date.now() });
   }
 
@@ -4050,6 +4054,18 @@ function forwardedHeaders(request: Request): Headers {
 let verifyShared: ReturnType<typeof sharedVerify> | undefined;
 
 export { ShareRoom, LiveFile, FileQuota, AiAccount, GithubAccount, HookRelay, SignInRenewals, OAuthClients };
+
+/** On the answer to a person's call to a LiveWorker: their role in it now (owner, editor or viewer), none when they hold none. */
+const ROLE_HEADER = "x-appos-role";
+
+/** `res` with ROLE_HEADER saying `role`, never what the app set. A WebSocket's 101 passes as it is: a page can't read it. */
+function withRole(res: Response, role: Role | null): Response {
+  if (res.status === 101) return res;
+  const out = new Response(res.body, res);
+  out.headers.delete(ROLE_HEADER);
+  if (role) out.headers.set(ROLE_HEADER, role);
+  return out;
+}
 
 /** On an app server's response: a model call it made was refused ("ask", "denied", "no-key", "over-limit"). */
 const AI_REFUSED_HEADER = "x-appos-ai-refused";

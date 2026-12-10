@@ -16,6 +16,7 @@ import { commandOf, files, isBoard, lookupFile, saveFiles, surfaceOf, type FileE
 import { migrateConfig, setup, setupDone } from "./setup.ts";
 import { CLI_VERSION } from "./update.ts";
 import { HOST_HELP, HostRefused, hostCommand } from "./host.ts";
+import { DRIVE_HELP, DriveRefused, driveCommand } from "./drive.ts";
 import { DEV_COMMANDS, runDevTool } from "./dev-tool.ts";
 
 type Out = { out: (text: string) => void; err: (text: string) => void };
@@ -72,6 +73,7 @@ export const HELP = `appos: the appOS CLI. One install attaches a coding agent (
   appos board <command> …         The Board's commands (board help lists them). Also: board <command> ….
   appos login [<url>] | logout | whoami
 ${HOST_HELP}
+${DRIVE_HELP}
   appos stream                    The attached files' events, as the plugin's monitor runs it.
   appos events | ping | hook <Event> | skill | connect | rename '<name>' | leave
   appos pair <code> | devices     The devices whose signed words this machine trusts (~/.config/appos/devices.json).
@@ -129,6 +131,7 @@ export async function appos(given: string[], io: Out = std): Promise<number> {
   }
   try {
     if (command === "host" || command === "hosts") return await hostCommand(command, rest, io);
+    if (command === "drive") return await driveCommand(rest, io);
     if (DEV_COMMANDS.has(command)) return await runDevTool(argv, io);
     if (APPS.has(command)) return await board(rest, io);
     if (command === "files") return listFiles(rest, io);
@@ -163,7 +166,7 @@ export async function appos(given: string[], io: Out = std): Promise<number> {
       return 1;
     }
   } catch (error) {
-    if (error instanceof Usage || error instanceof SignedOut || error instanceof HostRefused) {
+    if (error instanceof Usage || error instanceof SignedOut || error instanceof HostRefused || error instanceof DriveRefused) {
       io.err(error.message);
       return 2;
     }
@@ -188,7 +191,7 @@ async function afterAttach(code: number, io: Out, command = "attach"): Promise<n
 }
 
 /** Names the CLI keeps for itself: never a file's command (docs/appos-cli.md, "Names"). */
-const TAKEN = new Set([...OWN, ...APPS, ...DEV_COMMANDS, "host", "hosts", "help", "version", "setup", "files", "update", "inbox", "dismiss", "pair"]);
+const TAKEN = new Set([...OWN, ...APPS, ...DEV_COMMANDS, "host", "hosts", "drive", "help", "version", "setup", "files", "update", "inbox", "dismiss", "pair"]);
 
 /**
  * `appos attach <url>` for a file that isn't a board: its surface (GET <file>/agent), kept in files.json by its
