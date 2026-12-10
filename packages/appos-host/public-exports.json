@@ -48,12 +48,11 @@
       "default",
       "serverEnvNames",
       "writeApp"
+    ],
+    "./vite": [
+      "AppOSPluginOptions",
+      "appos"
     ]
   },
-  "pending": {
-    "./vite": {
-      "AppOSPluginOptions": "AUI-799: Simon's approval of the Vite plugin entry",
-      "appos": "AUI-799: Simon's approval of the Vite plugin entry"
-    }
-  }
+  "pending": {}
 }
