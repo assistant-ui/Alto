@@ -3,12 +3,11 @@
 // commands (registered in options/dev-host.ts), hands it a port to appOS's AI (appos-bridge.ts) for its language model, and
 // sends its extension host's console back to the runner for the Debug Console.
 import { createAppOSBridgePort } from "./appos-bridge";
+import { onSchemeChange, scheme } from "./scheme";
 import { DEV_HOST_CLOSE, DEV_HOST_OPEN, DEV_HOST_SHOW, type DevHostEvent } from "../extensions/runner/commands";
 
 /** The frame's query parameter: the extension to run, as a URI. */
 const PARAM = "devhost";
-/** The sandbox's event for the shell's light or dark (sandbox/src/inject.ts), which appos-client's theme hears. */
-const SCHEME_EVENT = "appos:color-scheme";
 /** How the workbench prints its extension host's console here (MainThreadConsole, base/common/console.ts's log()). */
 const LABEL = "%c[Extension Host]";
 
@@ -28,7 +27,7 @@ export interface DevHost {
  */
 export function devHostCommands(notify: (event: DevHostEvent) => unknown, takeRun: () => string | undefined = () => undefined) {
   let frame: HTMLIFrameElement | undefined;
-  window.addEventListener(SCHEME_EVENT, (event) => frame?.parentElement?.style.setProperty("color-scheme", (event as CustomEvent<string>).detail));
+  onSchemeChange(() => frame?.parentElement?.style.setProperty("color-scheme", scheme()));
   window.addEventListener("message", (event: MessageEvent<FrameMessage>) => {
     if (!frame?.contentWindow || event.source !== frame.contentWindow || event.origin !== location.origin) return;
     if (event.data.type === "devhost:hello") frame.contentWindow.postMessage({ type: "devhost:bridge", run: takeRun() }, location.origin, [createAppOSBridgePort()]);
@@ -49,7 +48,8 @@ export function devHostCommands(notify: (event: DevHostEvent) => unknown, takeRu
     url.searchParams.set(PARAM, extension);
     const pane = document.createElement("section");
     pane.className = "dev-host";
-    pane.style.colorScheme = document.documentElement.dataset.apposColorScheme ?? "";
+    // The frame's own prefers-color-scheme is its element's color-scheme, kept as this page's (scheme.ts).
+    pane.style.colorScheme = scheme();
     const title = document.createElement("header");
     title.append(
       Object.assign(document.createElement("span"), { textContent: "Extension Development Host" }),
@@ -90,26 +90,10 @@ function forwardConsole() {
   }
 }
 
-/**
- * The page's light or dark on this frame, now and as it changes: the sandbox sets it on the page only. The frame's
- * workbench follows it through appos-client's theme, as the page's does.
- */
-export function followScheme(parent: Window) {
-  const apply = (scheme: string | undefined) => {
-    const root = document.documentElement;
-    if (!scheme || root.dataset.apposColorScheme === scheme) return;
-    root.dataset.apposColorScheme = scheme;
-    window.dispatchEvent(new CustomEvent(SCHEME_EVENT, { detail: scheme }));
-  };
-  apply(parent.document.documentElement.dataset.apposColorScheme);
-  parent.addEventListener(SCHEME_EVENT, (event) => apply((event as CustomEvent<string>).detail));
-}
-
 /** In the dev host's frame: the extension to run, the port to appOS's AI the page hands over, and a command to run. */
 export async function devHostOf(): Promise<DevHost | undefined> {
   const extension = new URL(location.href).searchParams.get(PARAM);
   if (!extension || window.parent === window) return undefined;
-  followScheme(window.parent);
   forwardConsole();
   return new Promise<DevHost>((resolve) => {
     window.addEventListener("message", (event: MessageEvent<{ type?: string; run?: string }>) => {

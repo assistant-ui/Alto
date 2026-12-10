@@ -1,7 +1,7 @@
 #!/bin/sh
-# A push to main is refused when it changes a published package's exported names without Simon's approval
-# (scripts/check-exports.mjs, on the pushed commit's own files). A difference main already has, waiting on Simon, is
-# listed and doesn't refuse the push; test.yml fails on it. Pushes to other branches pass as they are.
+# A push to main is refused when test.yml's check-exports step would fail on the pushed commit: a published package's
+# exported names differ from its public-exports.json (scripts/check-exports.mjs, on that commit's own files). A name
+# waiting on Simon is listed under pending there, and passes. Pushes to other branches pass as they are.
 #
 #   sh scripts/pre-push.sh install   writes the git hook that runs this, from the pushing checkout (pnpm install does it)
 #
@@ -29,22 +29,14 @@ fi
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 status=0
-while read -r _ local_sha remote_ref remote_sha; do
+while read -r _ local_sha remote_ref _; do
   [ "$remote_ref" = refs/heads/main ] || continue
   case $local_sha in *[!0]*) ;; *) continue ;; esac
   if [ ! -d node_modules/vite ]; then
     echo "pre-push: no node_modules here, so main's checks can't run: pnpm install first." >&2
     exit 1
   fi
-  case $remote_sha in
-    *[!0]*)
-      if ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-        echo "pre-push: main is at $remote_sha, which isn't here: git pull --rebase origin main, then push again." >&2
-        exit 1
-      fi
-      node scripts/check-exports.mjs "$local_sha" --since "$remote_sha" || status=1 ;;
-    *) node scripts/check-exports.mjs "$local_sha" || status=1 ;;
-  esac
+  node scripts/check-exports.mjs "$local_sha" || status=1
 done
 [ "$status" = 0 ] || echo "pre-push: refused, a check above failed. Fix it and push again." >&2
 exit "$status"

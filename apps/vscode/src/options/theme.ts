@@ -1,6 +1,7 @@
-// The theme: light or dark as appOS is, following it as it changes, with `window.autoDetectColorScheme` (settings.ts).
-import { theme } from "appos-client";
+// The theme: light or dark as appOS is (scheme.ts), following it as it changes, with `window.autoDetectColorScheme`
+// (settings.ts).
 import type { Listenable, OptionModule } from "../options";
+import { onSchemeChange, scheme } from "../scheme";
 
 type ThemeOptions = {
   initialColorTheme: { themeType: "light" | "dark" };
@@ -10,12 +11,12 @@ type ThemeOptions = {
 
 export default (({ vscode }): ThemeOptions => {
   const schemeChanged = new vscode.Emitter<void>();
-  theme.onChange(() => schemeChanged.fire());
+  onSchemeChange(() => schemeChanged.fire());
   return {
-    initialColorTheme: { themeType: theme.get() },
+    initialColorTheme: { themeType: scheme() },
     hostColorScheme: {
       get dark() {
-        return theme.get() === "dark";
+        return scheme() === "dark";
       },
       onDidChange: schemeChanged.event,
     },

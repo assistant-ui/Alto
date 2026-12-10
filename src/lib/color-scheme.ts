@@ -1,26 +1,19 @@
 // Light or dark: the one style hint a shell (appOS's dashboard, or a site
 // embedding an app with appos-host) passes to the apps it frames.
 //
-// Two channels, both set by the shell for each frame:
-//   - CSS `color-scheme` on the iframe element. WebKit maps it onto the
-//     framed document's `prefers-color-scheme`; Chromium (156-158) doesn't.
-//   - The message { type: "appos:color-scheme", scheme: "light" | "dark" },
-//     after appos:ready (the boot page keeps it for the app's first paint),
-//     after every app document load, and on every change. The sandbox's
-//     agent (sandbox/src/inject.ts) applies it in the app's page.
+// One channel: CSS `color-scheme` on the iframe element, set by the shell
+// for each frame. The browser makes it the framed document's
+// `prefers-color-scheme` (WebKit, and Chrome from 159), from its first paint
+// and live as it changes. Apps style with plain `@media
+// (prefers-color-scheme: dark)` or `light-dark()`, and read it with
+// matchMedia; nothing of appOS's runs for it in the app's page.
 
 export type ColorScheme = "light" | "dark";
 /** What a shell asks for: a scheme, or "system" to follow its own page. */
 export type ColorSchemePreference = ColorScheme | "system";
 
-export const COLOR_SCHEME_MESSAGE = "appos:color-scheme";
-
 export function isColorScheme(value: unknown): value is ColorScheme {
   return value === "light" || value === "dark";
-}
-
-export function colorSchemeMessage(scheme: ColorScheme) {
-  return { type: COLOR_SCHEME_MESSAGE, scheme };
 }
 
 const DARK_QUERY = "(prefers-color-scheme: dark)";

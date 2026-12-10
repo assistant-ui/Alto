@@ -6,13 +6,21 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { openStore } from "../../apps/vscode/src/store";
 import { mergeOptions, type OptionContext, type WorkbenchApi, workbenchOptions } from "../../apps/vscode/src/options";
 
-// A per-app origin's page, as appos-client reads it once it loads.
-const LABEL = vi.hoisted(() => {
+// A per-app origin's page, as appos-client reads it once it loads, and its prefers-color-scheme, which the shell sets
+// (light until a test changes it).
+const { LABEL, page } = vi.hoisted(() => {
   const label = "a".repeat(52);
   vi.stubGlobal("document", { title: "VS Code" });
   vi.stubGlobal("location", new URL(`https://${label}.localhost/?folder=x`));
   vi.stubGlobal("window", { addEventListener() {} });
-  return label;
+  const page = { dark: false, listeners: [] as (() => void)[] };
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return query === "(prefers-color-scheme: dark)" && page.dark;
+    },
+    addEventListener: (_type: string, listener: () => void) => page.listeners.push(listener),
+  }));
+  return { LABEL: label, page };
 });
 vi.mock("virtual:vscode-builtins", () => ({
   default: { paths: ["/runner", "/workspace-fs"], gallery: [{ id: "redhat.vscode-yaml" }], proposedApi: ["appos.workspace-fs"] },
@@ -125,6 +133,32 @@ describe("workbenchOptions", () => {
     expect(options.workspaceProvider).toMatchObject({ workspace: undefined });
     (options.messagePorts as Map<string, MessagePort>).get("appos.workspace-fs")?.close();
     bridge.port1.close();
+  });
+
+  it("start in the page's light or dark and tell the workbench when the shell changes it", () => {
+    page.dark = true;
+    onTestFinished(() => void (page.dark = false));
+    const heard: unknown[] = [];
+    const options = workbenchOptions({
+      ...context(),
+      vscode: {
+        ...vscode,
+        Emitter: class<T> {
+          readonly event = (listener: (e: T) => unknown) => (heard.push(listener), { dispose() {} });
+          fire(e: T) {
+            for (const listener of heard) (listener as (e: T) => unknown)(e);
+          }
+        },
+      },
+    });
+    expect(options.initialColorTheme).toEqual({ themeType: "dark" });
+    const host = options.hostColorScheme as { dark: boolean; onDidChange(listener: () => void): unknown };
+    let changes = 0;
+    host.onDidChange(() => changes++);
+    page.dark = false;
+    for (const listener of page.listeners) listener();
+    expect(host.dark).toBe(false);
+    expect(changes).toBe(1);
   });
 
   it("keeps the workbench's secrets in the app origin's store", async () => {
