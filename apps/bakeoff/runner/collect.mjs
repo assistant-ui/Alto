@@ -83,7 +83,7 @@ const blobReader = (wanted) => {
 
 if (start && !existsSync(".git")) {
   git(["init", "-q"]);
-  git(["-c", "user.name=Bakeoff runner", "-c", "user.email=runner@bakeoff.invalid", "commit", "-q", "--allow-empty", "--no-verify", "-m", "Empty start"]);
+  git(["-c", "user.name=Bakeoff runner", "-c", "user.email=runner@bakeoff.invalid", "commit", "-q", "--allow-empty", "--no-verify", "--no-gpg-sign", "-m", "Empty start"]);
 }
 let tree = "HEAD";
 let commits = [];
