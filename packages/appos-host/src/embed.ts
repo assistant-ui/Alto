@@ -14,15 +14,13 @@
 //   host -> boot  appos:loaded:reply         `ack`: the boot page waits for it, then navigates to the app
 //   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
 //   app  -> host  appos:error-report { report }   filed to `forwardErrors`, when set (src/lib/error-reports.ts)
-//   host -> frame appos:color-scheme { scheme }  after appos:ready, after each
-//                 app page's appos:location, and on every change
 //   host -> frame appos:pinch-in { x, y, deltaY, deltaMode }  a trackpad pinch
 //                 Chrome gave this page instead of the app (src/lib/frame-pinch.ts)
 import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../src/lib/swbn/identity.ts";
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity.ts";
 import { readBundleMeta } from "../../../src/lib/bundle-meta.ts";
 import { frameAllow, readManifest, type FramePermission } from "../../../src/lib/swbn/manifest.ts";
-import { colorSchemeMessage, watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme.ts";
+import { watchColorScheme, type ColorScheme, type ColorSchemePreference } from "../../../src/lib/color-scheme.ts";
 import { forwardFramePinch } from "../../../src/lib/frame-pinch.ts";
 import { openExternal } from "../../../src/lib/external-link.ts";
 import { aiBudget, browserSpendStore, serveAiPort, type AiService, type SpendStore } from "./ai.ts";
@@ -92,8 +90,8 @@ export interface EmbedOptions {
   /**
    * Light or dark for the app. "system" (the default) follows this page's
    * prefers-color-scheme. Pass your site's own theme to have the app follow
-   * your toggle. Sets the iframe's CSS color-scheme and tells the app, whose
-   * page gets the "dark" class on <html> before it paints.
+   * your toggle. Sets the iframe's CSS color-scheme, which the app's page
+   * sees as its own prefers-color-scheme, from its first paint.
    */
   colorScheme?: ColorSchemePreference;
   /**
@@ -231,15 +229,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   const answered = new Map<Capability, boolean>();
   const asking = new Map<Capability, Promise<boolean>>();
   let destroyed = false;
-  /** Posts to the frame once its origin is known. */
-  let post: ((msg: unknown, transfer?: Transferable[]) => void) | undefined;
-  let scheme: ColorScheme = "light";
   let preference = options.colorScheme ?? "system";
-  const setScheme = (next: ColorScheme) => {
-    scheme = next;
-    iframe.style.colorScheme = next;
-    post?.(colorSchemeMessage(next));
-  };
+  const setScheme = (next: ColorScheme) => (iframe.style.colorScheme = next);
   let unwatch = watchColorScheme(preference, setScheme);
 
   // The app's error reports, held and sent as appOS's shell sends its own (src/lib/error-filing.ts); `host` is the
@@ -305,7 +296,6 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     );
 
     const send = (msg: unknown, transfer: Transferable[] = []) => iframe.contentWindow?.postMessage(msg, origin, transfer);
-    post = send;
     const sendBundle = () => {
       const copy = bundle.bytes.slice(0);
       if (bundle.signed) send({ type: "appos:load", bundle: copy, hash: bundle.hash, ack: true }, [copy]);
@@ -320,8 +310,6 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       switch (type) {
         case "appos:ready":
           clearTimeout(silent);
-          // First, so the boot page keeps it for the app's first paint.
-          send(colorSchemeMessage(scheme));
           send({ type: "appos:open", hash: bundle.hash, ack: true });
           return;
         case "appos:need-bundle":
@@ -330,10 +318,6 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         case "appos:loaded":
           expectAppLoad = true;
           send({ type: "appos:loaded:reply" });
-          return;
-        case "appos:location":
-          // A new app page (or a route change): it may have missed a change.
-          send(colorSchemeMessage(scheme));
           return;
         case "appos:error": {
           const d = event.data as { message?: unknown; code?: unknown };
@@ -436,7 +420,6 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       window.removeEventListener("pagehide", reports.flushNow);
       document.removeEventListener("visibilitychange", onHidden);
       unwatch();
-      post = undefined;
       abort.abort();
       for (const c of cleanups.splice(0)) c();
       iframe.removeAttribute("src");

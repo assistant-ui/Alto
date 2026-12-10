@@ -6,21 +6,15 @@
     <title>appOS sandbox</title>
     <meta name="color-scheme" content="light dark" />
     <style>
-      /* Same surface as the appOS dashboard, so nothing flashes. The shell's
-         appos:color-scheme sets data-scheme (boot.ts); until then, the
-         system decides. Not light-dark(): the build turns it into a media
-         query. */
+      /* Same surface as the appOS dashboard, so nothing flashes. Light or
+         dark is the shell's, from the frame's CSS color-scheme. */
       :root {
         color-scheme: light dark;
         background: #ffffff;
         color: #6b6b6b;
       }
-      :root[data-scheme="dark"] {
-        background: #0a0a0a;
-        color: #8f8f8f;
-      }
       @media (prefers-color-scheme: dark) {
-        :root:not([data-scheme]) {
+        :root {
           background: #0a0a0a;
           color: #8f8f8f;
         }

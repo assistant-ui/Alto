@@ -1,9 +1,12 @@
-// Light or dark from the shell: the host side (src/lib/color-scheme.ts), the
-// sandbox's agent in the app's page (sandbox/src/inject.ts) and the SDK's
-// theme (packages/appos-client/src/theme.ts).
+// Light or dark from the shell: the host side (src/lib/color-scheme.ts) sets
+// the iframe's CSS color-scheme, appos-host's embed keeps it live, and the
+// app's page sees it as plain prefers-color-scheme. Nothing of appOS's runs
+// for it there: the sandbox's agent (sandbox/src/inject.ts) leaves <html>
+// alone. The browsers' side is tests/e2e/embed-color-scheme.spec.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { colorSchemeMessage, isColorScheme, resolveColorScheme, watchColorScheme } from "../../src/lib/color-scheme";
+import { isColorScheme, resolveColorScheme, watchColorScheme } from "../../src/lib/color-scheme";
 import { agentScript } from "../../sandbox/src/inject";
+import { embedApp } from "../../packages/appos-host/src/embed";
 
 const SHELL = "http://localhost:10031";
 
@@ -27,69 +30,13 @@ function fakeMedia(dark: boolean) {
   };
 }
 
-/** Just enough of a page for the agent and the SDK. */
-function fakePage({ dark = false, stored, manual = false }: { dark?: boolean; stored?: string; manual?: boolean } = {}) {
-  const media = fakeMedia(dark);
-  const classes = new Set<string>();
-  const root = {
-    dataset: (manual ? { apposTheme: "manual" } : {}) as Record<string, string | undefined>,
-    style: {} as Record<string, string>,
-    classList: {
-      toggle: (c: string, on: boolean) => (on ? classes.add(c) : classes.delete(c)),
-      contains: (c: string) => classes.has(c),
-    },
-  };
-  const storage = new Map<string, string>(stored ? [["appos:color-scheme", stored]] : []);
-  const listeners = new Map<string, ((e: unknown) => void)[]>();
-  const events: unknown[] = [];
-  const parent = { postMessage: () => {} };
-  const window = {
-    parent,
-    addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, [...(listeners.get(type) ?? []), fn]),
-    removeEventListener: (type: string, fn: (e: unknown) => void) =>
-      listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn)),
-    dispatchEvent: (e: { type: string; detail?: unknown }) => {
-      events.push(e.detail);
-      for (const fn of listeners.get(e.type) ?? []) fn(e);
-      return true;
-    },
-  };
-  const globals = {
-    window,
-    document: { documentElement: root },
-    location: { ancestorOrigins: [SHELL], pathname: "/", search: "", hash: "" },
-    history: { pushState() {}, replaceState() {} },
-    sessionStorage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => storage.set(k, v) },
-    matchMedia: media.matchMedia,
-    CustomEvent: class {
-      constructor(
-        readonly type: string,
-        init: { detail?: unknown },
-      ) {
-        Object.assign(this, init);
-      }
-    },
-    console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
-  };
-  const message = (data: unknown, origin = SHELL, source: unknown = parent) =>
-    (listeners.get("message") ?? []).forEach((fn) => fn({ data, origin, source }));
-  return { globals, root, classes, storage, events, media, message };
-}
-
-function runAgent(page: ReturnType<typeof fakePage>) {
-  const script = agentScript([SHELL]).slice("<script>".length, -"</script>".length);
-  const names = Object.keys(page.globals);
-  new Function(...names, script)(...names.map((n) => page.globals[n as keyof typeof page.globals]));
-}
+afterEach(() => vi.unstubAllGlobals());
 
 describe("color-scheme (host side)", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("validates and builds the message", () => {
+  it("validates a scheme", () => {
     expect(isColorScheme("dark")).toBe(true);
     expect(isColorScheme("system")).toBe(false);
     expect(isColorScheme({ toString: () => "dark" })).toBe(false);
-    expect(colorSchemeMessage("dark")).toEqual({ type: "appos:color-scheme", scheme: "dark" });
   });
 
   it("resolves system from this page's media query", () => {
@@ -117,97 +64,79 @@ describe("color-scheme (host side)", () => {
   });
 });
 
-describe("the sandbox agent", () => {
-  it("applies the kept scheme before the app runs", () => {
-    const page = fakePage({ dark: false, stored: "dark" });
-    runAgent(page);
-    expect(page.classes.has("dark")).toBe(true);
-    expect(page.root.style.colorScheme).toBe("dark");
-    expect(page.root.dataset.apposColorScheme).toBe("dark");
+describe("an embed's frame", () => {
+  /** Just enough of a page for embedApp: the frame never answers, so only its color-scheme matters here. */
+  function fakeFrame(dark: boolean) {
+    const media = fakeMedia(dark);
+    const posted: unknown[] = [];
+    const listen = { addEventListener() {}, removeEventListener() {} };
+    vi.stubGlobal("matchMedia", media.matchMedia);
+    vi.stubGlobal("window", listen);
+    vi.stubGlobal("document", { ...listen, visibilityState: "visible" });
+    vi.stubGlobal("location", { origin: "https://site.example", href: "https://site.example/" });
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    const iframe = {
+      style: {} as Record<string, string>,
+      contentWindow: { postMessage: (m: unknown) => posted.push(m) },
+      setAttribute() {},
+      removeAttribute() {},
+    } as unknown as HTMLIFrameElement & { style: Record<string, string> };
+    return { iframe, media, posted };
+  }
+
+  it("sets the iframe's color-scheme, and changes it live", () => {
+    const { iframe, posted } = fakeFrame(false);
+    const embed = embedApp(iframe, { src: "https://site.example/app.swbn", colorScheme: "dark" });
+    expect(iframe.style.colorScheme).toBe("dark");
+    embed.update({ colorScheme: "light" });
+    expect(iframe.style.colorScheme).toBe("light");
+    embed.update({ colorScheme: "dark" });
+    expect(iframe.style.colorScheme).toBe("dark");
+    embed.destroy();
+    expect(posted.filter((m) => (m as { type?: string }).type === "appos:color-scheme")).toEqual([]);
   });
 
-  it("falls back to the media query with nothing kept", () => {
-    const page = fakePage({ dark: true });
-    runAgent(page);
-    expect(page.root.dataset.apposColorScheme).toBe("dark");
-    expect(page.classes.has("dark")).toBe(true);
-  });
-
-  it("follows the shell's messages, keeps them, and tells the page", () => {
-    const page = fakePage({ stored: "dark" });
-    runAgent(page);
-    page.message({ type: "appos:color-scheme", scheme: "light" });
-    expect(page.classes.has("dark")).toBe(false);
-    expect(page.root.style.colorScheme).toBe("light");
-    expect(page.storage.get("appos:color-scheme")).toBe("light");
-    expect(page.events.at(-1)).toBe("light");
-  });
-
-  it("ignores other senders and bad values", () => {
-    const page = fakePage({ stored: "light" });
-    runAgent(page);
-    page.message({ type: "appos:color-scheme", scheme: "dark" }, "https://evil.example");
-    page.message({ type: "appos:color-scheme", scheme: "dark" }, SHELL, {});
-    page.message({ type: "appos:color-scheme", scheme: "purple" });
-    page.message({ type: "appos:color-scheme", scheme: ["dark"] });
-    expect(page.root.dataset.apposColorScheme).toBe("light");
-    expect(page.storage.get("appos:color-scheme")).toBe("light");
-  });
-
-  it("only marks the scheme on a manual page", () => {
-    const page = fakePage({ stored: "dark", manual: true });
-    runAgent(page);
-    expect(page.root.dataset.apposColorScheme).toBe("dark");
-    expect(page.classes.has("dark")).toBe(false);
-    expect(page.root.style.colorScheme).toBeUndefined();
+  it("follows this page's media query for system, until another choice or destroy", () => {
+    const { iframe, media } = fakeFrame(true);
+    const embed = embedApp(iframe, { src: "https://site.example/app.swbn" });
+    expect(iframe.style.colorScheme).toBe("dark");
+    media.set(false);
+    expect(iframe.style.colorScheme).toBe("light");
+    embed.update({ colorScheme: "dark" });
+    media.set(true);
+    media.set(false);
+    expect(iframe.style.colorScheme).toBe("dark");
+    expect(media.listeners.size).toBe(0);
+    embed.update({ colorScheme: "system" });
+    expect(iframe.style.colorScheme).toBe("light");
+    embed.destroy();
+    expect(media.listeners.size).toBe(0);
   });
 });
 
-describe("appos-client theme", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.resetModules();
-  });
-
-  async function load(page: ReturnType<typeof fakePage>) {
-    for (const [k, v] of Object.entries(page.globals)) vi.stubGlobal(k, v);
-    return (await import("../../packages/appos-client/src/theme")).theme;
-  }
-
-  it("reads the shell's scheme and hears its changes", async () => {
-    const page = fakePage({ dark: false, stored: "dark" });
-    runAgent(page);
-    const theme = await load(page);
-    expect(theme.get()).toBe("dark");
-    const seen: string[] = [];
-    const off = theme.onChange((s) => seen.push(s));
-    page.message({ type: "appos:color-scheme", scheme: "light" });
-    // The system changing doesn't matter inside a shell.
-    page.media.set(true);
-    off();
-    page.message({ type: "appos:color-scheme", scheme: "dark" });
-    expect(seen).toEqual(["light"]);
-  });
-
-  it("follows the system outside a shell", async () => {
-    const page = fakePage({ dark: false });
-    const theme = await load(page);
-    expect(theme.get()).toBe("light");
-    page.media.set(true);
-    expect(page.classes.has("dark")).toBe(true);
-    expect(page.root.style.colorScheme).toBe("dark");
-  });
-
-  it("autoApply(false) leaves <html> to the app", async () => {
-    const page = fakePage({ stored: "light" });
-    runAgent(page);
-    const theme = await load(page);
-    theme.autoApply(false);
-    expect(page.root.dataset.apposTheme).toBe("manual");
-    page.message({ type: "appos:color-scheme", scheme: "dark" });
-    expect(page.classes.has("dark")).toBe(false);
-    expect(theme.get()).toBe("dark");
-    theme.autoApply(true);
-    expect(page.classes.has("dark")).toBe(true);
+describe("the sandbox agent", () => {
+  it("leaves <html> alone, and ignores the old appos:color-scheme message", () => {
+    const listeners = new Map<string, ((e: unknown) => void)[]>();
+    const parent = { postMessage() {} };
+    const root = { dataset: {} as Record<string, string>, style: {} as Record<string, string>, className: "" };
+    const globals = {
+      window: {
+        parent,
+        addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, [...(listeners.get(type) ?? []), fn]),
+        removeEventListener() {},
+        dispatchEvent: () => true,
+      },
+      document: { documentElement: root, addEventListener() {} },
+      location: { ancestorOrigins: [SHELL], pathname: "/", search: "", hash: "" },
+      history: { pushState() {}, replaceState() {} },
+      sessionStorage: { getItem: () => null, setItem() {} },
+      matchMedia: fakeMedia(true).matchMedia,
+      console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
+    };
+    const script = agentScript([SHELL]).slice("<script>".length, -"</script>".length);
+    const names = Object.keys(globals);
+    new Function(...names, script)(...names.map((n) => globals[n as keyof typeof globals]));
+    for (const fn of listeners.get("message") ?? []) fn({ data: { type: "appos:color-scheme", scheme: "dark" }, origin: SHELL, source: parent });
+    expect(root).toEqual({ dataset: {}, style: {}, className: "" });
   });
 });
