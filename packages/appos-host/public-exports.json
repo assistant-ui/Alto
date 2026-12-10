@@ -46,7 +46,6 @@
     ],
     "./next": [
       "default",
-      "serverEnvNames",
       "writeApp"
     ],
     "./vite": [

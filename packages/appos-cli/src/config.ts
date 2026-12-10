@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/config.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/config.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
 /**
  * What the client keeps on this machine, under `~/.config/board` (`BOARD_CONFIG_DIR` moves it); the appOS CLI's under
  * `~/.config/appos` (`APPOS_CONFIG_DIR`, edition.ts), which its first command copies from `~/.config/board`:
@@ -14,9 +14,9 @@
  * - `update-nudge.json`: when this machine last said a newer board CLI is out, and that the CLI moved to appOS (update.ts).
  * - `update-check.json`, `update-news.json`, `update.lock`: when this CLI last checked its boards for a newer one, what
  *   the background update left to say, and the lock that keeps it to one at a time (self-update.ts).
- * - `devices.json`, `nonces/`, `delivered/`, `signed-files.json`: the owner's devices paired here, the signatures seen
- *   (a file each), what each agent was handed as it came, and the hashes signed messages gave their files (trust.ts,
- *   AUI-465).
+ * - `devices.json`, `nonces/`, `delivered/`, `signed-files.json`: the devices paired here before AUI-738 (only whether
+ *   the check is on: the keys are harnessd's), the signatures seen (a file each), what each agent was handed as it
+ *   came, and the hashes signed messages gave their files (trust.ts, AUI-465).
  * - `coding-agent.json`: the coding agent last picked in `board agent`'s picker, its default next time (AUI-488).
  */
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
