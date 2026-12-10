@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/client.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/client.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
 /**
  * The board over HTTP: every call is one request to the actor's `/api/board/…` (docs/contract.md).
  * `x-board-agent` and `x-board-session` name the agent; the member is the sign-in's.
@@ -353,7 +353,7 @@ export class BoardClient {
   bosun = () => this.request<{ tasks: BosunState[] }>("GET", "bosun/states");
   conversation = (key: string) => this.request<Conversation>("GET", `conversations/${encodeURIComponent(key)}`);
   topics = () => this.request<{ topics: Topic[] }>("GET", "topics");
-  /** The caller's own devices as their pages registered them (AUI-465): what `board pair` looks a code up in. */
+  /** The caller's own devices as their pages registered them (AUI-465): what `board pair` looks a code up in (and tells, once harnessd paired one). */
   devices = () => this.request<{ devices: BoardDevice[] }>("GET", "devices");
   command =<T = unknown>(command: string, args: Record<string, unknown>) => this.request<CommandResult<T>>("POST", "commands", { command, args });
   /** One of the conversations' commands the page sends (`POST threads/commands`), as this caller: e.g. moveMessage. */
