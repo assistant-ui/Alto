@@ -123,9 +123,15 @@ describe("a Frame file", () => {
   });
 
   it(`keeps at most ${MAX_NODES} layers`, async () => {
-    const owner = page(frameFile(), "simon", "owner");
-    await ready(owner);
-    for (let start = 0; start < MAX_NODES; start += MAX_OPS) await owner.commands.apply(create(...Array.from({ length: MAX_OPS }, (_, i) => shape("rect", `n${start + i}`))));
+    // A full file, written as its rows: filling it through apply() takes five 2000-op batches and seconds of CPU.
+    const db = new DatabaseSync(":memory:");
+    db.exec("CREATE TABLE nodes (id TEXT PRIMARY KEY, json TEXT NOT NULL)");
+    const row = db.prepare("INSERT INTO nodes (id, json) VALUES (?, ?)");
+    db.exec("BEGIN");
+    for (let i = 0; i < MAX_NODES; i++) row.run(`n${i}`, JSON.stringify(shape("rect", `n${i}`)));
+    db.exec("COMMIT");
+    const owner = page(frameFile(db), "simon", "owner");
+    expect(Object.keys((await ready(owner)).nodes)).toHaveLength(MAX_NODES);
     await expect(owner.commands.apply(create(shape("rect", "one-more")))).rejects.toMatchObject({ failure: { code: "full" } });
     // Deleting still works on a full file.
     expect(await owner.commands.apply([{ type: "delete", id: "n0" }])).toEqual({ changed: 1 });
