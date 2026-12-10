@@ -205,11 +205,6 @@ function serverEnv(files: EnvFile[]): Map<string, Set<string>> {
   return env;
 }
 
-/** Names in the project's .env files that aren't NEXT_PUBLIC_: server secrets. */
-export function serverEnvNames(projectDir: string): string[] {
-  return [...serverEnv(envFiles(projectDir)).keys()];
-}
-
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 /** `text` with its JS string escapes read (`\u003c`, `\/`, `\"`...), whatever a tool chose to escape. */
 const unescapeJs = (text: string) =>

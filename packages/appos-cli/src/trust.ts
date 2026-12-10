@@ -1,62 +1,113 @@
-// A copy of assistant-ui/board packages/cli/src/trust.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/trust.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
 /**
- * The owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if the backend
- * gets hacked, I don't want someone to be able to send messages as me"). The list lives here, in `devices.json` beside
- * `boards.json`, and nowhere else: no board's word adds to it. `board pair <code>` adds a device (its public key, read
- * from a board, kept only when its id hashes to the code its owner read off that device's page, and only on the owner's
- * yes at a terminal: pairing.ts); `board attach --pair` does it as the first setup attaches; `board devices remove`
- * takes one off.
+ * The keys of the owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if
+ * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harnessd's (AUI-738):
+ * `/etc/harnessd/paired-keys.json`, which only root writes (`sudo harnessd pair <code>`, `sudo harnessd unpair <code>`),
+ * read here with the checks harnessd reads it with (root's file in root's folders, no link) and nowhere else from: no
+ * board's word adds to it, and nothing this CLI or an agent runs can write it. `board pair <code>` only finds the key
+ * on the boards and prints the command its owner runs.
  *
  * Before the owner's words reach the agent (the stream's events and what waits at its start, `board thread`, `board
- * session`, the Stop hook's outcomes), the CLI checks each message or answer the board says is a person's: signed by a
- * device on this list, over these words, these files, this board, this place, its mode, the message it replies to and
- * the step it quotes (an answer: the question it answers), at about the time the board says (an event heard as it
- * comes: within a day of this machine's clock), and never seen on another message. Anything else is marked unverified,
- * with why. Once anything was ever paired here the check is on for good (removing every device leaves it on); before
- * that, nothing is marked: a machine that never paired has nothing to check against.
+ * session`, the Stop hook's outcomes), the CLI checks each message or answer the board says is a person's: signed
+ * (@statewire/signature, `owner.words`) by a key on that list, for this board's file and this place, over these words,
+ * these files, its mode, the message it replies to and the step it quotes (an answer: the question it answers), at
+ * about the time the board says (an event heard as it comes: within a day of this machine's clock), and never seen on
+ * another message. Anything else is marked unverified, with why; so is a signature of the first format (`{ p, s }`).
+ * The check is on once harnessd's list is there (even empty), or once a device was paired here before AUI-738 (the
+ * old `devices.json` says only that: none of its keys is trusted); before that, nothing is marked: a machine that never
+ * paired has nothing to check against.
  *
  * What a signature can't cover: a teammate's words (they are information already), the agent's own, the board's lines,
  * and anything a board command prints (`board show` and the rest are the board's text): the owner's words count as
  * theirs only as this CLI hands them over.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { configDir, readJson, writeJson } from "./config.ts";
+import { verify as verifySignature, type StatewireSignature } from "@statewire/signature";
+import { boards, configDir, readJson, writeJson } from "./config.ts";
+import { personalInbox } from "./inbox.ts";
 import type { By, Message, Step } from "./protocol.ts";
+import { printable } from "./remote.ts";
 import type { SessionMessage } from "./session.ts";
-import { askedOf, fileRef, payloadOf, sha256, signatureOf, signedText, verifySignature, type Signature } from "./signing.ts";
+import { WORDS_EVENT, askedOf, isLegacy, placeOf, samePlace, signedText, signedWordsOf, wordsAudience, type Signature } from "./signing.ts";
 import type { Check } from "./text.ts";
 
-/** A device of the owner's, trusted here. `key`: its raw public key, base64url; `id`: that key's SHA-256. */
-export type Device = { id: string; key: string; name: string; code: string; addedAt: string; via: "pair" | "attach" };
-type DevicesFile = { devices: Device[]; removed?: { id: string; name: string; at: string }[] };
+/** harnessd's list of the keys paired on this machine: root's alone. */
+export const PAIRED_KEYS = "/etc/harnessd/paired-keys.json";
+/** A key harnessd paired: `name` is the device's, as its owner gave it. */
+export type PairedKey = StatewireSignature.PairedKey & { pairedAt?: string };
+/** What this machine checks against: harnessd's keys, or none, and whether it checks at all. */
+type Paired = { checking: boolean; keys: PairedKey[]; problem?: string };
 
-const devicesFile = () => join(configDir(), "devices.json");
-const readDevices = (): DevicesFile => {
-  const file = readJson<Partial<DevicesFile>>(devicesFile(), {});
-  return { devices: Array.isArray(file.devices) ? file.devices : [], ...(Array.isArray(file.removed) && { removed: file.removed }) };
-};
-export const devices = (): Device[] => readDevices().devices;
-/** Whether this machine checks signatures: some device was paired here once. */
-export const checking = (): boolean => {
-  const file = readDevices();
-  return file.devices.length > 0 || !!file.removed?.length;
-};
-export function addDevice(device: Device): void {
-  const file = readDevices();
-  writeJson(devicesFile(), { ...file, devices: [...file.devices.filter((d) => d.id !== device.id), device], removed: (file.removed ?? []).filter((r) => r.id !== device.id) });
+let pairedHere: PairedKey[] | null | undefined;
+/** The tests' own paired list, in their process (null: no list); nothing outside a process can set it. */
+export const setPairedKeys = (keys: PairedKey[] | null | undefined) => void (pairedHere = keys);
+
+/** Throws unless `dir` and every folder above it, links followed, are folders only root can write to (harnessd's checkRootOnly). */
+function rootOnly(dir: string): void {
+  for (let at = realpathSync(dir); ; at = dirname(at)) {
+    const folder = lstatSync(at);
+    if (!folder.isDirectory() || folder.uid !== 0 || (folder.mode & 0o022) !== 0) throw new Error(`${at} must be a folder only root can write to`);
+    if (at === dirname(at)) return;
+  }
 }
-/** Takes a device off the list, by its id, its code or the start of either; answers it, or undefined when none matches. */
-export function removeDevice(ref: string): Device | undefined {
-  const file = readDevices();
-  const wanted = ref.trim().toUpperCase().replace(/-/g, "");
-  const found = file.devices.filter((d) => d.id === ref || d.id.startsWith(ref) || d.code.replace(/-/g, "").startsWith(wanted));
-  if (found.length !== 1) return undefined;
-  const gone = found[0]!;
-  writeJson(devicesFile(), { devices: file.devices.filter((d) => d.id !== gone.id), removed: [...(file.removed ?? []).filter((r) => r.id !== gone.id), { id: gone.id, name: gone.name, at: new Date().toISOString() }].slice(-100) });
-  return gone;
+/** A file only root can write to, in folders only root can write to, never through a link; undefined when there is none. */
+function readRootFile(file: string): string | undefined {
+  let link: boolean;
+  try {
+    link = lstatSync(file).isSymbolicLink();
+  } catch {
+    return undefined;
+  }
+  rootOnly(dirname(file));
+  if (link) throw new Error(`${file} is a link`);
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.uid !== 0 || (stat.mode & 0o022) !== 0) throw new Error(`${file} must be a file only root can write to`);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
+const isPairedKey = (k: unknown): k is PairedKey => {
+  const x = k as Partial<PairedKey> | null;
+  return !!x && typeof x === "object" && typeof x.kid === "string" && x.alg === "ES384" && typeof x.key === "string" && typeof x.name === "string";
+};
+/** Whether a device was paired here before AUI-738 (`devices.json`): only that the check is on, never a key. */
+const pairedBefore = (): boolean => {
+  const file = readJson<{ devices?: unknown; removed?: unknown }>(join(configDir(), "devices.json"), {});
+  return (Array.isArray(file.devices) && file.devices.length > 0) || (Array.isArray(file.removed) && file.removed.length > 0);
+};
+/** harnessd's list as this machine has it. A list that isn't root's alone, or isn't a list, trusts no key (the check stays on). */
+function paired(): Paired {
+  if (pairedHere !== undefined) return pairedHere === null ? { checking: pairedBefore(), keys: [] } : { checking: true, keys: pairedHere };
+  return readPaired();
+}
+/** The list in `file` (harnessd's by default), read as harnessd reads it. */
+export function readPaired(file = PAIRED_KEYS): Paired {
+  let text: string | undefined;
+  try {
+    text = readRootFile(file);
+  } catch (error) {
+    return { checking: true, keys: [], problem: error instanceof Error ? error.message : String(error) };
+  }
+  if (text === undefined) return { checking: pairedBefore(), keys: [] };
+  try {
+    const keys = (JSON.parse(text) as { keys?: unknown }).keys;
+    if (!Array.isArray(keys) || !keys.every(isPairedKey)) throw new Error("not a list of paired keys");
+    return { checking: true, keys: keys.map((k) => ({ ...k, name: printable(k.name).replace(/\s+/g, " ").trim().slice(0, 60) || "a device" })) };
+  } catch (error) {
+    return { checking: true, keys: [], problem: `${file}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+/** The keys harnessd paired on this machine. */
+export const pairedKeys = (): PairedKey[] => paired().keys;
+/** Whether this machine checks signatures (see above). */
+export const checking = (): boolean => paired().checking;
+/** Why harnessd's list trusts nothing here, when it is there but unreadable. */
+export const pairedProblem = (): string | undefined => paired().problem;
 
 /** How far a signature's time may be from the time the board gives the words (clocks and queues apart). */
 export const SKEW_MS = 15 * 60_000;
@@ -161,14 +212,14 @@ function keepFileHashes(hashes: [string, string][]): void {
   } catch {}
 }
 
-export type Why = "unsigned" | "unknown" | "removed" | "bad" | "changed" | "redacted" | "elsewhere" | "asked" | "stale" | "old" | "replayed" | "duplicate" | "unposted" | "reposted";
-/** A check's answer: signed by `device` (its name here), or why not. */
+export type Why = "unsigned" | "legacy" | "unknown" | "bad" | "changed" | "redacted" | "elsewhere" | "asked" | "stale" | "old" | "replayed" | "duplicate" | "unposted" | "reposted";
+/** A check's answer: signed by `device` (its name in harnessd's list), or why not. */
 export type Verdict = { ok: true; device: string } | { ok: false; why: Why };
 
 const WHY: Record<Why, string> = {
   unsigned: "not signed by a paired device",
+  legacy: "signed in the first format, which is no longer checked (its device signs anew once it is paired with harnessd)",
   unknown: "signed by a device not paired here",
-  removed: "signed by a device removed here",
   bad: "its signature doesn't check out",
   changed: "changed since it was signed",
   redacted: "a secret was taken out of it after it was signed",
@@ -224,32 +275,56 @@ export type Expected = {
 
 const no = (why: Why): Verdict => ({ ok: false, why });
 
+/** What the words of `board` (a prefix, or `workspace`) are signed for: the MCP server of its file as attached here. */
+function audOf(board: string): string | undefined {
+  const url = board === "workspace" ? personalInbox()?.url : boards()[board]?.url;
+  try {
+    return url ? wordsAudience(url, board) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const REASONS: Record<StatewireSignature.VerifyReason, Why> = { malformed: "bad", invalid: "bad", unpaired: "unknown", "wrong-place": "elsewhere", stale: "stale", replayed: "replayed" };
+
 /** Checks a signature (anything the board handed over as one) against what the words should be. */
 export async function verify(raw: unknown, expected: Expected): Promise<Verdict> {
-  const sig = signatureOf(raw);
-  if (!sig) return no("unsigned");
-  const p = payloadOf(sig);
-  if (!p) return no("bad");
-  const file = readDevices();
-  const device = file.devices.find((d) => d.id === p.kid);
-  if (!device) return no(file.removed?.some((r) => r.id === p.kid) ? "removed" : "unknown");
-  if (!(await verifySignature(device.key, sig))) return no("bad");
-  if (p.board !== expected.board || !expected.targets.includes(p.target)) return no("elsewhere");
-  if (expected.asked !== undefined && p.about !== (await sha256(expected.asked))) return no("asked");
-  if (p.text !== (await sha256(signedText(expected.text)))) return no(expected.redacted ? "redacted" : "changed");
+  if (raw === undefined || raw === null) return no("unsigned");
+  if (isLegacy(raw)) return no("legacy");
+  const signed = signedWordsOf(raw);
+  if (!signed) return no("bad");
+  const { data, signature } = signed;
+  const aud = audOf(expected.board);
+  // The place it says: one of the places these words may be signed for, exactly (statewire's own check of `to` lets a
+  // signature name more than the receiver's place).
+  const place = expected.targets.map((t) => placeOf(expected.board, t)).find((p) => p && samePlace(signature.to, p));
+  if (!aud) return no("elsewhere");
+  const now = expected.live ?? expected.at;
+  const result = await verifySignature(signature, data, {
+    aud,
+    event: WORDS_EVENT,
+    ...(place && { to: place as Record<string, string> }),
+    at: expected.at,
+    now,
+    paired: pairedKeys(),
+    // Kept with what it belongs to: the same words read again (a reread, the stream after `board thread`) are no replay.
+    seen: { seen: async (nonce, _at, id) => replayed(nonce, id ?? expected.id) },
+    id: expected.id,
+  });
+  if (!result.ok) {
+    if (result.reason === "stale" && expected.live !== undefined && Number.isFinite(expected.at) && Math.abs(expected.at - signature.iat) <= SKEW_MS) return no("old");
+    return no(REASONS[result.reason]);
+  }
+  if (!place) return no("elsewhere");
+  if (expected.asked !== undefined && data.asked !== expected.asked) return no("asked");
+  if (data.text !== signedText(expected.text)) return no(expected.redacted ? "redacted" : "changed");
   // What changes what the words mean is signed with them: the same, or none on both.
-  if ((p.mode ?? "") !== (expected.mode ?? "") || (p.replyTo ?? "") !== (expected.replyTo ?? "") || (p.step ?? "") !== (expected.step ?? "")) return no("changed");
-  const signedFiles = (p.files ?? []).map((f) => f.split(":").slice(0, 2).join(":"));
-  const files = (expected.files ?? []).map((f) => fileRef({ id: f.id, size: f.size }));
+  if ((data.mode ?? "") !== (expected.mode ?? "") || (data.replyTo ?? "") !== (expected.replyTo ?? "") || (data.quotes ?? "") !== (expected.step ?? "")) return no("changed");
+  const signedFiles = (data.files ?? []).map((f) => `${f.id}:${f.size}`);
+  const files = (expected.files ?? []).map((f) => `${f.id}:${f.size}`);
   if (signedFiles.length !== files.length || signedFiles.some((f, i) => f !== files[i])) return no("changed");
-  if (!Number.isFinite(expected.at) || Math.abs(expected.at - p.at) > SKEW_MS) return no("stale");
-  if (expected.live !== undefined && (expected.live - p.at > LIVE_MAX_AGE_MS || p.at - expected.live > SKEW_MS)) return no("old");
-  if (replayed(p.nonce, expected.id)) return no("replayed");
-  keepFileHashes((p.files ?? []).flatMap((f) => {
-    const [id, , hash] = f.split(":");
-    return id && hash ? [[id, hash] as [string, string]] : [];
-  }));
-  return { ok: true, device: device.name };
+  keepFileHashes((data.files ?? []).flatMap((f) => (f.sha256 ? [[f.id, f.sha256] as [string, string]] : [])));
+  return { ok: true, device: result.signer.name };
 }
 
 /** A verdict as the texts read it (text.ts Check): the device's name, or the mark. */
@@ -361,7 +436,7 @@ export function signedAnswers(data: unknown): SignedAnswer[] {
   if (!Array.isArray(list)) return [];
   return list.flatMap((e) => {
     const x = e as { text?: unknown; at?: unknown; sig?: unknown };
-    const sig = signatureOf(x?.sig);
+    const sig = signedWordsOf(x?.sig) ?? (isLegacy(x?.sig) ? x.sig : undefined);
     return typeof x?.text === "string" && typeof x.at === "string" && sig ? [{ text: x.text, at: x.at, sig }] : [];
   });
 }
