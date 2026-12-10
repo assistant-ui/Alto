@@ -345,7 +345,11 @@ export class AtprotoAccountCore {
       const session = await this.#client(c.scope).restore(c.session);
       res = await session.handle(req.path, { method: req.method, headers: req.headers, ...(req.body !== null ? { body: req.body } : {}) });
     } catch (e) {
-      if (e instanceof TokenRefreshError || e instanceof TokenRevokedError || e instanceof TokenInvalidError) {
+      // The account moved to a PDS behind another authorization server: the library's refresh refuses the old issuer
+      // with a plain TypeError, keeps the session, and would refuse it again on every call. Like a revoked grant, the
+      // session is over: the person connects again, at their new host.
+      const movedHost = e instanceof TypeError && e.message.startsWith("issuer mismatch");
+      if (e instanceof TokenRefreshError || e instanceof TokenRevokedError || e instanceof TokenInvalidError || movedHost) {
         this.#forget();
         throw refusal("reconnect");
       }
