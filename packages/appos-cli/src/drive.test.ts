@@ -50,7 +50,7 @@ function fakeCloud() {
       return Response.json({ error: "name-taken", message: `There's already "${body.name}" here.` }, { status: 409 });
     }
     Object.assign(file, { name: body.name, named: true });
-    return Response.json(file);
+    return Response.json({ file });
   }) as typeof fetch;
   return { drive, posts, fetcher };
 }
@@ -119,6 +119,7 @@ test("rename sends the file's app and id with the new name, on the device login"
   const again = io();
   await driveCommand(["rename", "Work/Q4 plan", "Q4", "plan", "final", "--host", HOST], again.io, { fetch: cloud.fetcher });
   assert.equal(cloud.drive.files[1]!.name, "Q4 plan final");
+  assert.deepEqual(again.lines, ['Renamed "Q4 plan" to "Q4 plan final" (cloud-Board-q4).']);
 });
 
 test("rename onto a taken name is refused with the cloud's words, through appos itself", async () => {

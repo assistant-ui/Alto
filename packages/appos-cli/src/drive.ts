@@ -97,8 +97,10 @@ export async function renameFile(host: string, which: string, name: string, deps
   if (!name.trim()) throw new Usage("Give the new name: appos drive rename <file> <new name>.");
   const from = findFile(await readDrive(host, deps), which);
   try {
-    const to = (await call(host, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "rename", app: from.app, id: from.id, name }) }, deps)) as DriveFile;
-    return { from, to };
+    // The cloud answers { file } (cloud/worker.ts Drive.change).
+    const answer = (await call(host, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: "rename", app: from.app, id: from.id, name }) }, deps)) as { file?: DriveFile } | null;
+    if (!answer?.file || typeof answer.file.name !== "string") throw new DriveRefused("bad-answer", `${host} renamed it but didn't say to what: appos drive ls shows it.`);
+    return { from, to: answer.file };
   } catch (error) {
     if (error instanceof DriveRefused && (error.code === "name-taken" || error.code === "bad-name")) throw new Usage(error.message);
     throw error;
