@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Breaking: `@assistant-ui/appos/next` no longer exports `serverEnvNames` (AUI-777)
+
+Nothing called it: the adapter reads the app's server env itself when it builds. The build still lists the server env
+names it finds, as before.
+
 ### Breaking: light or dark is plain `prefers-color-scheme` (AUI-799)
 
 `colorScheme` on `<AppOSApp>` and `embedApp` is unchanged: it sets the iframe's CSS `color-scheme`, which the browser
