@@ -7,7 +7,8 @@ default permissions. The app needs no changes. It calls `appos.LanguageModel` (o
 `apposModel()` from `appos-client/ai-sdk`) exactly as it does inside appOS.
 
 ```tsx
-import { AppOSApp, aiGateway } from "@assistant-ui/appos";
+import { aiGateway } from "@assistant-ui/appos";
+import { AppOSApp } from "@assistant-ui/appos/react";
 
 <AppOSApp
   src="/apps/article-assistant.wbn"
@@ -143,6 +144,9 @@ or `sandbox` reloads the app):
 | `className`, `style`, `title` | the wrapper and the frame |
 
 Without React: `embedApp(iframe, options)` returns `{ update(options), destroy() }`.
+`<AppOSApp>` is its own entry, `@assistant-ui/appos/react`, so nothing a site
+imports from `@assistant-ui/appos` loads React: a site without it installs
+none.
 
 `AiService = ({ options, model, signal }) => AsyncIterable<part> | ReadableStream<part>`.
 `options` are AI SDK `LanguageModelV4` call options, already filtered;

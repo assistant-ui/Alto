@@ -71,6 +71,17 @@ describe("dist/ in a site's node_modules", () => {
   const run = (code: string) =>
     spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: site, encoding: "utf8", env: { ...process.env, NODE_PATH: "" } });
 
+  it("builds a page that embeds an app with embedApp and no React installed, and the page loads no React", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const { build } = await import("vite");
+    writeFileSync(join(site, "index.html"), '<!doctype html><iframe id="app"></iframe><script type="module" src="/main.ts"></script>');
+    writeFileSync(join(site, "main.ts"), 'import { embedApp } from "@assistant-ui/appos";\nembedApp(document.getElementById("app") as HTMLIFrameElement, { src: "/app.wbn" });\n');
+    const out = await build({ root: site, configFile: false, logLevel: "silent", build: { outDir: join(site, "dist") } });
+    const modules = (Array.isArray(out) ? out : [out]).flatMap((o) => ("output" in o ? o.output : [])).flatMap((c) => (c.type === "chunk" ? c.moduleIds : []));
+    expect(modules.some((m) => m.includes("embed"))).toBe(true);
+    expect(modules.filter((m) => /react/.test(m))).toEqual([]);
+  });
+
   it("the Next.js adapter says to install esbuild, an optional peer, when the site has none", () => {
     const r = run(`import { writeApp } from "@assistant-ui/appos/next";
       try { await writeApp({ projectDir: process.cwd(), distDir: ".next", config: {}, outputs: {} }); console.log("built"); }
