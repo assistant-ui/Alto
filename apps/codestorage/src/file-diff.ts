@@ -3,15 +3,17 @@
 import { CloudError } from "appos-client";
 import { lineDiff, type DiffLine } from "appos-ui/diff";
 import { asText } from "./content";
-import type { FileChange } from "./git";
+import { isSubmodule, type FileChange } from "./git";
 
 /**
  * A file's change in a commit: its lines (lineDiff), or why it shows none. `read` fetches a blob. A file changesIn
- * already found too large to diff (tooLarge) isn't fetched at all: its two blobs, over a megabyte together, would only
- * be thrown away.
+ * already found too large to diff (tooLarge), binary, or a submodule isn't fetched at all: its blobs would only be
+ * thrown away.
  */
 export async function fileDiff(f: FileChange, read: (oid: string) => Promise<Uint8Array>): Promise<DiffLine[] | string> {
   if (f.tooLarge) return "Too large to show here.";
+  if (f.binary) return "A binary file.";
+  if (isSubmodule(f)) return "A submodule.";
   // A file past what the server makes whole (a push may bring one) is too large to show, not a page that fails.
   let tooBig = false;
   const readSide = (oid?: string) =>
@@ -24,7 +26,6 @@ export async function fileDiff(f: FileChange, read: (oid: string) => Promise<Uin
       : Promise.resolve(new Uint8Array());
   const [a, b] = await Promise.all([readSide(f.before), readSide(f.after)]);
   if (tooBig) return "Too large to show here.";
-  if ((!f.before && f.status !== "added") || (!f.after && f.status !== "deleted")) return "A submodule.";
   const ta = asText(a);
   const tb = asText(b);
   if (ta === undefined || tb === undefined) return "A binary file.";

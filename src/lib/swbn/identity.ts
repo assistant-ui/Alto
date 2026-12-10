@@ -40,7 +40,7 @@ import {
   sha256,
   toMultikey,
   type PublicKey,
-} from "./keys";
+} from "./keys.ts";
 
 export type DidMethod = "key" | "web" | "plc";
 

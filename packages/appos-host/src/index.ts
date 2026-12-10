@@ -6,7 +6,7 @@
 //
 // The backend end of aiGateway is appos-host/server. README.md has the
 // design and the security model.
-export { AppOSApp, type AppOSAppProps } from "./AppOSApp";
+export { AppOSApp, type AppOSAppProps } from "./AppOSApp.tsx";
 export {
   DEFAULT_SANDBOX,
   EmbedError,
@@ -21,8 +21,8 @@ export {
   type PermissionState,
   type Permissions,
   type Services,
-} from "./embed";
-export { aiGateway, type AiGatewayOptions, type AiRequest, type AiService, type AiStreamPart, type SpendStore } from "./ai";
-export type { SpendLimit } from "../../../src/lib/ai-spend";
-export { AiError, type AiErrorCode, type AiErrorData } from "./ai-call";
-export type { ColorScheme, ColorSchemePreference } from "../../../src/lib/color-scheme";
+} from "./embed.ts";
+export { aiGateway, type AiGatewayOptions, type AiRequest, type AiService, type AiStreamPart, type SpendStore } from "./ai.ts";
+export type { SpendLimit } from "../../../src/lib/ai-spend.ts";
+export { AiError, type AiErrorCode, type AiErrorData } from "./ai-call.ts";
+export type { ColorScheme, ColorSchemePreference } from "../../../src/lib/color-scheme.ts";

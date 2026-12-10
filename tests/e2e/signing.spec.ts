@@ -189,7 +189,9 @@ function versioned(version: string, text: string) {
   return b.createBundle();
 }
 
-test("an older version is refused after a newer one ran", async ({ page }) => {
+// A drop of an older release is refused at once (replaceBundle), so the installed one keeps running; the sandbox's own
+// refusal of a release older than ran on its origin is tested in tests/unit/updates.test.ts.
+test("an older version of an installed app is refused at the drop, and the newer one still runs", async ({ page }) => {
   const did = "did:web:appos-test.example.com:apps:versions";
   const signer = await newSigner();
   await mockDid(page, did, () => didDocument(did, signer));
@@ -199,8 +201,9 @@ test("an older version is refused after a newer one ran", async ({ page }) => {
   await expect(appFrame(page).getByText("version two")).toBeVisible();
   await goHome(page);
   await dropFile(page, "v1.swbn", await signBundle(versioned("1.9.9", "version one"), did, [signer]));
+  await expect(page.getByRole("status")).toHaveText(/Versions 1\.9\.9, older than 2\.0, which is installed\. Downgrades are refused/);
   await openApp(page, "Versions");
-  await expect(appError(page)).toHaveText(/older than 2\.0.*Downgrades are refused/);
+  await expect(appFrame(page).getByText("version two")).toBeVisible();
 });
 
 test("the shell refuses a tampered bundle at install", async ({ page }) => {
@@ -212,15 +215,22 @@ test("the shell refuses a tampered bundle at install", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText(/does not match its contents/);
 });
 
-test("a did:web app signed by a key its document doesn't list shows why it can't run", async ({ page }) => {
+// The shell checks who signed a bundle as its sandbox does (src/lib/apps.ts verifySigned), so it never installs one the
+// sandbox would refuse to run; the sandbox's own refusal is below ("the sandbox refuses what a malicious shell posts").
+test("the shell refuses a did:web app signed by a key its document doesn't list, at install", async ({ page }) => {
   const listed = await newSigner();
   const other = await newSigner();
   const did = "did:web:appos-test.example.com:apps:wrongkey";
   await mockDid(page, did, () => didDocument(did, listed));
   await page.goto("/");
   await dropFile(page, "x.swbn", await signBundle(iconlessBundle("Wrong key"), did, [other]));
+  await expect(page.getByRole("status")).toHaveText(/does not list the key that signed this bundle/);
+  await openApps(page);
+  await expect(homeIcon(page, "Wrong key")).toHaveCount(0);
+  // Signed by the key it lists, it installs and runs.
+  await dropFile(page, "x.swbn", await signBundle(iconlessBundle("Wrong key"), did, [listed]));
   await clickApp(page, "Wrong key");
-  await expect(appError(page)).toHaveText(/does not list the key that signed this bundle/);
+  await expect(appFrame(page).getByRole("button", { name: "Add" })).toBeVisible();
 });
 
 // A "malicious shell": an allowed parent page that skips every check in the

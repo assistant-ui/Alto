@@ -22,6 +22,10 @@ in a session. Named always-on agents are a later part (section 4). Section 11 li
   (`apps:list`, `files:create`; appOS docs/host-contract.md, "Host logins"), which the person approves in person on the
   host's page and ends in appOS Settings, Accounts. Then `appos host apps <host>` and `appos host new <host> <app>`
   (an app the host keeps, or its signed bundle, which goes first) make a file there (src/host.ts).
+- **Your files in the cloud:** `appos drive ls` lists your folders and the files you own (each by its path and
+  id), and `appos drive rename <file> <new name>` renames one (by its id, path or name), on the CLI's own sign-in
+  (`appos login <host>`) at `/api/cloud/cli/drive` (docs/backend.md, "Files and folders"; src/drive.ts). The cloud
+  is `https://appos.assistant-ui.workers.dev` unless `--host` or `APPOS_CLOUD_URL` names another.
 
 ## 2. What moves, what stays the app's
 
@@ -187,8 +191,8 @@ Each step ships on its own.
 9. `@agentbase/board` is deprecated. The Board keeps serving `/cli.tgz` for named agents only.
 10. Done (AUI-718): this repo's developer commands (`scripts/appos.mjs`: `push`, `dev`, `publish`, `git-setup` and the
     rest) run through appos-cli, so one `appos` does both (src/dev-tool.ts): inside an appOS checkout it runs that
-    checkout's script, elsewhere the copy the package ships (`dev-tool/appos.mjs`, packed from the same file). The
-    zero-dependency script stays at `/__appos/cli.mjs` for machines without the install. A machine that linked
+    checkout's script, elsewhere the copy the package ships (`dev-tool/appos.mjs`, the same script built into one file
+    with no dependencies, scripts/cli-bundle.ts). That file stays at `/__appos/cli.mjs` for machines without the install. A machine that linked
     `appos` to a checkout's script points it at the installed appos-cli instead.
 
 ## 11. An app's own CLI
@@ -202,8 +206,8 @@ but Node. Tracelake's `tracelake` is the first; any app with a did:web DID does 
   DID document, `https://<did:web host>/<path>/<command>.mjs`
   (`https://appos.assistant-ui.workers.dev/apps/tracelake/tracelake.mjs`), so the CLI on the web is always the
   newest build's. No npm package.
-- **The page** shows the line: `appos.cliLine(command, args)` (appos-client; `cliUrl` and `cliInstallLine` are its
-  parts) answers `mkdir -p ~/.local/bin && curl -fsSL <url> -o ~/.local/bin/<command> && chmod +x … && ~/.local/bin/<command> <args>`,
+- **The page** shows the line: `appos.cliLine(command, args)` (appos-client; packages/appos-client/src/cli-line.ts
+  builds it) answers `mkdir -p ~/.local/bin && curl -fsSL <url> -o ~/.local/bin/<command> && chmod +x … && ~/.local/bin/<command> <args>`,
   each argument quoted for the shell, and appos-ui's `CommandLine` shows it with Copy. Running the line again updates
   the CLI. A file's address, for the CLI to name it by, is `info().address` on its LiveWorker.
 - **Signing in** to one file: `packages/appos-cli/src/file-grant.ts` (`fileHost`, `signInToFile`, `fileFetch`), the

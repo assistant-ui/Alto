@@ -19,7 +19,7 @@
 import { expect, test } from "@playwright/test";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -28,9 +28,12 @@ import { BLOB_MAX } from "../../apps/codestorage/src/git";
 import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Frame, Shell } from "./client";
 import { ports } from "./ports";
+import { GIT_CONFIG_ENV } from "../git";
 
 const MB = 1024 * 1024;
 const repoRoot = resolve(import.meta.dirname, "../..");
+/** Where the by-hand runs keep the cuts they found, by commit and limit, for the next run. */
+const cache = join(repoRoot, "node_modules/.cache/codestorage-pack");
 /** The limit CodeStorage declares for git (appos.openWeb.maxBody), as its manifest says. */
 const PUSH_MAX: number = JSON.parse(readFileSync(join(repoRoot, "apps/codestorage/manifest.json"), "utf8")).appos.openWeb.maxBody;
 test.describe.configure({ mode: "serial" });
@@ -50,8 +53,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const GIT_ENV = {
   ...process.env,
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
+  ...GIT_CONFIG_ENV,
   GIT_TERMINAL_PROMPT: "0",
   GIT_AUTHOR_NAME: "Ada",
   GIT_AUTHOR_EMAIL: "ada@example.com",
@@ -230,11 +232,11 @@ const packFor = (cwd: string, to: string, have: string[]) =>
 /**
  * Commits of `src`'s HEAD to push it by, oldest first (topological order: a merge's other side comes before it), each
  * push's pack on top of the ones before at most `limit`: the furthest that fits each time, found by doubling and
- * halving. Kept in the temp folder by HEAD.
+ * halving. Kept in `cache` by HEAD.
  */
 function cutsOf(src: string, limit: number): string[] {
   const head = git(src, "rev-parse", "HEAD").trim();
-  const file = join(tmpdir(), `codestorage-cuts-${head}-${limit}.json`);
+  const file = join(cache, `cuts-${head}-${limit}.json`);
   try {
     return JSON.parse(readFileSync(file, "utf8")) as string[];
   } catch {}
@@ -250,6 +252,7 @@ function cutsOf(src: string, limit: number): string[] {
     cuts.push(line[last]);
     from = last;
   }
+  mkdirSync(cache, { recursive: true });
   writeFileSync(file, JSON.stringify(cuts));
   return cuts;
 }
@@ -447,10 +450,10 @@ async function imported(src: string) {
 
 /**
  * Cuts of `line` (commits, oldest first) to push by: the furthest whose pack on top of the last (and of `have`) fits
- * `limit`, or the next commit alone. Kept in the temp folder.
+ * `limit`, or the next commit alone. Kept in `cache`.
  */
 function partsOf(src: string, line: string[], limit: number, have: string[] = []): string[] {
-  const file = join(tmpdir(), `codestorage-parts-${line.at(-1)}-${limit}.json`);
+  const file = join(cache, `parts-${line.at(-1)}-${limit}.json`);
   try {
     return JSON.parse(readFileSync(file, "utf8")) as string[];
   } catch {}
@@ -466,6 +469,7 @@ function partsOf(src: string, line: string[], limit: number, have: string[] = []
     cuts.push(line[last]);
     from = last;
   }
+  mkdirSync(cache, { recursive: true });
   writeFileSync(file, JSON.stringify(cuts));
   return cuts;
 }
