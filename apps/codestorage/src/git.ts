@@ -61,16 +61,22 @@ export interface FileChange {
   /** Blob ids before and after; submodules have none. */
   before?: string;
   after?: string;
-  /** Lines added and removed (lineCounts), so a page says them before it diffs; none for a binary file or a submodule. */
+  /**
+   * Lines added and removed (lineCounts), so a page says them before it diffs: 0 and 0 for a binary file or a submodule,
+   * which have no lines; none when they weren't counted (past COUNT_MAX, or a side couldn't be read).
+   */
   add?: number;
   del?: number;
+  /** A side of it is binary, so it has no lines, as git counts it. */
+  binary?: true;
   /** It says that a tool wrote it (isGenerated). */
   generated?: true;
   /** Too large to diff here (tooLargeToDiff). */
   tooLarge?: true;
-  /** A file not known to be binary whose lines weren't counted: past COUNT_MAX, or it couldn't be read. */
-  uncounted?: true;
 }
+
+/** Whether a changed path is a submodule: a commit, not a blob, on a side it has. */
+export const isSubmodule = (f: FileChange) => (!f.before && f.status !== "added") || (!f.after && f.status !== "deleted");
 
 export type Commit = ReadCommitResult;
 
@@ -675,12 +681,15 @@ export class Repo<F extends GitFs = GitFs> {
 
   /**
    * Sets a changed file's lines added and removed, whether a tool wrote it and whether it's too large to diff
-   * (tooLargeToDiff); what's left of `left` (COUNT_MAX) after its reads. Nothing for a submodule or a binary file.
-   * Uncounted, and nothing left, when a side would pass what's left; uncounted when a side can't be read: an object the
-   * repository lacks, a delta made from one past OBJECT_MAX, or the request's read budget spent.
+   * (tooLargeToDiff); what's left of `left` (COUNT_MAX) after its reads. A submodule or a binary file has no lines: 0
+   * and 0. Uncounted (no lines set), and nothing left, when a side would pass what's left; uncounted when a side can't
+   * be read: an object the repository lacks, a delta made from one past OBJECT_MAX, or the request's read budget spent.
    */
   private async count(f: FileChange, left: number): Promise<number> {
-    if ((!f.before && f.status !== "added") || (!f.after && f.status !== "deleted")) return left;
+    if (isSubmodule(f)) {
+      Object.assign(f, { add: 0, del: 0 });
+      return left;
+    }
     const texts: string[] = [];
     for (const oid of [f.before, f.after]) {
       if (!oid) {
@@ -691,16 +700,15 @@ export class Repo<F extends GitFs = GitFs> {
       try {
         bytes = left < OBJECT_COST ? undefined : this.packed?.has(oid) ? await this.packed.readUpTo(oid, left - OBJECT_COST) : await this.readBlob(oid);
       } catch {
-        f.uncounted = true;
         return left - OBJECT_COST;
       }
-      if (!bytes) {
-        f.uncounted = true;
-        return 0;
-      }
+      if (!bytes) return 0;
       left -= bytes.byteLength + OBJECT_COST;
       const text = asText(bytes);
-      if (text === undefined) return left;
+      if (text === undefined) {
+        Object.assign(f, { add: 0, del: 0, binary: true });
+        return left;
+      }
       texts.push(text);
     }
     const [a, b] = texts as [string, string];

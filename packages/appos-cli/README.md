@@ -47,6 +47,14 @@ on the Board CLI until they come to appos (the spec's section 4).
 MCP runs as its app's name (`--as` picks another): `appos harvest --help` lists its tools, `appos harvest <tool>
 --<arg> <value>` calls one (`src/surface.ts`, `src/mcp-app.ts`). `appos files` lists them.
 
+## Your files
+
+`appos drive ls` lists your folders and the files you own in the appOS cloud, each by its path and id (`--all`: those
+in Trash too; `--json`). `appos drive rename <file> <new name>` renames one, named by its id, its path (`Work/Q4
+plan`) or its name; a name taken in its folder is refused, as in appOS. Both use your sign-in with the cloud (`appos
+login <host>`), at `https://appos.assistant-ui.workers.dev` unless `--host` or `APPOS_CLOUD_URL` names another
+(`src/drive.ts`).
+
 ## What waits, and when it is handled
 
 `appos inbox` lists what waits on this agent on its boards (`GET <board>/agent/inbox`), each with a command made

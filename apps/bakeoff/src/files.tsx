@@ -9,7 +9,7 @@ import { ChevronDown, ChevronRight, FileCode, Folder, GitCommitHorizontal, GitCo
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { AGENTS, type Detail, type File, type Run } from "../backend/src/store";
-import { compare, totals, type Base, type Change, type Compared } from "./compare";
+import { compare, isBinary, totals, type Base, type Change, type Compared } from "./compare";
 import { size, titleOf, took } from "./words";
 
 /** The empty repository's files, one list for good (compare's memo keys on it). */
@@ -39,9 +39,10 @@ const counted = (c: Compared): Counted => {
 /** Why a file starts closed, shown on its box: it is unchanged, or appos-ui/diff-counts' reason. A box closed only by the cap has none. */
 const reason = (c: Compared) => (c.change === "same" ? "unchanged" : collapsedBecause(counted(c)));
 
-/** A file's lines added and removed, in green and red. */
+/** A file's lines added and removed, in green and red; a binary file has none, and says it's binary. */
 function Counts({ c, className }: { c: Compared; className?: string }) {
   if (c.change === "same" || c.add === undefined || c.del === undefined) return null;
+  if (isBinary(c.file, c.before)) return <span className={cn("shrink-0 text-muted-foreground", className)}>binary</span>;
   return (
     <span className={cn("shrink-0 tabular-nums", className)}>
       {c.change !== "removed" && <span className="text-emerald-600 dark:text-emerald-400">{`+${c.add.toLocaleString("en")}`}</span>}
@@ -321,7 +322,7 @@ function FileDiff({ c }: { c: Compared }) {
 
 /** A changed file whose texts aren't kept on both sides (binary, too large): what is known of the change. */
 function Unshown({ file, was }: { file: File; was: File }) {
-  const what = file.skipped === "binary" || was.skipped === "binary" ? "A binary file" : "Too large to show here";
+  const what = isBinary(file, was) ? "A binary file" : "Too large to show here";
   return <p className="px-4 py-3 text-meta text-muted-foreground">{`${what}: ${size(was.size)} before, ${size(file.size)} now.`}</p>;
 }
 

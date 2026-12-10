@@ -32,11 +32,11 @@
 //
 // WebCrypto only: the sandbox's boot page and service worker, the dashboard,
 // Node and the tests share this file.
-import { CborError, decodeCbor, readCbor, type CborItem, type CborValue } from "./cbor";
-import { parseSignedBundle, verifySignatures, type SignedBundle } from "./integrity";
+import { CborError, decodeCbor, readCbor, type CborItem, type CborValue } from "./cbor.ts";
+import { parseSignedBundle, verifySignatures, type SignedBundle } from "./integrity.ts";
 import { BundleBuilder } from "wbn";
-import { manifestPaths, readManifest, type ManifestInfo } from "./manifest";
-import { releaseError } from "./release";
+import { manifestPaths, readManifest, type ManifestInfo } from "./manifest.ts";
+import { releaseError } from "./release.ts";
 import { CHUNK_CUTOFF, CHUNK_SIZE, CHUNKS_PREFIX, chunkTable } from "./chunks.ts";
 
 export { CHUNK_CUTOFF, CHUNK_SIZE, CHUNKS_PREFIX, chunkTable } from "./chunks.ts";
@@ -74,11 +74,10 @@ export interface FileList {
 }
 
 export class BundleRangeError extends Error {
-  constructor(
-    message: string,
-    readonly code = "range",
-  ) {
+  readonly code: string;
+  constructor(message: string, code = "range") {
     super(message);
+    this.code = code;
   }
 }
 
@@ -275,11 +274,10 @@ interface Held {
  */
 export class KeptSource implements RangeSource {
   #parts: Held[] = [];
+  private readonly inner?: RangeSource;
 
-  constructor(
-    private readonly inner?: RangeSource,
-    parts: KeptPart[] = [],
-  ) {
+  constructor(inner?: RangeSource, parts: KeptPart[] = []) {
+    this.inner = inner;
     for (const p of parts) this.#parts.push({ start: p.start, end: p.start + p.bytes.length, bytes: Promise.resolve(p.bytes), got: p.bytes });
   }
 
@@ -344,10 +342,13 @@ export class HttpRangeSource implements RangeSource {
   /** False once the host answered a Range request with the whole file (200): it has no Range support. */
   ranged = true;
 
-  constructor(
-    readonly url: string,
-    private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
-  ) {}
+  readonly url: string;
+  private readonly fetcher: typeof fetch;
+
+  constructor(url: string, fetcher: typeof fetch = (input, init) => fetch(input, init)) {
+    this.url = url;
+    this.fetcher = fetcher;
+  }
 
   async read(start: number, end: number): Promise<Uint8Array> {
     if (end <= start) return new Uint8Array(0);
@@ -461,11 +462,15 @@ export class RangeBundle {
   /** Checked bytes of prefetched files, by offset. */
   #memo = new Map<number, Uint8Array>();
 
-  constructor(
-    readonly source: RangeSource,
-    readonly head: RangeHead,
-    readonly cache?: ByteCache,
-  ) {}
+  readonly source: RangeSource;
+  readonly head: RangeHead;
+  readonly cache?: ByteCache;
+
+  constructor(source: RangeSource, head: RangeHead, cache?: ByteCache) {
+    this.source = source;
+    this.head = head;
+    this.cache = cache;
+  }
 
   /**
    * Reads many files at once: those `want` picks (by default every file

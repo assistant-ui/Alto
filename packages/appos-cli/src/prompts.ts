@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/prompts.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/prompts.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
 /**
  * Every text this CLI and its boards put in front of an agent (AUI-443, AUI-468, AUI-486), each once. A board serves the
  * session's start and the hooks' words from its own build of these (apps/board/src/prompts.ts adds each board's rule and

@@ -32,6 +32,7 @@ const sh = (cmd, args) => execFileSync(cmd, args, { cwd: __dirname, stdio: "inhe
 
 console.log(`release ${version} (build ${build}) → ${out}`);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "appos-release-"));
+process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
 // The package.json config plus the build number (CFBundleVersion, and
 // `appBuild` in the packaged package.json, which the updater reads).
 const config = path.join(tmp, "electron-builder.json");
@@ -55,7 +56,6 @@ put(zip, path.join(out, name));
 put(zip, path.join(out, "appOS-Desktop.zip"));
 fs.writeFileSync(path.join(tmp, "latest.json"), `${JSON.stringify({ version, build, url: name, sha256, notes }, null, 2)}\n`);
 put(path.join(tmp, "latest.json"), path.join(out, "latest.json"));
-fs.rmSync(tmp, { recursive: true, force: true });
 // Keep the last three versioned zips.
 const old = fs
   .readdirSync(out)

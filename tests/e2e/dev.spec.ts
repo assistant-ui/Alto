@@ -1,12 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { DASHBOARD, appFrame, activeTab, homeIcon, goHome, clickApp, openApps } from "./helpers";
 
 const repo = resolve(import.meta.dirname, "../..");
+// Made in beforeAll, not when the file loads: Playwright loads it in the runner too, where no afterAll runs.
+let scratch: string;
+test.beforeAll(() => {
+  scratch = mkdtempSync(join(tmpdir(), "appos-e2e-"));
+});
+test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const run = promisify(execFile);
 
 interface FakeTool {
@@ -139,7 +145,7 @@ test("appos push of the todo example installs it, pushing again updates it", asy
   await expect(page.locator("html")).toHaveAttribute("data-relay", "connected");
   const token = readFileSync(resolve(repo, ".appos-token"), "utf8").trim();
   // Push keeps one signing key per folder; keep this run's keys out of ~/.config.
-  const keys = mkdtempSync(join(tmpdir(), "appos-e2e-keys-"));
+  const keys = mkdtempSync(join(scratch, "keys-"));
   const env = { ...process.env, APPOS_URL: DASHBOARD, APPOS_TOKEN: token, APPOS_KEYS_DIR: keys };
 
   const first = await run(process.execPath, ["scripts/appos.mjs", "push", "examples/todo"], { cwd: repo, env });
@@ -190,8 +196,8 @@ test("appos dev opens the app, and a push after an edit reloads it in every dash
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-relay", "connected");
   const token = readFileSync(resolve(repo, ".appos-token"), "utf8").trim();
-  const keys = mkdtempSync(join(tmpdir(), "appos-e2e-keys-"));
-  const app = mkdtempSync(join(tmpdir(), "appos-e2e-dev-"));
+  const keys = mkdtempSync(join(scratch, "keys-"));
+  const app = mkdtempSync(join(scratch, "dev-"));
   const html = (text: string) => `<!doctype html><title>Watch me</title><h1>${text}</h1>`;
   writeFileSync(join(app, "index.html"), html("First build"));
   const child = spawn(process.execPath, ["scripts/appos.mjs", "dev", app], {

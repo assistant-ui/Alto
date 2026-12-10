@@ -3,8 +3,6 @@
 // inside the app's sandbox. Drawn with appos-ui, as nomOS and the Board are;
 // a page reads in appos-ui's prose, as a blueprint does.
 import "./styles.css";
-// Light or dark as the shell says, outside appOS too (a dev server): appos-client keeps <html>'s "dark" class.
-import "appos-client";
 import { Button, cn } from "appos-ui";
 import { Menu } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
