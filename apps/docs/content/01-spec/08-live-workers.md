@@ -221,14 +221,15 @@ await appos.liveWorkers.revoke(id, appOSId);
 const board = await appos.liveWorkers.launched(); // opened from a link: joined, with its role
 
 await appos.openShare(id); // or appOS's own Share sheet
-const stop = appos.onAccess(({ actor, role }) => role === null && closeFile(actor));
+const stop = appos.onAccess(({ actor, role }) => (role === null ? closeFile(actor) : setReadOnly(actor, role === "viewer")));
 ```
 
 - `share(id, role)` makes a link that gives `role` (`editor` by default). Each role has its own key.
 - Only the owner grants and revokes. Viewers can share only viewer links.
 - There is no OS prompt. The app draws the sheet, or uses appOS's.
 - `appos.openShare(id)` opens appOS's Share sheet for the LiveWorker, the one Home and the Files app open: who is on it and their roles, and for the owner, inviting people, changing roles and the file's links. It resolves once the sheet shows. Only files in the appOS cloud; any other id is CloudError `bad-request`.
-- `appos.onAccess(fn)` calls `fn({ actor, role })` when appOS finds the person's access to a LiveWorker changed. Today that is one case: a request from this frame found them no longer on it (their role was taken away, or they left on another device), and `role` is `null`. It returns the unsubscribe.
+- `appos.onAccess(fn)` calls `fn({ actor, role })` when the person's role in a LiveWorker changed: `owner`, `editor` or `viewer` when they were granted one or the owner changed theirs, `null` once they lost access (their role was taken away, or they left on another device). It returns the unsubscribe.
+- appOS learns it from the cloud's answers to this frame's requests, each of which says the caller's role now. A role change ends the person's open streams and WebSockets to the file. A page holding an event stream (Statewire's) hears the new role when it redials. A page holding only a WebSocket, or nothing open, hears it on its next fetch or RPC call. The first role a frame sees is no change, so `fn` doesn't run for it. A personal host that doesn't say the role (docs/host-contract.md) gives only `null`.
 - No ownership transfer, no link rotation yet.
 
 ## Limits

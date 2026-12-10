@@ -257,6 +257,21 @@ async function forServer(url: URL): Promise<boolean> {
 }
 
 /**
+ * Whether the verified bundle has a file at `path`. A file wins over a server
+ * route at its path, as files do in `next start` and on Vercel: a catch-all
+ * route (`/[...path]`) leaves the app's public files and scripts to the bundle.
+ */
+async function inBundle(path: string): Promise<boolean> {
+  try {
+    const database = await getDb();
+    if (!((await storeIsVerified(database)) || (await urlBundleIsValid(database)))) return false;
+    return !!(await lookup(database, path, { navigate: false }));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Hands a request to the page that made it (packages/appos-host/src/next/page.ts):
  * it sends route handler requests to the app's server Worker through the backend
  * handle, or runs the server module itself, and model calls to the shell's AI.
@@ -392,7 +407,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(maybeServer ? forServer(url).then((yes) => (yes ? relayToPage(event) : serveApp(event, url))) : serveApp(event, url));
+  // A GET goes to the app's server only when the bundle has no file at its path.
+  const toServer = async () => !(await inBundle(url.pathname)) && (await forServer(url));
+  event.respondWith(maybeServer ? toServer().then((yes) => (yes ? relayToPage(event) : serveApp(event, url))) : serveApp(event, url));
 });
 
 /** An app file: the bundle's, or its remote server's. */

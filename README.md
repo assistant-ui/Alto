@@ -316,8 +316,8 @@ gateway end) and sets default permissions. Signed `.swbn` bundles keep their
 DID; unsigned `.wbn` bundles from the site itself run on the origin of their
 URL (`appos pack`, or `pack()` from `@assistant-ui/appos/pack`). The site's origin must
 be an allowed sandbox parent (`sandbox/src/config.ts`). `colorScheme` passes
-the site's light or dark to the app, which gets the `dark` class on `<html>`
-before it paints (`appos-client`'s `theme` reads it). Design, security model
+the site's light or dark to the app as the iframe's CSS `color-scheme`: the
+app sees it as plain `prefers-color-scheme`, from its first paint. Design, security model
 and limits: `packages/appos-host/GUIDE.md`. Published on npm as `@assistant-ui/appos`.
 
 ## Riff
@@ -675,8 +675,8 @@ pnpm sandbox:deploy   # builds sandbox/dist, then wrangler deploy
 - `sandbox/wrangler.jsonc`: route `*.apps.auiusercontent.com/*` on the
   `auiusercontent.com` zone, static assets from `sandbox/dist`.
 - `sandbox/api.ts`: same-origin `/__appos/did?id=<did>` (fetches did:web
-  and did:plc documents: HTTPS, no redirects, JSON, 64 KB, 5 s, cached
-  60 s), `/__appos/fetch-update?type=manifest|bundle&url=…` (update
+  and did:plc documents: HTTPS, no redirects, JSON, 64 KB, 5 s, never
+  cached), `/__appos/fetch-update?type=manifest|bundle&url=…` (update
   manifests and bundles for allowed dashboards only: HTTPS on 443 to a
   public host, no redirects, 256 KB / 32 MB, 10 s / 60 s, served inert),
   `/__appos/remote?base=…&url=…` and `/__appos/remote-manifest?base=…`

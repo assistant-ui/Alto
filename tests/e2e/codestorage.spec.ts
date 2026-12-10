@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { activeTab, appFrame, clickApp, dropFile, homeIcon, newFromStart, openApps, sideFrame, sideBar } from "./helpers";
+import { GIT_CONFIG_ENV } from "../git";
 
 // CodeStorage (apps/codestorage): each file is a git repository. A repository
 // starts empty, takes files and commits, shows its files with the README
@@ -30,7 +31,7 @@ test.beforeAll(() => {
 test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...GIT_CONFIG_ENV } });
 
 test("a repository: README, upload, commits with diffs, and a bundle git clones", async ({ page }) => {
   await page.goto("/");
@@ -127,6 +128,21 @@ test("a repository: README, upload, commits with diffs, and a bundle git clones"
   await expect(boxes.nth(6).locator("summary")).toContainText("+1 −0");
   await boxes.nth(6).locator("summary").click();
   await expect(boxes.nth(6).locator('[data-line="add"] > :last-child')).toHaveText("number 5");
+
+  // A binary file has no lines: its box says binary, not +0 −0, and opens like any counted file's, as in Bakeoff.
+  await app.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Code" }).click();
+  await app.getByRole("button", { name: "Add file" }).click();
+  const png = page.waitForEvent("filechooser");
+  await app.getByRole("menuitem", { name: "Upload files" }).click();
+  await (await png).setFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]) });
+  await app.getByRole("textbox", { name: "Commit message" }).fill("Add a logo");
+  await app.getByRole("button", { name: "Commit to main" }).click();
+  await expect(app.getByRole("region", { name: "Changes" })).toBeHidden();
+  await app.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Commits" }).click();
+  await commits.filter({ hasText: "Add a logo" }).click();
+  await expect(shown).toContainText("Showing 1 changed file with 0 additions and 0 deletions.");
+  await expect(shown.locator("details[open] summary")).toHaveText([/^binarylogo\.png/]);
+  await expect(shown.locator("details")).toContainText("A binary file.");
 });
 
 test("New makes another repository; Repositories opens it again", async ({ page }) => {

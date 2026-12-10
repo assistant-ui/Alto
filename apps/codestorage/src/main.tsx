@@ -74,7 +74,7 @@ import { DiffRows } from "appos-ui/diff";
 import { openAtFirst } from "appos-ui/diff-counts";
 import { fileDiff } from "./file-diff";
 import type { RepoFs } from "./fs";
-import { cleanPath, DEFAULT_BRANCH, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
+import { cleanPath, DEFAULT_BRANCH, isSubmodule, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
 import { highlight } from "appos-ui/highlight";
 import { filesFromPick, filesFromZip, nameFrom } from "./importer";
 import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
@@ -1483,20 +1483,29 @@ function DiffBlocks({ add, del }: { add: number; del: number }) {
 
 const hint = (t: string) => <p className={cn(BOX_BODY, "text-muted-foreground")}>{t}</p>;
 
-/** A changed file's box: its lines added and removed (changesIn counts them), and its diff, made once it's open. */
+/**
+ * A changed file's box: its lines added and removed (changesIn counts them), or what it is when it has no lines (binary,
+ * a submodule), and its diff, made once it's open.
+ */
 function FileBox({ f, oid, startOpen }: { f: FileChange; oid: string; startOpen: boolean }) {
   const [open, setOpen] = useState(startOpen);
+  const lineless = f.binary ? "binary" : isSubmodule(f) ? "submodule" : undefined;
   return (
     <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className={cn(BOX, "group")}>
       <summary className={cn(BOX_HEAD, "cursor-pointer list-none [&::-webkit-details-marker]:hidden group-not-open:border-b-0")}>
         <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-open:rotate-90" />
-        {f.add !== undefined && f.del !== undefined && (
-          <>
-            <span className="font-mono text-meta">
-              <span className="text-emerald-600 dark:text-emerald-400">{`+${f.add}`}</span> <span className="text-red-600 dark:text-red-400">{`−${f.del}`}</span>
-            </span>
-            <DiffBlocks add={f.add} del={f.del} />
-          </>
+        {lineless ? (
+          <span className="font-mono text-meta text-muted-foreground">{lineless}</span>
+        ) : (
+          f.add !== undefined &&
+          f.del !== undefined && (
+            <>
+              <span className="font-mono text-meta">
+                <span className="text-emerald-600 dark:text-emerald-400">{`+${f.add}`}</span> <span className="text-red-600 dark:text-red-400">{`−${f.del}`}</span>
+              </span>
+              <DiffBlocks add={f.add} del={f.del} />
+            </>
+          )
         )}
         <span className="min-w-0 flex-1 truncate font-mono text-meta font-medium">{f.path}</span>
         <Mark st={f.status} />
@@ -1571,8 +1580,8 @@ async function commitView(oid: string): Promise<ReactNode> {
       <p className="text-muted-foreground">
         {"Showing "}
         <strong className="text-foreground">{plural(files.length, "changed file")}</strong>
-        {/* Totals that leave a file out would be wrong, so a commit with one says so instead. */}
-        {files.some((f) => f.uncounted) ? (
+        {/* Totals that leave a file out would be wrong, so a commit with one not counted says so instead. */}
+        {files.some((f) => f.add === undefined || f.del === undefined) ? (
           ". Not every file's lines could be counted."
         ) : (
           <>

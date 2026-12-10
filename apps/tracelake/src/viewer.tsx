@@ -3,7 +3,8 @@
 // waterfall (a row for each thing the agent did, sub-agents nested under the call that started them) and trace
 // (every turn: what was said as Markdown, each tool call with its shell command laid out by cmdfold). The session's own
 // log and its small parts draw first; its sub-agents' logs, which can be most of a long session's bytes, load after
-// and the page draws again with them. Nothing here reads the raw files.
+// and the page draws again with them. Leaving the page stops it all: the downloads are aborted and nothing more is
+// converted. Nothing here reads the raw files.
 import { converters } from "atif";
 import type { AtifTrajectoriesDocument } from "atif-ui/atif";
 import { AtifTrace } from "atif-ui/trace";
@@ -19,17 +20,19 @@ import { agentName, projectOf, size, when } from "./words";
 
 const decoder = new TextDecoder();
 
-async function fetchJson<T>(worker: LiveWorker, path: string): Promise<T> {
-  const res = await worker.fetch(path);
+async function fetchJson<T>(worker: LiveWorker, path: string, signal: AbortSignal): Promise<T> {
+  const res = await worker.fetch(path, { signal });
   if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? `${res.status}`);
   return (await res.json()) as T;
 }
 
 /** One raw file's text: its blob's frames, decompressed. */
-async function raw(worker: LiveWorker, part: Part): Promise<string> {
-  const res = await worker.fetch(`/api/raw/${part.key}`);
+async function raw(worker: LiveWorker, part: Part, signal: AbortSignal): Promise<string> {
+  const res = await worker.fetch(`/api/raw/${part.key}`, { signal });
   if (!res.ok) throw new Error(`${part.path}: ${res.status}`);
-  return decoder.decode(decompress(new Uint8Array(await res.arrayBuffer())));
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  signal.throwIfAborted();
+  return decoder.decode(decompress(bytes));
 }
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
@@ -37,30 +40,33 @@ const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error
 const markdown = (text: string) => <Markdown text={text} />;
 
 /** The files of a session, eight fetched at a time, into `texts`. */
-async function fetchAll(worker: LiveWorker, parts: Part[], texts: Map<string, string>) {
+async function fetchAll(worker: LiveWorker, parts: Part[], texts: Map<string, string>, signal: AbortSignal) {
   for (let i = 0; i < parts.length; i += 8) {
     const batch = parts.slice(i, i + 8);
-    (await Promise.all(batch.map((p) => raw(worker, p)))).forEach((t, j) => texts.set(batch[j]!.path, t));
+    (await Promise.all(batch.map((p) => raw(worker, p, signal)))).forEach((t, j) => texts.set(batch[j]!.path, t));
   }
 }
 
 /**
  * The session's ATIF document, shown twice: from its own log and every part that isn't another log or a database,
  * with how many sub-agents' logs are still to come, then from all of them. A sub-agent's log that fails to load leaves
- * the first one shown, with the problem above it.
+ * the first one shown, with the problem above it. Once `signal` aborts, its downloads stop and nothing more is converted
+ * or shown: it rejects with the signal's reason.
  */
-async function load(worker: LiveWorker, session: Session, show: (document: AtifTrajectoriesDocument, pending: number) => void) {
+async function load(worker: LiveWorker, session: Session, signal: AbortSignal, show: (document: AtifTrajectoriesDocument, pending: number) => void) {
   const q = new URLSearchParams({ machine: session.machine, agent: session.agent, session: session.session });
-  const { files: parts } = await fetchJson<{ files: Part[] }>(worker, `/api/session?${q}`);
+  const { files: parts } = await fetchJson<{ files: Part[] }>(worker, `/api/session?${q}`, signal);
   const converter = converters[session.agent];
   if (!converter) throw new Error(`Tracelake has no converter for ${session.agent}.`);
   const wanted = parts.filter((p) => converter.roleOf(p.path) && !/\.db(-wal)?$/.test(p.path));
   const later = wanted.filter((p) => converter.roleOf(p.path)!.role === "part" && converter.roleOf(p.path)!.log);
   const texts = new Map<string, string>();
-  await fetchAll(worker, wanted.filter((p) => !later.includes(p)), texts);
+  await fetchAll(worker, wanted.filter((p) => !later.includes(p)), texts, signal);
+  signal.throwIfAborted();
   show(converter.convert(texts), later.length);
   if (!later.length) return;
-  await fetchAll(worker, later, texts);
+  await fetchAll(worker, later, texts, signal);
+  signal.throwIfAborted();
   show(converter.convert(texts), 0);
 }
 
@@ -68,11 +74,9 @@ export function SessionPage({ worker, session }: { worker: LiveWorker; session: 
   const [shown, setShown] = useState<{ document: AtifTrajectoriesDocument; pending: number }>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
-    let live = true;
-    load(worker, session, (document, pending) => live && setShown({ document, pending })).catch((e) => live && setProblem(errorText(e)));
-    return () => {
-      live = false;
-    };
+    const gone = new AbortController();
+    load(worker, session, gone.signal, (document, pending) => setShown({ document, pending })).catch((e) => !gone.signal.aborted && setProblem(errorText(e)));
+    return () => gone.abort();
   }, [worker, session.machine, session.agent, session.session]);
 
   return (

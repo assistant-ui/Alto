@@ -36,7 +36,7 @@ describe("readEmbedMessage", () => {
   it("ignores other messages", () => {
     expect(readEmbedMessage(null)).toBeNull();
     expect(readEmbedMessage("riff:embed")).toBeNull();
-    expect(readEmbedMessage({ type: "appos:color-scheme", scheme: "dark" })).toBeNull();
+    expect(readEmbedMessage({ type: "appos:location", path: "/" })).toBeNull();
   });
 
   it("refuses what doesn't check out", () => {

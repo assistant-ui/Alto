@@ -1,0 +1,7 @@
+# The global git config of every test's git, in place of the machine's (tests/git.ts). No background maintenance:
+# git 2.54 starts a detached `git maintenance run --auto` after each commit, and its repacks, still running while a
+# test went on committing, failed the codestorage tests' git under load.
+[maintenance]
+	auto = false
+[gc]
+	auto = 0

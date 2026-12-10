@@ -68,12 +68,12 @@ export class Probe extends DurableObject {
       if (url.searchParams.has("events")) return this.events();
       // What a request from the open web (git at a file's address) or anyone brings: its path, body's size,
       // Authorization, any x-appos-* header, and who the platform says it is. Answers with headers the platform must
-      // not pass on, and with ?status= when asked (an app's refusal).
+      // not pass on (or must say itself: x-appos-role), and with ?status= when asked (an app's refusal).
       const bytes = request.method === "GET" ? 0 : (await request.arrayBuffer()).byteLength;
       const id = this.env.appos.identity;
       return Response.json(
         { path: url.pathname, method: request.method, bytes, auth: request.headers.get("authorization"), cookie: request.headers.get("cookie"), appos: [...request.headers.keys()].filter((k) => k.startsWith("x-appos-")), caller: this.env.appos.caller() ?? null, identity: { user: id.user ?? null, roles: id.roles }, ...(url.searchParams.has("passport") ? { principal: await this.env.appos.passport.validate(request) } : {}) },
-        { status: Number(url.searchParams.get("status")) || 200, headers: { "set-cookie": "s=1", "x-appos-leak": "1", "x-app": "kept" } },
+        { status: Number(url.searchParams.get("status")) || 200, headers: { "set-cookie": "s=1", "x-appos-leak": "1", "x-appos-role": "owner", "x-app": "kept" } },
       );
     }
     if (request.method === "POST") {

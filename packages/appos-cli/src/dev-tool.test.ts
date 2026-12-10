@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DEV_COMMANDS, devTool, runDevTool } from "./dev-tool.js";
 
-test("the developer commands run appOS's script: the enclosing checkout's, else the shipped copy, with the arguments as given", async () => {
+test("the developer commands run appOS's script: the enclosing checkout's, else the shipped copy, with the arguments as given", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "appos-dev-tool-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = join(root, "appos");
   mkdirSync(join(repo, "scripts"), { recursive: true });
   mkdirSync(join(repo, "apps/x"), { recursive: true });

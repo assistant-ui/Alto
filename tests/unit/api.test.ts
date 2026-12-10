@@ -25,7 +25,7 @@ describe("/__appos/did", () => {
     const res = await fetchDidDocument(req(WEB("did:web:example.com")), fn);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ id: "did:web:example.com" });
-    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(res.headers.get("cache-control")).toBe("no-store");
     expect(calls[0].url).toBe("https://example.com/.well-known/did.json");
     expect(calls[0].init?.redirect).toBe("manual");
     expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
@@ -101,6 +101,40 @@ describe("/__appos/dns", () => {
 });
 
 describe("handleApi", () => {
+  // The app's sandbox fetches its DID document when it opens the app and last checked the keys over 10 minutes ago: a
+  // copy kept in the browser's cache (shared with another app's frame) or the edge's (shared with any page) would let
+  // that page time a fetch of the URL to learn the app was just opened.
+  it("answers /__appos/did with no-store and keeps it in no cache, the edge's included", async () => {
+    const edge = new Map<string, Response>();
+    const caches = {
+      default: {
+        match: async (r: Request) => edge.get(r.url)?.clone(),
+        put: async (r: Request, res: Response) => void edge.set(r.url, res),
+      },
+    };
+    const had = (globalThis as { caches?: unknown }).caches;
+    (globalThis as { caches?: unknown }).caches = caches;
+    try {
+      const did = "did:web:example.com";
+      const { fn, calls } = fetcher(() => Response.json({ id: did }));
+      const url = `https://key--x.apps.auiusercontent.com/__appos/did?id=${encodeURIComponent(did)}`;
+      // The sandbox's own fetch, then appOS's (an allowed parent, with CORS): each asks the publisher.
+      const own = (await handleApi(new Request(url), fn))!;
+      const shell = (await handleApi(new Request(url, { headers: { origin: "http://localhost:10031" } }), fn))!;
+      for (const res of [own, shell]) {
+        expect(res.status).toBe(200);
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(await res.json()).toEqual({ id: did });
+      }
+      expect(own.headers.get("access-control-allow-origin")).toBeNull();
+      expect(shell.headers.get("access-control-allow-origin")).toBe("http://localhost:10031");
+      expect(calls).toHaveLength(2);
+      expect(edge.size).toBe(0);
+    } finally {
+      (globalThis as { caches?: unknown }).caches = had;
+    }
+  });
+
   it("answers only its paths and GET", () => {
     expect(handleApi(new Request("https://x.localhost/__appos/boot.html"))).toBeUndefined();
     expect(handleApi(new Request("https://x.localhost/__appos/dns", { method: "POST" }))).toBeUndefined();
