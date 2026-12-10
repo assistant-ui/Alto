@@ -23,16 +23,18 @@
   background: var(--dg-bg);
 }
 
-.dark .dg {
-  --dg-surface: var(--card);
-  --dg-stroke: color-mix(in oklab, var(--foreground) 16%, transparent);
-  --dg-edge: color-mix(in oklab, var(--foreground) 40%, transparent);
-  --dg-group: color-mix(in oklab, var(--foreground) 20%, transparent);
-  --dg-group-fill: color-mix(in oklab, var(--foreground) 1.5%, transparent);
-  --dg-accent-ink: oklch(0.8 0.12 281);
-  --dg-accent-stroke: color-mix(in oklab, var(--dg-accent) 58%, var(--dg-surface));
-  --dg-accent-soft: color-mix(in oklab, var(--dg-accent) 10%, var(--dg-surface));
-  --dg-on-accent: oklch(0.18 0.03 281);
+@media (prefers-color-scheme: dark) {
+  .dg {
+    --dg-surface: var(--card);
+    --dg-stroke: color-mix(in oklab, var(--foreground) 16%, transparent);
+    --dg-edge: color-mix(in oklab, var(--foreground) 40%, transparent);
+    --dg-group: color-mix(in oklab, var(--foreground) 20%, transparent);
+    --dg-group-fill: color-mix(in oklab, var(--foreground) 1.5%, transparent);
+    --dg-accent-ink: oklch(0.8 0.12 281);
+    --dg-accent-stroke: color-mix(in oklab, var(--dg-accent) 58%, var(--dg-surface));
+    --dg-accent-soft: color-mix(in oklab, var(--dg-accent) 10%, var(--dg-surface));
+    --dg-on-accent: oklch(0.18 0.03 281);
+  }
 }
 
 .dg .dg-head-bar {

@@ -37,10 +37,24 @@ export default defineConfig({
     { name: "pwa", testMatch: /pwa\.spec\.ts$/ },
     // iPhone Safari: the shell never scrolls; apps open sign-in pages (WebKit, iPhone screen and touch).
     { name: "iphone", testMatch: /(layout|open-external)\.spec\.ts$/, use: { ...devices["iPhone 15"] } },
-    // WebKit maps an iframe's color-scheme onto the app's media query; Chromium doesn't. WebKit drops a fetch that
-    // starts after an await in pagehide (error reports sent as the page closes, the shell's and an embed's). What an
-    // app asking to install sees of appOS's prompt (blur, focus, resize, visibility) is each engine's own.
+    // An iframe's color-scheme is the app's prefers-color-scheme in WebKit and in Chrome from 159; Playwright's
+    // Chromium (156) is older, so the color-scheme tests skip there and run in real Chrome (the Test workflow mounts
+    // the runner's). WebKit drops a fetch that starts after an await in pagehide (error reports sent as the page
+    // closes, the shell's and an embed's). What an app asking to install sees of appOS's prompt (blur, focus, resize,
+    // visibility) is each engine's own.
     { name: "webkit", testMatch: /(embed-color-scheme|embed-errors|error-report-close|install-signals)\.spec\.ts$/, use: { ...devices["Desktop Safari"] } },
+    // Chrome's media emulation (emulateMedia, the colorScheme option) overrides every frame's prefers-color-scheme,
+    // the iframe's color-scheme too, so these set the browser's own preference instead: once light, once dark.
+    ...(["light", "dark"] as const).map((system) => ({
+      name: `chrome-${system}`,
+      testMatch: /embed-color-scheme\.spec\.ts$/,
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: "chrome",
+        colorScheme: null,
+        launchOptions: { args: [`--blink-settings=preferredColorScheme=${system === "dark" ? 0 : 1}`] },
+      },
+    })),
     // Every open dashboard connects to the dev relay, and pushes and MCP
     // calls go to the newest one. These tests run alone, after the rest.
     { name: "relay", testMatch: /dev\.spec\.ts$/, dependencies: ["main"], workers: 1 },

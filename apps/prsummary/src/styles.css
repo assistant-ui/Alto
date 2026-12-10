@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (@media (prefers-color-scheme: dark));
 
 @theme inline {
   --font-sans: ui-sans-serif, system-ui, sans-serif;
@@ -47,29 +47,28 @@
   --code-param: color-mix(in oklab, var(--foreground) 80%, transparent);
 }
 
-.dark {
-  --brand: oklch(0.7 0.16 281);
-  --background: oklch(0.178 0.002 280);
-  --canvas: oklch(0.155 0.002 280);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0.002 280);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --ring: oklch(0.556 0 0);
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand: oklch(0.7 0.16 281);
+    --background: oklch(0.178 0.002 280);
+    --canvas: oklch(0.155 0.002 280);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0.002 280);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --border: oklch(1 0 0 / 10%);
+    --ring: oklch(0.556 0 0);
 
-  --code-keyword: oklch(81.1% 0.111 293.571);
-  --code-type: oklch(85.5% 0.138 181.071);
-  --code-fn: oklch(82.8% 0.111 230.318);
-  --code-string: oklch(92.4% 0.12 95.746);
-  --code-number: oklch(83.7% 0.128 66.29);
+    --code-keyword: oklch(81.1% 0.111 293.571);
+    --code-type: oklch(85.5% 0.138 181.071);
+    --code-fn: oklch(82.8% 0.111 230.318);
+    --code-string: oklch(92.4% 0.12 95.746);
+    --code-number: oklch(83.7% 0.128 66.29);
+  }
 }
 
 html {
-  color-scheme: light;
-}
-html.dark {
-  color-scheme: dark;
+  color-scheme: light dark;
 }
 body {
   margin: 0;

@@ -7,13 +7,15 @@
   --paper: #fbfbfa;
   font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
-/* Dark as the shell says: appos-client puts the "dark" class on <html> (and follows the system outside a shell). */
-:root.dark {
-  --bg: #0a0a0a;
-  --fg: #ededed;
-  --muted: #8f8f8f;
-  --line: #262626;
-  --paper: #141414;
+/* Dark as the shell says (the frame's color-scheme), or the system's outside a shell. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0a0a;
+    --fg: #ededed;
+    --muted: #8f8f8f;
+    --line: #262626;
+    --paper: #141414;
+  }
 }
 * {
   box-sizing: border-box;

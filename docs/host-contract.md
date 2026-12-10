@@ -334,7 +334,7 @@ A host passes when these run unchanged against it, given only its origin and a w
 The page that frames an app is its shell: appOS, a site with `appos-host`, or a host's own page that plays the
 shell. The two talk over `postMessage`, each checking the other's origin and source. The boot protocol is in
 `sandbox/src/boot.ts` (`appos:open { hash, path? }` lands the app on `path`), the sandbox's script at the top of
-every app page in `sandbox/src/inject.ts` (`appos:location`, `appos:color-scheme`), and the app's side in
+every app page in `sandbox/src/inject.ts` (`appos:location`), and the app's side in
 `appos-client`, whose requests (`appos:hello`, `appos:set-title`, `appos:open-external`, …) get a
 `<type>:reply` with the same `id`.
 
