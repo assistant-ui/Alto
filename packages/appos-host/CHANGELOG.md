@@ -1,5 +1,19 @@
 # @assistant-ui/appos
 
+## Unreleased
+
+### `clipboard`: reading the clipboard, for an app that declares it
+
+`permissions` takes `clipboard` beside `ai`. An app whose manifest lists `"clipboard-read"` in `appos.permissions`
+gets `allow="clipboard-read"` on its frame only once it's granted: `"prompt"` (the default) asks the visitor before
+the app loads, since a frame's `allow` is set when it navigates. The browser asks the visitor too.
+
+### `pack` keeps a build's own `node_modules` and TypeScript's standard library
+
+`pack` (`@assistant-ui/appos/pack`) now keeps `node_modules` folders below the top of a build's output, a library the
+app serves as files, and still leaves out a project folder's installs. It follows no symlink out of the folder, and it
+keeps TypeScript's `lib.*.d.ts` files, which an editor in the app reads, while leaving out other declarations.
+
 ## 0.0.4
 
 ### Breaking: `appos.ai.stream()` is gone; `appos.LanguageModel` is the Prompt API (AUI-799)
