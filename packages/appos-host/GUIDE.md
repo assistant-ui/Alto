@@ -62,6 +62,20 @@ or from a shell: `appos pack examples/assistant --out public/apps/assistant.wbn`
 skips it). A content-hashed name gives the app a new identity, and new
 storage, on every change; use a stable name if the app keeps data.
 
+A Vite app can pack itself instead: `appos()` from `@assistant-ui/appos/vite`
+packs what `vite build` writes (`build.outDir`) into `out`, relative to the
+app's Vite root (default `app.wbn`, `[hash]` as above). `vite` dev is
+untouched.
+
+```ts
+// examples/assistant/vite.config.ts
+import react from "@vitejs/plugin-react";
+import { appos } from "@assistant-ui/appos/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [react(), appos({ out: "../../public/apps/assistant.wbn" })] });
+```
+
 ## Install
 
 Published on npm as `@assistant-ui/appos` (`.github/workflows/npm-publish.yml` publishes a
