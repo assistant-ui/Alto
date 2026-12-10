@@ -13,17 +13,16 @@
 // `backend.connect`), a MessagePort to the appOS shell, which adds the app's
 // token and sends them on. The app never sees a token or a key.
 //
-// Light or dark comes from the shell too (theme.ts): appos.theme.get().
+// Light or dark comes from the shell too, as plain prefers-color-scheme (the
+// frame's CSS color-scheme): style with @media or light-dark(), read it with
+// matchMedia. Nothing here for it.
 //
 // Another app's page can live in this one (appos.embed), and this one tells it what is selected (appos.setSelection):
 //   const composer = appos.embed(slot, "did:web:…:board", "/composer");   // the Board's composer, in `slot`
 //   appos.setSelection({ address, lines: [12, 14], text });               // it quotes what is selected here
 // The shown page reads it with appos.onSelection(fn).
 import { updateRequiredText, upgradeSheet } from "./update-text";
-import { theme } from "./theme";
 import { cliInstallLine } from "./cli-line";
-
-export { theme, type ColorScheme } from "./theme";
 
 const VERSION_KEY = "appos:version";
 /** Request bodies through the handle, like the cloud's own cap. */
@@ -1677,8 +1676,6 @@ export const appos = {
   voice: { transcribe },
   /** GitHub through appOS, as the person (the "github" capability; appos.github in the manifest): fetch, permission. */
   github,
-  /** Light or dark, from the shell: get(), onChange(fn), autoApply(false). Applied to <html> by default. */
-  theme,
 };
 
 export default appos;

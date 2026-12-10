@@ -1,0 +1,19 @@
+# @assistant-ui/appos
+
+## Unreleased
+
+### Breaking: light or dark is plain `prefers-color-scheme` (AUI-799)
+
+`colorScheme` on `<AppOSApp>` and `embedApp` is unchanged: it sets the iframe's CSS `color-scheme`, which the browser
+makes the app's own `prefers-color-scheme` (WebKit, and Chrome from 159), from the app's first paint and live as it
+changes. That is now the only channel. Removed:
+
+- The `appos:color-scheme` message. The host no longer sends it, and the sandbox ignores it from older hosts.
+- What the sandbox did with it in the app's page: the `dark` class, `color-scheme` and `data-appos-color-scheme` on
+  `<html>`, the `appos:color-scheme` window event, and `<html data-appos-theme="manual">`.
+- `theme` (`get`, `onChange`, `autoApply`), `appos.theme` and the `ColorScheme` type from `appos-client`.
+
+An app styles with `@media (prefers-color-scheme: dark)`, `light-dark()` or Tailwind's `dark:` on the media query
+(`@custom-variant dark (@media (prefers-color-scheme: dark))`, not `.dark`), and reads the scheme with
+`matchMedia("(prefers-color-scheme: dark)")` and its `change` event. In Chromium before 159 the app follows the
+system instead.
