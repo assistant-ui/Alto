@@ -19,6 +19,7 @@ import { connect } from "./agent";
 import { DASHBOARD, makeApp, newSigner } from "./apps";
 import { Cli, Frame, Shell } from "./client";
 import { memoryDuring } from "./memory";
+import { GIT_CONFIG_ENV } from "../git";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const MB = 1024 * 1024;
@@ -44,8 +45,7 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 // Stock git, away from this machine's config and credential helpers, never prompting.
 const GIT_ENV = {
   ...process.env,
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
+  ...GIT_CONFIG_ENV,
   GIT_TERMINAL_PROMPT: "0",
   GIT_AUTHOR_NAME: "Ada",
   GIT_AUTHOR_EMAIL: "ada@example.com",

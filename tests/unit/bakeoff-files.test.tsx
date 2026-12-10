@@ -45,10 +45,13 @@ async function show(r: Run, files: File[], baseFiles: File[]) {
 const box = (path: string) => host.querySelector(`section[aria-label="${path}"]`)!;
 /**
  * Runs the open boxes' diffs, each its own task. Timers are fake, so none runs before this: on a slow machine a real
- * 0 ms timer can fire while act() still waits, and a test would see a diff made before it looked.
+ * 0 ms timer can fire while act() still waits, and a test would see a diff made before it looked. The clock (Date)
+ * stands still too, so lineDiff's time limit never cuts a diff short on a loaded machine; the test of that limit
+ * runs it on the real clock.
  */
 const tasks = () => act(() => void vi.runOnlyPendingTimers());
-beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+const TASKS = ["setTimeout", "clearTimeout"] as const;
+beforeEach(() => void vi.useFakeTimers({ toFake: [...TASKS, "Date"] }));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -91,6 +94,20 @@ describe("A Bakeoff run's files against its base", () => {
     expect(box("a.ts").textContent).toContain("+1");
   });
 
+  it("says a binary file is binary, not +0 −0, and opens its box like any counted file", async () => {
+    const bin = (size: number): File => ({ path: "logo.png", size, lines: 0, skipped: "binary" });
+    await show(run("done"), [file("a.ts", "a\nb\n"), bin(12)], [file("a.ts", "a\n"), bin(10)]);
+    await tasks();
+    const head = box("logo.png").querySelector("button")!;
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(head.textContent).toContain("binary");
+    expect(head.textContent).not.toMatch(/[+−]0|uncounted/);
+    expect(box("logo.png").textContent).toContain("A binary file: 10 B before, 12 B now.");
+    // In the tree too, and the totals count it as no lines.
+    expect(host.querySelector('nav[aria-label="Files"] button[title="logo.png: changed"]')!.textContent).toBe("logo.pngbinary");
+    expect(host.textContent).not.toContain("not every file's lines could be counted");
+  });
+
   it("diffs a file only when its box is open, once, and not one too large to diff", async () => {
     const lock = (n: number) => `${Array.from({ length: 500 }, (_, i) => `"dep-${i}": "${n}.0.0",`).join("\n")}\n`;
     const huge = "x".repeat(DIFF_MAX);
@@ -124,6 +141,7 @@ describe("A Bakeoff run's files against its base", () => {
   });
 
   it("gives up quickly on a file under DIFF_MAX that differs on every line, and says it's too large", async () => {
+    vi.useFakeTimers({ toFake: [...TASKS] });
     // Two 300 KB lockfiles of different runs: diffing them in full took 23 s, though they pass the size check.
     const lock = (v: string) => Array.from({ length: 15_000 }, (_, i) => `  dep-${i}@${v}.${i}.0:`).join("\n");
     const before = lock("1");

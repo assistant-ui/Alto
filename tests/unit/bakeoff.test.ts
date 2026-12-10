@@ -3,7 +3,7 @@
 // output and files as a keyed document that follows the runner's reports. Through the LiveWorker's fetch() as appOS
 // reaches it (cloud/runtime.ts hands /mcp to onMcp with who calls).
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -374,12 +374,16 @@ describe("Bakeoff's runner", () => {
     // Nothing queued: the wait ends at its time with the same place.
     expect(await runner.queued(next, 300)).toBe(next);
   });
-  it("gives a convert or craft run a kit whose packer has everything it imports", () => {
-    // appOS's CLI signs with the kit's src/lib/pack.ts (scripts/appos.mjs); a file it imports that the kit leaves out
-    // fails every signing with ERR_MODULE_NOT_FOUND, as pack.ts's swbn/chunks.ts once did.
+  it("gives a convert or craft run a kit with everything appOS's CLI imports to sign", () => {
+    // A convert or craft run signs with the kit's scripts/appos.mjs, which imports the packer (src/lib/pack.ts) and the
+    // signing code (src/lib/swbn/) from source: a file it reaches that the kit leaves out fails every signing with
+    // ERR_MODULE_NOT_FOUND, as swbn/chunks.ts once did.
     const kit = kitFiles();
     const missing: string[] = [];
+    const seen = new Set<string>();
     const follow = (path: string) => {
+      if (seen.has(path)) return;
+      seen.add(path);
       for (const [, spec] of kit[path]!.matchAll(/from\s+["'](\.{1,2}\/[^"']+)["']/g)) {
         const at = join(dirname(path), spec!).replace(/^\.\//, "");
         const found = [at, `${at}.ts`].find((p) => p in kit);
@@ -387,8 +391,9 @@ describe("Bakeoff's runner", () => {
         else follow(found);
       }
     };
-    follow("src/lib/pack.ts");
+    follow("scripts/appos.mjs");
     expect(missing).toEqual([]);
+    expect(seen.has("src/lib/swbn/integrity.ts")).toBe(true);
   });
 
   it("cuts Claude Code's stream-json to entries: text, each tool call and its result by the call's id, and notes", () => {
@@ -465,8 +470,9 @@ describe("Bakeoff's runner", () => {
 
     // An npm install with no .gitignore: only the agent's own files.
     for (const path of ["package.json", "src/app.ts", "node_modules/react/index.js", "web/node_modules/x/y.js", "dist/app.js", "npm-debug.log", "py/__pycache__/m.pyc", ".DS_Store"]) write(path);
-    expect(read(false).files.map((f) => f.path)).toEqual(["package.json", "src/app.ts"]);
-    expect(read(false).more).toBe(0);
+    const npm = read(false);
+    expect(npm.files.map((f) => f.path)).toEqual(["package.json", "src/app.ts"]);
+    expect(npm.more).toBe(0);
 
     // The run's own .gitignore adds to it, and can take a path back.
     write(".gitignore", "secret.txt\n!dist/\n");
@@ -480,6 +486,38 @@ describe("Bakeoff's runner", () => {
     expect(Object.keys(last.tree)).toEqual([".gitignore", "dist/app.js", "package.json", "src/app.ts"]);
     expect(git("show", "--name-only", "--format=", "HEAD")).not.toContain("node_modules/react");
     expect(git("ls-files")).not.toContain("web/node_modules");
+  });
+
+  it("runs no hook from the hooks folder, commits unsigned when the repository asks for signing, and reads a file kept before that no longer fits for its lines", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bakeoff-hooks-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const repoDir = join(dir, "repo");
+    mkdirSync(repoDir);
+    const ran = join(dir, "ran");
+    mkdirSync(ran);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repoDir, encoding: "utf8" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "Empty start");
+    writeFileSync(join(repoDir, ".git/hooks/post-commit"), `#!/bin/sh\ntouch ${ran}/folder\n`, { mode: 0o755 });
+    // The agent's repository asks for signed commits, with a signing program that fails.
+    writeFileSync(join(dir, "gpg"), `#!/bin/sh\ntouch ${ran}/gpg\nexit 1\n`, { mode: 0o755 });
+    git("config", "commit.gpgSign", "true");
+    git("config", "gpg.program", join(dir, "gpg"));
+    const collect = readFileSync(join(repo, "apps/bakeoff/runner/collect.mjs"), "utf8");
+    const read = (tree: Built["tree"], final: boolean) =>
+      JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", collect, JSON.stringify({ files: 2000, fileText: 100, runText: 10, final })], { cwd: repoDir, input: JSON.stringify({ tree }), encoding: "utf8" })) as Built;
+
+    writeFileSync(join(repoDir, "a.txt"), "1\n2\n3\n");
+    writeFileSync(join(repoDir, "b.txt"), "x\n");
+    const first = read({}, false);
+    expect(first.files.map((f) => [f.path, f.text])).toEqual([["a.txt", "1\n2\n3\n"], ["b.txt", "x\n"]]);
+    // a.txt grows, so b.txt, unchanged, no longer fits the run's 10 characters: too large now, with its lines.
+    writeFileSync(join(repoDir, "a.txt"), "1\n2\n3\n4\n5");
+    const last = read(first.tree, true);
+    expect(last.files).toEqual([{ path: "a.txt", size: 9, lines: 5, text: "1\n2\n3\n4\n5" }, { path: "b.txt", size: 2, lines: 1, skipped: "too-large" }]);
+    expect(last.tree["b.txt"]![1]).toBe(0);
+    expect(last.commits.map((c) => c.subject)).toEqual(["What the agent left uncommitted"]);
+    expect(readdirSync(ran)).toEqual([]);
   });
 
   it("reads the trace as it grows: whole lines of a log while the agent works, any other file whole when it changes, no links or databases", async () => {
@@ -603,7 +641,8 @@ describe("Bakeoff's runner", () => {
 
 describe("A Bakeoff run against its base", () => {
   const run = (id: number, prompt: string, more: Partial<Run> = {}): Run => ({ id, prompt, agent: "claude-code", status: "done", created: id, files: 0, lines: 0, ...more });
-  const file = (path: string, text?: string, more: Partial<RunFile> = {}): RunFile => ({ path, size: text?.length ?? 10, lines: text?.split("\n").length ?? 1, ...(text !== undefined ? { text } : { skipped: "binary" }), ...more });
+  // A file without its text is binary unless it says otherwise, of no lines, as the runner keeps one (collect.mjs).
+  const file = (path: string, text?: string, more: Partial<RunFile> = {}): RunFile => ({ path, size: text?.length ?? 10, lines: text?.split("\n").length ?? 0, ...(text !== undefined ? { text } : { skipped: "binary" }), ...more });
 
   it("is the run it started from, the last finished run of its prompt, or the empty repository", () => {
     const runs = [run(6, "tic"), run(7, "other"), run(8, "tic", { status: "failed" }), run(9, "tic"), run(10, "tic"), run(11, "convert 9", { from: 9 }), run(12, "tic", { from: 10 })].reverse();
@@ -627,17 +666,19 @@ describe("A Bakeoff run against its base", () => {
   });
 
   it("compares the files by path: added, changed, removed and unchanged, counting lines without diffing them", () => {
-    const base = [file("a.ts", "one\ntwo\nthree\n"), file("gone.ts", "x\ny\n"), file("same.md", "hi\n"), file("logo.png", undefined, { size: 10 })];
-    const files = [file("a.ts", "one\nTWO\nthree\nfour\n"), file("new.ts", "n\n"), file("same.md", "hi\n"), file("logo.png", undefined, { size: 12 })];
+    const base = [file("a.ts", "one\ntwo\nthree\n"), file("gone.ts", "x\ny\n"), file("same.md", "hi\n"), file("logo.png", undefined, { size: 10 }), file("was.bin", undefined)];
+    const files = [file("a.ts", "one\nTWO\nthree\nfour\n"), file("new.ts", "n\n"), file("same.md", "hi\n"), file("logo.png", undefined, { size: 12 }), file("was.bin", "now\ntext\n")];
     const compared = compare(files, base);
+    // A binary file, on either side, has no lines, as git counts it: a count of 0 and 0, never uncounted.
     expect(compared.map((c) => [c.path, c.change, c.add, c.del])).toEqual([
       ["a.ts", "changed", 2, 1],
       ["gone.ts", "removed", 0, 3],
-      ["logo.png", "changed", 1, 1],
+      ["logo.png", "changed", 0, 0],
       ["new.ts", "added", 2, 0],
       ["same.md", "same", 0, 0],
+      ["was.bin", "changed", 0, 0],
     ]);
-    expect(totals(compared)).toEqual({ added: 1, changed: 2, removed: 1, same: 1, add: 5, del: 5, uncounted: 0 });
+    expect(totals(compared)).toEqual({ added: 1, changed: 3, removed: 1, same: 1, add: 4, del: 4, uncounted: 0 });
     // Against the empty repository, every file is added whole.
     expect(compare(files, []).every((c) => c.change === "added" && c.add === c.file.lines)).toBe(true);
   });

@@ -14,9 +14,9 @@
 // and that signature's attributes map.
 //
 // Verification uses only WebCrypto, so the sandbox runs it in the browser.
-import { CborError, encodeCbor, readCbor, type CborItem, type CborValue } from "./cbor";
-import { formatKey, type KeyType, type PublicKey } from "./keys";
-import { buildFileList, FILES_ATTRIBUTE } from "./range";
+import { CborError, encodeCbor, readCbor, type CborItem, type CborValue } from "./cbor.ts";
+import { formatKey, type KeyType, type PublicKey } from "./keys.ts";
+import { buildFileList, FILES_ATTRIBUTE } from "./range.ts";
 
 export const MAGIC = Uint8Array.from([0xf0, 0x9f, 0x96, 0x8b, 0xf0, 0x9f, 0x93, 0xa6]);
 /**

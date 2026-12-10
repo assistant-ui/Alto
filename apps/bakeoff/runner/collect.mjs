@@ -24,7 +24,10 @@
 //     HEAD's. `commits` are the commits after the start (the first commit, which the run started from), oldest first.
 //
 // The run started from its first commit, so for a run from an empty repository these files are its whole diff.
-// Nothing here trusts the repository: git runs with the repository's own hooks and fsmonitor turned off.
+// The boundary is this container: no network, no token, user node, and only /work (and the trace, read-only), which
+// the agent already controls. git runs no hook from the hooks folder (core.hooksPath) and no fsmonitor, but the
+// repository's config can still run commands in here: a filter's clean command on `git add`, or a hook the config
+// names (git 2.54 and later). The runner's commit is never signed, so a signing setting can't stop the final collect.
 //
 // What a .gitignore would leave out is never read, staged or committed: the run's own .gitignore files, and under them
 // IGNORED, the dependencies, build output and caches an agent makes without always ignoring them. IGNORED is git's
@@ -32,22 +35,51 @@
 // committed itself that these rules ignore is left out too. Nothing says so: it isn't part of what the agent built.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const IGNORED = ["node_modules/", ".pnpm-store/", "dist/", "build/", ".next/", ".turbo/", ".cache/", ".venv/", "__pycache__/", "target/", "*.log", ".DS_Store"];
-const excludes = join(mkdtempSync(join(tmpdir(), "bakeoff-")), "ignore");
+const scratch = mkdtempSync(join(tmpdir(), "bakeoff-"));
+process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
+const excludes = join(scratch, "ignore");
 writeFileSync(excludes, `${IGNORED.join("\n")}\n`);
 
 const { final, start, traceDir = "/trace", ...limits } = JSON.parse(process.argv[1]);
 const input = JSON.parse(readFileSync(0, "utf8") || "{}");
 const known = new Map(Object.entries(input.tree ?? {}));
 const git = (args, options = {}) =>
-  execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", `core.excludesFile=${excludes}`, ...args], {
-    maxBuffer: 1 << 30,
-    ...options,
-  });
+  execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", `core.excludesFile=${excludes}`, ...args], { maxBuffer: 1 << 30, ...options });
+
+/** How many bytes of blobs one `git cat-file --batch` reads at most (one larger blob is read alone). */
+const BATCH = 32 << 20;
+/**
+ * Reads these blobs ({ oid, size }), each asked for in this order, with one git process per BATCH bytes of them
+ * rather than one per blob; only one batch is held at a time.
+ */
+const blobReader = (wanted) => {
+  let next = 0;
+  let held = new Map();
+  return (oid) => {
+    if (!held.has(oid)) {
+      const ids = [];
+      for (let bytes = 0; next < wanted.length && (!ids.length || bytes + wanted[next].size <= BATCH); next++) {
+        ids.push(wanted[next].oid);
+        bytes += wanted[next].size;
+      }
+      const out = git(["cat-file", "--batch"], { input: ids.map((id) => `${id}\n`).join("") });
+      held = new Map();
+      for (let at = 0; at < out.length; ) {
+        const eol = out.indexOf(10, at);
+        const [id, type, size] = out.toString("latin1", at, eol).split(" ");
+        if (type !== "blob") throw new Error(`git cat-file --batch: ${id} is ${type}`);
+        held.set(id, out.subarray(eol + 1, eol + 1 + Number(size)));
+        at = eol + 1 + Number(size) + 1;
+      }
+    }
+    return held.get(oid);
+  };
+};
 
 if (start && !existsSync(".git")) {
   git(["init", "-q"]);
@@ -58,7 +90,7 @@ let commits = [];
 if (final) {
   git(["add", "-A"]);
   if (git(["status", "--porcelain"], { encoding: "utf8" }).trim()) {
-    git(["-c", "user.name=Bakeoff runner", "-c", "user.email=runner@bakeoff.invalid", "commit", "-q", "--no-verify", "-m", "What the agent left uncommitted"]);
+    git(["-c", "user.name=Bakeoff runner", "-c", "user.email=runner@bakeoff.invalid", "commit", "-q", "--no-verify", "--no-gpg-sign", "-m", "What the agent left uncommitted"]);
   }
   commits = git(["log", "--reverse", "--format=%H%x09%an%x09%P%x09%s", "HEAD"], { encoding: "utf8" })
     .split("\n")
@@ -89,29 +121,43 @@ try {
   if (error.status !== 1) throw error;
 }
 const left = new Set(ignored.split("\0").filter(Boolean));
+const taken = [];
 for (const [meta, path] of listed) {
-  const [, type, oid, sizeText] = meta.split(/\s+/);
+  const [, type, oid, size] = meta.split(/\s+/);
   if (type !== "blob" || left.has(path)) continue; // a submodule, or ignored
-  if (now.size >= limits.files) {
-    more++;
-    continue;
-  }
-  const was = known.get(path);
-  if (was && was[0] === oid && chars + was[1] <= limits.runText) {
-    // Unchanged, and kept as it was.
-    now.set(path, was);
-    chars += was[1];
-    continue;
-  }
-  const size = Number(sizeText);
-  const bytes = git(["cat-file", "blob", oid]);
+  if (taken.length >= limits.files) more++;
+  else taken.push({ path, oid, size: Number(size) });
+}
+/** A blob's text, undefined when it isn't UTF-8 text, and its lines. */
+const read = (bytes) => {
   let text;
   try {
     text = bytes.includes(0) ? undefined : decoder.decode(bytes);
   } catch {
     text = undefined;
   }
-  const lines = text === undefined || !text ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+  return { text, lines: text === undefined || !text ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0) };
+};
+const changed = blobReader(taken.filter(({ path, oid }) => known.get(path)?.[0] !== oid));
+// Unchanged files kept before that no longer fit the run's room: too large now, their lines read after.
+const unfit = [];
+for (const { path, oid, size } of taken) {
+  const was = known.get(path);
+  if (was && was[0] === oid) {
+    if (chars + was[1] <= limits.runText) {
+      // Unchanged, and kept as it was.
+      now.set(path, was);
+      chars += was[1];
+    } else {
+      // Its text is the was[1] characters kept before, so it doesn't fit now either.
+      const file = { path, size, lines: 0, skipped: "too-large" };
+      files.push(file);
+      unfit.push({ file, oid, size });
+      now.set(path, [oid, 0]);
+    }
+    continue;
+  }
+  const { text, lines } = read(changed(oid));
   let kept = 0;
   if (text === undefined) files.push({ path, size, lines, skipped: "binary" });
   else if (text.length > limits.fileText || chars + text.length > limits.runText) files.push({ path, size, lines, skipped: "too-large" });
@@ -122,6 +168,8 @@ for (const [meta, path] of listed) {
   }
   now.set(path, [oid, kept]);
 }
+const unchanged = blobReader(unfit);
+for (const { file, oid } of unfit) file.lines = read(unchanged(oid)).lines;
 const removed = [...known.keys()].filter((path) => !now.has(path));
 
 const TRACE = traceDir;

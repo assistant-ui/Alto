@@ -102,6 +102,12 @@ describe("Claude Code to ATIF", () => {
     expect(doc.meta.extensions?.[NAMESPACE]).toEqual({ converter: "claude-code@1", atif_rfc: { ...RFC } });
   });
 
+  it("stamps the draft revision atif-ui's types follow, so a sync that moves the draft can't leave it behind", () => {
+    const types = readFileSync(join(repo, "packages/atif-ui/src/atif-ui/atif.ts"), "utf8");
+    expect(types).toMatch(/RFC 0004 at revision [0-9a-f]{40}/);
+    expect(types).toContain(`RFC 0004 at revision ${RFC.revision}`);
+  });
+
   it("folds a message's lines into one step, keeps the current branch, and bridges a compaction to what came before", () => {
     expect(main.steps.map((s) => s.source)).toEqual(["user", "agent", "agent", "system", "user", "agent"]);
     const [, first, second, compaction] = main.steps;

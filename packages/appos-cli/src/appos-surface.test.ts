@@ -3,7 +3,7 @@
 // behind a host on this machine that checks the CLI's app token as the cloud does. A board stays the Board module's.
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -64,7 +64,10 @@ before(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
-after(() => server.close());
+after(() => {
+  server.close();
+  rmSync(process.env.APPOS_CONFIG_DIR!, { recursive: true, force: true });
+});
 
 const fileUrl = (app: string, id: string) => `${origin}/api/cloud/cli/app/${encodeURIComponent(app)}/actor/${id}`;
 const io = () => {

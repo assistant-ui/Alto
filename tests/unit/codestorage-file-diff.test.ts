@@ -25,6 +25,13 @@ describe("a CodeStorage commit's file diff", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it("reads nothing of a file changesIn found binary, or of a submodule", async () => {
+    const read = vi.fn(async (oid: string) => blobs[oid]!);
+    expect(await fileDiff({ ...changed, add: 0, del: 0, binary: true }, read)).toBe("A binary file.");
+    expect(await fileDiff({ path: "vendor/lib", status: "modified", add: 0, del: 0 }, read)).toBe("A submodule.");
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("says a file the server won't make whole is too large, and fails on any other error", async () => {
     const tooBig = vi.fn(async (oid: string) => (oid === "b" ? Promise.reject(new CloudError("too-big", "past OBJECT_MAX")) : blobs[oid]!));
     expect(await fileDiff(changed, tooBig)).toBe("Too large to show here.");
