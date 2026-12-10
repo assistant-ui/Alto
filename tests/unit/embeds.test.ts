@@ -69,7 +69,7 @@ function fakeFrame(hello: Record<string, unknown>) {
     addEventListener: win.addEventListener,
     removeEventListener: win.removeEventListener,
     location: { ancestorOrigins: [SHELL], hash: "", search: "", pathname: "/", href: "http://k1.localhost:10032/" },
-    document: { title: "Test", referrer: "", documentElement: { dataset: { apposColorScheme: "light" }, style: {}, classList: { toggle() {} } } },
+    document: { title: "Test", referrer: "", documentElement: { dataset: {}, style: {}, classList: { toggle() {} } } },
     localStorage: { getItem: () => null, setItem() {} },
     sessionStorage: { getItem: () => null, setItem() {} },
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),

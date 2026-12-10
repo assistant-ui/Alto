@@ -1,6 +1,6 @@
 // A tiny app that makes one appos:ai call per click, the way appos-client
 // does, and shows the streamed text or the error code, the light or dark
-// its shell set, and the last trackpad pinch (ctrl+wheel) it got. For the
+// its frame has, and the last trackpad pinch (ctrl+wheel) it got. For the
 // shell's AI tests (ai-setup.spec.ts) and the embed tests (embed.spec.ts,
 // embed-color-scheme.spec.ts).
 import { BundleBuilder } from "wbn";
@@ -8,22 +8,20 @@ import { didKeyFor } from "../../src/lib/swbn/identity";
 import { signBundle, webCryptoSigner } from "../../src/lib/swbn/integrity";
 
 const HTML = `<!doctype html><html><head><meta charset="utf-8"><title>AI Probe</title>
+<style>:root{--scheme:light}@media (prefers-color-scheme: dark){:root{--scheme:dark}}</style>
 <script>
-// What the app's first script sees: the sandbox applied the shell's scheme already.
-const r = document.documentElement;
-window.firstScheme = (r.dataset.apposColorScheme || "none") + (r.classList.contains("dark") ? " .dark" : "");
+// Light or dark as the page sees it, from its frame's CSS color-scheme: the media query, and a rule under it.
+const scheme = () =>
+  "mq:" + (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") +
+  " css:" + getComputedStyle(document.documentElement).getPropertyValue("--scheme").trim();
+// What the app's first script sees, before its first paint.
+window.firstScheme = scheme();
 </script></head>
 <body><button id="ask">Ask</button><pre id="out"></pre><output id="scheme"></output><output id="pinches">0</output><output id="pinch-at"></output>
 <script>
-// The shell's scheme as the page sees it: the "dark" class, and the media query.
-const mq = matchMedia("(prefers-color-scheme: dark)");
-const showScheme = () => {
-  document.getElementById("scheme").textContent =
-    "class:" + (document.documentElement.classList.contains("dark") ? "dark" : "light") + " mq:" + (mq.matches ? "dark" : "light");
-};
+const showScheme = () => (document.getElementById("scheme").textContent = scheme());
 showScheme();
-addEventListener("appos:color-scheme", showScheme);
-mq.addEventListener("change", showScheme);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", showScheme);
 
 const pinches = document.getElementById("pinches");
 addEventListener("wheel", (e) => {

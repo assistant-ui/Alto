@@ -7,13 +7,12 @@
 // of his is listed under `pending`, by entry, with where he decides it: the check passes on it and lists it, and
 // --publish (npm-publish.yml) refuses while any name is pending. A pending name nothing exports fails.
 //
-// Names are read from a commit's files (git), not the working tree, so a pre-push check reads what the push sends:
+// Names are read from a commit's files (git), not the working tree, so pre-push checks what the push sends:
 // each entry's declaration file (its `types` condition) is traced back to the source tsc emits it from
 // (tsconfig.build.json's rootDir and outDir), and that source's export statements are read, `export *` followed.
 //
-//   node scripts/check-exports.mjs [<commit>]                 every difference fails (test.yml)
-//   node scripts/check-exports.mjs [<commit>] --publish       a pending name fails too (npm-publish.yml)
-//   node scripts/check-exports.mjs <commit> --since <base>    only a difference <base> didn't have fails (pre-push)
+//   node scripts/check-exports.mjs [<commit>]              every difference fails (test.yml, pre-push)
+//   node scripts/check-exports.mjs [<commit>] --publish    a pending name fails too (npm-publish.yml)
 import { execFileSync } from "node:child_process";
 import { posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -145,13 +144,11 @@ export function gitReader(cwd, commit) {
 }
 
 /**
- * The check: each published package's differences at `commit` from the names in its file there. With `since`, only
- * differences `since` didn't have (against the same file) fail, and the others are listed as already there. With
- * `publish`, a pending name fails too. Returns the lines to print and whether it failed.
+ * The check: each published package's differences at `commit` from the names in its file there. With `publish`, a
+ * pending name fails too. Returns the lines to print and whether it failed.
  */
-export function check(cwd, commit, { since, publish = false } = {}) {
+export function check(cwd, commit, { publish = false } = {}) {
   const at = gitReader(cwd, commit);
-  const before = since && publishedExports(gitReader(cwd, since).read, at.packageDirs);
   const lines = [];
   let failed = false;
   for (const { dir, name, entries } of publishedExports(at.read, at.packageDirs)) {
@@ -164,9 +161,6 @@ export function check(cwd, commit, { since, publish = false } = {}) {
     }
     const names = JSON.parse(text);
     const diff = differences(entries, names);
-    const old = new Set(before ? differences(before.find((p) => p.dir === dir)?.entries ?? {}, names) : []);
-    const fresh = diff.filter((d) => !old.has(d));
-    const already = diff.filter((d) => old.has(d));
     const pending = pendingNames(names);
     if (!diff.length) lines.push(`check-exports: ${name}'s exported names match ${file}${pending.length ? "'s approved and pending names" : ""}.`);
     if (pending.length) {
@@ -174,14 +168,10 @@ export function check(cwd, commit, { since, publish = false } = {}) {
       lines.push(`check-exports: ${name} exports names that wait on Simon (pending in ${file})${publish ? ", so it can't be published yet" : ""}:`);
       lines.push(...pending.map((d) => `  ${d}`));
     }
-    if (already.length) {
-      lines.push(`check-exports: ${name} already differs from ${file} at ${since}:`);
-      lines.push(...already.map((d) => `  ${d}`));
-    }
-    if (fresh.length) {
+    if (diff.length) {
       failed = true;
       lines.push(`check-exports: ${name}'s exported names at ${commit} differ from ${file}, the names Simon approved:`);
-      lines.push(...fresh.map((d) => `  ${d}`));
+      lines.push(...diff.map((d) => `  ${d}`));
       lines.push(
         `Undo the change, or put it to Simon: a name changes only with his approval, recorded in ${file}'s approved names. ` +
           `A helper only tests need goes in a module no exports entry re-exports.`,
@@ -194,11 +184,9 @@ export function check(cwd, commit, { since, publish = false } = {}) {
 const main = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 if (main) {
   const args = process.argv.slice(2);
-  const at = args.indexOf("--since");
-  const since = at === -1 ? undefined : args.splice(at, 2)[1];
   const publish = args.includes("--publish");
   const commit = args.find((a) => a !== "--publish") ?? "HEAD";
-  const { lines, failed } = check(process.cwd(), commit, { since, publish });
+  const { lines, failed } = check(process.cwd(), commit, { publish });
   (failed ? console.error : console.log)(lines.join("\n"));
   process.exitCode = failed ? 1 : 0;
 }

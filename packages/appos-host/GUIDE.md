@@ -3,7 +3,7 @@
 Embed an appOS app in your website. Your page becomes the app's shell: it
 loads the app's bundle, runs it in appOS's sandbox on the app's own origin,
 answers the app's capability calls with services you provide, and sets the
-default permissions. The app needs no changes. It calls `appos.ai` (or
+default permissions. The app needs no changes. It calls `appos.LanguageModel` (or
 `apposModel()` from `appos-client/ai-sdk`) exactly as it does inside appOS.
 
 ```tsx
@@ -61,6 +61,20 @@ or from a shell: `appos pack examples/assistant --out public/apps/assistant.wbn`
 (it runs the folder's `build` script first, like `appos sign`; `--no-build`
 skips it). A content-hashed name gives the app a new identity, and new
 storage, on every change; use a stable name if the app keeps data.
+
+A Vite app can pack itself instead: `appos()` from `@assistant-ui/appos/vite`
+packs what `vite build` writes (`build.outDir`) into `out`, relative to the
+app's Vite root (default `app.wbn`, `[hash]` as above). `vite` dev is
+untouched.
+
+```ts
+// examples/assistant/vite.config.ts
+import react from "@vitejs/plugin-react";
+import { appos } from "@assistant-ui/appos/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [react(), appos({ out: "../../public/apps/assistant.wbn" })] });
+```
 
 ## Install
 
@@ -130,37 +144,22 @@ const { resolvedTheme } = useTheme(); // next-themes, or your own toggle
 ```
 
 `"system"` (the default) follows your page's own `prefers-color-scheme`.
-Only light or dark crosses over: no colors or fonts. Two channels carry it:
+Only light or dark crosses over: no colors or fonts. One channel carries
+it: **CSS `color-scheme` on the iframe**, which appos-host sets to `light`
+or `dark`. The browser makes it the app's own `prefers-color-scheme`
+(WebKit, and Chrome from 159), from the app's first paint and live as you
+change it, with no reload. An inherited `color-scheme` (from your `<html>`)
+or `light dark` doesn't count; it has to be `light` or `dark` on the
+element, which appos-host sets.
 
-- **CSS `color-scheme` on the iframe.** WebKit (Playwright's WebKit 27.2) maps it onto
-  the app's `prefers-color-scheme`, so an app styled with the media query
-  follows. Chromium (156 to 158, Chrome stable included) doesn't: the
-  app's media query always follows the system there. An inherited
-  `color-scheme` (from your `<html>`) or `light dark` doesn't count in
-  either; it has to be `light` or `dark` on the element, which appos-host
-  sets.
-- **The `appos:color-scheme` message**, `{ type, scheme: "light" | "dark" }`,
-  checked by origin and value. The host sends it after `appos:ready` (the
-  boot page keeps it in sessionStorage), after each app page's
-  `appos:location`, and on every change. The sandbox's script at the top of
-  every app page (`sandbox/src/inject.ts`) applies it before the app's own
-  scripts run, so the first paint is right: the `dark` class on `<html>`,
-  `color-scheme` on `<html>`, and `data-appos-color-scheme="light|dark"`.
-
-So in every browser an app follows when it uses class-based dark mode
-(Tailwind's `dark:` with `@custom-variant dark (&:is(.dark *))`, shadcn),
-`light-dark()`, or system colors (`Canvas`, `CanvasText`). Only the media
-query alone is WebKit-only. Watch `light-dark()` in a build: Vite's
-default CSS target (lightningcss) rewrites it into a media query, which
-then follows the system again. Raise `build.cssTarget` (Chrome 123,
-Safari 17.5) or use the class.
-
-In the app, `appos-client`'s `theme` reads it:
-`theme.get()` (`"light"` or `"dark"`), `theme.onChange(fn)` (returns an
-unsubscribe). Opt out of the class and `color-scheme` with
-`<html data-appos-theme="manual">` (before the first paint) or
-`theme.autoApply(false)`; `data-appos-color-scheme` and `theme` still say
-the host's scheme. Outside a shell, `appos-client` follows the system.
+So an app styles with plain `@media (prefers-color-scheme: dark)` (Tailwind's
+default `dark:` variant, or `@custom-variant dark (@media
+(prefers-color-scheme: dark))`), `light-dark()` under `color-scheme: light
+dark`, or system colors (`Canvas`, `CanvasText`), and reads it with
+`matchMedia("(prefers-color-scheme: dark)")` and its `change` event. There's
+no appOS API for it and nothing on `<html>`: outside a shell the same CSS
+follows the system. Chromium before 159 doesn't map the iframe's
+`color-scheme`, so there the app follows the system.
 
 The appOS dashboard does the same for the apps it opens, with its own theme
 (the system's).
@@ -293,8 +292,7 @@ Any website. The sandbox knows two kinds of parent
   replacing an app whose keys changed.
 - **Embedders**: any https origin, or http on `localhost`/`127.0.0.1` for
   dev. They may open and load a bundle (`appos:open`, `appos:load`,
-  `appos:load-url`), set light or dark (`appos:color-scheme`), move the
-  app to a route (`appos:navigate`) and answer the app's capability calls,
+  `appos:load-url`), move the app to a route (`appos:navigate`) and answer the app's capability calls,
   nothing else.
   The sandbox's `frame-ancestors` allows `https:` and local http for this.
 
