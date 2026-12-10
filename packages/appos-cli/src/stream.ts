@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/stream.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/stream.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
 /**
  * `board stream`: the events lane of every attached board as lines an agent follows. The board plugin's monitor runs it
  * for the whole of a Claude Code session (`board codex` for a Codex one); an agent starts one itself only as `board connect` says (its Monitor on `board stream --for 29m`, connect.ts).

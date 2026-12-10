@@ -1,6 +1,6 @@
 // Riff as an appOS app: a static bundle, signed and published with
 // scripts/riff-publish.mjs. Everything runs in the app's frame; AI and
-// transcription come from the shell (appos.ai, appos.voice).
+// transcription come from the shell (apposModel, appos.voice).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
