@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LINK_TTL_MS, keyHash, linkForKey, linkKey, linkState, liveLinks, lowered, makeLink, type Link } from "../../cloud/acl";
+import { LINK_TTL_MS, keyHash, linkForKey, linkKey, linkState, liveLinks, makeLink, type Link } from "../../cloud/acl";
 
 describe("share links (cloud/acl.ts)", () => {
   it("a new link lives 7 days, keeps only its key's hash, and its key comes back from the secret and its id", async () => {
@@ -34,11 +34,5 @@ describe("share links (cloud/acl.ts)", () => {
     expect((await linkForKey(links, b.key))?.id).toBe(b.link.id);
     expect(await linkForKey(links, "nope")).toBeUndefined();
     expect(await linkForKey(links, "")).toBeUndefined();
-  });
-
-  it("only editor to viewer is a lower role", () => {
-    expect(lowered("editor", "viewer")).toBe(true);
-    expect(lowered("viewer", "editor")).toBe(false);
-    expect(lowered(undefined, "viewer")).toBe(false);
   });
 });

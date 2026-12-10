@@ -34,6 +34,7 @@ import {
   replaceBundle,
   sha256Hex,
   updateApp,
+  verifySigned,
   type AppSummary,
   type InstalledApp,
   type VerifiedSummary,
@@ -41,8 +42,9 @@ import {
 import { signedInFetch } from "./cloud";
 import { isHosted, readHosted, saveHosted } from "./hosted";
 import { BundleRangeError } from "./swbn/range";
+import type { VerifiedBundle } from "./swbn/verify";
 import { SANDBOX_FLAGS, sandboxOrigin } from "./sandbox";
-import { isSigned, parseSignedBundle, verifySignatures } from "./swbn/integrity";
+import { isSigned, parseSignedBundle } from "./swbn/integrity";
 import { DEFAULT_CHANNEL, readManifest } from "./swbn/manifest";
 import { compareReleases, releaseLabel, type Release } from "./swbn/release";
 import {
@@ -241,13 +243,18 @@ interface Staged {
   build?: number;
   identity: VerifiedSummary;
   applied: boolean;
+  /** The shell's own install checks of the bundle (verifySigned), which the store takes as they are. */
+  verified: VerifiedBundle;
 }
 
 /**
- * Hands a bundle to the app's sandbox origin, in a hidden boot page, for
- * the install checks. With `apply` the origin stores it.
+ * Runs the sandbox's install checks in the shell (verifySigned: who signed it, against the keys its DID lists now),
+ * then hands the bundle to the app's sandbox origin, in a hidden boot page, for its own. With `apply` the origin
+ * stores it. The shell checks first because the sandbox, which pinned the keys, takes an update while the DID
+ * document can't be read, and the shell, which pins none, would then refuse to store a build the sandbox holds.
  */
-function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Promise<Staged> {
+async function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Promise<Staged> {
+  const verified = await verifySigned(new Uint8Array(bundle));
   const origin = sandboxOrigin(app.key);
   return new Promise((resolve, reject) => {
     const iframe = document.createElement("iframe");
@@ -278,7 +285,7 @@ function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Promise<
           [copy],
         );
       } else if (data?.type === "appos:staged") {
-        finish(undefined, data as Staged);
+        finish(undefined, { ...(data as Staged), verified });
       } else if (data?.type === "appos:error") {
         const error = new UpdateError(data.message ?? "The sandbox refused the update.");
         if (data.code === "keys-changed") {
@@ -302,9 +309,8 @@ async function download(app: InstalledApp, entry: UpdateEntry): Promise<ArrayBuf
   if (signed.webBundleId !== app.bundleId) {
     throw new UpdateError(`The update is signed as ${signed.webBundleId}, not ${app.bundleId}.`);
   }
-  await verifySignatures(signed);
-  const m = readManifest(signed.bundle);
-  const got = releaseOf(m);
+  // Its signatures and who made them are checked in stage(), before the sandbox sees it.
+  const got = releaseOf(readManifest(signed.bundle));
   if (got.version !== entry.version || got.build !== entry.build) {
     throw new UpdateError(`The update manifest says ${releaseLabel(entry)}, but the bundle is ${releaseLabel(got)}.`);
   }
@@ -372,7 +378,7 @@ async function moveHosted(app: InstalledApp, entry: UpdateEntry): Promise<CheckR
 
 /** Replaces the stored bundle with a staged update the origin now holds. */
 async function swapIn(app: InstalledApp, bundle: ArrayBuffer, staged: Staged) {
-  await replaceBundle(app.id, bundle, app.source);
+  await replaceBundle(app.id, bundle, app.source, staged.verified);
   await updateApp(
     app.id,
     {
@@ -480,7 +486,6 @@ export async function installVerifiedUpdate(id: string, bundle: ArrayBuffer): Pr
       if (signed.webBundleId !== app.bundleId) {
         throw new UpdateError(`The update is signed as ${signed.webBundleId}, not ${app.bundleId}.`);
       }
-      await verifySignatures(signed);
       checkNewer(releaseOf(readManifest(signed.bundle)), app);
       const staged = await stage(app, bundle, true);
       await swapIn(app, bundle, staged);

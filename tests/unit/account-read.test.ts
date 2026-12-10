@@ -92,6 +92,15 @@ describe("what a frame's backend call says about access", () => {
     expect(await accessOf(json(200, {}), "/actors")).toEqual({ state: "ok" });
   });
 
+  test("an answer from a LiveWorker with x-appos-role says the role; anything but a role says none", async () => {
+    const { accessOf } = await import("../../src/lib/backend");
+    const withRole = (role: string) => Response.json({}, { headers: { "x-appos-role": role } });
+    expect(await accessOf(withRole("editor"), "/actor/cloud-Board-k/x")).toEqual({ state: "ok", liveWorker: "cloud-Board-k", role: "editor" });
+    expect(await accessOf(withRole("admin"), "/actor/cloud-Board-k/x")).toEqual({ state: "ok", liveWorker: "cloud-Board-k" });
+    // Not a LiveWorker's answer: no role to say.
+    expect(await accessOf(withRole("owner"), "/actors")).toEqual({ state: "ok" });
+  });
+
   test("other refusals say nothing about access", async () => {
     const { accessOf } = await import("../../src/lib/backend");
     expect(await accessOf(json(403, { error: "forbidden" }), "/actor/cloud-Board-k/_members")).toBeUndefined();

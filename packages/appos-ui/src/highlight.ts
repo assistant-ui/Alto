@@ -77,11 +77,28 @@ export function highlight(text: string, path: string): Promise<string | undefine
   return highlightAs(text, languageOf(path));
 }
 
-/** A fenced code block's text by its fence's language ("ts", "typescript", "sh"…). */
-export function highlightFence(text: string, name: string): Promise<string | undefined> {
-  const key = name.toLowerCase();
+/**
+ * A fence's names that are neither a grammar nor a file extension, as people write them (a terminal's `console` or
+ * `shell`, `python3`, `node`), as highlight.js's own aliases mostly have them. A shell session (prompts and output)
+ * reads as bash: its commands color, its output mostly stays plain.
+ */
+const FENCE_NAMES: Record<string, string> = {
+  shell: "bash", console: "bash", shellscript: "bash", terminal: "bash", zsh: "bash", sh: "bash",
+  python3: "python", py3: "python", py: "python",
+  node: "javascript", js: "javascript", ts: "typescript",
+  golang: "go", json5: "json", yml: "yaml", toml: "ini", html: "xml", docker: "dockerfile", make: "makefile", "c++": "cpp", "c#": "csharp", cs: "csharp", rb: "ruby", rs: "rust", kt: "kotlin",
+};
+
+/** The grammar for a fenced code block's language ("ts", "typescript", "sh", "console", "python3"…); undefined for none. */
+export function fenceLanguage(name: string): string | undefined {
+  const key = name.trim().toLowerCase();
   const own = (o: Record<string, string>) => (Object.hasOwn(o, key) ? o[key] : undefined);
-  return highlightAs(text, Object.hasOwn(GRAMMARS, key) ? key : (own(EXTENSIONS) ?? own(NAMES)));
+  return Object.hasOwn(GRAMMARS, key) ? key : (own(FENCE_NAMES) ?? own(EXTENSIONS) ?? own(NAMES));
+}
+
+/** A fenced code block's text by its fence's language (fenceLanguage). */
+export function highlightFence(text: string, name: string): Promise<string | undefined> {
+  return highlightAs(text, fenceLanguage(name));
 }
 
 async function highlightAs(text: string, lang: string | undefined): Promise<string | undefined> {

@@ -1,4 +1,4 @@
-// The "ai" capability: language models for apps (appos.ai in appos-client).
+// The "ai" capability: language models for apps (appos.LanguageModel and apposModel in appos-client).
 //
 // The app sends AI SDK language-model call options (LanguageModelV4:
 // prompt, tools, maxOutputTokens, providerOptions…) over a MessagePort and
@@ -16,7 +16,7 @@ import { loadAiSettings } from "./settings";
 import { loadAccount } from "../cloud";
 import { cloudModel } from "../ai-account";
 import { addLocalSpend, limitOf, localSpent } from "../ai-budget";
-import { costMicros, limitMicros, overLimitMessage } from "../ai-spend";
+import { costMicros, limitMicros, overLimitMessage, withCost } from "../ai-spend";
 // The same option rules as every appos-host shell.
 import { AiError, sanitizeAiOptions } from "../../../packages/appos-host/src/ai-call";
 
@@ -127,11 +127,14 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
       const { model, meter } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined);
       const { stream } = await model.doStream({ ...options, abortSignal: abort.signal });
       const reader = stream.getReader();
+      // The model that answered (response-metadata), else the provider's or the app's, prices the call for the app.
+      let served = model.modelId ?? (typeof msg.model === "string" ? msg.model : undefined);
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         meter?.(value);
-        const p = plainPart(value);
+        if (value.type === "response-metadata" && typeof value.modelId === "string") served = value.modelId;
+        const p = plainPart(withCost(value as { type: string }, served));
         if (p) send({ part: p });
       }
       send({ done: true });

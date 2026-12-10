@@ -4,6 +4,10 @@
 
 A PHILOSOPHY.md is Simon's approved intent for the code in its folder: what it's for, what it's not, and the tradeoffs. Read the nearest one before changing an area. Don't edit it; propose changes to Simon.
 
+## Published packages' exports
+
+Every name an entry of @assistant-ui/appos's `exports` gives is public API. packages/appos-host/public-exports.json lists the names Simon approved, and under `pending` the ones waiting on his decision, each with where he decides it. `node scripts/check-exports.mjs` fails on any other name, or a missing one, in test.yml; npm-publish.yml's `--publish` also fails while a name is pending; scripts/pre-push.sh runs test.yml's check on a push to main and refuses it when it fails. A helper only tests need lives in a module no entry re-exports (src/next/config.ts). A change to that file goes to Simon.
+
 ## Checking an app's page
 
 To see an app's page live or screenshot it (Blueprints, Harvest), run `pnpm app:stub <app>`: it serves the page against the app's own LiveWorker in memory, with no appOS shell or cloud. scripts/app-stub.mjs says how to act as an agent under the page.

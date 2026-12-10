@@ -50,7 +50,7 @@ export const LONG_LINES = 400;
  */
 export const OPEN_FILES = 5;
 
-/** A changed file as the open rule sees it: lines added and removed (none when not counted: binary, unread). */
+/** A changed file as the open rule sees it: lines added and removed, none when they weren't counted (a binary file has 0 and 0). */
 export interface Counted {
   path: string;
   add?: number;
