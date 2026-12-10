@@ -1,6 +1,6 @@
 # @assistant-ui/appos
 
-## Unreleased
+## 0.0.4
 
 ### Breaking: `appos.ai.stream()` is gone; `appos.LanguageModel` is the Prompt API (AUI-799)
 
@@ -33,3 +33,9 @@ An app styles with `@media (prefers-color-scheme: dark)`, `light-dark()` or Tail
 (`@custom-variant dark (@media (prefers-color-scheme: dark))`, not `.dark`), and reads the scheme with
 `matchMedia("(prefers-color-scheme: dark)")` and its `change` event. In Chromium before 159 the app follows the
 system instead.
+
+### Added: `@assistant-ui/appos/vite` (AUI-799)
+
+`appos({ out })` is a Vite plugin that packs what `vite build` writes into an unsigned .wbn at `out`, relative to the
+Vite root (default `app.wbn`; `[hash]` as `pack()` takes it). It runs on `vite build` only, and a failed build is left
+alone. `vite` is an optional peer (`^8`).
