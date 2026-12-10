@@ -220,6 +220,18 @@ describe("AtprotoAccountCore", () => {
     expect(account.summary().connected).toBeNull();
   });
 
+  it("asks to reconnect when the account moved to a host with another authorization server", async () => {
+    const { account, fake, connect, allow, editSession } = await setup();
+    allow(APP);
+    await connect({ identifier: fake.handle });
+    fake.moveAccount();
+    // Its next refresh finds the DID's PDS behind another issuer than the one that granted the session.
+    await editSession((s) => (s.tokenSet.expires_at = Date.now() - 1000));
+    const list = xrpc("com.atproto.repo.listRecords", undefined, { repo: fake.did, collection: "site.standard.document" });
+    expect(code(await account.call({ app: APP, declared: DOCS }, list))).toBe("reconnect");
+    expect(account.summary().connected).toBeNull();
+  });
+
   it("says the PDS is unavailable when it doesn't answer, and keeps the session", async () => {
     const { account, fake, connect, allow, down } = await setup();
     allow(APP);
