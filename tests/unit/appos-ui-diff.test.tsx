@@ -3,11 +3,12 @@
 // DIFF_ROWS more each time "Show 2,000 more rows" is pressed, so a big file, or a CodeStorage commit of several, and
 // each press stay quick to draw. The button counts rows, hunks' headers too, in both of its numbers. And what a page of
 // many files knows before it diffs one (diff-counts.ts): each file's lines, whether it's too large to diff, and the one
-// rule for which boxes open.
+// rule for which boxes open. And a patch made elsewhere (a GitHub pull request's file, the Board's diff viewer) read
+// into the same rows, and those rows side by side.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DIFF_ROWS, DiffRows, lineDiff } from "appos-ui/diff";
+import { DIFF_ROWS, DiffRows, lineDiff, patchLines, splitRows } from "appos-ui/diff";
 import { collapsedBecause, DIFF_MAX, lineCounts, LONG_LINES, OPEN_FILES, openAtFirst, tooLargeToDiff } from "appos-ui/diff-counts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -107,5 +108,54 @@ describe("what a page of many changed files knows before it diffs one", () => {
     expect(collapsedBecause({ path: "src/edge.ts", add: LONG_LINES, del: 0 })).toBeUndefined();
     expect([...openAtFirst(files)]).toEqual(Array.from({ length: OPEN_FILES }, (_, i) => `src/f${i}.ts`));
     expect(openAtFirst([])).toEqual(new Set());
+  });
+});
+
+describe("a patch made elsewhere, and rows side by side", () => {
+  const PATCH = ["@@ -10,4 +10,5 @@ export function a() {", " keep", "-old one", "-old two", "+new one", "+new two", "+new three", " end", "\\ No newline at end of file", "@@ -40 +41,0 @@", "-gone"].join("\n");
+
+  it("reads each hunk's header as written, then its lines with their numbers; the no-newline marker left out", () => {
+    expect(patchLines(PATCH)).toEqual([
+      { kind: "hunk", text: "@@ -10,4 +10,5 @@ export function a() {" },
+      { kind: "same", text: "keep", old: 10, new: 10 },
+      { kind: "del", text: "old one", old: 11 },
+      { kind: "del", text: "old two", old: 12 },
+      { kind: "add", text: "new one", new: 11 },
+      { kind: "add", text: "new two", new: 12 },
+      { kind: "add", text: "new three", new: 13 },
+      { kind: "same", text: "end", old: 13, new: 14 },
+      { kind: "hunk", text: "@@ -40 +41,0 @@" },
+      { kind: "del", text: "gone", old: 40 },
+    ]);
+  });
+
+  it("keeps a blank context line as a row, and leaves out anything before the first hunk", () => {
+    expect(patchLines("junk\n@@ -1,2 +1,2 @@\n \n+x")).toEqual([
+      { kind: "hunk", text: "@@ -1,2 +1,2 @@" },
+      { kind: "same", text: "", old: 1, new: 1 },
+      { kind: "add", text: "x", new: 2 },
+    ]);
+  });
+
+  it("numbers a patch's lines as lineDiff numbers the same change", () => {
+    const before = text(30);
+    const after = before.replace("line 12\n", "line twelve\n").replace("line 20\n", "");
+    const made = lineDiff(before, after)!;
+    const patch = made.map((l) => (l.kind === "hunk" ? l.text : `${l.kind === "add" ? "+" : l.kind === "del" ? "-" : " "}${l.text}`)).join("\n");
+    expect(patchLines(patch)).toEqual(made);
+  });
+
+  it("pairs removed lines with the added ones after them, in order, the longer run's rest beside nothing", () => {
+    const rows = patchLines(PATCH);
+    expect(splitRows(rows)).toEqual([
+      { hunk: rows[0]!.text },
+      { left: rows[1], right: rows[1] },
+      { left: rows[2], right: rows[4] },
+      { left: rows[3], right: rows[5] },
+      { right: rows[6] },
+      { left: rows[7], right: rows[7] },
+      { hunk: rows[8]!.text },
+      { left: rows[9] },
+    ]);
   });
 });

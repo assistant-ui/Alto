@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/attachment.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/attachment.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
 /**
  * Where `board attachment get <id>` finds a file (AUI-270). A board serves its messages' files; the person's workspace
  * serves its Inbox entries' and its session thread's (the Inbox's `GET /api/inbox/attachments/<id>`, as the page

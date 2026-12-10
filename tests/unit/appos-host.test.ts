@@ -309,3 +309,55 @@ describe("pack", () => {
     expect(new Bundle(readFileSync(r.out)).urls.sort()).toEqual(["/", "/index.html", "/lib/index.js"]);
   });
 });
+
+describe("the Vite plugin", () => {
+  /** A Vite app in a new folder: index.html, a script and a public/ manifest. */
+  async function app() {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const root = mkdtempSync(join(scratch, "vite-"));
+    mkdirSync(join(root, "public"));
+    writeFileSync(join(root, "index.html"), '<!doctype html><title>Vite app</title><script type="module" src="/main.ts"></script>');
+    writeFileSync(join(root, "main.ts"), 'document.title = "ran";');
+    writeFileSync(join(root, "public", "manifest.webmanifest"), '{"name":"Vite app"}');
+    return root;
+  }
+
+  it("packs what vite build writes into out, relative to the root, with [hash] in the name", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { Bundle } = await import("wbn");
+    const { build } = await import("vite");
+    const { appos } = await import("../../packages/appos-host/src/vite");
+    const root = await app();
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos({ out: "../packed/app.[hash].wbn" })] });
+    const packed = join(root, "..", "packed");
+    const [name] = readdirSync(packed);
+    expect(name).toMatch(/^app\.[0-9a-f]{12}\.wbn$/);
+    const urls = new Bundle(readFileSync(join(packed, name))).urls.sort();
+    expect(urls).toEqual(expect.arrayContaining(["/", "/index.html", "/manifest.webmanifest"]));
+    expect(urls.some((u) => /^\/assets\/index-[\w-]+\.js$/.test(u))).toBe(true);
+  });
+
+  it("writes app.wbn in the root by default, and leaves a failed build and vite dev alone", async () => {
+    const { existsSync, writeFileSync } = await import("node:fs");
+    const { build, createServer } = await import("vite");
+    const { appos } = await import("../../packages/appos-host/src/vite");
+    const root = await app();
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(existsSync(join(root, "app.wbn"))).toBe(true);
+
+    const broken = await app();
+    writeFileSync(join(broken, "main.ts"), 'import "./missing.ts";');
+    await expect(build({ root: broken, configFile: false, logLevel: "silent", plugins: [appos()] })).rejects.toThrow(/missing\.ts/);
+    expect(existsSync(join(broken, "app.wbn"))).toBe(false);
+
+    const dev = await app();
+    const server = await createServer({ root: dev, configFile: false, logLevel: "silent", server: { port: 0 }, plugins: [appos()] });
+    try {
+      await server.listen();
+      await server.transformRequest("/main.ts");
+    } finally {
+      await server.close();
+    }
+    expect(existsSync(join(dev, "app.wbn"))).toBe(false);
+  });
+});

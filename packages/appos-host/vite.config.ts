@@ -22,6 +22,8 @@ export default defineConfig({
         index: here("./src/index.ts"),
         server: here("./src/server.ts"),
         pack: here("./src/pack.ts"),
+        // The Vite plugin (Node), which packs a `vite build`'s output with pack().
+        vite: here("./src/vite.ts"),
         // The Next.js adapter (Node) and the files it bundles into apps (browser).
         next: here("./src/next/adapter.ts"),
         "next-runtime": here("./src/next/runtime.ts"),
@@ -31,7 +33,7 @@ export default defineConfig({
       formats: ["es"],
     },
     rolldownOptions: {
-      external: [/^node:/, /^react(\/|$)/, "wbn", "esbuild"],
+      external: [/^node:/, /^react(\/|$)/, /^vite(\/|$)/, "wbn", "esbuild"],
       output: { chunkFileNames: "chunks/[name].js" },
     },
   },

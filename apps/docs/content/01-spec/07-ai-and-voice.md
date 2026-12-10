@@ -21,6 +21,29 @@ await appos.permissions.request("microphone"); // asks if never asked
 
 ## AI
 
+`appos.LanguageModel` is the browser's Prompt API (Chrome's `LanguageModel`), served by the model the user set up in appOS instead of one in the browser. The names and what they do are the standard's:
+
+```js
+import { appos } from "appos-client";
+
+if ((await appos.LanguageModel.availability()) === "available") {
+  const session = await appos.LanguageModel.create({
+    initialPrompts: [{ role: "system", content: "Answer in one line." }],
+    model: "claude-haiku-5-5", // appOS's: a hint
+  });
+  for await (const text of session.promptStreaming("What is appOS?")) show(text);
+  const rating = JSON.parse(await session.prompt("Rate it 1 to 5.", { responseConstraint: { type: "object", properties: { rating: { type: "number" } } } }));
+}
+```
+
+- `availability()`: `available` inside a shell that hasn't turned AI off for the app, else `unavailable`. `params()` gives the provider's sampling limits.
+- `create({ initialPrompts, expectedInputs, expectedOutputs, tools, thinkingEffort, temperature, topK, signal, monitor })`. Inputs are text and images (`expectedInputs: [{ type: "image" }]`, as a Blob or bytes); outputs text.
+- A session: `prompt()` answers the whole text, `promptStreaming()` a ReadableStream of each next piece; `append()`, `clone()`, `destroy()`, `measureContextUsage()`, `contextUsage` and `contextWindow` (and the older `measureInputUsage()`, `inputUsage`, `inputQuota`). Prompts run one at a time. `responseConstraint` (a JSON schema) makes the answer JSON text. A `signal` aborts a prompt with an `AbortError`, and a prompt that doesn't finish adds nothing to the conversation.
+- `tools: [{ name, description, inputSchema, execute }]`: the session runs the loop itself. Each call the model makes runs `execute(args)`, its result (or its error) goes back to the model, until the model answers.
+- The conversation lives in the app's page. Each prompt sends it whole as one `ai` call.
+- appOS's additions, which change none of the standard fields: `model` on `create()`; `session.usage` (`inputTokens`, `outputTokens`, `reasoningTokens`, `costUsd` so far); a `usage` event after each model call (`e.usage`, with the `model` that answered) and a `reasoning` event as the model thinks (`e.delta`).
+- It never sets the page's global `LanguageModel`.
+
 `apposModel(id)`, from `appos-client/ai-sdk`, is a language model in the AI SDK's shape (LanguageModelV4), so `streamText` and tools work as usual:
 
 ```js
@@ -36,8 +59,8 @@ for await (const text of result.textStream) show(text);
 ```
 
 - The id is a hint. The provider maps it, or uses its default.
-- Without the AI SDK: `for await (const t of appos.ai.stream({ prompt, system }))` yields text.
 - Calls go out from appOS, not the app's frame. The app never sees a key.
+- Each call's `finish` part carries what it cost: `providerMetadata.appos` = `{ model, costUsd }`, the model that answered and its list price, as the spend limit counts it.
 - Errors carry a `code`. `not-configured`: no AI key is set up; appOS itself then offers "Set up AI", which opens Settings, so the app needs no button for it. `denied`: the user turned AI off for this app. `over-limit`: the app spent its daily limit; appOS shows a notice with "Raise limit". `rate-limited`: a gateway refused the call for now.
 
 ## Spend limits
