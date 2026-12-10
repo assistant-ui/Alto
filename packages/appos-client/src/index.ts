@@ -13,17 +13,30 @@
 // `backend.connect`), a MessagePort to the appOS shell, which adds the app's
 // token and sends them on. The app never sees a token or a key.
 //
-// Light or dark comes from the shell too (theme.ts): appos.theme.get().
+// Light or dark comes from the shell too, as plain prefers-color-scheme (the
+// frame's CSS color-scheme): style with @media or light-dark(), read it with
+// matchMedia. Nothing here for it.
 //
 // Another app's page can live in this one (appos.embed), and this one tells it what is selected (appos.setSelection):
 //   const composer = appos.embed(slot, "did:web:…:board", "/composer");   // the Board's composer, in `slot`
 //   appos.setSelection({ address, lines: [12, 14], text });               // it quotes what is selected here
 // The shown page reads it with appos.onSelection(fn).
 import { updateRequiredText, upgradeSheet } from "./update-text";
-import { theme } from "./theme";
 import { cliInstallLine } from "./cli-line";
+import { LanguageModel, bindShell } from "./language-model";
 
-export { theme, type ColorScheme } from "./theme";
+export { LanguageModel } from "./language-model";
+export type {
+  Availability as LanguageModelAvailability,
+  CallUsage as LanguageModelCallUsage,
+  CreateOptions as LanguageModelCreateOptions,
+  Input as LanguageModelInput,
+  Message as LanguageModelMessage,
+  Params as LanguageModelParams,
+  PromptOptions as LanguageModelPromptOptions,
+  Tool as LanguageModelTool,
+  Usage as LanguageModelUsage,
+} from "./language-model";
 
 const VERSION_KEY = "appos:version";
 /** Request bodies through the handle, like the cloud's own cap. */
@@ -1229,26 +1242,11 @@ export function aiCall(options: Record<string, unknown>, model?: string, signal?
   });
 }
 
-/** Text deltas for one prompt: `for await (const t of appos.ai.stream({ prompt: "Hi" }))`. */
-async function* aiStream(opts: { prompt: string; system?: string; model?: string; maxOutputTokens?: number }): AsyncGenerator<string> {
-  const stream = aiCall(
-    {
-      prompt: [
-        ...(opts.system ? [{ role: "system", content: opts.system }] : []),
-        { role: "user", content: [{ type: "text", text: opts.prompt }] },
-      ],
-      maxOutputTokens: opts.maxOutputTokens ?? 4096,
-    },
-    opts.model,
-  );
-  const reader = stream.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return;
-    if (value.type === "text-delta") yield value.delta as string;
-    else if (value.type === "error") throw value.error;
-  }
-}
+bindShell({
+  call: aiCall,
+  permission: () => permissions.query("ai"),
+  inShell: () => typeof window !== "undefined" && window.parent !== window,
+});
 
 export type VoiceEvent =
   | { event: "listening"; provider: string; onDevice: boolean; downloading?: boolean }
@@ -1670,15 +1668,16 @@ export const appos = {
     await ask("appos:open-settings");
   },
   permissions,
-  /** Language models through the shell (the "ai" capability). */
-  /** Text deltas for one prompt. For the AI SDK, use apposModel() from appos-client/ai-sdk. */
-  ai: { stream: aiStream },
+  /**
+   * Language models through the shell (the "ai" capability), in the shape of the browser's Prompt API:
+   * `const s = await appos.LanguageModel.create(); await s.prompt("Hi")`. For the AI SDK, apposModel() from
+   * appos-client/ai-sdk.
+   */
+  LanguageModel,
   /** Live transcription through the shell (the "microphone" capability). */
   voice: { transcribe },
   /** GitHub through appOS, as the person (the "github" capability; appos.github in the manifest): fetch, permission. */
   github,
-  /** Light or dark, from the shell: get(), onChange(fn), autoApply(false). Applied to <html> by default. */
-  theme,
 };
 
 export default appos;
