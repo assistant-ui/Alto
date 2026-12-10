@@ -448,12 +448,16 @@ describe("Bakeoff's runner", () => {
     // Nothing queued: the wait ends at its time with the same place.
     expect(await runner.queued(next, 300)).toBe(next);
   });
-  it("gives a convert run a kit whose packer has everything it imports", () => {
-    // appOS's CLI signs with the kit's src/lib/pack.ts (scripts/appos.mjs); a file it imports that the kit leaves out
-    // fails every signing with ERR_MODULE_NOT_FOUND, as pack.ts's swbn/chunks.ts once did.
+  it("gives a convert run a kit with everything appOS's CLI imports to sign", () => {
+    // A convert run signs with the kit's scripts/appos.mjs, which imports the packer (src/lib/pack.ts) and the signing
+    // code (src/lib/swbn/) from source: a file it reaches that the kit leaves out fails every signing with
+    // ERR_MODULE_NOT_FOUND, as swbn/chunks.ts once did.
     const kit = kitFiles();
     const missing: string[] = [];
+    const seen = new Set<string>();
     const follow = (path: string) => {
+      if (seen.has(path)) return;
+      seen.add(path);
       for (const [, spec] of kit[path]!.matchAll(/from\s+["'](\.{1,2}\/[^"']+)["']/g)) {
         const at = join(dirname(path), spec!).replace(/^\.\//, "");
         const found = [at, `${at}.ts`].find((p) => p in kit);
@@ -461,8 +465,9 @@ describe("Bakeoff's runner", () => {
         else follow(found);
       }
     };
-    follow("src/lib/pack.ts");
+    follow("scripts/appos.mjs");
     expect(missing).toEqual([]);
+    expect(seen.has("src/lib/swbn/integrity.ts")).toBe(true);
   });
 
   it("cuts Claude Code's stream-json to entries: text, each tool call and its result by the call's id, and notes", () => {
