@@ -3,6 +3,7 @@
 // commands (registered in options/dev-host.ts), hands it a port to appOS's AI (appos-bridge.ts) for its language model, and
 // sends its extension host's console back to the runner for the Debug Console.
 import { createAppOSBridgePort } from "./appos-bridge";
+import { onSchemeChange, scheme } from "./scheme";
 import { DEV_HOST_CLOSE, DEV_HOST_OPEN, DEV_HOST_SHOW, type DevHostEvent } from "../extensions/runner/commands";
 
 /** The frame's query parameter: the extension to run, as a URI. */
@@ -23,6 +24,7 @@ export interface DevHost {
  */
 export function devHostCommands(notify: (event: DevHostEvent) => unknown) {
   let frame: HTMLIFrameElement | undefined;
+  onSchemeChange(() => frame?.parentElement?.style.setProperty("color-scheme", scheme()));
   window.addEventListener("message", (event: MessageEvent<FrameMessage>) => {
     if (!frame?.contentWindow || event.source !== frame.contentWindow || event.origin !== location.origin) return;
     if (event.data.type === "devhost:hello") frame.contentWindow.postMessage({ type: "devhost:bridge" }, location.origin, [createAppOSBridgePort()]);
@@ -43,7 +45,8 @@ export function devHostCommands(notify: (event: DevHostEvent) => unknown) {
     url.searchParams.set(PARAM, extension);
     const pane = document.createElement("section");
     pane.className = "dev-host";
-    pane.style.colorScheme = document.documentElement.dataset.apposColorScheme ?? "";
+    // The frame's own prefers-color-scheme is its element's color-scheme, kept as this page's (scheme.ts).
+    pane.style.colorScheme = scheme();
     const title = document.createElement("header");
     title.append(
       Object.assign(document.createElement("span"), { textContent: "Extension Development Host" }),
@@ -88,9 +91,6 @@ function forwardConsole() {
 export async function devHostOf(): Promise<DevHost | undefined> {
   const extension = new URL(location.href).searchParams.get(PARAM);
   if (!extension || window.parent === window) return undefined;
-  // The sandbox sets the shell's light or dark on the page only: this frame follows the page.
-  const scheme = window.parent.document.documentElement.dataset.apposColorScheme;
-  if (scheme) document.documentElement.dataset.apposColorScheme = scheme;
   forwardConsole();
   const bridge = await new Promise<MessagePort>((resolve) => {
     window.addEventListener("message", (event) => {
