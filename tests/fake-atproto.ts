@@ -13,6 +13,8 @@ import { ScopePermissions } from "@atproto/oauth-scopes";
 export const FAKE_PLC = "https://plc.atproto.test";
 export const FAKE_PDS = "https://pds.atproto.test";
 export const FAKE_AUTH = "https://auth.atproto.test";
+/** Another PDS host's authorization server, for an account that moved there (moveAccount). */
+export const FAKE_AUTH_ELSEWHERE = "https://auth.elsewhere.atproto.test";
 export const FAKE_DOH = "https://doh.atproto.test/resolve";
 
 export interface FakeRecord {
@@ -86,6 +88,8 @@ export function createFakeAtproto(options: FakeAtprotoOptions) {
   const calls: { nsid: string; method: string; scope?: string; status: number }[] = [];
   /** Revoked tokens' grants and refreshes the server refuses from now on (the person revoked appOS at their PDS). */
   let revokedAll = false;
+  /** The account moved to a PDS whose authorization server is another issuer (moveAccount). */
+  let moved = false;
 
   const didDoc = () => ({
     "@context": ["https://www.w3.org/ns/did/v1"],
@@ -311,10 +315,15 @@ export function createFakeAtproto(options: FakeAtprotoOptions) {
       return json(200, { Status: answer.length ? 0 : 3, TC: false, RD: true, RA: true, AD: false, CD: false, Question: [{ name, type: 16 }], ...(answer.length ? { Answer: answer } : {}) }, { "content-type": "application/dns-json" });
     }
     if (url.origin === FAKE_PDS) {
-      if (url.pathname === "/.well-known/oauth-protected-resource") return json(200, { resource: FAKE_PDS, authorization_servers: [FAKE_AUTH] });
+      if (url.pathname === "/.well-known/oauth-protected-resource") return json(200, { resource: FAKE_PDS, authorization_servers: [moved ? FAKE_AUTH_ELSEWHERE : FAKE_AUTH] });
       if (url.pathname.startsWith("/xrpc/")) return pds(req, url);
     }
     if (url.origin === FAKE_AUTH) return authServer(req, url);
+    // The other host's authorization server: the same server under its own issuer, enough for an issuer check.
+    if (url.origin === FAKE_AUTH_ELSEWHERE && url.pathname === "/.well-known/oauth-authorization-server") {
+      const meta = (await (await authServer(req, new URL(`${FAKE_AUTH}${url.pathname}`))).json()) as Record<string, unknown>;
+      return json(200, { ...meta, issuer: FAKE_AUTH_ELSEWHERE });
+    }
     if (url.hostname.endsWith(".atproto.test") && url.pathname === "/.well-known/atproto-did") return url.hostname === handle ? new Response(did) : new Response("", { status: 404 });
     return json(404, { error: "NotFound", message: `${url.origin} isn't part of the fake` });
   }
@@ -327,6 +336,10 @@ export function createFakeAtproto(options: FakeAtprotoOptions) {
     blobs,
     calls,
     /** The person revoked appOS at their PDS: every token and refresh stops working. */
+    /** The account moved to a PDS behind another authorization server: its tokens' issuer is no longer its own. */
+    moveAccount() {
+      moved = true;
+    },
     revokeAll() {
       revokedAll = true;
     },
