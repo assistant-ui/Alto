@@ -15,7 +15,7 @@ import { DEV_REMOTE_ORIGINS } from "./remote-apps";
 import { labelForId, parseDid } from "./swbn/identity";
 import { checkUpdateUrl } from "./swbn/updates";
 import { innerBundle, isSigned, parseSignedBundle, verifySignatures } from "./swbn/integrity";
-import { manifestPaths, readManifest, type ManifestInfo } from "./swbn/manifest";
+import { manifestPath, readManifest, type ManifestInfo } from "./swbn/manifest";
 import { compareReleases, releaseLabel } from "./swbn/release";
 import { BundleRangeError, hex, HttpRangeSource, KeptSource, sha256, type KeptPart, partialBundle, primaryHtml, RangeBundle, readHead, type RangeHead } from "./swbn/range";
 import { verifyRangeHead } from "./swbn/verify";
@@ -117,7 +117,8 @@ export async function readHosted(url: string): Promise<HostedRead> {
   ]);
   const { primary } = head.list;
   const html = await primaryHtml(bundle);
-  const paths = [primary, "/index.html", ...manifestPaths(html, primary)];
+  const linked = manifestPath(html, primary);
+  const paths = [primary, "/index.html", ...(linked ? [linked] : [])];
   const texts = [html, ...(await Promise.all(paths.slice(2).filter((p) => head.list.files.has(p)).map(async (p) => new TextDecoder().decode(await bundle.file(head.list.files.get(p)!)))))];
   // The icon: small images the page or manifest names, or a favicon. readBundleMeta picks among them.
   const icons = [...head.list.files.values()]

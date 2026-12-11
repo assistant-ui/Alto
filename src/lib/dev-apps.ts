@@ -2,6 +2,7 @@ import { resetDb } from "./db";
 import { normalizePath, packFiles } from "./pack";
 import { createSigningKey, signWithKey } from "./signing";
 import { labelForId } from "./swbn/identity";
+import { manifestPath } from "./swbn/manifest";
 
 /**
  * A dev app: source files kept in the dashboard's IndexedDB, bundled fresh
@@ -270,7 +271,23 @@ export async function removeDevApp(id: string) {
 
 /** Packs a dev app's files into an unsigned .wbn. */
 export function packDevApp(app: DevApp): Uint8Array {
-  return packFiles(Object.entries(app.files).map(([path, body]) => ({ path, body })));
+  return packFiles(Object.entries(withManifest(app)).map(([path, body]) => ({ path, body })));
+}
+
+/**
+ * The dev app's files, its index.html linking a web app manifest, which appOS requires and finds only by the page's
+ * link: its /manifest.webmanifest or /manifest.json, else one named for the app. A page that links one is left as is.
+ */
+function withManifest(app: DevApp): Record<string, string> {
+  const html = app.files["/index.html"];
+  if (html === undefined || manifestPath(html, "/")) return app.files;
+  const files = { ...app.files };
+  const own = ["/manifest.webmanifest", "/manifest.json"].find((p) => p in files);
+  if (!own) files["/manifest.webmanifest"] = `${JSON.stringify({ name: app.name, start_url: "/" }, null, 2)}\n`;
+  const link = `<link rel="manifest" href="${own ?? "/manifest.webmanifest"}">`;
+  const head = /<head[^>]*>/i.exec(html);
+  files["/index.html"] = head ? html.replace(head[0], head[0] + link) : link + html;
+  return files;
 }
 
 /**

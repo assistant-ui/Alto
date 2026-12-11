@@ -16,7 +16,7 @@ const entry = (id: string, extra: Partial<LiveWorkerEntry> = {}): LiveWorkerEntr
 
 describe("appos.home in the manifest", () => {
   const manifest = (appos: unknown) =>
-    readManifest(packFiles([{ path: "/index.html", body: "<!doctype html>" }, { path: "/manifest.webmanifest", body: JSON.stringify({ name: "Board", appos }) }]));
+    readManifest(packFiles([{ path: "/index.html", body: "<!doctype html><link rel=\"manifest\" href=\"/manifest.webmanifest\">" }, { path: "/manifest.webmanifest", body: JSON.stringify({ name: "Board", appos }) }]));
 
   it("is true or absent", () => {
     expect(manifest({ home: true }).home).toBe(true);

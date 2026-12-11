@@ -98,7 +98,7 @@ describe("the tab becomes the file picked there", () => {
 
 describe("the manifest's description", () => {
   const manifest = (description: unknown) =>
-    readManifest(packFiles([{ path: "/index.html", body: "<!doctype html>" }, { path: "/manifest.webmanifest", body: JSON.stringify({ name: "Bakeoff", description }) }]));
+    readManifest(packFiles([{ path: "/index.html", body: "<!doctype html><link rel=\"manifest\" href=\"/manifest.webmanifest\">" }, { path: "/manifest.webmanifest", body: JSON.stringify({ name: "Bakeoff", description }) }]));
 
   it("is one line of text, cut at its limit", () => {
     expect(manifest("Runs a coding agent\n  on a prompt.").description).toBe("Runs a coding agent on a prompt.");

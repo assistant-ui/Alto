@@ -6,7 +6,7 @@ import { verifyStored, verifyStoredHead } from "../../src/lib/swbn/verify";
 import { bundleKey, HttpRangeSource, RangeBundle, type FileEntry } from "../../src/lib/swbn/range";
 import { bundleUrl, cacheStorageBytes, pruneRangeCaches } from "./range";
 import { labelForUrl } from "../../src/lib/swbn/identity";
-import { manifestPaths, parseServer } from "../../src/lib/swbn/manifest";
+import { manifestPath, parseServer } from "../../src/lib/swbn/manifest";
 import { compile } from "../../packages/appos-host/src/next/routes";
 
 declare const self: ServiceWorkerGlobalScope;
@@ -231,18 +231,17 @@ async function routesOf(database: IDBDatabase): Promise<((path: string) => unkno
   if (!meta || !((await storeIsVerified(database)) || (await urlBundleIsValid(database)))) return [];
   if (serverRoutes?.hash === meta.bundleHash) return serverRoutes.match;
   let match: ((path: string) => unknown)[] = [];
-  // Where readManifest looks: the page's link, then the usual paths.
+  // The manifest the primary document links, as readManifest finds it.
   const page = await lookup(database, meta.primaryPath, { navigate: false });
-  for (const path of manifestPaths(page ? new TextDecoder().decode(page.body) : "", meta.primaryPath)) {
-    const record = await lookup(database, path, { navigate: false });
-    if (!record) continue;
+  const path = page && manifestPath(new TextDecoder().decode(page.body), meta.primaryPath);
+  const record = path ? await lookup(database, path, { navigate: false }) : undefined;
+  if (record) {
     try {
       const server = parseServer(JSON.parse(new TextDecoder().decode(record.body))?.appos?.server);
       if (!("error" in server)) match = server.routes.map(compile);
     } catch {
       // Not JSON: no server.
     }
-    break;
   }
   serverRoutes = { hash: meta.bundleHash, match };
   return match;

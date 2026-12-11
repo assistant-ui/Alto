@@ -187,7 +187,9 @@ describe("dev app tools", () => {
     const bundle = new Bundle(signed.bundle);
     expect(bundle.primaryURL).toBe("/");
     const body = (u: string) => new TextDecoder().decode(bundle.getResponse(u).body);
-    expect(body("/")).toBe("<title>Promo</title>v1");
+    // The page links a manifest named for the dev app, which it had none of.
+    expect(body("/")).toBe('<link rel="manifest" href="/manifest.webmanifest"><title>Promo</title>v1');
+    expect(JSON.parse(body("/manifest.webmanifest"))).toEqual({ name: "Promo", start_url: "/" });
     expect(bundle.getResponse("/app.js").headers["content-type"]).toMatch(/javascript/);
     expect(installed[0].source).toEqual({ kind: "dev", value: "Promo" });
 
@@ -197,7 +199,7 @@ describe("dev app tools", () => {
     expect(installed).toHaveLength(1);
     const again = parseSignedBundle(new Uint8Array(installed[0].bundle));
     expect(again.webBundleId).toBe(signed.webBundleId);
-    expect(new TextDecoder().decode(new Bundle(again.bundle).getResponse("/").body)).toBe("v2");
+    expect(new TextDecoder().decode(new Bundle(again.bundle).getResponse("/").body)).toBe('<link rel="manifest" href="/manifest.webmanifest">v2');
   });
 });
 

@@ -187,24 +187,25 @@ function appRoot(dir) {
   die(`No index.html in ${dir} (or its .next/appos/, dist/, build/, out/).`);
 }
 
-/** The web app manifest of a built folder, parsed, if it has one. */
+/**
+ * The web app manifest of a built folder, parsed: the file index.html's first <link rel="manifest"> names, as appOS
+ * reads it (src/lib/swbn/manifest.ts manifestPath). undefined when the page links none, or the file is missing or not
+ * a JSON object.
+ */
 function manifestJson(root) {
   const html = existsSync(join(root, "index.html")) ? readFileSync(join(root, "index.html"), "utf8") : "";
-  const files = [];
   for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
     const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
     const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
-    if (href && rel.toLowerCase().split(/\s+/).includes("manifest") && !/^[a-z]+:/i.test(href)) {
-      files.push(join(root, href.replace(/^\/+/, "").split(/[?#]/)[0]));
-    }
-  }
-  files.push(join(root, "manifest.webmanifest"), join(root, "manifest.json"));
-  for (const f of files) {
-    if (!existsSync(f)) continue;
+    if (!href || !rel.toLowerCase().split(/\s+/).includes("manifest")) continue;
+    if (/^[a-z]+:/i.test(href)) return undefined;
+    const f = join(root, href.replace(/&amp;/g, "&").replace(/^\/+/, "").split(/[?#]/)[0]);
     try {
       const json = JSON.parse(readFileSync(f, "utf8"));
-      if (json && typeof json === "object") return { file: f, json };
-    } catch {}
+      return json && typeof json === "object" ? { file: f, json } : undefined;
+    } catch {
+      return undefined;
+    }
   }
   return undefined;
 }
@@ -219,14 +220,8 @@ function manifestDid(root) {
 }
 
 function slotFor(dir, root) {
-  for (const f of ["manifest.webmanifest", "manifest.json"]) {
-    const p = join(root, f);
-    if (!existsSync(p)) continue;
-    try {
-      const m = JSON.parse(readFileSync(p, "utf8"));
-      if (m.short_name || m.name) return String(m.short_name || m.name);
-    } catch {}
-  }
+  const m = manifestJson(root)?.json;
+  if (m?.short_name || m?.name) return String(m.short_name || m.name);
   return basename(dir);
 }
 
@@ -428,7 +423,7 @@ async function publish(target, opts) {
     die("appos publish takes an app folder.");
   }
   const { bytes, declared, manifest, slot } = await load(target, opts);
-  if (!manifest) die("The app has no web app manifest; publish needs its \"version\" and appos.build.");
+  if (!manifest) die("The app's index.html links no web app manifest (<link rel=\"manifest\">); publish needs its \"version\" and appos.build.");
   const version = manifest.json.version;
   const rawBuild = manifest.json.appos?.build;
   const build = rawBuild === undefined ? undefined : rawBuild;

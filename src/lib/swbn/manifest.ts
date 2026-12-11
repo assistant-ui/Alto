@@ -323,9 +323,14 @@ export function parseChannels(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** Thrown when a bundle has no manifest appOS can read: its page links none, or the link leads nowhere. */
+export class ManifestError extends Error {
+  override name = "ManifestError";
+}
+
 /**
- * Where an app's manifest is, as the web finds it: the first `<link rel="manifest" href>` of its primary document.
- * undefined when the page links none.
+ * Where an app's manifest is: the first `<link rel="manifest" href>` of its primary document, as the web finds it.
+ * undefined when the page links none; appOS looks nowhere else.
  */
 export function manifestPath(html: string, primary: string): string | undefined {
   for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
@@ -337,16 +342,9 @@ export function manifestPath(html: string, primary: string): string | undefined 
 }
 
 /**
- * Where an app's manifest may be, in order: the page's link (manifestPath), then /manifest.webmanifest and
- * /manifest.json, for bundles built before every build tool linked it (Board's, AUI-843).
+ * Reads the app's manifest from a .wbn: the file its primary document's <link rel="manifest"> names. Throws a
+ * ManifestError when the page links none, or the bundle has no such file, or it isn't a JSON object.
  */
-export function manifestPaths(html: string, primary: string): string[] {
-  const linked = manifestPath(html, primary);
-  return [...(linked ? [linked] : []), "/manifest.webmanifest", "/manifest.json"];
-}
-
-/** Reads the app's manifest from a .wbn: the <link rel=manifest>, else
- * /manifest.webmanifest or /manifest.json. */
 export function readManifest(wbn: Uint8Array): ManifestInfo {
   const bundle = new Bundle(wbn);
   const byPath = new Map(bundle.urls.map((u) => [pathOf(u), u]));
@@ -358,53 +356,52 @@ export function readManifest(wbn: Uint8Array): ManifestInfo {
   };
   const primary = pathOf(bundle.primaryURL ?? "/");
   const html = text(primary) ?? text("/index.html") ?? "";
-  for (const path of manifestPaths(html, primary)) {
-    const json = text(path);
-    if (json === undefined) continue;
-    let m: { appos?: { did?: unknown; update?: unknown } & Record<string, unknown>; version?: unknown; description?: unknown };
-    try {
-      m = JSON.parse(json);
-    } catch {
-      continue;
-    }
-    if (!m || typeof m !== "object") continue;
-    const out: ManifestInfo = {};
-    if (m.appos && typeof m.appos === "object" && "did" in m.appos) {
-      out.did = typeof m.appos.did === "string" ? m.appos.did : JSON.stringify(m.appos.did);
-    }
-    if (m.appos && typeof m.appos === "object" && typeof m.appos.update === "string") {
-      out.update = m.appos.update;
-    }
-    if (m.appos && typeof m.appos === "object" && m.appos.home === true) out.home = true;
-    if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
-    if (m.appos && typeof m.appos === "object" && typeof m.appos.extension === "string" && EXTENSION_RE.test(m.appos.extension)) out.extension = m.appos.extension;
-    if (m.appos && typeof m.appos === "object" && m.appos.placement === "server") out.placement = "server";
-    if (m.appos && typeof m.appos === "object") {
-      const permissions = parsePermissions(m.appos.permissions);
-      if (permissions) out.permissions = permissions;
-      const embeddable = parseEmbeddable(m.appos.embeddable);
-      if (embeddable) out.embeddable = embeddable;
-      const github = parseGithub(m.appos.github);
-      if (github) out.github = github;
-    }
-    if (m.version !== undefined) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
-    const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";
-    if (description) out.description = description;
-    if (m.appos && typeof m.appos === "object" && "build" in m.appos) {
-      const build = parseBuild(m.appos.build);
-      if (build === undefined) out.buildError = "appos.build must be a whole number from 1 to 2147483647.";
-      else out.build = build;
-    }
-    if (m.appos && typeof m.appos === "object" && "channels" in m.appos) {
-      const channels = parseChannels(m.appos.channels);
-      if (channels) out.channels = channels;
-    }
-    if (m.appos && typeof m.appos === "object" && ("actors" in m.appos || "server" in m.appos || "network" in m.appos)) {
-      Object.assign(out, parseBackend(m.appos));
-    }
-    return out;
+  const path = manifestPath(html, primary);
+  if (!path) throw new ManifestError('The app\'s page links no web app manifest (<link rel="manifest">).');
+  const json = text(path);
+  if (json === undefined) throw new ManifestError(`The app's page links its manifest at ${path}, which the bundle doesn't have.`);
+  let m: { appos?: { did?: unknown; update?: unknown } & Record<string, unknown>; version?: unknown; description?: unknown };
+  try {
+    m = JSON.parse(json);
+  } catch {
+    throw new ManifestError(`The app's manifest (${path}) is not JSON.`);
   }
-  return {};
+  if (!m || typeof m !== "object" || Array.isArray(m)) throw new ManifestError(`The app's manifest (${path}) is not a JSON object.`);
+  const out: ManifestInfo = {};
+  if (m.appos && typeof m.appos === "object" && "did" in m.appos) {
+    out.did = typeof m.appos.did === "string" ? m.appos.did : JSON.stringify(m.appos.did);
+  }
+  if (m.appos && typeof m.appos === "object" && typeof m.appos.update === "string") {
+    out.update = m.appos.update;
+  }
+  if (m.appos && typeof m.appos === "object" && m.appos.home === true) out.home = true;
+  if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
+  if (m.appos && typeof m.appos === "object" && typeof m.appos.extension === "string" && EXTENSION_RE.test(m.appos.extension)) out.extension = m.appos.extension;
+  if (m.appos && typeof m.appos === "object" && m.appos.placement === "server") out.placement = "server";
+  if (m.appos && typeof m.appos === "object") {
+    const permissions = parsePermissions(m.appos.permissions);
+    if (permissions) out.permissions = permissions;
+    const embeddable = parseEmbeddable(m.appos.embeddable);
+    if (embeddable) out.embeddable = embeddable;
+    const github = parseGithub(m.appos.github);
+    if (github) out.github = github;
+  }
+  if (m.version !== undefined) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
+  const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";
+  if (description) out.description = description;
+  if (m.appos && typeof m.appos === "object" && "build" in m.appos) {
+    const build = parseBuild(m.appos.build);
+    if (build === undefined) out.buildError = "appos.build must be a whole number from 1 to 2147483647.";
+    else out.build = build;
+  }
+  if (m.appos && typeof m.appos === "object" && "channels" in m.appos) {
+    const channels = parseChannels(m.appos.channels);
+    if (channels) out.channels = channels;
+  }
+  if (m.appos && typeof m.appos === "object" && ("actors" in m.appos || "server" in m.appos || "network" in m.appos)) {
+    Object.assign(out, parseBackend(m.appos));
+  }
+  return out;
 }
 
 /** One file of a .wbn by path ("/backend.js"), or undefined if it has none. */
