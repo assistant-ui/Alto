@@ -1,6 +1,7 @@
 // Switchboard's page: the file's connections, the address agents use, and the log of every call, live from the file's
-// Statewire host (backend/src/host.ts) over cloudTransport. Keys are typed here and never shown again: the state says
-// only whether one is set. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
+// Statewire host (backend/src/host.ts) over cloudTransport. No key is typed here: connecting opens appOS's own dialog
+// (appos.connections.add), where the person signs in at the server or gives its key, and the file gets only the
+// connection's id. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
 import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
@@ -15,6 +16,20 @@ const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error
 const kicker = "mb-1.5 text-meta font-medium text-muted-foreground";
 /** The file's commands as the page sends them: each answers a promise. */
 type Sent = Statewire.CommandsProxy<Commands>;
+type Run = (work: () => Promise<unknown>) => Promise<void>;
+
+/** appOS's dialog for a connection to `url`, for this file: the new connection's id, or undefined when the person cancelled. */
+async function connect(worker: LiveWorker, url: string, label: string): Promise<string | undefined> {
+  try {
+    return (await appos.connections.add({ url, label, liveWorker: worker.id })).id;
+  } catch (e) {
+    if (e instanceof CloudError && e.code === "denied") return undefined;
+    throw e;
+  }
+}
+
+/** Removes a connection in appOS that the file doesn't use (one it replaced or removed, or one it refused to take). The file is already right without it, so a failure shows nothing. */
+const forget = (id: string | undefined) => (id ? appos.connections.remove(id).then(() => {}, () => {}) : Promise.resolve());
 
 function Switchboard({ worker, title }: { worker: LiveWorker; title?: string }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
@@ -36,9 +51,9 @@ function Switchboard({ worker, title }: { worker: LiveWorker; title?: string }) 
       {problem && <p className="pb-2 text-meta text-destructive">{problem}</p>}
       <section aria-label="Connections" className="pt-4">
         <h2 className={kicker}>Connections</h2>
-        {state?.connections.map((c) => <ConnectionRow key={c.slug} c={c} run={run} commands={commands} />)}
+        {state?.connections.map((c) => <ConnectionRow key={c.slug} c={c} worker={worker} run={run} commands={commands} />)}
         {state && !state.connections.length && <p className="py-3 text-muted-foreground">No connections yet. Add an MCP server below.</p>}
-        <AddConnection run={run} commands={commands} />
+        <AddConnection worker={worker} run={run} commands={commands} />
       </section>
       <section aria-label="Log" className="pt-6">
         <h2 className={kicker}>Log</h2>
@@ -46,7 +61,7 @@ function Switchboard({ worker, title }: { worker: LiveWorker; title?: string }) 
         {state && !state.log.length && <p className="py-3 text-muted-foreground">Calls your agents make show here.</p>}
       </section>
       <footer className="pt-6 pb-8 text-meta text-muted-foreground">
-        <p>Keys stay in this file. They go only to their own server, and nothing here shows them again.</p>
+        <p>appOS keeps each connection's key or sign-in and sends it only to its own server. Switchboard never sees one.</p>
       </footer>
     </>
   );
@@ -86,14 +101,21 @@ function Endpoint({ title }: { title?: string }) {
   );
 }
 
-function ConnectionRow({ c, run, commands }: { c: ShownConnection; run: (w: () => Promise<unknown>) => Promise<void>; commands: Sent }) {
+function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worker: LiveWorker; run: Run; commands: Sent }) {
   const [open, setOpen] = useState(false);
-  const [key, setKey] = useState("");
   const status = c.status === "ok" ? `${c.tools.length} tool${c.tools.length === 1 ? "" : "s"}` : (c.error ?? "Not reached yet");
-  function setNewKey(e: FormEvent) {
-    e.preventDefault();
-    if (key.trim()) void run(() => commands.change({ slug: c.slug, key }).then((r) => (setKey(""), r)));
-  }
+  const reconnect = async () => {
+    const id = await connect(worker, c.url, c.name);
+    if (!id) return;
+    const r = await commands.change({ slug: c.slug, connection: id }).catch((e) => forget(id).then(() => Promise.reject(e)));
+    await forget(r.replaced);
+    return r;
+  };
+  const remove = async () => {
+    const r = await commands.remove({ slug: c.slug });
+    await forget(r.connection);
+    return r;
+  };
   return (
     <article className="border-b py-2.5">
       <div className="flex items-baseline gap-2">
@@ -104,20 +126,16 @@ function ConnectionRow({ c, run, commands }: { c: ShownConnection; run: (w: () =
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(() => commands.refresh({ slug: c.slug }))}>
           Refresh
         </Button>
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(() => commands.remove({ slug: c.slug }))}>
+        <Button variant="ghost" size="sm" className={c.connection ? "text-muted-foreground" : undefined} onClick={() => void run(reconnect)}>
+          {c.connection ? "Reconnect" : "Connect"}
+        </Button>
+        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void run(remove)}>
           Remove
         </Button>
       </div>
       {open && (
         <div className="mt-2 ml-1 text-meta text-muted-foreground">
           <p className="font-mono [overflow-wrap:anywhere]">{c.url}</p>
-          <p className="mt-1">{c.hasKey ? "A key is set." : "No key."}</p>
-          <form aria-label={`New key for ${c.name}`} className="mt-1 flex items-center gap-1" onSubmit={setNewKey}>
-            <Input type="password" autoComplete="off" aria-label="Key" placeholder={c.hasKey ? "A new key" : "A key (sent as Authorization: Bearer)"} value={key} className="h-control flex-1" onChange={(e) => setKey(e.target.value)} />
-            <Button type="submit" variant="secondary" disabled={!key.trim()}>
-              Set key
-            </Button>
-          </form>
           {c.tools.length > 0 && (
             <ul className="mt-2">
               {c.tools.map((t) => (
@@ -136,19 +154,25 @@ function ConnectionRow({ c, run, commands }: { c: ShownConnection; run: (w: () =
   );
 }
 
-function AddConnection({ run, commands }: { run: (w: () => Promise<unknown>) => Promise<void>; commands: Sent }) {
+function AddConnection({ worker, run, commands }: { worker: LiveWorker; run: Run; commands: Sent }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
-  const [key, setKey] = useState("");
   function add(e: FormEvent) {
     e.preventDefault();
-    if (name.trim() && url.trim()) void run(() => commands.add({ name, url, ...(key.trim() && { key }) }).then((r) => (setName(""), setUrl(""), setKey(""), r)));
+    if (!name.trim() || !url.trim()) return;
+    void run(async () => {
+      const id = await connect(worker, url.trim(), name.trim());
+      if (!id) return;
+      const r = await commands.add({ name, url, connection: id }).catch((e) => forget(id).then(() => Promise.reject(e)));
+      setName("");
+      setUrl("");
+      return r;
+    });
   }
   return (
     <form aria-label="Add a connection" className="grid gap-1 py-3 sm:grid-cols-[1fr_2fr]" onSubmit={add}>
       <Input aria-label="Name" placeholder="Name (Twenty)" value={name} className="h-control" onChange={(e) => setName(e.target.value)} />
       <Input aria-label="MCP server address" placeholder="https://crm.example.com/mcp" value={url} className="h-control" onChange={(e) => setUrl(e.target.value)} />
-      <Input type="password" autoComplete="off" aria-label="Key" placeholder="Key, if it needs one" value={key} className="h-control" onChange={(e) => setKey(e.target.value)} />
       <Button type="submit" variant="secondary" disabled={!name.trim() || !url.trim()}>
         Add connection
       </Button>

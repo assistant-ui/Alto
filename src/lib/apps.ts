@@ -3,7 +3,7 @@ import { META, req, store } from "./db";
 import { hasKey, signWithKey, signWithNewKey } from "./signing";
 import { labelForId, parseDid } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
-import { manifestDid, type FramePermission, type GithubInfo, type ManifestInfo } from "./swbn/manifest";
+import { manifestDid, type ConnectionsInfo, type FramePermission, type GithubInfo, type ManifestInfo } from "./swbn/manifest";
 import { compareReleases, releaseLabel } from "./swbn/release";
 import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
 import { sandboxOrigin } from "./sandbox";
@@ -55,7 +55,9 @@ export interface InstalledApp {
   network?: "none" | "public" | string[];
   /** The signed manifest's appos.embeddable: its pages other apps may show inside theirs (src/lib/embeds.ts). */
   embeddable?: string[];
-  /** The signed manifest's appos.github: the app uses the user's GitHub through appOS, with these scopes (01-spec/09-github.md). */
+  /** The signed manifest's appos.connections: what the app uses through appOS (01-spec/10-connections.md). */
+  connections?: ConnectionsInfo;
+  /** An app installed before appos.connections kept its GitHub declaration here; read both with connectionsOf. */
   github?: GithubInfo;
   /** The signed manifest's appos.multiple: the picker picks several files, saved as a workspace (src/lib/picker.ts). */
   multiple?: true;
@@ -357,7 +359,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
     permissions: ready.manifest.permissions,
     network: ready.manifest.network,
     embeddable: ready.manifest.embeddable,
-    github: ready.manifest.github,
+    connections: ready.manifest.connections,
   };
   await req((await store("readwrite")).put(app));
   notifyAppsChanged();
@@ -435,7 +437,8 @@ export async function replaceBundle(
     permissions: ready.manifest.permissions,
     network: ready.manifest.network,
     embeddable: ready.manifest.embeddable,
-    github: ready.manifest.github,
+    connections: ready.manifest.connections,
+    github: undefined,
     // A re-push or a newer install supersedes what updates had found.
     updates: (existing.updates || followChannel(existing, ready.manifest)) && {
       ...existing.updates,

@@ -8,7 +8,7 @@ const JSON_HEADERS = { "content-type": "application/json" };
 
 /** Settings' Connect GitHub, as the page does it: start, GitHub's sign-in as `login`, then finish with its code. */
 export async function connect(shell: Shell, login: string) {
-  const start = await shell.fetch("/api/cloud/github/connect", { method: "POST", headers: JSON_HEADERS, body: "{}" });
+  const start = await shell.fetch("/api/cloud/connections/github/connect", { method: "POST", headers: JSON_HEADERS, body: "{}" });
   expect(start.status).toBe(200);
   const url = new URL(((await start.json()) as { url: string }).url);
   url.searchParams.set("login", login);
@@ -16,7 +16,7 @@ export async function connect(shell: Shell, login: string) {
   const to = new URL(back.headers.get("location")!);
   // GitHub sends the browser back to Settings on the page's own origin.
   expect(`${to.origin}${to.pathname}`).toBe(`${DASHBOARD}/settings/github`);
-  return shell.fetch("/api/cloud/github/connect", {
+  return shell.fetch("/api/cloud/connections/github/connect", {
     method: "POST",
     headers: JSON_HEADERS,
     body: JSON.stringify({ code: to.searchParams.get("code"), state: to.searchParams.get("state") }),

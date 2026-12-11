@@ -7,7 +7,7 @@ import { AppRoute } from "./pages/AppView";
 import { PathOpen } from "./pages/PathOpen";
 import { FileOpen } from "./pages/FileOpen";
 import { Dev } from "./pages/Dev";
-import { Settings } from "./pages/Settings";
+import { ConnectionSignIn, Settings } from "./pages/Settings";
 import { Accounts } from "./pages/Accounts";
 import { ShareOpen } from "./pages/ShareOpen";
 import { ShareViewer } from "./share/Viewer";
@@ -40,6 +40,8 @@ createRoot(document.getElementById("root")!).render(
         {/* appOS's consent page for agents (docs/oauth.md): no shell around it either. */}
         <Route path="oauth/authorize" element={<Authorize />} />
         <Route path="oauth/device" element={<Authorize device />} />
+        {/* Where a custom connection's server sends its sign-in window back (src/lib/connections-account.ts): no shell around it. */}
+        <Route path="settings/connections" element={<ConnectionSignIn />} />
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
           {/* An open file, then the page its app is on (src/lib/app-url.ts). */}

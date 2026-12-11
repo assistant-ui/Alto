@@ -127,7 +127,7 @@ const CLIENT_REQUESTS = [
 
 test("the host answers every request an app sends at once, and says unavailable to each it doesn't serve, a new one too", async ({ page }) => {
   // A sample, so a change to how appos-client asks can't empty the list.
-  expect(CLIENT_REQUESTS).toEqual(expect.arrayContaining(["appos:hello", "appos:install", "appos:github", "appos:files-do", "appos:share-sheet"]));
+  expect(CLIENT_REQUESTS).toEqual(expect.arrayContaining(["appos:hello", "appos:install", "appos:connections", "appos:files-do", "appos:share-sheet"]));
   const { out } = await embed(page);
   await expect(out).toHaveText("fake reply to ping");
   const app = page.frames().find((f) => f.parentFrame() === page.mainFrame())!;

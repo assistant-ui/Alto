@@ -191,7 +191,8 @@ export async function saveHosted(read: HostedRead, source: AppSource, { followsU
     permissions: m.permissions,
     network: m.network,
     embeddable: m.embeddable,
-    github: m.github,
+    connections: m.connections,
+    github: undefined,
     ...(prev?.bundleHash !== read.hash && { sandbox: undefined, problem: undefined }),
   };
   await req((await store("readwrite")).put(app));

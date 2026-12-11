@@ -99,9 +99,10 @@ import { BLOB_LIMITS, BlobError, Blobs, type BlobObjects, type BlobRoom } from "
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
 import { isAiKey } from "./ai-keys";
-import { GithubAccount, parseGithubPolicy, type GithubPolicy, type GithubResult } from "./github-account";
-import { REFUSAL_MESSAGES as GITHUB_REFUSALS, type GithubRefusalCode } from "./github";
-import { parseGithub } from "../src/lib/swbn/manifest";
+import { ConnectionsAccount, parseConnectionPolicy, type ConnectionPolicy, type ConnectionsSummary, type CustomInput, type CustomSummary } from "./connections-account";
+import { CUSTOM_ID, CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "./connections";
+import { providerOf } from "./providers";
+import { connectionsOf, parseConnections } from "../src/lib/swbn/manifest";
 import { NO_KEY_MESSAGE, costMicros, overLimitMessage } from "../src/lib/ai-spend";
 import { SecretsError, verifySecrets } from "./secrets";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
@@ -163,6 +164,8 @@ export interface Env {
   GITHUB_APP_SLUG?: string;
   /** Tests only: GitHub's web and API on the mock (…/web, …/api). Refused in production. */
   APPOS_TEST_GITHUB?: string;
+  /** Tests only: custom connections' servers on the mock (…/<host>/<path>). Refused in production. */
+  APPOS_TEST_CONNECTIONS?: string;
   /** Tests only: a LiveWorker's facet restarts after this many env.appos calls (FACET_BUDGET.restartAt). */
   APPOS_TEST_FACET_RESTART_AT?: string;
   /** Tests only: an app's store reads its feeds this often (ms) instead of FEED_POLL_MS. Refused in production. */
@@ -250,8 +253,8 @@ export const LIMITS = {
   // MAX_OUTPUT_TOKENS a call (cloud/ai.ts).
 } as const;
 
-/** The longest a request's env.appos.github ticket lives, even while the request still runs (AppRunner #githubTicket). */
-const GITHUB_TICKET_MS = 5 * 60_000;
+/** The longest a request's env.appos.connections ticket lives, even while the request still runs (AppRunner #callerTicket). */
+const CALLER_TICKET_MS = 5 * 60_000;
 
 const NO_STORE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
@@ -1406,8 +1409,8 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   webhookUrl() {
     return this.#runner().platformWebhookUrl();
   }
-  github(ticket: unknown, request: unknown) {
-    return this.#runner().platformGithub(ticket, request);
+  connections(ticket: unknown, op: unknown, input: unknown) {
+    return this.#runner().platformConnections(ticket, op, input);
   }
   signUrl(path: unknown, options: unknown) {
     return this.#runner().platformSignUrl(path, options);
@@ -1496,11 +1499,12 @@ export class AppRunner extends DurableObject<Env> {
   /** What the running facet called through env.appos, and when to restart it (cloud/facet-budget.ts). */
   #budget: FacetBudget;
   /**
-   * env.appos.github's link to the person a request runs for: a random ticket per request into the facet, for a build
-   * that declares appos.github, kept here only while that request runs (and never past GITHUB_TICKET_MS). The facet
-   * names the ticket, never a user, so app code can't make GitHub calls as anyone but the person it is serving now.
+   * env.appos.connections' link to the person a request runs for: a random ticket per request into the facet, for a
+   * build that declares appos.connections, kept here only while that request runs (and never past CALLER_TICKET_MS).
+   * The facet names the ticket, never a user, so app code can't use a connection as anyone but the person it is
+   * serving now.
    */
-  #githubTickets = new Map<string, { user: string; exp: number }>();
+  #callerTickets = new Map<string, { user: string; exp: number }>();
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
   /**
@@ -1720,10 +1724,10 @@ export class AppRunner extends DurableObject<Env> {
       if (!body || typeof body.method !== "string") return fail("bad-rpc", "Send { method, args }.", 400);
       try {
         await this.#changesFirst();
-        const ticket = this.#githubTicket(user);
+        const ticket = this.#callerTicket(user);
         const result = await this.#withFacet((facet) =>
-          facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles, ...(via ? { via } : {}), ...(ticket ? { github: ticket } : {}) }),
-        ).finally(() => ticket && this.#githubTickets.delete(ticket));
+          facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }),
+        ).finally(() => ticket && this.#callerTickets.delete(ticket));
         this.#noteChange();
         return json({ result: result === undefined ? null : result });
       } catch (e) {
@@ -1745,10 +1749,10 @@ export class AppRunner extends DurableObject<Env> {
     else headers.delete("x-appos-grant");
     // Only a personal host's sign-in names an agent (x-appos-agent, docs/host-contract.md "People"); the cloud's never does.
     headers.delete("x-appos-agent");
-    // env.appos.github's ticket for this request (#githubTicket), for a build that declares appos.github.
-    const ticket = this.#githubTicket(user);
-    if (ticket) headers.set("x-appos-github", ticket);
-    else headers.delete("x-appos-github");
+    // env.appos.connections' ticket for this request (#callerTicket), for a build that declares appos.connections.
+    const ticket = this.#callerTicket(user);
+    if (ticket) headers.set("x-appos-ticket", ticket);
+    else headers.delete("x-appos-ticket");
     // An agent's git push (AppEntry #asAgent) streams in up to the limit the build declares for git
     // (appos.openWeb.maxBody, as the open web's does), whether or not the file is open to the web, but only when its
     // capped role may write (owner or editor): a viewer's token stays at 1 MB, so it can't stream a large body into an
@@ -1779,7 +1783,7 @@ export class AppRunner extends DurableObject<Env> {
       if (capped?.over()) return tooBig(pushLimit!);
       throw e;
     } finally {
-      if (ticket) this.#githubTickets.delete(ticket);
+      if (ticket) this.#callerTickets.delete(ticket);
     }
     if (capped?.over()) {
       await res.body?.cancel().catch(() => {});
@@ -1834,6 +1838,9 @@ export class AppRunner extends DurableObject<Env> {
 
   /** Deletes this LiveWorker and its data for good: Trash after 30 days, or Delete now. */
   async platformPurge() {
+    // The connections added for it go with it: each adder's account forgets its key or ends its sign-in.
+    const purged = this.#meta();
+    if (purged) await this.#dropConnections(purged, Object.keys(this.#boundConnections())).catch((e) => log("connections-drop-error", { message: e instanceof Error ? e.message : String(e) }));
     // Its files go with it (best effort: a bucket that doesn't answer must not keep the LiveWorker alive).
     if (this.env.BLOBS && this.#meta()) await this.#blobs().then((b) => b.clear()).catch((e) => log("blobs-clear-error", { message: e instanceof Error ? e.message : String(e) }));
     this.#blobStore = undefined;
@@ -2450,6 +2457,9 @@ export class AppRunner extends DurableObject<Env> {
     this.#kv.put("grant-via", vias);
     if ((role !== null || was) && !this.#ever()[user]) this.#kv.put("ever", { ...this.#ever(), [user]: Date.now() });
     await this.#store(meta.app).setGrant(meta.className, meta.name, user, role);
+    // No longer an editor: the connections they added for the file come off it now (#connectionsNow checks again
+    // on every use).
+    if (role !== "editor") await this.#sweepConnections(meta);
     // So the file is in their files on every device from now on (ShellEntry GET /actors), opened or not.
     if (role !== null && !was) await this.ctx.exports.Inbox.getByName(user).noteApp(meta.app);
     const rev = this.#bump();
@@ -2842,33 +2852,152 @@ export class AppRunner extends DurableObject<Env> {
    * the owner closes the file; it is in the path because a webhook sender can't carry a fragment or a header of ours,
    * so it reaches request logs. It only says "deliver to this LiveWorker": onWebhook checks who sent it.
    */
-  /** A ticket for env.appos.github in a request `user` makes, when the running build declares appos.github. */
-  #githubTicket(user: string): string | undefined {
-    if (!this.#running()?.github) return undefined;
+  /** A ticket for env.appos.connections in a request `user` makes, when the running build declares appos.connections. */
+  #callerTicket(user: string): string | undefined {
+    if (!connectionsOf(this.#running())) return undefined;
     const now = Date.now();
-    for (const [t, v] of this.#githubTickets) if (v.exp < now) this.#githubTickets.delete(t);
+    for (const [t, v] of this.#callerTickets) if (v.exp < now) this.#callerTickets.delete(t);
     const ticket = toB64(crypto.getRandomValues(new Uint8Array(24)));
-    this.#githubTickets.set(ticket, { user, exp: now + GITHUB_TICKET_MS });
+    this.#callerTickets.set(ticket, { user, exp: now + CALLER_TICKET_MS });
     return ticket;
   }
 
   /**
-   * env.appos.github: one GitHub call for the person whose request holds `ticket` (#githubTicket), made by their
-   * GithubAccount with their token under what they allowed this app (cloud/github-account.ts). Answers GitHub's
-   * { status, headers, body }, or { refused, message }: no ticket (a schedule, a webhook, the open web), not
-   * connected, not allowed, a scope the app lacks.
+   * The custom connections added for this file: each one's id, and who added it. Their accounts decide every call,
+   * and the file asks only while whoever added one is still its owner or an editor (#connectionsNow).
    */
-  async platformGithub(ticket: unknown, request: unknown): Promise<GithubResult> {
-    this.#budget.charge();
-    const meta = this.#meta();
-    const declared = this.#running()?.github?.scopes;
-    if (!meta || !declared) return { refused: "not-declared", message: GITHUB_REFUSALS["not-declared"] };
-    const held = typeof ticket === "string" ? this.#githubTickets.get(ticket) : undefined;
-    if (!held || held.exp < Date.now()) {
-      return { refused: "no-caller", message: GITHUB_REFUSALS["no-caller"] };
+  #boundConnections() {
+    return this.#kv.get<Record<string, string>>("connections") ?? {};
+  }
+
+  #connectionsAccount(user: string) {
+    return this.ctx.exports.GithubAccount.getByName(user);
+  }
+
+  /**
+   * The bound connections the file may use now: those whose adder is its owner or an editor at this moment. The role
+   * is read on every use, not kept from when the connection was added, and never while the file is in Trash. The
+   * others are taken off (#dropConnections), in case the sweep when their adder's role changed didn't finish.
+   */
+  #connectionsNow(meta: Meta): Record<string, string> {
+    const bound = this.#boundConnections();
+    const ok = (user: string) => {
+      const role = this.#roleNow(user);
+      return role === "owner" || role === "editor";
+    };
+    const now = Object.fromEntries(Object.entries(bound).filter(([, user]) => meta.deleted === undefined && ok(user)));
+    const stale = Object.keys(bound).filter((id) => !ok(bound[id]!));
+    if (stale.length) this.ctx.waitUntil(this.#dropConnections(meta, stale));
+    return now;
+  }
+
+  /**
+   * Takes connections off the file for good: the file forgets each id first, then its adder's account forgets the
+   * key or sign-in (ending a sign-in at its server), and the owner's Settings stops listing it.
+   */
+  async #dropConnections(meta: Meta, ids: string[]) {
+    const all = this.#boundConnections();
+    const gone = ids.filter((id) => Object.hasOwn(all, id)).map((id) => [id, all[id]!] as const);
+    if (!gone.length) return;
+    for (const [id] of gone) delete all[id];
+    this.#kv.put("connections", all);
+    const liveWorker = this.#id(meta);
+    await Promise.all(
+      gone.flatMap(([id, user]) => [
+        this.#connectionsAccount(user).removeCustom(id, meta.app, liveWorker).catch(() => {}),
+        ...(user === meta.owner ? [] : [this.#connectionsAccount(meta.owner).forgetShared(id).catch(() => {})]),
+      ]),
+    );
+    log("connection-dropped", { app: meta.app, count: gone.length });
+  }
+
+  /** Someone's role here changed or ended: the connections they added go with their write access. */
+  async #sweepConnections(meta: Meta) {
+    const bound = this.#boundConnections();
+    const stale = Object.keys(bound).filter((id) => {
+      const role = this.#roleNow(bound[id]!);
+      return role !== "owner" && role !== "editor";
+    });
+    await this.#dropConnections(meta, stale);
+  }
+
+  /**
+   * A custom connection `user` added for this file (the shell's POST /connections/custom): kept here by id, so the
+   * file's LiveWorker can use it for its owner and editors, while `user` stays one of them. Only for a file of
+   * `app` that `user` may write to. The owner's Settings lists one somebody else added.
+   */
+  async platformConnectionBind(input: { app: string; className: string; user: string; id: string; label: string; url: string }): Promise<{ ok: true } | { error: string; message: string }> {
+    const no = this.platformConnectionRefusal(input);
+    if (no) return no;
+    const meta = this.#meta()!;
+    this.#kv.put("connections", { ...this.#boundConnections(), [input.id]: input.user });
+    if (input.user !== meta.owner) {
+      await this.#connectionsAccount(meta.owner).noteShared({ id: input.id, label: input.label, url: input.url, app: meta.app, liveWorker: this.#id(meta), by: input.user, at: Date.now() });
     }
-    const r: GithubResult = await this.ctx.exports.GithubAccount.getByName(held.user).call({ app: meta.app, declared }, request);
-    log("github", { app: meta.app, via: "liveworker", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
+    return { ok: true };
+  }
+
+  /** Why `user` may not add a connection for this file of `app`, if so: asked before anything is kept, and again on binding. */
+  platformConnectionRefusal(input: { app: string; className: string; user: string }): { error: string; message: string } | null {
+    const meta = this.#meta();
+    const role = meta && meta.deleted === undefined && meta.app === input.app && meta.className === input.className ? this.#roleNow(input.user) : undefined;
+    if (role !== "owner" && role !== "editor") return { error: "no-file", message: "Only a file's owner and editors add connections for it." };
+    if (Object.keys(this.#boundConnections()).length >= MAX_CUSTOM_PER_FILE) return { error: "too-many", message: `A file uses at most ${MAX_CUSTOM_PER_FILE} connections.` };
+    return null;
+  }
+
+  /**
+   * A connection comes off the file: whoever added it removed it (their account already forgot it), or the file's
+   * owner takes off one somebody else added. Answers whether it was on the file and theirs to take off.
+   */
+  async platformConnectionUnbind(input: { id: string; user: string }): Promise<{ removed: boolean }> {
+    const meta = this.#meta();
+    const by = this.#boundConnections()[input.id];
+    if (!meta || by === undefined || (by !== input.user && meta.owner !== input.user)) return { removed: false };
+    await this.#dropConnections(meta, [input.id]);
+    return { removed: true };
+  }
+
+  /**
+   * env.appos.connections, for the person whose request holds `ticket` (#callerTicket). No ticket (a schedule, a
+   * webhook, the open web): "no-caller".
+   *
+   * - fetch { id, request }: one call through a connection, made by its owner's account with their credential
+   *   (cloud/connections-account.ts). A provider's ("github") is the caller's own, under what they allowed this app.
+   *   A custom one is the one added for this file, for its owner and editors, while whoever added it is still the
+   *   file's owner or an editor (#connectionsNow); otherwise "not-found". Answers { ok: { status, headers, body } }
+   *   or { refused, message }.
+   *   A custom one is also only for a caller who is the file's owner or an editor now: appOS checks that itself, so
+   *   an app that forgets to can't let a viewer, or anyone else it serves, spend the adder's key.
+   * - list: the connections fetch would take now, for this caller.
+   */
+  async platformConnections(ticket: unknown, op: unknown, input: unknown): Promise<ConnectionResult | { list: ConnectionInfo[] } | { refused: RefusalCode; message: string }> {
+    this.#budget.charge();
+    const refused = (code: RefusalCode, message = CUSTOM_REFUSALS[code]) => ({ refused: code, message });
+    const meta = this.#meta();
+    const declared = connectionsOf(this.#running());
+    if (!meta || !declared) return refused("not-declared", "This app doesn't declare appos.connections in its manifest, so appOS keeps no connections for it.");
+    const held = typeof ticket === "string" ? this.#callerTickets.get(ticket) : undefined;
+    if (!held || held.exp < Date.now()) return refused("no-caller");
+    const liveWorker = this.#id(meta);
+    const account = (user: string) => this.#connectionsAccount(user);
+    // Read now, on every list and fetch: a connection whose adder no longer writes to the file isn't there, and none
+    // is there for a caller who doesn't write to it either.
+    const callerRole = this.#roleNow(held.user);
+    const bound = callerRole === "owner" || callerRole === "editor" ? this.#connectionsNow(meta) : {};
+    const i = (input ?? {}) as { id?: unknown; request?: unknown };
+    if (op === "list") {
+      const mine: ConnectionInfo[] = await account(held.user).list({ app: meta.app, declared }, "providers");
+      const owners = [...new Set(Object.values(bound))];
+      const theirs: ConnectionInfo[][] = await Promise.all(owners.map((o) => account(o).list({ app: meta.app, declared, liveWorker }, "custom")));
+      return { list: [...mine, ...theirs.flat().filter((c) => Object.hasOwn(bound, c.id))] };
+    }
+    if (op !== "fetch") return refused("bad-request");
+    const provider = typeof i.id === "string" ? providerOf(i.id) : undefined;
+    const owner = provider ? held.user : typeof i.id === "string" && Object.hasOwn(bound, i.id) ? bound[i.id] : undefined;
+    if (!owner) return refused("not-found");
+    const r: ConnectionResult = await account(owner).call({ app: meta.app, declared, ...(provider ? {} : { liveWorker }) }, i.id, i.request);
+    log("connection", { app: meta.app, provider: provider?.id ?? "custom", via: "liveworker", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
     return r;
   }
 
@@ -4053,7 +4182,10 @@ function forwardedHeaders(request: Request): Headers {
 
 let verifyShared: ReturnType<typeof sharedVerify> | undefined;
 
-export { ShareRoom, LiveFile, FileQuota, AiAccount, GithubAccount, HookRelay, SignInRenewals, OAuthClients };
+// The person's connections. Bound under the name it began with: renaming a Durable Object class is a migration of
+// every person's account (wrangler's renamed_classes), which is Simon's to run.
+export { ConnectionsAccount as GithubAccount };
+export { ShareRoom, LiveFile, FileQuota, AiAccount, HookRelay, SignInRenewals, OAuthClients };
 
 /** On the answer to a person's call to a LiveWorker: their role in it now (owner, editor or viewer), none when they hold none. */
 const ROLE_HEADER = "x-appos-role";
@@ -4517,7 +4649,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       });
     }
     if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports);
-    if (path === "/github" || path.startsWith("/github/")) return githubRoute(request, path, user, this.env, this.ctx.exports);
+    if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });
     }
@@ -4613,8 +4745,8 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
   return fail("not-found", "Not found", 404);
 }
 
-/** How each GitHub refusal answers (cloud/github.ts): what the shell tells the person, or the app. */
-const GITHUB_STATUS: Record<GithubRefusalCode, number> = {
+/** How each refusal answers (cloud/connections.ts): what the shell tells the person, or the app. */
+const REFUSAL_STATUS: Record<RefusalCode, number> = {
   "bad-request": 400,
   "not-configured": 503,
   "not-connected": 403,
@@ -4626,65 +4758,159 @@ const GITHUB_STATUS: Record<GithubRefusalCode, number> = {
   "too-large": 502,
   unavailable: 502,
   "no-caller": 403,
+  "not-found": 404,
+  host: 403,
 };
 
 /**
- * Settings' GitHub (01-spec/09-github.md): GET /github (configured?, who it's connected as, each app's decision),
- * POST /github/connect { } (GitHub's sign-in URL) and { code, state } (finish it), DELETE /github (disconnect), PUT
- * /github/apps (decisions by DID), and POST /github/call { app, scopes, request }: an app frame's call, which the shell
- * relays with the scopes the app's signed manifest declares. The token never leaves the user's GithubAccount.
+ * The person's connections (01-spec/10-connections.md), for the shell. The credentials never leave the user's
+ * ConnectionsAccount.
+ *
+ * - GET /connections: each provider (configured?, who it's connected as, each app's decision) and the custom ones.
+ * - A provider's, for Settings: POST /connections/<provider>/connect { } (its sign-in URL) and { code, state }
+ *   (finish it), DELETE /connections/<provider> (disconnect), PUT /connections/<provider>/apps (decisions by DID).
+ * - Custom ones, for appOS's own Add connection dialog: POST /connections/custom/probe { app, liveWorker?, url } (does the server sign
+ *   people in itself?), POST /connections/custom { app, liveWorker?, url, label?, key? } (with the key the person
+ *   typed there, or none), POST /connections/custom/oauth { app, liveWorker?, url, label? } (the server's sign-in
+ *   URL) and { code, state, iss? } (finish it), DELETE /connections/custom/<id> (remove; with ?app= only that app's).
+ * - An app frame's calls, which the shell relays with what the app's signed manifest declares: POST
+ *   /connections/call { app, declared, id, request } and POST /connections/list { app, declared }.
  */
-async function githubRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+async function connectionsRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
   const account = exports.GithubAccount.getByName(user);
   const body = async () => {
     const raw = await readRequestCapped(request, 2 * 1024 * 1024);
     if (!raw) throw new SyntaxError("too big");
     return JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
   };
-  const refused = (r: { refused: GithubRefusalCode; message: string }) => fail(r.refused, r.message, GITHUB_STATUS[r.refused] ?? 403);
+  const refused = (r: { refused: RefusalCode; message: string }) => fail(r.refused, r.message, REFUSAL_STATUS[r.refused] ?? 403);
+  // A provider's sign-in and a custom server's both send the browser back to the page that asked: one of the shell's
+  // own origins (the dashboard forwards the request at its own URL, and only writes from that origin).
+  const origin = new URL(request.url).origin;
+  const fromShell = () => shellOrigins(env).includes(origin);
+  const runnerOf = (app: string, liveWorker: string) => {
+    const ref = parseLiveWorkerId(liveWorker);
+    return ref && ref.host === "cloud" ? { ref, stub: exports.AppRunner.getByName(instanceName(app, { kind: "actor", className: ref.name, name: ref.key, path: "/" })) } : undefined;
+  };
+  /** What a custom connection is added for, as the shell names it: the app, and one of its files the person may write to. */
+  const customInput = async (b: Record<string, unknown>): Promise<CustomInput | Response> => {
+    const { app, liveWorker, url, label } = b;
+    if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
+    if (typeof url !== "string") return fail("bad-request", "Send { app, url }.", 400);
+    if (liveWorker !== undefined) {
+      const file = typeof liveWorker === "string" ? runnerOf(app, liveWorker) : undefined;
+      if (!file) return fail("bad-request", "liveWorker is the id of one of the app's files in the appOS cloud.", 400);
+      const no: { error: string; message: string } | null = await file.stub.platformConnectionRefusal({ app, className: file.ref.name, user });
+      if (no) return fail(no.error, no.message, 403);
+    }
+    return { app, url, ...(typeof liveWorker === "string" ? { liveWorker } : {}), ...(typeof label === "string" ? { label } : {}) };
+  };
+  /** The connection, added: the file it is for keeps its id (AppRunner platformConnectionBind), or it is taken back. */
+  const added = async (c: CustomSummary | { refused: RefusalCode; message: string }, via: string): Promise<Response> => {
+    if ("refused" in c) return refused(c);
+    if (c.liveWorker) {
+      const file = runnerOf(c.app, c.liveWorker)!;
+      const bound: { ok: true } | { error: string; message: string } = await file.stub.platformConnectionBind({ app: c.app, className: file.ref.name, user, id: c.id, label: c.label, url: c.url });
+      if ("error" in bound) {
+        await account.removeCustom(c.id);
+        return fail(bound.error, bound.message, 403);
+      }
+    }
+    log("connection-added", { app: c.app, via });
+    return json({ id: c.id, label: c.label });
+  };
   try {
-    if (path === "/github" && request.method === "GET") return json(await account.summary());
-    if (path === "/github" && request.method === "DELETE") {
-      const out = await account.disconnect();
-      log("github-disconnected", { revoked: out.revoked });
+    if (path === "/connections" && request.method === "GET") return json(await account.summary());
+    if (path === "/connections/call" && request.method === "POST") {
+      const { app, declared, id, request: call } = await body();
+      if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
+      const r: ConnectionResult = await account.call({ app, declared: parseConnections(declared) }, id, call);
+      log("connection", { app, provider: typeof id === "string" && providerOf(id) ? id : "custom", via: "shell", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
+      return "ok" in r ? json(r.ok) : refused(r);
+    }
+    if (path === "/connections/list" && request.method === "POST") {
+      const { app, declared } = await body();
+      if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
+      return json({ connections: await account.list({ app, declared: parseConnections(declared) }) });
+    }
+    if (path === "/connections/custom/probe" && request.method === "POST") {
+      // The same checks as adding, first: the dialog opens only for a connection this person may add.
+      const input = await customInput(await body());
+      if (input instanceof Response) return input;
+      const r: { oauth: boolean } | { refused: RefusalCode; message: string } = await account.probeCustom(input.url);
+      return "refused" in r ? refused(r) : json(r);
+    }
+    if (path === "/connections/custom" && request.method === "POST") {
+      const b = await body();
+      const input = await customInput(b);
+      if (input instanceof Response) return input;
+      if (b.key !== undefined && typeof b.key !== "string") return fail("bad-request", "key is a string.", 400);
+      return added(await account.addCustom(user, input, b.key as string | undefined), "key");
+    }
+    if (path === "/connections/custom/oauth" && request.method === "POST") {
+      const b = await body();
+      if (b.code === undefined && b.state === undefined) {
+        if (!fromShell()) return fail("bad-origin", "Add connections from appOS's own page.", 403);
+        const input = await customInput(b);
+        if (input instanceof Response) return input;
+        const r: { url: string } | { refused: RefusalCode; message: string } = await account.startCustom(user, input, `${origin}/settings/connections`);
+        return "refused" in r ? refused(r) : json(r);
+      }
+      const { code, state, iss } = b;
+      if (typeof code !== "string" || typeof state !== "string" || code.length > 4096 || state.length > 128) return fail("bad-request", "Send { code, state }.", 400);
+      return added(await account.finishCustom(user, code, state, typeof iss === "string" ? iss.slice(0, 2048) : undefined), "oauth");
+    }
+    const custom = /^\/connections\/custom\/([^/]+)$/.exec(path);
+    if (custom && request.method === "DELETE") {
+      const id = custom[1]!;
+      const app = new URL(request.url).searchParams.get("app") ?? undefined;
+      if (!CUSTOM_ID.test(id)) return fail("not-found", "No such connection.", 404);
+      const gone: { removed: boolean; app?: string; liveWorker?: string } = await account.removeCustom(id, app);
+      if (gone.removed && gone.app && gone.liveWorker) await runnerOf(gone.app, gone.liveWorker)?.stub.platformConnectionUnbind({ id, user }).catch(() => {});
+      if (gone.removed) log("connection-removed", { app: gone.app });
+      if (gone.removed || app !== undefined) return json({ removed: gone.removed });
+      // Not theirs: one somebody else added for a file of theirs, which its owner takes off the file (Settings).
+      const shared = ((await account.summary()) as ConnectionsSummary).shared.find((c) => c.id === id);
+      if (!shared) return json({ removed: false });
+      const off: { removed: boolean } = (await runnerOf(shared.app, shared.liveWorker)?.stub.platformConnectionUnbind({ id, user })) ?? { removed: false };
+      // The file is gone, or no longer lists it: nothing left to show.
+      if (!off.removed) await account.forgetShared(id);
+      else log("connection-removed", { app: shared.app, via: "owner" });
+      return json({ removed: true });
+    }
+    const m = /^\/connections\/([a-z][a-z0-9-]{0,31})(\/connect|\/apps)?$/.exec(path);
+    const provider = m ? providerOf(m[1]!) : undefined;
+    if (!provider) return fail("not-found", "Not found", 404);
+    if (!m![2] && request.method === "DELETE") {
+      const out = await account.disconnect(provider.id);
+      log("connection-disconnected", { provider: provider.id, revoked: out.revoked });
       return json(out);
     }
-    if (path === "/github/connect" && request.method === "POST") {
-      if (!env.APPOS_AI_KEYS_SECRET) return fail("unavailable", "This cloud can't keep GitHub sign-ins yet.", 503);
+    if (m![2] === "/connect" && request.method === "POST") {
+      if (!env.APPOS_AI_KEYS_SECRET) return fail("unavailable", `This cloud can't keep ${provider.label} sign-ins yet.`, 503);
       const { code, state } = await body();
       if (code === undefined && state === undefined) {
-        // GitHub sends the browser back to the page that asked: one of the shell's own origins (the dashboard forwards
-        // the request at its own URL, and only writes from that origin).
-        const origin = new URL(request.url).origin;
-        if (!shellOrigins(env).includes(origin)) return fail("bad-origin", "Connect GitHub from appOS's own page.", 403);
-        const r = await account.startConnect(user, `${origin}/settings/github`);
+        if (!fromShell()) return fail("bad-origin", `Connect ${provider.label} from appOS's own page.`, 403);
+        const r = await account.startConnect(user, provider.id, `${origin}/settings/${provider.id}`);
         return "refused" in r ? refused(r) : json(r);
       }
       if (typeof code !== "string" || typeof state !== "string" || code.length > 512 || state.length > 128) return fail("bad-request", "Send { code, state }.", 400);
-      const r = await account.finishConnect(user, code, state);
+      const r = await account.finishConnect(user, provider.id, code, state);
       if ("refused" in r) return refused(r);
-      log("github-connected", {});
+      log("connection-connected", { provider: provider.id });
       return json(r);
     }
-    if (path === "/github/apps" && request.method === "PUT") {
+    if (m![2] === "/apps" && request.method === "PUT") {
       const raw = await body();
-      const patch: Record<string, GithubPolicy | null> = {};
+      const patch: Record<string, ConnectionPolicy | null> = {};
       for (const [did, v] of Object.entries(raw)) {
-        const p = parseGithubPolicy(v);
+        const p = parseConnectionPolicy(v);
         if (!parseDid(did) || p === undefined) return fail("bad-policy", `Not a policy for ${did.slice(0, 80)}.`, 400);
         patch[did] = p;
       }
       if (Object.keys(patch).length > LIMITS.appsPerUser) return fail("bad-policy", "Too many apps at once.", 400);
-      await account.setPolicies(user, patch);
+      await account.setPolicies(user, provider.id, patch);
       return json({ ok: true });
-    }
-    if (path === "/github/call" && request.method === "POST") {
-      const { app, scopes, request: call } = await body();
-      if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
-      const declared = parseGithub({ scopes })?.scopes;
-      const r: GithubResult = await account.call({ app, declared }, call);
-      log("github", { app, via: "shell", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
-      return "ok" in r ? json(r.ok) : refused(r);
     }
   } catch (e) {
     if (e instanceof SyntaxError) return fail("bad-request", "Send JSON, under 2 MB.", 400);

@@ -6,6 +6,8 @@
       "BackendSocket",
       "Capability",
       "CloudError",
+      "Connection",
+      "ConnectionInit",
       "EmbeddedSelection",
       "FileIndex",
       "GithubInit",

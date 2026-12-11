@@ -8,7 +8,7 @@ import { AGENT_NAME } from "./auth";
 
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "20";
+export const RUNTIME_VERSION = "21";
 export const COMPATIBILITY_DATE = "2026-10-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -67,52 +67,77 @@ function stampOf(headers) {
   const roles = (headers.get("x-appos-roles") ?? "").split(",").filter(Boolean);
   const via = headers.get("x-appos-via");
   const grant = headers.get("x-appos-grant");
-  const github = headers.get("x-appos-github");
+  const ticket = headers.get("x-appos-ticket");
   return {
     user,
     roles,
     ...(VIAS.has(via) ? { via } : {}),
     ...agentOf(headers.get("x-appos-agent")),
     ...(grant && GRANT_RE.test(grant) ? { grant } : {}),
-    ...(github && TICKET_RE.test(github) ? { github } : {}),
+    ...(ticket && TICKET_RE.test(ticket) ? { ticket } : {}),
   };
 }
 
-// env.appos.github's ticket for the request being served (x-appos-github, or the RPC's caller): the supervisor's
-// handle on the person it runs for, valid while that request runs. The app never needs it: env.appos.github sends it.
+// env.appos.connections' ticket for the request being served (x-appos-ticket, or the RPC's caller): the supervisor's
+// handle on the person it runs for, valid while that request runs. The app never needs it: env.appos.connections
+// sends it.
 const TICKET_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const GITHUB_API = "https://api.github.com";
 const PERMISSIONS = ["admin", "maintain", "push", "triage", "pull"];
 const LEVELS = { push: "write", pull: "read" };
 
-/** An error with appOS's code, as env.appos.github throws it. */
+/** An error with appOS's code, as env.appos.connections throws it. */
 function codedError(code, message) {
   const e = new Error(message);
   e.code = code;
   return e;
 }
 
-function makeGithub(platform) {
-  const call = async (path, init) => {
+/** env.appos.connections (01-spec/10-connections.md), and env.appos.github, which is its "github" connection. */
+function makeConnections(platform) {
+  const ask = async (op, input) => {
     const p = platform();
-    if (typeof p.github !== "function") throw codedError("not-configured", "This host offers no GitHub service.");
-    const ticket = als.getStore()?.github;
+    if (typeof p.connections !== "function") throw codedError("not-configured", "This host offers no connections.");
+    const r = await p.connections(als.getStore()?.ticket ?? null, op, input);
+    if (r.refused) throw codedError(r.refused, r.message);
+    return r;
+  };
+  const call = async (id, url, init) => {
     const i = init ?? {};
     const headers = {};
     if (i.headers) for (const [k, v] of new Headers(i.headers)) headers[k] = v;
     const body = i.body === undefined || i.body === null ? null : typeof i.body === "string" ? i.body : JSON.stringify(i.body);
-    return p.github(ticket ?? null, { method: i.method ?? "GET", path: String(path), headers, body });
+    return { i, ...(await ask("fetch", { id: String(id), request: { method: i.method ?? "GET", url: String(url), headers, body } })) };
   };
-  return Object.freeze({
+  const answer = (r) => new Response(r.ok.status === 204 || r.ok.status === 304 || r.i.method === "HEAD" ? null : r.ok.body, { status: r.ok.status, headers: r.ok.headers });
+  const connections = Object.freeze({
     /**
-     * GitHub's REST or GraphQL API as the person this request runs for, with their token, which the app never sees:
-     * fetch("/repos/o/r/pulls/1") answers a Response. Throws with a code when appOS won't make the call: "ask" (the
-     * person hasn't allowed this app yet), "not-connected", "denied", "scope", "no-caller" (no person: a schedule, a
-     * webhook, the open web), "not-declared" (no appos.github in the manifest), "reconnect", "bad-request".
+     * The connections this file may use now: [{ id, provider, label, scopes, url? }]. A provider's ("github") is the
+     * caller's own, once they connected it and allowed this app; a custom one is one added for this file, for a
+     * caller who is its owner or an editor.
+     */
+    async list() {
+      return (await ask("list")).list;
+    },
+    /**
+     * One request through connection id, to a full https URL on its own server, with the person's token or key,
+     * which the app never sees: answers a Response. Throws with a code when appOS won't make the call: "not-found"
+     * (no such connection for this file and this caller: never added, removed, or the caller only reads the file), "host" (a URL that isn't the connection's
+     * server), "no-caller" (no person: a schedule, a webhook, the open web), "not-declared", "reconnect",
+     * "bad-request", and a provider's "ask", "not-connected", "denied", "scope".
+     */
+    async fetch(id, url, init) {
+      return answer(await call(id, url, init));
+    },
+  });
+  const github = Object.freeze({
+    /**
+     * GitHub's REST or GraphQL API as the person this request runs for: fetch("/repos/o/r/pulls/1") is
+     * connections.fetch("github", "https://api.github.com/repos/o/r/pulls/1"), with the same refusals.
      */
     async fetch(path, init) {
-      const r = await call(path, init);
-      if (r.refused) throw codedError(r.refused, r.message);
-      return new Response(r.ok.status === 204 || r.ok.status === 304 || init?.method === "HEAD" ? null : r.ok.body, { status: r.ok.status, headers: r.ok.headers });
+      const full = String(path);
+      return answer(await call("github", full.startsWith("/") ? GITHUB_API + full : full, init));
     },
     /**
      * The person's access to owner/repo: "admin", "maintain", "write", "triage", "read", or null when GitHub shows
@@ -122,8 +147,7 @@ function makeGithub(platform) {
       if (typeof owner !== "string" || typeof repo !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(owner) || !/^[A-Za-z0-9_.-]{1,100}$/.test(repo)) {
         throw codedError("bad-request", "permission(owner, repo): a GitHub owner and repository name.");
       }
-      const r = await call("/repos/" + owner + "/" + repo);
-      if (r.refused) throw codedError(r.refused, r.message);
+      const r = await call("github", GITHUB_API + "/repos/" + owner + "/" + repo);
       if (r.ok.status !== 200) {
         if ([301, 302, 307, 403, 404].includes(r.ok.status)) return null;
         throw codedError("github", "GitHub answered " + r.ok.status + " for " + owner + "/" + repo + ".");
@@ -136,6 +160,7 @@ function makeGithub(platform) {
       return top ? LEVELS[top] ?? top : null;
     },
   });
+  return { connections, github };
 }
 
 function makeAppos(state) {
@@ -160,7 +185,7 @@ function makeAppos(state) {
       };
     },
   });
-  const github = makeGithub(platform);
+  const { connections, github } = makeConnections(platform);
   return Object.freeze({
     /**
      * { app, user, roles }: the app's DID, the verified user this code acts
@@ -197,8 +222,8 @@ function makeAppos(state) {
     caller() {
       const c = als.getStore();
       if (!c || !c.user) return c;
-      // The grant and the GitHub ticket are the platform's own handles, not the app's to know.
-      const { grant: _g, github: _t, ...rest } = c;
+      // The grant and the connections ticket are the platform's own handles, not the app's to know.
+      const { grant: _g, ticket: _t, ...rest } = c;
       return Object.freeze({ ...rest, role: c.roles?.[0] });
     },
     /**
@@ -295,13 +320,21 @@ function makeAppos(state) {
       });
     },
     /**
-     * The user's GitHub through appOS, for an app whose manifest declares appos.github (01-spec/09-github.md):
-     * fetch(path, init) and permission(owner, repo), as the person the current request comes from. Undefined on a
-     * host without the service.
+     * The person's accounts at other services through appOS, for an app whose manifest declares appos.connections
+     * (01-spec/10-connections.md): list() and fetch(id, url, init), with a token or key the app never sees.
+     * Undefined on a host without the service.
+     */
+    get connections() {
+      const p = platform();
+      return typeof p.connections === "function" ? connections : undefined;
+    },
+    /**
+     * The person's GitHub (01-spec/09-github.md): fetch(path, init) and permission(owner, repo), through the
+     * "github" connection. Undefined on a host without the service.
      */
     get github() {
       const p = platform();
-      return typeof p.github === "function" ? github : undefined;
+      return typeof p.connections === "function" ? github : undefined;
     },
     /**
      * A public URL that delivers a POST to this LiveWorker's onWebhook(request): for services that can only call a
@@ -405,11 +438,11 @@ function wrap(Base, name) {
         return als.run({ user: undefined, roles: [], webhook: true }, () => this.onWebhook(clean));
       }
       const stamp = stampOf(request.headers);
-      // The GitHub ticket is the platform's: the app's code never reads it (env.appos.github sends it), so it can't
-      // keep one person's for another's request.
-      if (request.headers.has("x-appos-github")) {
+      // The connections ticket is the platform's: the app's code never reads it (env.appos.connections sends it), so
+      // it can't keep one person's for another's request.
+      if (request.headers.has("x-appos-ticket")) {
         const headers = new Headers(request.headers);
-        headers.delete("x-appos-github");
+        headers.delete("x-appos-ticket");
         request = new Request(request, { headers });
       }
       // The file's MCP server (appos.mcp; docs/backend.md, "MCP"): the platform's /mcp reaches onMcp(request), never
@@ -434,7 +467,7 @@ function wrap(Base, name) {
     }
     async __apposRpc(method, args, caller) {
       attached(this);
-      const { user, roles, via, agent, github } = caller ?? {};
+      const { user, roles, via, agent, ticket } = caller ?? {};
       if (typeof method !== "string" || method.startsWith("_") || RESERVED.has(method)) {
         throw new Error("Method " + method + " can't be called.");
       }
@@ -447,7 +480,7 @@ function wrap(Base, name) {
       }
       if (!fn) throw new Error("No method " + method + ".");
       return als.run(
-        { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof github === "string" && TICKET_RE.test(github) ? { github } : {}) },
+        { user, roles: Array.isArray(roles) ? roles : [], ...(VIAS.has(via) ? { via } : {}), ...agentOf(agent), ...(typeof ticket === "string" && TICKET_RE.test(ticket) ? { ticket } : {}) },
         () => fn.apply(this, Array.isArray(args) ? args : []),
       );
     }

@@ -2,6 +2,8 @@
 
 appOS gives apps the user's GitHub as a service, the way it gives them AI. The user connects GitHub once, in appOS Settings. An app declares that it uses GitHub and asks the user once. appOS holds the token and makes each call for the app, so no app ever sees it.
 
+GitHub is the first provider of [Connections](10-connections.md): everything here is the `"github"` connection, and `appos.github.fetch(path)` is `appos.connections.fetch("github", "https://api.github.com" + path)`.
+
 ## Declare it
 
 ```json
@@ -9,13 +11,15 @@ appOS gives apps the user's GitHub as a service, the way it gives them AI. The u
   "name": "PR Summaries",
   "appos": {
     "did": "did:key:z6Mk…",
-    "github": { "scopes": ["read"] }
+    "connections": { "github": { "scopes": ["read"] } }
   }
 }
 ```
 
+`"github": { "scopes": ["read"] }` directly under `appos` is the older spelling of the same thing, and still works.
+
 - `scopes`: `"read"` (GET, HEAD and GraphQL queries) and `"write"` (every other call). `"write"` includes `"read"`. Unknown scopes are ignored.
-- An app that doesn't declare `appos.github` gets nothing: its calls fail with `not-declared`, and its permission request answers `denied`.
+- An app that doesn't declare it gets nothing: its calls fail with `not-declared`, and its permission request answers `denied`.
 - The scopes are a ceiling. GitHub still decides each call by what the user may do, and by what appOS's GitHub App may do (read-only today, so a write fails at GitHub even when appOS allows it).
 
 ## Permission
@@ -55,7 +59,7 @@ export class Host extends DurableObject {
 }
 ```
 
-- `env.appos.github` has the same `fetch` and `permission`, as the person the current request or RPC comes from ([Claims](08-live-workers.md#claims)), with their token and their decision for this app.
+- `env.appos.github` has the same `fetch` and `permission` (and `env.appos.connections.fetch("github", url)` is the same call), as the person the current request or RPC comes from ([Claims](08-live-workers.md#claims)), with their token and their decision for this app.
 - Only while that request runs. With no one calling (`onSchedule`, a webhook, the open web, a URL the LiveWorker signed) it fails with `no-caller`: a LiveWorker never acts on GitHub as its owner on its own.
 - A CLI's or an agent's request is its person's: their GitHub, their decision.
 - `env.appos.github` is undefined on a host without the service.

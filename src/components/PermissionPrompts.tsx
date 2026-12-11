@@ -14,6 +14,7 @@ import {
 import { OPEN_SETTINGS } from "../lib/sandbox";
 import { answerOwnerPrompt, currentOwnerPrompt, onOwnerPrompts, type OwnerPrompt } from "../lib/owner-prompts";
 import { answerInstallPrompt, currentInstallPrompt, onInstallPrompts, type InstallPrompt } from "../lib/app-install";
+import { addWithKey, addWithSignIn, answerConnectionPrompt, currentConnectionPrompt, onConnectionPrompts, type ConnectionPrompt } from "../lib/connections-account";
 import { gb } from "../../cloud/blobs";
 import { DEFAULT_LIMIT, type SpendLimit } from "../lib/ai-spend";
 import { LimitNoticeBar, LimitPicker } from "./SpendLimit";
@@ -22,7 +23,8 @@ import { LimitNoticeBar, LimitPicker } from "./SpendLimit";
  * The shell's own permission prompt: "Riff wants to use your microphone". One
  * at a time. Then, if an app's AI call found no provider, "Set up AI". Then a
  * file's owner's own questions about it (src/lib/owner-prompts.ts). Then an app
- * handing appOS an app to install (src/lib/app-install.ts).
+ * handing appOS an app to install (src/lib/app-install.ts). Then an app asking
+ * for a connection to a server (src/lib/connections-account.ts).
  */
 export function PermissionPrompts() {
   const [prompt, setPrompt] = useState<Prompt | undefined>(currentPrompt);
@@ -39,11 +41,97 @@ export function PermissionPrompts() {
   useEffect(() => onOwnerPrompts(() => setOwner(currentOwnerPrompt())), []);
   const [install, setInstall] = useState<InstallPrompt | undefined>(currentInstallPrompt);
   useEffect(() => onInstallPrompts(() => setInstall(currentInstallPrompt())), []);
+  const [connection, setConnection] = useState<ConnectionPrompt | undefined>(currentConnectionPrompt);
+  useEffect(() => onConnectionPrompts(() => setConnection(currentConnectionPrompt())), []);
   return (
     <>
-      {prompt ? <PromptDialog key={prompt.id} prompt={prompt} /> : setup ? <SetupDialog notice={setup} /> : owner ? <OwnerDialog key={owner.id} prompt={owner} /> : install ? <InstallDialog key={install.id} prompt={install} /> : null}
+      {prompt ? <PromptDialog key={prompt.id} prompt={prompt} /> : setup ? <SetupDialog notice={setup} /> : owner ? <OwnerDialog key={owner.id} prompt={owner} /> : install ? <InstallDialog key={install.id} prompt={install} /> : connection ? <ConnectionDialog key={connection.id} prompt={connection} /> : null}
       <LimitNoticeBar />
     </>
+  );
+}
+
+/**
+ * "Connect Switchboard to mcp.example.com?": an app asked for a connection to a server (appos.connections.add). The
+ * person signs in at the server (when it offers that), or types a key here, or connects with none. The key goes from
+ * this dialog to the appOS cloud; the app's page never gets it. Escape or Cancel: nothing is added.
+ */
+function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const answered = useRef(false);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const answer = (added: { id: string } | undefined) => {
+    if (answered.current) return;
+    answered.current = true;
+    answerConnectionPrompt(prompt.id, added);
+  };
+  const run = (work: () => Promise<{ id: string }>) => {
+    setBusy(true);
+    setError(undefined);
+    work().then(
+      (added) => answer({ id: added.id }),
+      (e: unknown) => {
+        setError(e instanceof Error ? e.message : String(e));
+        setBusy(false);
+      },
+    );
+  };
+  const signIn = () => {
+    // Opened by this click, so the browser lets it; it goes to the server's sign-in once the cloud names it.
+    const popup = window.open("about:blank", "_blank", "popup,width=560,height=720");
+    if (!popup) return setError("Your browser blocked the sign-in window. Allow pop-ups for appOS, then try again.");
+    run(() => addWithSignIn(prompt.target, popup));
+  };
+  return (
+    <dialog ref={ref} className="app-info permission-prompt" aria-labelledby="connection-title" data-testid="connection-prompt" onClose={() => answer(undefined)}>
+      <div className="app-info-head">
+        <AppIcon name={prompt.appName} icon={prompt.icon} appKey={prompt.appKey} />
+        <h2 id="connection-title">
+          Connect {prompt.appName} to {prompt.host}?
+        </h2>
+      </div>
+      <p className="notice">
+        appOS keeps the key or sign-in and sends it only to {prompt.host}. {prompt.appName} never sees it; it can send requests to {prompt.host} with it and read the answers.
+      </p>
+      {prompt.fileName && (
+        <p className="notice">
+          It is for {prompt.fileName}: its owner and editors use this connection through {prompt.appName}.
+        </p>
+      )}
+      <form
+        className="connection-key"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run(() => addWithKey(prompt.target, key.trim() || undefined));
+        }}
+      >
+        <input type="password" autoComplete="off" aria-label={`Key for ${prompt.host}`} placeholder={prompt.oauth ? "Or a key" : "Key, if it needs one"} value={key} disabled={busy} onChange={(e) => setKey(e.target.value)} />
+        {error && (
+          <p className="notice" role="alert">
+            {error}
+          </p>
+        )}
+        <p className="notice">You can remove it in Settings.</p>
+        <div className="app-info-actions permission-actions">
+          <button type="button" className="ghost" onClick={() => answer(undefined)}>
+            Cancel
+          </button>
+          {prompt.oauth && (
+            <button type="button" disabled={busy || !!key.trim()} onClick={signIn}>
+              Sign in at {prompt.host}
+            </button>
+          )}
+          <button type="submit" className={prompt.oauth ? "ghost" : undefined} disabled={busy || (prompt.oauth && !key.trim())}>
+            {key.trim() ? "Connect with key" : "Connect"}
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 

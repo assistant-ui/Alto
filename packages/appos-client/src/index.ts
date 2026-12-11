@@ -1301,37 +1301,89 @@ const permissions = {
   },
 };
 
-// --- GitHub through appOS (the "github" capability, 01-spec/09-github.md)
+// --- Connections (01-spec/10-connections.md)
 //
-// The person connects GitHub once in appOS Settings; an app whose manifest declares appos.github calls GitHub's API
-// here and appOS makes the call as them. The app never sees the token.
+// The person's accounts at other services, held by appOS: GitHub, connected once in appOS Settings, and servers they
+// choose (an MCP server, an API), connected in appOS's own dialog when the app asks. The app sends requests without
+// credentials and appOS adds the token or key on the way out, only to the connection's own server. The app never
+// sees one. Declared in the manifest: appos.connections { github: { scopes }, custom: true }.
 
-export interface GithubInit {
+export interface ConnectionInit {
   method?: string;
-  /** accept, content-type, if-none-match, if-modified-since and x-github-api-version go out; appOS sets the rest. */
+  /** appOS sets authorization itself; an app's own, and its cookies, are dropped. */
   headers?: Record<string, string> | Headers;
   /** A string, or an object sent as JSON. */
   body?: string | Record<string, unknown> | null;
 }
 
+/** A connection the app may use: never a credential. */
+export interface Connection {
+  /** What fetch takes: "github", or a custom connection's id. */
+  id: string;
+  /** "github" or "custom". */
+  provider: string;
+  /** Who it is connected as (GitHub), or the name it was added with. */
+  label: string;
+  /** The scopes the app may use (GitHub's "read", "write"); none for a custom connection. */
+  scopes: string[];
+  /** A custom connection's address. */
+  url?: string;
+}
+
 /**
- * GitHub's REST or GraphQL API as the person: github.fetch("/repos/o/r/pulls/1") answers a Response. The first call
- * asks the person (appOS's prompt). Throws a CloudError when appOS won't make the call: "not-connected" (appOS then
- * offers Connect GitHub itself), "denied", "scope" (a write the app may not make), "not-declared", "reconnect",
- * "bad-request".
+ * One request through a connection, to a full https URL on its own server: connections.fetch("github",
+ * "https://api.github.com/user") answers a Response. Bodies are text, up to 8 MB; redirects come back as they are.
+ * Throws a CloudError when appOS won't make the call: "not-found" (no such connection for this app: never added, or
+ * the person removed it), "host" (a URL that isn't the connection's server), "not-declared", "not-connected",
+ * "reconnect", "bad-request", and for GitHub "denied" and "scope".
  */
-async function githubFetch(path: string, init: GithubInit = {}): Promise<Response> {
+async function connectionFetch(id: string, url: string, init: ConnectionInit = {}): Promise<Response> {
   const headers: Record<string, string> = {};
   if (init.headers) new Headers(init.headers).forEach((v, k) => (headers[k] = v));
   const body = init.body === undefined || init.body === null ? null : typeof init.body === "string" ? init.body : JSON.stringify(init.body);
   const { answer } = await ask<{ answer: { status: number; headers: Record<string, string>; body: string } }>(
-    "appos:github",
-    { request: { method: init.method ?? "GET", path, headers, body } },
+    "appos:connections",
+    { op: "fetch", connection: id, request: { method: init.method ?? "GET", url, headers, body } },
     10 * 60_000,
   );
   const empty = answer.status === 204 || answer.status === 304 || (init.method ?? "GET").toUpperCase() === "HEAD";
   return new Response(empty ? null : answer.body, { status: answer.status, headers: answer.headers });
 }
+
+const connections = {
+  /**
+   * Asks the person to connect this app to the server at `url`, in appOS's own dialog: they sign in at the server
+   * (MCP's OAuth) or type a key there, never into the app's page. Answers the new connection's { id }; throws
+   * "denied" when they don't. `liveWorker`: the file whose LiveWorker is to use it (env.appos.connections), for
+   * the file's owner and editors; by default the file this page runs.
+   */
+  async add(input: { url: string; label?: string; liveWorker?: string }): Promise<{ id: string }> {
+    return (await ask<{ connection: { id: string } }>("appos:connections", { op: "add", url: input.url, label: input.label, liveWorker: input.liveWorker }, 15 * 60_000)).connection;
+  },
+  /** The connections this app may use now: GitHub once the person connected it and allowed the app, and the ones they added for it. */
+  async list(): Promise<Connection[]> {
+    return (await ask<{ connections: Connection[] }>("appos:connections", { op: "list" })).connections;
+  },
+  fetch: connectionFetch,
+  /** Removes a connection the person added for this app: appOS forgets its key or sign-in. False when there was none. */
+  async remove(id: string): Promise<boolean> {
+    return (await ask<{ removed: boolean }>("appos:connections", { op: "remove", connection: id })).removed;
+  },
+};
+
+// --- GitHub: the "github" connection (01-spec/09-github.md)
+
+/** @deprecated The same as ConnectionInit. */
+export type GithubInit = ConnectionInit;
+
+const GITHUB_API = "https://api.github.com";
+
+/**
+ * GitHub's REST or GraphQL API as the person: github.fetch("/repos/o/r/pulls/1") is connections.fetch("github",
+ * "https://api.github.com/repos/o/r/pulls/1"). The first call asks the person (appOS's prompt); "not-connected" makes
+ * appOS offer Connect GitHub itself.
+ */
+const githubFetch = (path: string, init: ConnectionInit = {}): Promise<Response> => connectionFetch("github", path.startsWith("/") ? `${GITHUB_API}${path}` : path, init);
 
 const GITHUB_PERMISSIONS = ["admin", "maintain", "push", "triage", "pull"] as const;
 export type GithubPermission = "admin" | "maintain" | "write" | "triage" | "read";
@@ -1676,7 +1728,9 @@ export const appos = {
   LanguageModel,
   /** Live transcription through the shell (the "microphone" capability). */
   voice: { transcribe },
-  /** GitHub through appOS, as the person (the "github" capability; appos.github in the manifest): fetch, permission. */
+  /** The person's accounts at other services through appOS (appos.connections in the manifest): add, list, fetch, remove. */
+  connections,
+  /** GitHub through appOS, as the person: the "github" connection's fetch, and permission. */
   github,
 };
 

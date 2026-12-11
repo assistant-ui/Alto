@@ -1,5 +1,7 @@
 // appOS's GitHub service (01-spec/09-github.md, cloud/github.ts): a person connects GitHub once, apps that declare
 // appos.github call it through appOS, and no app ever sees the token. GitHub is the mock (tests/cloud/mock-github.ts).
+// GitHub is the "github" connection (tests/cloud/connections.spec.ts has the rest); the apps here declare it and call
+// it as apps built before connections do (appos.github in the manifest, env.appos.github), which must keep working.
 // Same stack as api.spec.ts: the real workers under wrangler dev, no browser.
 import { expect, test } from "@playwright/test";
 import { DASHBOARD, MOCK, didKeyOf, makeApp, newSigner } from "./apps";
@@ -10,10 +12,10 @@ const uniq = () => Math.random().toString(36).slice(2, 10);
 const JSON_HEADERS = { "content-type": "application/json" };
 
 const allow = (shell: Shell, did: string, scopes: string[] = ["read"], allowed = true) =>
-  shell.fetch("/api/cloud/github/apps", { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ [did]: { allowed, scopes } }) });
+  shell.fetch("/api/cloud/connections/github/apps", { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ [did]: { allowed, scopes } }) });
 
 const frameCall = async (shell: Shell, app: string, request: unknown, scopes = ["read"]) => {
-  const res = await shell.fetch("/api/cloud/github/call", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ app, scopes, request }) });
+  const res = await shell.fetch("/api/cloud/connections/call", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ app, declared: { github: { scopes } }, id: "github", request }) });
   return { status: res.status, body: (await res.json()) as any };
 };
 
@@ -87,28 +89,29 @@ test.describe("GitHub service", () => {
   test("Settings connects GitHub once, shows who, and disconnects; the token never comes back", async () => {
     const shell = await Shell.as(`alice-${uniq()}`);
     const login = `gh-${uniq()}`;
-    const before = (await (await shell.fetch("/api/cloud/github")).json()) as any;
+    const github = async () => ((await (await shell.fetch("/api/cloud/connections")).json()) as any).providers.github;
+    const before = await github();
     expect(before).toEqual({ configured: true, connected: null, apps: {} });
 
     // A code from someone else's sign-in, or an old one, is refused.
-    const stray = await shell.fetch("/api/cloud/github/connect", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ code: "x.y", state: "not-ours" }) });
+    const stray = await shell.fetch("/api/cloud/connections/github/connect", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ code: "x.y", state: "not-ours" }) });
     expect(stray.status).toBe(400);
 
     const done = await connect(shell, login);
     expect(done.status).toBe(200);
     expect(await done.json()).toEqual({ login });
-    const after = (await (await shell.fetch("/api/cloud/github")).json()) as any;
+    const after = await github();
     expect(after.connected.login).toBe(login);
     expect(after.connected.avatar).toBe(`https://avatars.mock.test/${login}.png`);
     expect(JSON.stringify(after)).not.toContain("ghu_mock");
 
     // Signed out: nothing.
-    expect((await Shell.anonymous().fetch("/api/cloud/github")).status).toBe(401);
+    expect((await Shell.anonymous().fetch("/api/cloud/connections")).status).toBe(401);
 
     // Disconnect: GitHub ends the authorization, and appOS forgets it.
-    const off = await shell.fetch("/api/cloud/github", { method: "DELETE", headers: { origin: DASHBOARD } });
+    const off = await shell.fetch("/api/cloud/connections/github", { method: "DELETE", headers: { origin: DASHBOARD } });
     expect(await off.json()).toEqual({ revoked: true });
-    expect(((await (await shell.fetch("/api/cloud/github")).json()) as any).connected).toBeNull();
+    expect((await github()).connected).toBeNull();
     expect((await githubCalls()).some((c) => c.path.endsWith("/grant") && c.login === login)).toBe(true);
   });
 
@@ -193,9 +196,9 @@ test.describe("GitHub service", () => {
     // The app's own authorization header goes nowhere; the caller it sees carries no ticket; GitHub's answer comes back.
     const pull = (await frame.json(`${file}/pull?path=/repos/acme/private/pulls/7`)).body;
     expect(pull).toMatchObject({ status: 200, body: { title: "Pull 7 of acme/private" } });
-    expect(pull.caller).not.toContain("github");
+    expect(pull.caller).not.toContain("ticket");
     expect(pull.headers).toContain("x-appos-user");
-    expect(pull.headers).not.toContain("x-appos-github");
+    expect(pull.headers).not.toContain("x-appos-ticket");
     const seen = (await githubCalls()).filter((x) => x.path === "/repos/acme/private/pulls/7");
     expect(seen.at(-1)!.authorization).toMatch(/^Bearer ghu_mock_gh-a-/);
     // Read scope: no writes.
@@ -216,6 +219,6 @@ test.describe("GitHub service", () => {
     const file = await frame.liveWorker();
     expect((await frame.json(`${file}/access?repo=acme/private`)).body).toMatchObject({ read: false, code: "not-declared" });
     // A ticket a client makes up in the header is dropped before the app runs.
-    expect((await frame.json(`${file}/access?repo=acme/private`, { headers: { "x-appos-github": "a".repeat(32) } })).body.code).toBe("not-declared");
+    expect((await frame.json(`${file}/access?repo=acme/private`, { headers: { "x-appos-ticket": "a".repeat(32) } })).body.code).toBe("not-declared");
   });
 });

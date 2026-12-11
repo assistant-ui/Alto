@@ -92,8 +92,9 @@ WebSockets from a facet. `wrangler dev` runs all of it locally (wrangler
   is one instance of a class (`appos.liveWorkers.create("Board")`).
 - `network`: `"none"` (the default), up to 32 host names, or `"public"`. A
   backend reaches https on those hosts only, or on any public host for
-  `"public"` (an app that fetches URLs its user picks, such as Switchboard;
-  App info says so). Either way the gateway (`cloud/egress.ts`) refuses IP
+  `"public"` (an app that fetches URLs its user picks; App info says so).
+  An app that reaches a server with the person's key or sign-in needs neither:
+  it uses a connection ("Connections" below). Either way the gateway (`cloud/egress.ts`) refuses IP
   literals, private names and appOS's own hosts, and a host whose A or AAAA
   answer (DNS over HTTPS, asked for every request) holds a loopback,
   private, link-local, CGNAT/Tailscale, multicast or reserved address. It
@@ -424,34 +425,89 @@ that agent) → appOS (sign-in, manifests, routing). Sign-in, grants and attachi
   `{ "surface": "mcp", "mcp": "<origin>/<handle>/mcp" }`, as a file's `/agent` does.
 - Tests: tests/unit/workspace-mcp.test.ts, tests/cloud/workspace-mcp.spec.ts.
 
-### GitHub
+### Connections
 
-The user's GitHub as a service (apps/docs/content/01-spec/09-github.md): connected once in Settings, used by apps that
-declare `appos.github`, and the token never reaches one.
+A person's accounts at other services, held by appOS and used by apps that never see a credential
+(apps/docs/content/01-spec/10-connections.md). Two kinds behind one API: a provider's, where appOS has its own OAuth
+client and the person connects once in Settings (GitHub, 01-spec/09-github.md), and custom ones, to servers the person
+chooses.
 
-- **Where it lives.** One `GithubAccount` Durable Object per user (cloud/github-account.ts): the sign-in to appOS's
-  GitHub App (AES-GCM with `APPOS_AI_KEYS_SECRET`, bound to `github:<user>`), who it is (login, avatar), each app's
-  decision `{ allowed, scopes }`, and pending sign-in states (10 minutes, single use). Every call runs there, so the
-  token leaves it only as the Authorization of a request to api.github.com. Expiring tokens are refreshed there,
-  one refresh at a time; GitHub's 401 forgets the sign-in (`reconnect`).
-- **The rules** (cloud/github.ts, unit tested): read scope is GET, HEAD and GraphQL queries (a document that says
-  `mutation` or `subscription` outside strings and comments is a write); the token and App endpoints and
-  `/user/emails` are never sent; the app's headers are filtered both ways; bodies 1 MB out, 8 MB back.
-- **Shell routes** (ShellEntry `/github…`): `GET /github`, `POST /github/connect` (`{}` starts: GitHub's URL with
-  `redirect_uri` `<shell origin>/settings/github`; `{ code, state }` finishes), `DELETE /github` (revokes the grant
-  at GitHub: `DELETE /applications/<client>/grant`), `PUT /github/apps`, and `POST /github/call { app, scopes,
-  request }`, an app frame's call. The shell names the scopes from the bundle it verified, as it names the app for AI.
-- **LiveWorkers.** For a build that declares `appos.github`, the supervisor gives each request and RPC into the facet a
-  random ticket (`x-appos-github`, or the RPC's caller), mapped to the caller's user id in the AppRunner only while
-  that call runs (5 minutes at most). `env.appos.github` sends the ticket, never a user, with each call
-  (`InstanceApi.github` → `AppRunner.platformGithub`), so app code can only act as the person it is serving now;
-  `caller()` never shows the ticket. No ticket (schedules, webhooks, the open web): `no-caller`.
+- **The one rule.** A token or key joins a request in one function, `withCredential` (cloud/connections.ts), which
+  refuses any URL that isn't https on port 443 at one of the connection's hosts, and drops whatever the caller put in
+  `authorization`, `cookie` or `proxy-authorization`. Redirects are never followed. Nothing else in the cloud writes a
+  connection's Authorization, no route returns a credential, and nothing logs one.
+- **The provider table** (cloud/providers.ts) has one row per service: its hosts, its scopes, which requests a scope
+  allows, which headers go out and come back, and its OAuth calls with appOS's own client, whose id and secret are
+  Worker secrets. Adding a provider is adding a row. GitHub's row is cloud/github.ts (unit tested): read scope is GET,
+  HEAD and GraphQL queries (a document that says `mutation` or `subscription` outside strings and comments is a
+  write); the token and App endpoints and `/user/emails` are never sent; the app's headers are filtered both ways;
+  bodies 1 MB out, 8 MB back.
+- **Custom connections** are a server's https address with a key the person typed, a sign-in at the server, or
+  neither. The key is typed into appOS's own dialog (ConnectionDialog), never the app's page. The sign-in is MCP's
+  OAuth, which the account runs itself with the MCP SDK's calls: discovery (RFC 9728, RFC 8414), registering appOS as
+  a public client for that one connection (RFC 7591), PKCE, the code exchange and refreshes. There is no client
+  secret to register. A custom connection's token goes to the host of its address alone. Its requests, and its
+  sign-in's, pass the Gateway's rules for app code (cloud/egress.ts: public https hosts, never appOS's own or a
+  private address). The app's headers go out except credentials and hop-by-hop ones; the answer's come back except
+  `set-cookie`; the body is read whole as text (8 MB, two minutes).
+- **Who may use one.** A provider's connection is the person's: an app uses it under the decision they made for that
+  app, `{ allowed, scopes }`, and a LiveWorker only as the person it is serving. A custom connection is added for one
+  app (its DID), and for one of that app's files when a LiveWorker is to use it; only the file's owner and editors
+  add one for it. The file's LiveWorker then uses it for the file's owner and editors, which is what the dialog tells the person:
+  `platformConnections` reads the caller's role too, so a viewer's request through the file gets `not-found` and an
+  empty list whatever the app's code checks.
+  That holds only while whoever added it still writes to the file: the AppRunner reads their role on every `fetch`
+  and `list` (`#connectionsNow`), and anything else is `not-found`. When a role changes or ends (`#setRole`) and when
+  the file is purged, the connections of people who no longer write to it come off the file and out of their
+  accounts (`#dropConnections`). The owner's account lists the ones other people added for their files (`shared`
+  in `GET /connections`), and the owner's `DELETE /connections/custom/<id>` takes one off the file.
+  Any other app, and any other file of the same app, gets `not-found`, with or without the id.
+- **Where it lives.** One `ConnectionsAccount` Durable Object per user (cloud/connections-account.ts): each
+  credential sealed with AES-GCM under `APPOS_AI_KEYS_SECRET`, bound to the connection and the user
+  (`github:<user>`, `custom:<id>:<user>`), who a provider is connected as, each app's decision, the custom
+  connections, and pending sign-in states (10 minutes, single use). Every call runs there. Expiring tokens are
+  refreshed there, one refresh at a time per connection; a provider's 401 forgets the sign-in (`reconnect`), and a
+  custom sign-in's 401 gets one refresh first. Removing a connection deletes its row, so its next call fails, and a
+  sign-in's refresh and access tokens are then posted to the authorization server's `revocation_endpoint` (RFC
+  7009) through the same egress rules, best effort (10 seconds each; a server without one keeps its tokens until
+  they run out). The
+  object is still bound as `GithubAccount`, and GitHub's rows keep the names they had (`token`, `who`, `policies`,
+  `states`): renaming either rewrites every person's account, which is Simon's to run.
+- **A file's connections.** The file's AppRunner keeps the ids of the custom connections added for it, each with
+  whose it is (`connections` in its storage), so its LiveWorker's `list()` and `fetch()` find the owner's account. The
+  account decides every call; the runner's list only says where to ask.
+- **Shell routes** (ShellEntry `/connections…`): `GET /connections`; a provider's `POST /connections/<provider>/connect`
+  (`{}` starts: the provider's URL with `redirect_uri` `<shell origin>/settings/<provider>`; `{ code, state }`
+  finishes), `DELETE /connections/<provider>` (GitHub: revokes the grant, `DELETE /applications/<client>/grant`) and
+  `PUT /connections/<provider>/apps`; custom ones' `POST /connections/custom/probe`, `POST /connections/custom`,
+  `POST /connections/custom/oauth` (start, then `{ code, state, iss? }` from `<shell origin>/settings/connections`)
+  and `DELETE /connections/custom/<id>`; and an app frame's `POST /connections/call { app, declared, id, request }`
+  and `POST /connections/list`. The shell names what the app declares from the bundle it verified, as it names the
+  app for AI.
+- **The page.** `appos.connections` (`add`, `list`, `fetch`, `remove`) posts `appos:connections` to the shell
+  (src/lib/sandbox.ts). `appos.github` is the `"github"` connection; the shell still answers the `appos:github`
+  message that apps built before connections send. Asking for a provider stays `appos.permissions.request("github")`.
+- **LiveWorkers.** For a build that declares `appos.connections` (or `appos.github`, its older spelling for GitHub),
+  the supervisor gives each request and RPC into the facet a random ticket (`x-appos-ticket`, or the RPC's caller),
+  mapped to the caller's user id in the AppRunner only while that call runs (5 minutes at most).
+  `env.appos.connections` sends the ticket, never a user, with each call (`InstanceApi.connections` →
+  `AppRunner.platformConnections`), so app code can only act as the person it is serving now; `caller()` never shows
+  the ticket. No ticket (schedules, webhooks, the open web): `no-caller`. `env.appos.github` is the same calls for
+  the `"github"` connection. A LiveWorker can't add a connection: one is added only in appOS's dialog.
 - **Config.** Worker secrets `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` on appos-cloud (nomOS secrets
   `APPOS_GITHUB_CLIENT_ID`, `APPOS_GITHUB_CLIENT_SECRET`), var `GITHUB_APP_SLUG` for Settings' install link. Without
-  them `GET /github` says `configured: false` and calls fail `not-configured`. Tests point `APPOS_TEST_GITHUB` at the
-  mock (tests/cloud/mock-github.ts).
-- Tests: tests/unit/github.test.ts, tests/cloud/github.spec.ts (Settings' connect and disconnect, a page's calls by
-  scope, a LiveWorker's write-access check as TraceHub makes it, no-caller in onSchedule, an undeclared app).
+  them `GET /connections` says `configured: false` for GitHub and its calls fail `not-configured`. Tests point
+  `APPOS_TEST_GITHUB` at the mock (tests/cloud/mock-github.ts) and `APPOS_TEST_CONNECTIONS` at the custom servers'
+  (tests/cloud/mock-connections.ts); both are refused in production.
+- Tests: tests/unit/connections.test.ts and tests/unit/github.test.ts (the rules); tests/cloud/connections.spec.ts
+  (no app code reads a key, a key goes to its own host only, one app's connection is no other app's, file's or
+  person's, a removed one stops at once, an editor's stops when they stop being an editor in each way that happens
+  and the owner sees and removes it, a removed sign-in's tokens are revoked at the server and one with no
+  revocation endpoint is removed all the same, a viewer's request through the file is refused, no caller, MCP's OAuth end to end with a refresh); tests/cloud/connections-ui.spec.ts (appOS's dialog with a key and with the
+  server's sign-in, Settings' list and Remove);
+  tests/cloud/github.spec.ts and github-ui.spec.ts (GitHub as apps built before connections use it: Settings' connect
+  and disconnect, a page's calls by scope, a LiveWorker's write-access check as TraceHub makes it, no-caller in
+  onSchedule, an undeclared app); tests/unit/switchboard.test.ts (an app on connections).
 
 ### Webhooks
 
@@ -1151,6 +1207,8 @@ These run in CI under `wrangler dev`, against a mock accounts issuer.
 - network `none` can't fetch, and an allowlist blocks other hosts and plain
   http;
 - RPC can't call platform or lifecycle methods;
+- (`tests/cloud/connections.spec.ts`) no app code reads a connection's key or token; a key goes to its own
+  connection's host only; one app's connection is no other app's, file's or person's; a removed one stops at once;
 - (`tests/cloud/platform.spec.ts`) profiles carry names and avatars and
   never an email; a CLI gets an app token only for a valid accounts token
   of this audience, a browser gets none and can't use one; a schedule

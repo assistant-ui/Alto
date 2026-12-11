@@ -11,6 +11,7 @@
 import { META, req, store } from "./db";
 import { setLimit } from "./ai-budget";
 import type { SpendLimit } from "./ai-spend";
+import { connectionsOf, type ConnectionsInfo, type GithubInfo } from "./swbn/manifest";
 
 export type Capability = "ai" | "microphone" | "github";
 export type Grant = "granted" | "denied";
@@ -110,7 +111,7 @@ const changed = () => promptListeners.forEach((fn) => fn());
  * now and asks again next time.
  */
 export function requestPermission(
-  app: { bundleId: string; name: string; icon?: string; key: string; github?: { scopes: string[] } },
+  app: { bundleId: string; name: string; icon?: string; key: string; connections?: ConnectionsInfo; github?: GithubInfo },
   cap: Capability,
 ): Promise<boolean> {
   const did = app.bundleId;
@@ -120,16 +121,17 @@ export function requestPermission(
   const p = (async () => {
     const grant = (await grantsOf(did))[cap];
     if (grant) return grant === "granted";
-    // GitHub's decisions live in the account (src/lib/github-account.ts): one made on another device holds here too.
+    // GitHub's decisions live in the account (src/lib/connections-account.ts): one made on another device holds here too.
     if (cap === "github") {
-      const known = await (await import("./github-account")).accountGithubGrant(did);
+      const known = await (await import("./connections-account")).accountGithubGrant(did);
       if (known) {
         await setGrant(did, cap, known);
         return known === "granted";
       }
     }
+    const github = connectionsOf(app)?.github;
     const [answer, limit] = await new Promise<[Grant | undefined, SpendLimit | undefined]>((resolve) => {
-      queue.push({ id: ++seq, did, appName: app.name, icon: app.icon, appKey: app.key, cap, ...(cap === "github" && app.github ? { scopes: app.github.scopes } : {}), answer: (g, l) => resolve([g, l]) });
+      queue.push({ id: ++seq, did, appName: app.name, icon: app.icon, appKey: app.key, cap, ...(cap === "github" && github ? { scopes: github.scopes } : {}), answer: (g, l) => resolve([g, l]) });
       changed();
     });
     // AI's prompt also sets the app's daily spend limit (src/lib/ai-budget.ts), first, so the grant syncs with it.

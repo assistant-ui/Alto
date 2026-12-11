@@ -13,7 +13,7 @@ await appos.permissions.query("microphone");   // "granted" | "denied" | "prompt
 await appos.permissions.request("microphone"); // asks if never asked
 ```
 
-- Capabilities: `ai`, `microphone`, `github` ([GitHub](09-github.md)). Camera, location and notifications come later the same way.
+- Capabilities: `ai`, `microphone`, `github` ([GitHub](09-github.md), one of an app's [connections](10-connections.md)). Camera, location and notifications come later the same way.
 - AI's prompt also sets the app's **spend limit**: $1, $5 or $20 a day, no limit, or a custom amount. It starts at $5/day. App info and Settings show what the app spent today and change the limit or turn AI off.
 - A granted `microphone` also lets the app's frame call `getUserMedia` itself, from its next launch. `appos.voice` needs no such delegation.
 - A public URL to one of the app's files (its webhook URL, git at its address, a URL it signs) is a permission too, asked of the file's owner for that file and closed in App info or Files: [Open a file to the web](04-cloud.md#open-a-file-to-the-web). Off by default.
