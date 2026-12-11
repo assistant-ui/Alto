@@ -5,6 +5,7 @@
 // He still reviews the change himself; this page is where his hunches meet the agent's. Quiet like the rest: one tap
 // records an answer, nothing moves on its own.
 import { Button, cn, Input } from "appos-ui";
+import { LineCounts } from "appos-ui/diff";
 import { useEffect, useState } from "react";
 import type { Answer, Evidence, Hunch, Miss, PrincipleTrust, Review, ReviewSummary, Trust } from "../backend/src/reviews";
 import { inline } from "./markdown";
@@ -232,7 +233,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
 
   const answerOf = new Map(answers.map((a) => [a.hunch, a]));
   const judged = r.hunches.filter((h) => answerOf.has(h.id)).length;
-  const size = s.additions !== undefined || s.deletions !== undefined ? `+${(s.additions ?? 0).toLocaleString("en-US")} −${(s.deletions ?? 0).toLocaleString("en-US")}${s.files !== undefined ? ` in ${plural(s.files, "file")}` : ""}` : "";
+  const sized = s.additions !== undefined || s.deletions !== undefined;
   const philosophy = r.philosophy.version ? `version ${r.philosophy.version}` : `its proposal #${r.philosophy.proposal}`;
 
   function noteField(h: Hunch, said: Answer | undefined) {
@@ -376,7 +377,16 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
             {s.title}
           </a>
         </h2>
-        <p className="text-meta text-muted-foreground">{[s.author && `${s.author}${s.agent ? " (an agent)" : ""}`, s.state, size].filter(Boolean).join(" · ")}</p>
+        <p className="text-meta text-muted-foreground">
+          {[s.author && `${s.author}${s.agent ? " (an agent)" : ""}`, s.state].filter(Boolean).join(" · ")}
+          {sized && (
+            <>
+              {s.author || s.state ? " · " : ""}
+              <LineCounts add={s.additions ?? 0} del={s.deletions ?? 0} />
+              {s.files !== undefined ? ` in ${plural(s.files, "file")}` : ""}
+            </>
+          )}
+        </p>
       </header>
       {r.needsSimon.length > 0 && (
         <section className="mb-4 border-l-2 border-brand/60 pl-3.5">

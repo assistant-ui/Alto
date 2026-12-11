@@ -14,6 +14,28 @@ the app loads, since a frame's `allow` is set when it navigates. The browser ask
 app serves as files, and still leaves out a project folder's installs. It follows no symlink out of the folder, and it
 keeps TypeScript's `lib.*.d.ts` files, which an editor in the app reads, while leaving out other declarations.
 
+## 0.0.5
+
+### Breaking: `<AppOSApp>` moves to `@assistant-ui/appos/react` (AUI-825)
+
+`import { AppOSApp, type AppOSAppProps } from "@assistant-ui/appos/react"`. Everything else stays in
+`@assistant-ui/appos`, which now loads no React: a site that uses `embedApp` or `loadBundle` without React builds
+without installing it. In 0.0.4 the entry imported `react` at its top, so a bundler failed on it (Vite:
+`MISSING_EXPORT`) unless React was installed, though React is an optional peer.
+
+### The Next.js adapter packs the build (AUI-825)
+
+`@assistant-ui/appos/next` now packs the `.next/appos/` folder it writes into an unsigned `.wbn` after `next build`, as
+`appos()` does for `vite build`: `app.wbn` in the app's folder, or the path in `APPOS_OUT` (relative to that folder,
+`[hash]` as in `pack()`). An app no longer needs its own script calling `pack()`.
+
+### esbuild is an optional peer (AUI-825)
+
+Only the Next.js adapter uses esbuild, so it is no longer a dependency: installing `@assistant-ui/appos` runs no install
+script, and pnpm 10+ no longer stops a fresh install to ask about esbuild's. A Next.js app adds `esbuild` to its
+devDependencies; without it the adapter says so. esbuild works without its install script (with pnpm,
+`allowBuilds: { esbuild: false }`).
+
 ## 0.0.4
 
 ### Breaking: `appos.ai.stream()` is gone; `appos.LanguageModel` is the Prompt API (AUI-799)
