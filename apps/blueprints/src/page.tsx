@@ -153,7 +153,7 @@ export function Screen({ header, foot, children }: { header: ReactNode; foot?: R
 /**
  * Tells appOS what is selected in a screen's text as it changes (appos.setSelection), for the composer at the foot: the
  * words, the screen's own address (`/b/writing?p=14`: the blueprint, the change in front) and the lines of its text they
- * are on. A blueprint read whole numbers its source's lines, a diff its new text's (markdown.tsx, diffview.tsx:
+ * are on. A blueprint read whole numbers its source's lines, a diff its new text's (markdown.tsx, appos-ui/diff's DiffRows:
  * data-line, data-last). Anything else selected, or nothing, is null.
  */
 export function reportSelection() {
