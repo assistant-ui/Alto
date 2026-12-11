@@ -33,11 +33,17 @@
 //   symbol, and not a bare URL origin.
 // - Dynamic pages, server actions, middleware and image optimization have no
 //   server here: the build warns, and `next/image` is built unoptimized.
-import { build, type Loader, type Plugin } from "esbuild";
+// - The folder is then packed into an unsigned .wbn, as appos() packs a Vite
+//   build: `app.wbn` in the project folder, or the path APPOS_OUT names
+//   (relative to it; "[hash]" works as in pack()).
+// - The bundling runs on esbuild, an optional peer of @assistant-ui/appos:
+//   only this adapter needs it, so the app installs it (esbuild()).
+import type { Loader, Plugin } from "esbuild";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, join, relative, sep } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { pack } from "../pack.ts";
 import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 
 // The adapter runs from dist/next.js (its runtime files are dist/next-*.js),
@@ -105,6 +111,24 @@ const nextShims: Plugin = {
     b.onLoad({ filter: /.*/, namespace: "appos-empty" }, () => ({ contents: "", loader: "js" }));
   },
 };
+
+/**
+ * esbuild, loaded when a build needs it: it is an optional peer, so a site that only embeds apps doesn't install it
+ * (or its install script, which pnpm 10+ asks to approve).
+ */
+async function esbuild(): Promise<typeof import("esbuild")> {
+  try {
+    return await import("esbuild");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND" || !(e as Error).message.includes("'esbuild'")) throw e;
+    throw new Error(
+      "appOS's Next.js adapter bundles the app with esbuild, which isn't installed. Add it to the app's devDependencies " +
+        "(npm install -D esbuild). esbuild runs without its install script, so with pnpm you can skip it: " +
+        "allowBuilds: { esbuild: false } in pnpm-workspace.yaml.",
+      { cause: e },
+    );
+  }
+}
 
 /** What the adapter uses of @assistant-ui/x-generative-compiler. */
 interface GenerativeCompiler {
@@ -250,6 +274,7 @@ function declareServer(out: string, routes: string[]): void {
 
 export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes: string[]; warnings: string[] }> {
   const { outputs, projectDir } = ctx;
+  const { build } = await esbuild();
   const out = join(ctx.distDir, "appos");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -524,8 +549,10 @@ const adapter = {
   async onBuildComplete(ctx: BuildContext) {
     const { out, routes, warnings } = await writeApp(ctx);
     for (const w of warnings) console.warn(`appOS: ${w}`);
-    const where = relative(process.cwd(), out) || out;
-    console.log(`appOS: wrote ${where}${routes.length ? ` with route handlers ${routes.join(", ")}` : ""}`);
+    const where = (path: string) => relative(process.cwd(), path) || path;
+    console.log(`appOS: wrote ${where(out)}${routes.length ? ` with route handlers ${routes.join(", ")}` : ""}`);
+    const packed = await pack({ dir: out, out: resolve(ctx.projectDir, process.env.APPOS_OUT || "app.wbn") });
+    console.log(`appOS: packed ${where(out)} into ${where(packed.out)} (${packed.files} files, ${Math.round(packed.size / 1024)} KB)`);
   },
 };
 
