@@ -43,6 +43,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { defaultManifest } from "../default-manifest.ts";
 import { pack } from "../pack.ts";
 import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 
@@ -444,10 +445,7 @@ export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes
   // appOS reads the app's name and icons from its manifest (app/manifest.ts).
   if (!existsSync(join(out, "manifest.webmanifest")) && !existsSync(join(out, "manifest.json"))) {
     const index = existsSync(join(out, "index.html")) ? readFileSync(join(out, "index.html"), "utf8") : "";
-    const title = /<title>([^<]*)<\/title>/i.exec(index)?.[1];
-    const pkg = join(projectDir, "package.json");
-    const name = title || (existsSync(pkg) ? JSON.parse(readFileSync(pkg, "utf8")).name : undefined) || "Next.js app";
-    writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify({ name, start_url: "/" }, null, 2) + "\n");
+    writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify(defaultManifest(projectDir, index, "Next.js app"), null, 2) + "\n");
   }
   if (routes.length) declareServer(out, routes.map((r) => r.pathname));
 

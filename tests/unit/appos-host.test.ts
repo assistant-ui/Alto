@@ -360,4 +360,64 @@ describe("the Vite plugin", () => {
     }
     expect(existsSync(join(dev, "app.wbn"))).toBe(false);
   });
+
+  it("writes, links and serves a manifest for an app whose source has none, named for its <title> or package.json", async () => {
+    const { readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { Bundle } = await import("wbn");
+    const { build, createServer } = await import("vite");
+    const { appos } = await import("../../packages/appos-host/src/vite");
+    const { readManifest } = await import("../../src/lib/swbn/manifest");
+    const root = await app();
+    rmSync(join(root, "public", "manifest.webmanifest"));
+    writeFileSync(join(root, "index.html"), '<!doctype html><title> Tom &amp; Jerry </title><script type="module" src="/main.ts"></script>');
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(JSON.parse(readFileSync(join(root, "dist", "manifest.webmanifest"), "utf8"))).toEqual({ name: "Tom & Jerry", start_url: "/" });
+    expect(readFileSync(join(root, "dist", "index.html"), "utf8")).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+    const wbn = readFileSync(join(root, "app.wbn"));
+    expect(new Bundle(wbn).urls).toContain("/manifest.webmanifest");
+    expect(readManifest(wbn).did).toBeUndefined();
+
+    // No <title>: the package's name, without its scope.
+    writeFileSync(join(root, "index.html"), '<!doctype html><script type="module" src="/main.ts"></script>');
+    writeFileSync(join(root, "package.json"), '{"name":"@acme/todo"}');
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(JSON.parse(readFileSync(join(root, "dist", "manifest.webmanifest"), "utf8")).name).toBe("todo");
+
+    const server = await createServer({ root, configFile: false, logLevel: "silent", server: { port: 0 }, plugins: [appos()] });
+    try {
+      await server.listen();
+      const base = server.resolvedUrls!.local[0];
+      expect(await (await fetch(new URL("manifest.webmanifest", base))).json()).toEqual({ name: "todo", start_url: "/" });
+      expect(await (await fetch(base)).text()).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("keeps the app's own manifest, from public/ or linked from index.html, and writes none", async () => {
+    const { existsSync, readFileSync, renameSync, writeFileSync } = await import("node:fs");
+    const { build } = await import("vite");
+    const { appos } = await import("../../packages/appos-host/src/vite");
+    const root = await app();
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(readFileSync(join(root, "dist", "manifest.webmanifest"), "utf8")).toBe('{"name":"Vite app"}');
+
+    const linked = await app();
+    renameSync(join(linked, "public", "manifest.webmanifest"), join(linked, "public", "site.json"));
+    writeFileSync(join(linked, "index.html"), '<!doctype html><link rel="manifest" href="/site.json"><script type="module" src="/main.ts"></script>');
+    await build({ root: linked, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(existsSync(join(linked, "dist", "manifest.webmanifest"))).toBe(false);
+    expect(readFileSync(join(linked, "dist", "index.html"), "utf8").match(/rel="manifest"/g)).toHaveLength(1);
+  });
+
+  it("writes, serves and links no manifest with manifest: false", async () => {
+    const { existsSync, readFileSync, rmSync } = await import("node:fs");
+    const { build } = await import("vite");
+    const { appos } = await import("../../packages/appos-host/src/vite");
+    const root = await app();
+    rmSync(join(root, "public", "manifest.webmanifest"));
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos({ manifest: false })] });
+    expect(existsSync(join(root, "dist", "manifest.webmanifest"))).toBe(false);
+    expect(readFileSync(join(root, "dist", "index.html"), "utf8")).not.toContain('rel="manifest"');
+  });
 });

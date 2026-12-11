@@ -65,8 +65,14 @@ storage, on every change; use a stable name if the app keeps data.
 
 A Vite app can pack itself instead: `appos()` from `@assistant-ui/appos/vite`
 packs what `vite build` writes (`build.outDir`) into `out`, relative to the
-app's Vite root (default `app.wbn`, `[hash]` as above). `vite` dev is
-untouched.
+app's Vite root (default `app.wbn`, `[hash]` as above). appOS requires a web
+app manifest: an app whose source has none (no `<link rel="manifest">` in
+`index.html`, no `manifest.webmanifest` or `manifest.json` in `public/`) gets
+a `manifest.webmanifest` named for the page's `<title>`, else `package.json`'s
+`name` (without its scope), with `start_url` `/`; the build writes it, `vite`
+dev serves it, and `index.html` links it. With no icon in it, appOS uses the
+page's `<link rel="icon">` or `/favicon.*`. An app's own manifest or link
+always wins; `appos({ manifest: false })` writes none.
 
 ```ts
 // examples/assistant/vite.config.ts

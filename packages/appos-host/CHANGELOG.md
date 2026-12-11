@@ -1,5 +1,16 @@
 # @assistant-ui/appos
 
+## 0.0.6
+
+### `appos()` writes a manifest for an app without one (AUI-843)
+
+appOS requires a web app manifest. A Vite app whose source has none (no `<link rel="manifest">` in `index.html`, no
+`manifest.webmanifest` or `manifest.json` in `public/`) no longer needs one: `appos()` writes `manifest.webmanifest`
+into the build, serves it in `vite` dev, and links it from `index.html`. It is named for the page's `<title>`, else
+`package.json`'s `name` without its scope, and starts at `/`. An app's own manifest or link always wins.
+`appos({ manifest: false })` writes none. The Next.js adapter's manifest for an app without one is named the same way
+(a `<title>` with `&amp;` now reads `&`, and a package name loses its scope).
+
 ## 0.0.5
 
 ### Breaking: `<AppOSApp>` moves to `@assistant-ui/appos/react` (AUI-825)
