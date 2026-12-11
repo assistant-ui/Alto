@@ -393,7 +393,7 @@ describe("the Vite plugin", () => {
     await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
     expect(JSON.parse(readFileSync(join(root, "node_modules/.appos/dist", "manifest.webmanifest"), "utf8")).name).toBe("todo");
 
-    const server = await createServer({ root, configFile: false, logLevel: "silent", server: { port: 0 }, plugins: [appos()] });
+    const server = await createServer({ root, configFile: false, logLevel: "silent", server: { port: 0, host: "127.0.0.1" }, plugins: [appos()] });
     try {
       await server.listen();
       const base = server.resolvedUrls!.local[0];
