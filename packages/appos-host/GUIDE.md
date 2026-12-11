@@ -7,7 +7,8 @@ default permissions. The app needs no changes. It calls `appos.LanguageModel` (o
 `apposModel()` from `appos-client/ai-sdk`) exactly as it does inside appOS.
 
 ```tsx
-import { AppOSApp, aiGateway } from "@assistant-ui/appos";
+import { aiGateway } from "@assistant-ui/appos";
+import { AppOSApp } from "@assistant-ui/appos/react";
 
 <AppOSApp
   src="/apps/article-assistant.wbn"
@@ -76,6 +77,24 @@ import { defineConfig } from "vite";
 export default defineConfig({ plugins: [react(), appos({ out: "../../public/apps/assistant.wbn" })] });
 ```
 
+A Next.js app (16.2+) packs itself with the adapter in `@assistant-ui/appos/next`:
+`next build` writes the app as an appOS app in `.next/appos/` and packs it into
+`app.wbn` in the app's folder, or the path `APPOS_OUT` names (relative to that
+folder, `[hash]` as above). The adapter bundles with esbuild, an optional
+peer: add `esbuild` to the app's devDependencies (with pnpm,
+`allowBuilds: { esbuild: false }` skips its install script, which it doesn't
+need). Details: docs/nextjs.md in the appOS repo.
+
+```ts
+// next.config.ts
+const config = { adapterPath: import.meta.resolve("@assistant-ui/appos/next") };
+export default config;
+```
+
+```sh
+APPOS_OUT=../public/apps/nextjs.wbn next build
+```
+
 ## Install
 
 Published on npm as `@assistant-ui/appos` (`.github/workflows/npm-publish.yml` publishes a
@@ -128,6 +147,9 @@ or `sandbox` reloads the app):
 | `className`, `style`, `title` | the wrapper and the frame |
 
 Without React: `embedApp(iframe, options)` returns `{ update(options), destroy() }`.
+`<AppOSApp>` is its own entry, `@assistant-ui/appos/react`, so nothing a site
+imports from `@assistant-ui/appos` loads React: a site without it installs
+none.
 
 `AiService = ({ options, model, signal }) => AsyncIterable<part> | ReadableStream<part>`.
 `options` are AI SDK `LanguageModelV4` call options, already filtered;
