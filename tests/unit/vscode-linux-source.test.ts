@@ -1,7 +1,14 @@
 // The terminal's Linux source (apps/vscode/linux-source.ts): the bundle's SOURCE.md names the source for the unkernel
 // that's installed, where it's published, and carries the GPL-2.0 written offer.
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import { checkUnkernel, SOURCE_URL, sourceOffer, UNKERNEL_VERSION } from "../../apps/vscode/linux-source";
+
+/** This file's folder in TMPDIR, gone after its tests (scripts/own-tmpdir.mjs). */
+const scratch = mkdtempSync(join(tmpdir(), "vscode-linux-source-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe("the Linux source offer", () => {
   it("is for the unkernel the app installs", () => {
@@ -19,11 +26,9 @@ describe("the Linux source offer", () => {
 
 describe("the distro image's GPL packages", () => {
   it("are the ones packages.txt lists under a GPL, each with the aports commit it was built from", async () => {
-    const { mkdtempSync, writeFileSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
+    const { writeFileSync } = await import("node:fs");
     const { gplPackages } = await import("../../apps/vscode/linux-source");
-    const list = join(mkdtempSync(join(tmpdir(), "vscode-packages-")), "packages.txt");
+    const list = join(scratch, "packages.txt");
     writeFileSync(list, "# vscode-3.24.4-x: package version origin aports-commit license\ngit 2.54.1-r0 git abc GPL-2.0-only\nmusl 1.2.5-r9 musl def MIT\nlibgcc 15.2.0-r2 gcc fed GPL-2.0-or-later AND LGPL-2.1-or-later\n");
     expect(gplPackages(list)).toEqual([
       { name: "git", version: "2.54.1-r0", origin: "git", commit: "abc", license: "GPL-2.0-only" },
