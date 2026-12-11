@@ -1,16 +1,20 @@
 // appos-client/linux's source offer (packages/appos-client/src/linux/source.ts) and its Vite plugin (vite.ts): an app's
 // SOURCE.md names the source for the unkernel that's installed and its distro image's GPL packages, where they're
 // published, and carries the GPL-2.0 written offer; the build puts it in linux/ with the kernel and its licenses.
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { checkUnkernel, gplPackages, readConfig, sourceOffer, UNKERNEL_VERSION } from "../../packages/appos-client/src/linux/source";
 import { linux } from "../../packages/appos-client/src/linux/vite";
 
+/** This file's folder in TMPDIR, gone after its tests (scripts/own-tmpdir.mjs). */
+const scratch = mkdtempSync(join(tmpdir(), "appos-linux-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
 /** An app folder with a linux.json and, given `packages`, the image build's package list. */
 function app(packages?: string) {
-  const dir = mkdtempSync(join(tmpdir(), "appos-linux-"));
+  const dir = mkdtempSync(join(scratch, "app-"));
   writeFileSync(join(dir, "linux.json"), JSON.stringify({ name: "demo", packages: ["git"], sourceUrl: "https://host.example/demo/linux-source/" }));
   if (packages) writeFileSync(join(dir, "linux-packages.txt"), packages);
   return join(dir, "linux.json");
@@ -47,7 +51,7 @@ describe("an app's Linux source offer", () => {
 
 describe("appos-client/linux/vite", () => {
   it("puts the kernel, its licenses and the app's SOURCE.md in the build's linux/", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "appos-linux-out-"));
+    const outDir = mkdtempSync(join(scratch, "out-"));
     const [, build] = linux(app());
     (build.configResolved as (c: unknown) => void)({ build: { outDir } });
     await (build.closeBundle as () => Promise<void>)();
