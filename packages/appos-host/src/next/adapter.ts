@@ -34,7 +34,7 @@
 // - Dynamic pages, server actions, middleware and image optimization have no
 //   server here: the build warns, and `next/image` is built unoptimized.
 // - The folder is then packed into an unsigned .wbn, as appos() packs a Vite
-//   build: `app.wbn` in the project folder, or the path APPOS_OUT names
+//   build: `dist/app.wbn` in the project folder, or the path APPOS_OUT names
 //   (relative to it; "[hash]" works as in pack()).
 // - The bundling runs on esbuild, an optional peer of @assistant-ui/appos:
 //   only this adapter needs it, so the app installs it (esbuild()).
@@ -563,7 +563,7 @@ const adapter = {
     for (const w of warnings) console.warn(`appOS: ${w}`);
     const where = (path: string) => relative(process.cwd(), path) || path;
     console.log(`appOS: wrote ${where(out)}${routes.length ? ` with route handlers ${routes.join(", ")}` : ""}`);
-    const packed = await pack({ dir: out, out: resolve(ctx.projectDir, process.env.APPOS_OUT || "app.wbn") });
+    const packed = await pack({ dir: out, out: resolve(ctx.projectDir, process.env.APPOS_OUT || "dist/app.wbn") });
     console.log(`appOS: packed ${where(out)} into ${where(packed.out)} (${packed.files} files, ${Math.round(packed.size / 1024)} KB)`);
   },
 };

@@ -64,8 +64,9 @@ skips it). A content-hashed name gives the app a new identity, and new
 storage, on every change; use a stable name if the app keeps data.
 
 A Vite app can pack itself instead: `appos()` from `@assistant-ui/appos/vite`
-packs what `vite build` writes (`build.outDir`) into `out`, relative to the
-app's Vite root (default `app.wbn`, `[hash]` as above). appOS requires a web
+has `vite build` write the app into `node_modules/.appos/dist/` and packs it
+into `out`, relative to the app's Vite root (default `dist/app.wbn`, in
+`build.outDir`, `[hash]` as above): `dist/` holds only the bundle. appOS requires a web
 app manifest, which it finds as the web does, by `index.html`'s
 `<link rel="manifest">`. When the page links none, `appos()` adds the link: to
 `public/manifest.webmanifest` or `public/manifest.json`, or, with neither, to
@@ -86,7 +87,7 @@ export default defineConfig({ plugins: [react(), appos({ out: "../../public/apps
 
 A Next.js app (16.2+) packs itself with the adapter in `@assistant-ui/appos/next`:
 `next build` writes the app as an appOS app in `.next/appos/` and packs it into
-`app.wbn` in the app's folder, or the path `APPOS_OUT` names (relative to that
+`dist/app.wbn` in the app's folder, or the path `APPOS_OUT` names (relative to that
 folder, `[hash]` as above). The adapter bundles with esbuild, an optional
 peer: add `esbuild` to the app's devDependencies (with pnpm,
 `allowBuilds: { esbuild: false }` skips its install script, which it doesn't

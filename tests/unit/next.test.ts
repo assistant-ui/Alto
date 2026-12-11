@@ -574,7 +574,7 @@ describe.each(["--webpack", "--turbopack"])("next build %s with appOS's adapter"
     expect(name).toMatch(/^app\.[0-9a-f]{12}\.wbn$/);
     expect(new Bundle(readFileSync(join(root, "packed", name))).urls).toEqual(expect.arrayContaining(["/index.html", "/_appos/server.js", "/hello.txt"]));
     expect(warnings).toContainEqual(expect.stringMatching(new RegExp(`^packed \\.next/appos into \\.\\./packed/${name.replace(/\./g, "\\.")} \\(`)));
-    expect(existsSync(join(root, "web/app.wbn"))).toBe(false);
+    expect(existsSync(join(root, "web/dist/app.wbn"))).toBe(false);
   });
 
   it("keeps a .env value out of server.js when next.config env copies it under another name, and lists that name as server env", () => {
@@ -858,11 +858,11 @@ describe.each([
     ]);
   });
 
-  it("packs .next/appos/ into app.wbn in the app's folder, as appos() packs a Vite build", async () => {
+  it("packs .next/appos/ into dist/app.wbn in the app's folder, as appos() packs a Vite build", async () => {
     const { Bundle } = await import("wbn");
-    const urls = new Bundle(readFileSync(join(root, "app.wbn"))).urls;
+    const urls = new Bundle(readFileSync(join(root, "dist/app.wbn"))).urls;
     expect(urls).toEqual(expect.arrayContaining(["/index.html", "/_appos/next.js", "/_appos/server.js", "/manifest.webmanifest"]));
-    expect(output).toMatch(/^appOS: packed \.next\/appos into app\.wbn \(\d+ files, \d+ KB\)$/m);
+    expect(output).toMatch(/^appOS: packed \.next\/appos into dist\/app\.wbn \(\d+ files, \d+ KB\)$/m);
   });
 });
 

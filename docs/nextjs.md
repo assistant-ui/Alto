@@ -12,7 +12,7 @@ NEXT_ADAPTER_PATH=packages/appos-host/dist/next.js next build   # writes .next/a
 ```
 
 - `next dev`, `next build` and Vercel deploys stay as they are. The adapter is only set for the appOS build.
-- After writing `.next/appos/`, the adapter packs it into an unsigned `.wbn`, as `appos()` packs a Vite build: `app.wbn` in the app's folder, or the path `APPOS_OUT` names, relative to that folder (`[hash]` works as in `pack()`). `appos pack` sets it to `.next/app.wbn` and packs the folder itself.
+- After writing `.next/appos/`, the adapter packs it into an unsigned `.wbn`, as `appos()` packs a Vite build: `dist/app.wbn` in the app's folder (the only file there), or the path `APPOS_OUT` names, relative to that folder (`[hash]` works as in `pack()`). `appos pack` sets it to `.next/app.wbn` and packs the folder itself.
 - The adapter bundles with esbuild, an optional peer of `@assistant-ui/appos`: a Next.js app adds it to its devDependencies (a site that only embeds apps doesn't need it). esbuild runs without its install script, so with pnpm 10+ the app can skip it (`allowBuilds: { esbuild: false }`) instead of approving it.
 - Code: `packages/appos-host/src/next/` (`appos-host/next`), the sandbox's service worker (`sandbox/src/sw.ts`), the cloud's `cloud/ai.ts` and `cloud/secrets.ts`. Example: `examples/next-hello`.
 - Tests: `tests/e2e/next.spec.ts` (no cloud: an embed), `tests/cloud/next.spec.ts` (signed in, through the cloud), `tests/cloud/api.spec.ts` ("an app server"), `tests/unit/next-cloud.test.ts`.

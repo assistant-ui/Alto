@@ -5,22 +5,34 @@
 //   import { appos } from "@assistant-ui/appos/vite";
 //   export default defineConfig({ plugins: [react(), appos({ out: "../public/apps/assistant.wbn" })] });
 //
-// `vite build` then writes its output folder as usual and packs it. appOS
-// reads an app's manifest only where its index.html links it (<link
-// rel="manifest">). A page that links none gets a link: to public/'s
+// `vite build` then writes the app into node_modules/.appos/dist/ and packs
+// it into build.outDir/app.wbn (dist/app.wbn), so dist/ holds only the
+// bundle. appOS finds an app's manifest by its index.html's <link
+// rel="manifest">. A page that links none gets a link: to public/'s
 // manifest.webmanifest or manifest.json, else to a manifest.webmanifest the
 // build writes and `vite` (dev) serves (default-manifest.ts says what it
 // holds). Imports carry .ts so Node can run this file with type stripping.
-import { existsSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Plugin, ResolvedConfig } from "vite";
 import { defaultManifest, linksManifest } from "./default-manifest.ts";
 import { pack } from "./pack.ts";
 
+/** Where `vite build` writes the app before it is packed, relative to the Vite root. */
+const STAGE = "node_modules/.appos/dist";
+
+/** Whether `path` is strictly inside `dir`. */
+const inside = (dir: string, path: string) => {
+  const r = relative(dir, path);
+  return r !== "" && !r.startsWith("..") && !isAbsolute(r);
+};
+
 export interface AppOSPluginOptions {
   /**
-   * Where to write the .wbn, relative to the Vite root (default "app.wbn"). "[hash]" in the name becomes the first
-   * 12 hex digits of its SHA-256.
+   * Where to write the .wbn, relative to the Vite root (default "app.wbn" in `build.outDir`, so "dist/app.wbn").
+   * "[hash]" in the name becomes the first 12 hex digits of its SHA-256. Vite's unpacked build goes to
+   * node_modules/.appos/dist/, and `build.outDir` holds only the bundle: a build empties it first, as Vite does, when
+   * `out` is inside it and it is inside the root.
    */
   out?: string;
   /**
@@ -34,11 +46,15 @@ export interface AppOSPluginOptions {
 }
 
 /**
- * Packs `build.outDir` into `out` once `vite build` has written it, and links (and, for an app without one, writes) a
+ * Builds the app into node_modules/.appos/dist/ and packs it into `out` (in `build.outDir`) once `vite build` has
+ * written it, and links (and, for an app without one, writes) a
  * web app manifest when index.html links none.
  */
-export function appos({ out = "app.wbn", manifest: writeManifest = true }: AppOSPluginOptions = {}): Plugin {
+export function appos({ out, manifest: writeManifest = true }: AppOSPluginOptions = {}): Plugin {
   let config: ResolvedConfig;
+  // The app's build.outDir, which holds only the bundle; Vite's own build goes to STAGE.
+  let bundleDir = "dist";
+  let emptyBundleDir: boolean | null | undefined;
   // Set once the build wrote its output. closeBundle also runs after a failed build, without the error (Vite 8), and
   // packing there would hide the build's own error behind a missing folder.
   let written = false;
@@ -60,6 +76,12 @@ export function appos({ out = "app.wbn", manifest: writeManifest = true }: AppOS
     name: "appos",
     // The bundle is the app's page and what it loads: a server-side (SSR) build of the same config isn't packed.
     applyToEnvironment: (environment) => environment.config.consumer === "client",
+    configEnvironment(name, env, { command }) {
+      if (command !== "build" || name !== "client") return;
+      bundleDir = env.build?.outDir ?? "dist";
+      emptyBundleDir = env.build?.emptyOutDir;
+      return { build: { outDir: STAGE, emptyOutDir: true } };
+    },
     configResolved(resolved) {
       config = resolved;
     },
@@ -97,9 +119,14 @@ export function appos({ out = "app.wbn", manifest: writeManifest = true }: AppOS
     },
     async closeBundle() {
       if (!written || config.command !== "build") return;
-      const outDir = resolve(config.root, config.build.outDir);
-      const r = await pack({ dir: outDir, out: resolve(config.root, out) });
-      config.logger.info(`appos: packed ${relative(config.root, outDir) || "."} into ${relative(config.root, r.out)} (${r.files} files, ${Math.round(r.size / 1024)} KB)`);
+      const { root } = config;
+      const outDir = resolve(root, this.environment.config.build.outDir);
+      const dir = resolve(root, bundleDir);
+      const target = resolve(root, out ?? join(bundleDir, "app.wbn"));
+      // As Vite empties build.outDir: only a folder inside the root, and only when the bundle goes there.
+      if (inside(dir, target) && inside(root, dir) && emptyBundleDir !== false) rmSync(dir, { recursive: true, force: true });
+      const r = await pack({ dir: outDir, out: target });
+      config.logger.info(`appos: packed ${relative(root, outDir) || "."} into ${relative(root, r.out)} (${r.files} files, ${Math.round(r.size / 1024)} KB)`);
     },
   };
 }
