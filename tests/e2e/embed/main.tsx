@@ -7,11 +7,11 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AiError,
-  AppOSApp,
   type AiService,
   type ColorSchemePreference,
   type PermissionState,
 } from "../../../packages/appos-host/src/index";
+import { AppOSApp } from "../../../packages/appos-host/src/react";
 
 const q = new URLSearchParams(location.search);
 const mode = q.get("ai") ?? "echo";

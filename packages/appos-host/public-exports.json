@@ -8,8 +8,6 @@
       "AiRequest",
       "AiService",
       "AiStreamPart",
-      "AppOSApp",
-      "AppOSAppProps",
       "Capability",
       "ColorScheme",
       "ColorSchemePreference",
@@ -28,6 +26,10 @@
       "aiGateway",
       "embedApp",
       "loadBundle"
+    ],
+    "./react": [
+      "AppOSApp",
+      "AppOSAppProps"
     ],
     "./server": [
       "AiError",

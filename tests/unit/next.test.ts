@@ -2,7 +2,7 @@
 // handlers (docs/nextjs.md). "next build with appOS's adapter" runs a real
 // `next build`; the packed app runs in tests/e2e/next.spec.ts.
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -556,6 +556,8 @@ describe.each(["--webpack", "--turbopack"])("next build %s with appOS's adapter"
         NEXT_TELEMETRY_DISABLED: "1",
         SHELL_SECRET: values.shell,
         NEXT_ADAPTER_PATH: join(import.meta.dirname, "../../packages/appos-host/src/next/adapter.ts"),
+        // Relative to the app's folder, root/web.
+        APPOS_OUT: "../packed/app.[hash].wbn",
       },
     });
     expect(built.status, built.stdout + built.stderr).toBe(0);
@@ -565,6 +567,15 @@ describe.each(["--webpack", "--turbopack"])("next build %s with appOS's adapter"
     server = readFileSync(join(root, "server.mjs"), "utf8");
   }, 180_000);
   afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it("packs .next/appos/ into the .wbn APPOS_OUT names, relative to the app's folder, with [hash] in the name", async () => {
+    const { Bundle } = await import("wbn");
+    const [name] = readdirSync(join(root, "packed"));
+    expect(name).toMatch(/^app\.[0-9a-f]{12}\.wbn$/);
+    expect(new Bundle(readFileSync(join(root, "packed", name))).urls).toEqual(expect.arrayContaining(["/index.html", "/_appos/server.js", "/hello.txt"]));
+    expect(warnings).toContainEqual(expect.stringMatching(new RegExp(`^packed \\.next/appos into \\.\\./packed/${name.replace(/\./g, "\\.")} \\(`)));
+    expect(existsSync(join(root, "web/app.wbn"))).toBe(false);
+  });
 
   it("keeps a .env value out of server.js when next.config env copies it under another name, and lists that name as server env", () => {
     expect(server).not.toContain(values.dbPassword);
@@ -839,10 +850,17 @@ describe.each([
 
   it("warns of nothing but its server env names", () => {
     expect(readFileSync(join(root, ".next/appos/index.html"), "utf8")).toContain("<h1>Next Hello</h1>");
-    const warnings = output.split("\n").flatMap((l) => (l.startsWith("appOS: ") && !l.startsWith("appOS: wrote ") ? [l.slice(7)] : []));
+    const warnings = output.split("\n").flatMap((l) => (l.startsWith("appOS: ") && !/^appOS: (wrote|packed) /.test(l) ? [l.slice(7)] : []));
     expect(warnings).toEqual([
       "server env APP_NAME, APP_ENV, DB_HOST, SITE_URL, API_URL, AWS_REGION: route handlers read them at request time. Set them for the app's cloud server with `appos secrets <dir> --key <keyfile>`; without the cloud, route handlers run in the page without them.",
     ]);
+  });
+
+  it("packs .next/appos/ into app.wbn in the app's folder, as appos() packs a Vite build", async () => {
+    const { Bundle } = await import("wbn");
+    const urls = new Bundle(readFileSync(join(root, "app.wbn"))).urls;
+    expect(urls).toEqual(expect.arrayContaining(["/index.html", "/_appos/next.js", "/_appos/server.js", "/manifest.webmanifest"]));
+    expect(output).toMatch(/^appOS: packed \.next\/appos into app\.wbn \(\d+ files, \d+ KB\)$/m);
   });
 });
 
