@@ -312,10 +312,9 @@ describe("pack", () => {
   it("keeps a build's own node_modules and TypeScript's standard library, which the VS Code app serves as files", async () => {
     const { mkdtempSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
     const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
     const { Bundle } = await import("wbn");
     const { pack } = await import("../../packages/appos-host/src/pack");
-    const dir = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    const dir = mkdtempSync(join(scratch, "pack-"));
     mkdirSync(join(dir, "node_modules"));
     mkdirSync(join(dir, "vscode/node_modules/vscode-oniguruma"), { recursive: true });
     mkdirSync(join(dir, "ts"));
@@ -338,10 +337,9 @@ describe("pack", () => {
   it("packs no install's node_modules from a project folder and follows no symlink out of the folder", async () => {
     const { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } = await import("node:fs");
     const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
     const { Bundle } = await import("wbn");
     const { pack } = await import("../../packages/appos-host/src/pack");
-    const base = mkdtempSync(join(tmpdir(), "appos-pack-"));
+    const base = mkdtempSync(join(scratch, "pack-"));
     const dir = join(base, "app");
     mkdirSync(join(dir, "backend/node_modules/dep"), { recursive: true });
     mkdirSync(join(base, "outside"));

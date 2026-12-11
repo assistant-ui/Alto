@@ -2,7 +2,7 @@
 // beside each file's change, PR style. Which boxes start open is appos-ui/diff-counts' rule (openAtFirst), as in
 // CodeStorage; a file's line diff is made when its box opens, in a task of its own, never for a closed one.
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, cn } from "appos-ui";
-import { DiffRows, lineDiff, type DiffLine } from "appos-ui/diff";
+import { DiffRows, LineCounts, lineDiff, type DiffLine } from "appos-ui/diff";
 import { collapsedBecause, isGenerated, LONG_LINES, openAtFirst, tooLargeToDiff, type Counted } from "appos-ui/diff-counts";
 import { highlight } from "appos-ui/highlight";
 import { ChevronDown, ChevronRight, FileCode, Folder, GitCommitHorizontal, GitCompare, LoaderCircle } from "lucide-react";
@@ -44,10 +44,7 @@ function Counts({ c, className }: { c: Compared; className?: string }) {
   if (c.change === "same" || c.add === undefined || c.del === undefined) return null;
   if (isBinary(c.file, c.before)) return <span className={cn("shrink-0 text-muted-foreground", className)}>binary</span>;
   return (
-    <span className={cn("shrink-0 tabular-nums", className)}>
-      {c.change !== "removed" && <span className="text-emerald-600 dark:text-emerald-400">{`+${c.add.toLocaleString("en")}`}</span>}
-      {c.change !== "added" && <span className="ml-1 text-red-600 dark:text-red-400">{`−${c.del.toLocaleString("en")}`}</span>}
-    </span>
+    <LineCounts add={c.change === "removed" ? undefined : c.add} del={c.change === "added" ? undefined : c.del} className={cn("shrink-0", className)} />
   );
 }
 
@@ -180,10 +177,7 @@ function BaseBar({ run, runs, base, fallback, baseRun, compared, onBase }: { run
             {t.uncounted > 0 ? (
               <span>{"not every file's lines could be counted"}</span>
             ) : (
-              <span className="tabular-nums">
-                {t.add > 0 && <span className="text-emerald-600 dark:text-emerald-400">{`+${t.add.toLocaleString("en")}`}</span>}
-                {t.del > 0 && <span className="ml-1 text-red-600 dark:text-red-400">{`−${t.del.toLocaleString("en")}`}</span>}
-              </span>
+              <LineCounts add={t.add > 0 ? t.add : undefined} del={t.del > 0 ? t.del : undefined} />
             )}
           </span>
         )}
