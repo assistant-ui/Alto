@@ -155,7 +155,8 @@ function build(dir) {
     if (isNext(dir, pkg)) {
       const bin = join(dir, "node_modules/.bin/next");
       const [cmd, ...args] = existsSync(bin) ? [bin, "build"] : ["npx", "next", "build"];
-      run(cmd, args, dir, { NEXT_ADAPTER_PATH: nextAdapter() });
+      // The adapter also packs the build; this CLI packs .next/appos/ itself, so that copy goes in .next/.
+      run(cmd, args, dir, { NEXT_ADAPTER_PATH: nextAdapter(), APPOS_OUT: join(dir, ".next/app.wbn") });
       return;
     }
     if (pkg.scripts?.build) {
