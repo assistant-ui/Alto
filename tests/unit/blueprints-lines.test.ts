@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { render } from "../../apps/blueprints/src/markdown";
-import { DiffView } from "../../apps/blueprints/src/diffview";
+import { DiffRows, patchLines } from "appos-ui/diff";
 import { unified } from "../../apps/blueprints/backend/src/diff";
 
 /** Each numbered element's lines, in order: "first-last". */
@@ -20,7 +20,7 @@ describe("a blueprint read whole", () => {
 
 describe("a diff", () => {
   it("numbers each row by its line in the new text; a removed one by the line after it", () => {
-    const html = renderToStaticMarkup(createElement(DiffView, { unified: unified("a\nb\nc\n", "a\nB\nc\nd\n") }));
+    const html = renderToStaticMarkup(createElement(DiffRows, { lines: patchLines(unified("a\nb\nc\n", "a\nB\nc\nd\n")) }));
     expect(lines(html)).toEqual(["1", "2", "2", "3", "4"]);
   });
 });

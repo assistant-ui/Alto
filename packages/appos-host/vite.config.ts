@@ -20,6 +20,8 @@ export default defineConfig({
     lib: {
       entry: {
         index: here("./src/index.ts"),
+        // <AppOSApp>: React stays out of index's modules, so a site without React can use embedApp.
+        react: here("./src/react.ts"),
         server: here("./src/server.ts"),
         pack: here("./src/pack.ts"),
         // The Vite plugin (Node), which packs a `vite build`'s output with pack().
