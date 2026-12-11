@@ -1,6 +1,6 @@
 // A commit's changed file as its open box shows it (main.tsx's FileDiff): its two texts read and diffed, or a sentence
 // saying why they aren't. Apart from the page, so what it reads, and when it reads nothing, can be tested.
-import { CloudError } from "appos-client";
+import { CloudError } from "@assistant-ui/appos";
 import { lineDiff, type DiffLine } from "appos-ui/diff";
 import { asText } from "./content";
 import { isSubmodule, type FileChange } from "./git";

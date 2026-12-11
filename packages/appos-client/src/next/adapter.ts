@@ -33,11 +33,19 @@
 //   symbol, and not a bare URL origin.
 // - Dynamic pages, server actions, middleware and image optimization have no
 //   server here: the build warns, and `next/image` is built unoptimized.
-import { build, type Loader, type Plugin } from "esbuild";
+// - The folder is then packed into an unsigned .wbn, as appos() packs a Vite
+//   build: `dist/app.wbn` in the project folder, or the path APPOS_OUT names
+//   (relative to it; "[hash]" works as in pack()).
+// - The bundling runs on esbuild, an optional peer of @assistant-ui/appos:
+//   only this adapter needs it, so the app installs it (esbuild()).
+import type { Loader, Plugin } from "esbuild";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, join, relative, sep } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { manifestPath } from "../../../../src/lib/swbn/manifest.ts";
+import { defaultManifest, linksManifest } from "../default-manifest.ts";
+import { pack } from "../pack.ts";
 import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 
 // The adapter runs from dist/next.js (its runtime files are dist/next-*.js),
@@ -105,6 +113,24 @@ const nextShims: Plugin = {
     b.onLoad({ filter: /.*/, namespace: "appos-empty" }, () => ({ contents: "", loader: "js" }));
   },
 };
+
+/**
+ * esbuild, loaded when a build needs it: it is an optional peer, so a site that only embeds apps doesn't install it
+ * (or its install script, which pnpm 10+ asks to approve).
+ */
+async function esbuild(): Promise<typeof import("esbuild")> {
+  try {
+    return await import("esbuild");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ERR_MODULE_NOT_FOUND" || !(e as Error).message.includes("'esbuild'")) throw e;
+    throw new Error(
+      "appOS's Next.js adapter bundles the app with esbuild, which isn't installed. Add it to the app's devDependencies " +
+        "(npm install -D esbuild). esbuild runs without its install script, so with pnpm you can skip it: " +
+        "allowBuilds: { esbuild: false } in pnpm-workspace.yaml.",
+      { cause: e },
+    );
+  }
+}
 
 /** What the adapter uses of @assistant-ui/x-generative-compiler. */
 interface GenerativeCompiler {
@@ -205,11 +231,6 @@ function serverEnv(files: EnvFile[]): Map<string, Set<string>> {
   return env;
 }
 
-/** Names in the project's .env files that aren't NEXT_PUBLIC_: server secrets. */
-export function serverEnvNames(projectDir: string): string[] {
-  return [...serverEnv(envFiles(projectDir)).keys()];
-}
-
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 /** `text` with its JS string escapes read (`\u003c`, `\/`, `\"`...), whatever a tool chose to escape. */
 const unescapeJs = (text: string) =>
@@ -245,9 +266,9 @@ function readings(text: string): string[] {
 /** `items` as a list a sentence can hold: "a", "a and b", "a, b and c". */
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
-/** Adds appos.server to the app's manifest, keeping what it declares. */
-function declareServer(out: string, routes: string[]): void {
-  const file = ["manifest.webmanifest", "manifest.json"].map((f) => join(out, f)).find(existsSync)!;
+/** Adds appos.server to the app's manifest (`linked`, the path index.html links), keeping what it declares. */
+function declareServer(out: string, linked: string, routes: string[]): void {
+  const file = join(out, linked);
   const manifest = JSON.parse(readFileSync(file, "utf8"));
   manifest.appos = { ...manifest.appos, server: { main: "_appos/server.js", routes } };
   writeFileSync(file, JSON.stringify(manifest));
@@ -255,6 +276,7 @@ function declareServer(out: string, routes: string[]): void {
 
 export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes: string[]; warnings: string[] }> {
   const { outputs, projectDir } = ctx;
+  const { build } = await esbuild();
   const out = join(ctx.distDir, "appos");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -421,15 +443,25 @@ export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes
     writeFileSync(file, head ? html.replace(head[0], head[0] + SCRIPT) : SCRIPT + html);
   }
 
-  // appOS reads the app's name and icons from its manifest (app/manifest.ts).
-  if (!existsSync(join(out, "manifest.webmanifest")) && !existsSync(join(out, "manifest.json"))) {
-    const index = existsSync(join(out, "index.html")) ? readFileSync(join(out, "index.html"), "utf8") : "";
-    const title = /<title>([^<]*)<\/title>/i.exec(index)?.[1];
-    const pkg = join(projectDir, "package.json");
-    const name = title || (existsSync(pkg) ? JSON.parse(readFileSync(pkg, "utf8")).name : undefined) || "Next.js app";
-    writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify({ name, start_url: "/" }, null, 2) + "\n");
+  // appOS reads the app's name and icons from the manifest its page links, as the web does (app/manifest.ts makes Next
+  // link one). A page that links none links public/'s manifest.webmanifest or manifest.json, else one written here.
+  const index = existsSync(join(out, "index.html")) ? readFileSync(join(out, "index.html"), "utf8") : "";
+  let linked = manifestPath(index, "/");
+  if (!linked) {
+    const own = ["manifest.webmanifest", "manifest.json"].find((f) => existsSync(join(out, f)));
+    if (!own) writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify(defaultManifest(projectDir, index, "Next.js app"), null, 2) + "\n");
+    linked = `/${own ?? "manifest.webmanifest"}`;
+    const link = `<link rel="manifest" href="${linked}">`;
+    for (const file of htmlFiles(out)) {
+      const html = readFileSync(file, "utf8");
+      if (linksManifest(html)) continue;
+      const head = /<head[^>]*>/i.exec(html);
+      writeFileSync(file, head ? html.replace(head[0], head[0] + link) : link + html);
+    }
+  } else if (!existsSync(join(out, linked))) {
+    throw new Error(`index.html links its web app manifest at ${linked}, which the build has no file for.`);
   }
-  if (routes.length) declareServer(out, routes.map((r) => r.pathname));
+  if (routes.length) declareServer(out, linked, routes.map((r) => r.pathname));
 
   // Every file here is public: anyone who can open the app can download it.
   // Next inlines next.config's env and NEXT_PUBLIC_* into client code and
@@ -529,8 +561,10 @@ const adapter = {
   async onBuildComplete(ctx: BuildContext) {
     const { out, routes, warnings } = await writeApp(ctx);
     for (const w of warnings) console.warn(`appOS: ${w}`);
-    const where = relative(process.cwd(), out) || out;
-    console.log(`appOS: wrote ${where}${routes.length ? ` with route handlers ${routes.join(", ")}` : ""}`);
+    const where = (path: string) => relative(process.cwd(), path) || path;
+    console.log(`appOS: wrote ${where(out)}${routes.length ? ` with route handlers ${routes.join(", ")}` : ""}`);
+    const packed = await pack({ dir: out, out: resolve(ctx.projectDir, process.env.APPOS_OUT || "dist/app.wbn") });
+    console.log(`appOS: packed ${where(out)} into ${where(packed.out)} (${packed.files} files, ${Math.round(packed.size / 1024)} KB)`);
   },
 };
 

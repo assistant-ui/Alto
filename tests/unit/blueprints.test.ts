@@ -20,7 +20,7 @@ import { lineOf } from "../../apps/blueprints/backend/src/reviews";
 import { idOf, summaryOf, tidy, titleOf } from "../../apps/blueprints/backend/src/store";
 
 // The page's reads (src/routes.ts) go through appos-client's LiveWorker, here the file itself (setWorker below).
-vi.mock("appos-client", () => ({ appos: {}, CloudError: class extends Error {} }));
+vi.mock("@assistant-ui/appos", () => ({ appos: {}, CloudError: class extends Error {} }));
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
     constructor(

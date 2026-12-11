@@ -3,7 +3,7 @@
 // (appos.connections.add), where the person signs in at the server or gives its key, and the file gets only the
 // connection's id. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, Input } from "appos-ui";
 import { useEffect, useState, type FormEvent } from "react";

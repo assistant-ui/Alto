@@ -8,8 +8,6 @@
       "AiRequest",
       "AiService",
       "AiStreamPart",
-      "AppOSApp",
-      "AppOSAppProps",
       "Capability",
       "ColorScheme",
       "ColorSchemePreference",
@@ -29,6 +27,10 @@
       "embedApp",
       "loadBundle"
     ],
+    "./react": [
+      "AppOSApp",
+      "AppOSAppProps"
+    ],
     "./server": [
       "AiError",
       "AiErrorData",
@@ -38,16 +40,6 @@
       "aiErrorResponse",
       "aiResponse",
       "readErrorReports"
-    ],
-    "./pack": [
-      "PackOptions",
-      "PackResult",
-      "pack"
-    ],
-    "./next": [
-      "default",
-      "serverEnvNames",
-      "writeApp"
     ]
   },
   "pending": {}

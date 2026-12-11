@@ -1,6 +1,6 @@
 import { StrictMode, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 import { TooltipProvider } from "appos-ui";
 import { EMBED_PATH } from "@/lib/embed";
 import "./index.css";

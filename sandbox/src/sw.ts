@@ -6,8 +6,8 @@ import { verifyStored, verifyStoredHead } from "../../src/lib/swbn/verify";
 import { bundleKey, HttpRangeSource, RangeBundle, type FileEntry } from "../../src/lib/swbn/range";
 import { bundleUrl, cacheStorageBytes, pruneRangeCaches } from "./range";
 import { labelForUrl } from "../../src/lib/swbn/identity";
-import { parseServer } from "../../src/lib/swbn/manifest";
-import { compile } from "../../packages/appos-host/src/next/routes";
+import { manifestPaths, parseServer } from "../../src/lib/swbn/manifest";
+import { compile } from "../../packages/appos-client/src/next/routes";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -231,7 +231,9 @@ async function routesOf(database: IDBDatabase): Promise<((path: string) => unkno
   if (!meta || !((await storeIsVerified(database)) || (await urlBundleIsValid(database)))) return [];
   if (serverRoutes?.hash === meta.bundleHash) return serverRoutes.match;
   let match: ((path: string) => unknown)[] = [];
-  for (const path of ["/manifest.webmanifest", "/manifest.json"]) {
+  // Where readManifest looks: the page's link, then the usual paths.
+  const page = await lookup(database, meta.primaryPath, { navigate: false });
+  for (const path of manifestPaths(page ? new TextDecoder().decode(page.body) : "", meta.primaryPath)) {
     const record = await lookup(database, path, { navigate: false });
     if (!record) continue;
     try {
@@ -272,7 +274,7 @@ async function inBundle(path: string): Promise<boolean> {
 }
 
 /**
- * Hands a request to the page that made it (packages/appos-host/src/next/page.ts):
+ * Hands a request to the page that made it (packages/appos-client/src/next/page.ts):
  * it sends route handler requests to the app's server Worker through the backend
  * handle, or runs the server module itself, and model calls to the shell's AI.
  * The response streams back over a MessagePort.

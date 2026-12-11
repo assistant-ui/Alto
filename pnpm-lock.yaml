@@ -11,6 +11,9 @@ importers:
       '@ai-sdk/anthropic':
         specifier: 4.0.110
         version: 4.0.110(zod@4.6.7)
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:packages/appos-client
       '@assistant-ui/react':
         specifier: 0.15.38
         version: 0.15.38(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(ai@7.0.183(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -32,9 +35,6 @@ importers:
       '@xterm/xterm':
         specifier: 6.0.0
         version: 6.0.0
-      appos-client:
-        specifier: workspace:*
-        version: link:packages/appos-client
       appos-statewire:
         specifier: workspace:*
         version: link:packages/appos-statewire
@@ -295,12 +295,12 @@ importers:
 
   apps/riff:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../packages/appos-client
       ai:
         specifier: 7.0.183
         version: 7.0.183(zod@4.6.7)
-      appos-client:
-        specifier: workspace:*
-        version: link:../../packages/appos-client
       appos-ui:
         specifier: workspace:*
         version: link:../../packages/appos-ui
@@ -449,6 +449,9 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
+      '@statewire/signature':
+        specifier: 0.2.0
+        version: 0.2.0
       aui-auth:
         specifier: 0.3.0
         version: 0.3.0(next@16.4.6(@babel/core@7.29.13(supports-color@10.2.2))(@playwright/test@1.64.1)(@types/node@26.6.11)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
@@ -467,16 +470,23 @@ importers:
         version: 4.6.7
 
   packages/appos-client:
+    dependencies:
+      vite:
+        specifier: ^8.0.0
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+      wbn:
+        specifier: 0.0.10
+        version: 0.0.10
     devDependencies:
       '@ai-sdk/provider':
         specifier: 4.0.39
         version: 4.0.39
-
-  packages/appos-host:
-    dependencies:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+
+  packages/appos-host:
+    dependencies:
       react:
         specifier: ^19.0.0
         version: 19.3.1
@@ -486,7 +496,7 @@ importers:
 
   packages/appos-statewire:
     dependencies:
-      appos-client:
+      '@assistant-ui/appos':
         specifier: workspace:*
         version: link:../appos-client
       statewire:
@@ -2075,6 +2085,9 @@ packages:
       '@cloudflare/workers-types':
         optional: true
 
+  '@statewire/signature@0.2.0':
+    resolution: {integrity: sha512-4UACH12XGDITzjf70zbgGGBTHiLjFJiZ+pWB3NBLV5RO2oo9HKyvxm7CGl2w+wgpphRFjsyWLYODmAvVfwv2fQ==}
+
   '@swc/helpers@0.5.23':
     resolution: {integrity: sha512-5lSsMOTXURePglDfvuAQUqkGek9Hg2kksOYay2m0+XR++b2NWYL/4sWyuvVBIs8oKnJaxkdi9whaL/sqN13afw==}
 
@@ -2586,6 +2599,11 @@ packages:
 
   caniuse-lite@1.0.30001828:
     resolution: {integrity: sha512-7MWeT+3DlrpuDybTWHl4Zb1Z80Z1fLLnOXuBjDXebzDVcqnEWUlV8JcbASg8B8BhcW8QT2UiR1KAtzYFIZHZYA==}
+
+  canonicalize@5.1.0:
+    resolution: {integrity: sha512-bab9+WefZljqQ8jT0qRwVmTyzAUU63K97QIQD3agynIBrb6sa5M2eAy8Hv8K3p4V9+ONVYZKtGYl4Dg+/5Gumw==}
+    engines: {node: '>=22'}
+    hasBin: true
 
   cborg@1.10.2:
     resolution: {integrity: sha512-b3tFPA9pUr2zCUiCfRd2+wok2/LBSNUMKOuRRok+WlvvAgEt/PlbgPTsZUcwCOs53IJvLgTp0eotwtosE6njug==}
@@ -5734,6 +5752,10 @@ snapshots:
       - react
       - ws
 
+  '@statewire/signature@0.2.0':
+    dependencies:
+      canonicalize: 5.1.0
+
   '@swc/helpers@0.5.23':
     dependencies:
       tslib: 2.9.1
@@ -6120,6 +6142,8 @@ snapshots:
       get-intrinsic: 1.3.0
 
   caniuse-lite@1.0.30001828: {}
+
+  canonicalize@5.1.0: {}
 
   cborg@1.10.2: {}
 

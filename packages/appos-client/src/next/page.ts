@@ -11,8 +11,8 @@
 // - The router's RSC requests (header `rsc: 1`) get the prerendered
 //   payloads, so client navigation works between static pages.
 // appos-client loads on first use: it reads the document when it starts.
-const client = () => import("../../../appos-client/src/index.ts");
-const aiSdk = () => import("../../../appos-client/src/ai-sdk.ts");
+const client = () => import("../index.ts");
+const aiSdk = () => import("../ai-sdk.ts");
 
 type Server = { fetch(request: Request): Promise<Response> };
 

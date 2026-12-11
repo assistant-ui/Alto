@@ -89,7 +89,7 @@ test("a repository: README, upload, commits with diffs, and a bundle git clones"
   await expect(commits.nth(1)).toContainText("Add README");
   await commits.filter({ hasText: "Add the answer" }).click();
   await expect(app.getByRole("region", { name: "Commit" })).toContainText("Showing 1 changed file with 1 addition and 0 deletions.");
-  await expect(app.locator('[data-line="add"] > :last-child')).toHaveText(["export const answer: number = 42;"]);
+  await expect(app.locator('[data-kind="add"] > :last-child')).toHaveText(["export const answer: number = 42;"]);
 
   // Download: every branch as a git bundle, which stock git clones.
   await app.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Code" }).click();
@@ -122,12 +122,12 @@ test("a repository: README, upload, commits with diffs, and a bundle git clones"
   await expect(boxes).toHaveCount(7);
   await expect(shown).toContainText("Showing 7 changed files with 7 additions and 0 deletions.");
   await expect(shown.locator("details[open] summary")).toHaveText([/n0\.txt/, /n1\.txt/, /n2\.txt/, /n3\.txt/, /n4\.txt/]);
-  await expect(shown.locator('[data-line="add"] > :last-child')).toHaveText(["number 0", "number 1", "number 2", "number 3", "number 4"]);
+  await expect(shown.locator('[data-kind="add"] > :last-child')).toHaveText(["number 0", "number 1", "number 2", "number 3", "number 4"]);
   // A closed box says its lines too.
   await expect(boxes.nth(0).locator("summary")).toContainText("+1 −0");
   await expect(boxes.nth(6).locator("summary")).toContainText("+1 −0");
   await boxes.nth(6).locator("summary").click();
-  await expect(boxes.nth(6).locator('[data-line="add"] > :last-child')).toHaveText("number 5");
+  await expect(boxes.nth(6).locator('[data-kind="add"] > :last-child')).toHaveText("number 5");
 
   // A binary file has no lines: its box says binary, not +0 −0, and opens like any counted file's, as in Bakeoff.
   await app.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Code" }).click();

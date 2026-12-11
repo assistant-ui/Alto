@@ -121,3 +121,15 @@ export function overLimitMessage(limit: SpendLimit): string {
 
 /** What an app sees when the user has no AI key. */
 export const NO_KEY_MESSAGE = "Add your AI key in appOS Settings.";
+
+/**
+ * A finish part with what the call cost, for the app (appos.LanguageModel's usage): providerMetadata.appos =
+ * { model, costUsd }, priced as the shell meters it. `model` is the one that answered, else the app's hint; with
+ * neither it is priced as the dearest. Other parts as they are.
+ */
+export function withCost<P extends { type: string; usage?: unknown; providerMetadata?: unknown }>(part: P, model: string | undefined): P {
+  if (part.type !== "finish") return part;
+  const meta = (part.providerMetadata && typeof part.providerMetadata === "object" ? part.providerMetadata : {}) as Record<string, unknown>;
+  const appos = { ...(model ? { model } : {}), costUsd: costMicros(model ?? "", part.usage as AiUsage | undefined) / 1e6 };
+  return { ...part, providerMetadata: { ...meta, appos } };
+}

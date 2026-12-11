@@ -32,7 +32,7 @@
 ## Use them
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const { id, url } = await appos.liveWorkers.create("Board"); // the user owns it
 const board = await appos.liveWorkers.open(id);
