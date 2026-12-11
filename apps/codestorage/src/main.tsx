@@ -70,7 +70,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { asText, formatSize, imageType } from "./content";
-import { DiffRows } from "appos-ui/diff";
+import { DiffRows, LineCounts } from "appos-ui/diff";
 import { openAtFirst } from "appos-ui/diff-counts";
 import { fileDiff } from "./file-diff";
 import type { RepoFs } from "./fs";
@@ -1500,9 +1500,7 @@ function FileBox({ f, oid, startOpen }: { f: FileChange; oid: string; startOpen:
           f.add !== undefined &&
           f.del !== undefined && (
             <>
-              <span className="font-mono text-meta">
-                <span className="text-emerald-600 dark:text-emerald-400">{`+${f.add}`}</span> <span className="text-red-600 dark:text-red-400">{`−${f.del}`}</span>
-              </span>
+              <LineCounts add={f.add} del={f.del} className="font-mono text-meta" />
               <DiffBlocks add={f.add} del={f.del} />
             </>
           )
