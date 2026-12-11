@@ -6,7 +6,7 @@
 // its short link: anyone who opens it sees the document and edits it live.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
-import { appos, type LiveText } from "appos-client";
+import { appos, type LiveText } from "@assistant-ui/appos";
 import { Button } from "appos-ui";
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";

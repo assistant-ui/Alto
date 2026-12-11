@@ -55,7 +55,7 @@ import { bundleUrl, cacheStorageBytes, WorkerSource } from "./range";
 //                     this origin's label must be labelForUrl(url); then the
 //                     service worker serves that server's paths
 //   parent -> boot    appos:load-url { bundle, url, hash, path? }  an unsigned
-//                     .wbn (@assistant-ui/appos embeds): `url` must be on the parent's
+//                     .wbn (@assistant-ui/appos-host embeds): `url` must be on the parent's
 //                     own origin, https (or http on localhost or 127.0.0.1), and this
 //                     origin's label labelForUrl(url). Whoever controls that
 //                     URL controls the app. appos:open finds it again by hash.
@@ -75,10 +75,6 @@ import { bundleUrl, cacheStorageBytes, WorkerSource } from "./range";
 //   parent -> boot    appos:erase                 the user deleted the app's last
 //                     local file: erases the origin's data and stored bundle
 //   boot   -> parent  appos:erased
-//   parent -> boot    appos:color-scheme { scheme: "light" | "dark" }  any
-//                     time, embedders too: kept in sessionStorage so the
-//                     app's first paint has it (inject.ts); app pages get
-//                     the same message after that.
 //
 // `bundle` is a Signed Web Bundle (.swbn). It is stored only after its
 // signatures and identity check out for this origin (verify.ts), and
@@ -323,28 +319,12 @@ async function loadRange(raw: unknown, takeover: boolean, pinned?: string, seed?
 }
 
 /** What an embedding site may ask: open or load a bundle. Takeover, updates, URL apps and erase are appOS's. */
-const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url", "appos:loaded:reply", "appos:color-scheme"]);
-
-/** Light or dark: shown here, and kept for the app's first paint (inject.ts reads it). */
-function setColorScheme(scheme: unknown) {
-  if (scheme !== "light" && scheme !== "dark") return;
-  document.documentElement.style.colorScheme = scheme;
-  document.documentElement.dataset.scheme = scheme;
-  try {
-    sessionStorage.setItem("appos:color-scheme", scheme);
-  } catch {
-    // Storage blocked: the app falls back to its media query.
-  }
-}
+const EMBED_MESSAGES = new Set(["appos:open", "appos:load", "appos:load-url", "appos:loaded:reply"]);
 
 window.addEventListener("message", async (event) => {
   if (event.source !== window.parent) return;
   if (!parent || !("trusted" in parent) || event.origin !== parent.origin) return;
   if (!parent.trusted && !EMBED_MESSAGES.has((event.data as { type?: string } | null)?.type ?? "")) return;
-  if ((event.data as { type?: unknown } | null)?.type === "appos:color-scheme") {
-    setColorScheme((event.data as { scheme?: unknown }).scheme);
-    return;
-  }
   if ((event.data as { type?: unknown } | null)?.type === "appos:loaded:reply") {
     loadedTaken?.();
     return;
@@ -556,7 +536,7 @@ if (!parent) {
   say("This sandbox only runs apps opened from appOS or embedded in a site.");
 } else if (!("trusted" in parent)) {
   say(parent.refused);
-  // Tell the page why, so it can show it (@assistant-ui/appos does).
+  // Tell the page why, so it can show it (@assistant-ui/appos-host does).
   if (parent.origin) window.parent.postMessage({ type: "appos:error", message: parent.refused, code: "refused-parent" }, parent.origin);
 } else if (!label) {
   say("This origin does not belong to an app.");

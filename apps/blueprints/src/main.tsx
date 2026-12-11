@@ -15,16 +15,16 @@
 //   /r                   hunch reviews: trust per principle, the philosophy edits waiting, the reviews (reviews.tsx)
 //   /r/<n>               one review: its hunches, your agree or disagree on each, and the hunches it missed
 import "./styles.css";
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, Textarea } from "appos-ui";
 import { History } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { DiffRows, LineCounts, patchLines, tally, type DiffLine } from "appos-ui/diff";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import { unified } from "../backend/src/diff";
 import type { Proposal } from "../backend/src/store";
-import { DiffView, tally } from "./diffview";
 import { inline, render } from "./markdown";
 import { call, Colophon, errorText, go, Header, keepPlace, Link, liveWorker, onNavigate, Page, post, Quiet, reportSelection, Row, Screen, Section, setMarkSpace, setWorker, Tag, Time } from "./page";
 import { ReviewRow, ReviewScreen, ReviewsScreen } from "./reviews";
@@ -169,7 +169,6 @@ function ListScreen({ s }: { s: Extract<Shown, { name: "list" }> }) {
 // A blueprint, and a change in front.
 
 const kindLine = (kind: "philosophy" | "spec" | undefined) => (kind === "philosophy" ? "A philosophy: only you change it." : "A spec: agents edit it, and you look at each change.");
-const changeWords = (added: number, removed: number) => [added && `${added} line${added === 1 ? "" : "s"} added`, removed && `${removed} removed`].filter(Boolean).join(", ") || "no line changes";
 
 /** The change that waits after `id` in the order you go through them (`was`), as `now` has them; else the first. */
 function nextOf(was: Summary[], now: Summary[], id: number): Summary | undefined {
@@ -245,7 +244,8 @@ function AskForm({ p, field, busy }: { p: Proposal; field: Asking; busy?: boolea
   );
 }
 
-function ReviewBar({ s, hunks, nextHunk }: { s: BlueprintShown; hunks: number; nextHunk: () => void }) {
+/** The review bar under a blueprint; `lines`: the change in front, as its diff draws it. */
+function ReviewBar({ s, lines, nextHunk }: { s: BlueprintShown; lines: readonly DiffLine[]; nextHunk: () => void }) {
   const { page: data, front, asking: field, busy, failed, waiting } = s;
   const sheet = "mx-auto flex max-w-2xl flex-col gap-2.5 px-gutter py-3";
   const kicker = "text-meta font-medium text-muted-foreground";
@@ -285,8 +285,8 @@ function ReviewBar({ s, hunks, nextHunk }: { s: BlueprintShown; hunks: number; n
   const next = at >= 0 && waiting.length > 1 ? nextOf(waiting, waiting, p.id) : undefined;
   const fresh = p.base === 0 && p.status === "pending" && p.kind !== "constraint";
   const conflict = front.conflict && !fresh;
-  const showing = front.since && !s.whole ? front.since : front.diff;
-  const { added, removed } = tally(showing);
+  const { add, del } = tally(lines);
+  const hunks = lines.filter((l) => l.kind === "hunk").length;
   const said = front.notes.filter((n) => n.kind === "comment" || n.kind === "reply" || (n.kind === "revised" && n.revision > 1));
   const ask = (kind: Asking["kind"]) => patch({ asking: { kind, text: "" }, failed: undefined });
   const stale = !!s.revised;
@@ -322,7 +322,8 @@ function ReviewBar({ s, hunks, nextHunk }: { s: BlueprintShown; hunks: number; n
           {`${p.by} · `}
           <Time at={p.updated} />
           {p.revision > 1 ? ` · revision ${p.revision}` : ""}
-          {` · ${changeWords(added, removed)}`}
+          {" · "}
+          {add || del ? <LineCounts add={add} del={del} /> : "no line changes"}
           {waiting.length > 1 && at >= 0 ? ` · ${at + 1} of ${waiting.length} waiting` : ""}
         </p>
         {front.since && (
@@ -472,14 +473,17 @@ function Constraints({ s }: { s: BlueprintShown }) {
 
 function BlueprintScreen({ s }: { s: BlueprintShown }) {
   const { page: data, front } = s;
-  const hunks = useRef<HTMLElement[]>([]);
+  const diff = useRef<HTMLDivElement>(null);
   const hunkAt = useRef(-1);
   const showing = front && (front.since && !s.whole ? front.since : front.diff);
+  const lines = useMemo(() => patchLines(showing ?? ""), [showing]);
   useEffect(() => void (hunkAt.current = -1), [front?.proposal.id, showing]);
+  // Each hunk's header in turn, of those drawn (DiffRows draws DIFF_ROWS rows at first).
   const nextHunk = () => {
-    if (!hunks.current.length) return;
-    hunkAt.current = (hunkAt.current + 1) % hunks.current.length;
-    hunks.current[hunkAt.current]!.scrollIntoView({ block: "center" });
+    const hunks = diff.current?.querySelectorAll<HTMLElement>('[data-kind="hunk"]') ?? [];
+    if (!hunks.length) return;
+    hunkAt.current = (hunkAt.current + 1) % hunks.length;
+    hunks[hunkAt.current]!.scrollIntoView({ block: "center" });
   };
   const title = data.blueprint?.title ?? (front?.proposal.kind !== "constraint" ? front?.proposal.text.match(/^#\s+(.+)$/m)?.[1] : undefined) ?? data.id;
   const returned = data.open.filter((v) => v.proposal.status === "returned" && v !== front);
@@ -492,9 +496,11 @@ function BlueprintScreen({ s }: { s: BlueprintShown }) {
   );
   const ruled = data.constraints.length > 0 || !!s.rule;
   return (
-    <Screen header={<Header title={title} back="/" extra={historyLink} />} foot={<ReviewBar s={s} hunks={showing?.match(/^@@ /gm)?.length ?? 0} nextHunk={nextHunk} />}>
+    <Screen header={<Header title={title} back="/" extra={historyLink} />} foot={<ReviewBar s={s} lines={lines} nextHunk={nextHunk} />}>
       {front ? (
-        <DiffView unified={showing!} hunks={hunks} />
+        <div ref={diff} className="overflow-hidden rounded-surface border">
+          <DiffRows lines={lines} />
+        </div>
       ) : (
         <>
           {ruled && <Constraints s={s} />}
@@ -605,6 +611,7 @@ function HistoryScreen({ s }: { s: HistoryShown }) {
 function VersionScreen({ s }: { s: Extract<Shown, { name: "version" }> }) {
   const { id, version, page: data } = s;
   const meta = data.history.find((v) => v.version === version);
+  const lines = useMemo(() => patchLines(unified(data.previous ?? "", data.text ?? "")), [data.previous, data.text]);
   return (
     <Screen header={<Header title={`${data.blueprint?.title ?? id}, version ${version}`} back={`/b/${id}/history`} />}>
       {meta && (
@@ -622,7 +629,9 @@ function VersionScreen({ s }: { s: Extract<Shown, { name: "version" }> }) {
           )}
         </Colophon>
       )}
-      <DiffView unified={unified(data.previous ?? "", data.text ?? "")} />
+      <div className="overflow-hidden rounded-surface border">
+        <DiffRows lines={lines} />
+      </div>
     </Screen>
   );
 }

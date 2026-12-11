@@ -311,17 +311,18 @@ DID, revocable in Settings and App info). A granted microphone also puts
 `packages/appos-host` lets any website be an app's shell:
 `<AppOSApp src="…/app.swbn" services={{ ai: aiGateway({ url: "/api/ai" }) }} permissions={{ ai: "granted" }} />`.
 The app runs unchanged in this sandbox, on its own origin; the site answers
-its capability calls with its own services (`@assistant-ui/appos/server` is the
+its capability calls with its own services (`@assistant-ui/appos-host/server` is the
 gateway end) and sets default permissions. Signed `.swbn` bundles keep their
 DID; unsigned `.wbn` bundles from the site itself run on the origin of their
-URL (`appos pack`, or `pack()` from `@assistant-ui/appos/pack`). Any https site, or
+URL (`appos pack`, or `pack()` from the app side's `@assistant-ui/appos/pack`). Any https site, or
 http on `localhost` or `127.0.0.1`, may embed, in browsers that expose
 `location.ancestorOrigins` (Chromium and WebKit do): the sandbox
 checks every ancestor (`sandbox/src/frame-policy.ts`), and `ALLOWED_PARENTS`
 lists only appOS's own shells, which get more of the protocol. `colorScheme` passes
-the site's light or dark to the app, which gets the `dark` class on `<html>`
-before it paints (`appos-client`'s `theme` reads it). Design, security model
-and limits: `packages/appos-host/GUIDE.md`. Published on npm as `@assistant-ui/appos`.
+the site's light or dark to the app as the iframe's CSS `color-scheme`: the
+app sees it as plain `prefers-color-scheme`, from its first paint. Design, security model
+and limits: `packages/appos-host/GUIDE.md`. The package is `@assistant-ui/appos-host`; an app's
+SDK and build tools are `@assistant-ui/appos` (`packages/appos-client`).
 
 ## Riff
 

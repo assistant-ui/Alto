@@ -280,7 +280,7 @@ describe("pack", () => {
   it("packs a built folder into a .wbn, with the hash in the name", async () => {
     const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
-    const { pack } = await import("../../packages/appos-host/src/pack");
+    const { pack } = await import("../../packages/appos-client/src/pack");
     const dir = mkdtempSync(join(scratch, "pack-"));
     mkdirSync(join(dir, "assets"));
     writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
@@ -297,7 +297,7 @@ describe("pack", () => {
   it("leaves out the declarations a library build (aui-build) writes beside its JavaScript", async () => {
     const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
-    const { pack } = await import("../../packages/appos-host/src/pack");
+    const { pack } = await import("../../packages/appos-client/src/pack");
     const dir = mkdtempSync(join(scratch, "pack-"));
     mkdirSync(join(dir, "lib"));
     writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
@@ -307,5 +307,139 @@ describe("pack", () => {
     writeFileSync(join(dir, "lib", "node.d.cts"), "export {};");
     const r = await pack({ dir, out: join(dir, "out", "app.wbn") });
     expect(new Bundle(readFileSync(r.out)).urls.sort()).toEqual(["/", "/index.html", "/lib/index.js"]);
+  });
+});
+
+describe("the Vite plugin", () => {
+  /** A Vite app in a new folder: index.html, a script and a public/ manifest. */
+  async function app() {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const root = mkdtempSync(join(scratch, "vite-"));
+    mkdirSync(join(root, "public"));
+    writeFileSync(join(root, "index.html"), '<!doctype html><title>Vite app</title><script type="module" src="/main.ts"></script>');
+    writeFileSync(join(root, "main.ts"), 'document.title = "ran";');
+    writeFileSync(join(root, "public", "manifest.webmanifest"), '{"name":"Vite app"}');
+    return root;
+  }
+
+  it("packs what vite build writes into out, relative to the root, with [hash] in the name", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { Bundle } = await import("wbn");
+    const { build } = await import("vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
+    const root = await app();
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos({ out: "../packed/app.[hash].wbn" })] });
+    const packed = join(root, "..", "packed");
+    const [name] = readdirSync(packed);
+    expect(name).toMatch(/^app\.[0-9a-f]{12}\.wbn$/);
+    const urls = new Bundle(readFileSync(join(packed, name))).urls.sort();
+    expect(urls).toEqual(expect.arrayContaining(["/", "/index.html", "/manifest.webmanifest"]));
+    expect(urls.some((u) => /^\/assets\/index-[\w-]+\.js$/.test(u))).toBe(true);
+  });
+
+  it("writes dist/app.wbn by default, the only file in dist/, and leaves a failed build and vite dev alone", async () => {
+    const { existsSync, mkdirSync, readdirSync, writeFileSync } = await import("node:fs");
+    const { build, createServer } = await import("vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
+    const root = await app();
+    mkdirSync(join(root, "dist"));
+    writeFileSync(join(root, "dist", "index.html"), "a build from before");
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(readdirSync(join(root, "dist"))).toEqual(["app.wbn"]);
+    expect(existsSync(join(root, "node_modules/.appos/dist/index.html"))).toBe(true);
+
+    // build.outDir names the folder; an out elsewhere leaves it alone.
+    await build({ root, configFile: false, logLevel: "silent", build: { outDir: "web" }, plugins: [appos()] });
+    expect(readdirSync(join(root, "web"))).toEqual(["app.wbn"]);
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos({ out: "elsewhere/app.wbn" })] });
+    expect(readdirSync(join(root, "dist"))).toEqual(["app.wbn"]);
+    expect(existsSync(join(root, "elsewhere/app.wbn"))).toBe(true);
+
+    const broken = await app();
+    writeFileSync(join(broken, "main.ts"), 'import "./missing.ts";');
+    await expect(build({ root: broken, configFile: false, logLevel: "silent", plugins: [appos()] })).rejects.toThrow(/missing\.ts/);
+    expect(existsSync(join(broken, "dist", "app.wbn"))).toBe(false);
+
+    const dev = await app();
+    const server = await createServer({ root: dev, configFile: false, logLevel: "silent", server: { port: 0 }, plugins: [appos()] });
+    try {
+      await server.listen();
+      await server.transformRequest("/main.ts");
+    } finally {
+      await server.close();
+    }
+    expect(existsSync(join(dev, "dist", "app.wbn"))).toBe(false);
+  });
+
+  it("writes, links and serves a manifest for an app whose source has none, named for its <title> or package.json", async () => {
+    const { readFileSync, rmSync, writeFileSync } = await import("node:fs");
+    const { Bundle } = await import("wbn");
+    const { build, createServer } = await import("vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
+    const { readManifest } = await import("../../src/lib/swbn/manifest");
+    const root = await app();
+    rmSync(join(root, "public", "manifest.webmanifest"));
+    writeFileSync(join(root, "index.html"), '<!doctype html><title> Tom &amp; Jerry </title><script type="module" src="/main.ts"></script>');
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(JSON.parse(readFileSync(join(root, "node_modules/.appos/dist", "manifest.webmanifest"), "utf8"))).toEqual({ name: "Tom & Jerry", start_url: "/" });
+    expect(readFileSync(join(root, "node_modules/.appos/dist", "index.html"), "utf8")).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+    const wbn = readFileSync(join(root, "dist", "app.wbn"));
+    expect(new Bundle(wbn).urls).toContain("/manifest.webmanifest");
+    expect(readManifest(wbn).did).toBeUndefined();
+
+    // No <title>: the package's name, without its scope.
+    writeFileSync(join(root, "index.html"), '<!doctype html><script type="module" src="/main.ts"></script>');
+    writeFileSync(join(root, "package.json"), '{"name":"@acme/todo"}');
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(JSON.parse(readFileSync(join(root, "node_modules/.appos/dist", "manifest.webmanifest"), "utf8")).name).toBe("todo");
+
+    const server = await createServer({ root, configFile: false, logLevel: "silent", server: { port: 0, host: "127.0.0.1" }, plugins: [appos()] });
+    try {
+      await server.listen();
+      const base = server.resolvedUrls!.local[0];
+      expect(await (await fetch(new URL("manifest.webmanifest", base))).json()).toEqual({ name: "todo", start_url: "/" });
+      expect(await (await fetch(base)).text()).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("keeps the app's own manifest, linking public/'s when the page links none, and writes none", async () => {
+    const { existsSync, readFileSync, renameSync, writeFileSync } = await import("node:fs");
+    const { build } = await import("vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
+    const root = await app();
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(readFileSync(join(root, "node_modules/.appos/dist", "manifest.webmanifest"), "utf8")).toBe('{"name":"Vite app"}');
+    expect(readFileSync(join(root, "node_modules/.appos/dist", "index.html"), "utf8")).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+
+    const json = await app();
+    renameSync(join(json, "public", "manifest.webmanifest"), join(json, "public", "manifest.json"));
+    await build({ root: json, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(existsSync(join(json, "node_modules/.appos/dist", "manifest.webmanifest"))).toBe(false);
+    expect(readFileSync(join(json, "node_modules/.appos/dist", "index.html"), "utf8")).toContain('<link rel="manifest" href="/manifest.json">');
+
+    const linked = await app();
+    renameSync(join(linked, "public", "manifest.webmanifest"), join(linked, "public", "site.json"));
+    writeFileSync(join(linked, "index.html"), '<!doctype html><link rel="manifest" href="/site.json"><script type="module" src="/main.ts"></script>');
+    await build({ root: linked, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(existsSync(join(linked, "node_modules/.appos/dist", "manifest.webmanifest"))).toBe(false);
+    expect(readFileSync(join(linked, "node_modules/.appos/dist", "index.html"), "utf8").match(/rel="manifest"/g)).toHaveLength(1);
+  });
+
+  it("adds, writes and serves no manifest with manifest: false", async () => {
+    const { existsSync, readFileSync, rmSync } = await import("node:fs");
+    const { build } = await import("vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
+    const root = await app();
+    rmSync(join(root, "public", "manifest.webmanifest"));
+    await build({ root, configFile: false, logLevel: "silent", plugins: [appos({ manifest: false })] });
+    expect(existsSync(join(root, "node_modules/.appos/dist", "manifest.webmanifest"))).toBe(false);
+    expect(readFileSync(join(root, "node_modules/.appos/dist", "index.html"), "utf8")).not.toContain('rel="manifest"');
+
+    // Nor a link to public/'s.
+    const own = await app();
+    await build({ root: own, configFile: false, logLevel: "silent", plugins: [appos({ manifest: false })] });
+    expect(readFileSync(join(own, "node_modules/.appos/dist", "index.html"), "utf8")).not.toContain('rel="manifest"');
   });
 });

@@ -12,7 +12,7 @@ Build the dashboard with the sandbox origin template:
 VITE_APPOS_SANDBOX_ORIGIN="https://{key}.apps.auiusercontent.com" pnpm build
 ```
 
-Two kinds of parent may frame an app (`sandbox/src/frame-policy.ts`). appOS shells, the origins in `sandbox/src/config.ts` (`ALLOWED_PARENTS`), get the whole protocol: updates, apps from a URL, erase and takeover. Any other https site, or http on `localhost` or `127.0.0.1`, may embed an app with `@assistant-ui/appos`, with less of the protocol (`packages/appos-host/GUIDE.md`, "Who may embed"), in browsers that expose `location.ancestorOrigins`, and only when no ancestor is appOS or an app. The worker turns the list plus `https:` and local http into the CSP `frame-ancestors`. To give a production dashboard the whole protocol, add its origin there and deploy:
+Two kinds of parent may frame an app (`sandbox/src/frame-policy.ts`). appOS shells, the origins in `sandbox/src/config.ts` (`ALLOWED_PARENTS`), get the whole protocol: updates, apps from a URL, erase and takeover. Any other https site, or http on `localhost` or `127.0.0.1`, may embed an app with `@assistant-ui/appos-host`, with less of the protocol (`packages/appos-host/GUIDE.md`, "Who may embed"), in browsers that expose `location.ancestorOrigins`, and only when no ancestor is appOS or an app. The worker turns the list plus `https:` and local http into the CSP `frame-ancestors`. To give a production dashboard the whole protocol, add its origin there and deploy:
 
 ```sh
 pnpm sandbox:deploy
@@ -20,11 +20,9 @@ pnpm sandbox:deploy
 
 ## Light and dark
 
-- A shell (the dashboard, or a site with `@assistant-ui/appos`) gives each app frame one hint: `light` or `dark`. No colors or fonts.
-- It sets CSS `color-scheme` on the iframe element. WebKit maps that onto the app's `prefers-color-scheme`; Chromium doesn't.
-- It sends `{ type: "appos:color-scheme", scheme }` after `appos:ready`, after each `appos:location`, and on every change. The boot page keeps it in sessionStorage for the app's first paint.
-- The sandbox's script at the top of each app page applies it before the app's scripts run: the `dark` class and `color-scheme` on `<html>`, plus `data-appos-color-scheme`. `<html data-appos-theme="manual">` keeps the class and `color-scheme` off.
-- `appos.theme` (appos-client also exports it as `theme`): `get()` answers `light` or `dark`, `onChange(fn)` hears each change and returns the unsubscribe, and `autoApply(false)` leaves `<html>` to the app, as `data-appos-theme="manual"` does. Outside a shell it follows the system.
+- A shell (the dashboard, or a site with `@assistant-ui/appos-host`) gives each app frame one hint: `light` or `dark`. No colors or fonts.
+- It sets CSS `color-scheme` on the iframe element, `light` or `dark`. The browser makes that the app's own `prefers-color-scheme` (WebKit, and Chrome from 159), from the first paint and live as it changes.
+- Apps use plain `prefers-color-scheme`: `@media (prefers-color-scheme: dark)`, `light-dark()`, Tailwind's `dark:` on the media query, and `matchMedia` with its `change` event to read it. There is no appOS message, class or API for it, and the same CSS follows the system outside a shell.
 - The dashboard's own theme is the system's. Embeds pass `colorScheme` (`light`, `dark`, or `system`, the default).
 
 ## Routes, badges, errors and the header
@@ -34,7 +32,7 @@ Optional on both sides: an app or a shell that leaves them out works as before (
 - A shell can move an app to a route after boot: `{ type: "appos:navigate", path }`. The sandbox's script does it for every app: `history.pushState`, then `popstate`, so the app's router follows. Only paths on the app's own origin. Nothing happens when the app is already there.
 - `appos.setBadge(count)` asks the shell to show a count on the app's tile or tab; `0` clears it. A shell may ignore it. appOS doesn't show it yet.
 - `await appos.markSpace()`: the CSS px of the shell's own chrome over the start of the app's header, to pad it by. 0 in appOS.
-- `appos.reportError(code, error)` reports an error the app caught and showed (a screen that says something failed). It sends the shell `{ type: "appos:error-report", report: { code, message, route } }`, as the sandbox's script does for uncaught errors: `code` a steady name for what failed (`runs-didnt-load`), `message` the error's first line, `route` the page's path. appOS files it with the host of the file the app has open, or its own log, once per code and message, its repeats as a count. A site that embeds the app with `@assistant-ui/appos` gets it at its `forwardErrors` URL, batched the same way. Never put what people wrote in either. Outside a shell it does nothing.
+- `appos.reportError(code, error)` reports an error the app caught and showed (a screen that says something failed). It sends the shell `{ type: "appos:error-report", report: { code, message, route } }`, as the sandbox's script does for uncaught errors: `code` a steady name for what failed (`runs-didnt-load`), `message` the error's first line, `route` the page's path. appOS files it with the host of the file the app has open, or its own log, once per code and message, its repeats as a count. A site that embeds the app with `@assistant-ui/appos-host` gets it at its `forwardErrors` URL, batched the same way. Never put what people wrote in either. Outside a shell it does nothing.
 - A shell can keep its own shortcuts while focus is in the app: the sandbox's script sends `{ type: "appos:key", key, code, meta, ctrl, alt, shift }` for a key with ⌘ or Ctrl held that the app didn't take (`preventDefault()` keeps one the app's). Never plain typing or key repeats. appOS ignores it.
 
 ## Development

@@ -804,7 +804,7 @@ appOS the actual files", "file names are unique", folders for organizing, sharin
 - **Trash** frees a name. Restoring takes the name back, or the next free one, in its folder, or at the top when the
   folder is gone. Delete now (`_purge`) and the 30-day purge forget it.
 - **Someone else's file**, shared with you, shows its owner's name at your top level. Its folder is the owner's.
-- **Routes** (ShellEntry, the signed-in page; `/api/cloud/cli/drive…` takes a CLI's device login the same way):
+- **Routes** (ShellEntry, the signed-in page; `/api/cloud/cli/drive…` takes a CLI's device login the same way, as `appos drive` does):
 
   | | |
   |---|---|
@@ -1020,7 +1020,7 @@ update. Keep local data versioned: an IndexedDB `version` with
 ## The client SDK (`appos-client`)
 
 ```ts
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const { id } = await appos.liveWorkers.create("Notes"); // signed out: CloudError "signed-out" (and the sheet)
 const notes = await appos.liveWorkers.open(id);     // info; shows the owner a waiting upgrade

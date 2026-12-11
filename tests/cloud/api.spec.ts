@@ -635,7 +635,7 @@ test.describe("bundles by hash, by ranges (docs/host-contract.md)", () => {
 test.describe("an app server (appos.server, docs/nextjs.md)", () => {
   /** A route handler module as the Next.js adapter builds one: the AI SDK's stock gateway provider, env from the cloud. */
   async function serverModule() {
-    const { build } = await import("../../packages/appos-host/node_modules/esbuild/lib/main.js");
+    const { build } = await import("../../packages/appos-client/node_modules/esbuild/lib/main.js");
     const contents = `
       import { streamText } from "ai";
       export default {
@@ -713,7 +713,7 @@ async function putJson(shell: Shell, path: string, body: unknown, method = "PUT"
 test.describe("each user's AI (cloud/ai-account.ts)", () => {
   /** An app server that answers one model call with generateText (so a refusal shows on the response) or streamed. */
   async function aiApp() {
-    const { build } = await import("../../packages/appos-host/node_modules/esbuild/lib/main.js");
+    const { build } = await import("../../packages/appos-client/node_modules/esbuild/lib/main.js");
     const contents = `
       import { generateText, streamText } from "ai";
       export default {

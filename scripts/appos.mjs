@@ -144,8 +144,8 @@ function isNext(dir, pkg) {
 
 /** @assistant-ui/appos's Next.js adapter, built from its source first, so it is never out of date. */
 function nextAdapter() {
-  run("pnpm", ["host:build"], resolve(here, ".."));
-  return resolve(here, "../packages/appos-host/dist/next.js");
+  run("pnpm", ["client:build"], resolve(here, ".."));
+  return resolve(here, "../packages/appos-client/dist/next.js");
 }
 
 function build(dir) {
@@ -155,7 +155,8 @@ function build(dir) {
     if (isNext(dir, pkg)) {
       const bin = join(dir, "node_modules/.bin/next");
       const [cmd, ...args] = existsSync(bin) ? [bin, "build"] : ["npx", "next", "build"];
-      run(cmd, args, dir, { NEXT_ADAPTER_PATH: nextAdapter() });
+      // The adapter also packs the build; this CLI packs .next/appos/ itself, so that copy goes in .next/.
+      run(cmd, args, dir, { NEXT_ADAPTER_PATH: nextAdapter(), APPOS_OUT: join(dir, ".next/app.wbn") });
       return;
     }
     if (pkg.scripts?.build) {
@@ -178,12 +179,15 @@ function build(dir) {
   if (config && existsSync(vite)) run(process.execPath, [vite, "build", "--config", config, "--logLevel", "warn"], dir);
 }
 
+/** Where a build writes the app: Next's adapter, the appos() Vite plugin (which packs it into dist/), or the usual folders. */
+const BUILT = [".next/appos", "node_modules/.appos/dist", "dist", "build", "out"];
+
 function appRoot(dir) {
-  for (const sub of [".next/appos", "dist", "build", "out"]) {
+  for (const sub of BUILT) {
     if (existsSync(join(dir, sub, "index.html"))) return join(dir, sub);
   }
   if (existsSync(join(dir, "index.html"))) return dir;
-  die(`No index.html in ${dir} (or its .next/appos/, dist/, build/, out/).`);
+  die(`No index.html in ${dir} (or its ${BUILT.map((d) => `${d}/`).join(", ")}).`);
 }
 
 /** The web app manifest of a built folder, parsed, if it has one. */
@@ -907,7 +911,7 @@ async function secrets(target, opts) {
   const dir = resolve(process.env.INIT_CWD ?? process.cwd(), target);
   const values = serverEnv(dir, opts.env && resolve(dir, opts.env));
   const key = readKey(resolve(opts.key));
-  const built = [".next/appos", "dist", "build", "out"].map((d) => join(dir, d)).find((d) => existsSync(join(d, "index.html")));
+  const built = BUILT.map((d) => join(dir, d)).find((d) => existsSync(join(d, "index.html")));
   const did = resolveDid(opts.did ?? opts.id, key, built ? manifestDid(built) : undefined);
   const payload = Buffer.from(JSON.stringify({ type: "appos-secrets", did, iat: Date.now(), secrets: values }));
   const b64 = (b) => Buffer.from(b).toString("base64url");

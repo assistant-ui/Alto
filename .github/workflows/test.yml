@@ -33,7 +33,8 @@ jobs:
     # "Please update docker image as well", naming the image to move to. --user 1001 runs the steps as the runner's
     # user; --ipc=host gives Chromium the shared memory Playwright's Docker docs ask for. The image has no Google
     # Chrome, and user 1001 can't install it: the runner's own Chrome is mounted where Playwright's "chrome" channel
-    # looks, for the e2e suite's real-Chrome test (tests/e2e/embed.spec.ts), which fails here without it.
+    # looks, for the e2e suite's real-Chrome tests (tests/e2e/embed.spec.ts, and embed-color-scheme.spec.ts in the
+    # chrome-light and chrome-dark projects), which fail here without it.
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-resolute@sha256:f76885029244e5a384243a930ff283cef67d90653978ee27a77dd4cff8882fb4
       options: --user 1001 --ipc=host
@@ -65,10 +66,12 @@ jobs:
         run: pnpm typecheck
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm test
-      # @assistant-ui/appos as it would ship: its declarations, trimmed to what the exports reach, must check as a
-      # NodeNext consumer reads them (packages/appos-host/prune-types.mjs), or the build fails.
+      # @assistant-ui/appos and @assistant-ui/appos-host as they would ship: their declarations, trimmed to what the
+      # exports reach, must check as a NodeNext consumer reads them (scripts/prune-types.mjs), or the build fails.
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm host:build
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm client:build
       # The appOS CLI's own tests; its Board module's that start a board here need a Board checkout and are left out
       # (packages/appos-cli/scripts/test.mjs).
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}

@@ -1,7 +1,7 @@
 // One document = one appOS live file. Its Markdown is one record in this
 // origin's IndexedDB, keyed by the live file's id; every file of the app shares
 // the origin, so the id keeps them apart.
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const DB = "markdown";
 const STORE = "docs";

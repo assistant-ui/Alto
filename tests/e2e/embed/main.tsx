@@ -1,4 +1,4 @@
-// A website embedding an app with @assistant-ui/appos, for embed.spec.ts. The page
+// A website embedding an app with @assistant-ui/appos-host, for embed.spec.ts. The page
 // is served by the dev dashboard (an allowed sandbox parent); the query says
 // which bundle, sandbox, default permission and color scheme to use, how
 // the fake AI service answers, (inset) a margin around the app, and
@@ -7,11 +7,11 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AiError,
-  AppOSApp,
   type AiService,
   type ColorSchemePreference,
   type PermissionState,
 } from "../../../packages/appos-host/src/index";
+import { AppOSApp } from "../../../packages/appos-host/src/react";
 
 const q = new URLSearchParams(location.search);
 const mode = q.get("ai") ?? "echo";

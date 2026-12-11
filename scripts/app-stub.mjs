@@ -1,7 +1,7 @@
 // pnpm app:stub <app>: an app's page (apps/<app>) on Vite's dev server, against the app's own LiveWorker running in
 // this process, so a change can be seen and screenshotted live with no appOS shell, cloud or real file.
 //
-//   - The page is served with the app's own Vite config. Its "appos-client" is scripts/app-stub-client.ts: the real
+//   - The page is served with the app's own Vite config. Its "@assistant-ui/appos" is scripts/app-stub-client.ts: the real
 //     client with the shell's side stood in for (appos.embed and appos.setSelection are kept on window.apposStub).
 //   - The LiveWorker is the class the manifest's appos.actors names, from the app's backend, wrapped as the platform
 //     wraps it (cloud/runtime.ts), over an in-memory SQLite as a Durable Object's storage (tests/unit/durable-sql.ts).
@@ -85,7 +85,7 @@ export async function startStub(app) {
     configFile: join(root, "vite.config.ts"),
     logLevel: "warn",
     server: { strictPort: false },
-    resolve: { alias: [{ find: /^appos-client$/, replacement: join(repo, "scripts/app-stub-client.ts") }] },
+    resolve: { alias: [{ find: /^@assistant-ui\/appos$/, replacement: join(repo, "scripts/app-stub-client.ts") }] },
     plugins: [backendReactShim(), cloudflareWorkers, facetModules, doors],
   });
   const { backendModules } = await server.ssrLoadModule(join(repo, "cloud/runtime.ts"));

@@ -1,36 +1,51 @@
-// A copy of assistant-ui/board packages/cli/src/signing.ts at fbdb7adb96698176cae67d300a1471da595e2ed3: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/signing.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
 /**
- * Signed owner messages (AUI-465): what a device signs and how a signature is checked. Pure WebCrypto, no Node: the
+ * Signed owner words (AUI-465, AUI-738): what a device signs and how a signature is read. Pure WebCrypto, no Node: the
  * board's page signs with it (apps/board/src/ui/device-key.ts) and this CLI checks with it (trust.ts), so both read the
  * same bytes the same way. The board in between only stores a signature and hands it back; it never checks one, and
  * nothing it says makes one good.
  *
- * A device is a browser the owner writes from: an ECDSA P-256 key pair it made itself, its private key not extractable.
- * Its id is the SHA-256 of its public key (raw, uncompressed), in base64url; its pairing code is the first 60 bits of
- * that in Crockford base32, `XXXX-XXXX-XXXX`, what its owner types into `board pair` (trust.ts). Sixty bits so a board
- * that wanted its own key paired in place of the device's can't make one with the same code (40 bits it could, in hours).
+ * A device is a browser the owner writes from: an ECDSA P-384 key pair it made itself, its private key not extractable.
+ * Its pairing code is the first 60 bits of the SHA-256 of its public key (raw, uncompressed) in Crockford base32,
+ * `XXXX-XXXX-XXXX`, what its owner pairs on the agent's machine (`sudo harnessd pair <code>`). Sixty bits so a board
+ * that wanted its own key paired in place of the device's can't make one with the same code.
  *
- * A signature is `{ p, s }`: `p` the payload exactly as signed (JSON text, so nothing has to be put back in a canonical
- * order), `s` the signature over its UTF-8 bytes (IEEE P1363, r ‖ s, as WebCrypto gives it), base64url. The payload:
+ * A signature is statewire's signed event (@statewire/signature): `{ data, signature }`, `data` the words as signed and
+ * `signature` the device's over the JCS bytes of `{ alg, kid, aud, event, to, iat, nonce, data }`, ES384:
  *
- *   { v: 1, kid, board, target, text, files?, at, nonce }
+ * - `aud`: the MCP server the words go out on, the file's own (wordsAudience): `<its URL>/api/board/mcp`, or
+ *   `<its URL>/api/workspace/mcp` for a session's. Every file of an appOS host shares its origin, so a signature names
+ *   the file (AUI-596): a host can't move the words to another board. `event`: `owner.words`. `to`: where the words
+ *   went: `{ board, task }` (a task's
+ *   conversation), `{ board, task, step }` (an answer on a step), `{ board: "workspace", session }` (a session's thread),
+ *   `{ board, task, forward, agent }` (a message of that task handed to the owner's agent).
+ * - `data`: the words as the board keeps them (`text`, signedText), each file on them (`files`: id, size and, when the
+ *   page hashed it, its SHA-256), and what changes what they mean, when they have it: `mode` (listen, suggest, build),
+ *   `replyTo` (the message they answer), `quotes` (the step they quote), `asked` (what that step, or the step answered,
+ *   asked: askedOf).
  *
- * - `kid`: the device's id. `board`: the board's prefix, or `workspace` for a session's message. `target`: where the
- *   words went: a task's key (`AUI-12`), a step's answer (`AUI-12#s_abc`), a session's thread (`SESSION:<id>`, or
- *   `SESSION`, the one open, when the page didn't know its id yet).
- * - `text`: the SHA-256 of the words as the board keeps them (signedText: the board cuts trailing whitespace and leading
- *   blank lines), base64url. `files`: each file on it, `<id>:<size>` or `<id>:<size>:<sha256>` when the page hashed it.
- * - `at`: when it was signed (ms). `nonce`: 16 random bytes, base64url: the same signature on two messages is a replay.
- * - What changes what the words mean, when the message has it: `mode` (Listen, Suggest, Build), `replyTo` (the message
- *   it answers), `step` (the step it quotes). An answer's `about`: the SHA-256 of what its step asked (askedOf), so an
- *   answer can't be moved onto another question. A forward's target is `<KEY>#forward:<message>:<agent>`.
+ * Everything an agent reads as the owner's is inside those bytes. A signature of the first format (`{ p, s }`, P-256,
+ * before AUI-738) is no longer checked: its words reach the agent marked unverified.
  */
+import { audienceOf, formatCode, isSignature, normalizeCode, pairingCode as codeOfKey, sign as signEvent, type StatewireSignature } from "@statewire/signature";
 
-export type Signature = { p: string; s: string };
-export type Signed = { v: 1; kid: string; board: string; target: string; text: string; files?: string[]; at: number; nonce: string; mode?: string; replyTo?: string; step?: string; about?: string };
+/** The MCP event, and the signed `event`, the owner's words go as. */
+export const WORDS_EVENT = "owner.words";
+
+/** A file on the words: its id, its size and, when the page hashed it, its SHA-256 (base64url). */
+export type WordsFile = { id: string; size: number; sha256?: string };
+/** The owner's words as signed: the signed event's `data`. */
+export type Words = { text: string; files?: WordsFile[]; mode?: string; replyTo?: string; quotes?: string; asked?: string };
+/** Where words went: the signed event's `to`. */
+export type Place = { board: string; task?: string; step?: string; session?: string; forward?: string; agent?: string };
+/** A signature as the board keeps it and hands it back. */
+export type SignedWords = { data: Words; signature: StatewireSignature.Signature };
+/** A signature of the first format (AUI-465), which this CLI no longer checks. */
+export type LegacySignature = { p: string; s: string };
+export type Signature = SignedWords | LegacySignature;
 
 /**
- * What a step asks, as the page and the CLI both read it, for an answer's `about`: an ask's question, a review's look, an
+ * What a step asks, as the page and the CLI both read it, for an answer's `asked`: an ask's question, a review's look, an
  * approval's summary, a choice's prompt with each option (`<id>: <label>`, a line each).
  */
 export function askedOf(step: { type: string; data: Record<string, unknown> }): string {
@@ -42,12 +57,10 @@ export function askedOf(step: { type: string; data: Record<string, unknown> }): 
   return s(d.question);
 }
 
-/** The key's algorithm, for generateKey and importKey. */
-export const KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" } as const;
-const SIGN_ALGORITHM = { name: "ECDSA", hash: "SHA-256" } as const;
-/** The longest payload and signature a message carries (what the board keeps of one, and nothing longer). */
-export const MAX_PAYLOAD = 4000;
-export const MAX_SIGNATURE = 200;
+/** The key's algorithm, for generateKey and importKey: ES384, the one @statewire/signature accepts. */
+export const KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-384" } as const;
+/** The longest signature, as JSON, the board keeps (the words are in it: up to 20 000 characters, and what a step asked). */
+export const MAX_SIGNED = 64_000;
 
 const subtle = () => globalThis.crypto.subtle;
 const utf8 = (text: string) => new TextEncoder().encode(text);
@@ -74,84 +87,64 @@ export async function sha256(data: string | Uint8Array): Promise<string> {
 /** The words as the board keeps them (board-engine messageText): trailing whitespace and leading blank lines cut. */
 export const signedText = (text: string): string => (text ?? "").replace(/\s+$/, "").replace(/^\s*\n/, "");
 
-/** A file as a payload names it. */
-export const fileRef = (f: { id: string; size: number; sha256?: string }): string => `${f.id}:${f.size}${f.sha256 ? `:${f.sha256}` : ""}`;
-
-/** A device's id: the SHA-256 of its raw public key, base64url. */
+/** A device's id on a board (`device.register`): the SHA-256 of its raw public key, base64url. */
 export const deviceId = (publicKey: Uint8Array): Promise<string> => sha256(publicKey);
-
-const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-/** How many characters of the id's base32 a pairing code has (5 bits each: 60). */
-export const CODE_CHARS = 12;
-
-/** A device's pairing code, from its id: `XXXX-XXXX-XXXX`. */
-export function pairingCode(id: string): string {
-  const bytes = fromB64url(id);
-  let bits = 0;
-  let value = 0;
-  let out = "";
-  for (const b of bytes) {
-    value = (value << 8) | b;
-    bits += 8;
-    while (bits >= 5 && out.length < CODE_CHARS) {
-      out += CROCKFORD[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-    value &= (1 << bits) - 1;
-    if (out.length >= CODE_CHARS) break;
-  }
-  return out.match(/.{1,4}/g)!.join("-");
-}
-
+/** A device's pairing code, from its public key (raw, base64url): `XXXX-XXXX-XXXX`. */
+export const pairingCode = async (key: string): Promise<string> => formatCode(await codeOfKey(key));
 /** A code as someone typed it: any case, with or without dashes or spaces; O read as 0, I and L as 1 (Crockford). */
 export function normalCode(typed: string): string | undefined {
-  const chars = typed.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
-  if (chars.length !== CODE_CHARS || [...chars].some((c) => !CROCKFORD.includes(c))) return undefined;
-  return chars.match(/.{1,4}/g)!.join("-");
+  const code = normalizeCode(typed);
+  return code && formatCode(code);
 }
 
-/** Signs a payload with a device's private key. */
-export async function sign(privateKey: CryptoKey, payload: Omit<Signed, "v">): Promise<Signature> {
-  const p = JSON.stringify({ v: 1, ...payload });
-  const s = new Uint8Array(await subtle().sign(SIGN_ALGORITHM, privateKey, utf8(p)));
-  return { p, s: b64url(s) };
+/** Where `target` is (a task's key, `<KEY>#<step>`, `SESSION:<id>`, `<KEY>#forward:<message>:<agent>`) on `board`. */
+export function placeOf(board: string, target: string): Place | undefined {
+  const session = /^SESSION:(.+)$/.exec(target);
+  if (session) return board === "workspace" ? { board, session: session[1]! } : undefined;
+  const forward = /^([^#]+)#forward:([^:]+):(.+)$/.exec(target);
+  if (forward) return { board, task: forward[1]!, forward: forward[2]!, agent: forward[3]! };
+  const step = /^([^#]+)#(.+)$/.exec(target);
+  if (step) return { board, task: step[1]!, step: step[2]! };
+  return target ? { board, task: target } : undefined;
+}
+/** Whether a signature's `to` is exactly `place`: the same names, each the same. */
+export function samePlace(to: Readonly<Record<string, string>>, place: Place): boolean {
+  const want = Object.entries(place).filter(([, v]) => v !== undefined);
+  return Object.keys(to).length === want.length && want.every(([k, v]) => to[k] === v);
 }
 
-/** A fresh nonce: 16 random bytes, base64url. */
-export const nonce = (): string => b64url(globalThis.crypto.getRandomValues(new Uint8Array(16)));
+/**
+ * What `board`'s words are signed for: the MCP server of its file at `file` (its CLI URL, what `board attach` keeps), the
+ * board's or, for a session's (`workspace`), the workspace's. Throws unless `file` is an http(s) URL.
+ */
+export const wordsAudience = (file: string, board: string): string => audienceOf(`${file.replace(/\/$/, "")}/api/${board === "workspace" ? "workspace" : "board"}/mcp`);
 
-const isText = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
-
-/** A signature's shape, as anything handed one must check: undefined for anything else. */
-export function signatureOf(value: unknown): Signature | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const { p, s } = value as { p?: unknown; s?: unknown };
-  return isText(p, MAX_PAYLOAD) && isText(s, MAX_SIGNATURE) ? { p, s } : undefined;
+/** Signs `words` for `target` on `board`, the file at `file` (its CLI URL), with a device's key pair. */
+export async function signWords(pair: CryptoKeyPair, o: { file: string; board: string; target: string; words: Words }): Promise<SignedWords> {
+  const to = placeOf(o.board, o.target);
+  if (!to) throw new TypeError(`no place for ${o.target} on ${o.board}`);
+  const data = JSON.parse(JSON.stringify(o.words)) as Words;
+  const signature = await signEvent(pair, { aud: wordsAudience(o.file, o.board), event: WORDS_EVENT, to: to as Record<string, string>, data });
+  return { data, signature };
 }
 
-/** What a signature says it signed, or undefined when its payload isn't one. */
-export function payloadOf(sig: Signature): Signed | undefined {
-  let v: unknown;
-  try {
-    v = JSON.parse(sig.p);
-  } catch {
-    return undefined;
-  }
-  if (!v || typeof v !== "object") return undefined;
-  const o = v as Record<string, unknown>;
-  if (o.v !== 1 || !isText(o.kid, 100) || !isText(o.board, 100) || !isText(o.target, 200) || !isText(o.text, 100) || !isText(o.nonce, 100)) return undefined;
-  if (typeof o.at !== "number" || !Number.isFinite(o.at)) return undefined;
-  if (o.files !== undefined && (!Array.isArray(o.files) || o.files.length > 20 || o.files.some((f) => !isText(f, 300)))) return undefined;
-  for (const field of ["mode", "replyTo", "step", "about"] as const) if (o[field] !== undefined && !isText(o[field], 200)) return undefined;
-  return o as unknown as Signed;
+const isText = (v: unknown, max: number, min = 1): v is string => typeof v === "string" && v.length >= min && v.length <= max;
+const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+const only = (o: Record<string, unknown>, keys: readonly string[]) => Object.keys(o).every((k) => keys.includes(k));
+
+const WORDS_KEYS = ["text", "files", "mode", "replyTo", "quotes", "asked"] as const;
+const FILE_KEYS = ["id", "size", "sha256"] as const;
+function isWords(v: unknown): v is Words {
+  if (!isPlain(v) || !only(v, WORDS_KEYS) || !isText(v.text, 20_000, 0)) return false;
+  if (v.files !== undefined && (!Array.isArray(v.files) || v.files.length > 20 || !v.files.every((f) => isPlain(f) && only(f, FILE_KEYS) && isText(f.id, 200) && Number.isSafeInteger(f.size) && (f.size as number) >= 0 && (f.sha256 === undefined || isText(f.sha256, 100))))) return false;
+  for (const k of ["mode", "replyTo", "quotes"] as const) if (v[k] !== undefined && !isText(v[k], 200)) return false;
+  return v.asked === undefined || isText(v.asked, 40_000, 0);
 }
 
-/** Whether `sig` is a good signature by the key `publicKey` (raw, base64url) over its payload. */
-export async function verifySignature(publicKey: string, sig: Signature): Promise<boolean> {
-  try {
-    const key = await subtle().importKey("raw", fromB64url(publicKey) as Uint8Array<ArrayBuffer>, KEY_ALGORITHM, false, ["verify"]);
-    return await subtle().verify(SIGN_ALGORITHM, key, fromB64url(sig.s) as Uint8Array<ArrayBuffer>, utf8(sig.p));
-  } catch {
-    return false;
-  }
+/** A signature as the board kept it, in the format this CLI checks; undefined for anything else. */
+export function signedWordsOf(value: unknown): SignedWords | undefined {
+  if (!isPlain(value) || !only(value, ["data", "signature"]) || !isWords(value.data) || !isSignature(value.signature)) return undefined;
+  return { data: value.data, signature: value.signature };
 }
+/** Whether `value` is a signature of the first format (`{ p, s }`). */
+export const isLegacy = (value: unknown): value is LegacySignature => isPlain(value) && typeof value.p === "string" && typeof value.s === "string";

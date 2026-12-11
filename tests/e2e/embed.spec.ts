@@ -1,4 +1,4 @@
-// @assistant-ui/appos: a website embeds a signed app with <AppOSApp>, and answers its
+// @assistant-ui/appos-host: a website embeds a signed app with <AppOSApp>, and answers its
 // AI calls with its own service. The app is unchanged: it calls appos:ai as
 // it does inside appOS. The host page (tests/e2e/embed/) runs on the dev
 // dashboard's origin, an allowed sandbox parent.

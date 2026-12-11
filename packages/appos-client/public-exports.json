@@ -1,0 +1,63 @@
+{
+  "approved": {
+    ".": [
+      "AccessChange",
+      "AppFile",
+      "BackendSocket",
+      "Capability",
+      "CloudError",
+      "EmbeddedSelection",
+      "FileIndex",
+      "GithubInit",
+      "GithubPermission",
+      "IndexedFile",
+      "IndexedFolder",
+      "LanguageModel",
+      "LanguageModelAvailability",
+      "LanguageModelCallUsage",
+      "LanguageModelCreateOptions",
+      "LanguageModelInput",
+      "LanguageModelMessage",
+      "LanguageModelParams",
+      "LanguageModelPromptOptions",
+      "LanguageModelTool",
+      "LanguageModelUsage",
+      "LiveFile",
+      "LiveText",
+      "LiveTextStatus",
+      "LiveWorker",
+      "LiveWorkerEntry",
+      "LiveWorkerInfo",
+      "LiveWorkerProfile",
+      "LiveWorkerRole",
+      "PermissionState",
+      "Selection",
+      "StreamPart",
+      "TrashedFile",
+      "VoiceEvent",
+      "aiCall",
+      "appos",
+      "backend",
+      "default",
+      "explain",
+      "showSheet"
+    ],
+    "./ai-sdk": [
+      "apposModel"
+    ],
+    "./next": [
+      "default",
+      "writeApp"
+    ],
+    "./pack": [
+      "PackOptions",
+      "PackResult",
+      "pack"
+    ],
+    "./vite": [
+      "AppOSPluginOptions",
+      "appos"
+    ]
+  },
+  "pending": {}
+}

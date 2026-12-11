@@ -1,18 +1,23 @@
-# Publishes packages/appos-host to npm as `@assistant-ui/appos`. A push to
-# main that changes its package.json publishes the version in it when npm
-# doesn't have that version yet. A manual run (Actions tab) checks and packs
-# only, unless dry_run is unticked.
+# Publishes appOS's two npm packages: packages/appos-client as
+# `@assistant-ui/appos` (the app side: SDK and build tools) and
+# packages/appos-host as `@assistant-ui/appos-host` (the host side). A push to
+# main that changes either package.json publishes, for each package, the
+# version in it when npm doesn't have that version yet. A manual run (Actions
+# tab) checks and packs only, unless dry_run is unticked.
 #
 # The pack job runs the install and the build checks; the publish job holds
 # the publishing identity (npm trusted publishing over OIDC, no npm token),
 # runs in the "npm Publish" environment (deploys from main only) and
-# runs no package code: it publishes the tarball the pack job made.
+# runs no package code: it publishes the tarball the pack job made. Each
+# package needs its own trusted publisher on npmjs.com (this repository, this
+# workflow file, that environment), and npm sets one only for a package that
+# already exists: a new package's first version is published by hand.
 name: npm Publish
 
 on:
   push:
     branches: [main]
-    paths: [packages/appos-host/package.json]
+    paths: [packages/appos-client/package.json, packages/appos-host/package.json]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -33,9 +38,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      publish: ${{ steps.version.outputs.publish }}
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [appos-client, appos-host]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,43 +54,41 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The package exports the names Simon approved in packages/appos-host/public-exports.json, no others and none
-      # still pending.
+      # Each package exports the names Simon approved in its public-exports.json, no others and none still pending.
       - run: node scripts/check-exports.mjs --publish
-      - run: pnpm host:build
+      - run: pnpm ${{ matrix.package == 'appos-client' && 'client' || 'host' }}:build
       - name: Is this version on npm yet?
         id: version
-        working-directory: packages/appos-host
+        working-directory: packages/${{ matrix.package }}
         run: |
           name=$(node -p 'require("./package.json").name')
           version=$(node -p 'require("./package.json").version')
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/pack"
           if npm view "$name@$version" version >/dev/null 2>&1; then
             echo "$name@$version is already on npm; nothing to publish."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo false > "$RUNNER_TEMP/pack/publish"
           else
             echo "$name@$version is new."
-            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo true > "$RUNNER_TEMP/pack/publish"
           fi
       - name: Pack
-        working-directory: packages/appos-host
-        run: |
-          mkdir -p "$RUNNER_TEMP/pack"
-          npm pack --pack-destination "$RUNNER_TEMP/pack"
+        working-directory: packages/${{ matrix.package }}
+        # pnpm, which packs publishConfig's exports (dist/) where a package has them; npm would keep the in-repo ones.
+        run: pnpm pack --pack-destination "$RUNNER_TEMP/pack"
       # npm refuses even a dry run over a version it already has.
       - name: Publish dry run
-        if: steps.version.outputs.publish == 'true'
-        run: npm publish --dry-run --access public "$RUNNER_TEMP"/pack/*.tgz
+        run: |
+          if [ "$(cat "$RUNNER_TEMP/pack/publish")" = true ]; then npm publish --dry-run --access public "$RUNNER_TEMP"/pack/*.tgz; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: appos-tarball
-          path: ${{ runner.temp }}/pack/*.tgz
+          name: tarball-${{ matrix.package }}
+          path: ${{ runner.temp }}/pack/
           if-no-files-found: error
           retention-days: 7
 
   publish:
     needs: pack
-    if: needs.pack.outputs.publish == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+    if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     environment: npm Publish
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -92,8 +96,12 @@ jobs:
       contents: read
       # npm trusted publishing (OIDC).
       id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [appos-client, appos-host]
     concurrency:
-      group: npm-publish
+      group: npm-publish-${{ matrix.package }}
       cancel-in-progress: false
     steps:
       # No checkout, no install, no cache: this job only publishes the tarball.
@@ -102,9 +110,14 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: appos-tarball
+          name: tarball-${{ matrix.package }}
           path: ${{ runner.temp }}/pack
       # Verbose, because npm says why the trusted publishing exchange failed
       # only at that level; otherwise a refusal shows up as ENEEDAUTH.
       - name: Publish to npm
-        run: npm publish --access public --loglevel verbose "$RUNNER_TEMP"/pack/*.tgz
+        run: |
+          if [ "$(cat "$RUNNER_TEMP/pack/publish")" = true ]; then
+            npm publish --access public --loglevel verbose "$RUNNER_TEMP"/pack/*.tgz
+          else
+            echo "Nothing new to publish."
+          fi

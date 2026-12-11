@@ -3,7 +3,7 @@
 // here, so the app, git clones and other people's tabs see one repository.
 // Requests through appOS carry at most 1 MB, so larger files and bundles go
 // up in parts. The same methods as a Repo on this device (git.ts).
-import { CloudError, type LiveWorker } from "appos-client";
+import { CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { frameFiles, runs } from "./batch";
 import { MovedError, type Activity, type Author, type Changes, type Commit, type CommitInfo, type Entry, type FileChange, type LanguageBytes } from "./git";
 

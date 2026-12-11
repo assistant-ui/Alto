@@ -16,8 +16,8 @@ const file = vi.hoisted(() => ({
   reported: [] as unknown[][],
 }));
 
-vi.mock("appos-client", async (original) => {
-  const real = await original<typeof import("appos-client")>();
+vi.mock("@assistant-ui/appos", async (original) => {
+  const real = await original<typeof import("@assistant-ui/appos")>();
   const worker = { path: "/actor/home.example.com-Bakeoff-k", info: () => file.info() };
   const reportError = (...a: unknown[]) => void file.reported.push(a);
   return { ...real, appos: { ...real.appos, reportError, liveFile: async () => ({ actor: worker.path }), liveWorkers: { open: async () => worker } } };
@@ -54,7 +54,7 @@ describe("Bakeoff's page before the runs come", () => {
 
   it("says why when the stream stops, in the file's own words, with Try again", async () => {
     file.stream = async () => Response.json({ error: "no-actor", message: "This file was deleted." }, { status: 404 });
-    const { CloudError } = await import("appos-client");
+    const { CloudError } = await import("@assistant-ui/appos");
     file.info = () => Promise.reject(new CloudError("no-actor", "This file was deleted.", 404));
     const root = await page();
     await settle(root, "The runs didn't load.");
@@ -64,7 +64,7 @@ describe("Bakeoff's page before the runs come", () => {
 
   it("reports the stop to appOS, with the words it shows", async () => {
     file.stream = async () => Response.json({ error: "no-actor", message: "This file was deleted." }, { status: 404 });
-    const { CloudError } = await import("appos-client");
+    const { CloudError } = await import("@assistant-ui/appos");
     const why = new CloudError("no-actor", "This file was deleted.", 404);
     file.info = () => Promise.reject(why);
     const root = await page();

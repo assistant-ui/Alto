@@ -2,16 +2,16 @@
 // handlers (docs/nextjs.md). "next build with appOS's adapter" runs a real
 // `next build`; the packed app runs in tests/e2e/next.spec.ts.
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { writeApp } from "../../packages/appos-host/src/next/adapter";
-import { definedValues, skippedTransforms } from "../../packages/appos-host/src/next/config";
-import { compile } from "../../packages/appos-host/src/next/routes";
-import { serve } from "../../packages/appos-host/src/next/runtime";
+import { writeApp } from "../../packages/appos-client/src/next/adapter";
+import { definedValues, skippedTransforms } from "../../packages/appos-client/src/next/config";
+import { compile } from "../../packages/appos-client/src/next/routes";
+import { serve } from "../../packages/appos-client/src/next/runtime";
 
 describe("compile", () => {
   it("matches static, dynamic and catch-all segments", () => {
@@ -165,7 +165,7 @@ describe("writeApp", () => {
         mkdirSync(dirname(join(projectDir, link)), { recursive: true });
         symlinkSync(resolve(projectDir, target), join(projectDir, link), "dir");
       }
-      const adapter = pathToFileURL(join(import.meta.dirname, "../../packages/appos-host/src/next/adapter.ts")).href;
+      const adapter = pathToFileURL(join(import.meta.dirname, "../../packages/appos-client/src/next/adapter.ts")).href;
       const routeOutputs = { ...outputs, appRoutes: [{ id: "/api", pathname: "/api", sourcePage: "/api/route" }] };
       const build = `import { writeApp } from ${JSON.stringify(adapter)};
         try {
@@ -555,7 +555,9 @@ describe.each(["--webpack", "--turbopack"])("next build %s with appOS's adapter"
         NODE_PATH: "",
         NEXT_TELEMETRY_DISABLED: "1",
         SHELL_SECRET: values.shell,
-        NEXT_ADAPTER_PATH: join(import.meta.dirname, "../../packages/appos-host/src/next/adapter.ts"),
+        NEXT_ADAPTER_PATH: join(import.meta.dirname, "../../packages/appos-client/src/next/adapter.ts"),
+        // Relative to the app's folder, root/web.
+        APPOS_OUT: "../packed/app.[hash].wbn",
       },
     });
     expect(built.status, built.stdout + built.stderr).toBe(0);
@@ -565,6 +567,15 @@ describe.each(["--webpack", "--turbopack"])("next build %s with appOS's adapter"
     server = readFileSync(join(root, "server.mjs"), "utf8");
   }, 180_000);
   afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it("packs .next/appos/ into the .wbn APPOS_OUT names, relative to the app's folder, with [hash] in the name", async () => {
+    const { Bundle } = await import("wbn");
+    const [name] = readdirSync(join(root, "packed"));
+    expect(name).toMatch(/^app\.[0-9a-f]{12}\.wbn$/);
+    expect(new Bundle(readFileSync(join(root, "packed", name))).urls).toEqual(expect.arrayContaining(["/index.html", "/_appos/server.js", "/hello.txt"]));
+    expect(warnings).toContainEqual(expect.stringMatching(new RegExp(`^packed \\.next/appos into \\.\\./packed/${name.replace(/\./g, "\\.")} \\(`)));
+    expect(existsSync(join(root, "web/dist/app.wbn"))).toBe(false);
+  });
 
   it("keeps a .env value out of server.js when next.config env copies it under another name, and lists that name as server env", () => {
     expect(server).not.toContain(values.dbPassword);
@@ -712,6 +723,8 @@ describe.each(["--webpack", "--turbopack"])("next build %s with appOS's adapter"
     const bundled = (url: string) => readFileSync(join(root, "web/.next/appos", url), "utf8");
     expect(urls.map(bundled)).toEqual(["web/public/robots.txt", "web/public/status.json", "web/public/feed.xml"].map((f) => files[f]));
     expect(JSON.parse(bundled("manifest.webmanifest")).appos.server.routes).toEqual(["/api"]);
+    // The app has no manifest: the adapter writes one and every page links it.
+    expect(bundled("index.html")).toContain('<link rel="manifest" href="/manifest.webmanifest">');
     expect(server).not.toContain("from dynamic route");
     expect(warnings.filter((w) => w.startsWith("public/") && w.includes(" is served at "))).toEqual(
       ["/feed.xml", "/robots.txt", "/status.json"].map((url) => `public${url} is served at ${url}, not what Next builds there, as in \`next start\`.`),
@@ -813,7 +826,7 @@ describe.each([
 
   beforeAll(() => {
     root = mkdtempSync(join(tmpdir(), "appos-next-hello-"));
-    const { transformSync } = createRequire(join(import.meta.dirname, "../../packages/appos-host/package.json"))("esbuild") as { transformSync(code: string, options: object): { code: string } };
+    const { transformSync } = createRequire(join(import.meta.dirname, "../../packages/appos-client/package.json"))("esbuild") as { transformSync(code: string, options: object): { code: string } };
     for (const file of readdirSync(example, { recursive: true, encoding: "utf8" })) {
       if (!/^(app|public)\//.test(file) || !/\.\w+$/.test(file)) continue;
       const to = join(root, file.replace(/\.tsx?$/, ".js"));
@@ -830,7 +843,7 @@ describe.each([
     const built = spawnSync(process.execPath, [join(root, "node_modules/next/dist/bin/next"), "build", bundler], {
       cwd: root,
       encoding: "utf8",
-      env: { ...process.env, NODE_PATH: "", NEXT_TELEMETRY_DISABLED: "1", NEXT_ADAPTER_PATH: join(import.meta.dirname, "../../packages/appos-host/src/next/adapter.ts") },
+      env: { ...process.env, NODE_PATH: "", NEXT_TELEMETRY_DISABLED: "1", NEXT_ADAPTER_PATH: join(import.meta.dirname, "../../packages/appos-client/src/next/adapter.ts") },
     });
     expect(built.status, built.stdout + built.stderr).toBe(0);
     output = built.stdout + built.stderr;
@@ -839,10 +852,17 @@ describe.each([
 
   it("warns of nothing but its server env names", () => {
     expect(readFileSync(join(root, ".next/appos/index.html"), "utf8")).toContain("<h1>Next Hello</h1>");
-    const warnings = output.split("\n").flatMap((l) => (l.startsWith("appOS: ") && !l.startsWith("appOS: wrote ") ? [l.slice(7)] : []));
+    const warnings = output.split("\n").flatMap((l) => (l.startsWith("appOS: ") && !/^appOS: (wrote|packed) /.test(l) ? [l.slice(7)] : []));
     expect(warnings).toEqual([
       "server env APP_NAME, APP_ENV, DB_HOST, SITE_URL, API_URL, AWS_REGION: route handlers read them at request time. Set them for the app's cloud server with `appos secrets <dir> --key <keyfile>`; without the cloud, route handlers run in the page without them.",
     ]);
+  });
+
+  it("packs .next/appos/ into dist/app.wbn in the app's folder, as appos() packs a Vite build", async () => {
+    const { Bundle } = await import("wbn");
+    const urls = new Bundle(readFileSync(join(root, "dist/app.wbn"))).urls;
+    expect(urls).toEqual(expect.arrayContaining(["/index.html", "/_appos/next.js", "/_appos/server.js", "/manifest.webmanifest"]));
+    expect(output).toMatch(/^appOS: packed \.next\/appos into dist\/app\.wbn \(\d+ files, \d+ KB\)$/m);
   });
 });
 

@@ -3,7 +3,7 @@
 //   shells     appOS itself (ALLOWED_PARENTS in config.ts): the whole protocol,
 //              including updates, apps from a URL, erase and takeover.
 //   embedders  any other https site, or http on localhost or 127.0.0.1 for
-//              dev (@assistant-ui/appos): open and load a bundle, nothing else.
+//              dev (@assistant-ui/appos-host): open and load a bundle, nothing else.
 //
 // What keeps an app's data safe is not the parent's identity: a parent can
 // only run what the app's keys signed (or, unsigned, what its own URL

@@ -13,6 +13,9 @@ const KIT_FILES = import.meta.glob(
     "./apps/docs/content/01-spec/*.md",
     "./packages/appos-client/package.json",
     "./packages/appos-client/src/**/*",
+    // The SDK only: the build tools (appos(), the Next.js adapter, pack()) import appOS's src/lib, which the kit has not.
+    "!./packages/appos-client/src/{vite,pack,default-manifest}.ts",
+    "!./packages/appos-client/src/next/**",
     "./packages/appos-statewire/package.json",
     "./packages/appos-statewire/src/**/*",
     "./apps/baseline/**/*",
@@ -39,7 +42,7 @@ export function kitFiles(): Record<string, string> {
       const [re, to] = moves.find(([re]) => re.test(path))!;
       const at = path.replace(re, to);
       // The SDK's packages name each other as workspace packages; in the kit, as the folders beside them.
-      return [at, at === "packages/appos-statewire/package.json" ? text.replace('"appos-client": "workspace:*"', '"appos-client": "file:../appos-client"') : text];
+      return [at, at === "packages/appos-statewire/package.json" ? text.replace('"@assistant-ui/appos": "workspace:*"', '"@assistant-ui/appos": "file:../appos-client"') : text];
     }),
   );
 }

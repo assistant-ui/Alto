@@ -1,4 +1,4 @@
-// @assistant-ui/appos from an origin on no list: any https site, or localhost or 127.0.0.1, may
+// @assistant-ui/appos-host from an origin on no list: any https site, or localhost or 127.0.0.1, may
 // embed (sandbox/src/frame-policy.ts).
 import { expect, test } from "@playwright/test";
 import { signedAiProbe } from "./ai-probe";

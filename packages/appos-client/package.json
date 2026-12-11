@@ -1,20 +1,69 @@
 {
-  "name": "appos-client",
-  "private": true,
-  "version": "0.0.1",
-  "description": "The appOS SDK for apps: capabilities (AI, voice, permissions), the backend handle, actors, share links, versions",
+  "name": "@assistant-ui/appos",
+  "version": "0.0.6",
+  "description": "The appOS SDK for apps (capabilities, the backend handle, LiveWorkers, share links, versions) and the build tools that make an app a bundle: appos() for Vite (./vite), the Next.js adapter (./next), pack() (./pack)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/assistant-ui/appOS.git",
+    "directory": "packages/appos-client"
+  },
   "type": "module",
+  "files": [
+    "dist"
+  ],
   "exports": {
     ".": "./src/index.ts",
-    "./ai-sdk": "./src/ai-sdk.ts"
+    "./ai-sdk": "./src/ai-sdk.ts",
+    "./vite": "./src/vite.ts",
+    "./next": "./src/next/adapter.ts",
+    "./pack": "./src/pack.ts"
   },
-  "peerDependencies": {
-    "@ai-sdk/provider": "^4.0.0"
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/types/packages/appos-client/src/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./ai-sdk": {
+        "types": "./dist/types/packages/appos-client/src/ai-sdk.d.ts",
+        "default": "./dist/ai-sdk.js"
+      },
+      "./vite": {
+        "types": "./dist/types/packages/appos-client/src/vite.d.ts",
+        "default": "./dist/vite.js"
+      },
+      "./next": {
+        "types": "./dist/types/packages/appos-client/src/next/adapter.d.ts",
+        "default": "./dist/next.js"
+      },
+      "./pack": {
+        "types": "./dist/types/packages/appos-client/src/pack.d.ts",
+        "default": "./dist/pack.js"
+      }
+    }
   },
-  "peerDependenciesMeta": {
-    "@ai-sdk/provider": { "optional": true }
+  "dependencies": {
+    "wbn": "0.0.10"
   },
   "devDependencies": {
-    "@ai-sdk/provider": "4.0.39"
+    "@ai-sdk/provider": "4.0.39",
+    "esbuild": "0.28.2"
+  },
+  "peerDependencies": {
+    "@ai-sdk/provider": "^4.0.0",
+    "esbuild": "^0.28.2",
+    "vite": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@ai-sdk/provider": {
+      "optional": true
+    },
+    "esbuild": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    }
   }
 }

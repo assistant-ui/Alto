@@ -1,6 +1,6 @@
 // appOS shells: parent origins that get the whole protocol (updates, apps
 // from a URL, erase, takeover). Any other https site (or http on
-// localhost or 127.0.0.1) may still embed apps with @assistant-ui/appos,
+// localhost or 127.0.0.1) may still embed apps with @assistant-ui/appos-host,
 // with less: see frame-policy.ts. Add the production dashboard origin here, then run
 // `pnpm sandbox:deploy`.
 //

@@ -33,7 +33,7 @@ import { pushPolicies } from "./ai-account";
 import { GithubError, githubCall, loadCloudGithub, pushGithubPolicy } from "./github-account";
 import { serveAi } from "./capabilities/ai";
 import { serveVoice } from "./capabilities/voice";
-import { colorSchemeMessage, watchColorScheme, type ColorScheme } from "./color-scheme";
+import { watchColorScheme } from "./color-scheme";
 import { forwardFramePinch } from "./frame-pinch";
 import { openExternal } from "./external-link";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
@@ -468,14 +468,10 @@ export function launch(
   let latest: Promise<InstalledApp> | undefined;
   const currentApp = () => (latest ??= getApp(app.id).then((a) => a ?? app));
   const offApps = onAppsChanged(() => (latest = undefined));
-  // The dashboard's own light or dark (it follows the system): on the frame
-  // element, and as appos:color-scheme to each page it shows.
-  let scheme: ColorScheme = "light";
-  const sendScheme = () => iframe.contentWindow?.postMessage(colorSchemeMessage(scheme), origin);
+  // The dashboard's own light or dark (it follows the system), as the frame
+  // element's color-scheme: each page it shows sees it as prefers-color-scheme.
   const offScheme = watchColorScheme("system", (next) => {
-    scheme = next;
     iframe.style.colorScheme = next;
-    sendScheme();
   });
 
   const reveal = () => {
@@ -525,8 +521,7 @@ export function launch(
 
     switch (data?.type) {
       case "appos:ready":
-        // First, so the boot page keeps it for the app's first paint. `ack`: this shell answers appos:loaded.
-        sendScheme();
+        // `ack`: this shell answers appos:loaded.
         hash ??= await sha256Hex(app.bundle);
         if (disposed) return;
         if (app.remote) {
@@ -604,10 +599,8 @@ export function launch(
       }
       case "appos:location":
         if (typeof data.path === "string") onLocation?.(data.path);
-        // A new document's runtime asks nothing; tell it who owns pinch,
-        // and the current scheme (it may have changed since the boot page).
+        // A new document's runtime asks nothing; tell it who owns pinch.
         post({ type: "appos:pinch-mode", forward: pinchToCanvas });
-        sendScheme();
         break;
       case "appos:pinch": {
         if (!pinchToCanvas) break;

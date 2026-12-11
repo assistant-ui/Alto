@@ -2,8 +2,8 @@
 // through appOS's GitHub service (src/github.ts), or a pasted token while appOS has none connected; summaries stay
 // in this app's storage on this device; Claude runs through appOS (src/agent.ts).
 import "./styles.css";
-import { appos } from "appos-client";
-import { apposModel } from "appos-client/ai-sdk";
+import { appos } from "@assistant-ui/appos";
+import { apposModel } from "@assistant-ui/appos/ai-sdk";
 import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";

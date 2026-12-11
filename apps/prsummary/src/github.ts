@@ -3,7 +3,7 @@
 // fetches api.github.com with a token; it gets APPOS_TOKEN, and requests that carry it go through appos.github.fetch
 // instead, where appOS adds the person's own. A pasted token is the fallback, only while appOS has no GitHub to offer
 // (not connected, turned off, or an appOS without the service): its requests go straight to GitHub as before.
-import { appos, CloudError } from "appos-client";
+import { appos, CloudError } from "@assistant-ui/appos";
 
 /** What vendor/src/github.ts gets as the token when appOS makes the calls. Not a credential: GitHub never sees it. */
 export const APPOS_TOKEN = "appos";

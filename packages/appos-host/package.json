@@ -1,7 +1,7 @@
 {
-  "name": "@assistant-ui/appos",
-  "version": "0.0.3",
-  "description": "Embed appOS apps in a website: <AppOSApp src>, host services, default permissions",
+  "name": "@assistant-ui/appos-host",
+  "version": "0.0.6",
+  "description": "Embed appOS apps in a website: embedApp, <AppOSApp src> (./react), host services (./server), default permissions",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -17,21 +17,16 @@
       "types": "./dist/types/packages/appos-host/src/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./react": {
+      "types": "./dist/types/packages/appos-host/src/react.d.ts",
+      "default": "./dist/react.js"
+    },
     "./server": {
       "types": "./dist/types/packages/appos-host/src/server.d.ts",
       "default": "./dist/server.js"
-    },
-    "./pack": {
-      "types": "./dist/types/packages/appos-host/src/pack.d.ts",
-      "default": "./dist/pack.js"
-    },
-    "./next": {
-      "types": "./dist/types/packages/appos-host/src/next/adapter.d.ts",
-      "default": "./dist/next.js"
     }
   },
   "dependencies": {
-    "esbuild": "0.28.2",
     "wbn": "0.0.10"
   },
   "peerDependencies": {

@@ -126,7 +126,7 @@ export async function labelForUrl(base: string): Promise<string> {
 }
 
 /**
- * The identity of an unsigned .wbn served at `raw` (@assistant-ui/appos embeds): its
+ * The identity of an unsigned .wbn served at `raw` (@assistant-ui/appos-host embeds): its
  * URL without query or fragment. Only https, or http on localhost, 127.0.0.1 or [::1] for dev;
  * its origin label is labelForUrl of it. Undefined if not allowed.
  */
