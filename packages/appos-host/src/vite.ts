@@ -5,12 +5,12 @@
 //   import { appos } from "@assistant-ui/appos/vite";
 //   export default defineConfig({ plugins: [react(), appos({ out: "../public/apps/assistant.wbn" })] });
 //
-// `vite build` then writes its output folder as usual and packs it. An app
-// whose source has no web app manifest (no <link rel="manifest"> in
-// index.html, no manifest.webmanifest or manifest.json in public/) gets one:
-// the build writes manifest.webmanifest, `vite` (dev) serves it, and
-// index.html links it (default-manifest.ts says what it holds). Imports carry
-// .ts so Node can run this file with type stripping.
+// `vite build` then writes its output folder as usual and packs it. appOS
+// reads an app's manifest only where its index.html links it (<link
+// rel="manifest">). A page that links none gets a link: to public/'s
+// manifest.webmanifest or manifest.json, else to a manifest.webmanifest the
+// build writes and `vite` (dev) serves (default-manifest.ts says what it
+// holds). Imports carry .ts so Node can run this file with type stripping.
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import type { Plugin, ResolvedConfig } from "vite";
@@ -24,18 +24,18 @@ export interface AppOSPluginOptions {
    */
   out?: string;
   /**
-   * Whether to write a web app manifest for an app whose source has none (default true): when index.html links no
-   * manifest and public/ holds no manifest.webmanifest or manifest.json, `vite build` writes manifest.webmanifest
-   * (named for the page's <title>, else package.json's name; start_url "/"), `vite` serves it, and index.html links
-   * it. An app's own manifest, or its own <link rel="manifest">, always wins. false writes, serves and links nothing:
-   * appOS requires a manifest, so the app then brings its own.
+   * Whether to give index.html a web app manifest when it links none (default true). appOS reads only the manifest
+   * the page links (<link rel="manifest">). The plugin links public/'s manifest.webmanifest or manifest.json; with
+   * neither, `vite build` writes manifest.webmanifest (named for the page's <title>, else package.json's name;
+   * start_url "/"), `vite` serves it, and index.html links it. The page's own link always wins. false adds, writes and
+   * serves nothing: appOS requires a linked manifest, so the app then links its own.
    */
   manifest?: boolean;
 }
 
 /**
- * Packs `build.outDir` into `out` once `vite build` has written it, and writes a manifest.webmanifest for an app whose
- * source has none.
+ * Packs `build.outDir` into `out` once `vite build` has written it, and links (and, for an app without one, writes) a
+ * web app manifest when index.html links none.
  */
 export function appos({ out = "app.wbn", manifest: writeManifest = true }: AppOSPluginOptions = {}): Plugin {
   let config: ResolvedConfig;
@@ -44,12 +44,17 @@ export function appos({ out = "app.wbn", manifest: writeManifest = true }: AppOS
   let written = false;
   // The manifest this build writes, when index.html (as the build read it) and public/ have none.
   let generated: string | undefined;
-  const manifestPath = () => `${config.base}manifest.webmanifest`;
-  /** The manifest for an app whose index.html is `html`, or undefined when its source has its own. */
-  const manifestFor = (html: string) => {
+  /**
+   * What index.html (`html`) is missing: undefined when it links a manifest (the author's link wins) or with
+   * manifest: false; else the link to add, to public/'s manifest.webmanifest or manifest.json, or to `source`, the
+   * manifest written for an app without one.
+   */
+  const manifestFor = (html: string): { href: string; source?: string } | undefined => {
+    if (!writeManifest || linksManifest(html)) return undefined;
     const pub = config.publicDir;
-    if (!writeManifest || linksManifest(html) || (pub && ["manifest.webmanifest", "manifest.json"].some((f) => existsSync(join(pub, f))))) return undefined;
-    return `${JSON.stringify(defaultManifest(config.root, html, "App"), null, 2)}\n`;
+    const own = pub ? ["manifest.webmanifest", "manifest.json"].find((f) => existsSync(join(pub, f))) : undefined;
+    if (own) return { href: `${config.base}${own}` };
+    return { href: `${config.base}manifest.webmanifest`, source: `${JSON.stringify(defaultManifest(config.root, html, "App"), null, 2)}\n` };
   };
   return {
     name: "appos",
@@ -61,12 +66,12 @@ export function appos({ out = "app.wbn", manifest: writeManifest = true }: AppOS
     configureServer(server) {
       // Read from index.html at each request: the page may not have loaded yet, and its source may have changed.
       server.middlewares.use((req, res, next) => {
-        if (new URL(req.url ?? "/", "http://localhost").pathname !== manifestPath()) return next();
+        if (new URL(req.url ?? "/", "http://localhost").pathname !== `${config.base}manifest.webmanifest`) return next();
         const index = join(config.root, "index.html");
-        const manifest = existsSync(index) ? manifestFor(readFileSync(index, "utf8")) : undefined;
-        if (!manifest) return next();
+        const source = existsSync(index) ? manifestFor(readFileSync(index, "utf8"))?.source : undefined;
+        if (!source) return next();
         res.setHeader("Content-Type", "application/manifest+json");
-        res.end(manifest);
+        res.end(source);
       });
     },
     transformIndexHtml: {
@@ -74,9 +79,10 @@ export function appos({ out = "app.wbn", manifest: writeManifest = true }: AppOS
       order: "pre",
       handler(html, ctx) {
         if (ctx.path !== "/index.html") return;
-        generated = manifestFor(html);
-        if (!generated) return;
-        return [{ tag: "link", attrs: { rel: "manifest", href: manifestPath() }, injectTo: "head" }];
+        const missing = manifestFor(html);
+        generated = missing?.source;
+        if (!missing) return;
+        return [{ tag: "link", attrs: { rel: "manifest", href: missing.href }, injectTo: "head" }];
       },
     },
     buildStart() {

@@ -43,7 +43,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { defaultManifest } from "../default-manifest.ts";
+import { manifestPath } from "../../../../src/lib/swbn/manifest.ts";
+import { defaultManifest, linksManifest } from "../default-manifest.ts";
 import { pack } from "../pack.ts";
 import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
 
@@ -265,9 +266,9 @@ function readings(text: string): string[] {
 /** `items` as a list a sentence can hold: "a", "a and b", "a, b and c". */
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
-/** Adds appos.server to the app's manifest, keeping what it declares. */
-function declareServer(out: string, routes: string[]): void {
-  const file = ["manifest.webmanifest", "manifest.json"].map((f) => join(out, f)).find(existsSync)!;
+/** Adds appos.server to the app's manifest (`linked`, the path index.html links), keeping what it declares. */
+function declareServer(out: string, linked: string, routes: string[]): void {
+  const file = join(out, linked);
   const manifest = JSON.parse(readFileSync(file, "utf8"));
   manifest.appos = { ...manifest.appos, server: { main: "_appos/server.js", routes } };
   writeFileSync(file, JSON.stringify(manifest));
@@ -442,12 +443,25 @@ export async function writeApp(ctx: BuildContext): Promise<{ out: string; routes
     writeFileSync(file, head ? html.replace(head[0], head[0] + SCRIPT) : SCRIPT + html);
   }
 
-  // appOS reads the app's name and icons from its manifest (app/manifest.ts).
-  if (!existsSync(join(out, "manifest.webmanifest")) && !existsSync(join(out, "manifest.json"))) {
-    const index = existsSync(join(out, "index.html")) ? readFileSync(join(out, "index.html"), "utf8") : "";
-    writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify(defaultManifest(projectDir, index, "Next.js app"), null, 2) + "\n");
+  // appOS reads the app's name and icons from the manifest its page links, as the web does (app/manifest.ts makes Next
+  // link one). A page that links none links public/'s manifest.webmanifest or manifest.json, else one written here.
+  const index = existsSync(join(out, "index.html")) ? readFileSync(join(out, "index.html"), "utf8") : "";
+  let linked = manifestPath(index, "/");
+  if (!linked) {
+    const own = ["manifest.webmanifest", "manifest.json"].find((f) => existsSync(join(out, f)));
+    if (!own) writeFileSync(join(out, "manifest.webmanifest"), JSON.stringify(defaultManifest(projectDir, index, "Next.js app"), null, 2) + "\n");
+    linked = `/${own ?? "manifest.webmanifest"}`;
+    const link = `<link rel="manifest" href="${linked}">`;
+    for (const file of htmlFiles(out)) {
+      const html = readFileSync(file, "utf8");
+      if (linksManifest(html)) continue;
+      const head = /<head[^>]*>/i.exec(html);
+      writeFileSync(file, head ? html.replace(head[0], head[0] + link) : link + html);
+    }
+  } else if (!existsSync(join(out, linked))) {
+    throw new Error(`index.html links its web app manifest at ${linked}, which the build has no file for.`);
   }
-  if (routes.length) declareServer(out, routes.map((r) => r.pathname));
+  if (routes.length) declareServer(out, linked, routes.map((r) => r.pathname));
 
   // Every file here is public: anyone who can open the app can download it.
   // Next inlines next.config's env and NEXT_PUBLIC_* into client code and

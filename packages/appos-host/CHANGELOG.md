@@ -2,14 +2,15 @@
 
 ## 0.0.6
 
-### `appos()` writes a manifest for an app without one (AUI-843)
+### `appos()` links the app's manifest, and writes one for an app without (AUI-843)
 
-appOS requires a web app manifest. A Vite app whose source has none (no `<link rel="manifest">` in `index.html`, no
-`manifest.webmanifest` or `manifest.json` in `public/`) no longer needs one: `appos()` writes `manifest.webmanifest`
-into the build, serves it in `vite` dev, and links it from `index.html`. It is named for the page's `<title>`, else
-`package.json`'s `name` without its scope, and starts at `/`. An app's own manifest or link always wins.
-`appos({ manifest: false })` writes none. The Next.js adapter's manifest for an app without one is named the same way
-(a `<title>` with `&amp;` now reads `&`, and a package name loses its scope).
+appOS requires a web app manifest and finds it as the web does, by `index.html`'s `<link rel="manifest">`. When the
+page links none, `appos()` now adds the link: to `public/manifest.webmanifest` or `public/manifest.json`, or, for an app
+with neither, to a `manifest.webmanifest` it writes into the build and serves in `vite` dev, named for the page's
+`<title>`, else `package.json`'s `name` without its scope, starting at `/`. The page's own link always wins.
+`appos({ manifest: false })` adds nothing (a new option). The Next.js adapter likewise links `public/`'s manifest or
+the one it writes from every page that links none, and names the one it writes the same way (a `<title>` with `&amp;`
+now reads `&`, and a package name loses its scope).
 
 ## 0.0.5
 

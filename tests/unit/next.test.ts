@@ -723,6 +723,8 @@ describe.each(["--webpack", "--turbopack"])("next build %s with appOS's adapter"
     const bundled = (url: string) => readFileSync(join(root, "web/.next/appos", url), "utf8");
     expect(urls.map(bundled)).toEqual(["web/public/robots.txt", "web/public/status.json", "web/public/feed.xml"].map((f) => files[f]));
     expect(JSON.parse(bundled("manifest.webmanifest")).appos.server.routes).toEqual(["/api"]);
+    // The app has no manifest: the adapter writes one and every page links it.
+    expect(bundled("index.html")).toContain('<link rel="manifest" href="/manifest.webmanifest">');
     expect(server).not.toContain("from dynamic route");
     expect(warnings.filter((w) => w.startsWith("public/") && w.includes(" is served at "))).toEqual(
       ["/feed.xml", "/robots.txt", "/status.json"].map((url) => `public${url} is served at ${url}, not what Next builds there, as in \`next start\`.`),

@@ -323,16 +323,26 @@ export function parseChannels(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Where an app's manifest may be, in order: its primary document's <link rel=manifest>, then the usual paths. */
-export function manifestPaths(html: string, primary: string): string[] {
-  const candidates: string[] = [];
+/**
+ * Where an app's manifest is, as the web finds it: the first `<link rel="manifest" href>` of its primary document.
+ * undefined when the page links none.
+ */
+export function manifestPath(html: string, primary: string): string | undefined {
   for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
     const rel = /\brel\s*=\s*["']?([^"'>]+)/i.exec(tag)?.[1] ?? "";
     const href = /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
-    if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) candidates.push(pathOf(href, primary));
+    if (href && rel.toLowerCase().split(/\s+/).includes("manifest")) return pathOf(href.replace(/&amp;/g, "&"), primary);
   }
-  candidates.push("/manifest.webmanifest", "/manifest.json");
-  return candidates;
+  return undefined;
+}
+
+/**
+ * Where an app's manifest may be, in order: the page's link (manifestPath), then /manifest.webmanifest and
+ * /manifest.json, for bundles built before every build tool linked it (Board's, AUI-843).
+ */
+export function manifestPaths(html: string, primary: string): string[] {
+  const linked = manifestPath(html, primary);
+  return [...(linked ? [linked] : []), "/manifest.webmanifest", "/manifest.json"];
 }
 
 /** Reads the app's manifest from a .wbn: the <link rel=manifest>, else

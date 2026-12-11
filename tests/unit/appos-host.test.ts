@@ -394,13 +394,20 @@ describe("the Vite plugin", () => {
     }
   });
 
-  it("keeps the app's own manifest, from public/ or linked from index.html, and writes none", async () => {
+  it("keeps the app's own manifest, linking public/'s when the page links none, and writes none", async () => {
     const { existsSync, readFileSync, renameSync, writeFileSync } = await import("node:fs");
     const { build } = await import("vite");
     const { appos } = await import("../../packages/appos-host/src/vite");
     const root = await app();
     await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
     expect(readFileSync(join(root, "dist", "manifest.webmanifest"), "utf8")).toBe('{"name":"Vite app"}');
+    expect(readFileSync(join(root, "dist", "index.html"), "utf8")).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+
+    const json = await app();
+    renameSync(join(json, "public", "manifest.webmanifest"), join(json, "public", "manifest.json"));
+    await build({ root: json, configFile: false, logLevel: "silent", plugins: [appos()] });
+    expect(existsSync(join(json, "dist", "manifest.webmanifest"))).toBe(false);
+    expect(readFileSync(join(json, "dist", "index.html"), "utf8")).toContain('<link rel="manifest" href="/manifest.json">');
 
     const linked = await app();
     renameSync(join(linked, "public", "manifest.webmanifest"), join(linked, "public", "site.json"));
@@ -410,7 +417,7 @@ describe("the Vite plugin", () => {
     expect(readFileSync(join(linked, "dist", "index.html"), "utf8").match(/rel="manifest"/g)).toHaveLength(1);
   });
 
-  it("writes, serves and links no manifest with manifest: false", async () => {
+  it("adds, writes and serves no manifest with manifest: false", async () => {
     const { existsSync, readFileSync, rmSync } = await import("node:fs");
     const { build } = await import("vite");
     const { appos } = await import("../../packages/appos-host/src/vite");
@@ -419,5 +426,10 @@ describe("the Vite plugin", () => {
     await build({ root, configFile: false, logLevel: "silent", plugins: [appos({ manifest: false })] });
     expect(existsSync(join(root, "dist", "manifest.webmanifest"))).toBe(false);
     expect(readFileSync(join(root, "dist", "index.html"), "utf8")).not.toContain('rel="manifest"');
+
+    // Nor a link to public/'s.
+    const own = await app();
+    await build({ root: own, configFile: false, logLevel: "silent", plugins: [appos({ manifest: false })] });
+    expect(readFileSync(join(own, "dist", "index.html"), "utf8")).not.toContain('rel="manifest"');
   });
 });
