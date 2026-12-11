@@ -738,8 +738,10 @@ https://appos.assistant-ui.workers.dev and
 Tests do not run on push. Run them on demand with `gh workflow run test.yml`
 (`.github/workflows/test.yml`): `pnpm typecheck`, `pnpm test`, `pnpm test:e2e`
 and `pnpm test:cloud` in headless Chromium (and WebKit for the iPhone layout)
-against local servers and a production preview on :10091 (retries 2). Tests
-that need the deployed sandbox skip. Failures upload `test-results/`.
+against local servers and a production preview on :10091 (retries 2), in
+parallel jobs: checks, unit tests in three slices, the e2e suite in four
+shards and the cloud suite in three. Tests that need the deployed sandbox
+skip. A failed shard uploads its `test-results/`.
 
 Repo settings:
 

@@ -1,6 +1,12 @@
 # On demand only (Actions tab, or `gh workflow run test.yml`): typecheck,
 # unit tests, @assistant-ui/appos's build, the e2e suite and the cloud suite. Pushes to main only deploy
 # (deploy.yml); tests cost runner minutes, so they run when asked.
+#
+# The work is split across parallel jobs, each on its own runner: checks (exports, typecheck, the packages' builds,
+# the CLI), unit (vitest in three slices), e2e (Playwright in four shards) and cloud (three shards). The run fails when
+# any of them fails, and none cancels the others. This repo is private, so its ubuntu-latest runners have 2 CPUs:
+# vitest and Playwright each ran on 1 worker there, and on Dec 11 the one job doing it all took 25-30 minutes (unit
+# tests 7, the e2e suite 10, the cloud suite 8). Each job here starts in about a minute (container, checkout, install).
 name: Test
 
 on:
@@ -22,50 +28,52 @@ env:
   PNPM_VERSION: "12.24.0"
 
 jobs:
-  test:
+  # Each check runs once the install worked, whatever failed before it, so one failure doesn't hide the others' results.
+  checks:
     runs-on: ubuntu-latest
-    # On Dec 7 unit tests took 3-6 minutes, the e2e suite 5-9 and the cloud suite 6-9. Installing the browsers' OS
-    # packages from Ubuntu's apt mirror took 4 to 25 minutes on five of twenty runs, and two of those hit this limit
-    # partway through the cloud suite. The image below carries those packages, so the job takes nothing from apt.
-    timeout-minutes: 40
+    # Installing the browsers' OS packages from Ubuntu's apt mirror took 4 to 25 minutes on five of twenty runs before
+    # Dec 7, and two hit the job's limit. The image below carries those packages, so no job takes anything from apt.
+    timeout-minutes: 20
     # Playwright's own image: Ubuntu 26.04 like ubuntu-latest, with Chromium and WebKit and their OS packages. Its tag
     # matches @playwright/test in package.json: after a bump that brings new browsers, the browser suites fail with
     # "Please update docker image as well", naming the image to move to. --user 1001 runs the steps as the runner's
     # user; --ipc=host gives Chromium the shared memory Playwright's Docker docs ask for. The image has no Google
     # Chrome, and user 1001 can't install it: the runner's own Chrome is mounted where Playwright's "chrome" channel
     # looks, for the e2e suite's real-Chrome tests (tests/e2e/embed.spec.ts, and embed-color-scheme.spec.ts in the
-    # chrome-light and chrome-dark projects), which fail here without it.
-    container:
+    # chrome-light and chrome-dark projects), which fail here without it. Every job runs in it, so each sees the same
+    # Node, OS and browsers.
+    container: &container
       image: mcr.microsoft.com/playwright:v1.64.1-resolute@sha256:f76885029244e5a384243a930ff283cef67d90653978ee27a77dd4cff8882fb4
       options: --user 1001 --ipc=host
       volumes:
         - /opt/google/chrome:/opt/google/chrome:ro
     # Steps run in bash, as on the runner; a container's default is sh.
-    defaults:
+    defaults: &defaults
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      # Restores pnpm's store from the Actions cache, keyed by the lockfile; every job reads the same entry.
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-      - id: install
+      - &install
+        id: install
         run: pnpm install --frozen-lockfile
-      # Each check below runs once the install worked, whatever failed before it, so one failure doesn't hide the
-      # others' results.
       # Each published package exports the names Simon approved in its public-exports.json (scripts/check-exports.mjs).
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node scripts/check-exports.mjs
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm typecheck
-      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm test
       # @assistant-ui/appos and @assistant-ui/appos-host as they would ship: their declarations, trimmed to what the
       # exports reach, must check as a NodeNext consumer reads them (scripts/prune-types.mjs), or the build fails.
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -78,19 +86,89 @@ jobs:
         run: pnpm -C packages/appos-cli typecheck
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm -C packages/appos-cli test
-      # Starts the dev dashboard (:10031), the sandbox preview (:10032) and a
-      # production build of the dashboard (:10091, PWA tests) itself; see
-      # playwright.config.ts. Retries absorb timing noise on shared runners.
-      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm test:e2e --retries=2 --reporter=line
-      # The cloud: dashboard, sandbox and cloud workers under wrangler dev
-      # (Worker Loader and facets run locally) against a mock accounts
-      # issuer; see playwright.cloud.config.ts.
-      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm test:cloud --retries=2 --reporter=line
+
+  # vitest splits by file. On Dec 11 next.test.ts (Next builds) took 2 minutes and codestorage-objects.test.ts (repos
+  # of 100,000 commits) 2.2, the other 130 files 2.4 together: each of those two is a slice of its own, the rest the
+  # third. A renamed file fails its slice ("No test files found") and still runs in the rest, so nothing goes untested.
+  unit:
+    name: unit (${{ matrix.slice }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: *container
+    defaults: *defaults
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slice: next
+            args: tests/unit/next.test.ts
+          - slice: codestorage-objects
+            args: tests/unit/codestorage-objects.test.ts
+          - slice: rest
+            args: --exclude tests/unit/next.test.ts --exclude tests/unit/codestorage-objects.test.ts
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm test ${{ matrix.args }}
+
+  # Starts the dev dashboard (:10031), the sandbox preview (:10032) and a
+  # production build of the dashboard (:10091, PWA tests) itself, in each shard; see
+  # playwright.config.ts. Retries absorb timing noise on shared runners.
+  # The relay project depends on main only to run alone, after the rest (every open dashboard connects to the dev
+  # relay). Through that dependency a shard with relay tests would run all of main again, so --no-deps lets relay be
+  # sharded like the others, and --workers=1 (what 2 CPUs gave anyway) keeps every test alone in its shard.
+  e2e:
+    name: e2e (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: *container
+    defaults: *defaults
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      # range.spec.ts's cold-start timings (a log line; it asserts what each path opens): one round, not 5, took it
+      # from 81 s to about 16. APPOS_RANGE_RUNS=5 locally for medians worth reading.
+      APPOS_RANGE_RUNS: "1"
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm test:e2e --no-deps --workers=1 --shard=${{ matrix.shard }}/4 --retries=2 --reporter=line
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-results
+          name: playwright-results-e2e-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 7
+
+  # The cloud: dashboard, sandbox and cloud workers under wrangler dev
+  # (Worker Loader and facets run locally) against a mock accounts
+  # issuer; see playwright.cloud.config.ts. Each shard starts its own stack on fresh storage, and the suite is
+  # fullyParallel already, so its tests hold no state for one another; serial groups stay in one shard.
+  cloud:
+    name: cloud (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: *container
+    defaults: *defaults
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - *install
+      - run: pnpm test:cloud --shard=${{ matrix.shard }}/3 --retries=2 --reporter=line
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results-cloud-${{ matrix.shard }}
           path: test-results/
           retention-days: 7
