@@ -11,6 +11,9 @@ importers:
       '@ai-sdk/anthropic':
         specifier: 4.0.110
         version: 4.0.110(zod@4.6.7)
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:packages/appos-client
       '@assistant-ui/react':
         specifier: 0.15.38
         version: 0.15.38(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(ai@7.0.183(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -32,9 +35,6 @@ importers:
       '@xterm/xterm':
         specifier: 6.0.0
         version: 6.0.0
-      appos-client:
-        specifier: workspace:*
-        version: link:packages/appos-client
       appos-statewire:
         specifier: workspace:*
         version: link:packages/appos-statewire
@@ -295,12 +295,12 @@ importers:
 
   apps/riff:
     dependencies:
+      '@assistant-ui/appos':
+        specifier: workspace:*
+        version: link:../../packages/appos-client
       ai:
         specifier: 7.0.183
         version: 7.0.183(zod@4.6.7)
-      appos-client:
-        specifier: workspace:*
-        version: link:../../packages/appos-client
       appos-ui:
         specifier: workspace:*
         version: link:../../packages/appos-ui
@@ -470,16 +470,7 @@ importers:
         version: 4.6.7
 
   packages/appos-client:
-    devDependencies:
-      '@ai-sdk/provider':
-        specifier: 4.0.39
-        version: 4.0.39
-
-  packages/appos-host:
     dependencies:
-      react:
-        specifier: ^19.0.0
-        version: 19.3.1
       vite:
         specifier: ^8.0.0
         version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -487,13 +478,25 @@ importers:
         specifier: 0.0.10
         version: 0.0.10
     devDependencies:
+      '@ai-sdk/provider':
+        specifier: 4.0.39
+        version: 4.0.39
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
 
+  packages/appos-host:
+    dependencies:
+      react:
+        specifier: ^19.0.0
+        version: 19.3.1
+      wbn:
+        specifier: 0.0.10
+        version: 0.0.10
+
   packages/appos-statewire:
     dependencies:
-      appos-client:
+      '@assistant-ui/appos':
         specifier: workspace:*
         version: link:../appos-client
       statewire:

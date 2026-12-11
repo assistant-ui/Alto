@@ -142,10 +142,10 @@ function isNext(dir, pkg) {
   return ["next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs"].some((f) => existsSync(join(dir, f))) || !!(pkg?.dependencies?.next ?? pkg?.devDependencies?.next);
 }
 
-/** appos-host's Next.js adapter, built from its source first, so it is never out of date. */
+/** @assistant-ui/appos's Next.js adapter, built from its source first, so it is never out of date. */
 function nextAdapter() {
-  run("pnpm", ["host:build"], resolve(here, ".."));
-  return resolve(here, "../packages/appos-host/dist/next.js");
+  run("pnpm", ["client:build"], resolve(here, ".."));
+  return resolve(here, "../packages/appos-client/dist/next.js");
 }
 
 function build(dir) {

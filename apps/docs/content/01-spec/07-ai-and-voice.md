@@ -7,7 +7,7 @@ appOS gives apps two capabilities beyond their sandbox: AI (language models) and
 The first time an app uses a capability, appOS asks: "Riff wants to use AI", "Riff wants to use your microphone". The answer is kept per app DID, so updates keep it and the app can't change it. The user changes it in Settings or App info.
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 await appos.permissions.query("microphone");   // "granted" | "denied" | "prompt"
 await appos.permissions.request("microphone"); // asks if never asked
@@ -24,7 +24,7 @@ await appos.permissions.request("microphone"); // asks if never asked
 `appos.LanguageModel` is the browser's Prompt API (Chrome's `LanguageModel`), served by the model the user set up in appOS instead of one in the browser. The names and what they do are the standard's:
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 if ((await appos.LanguageModel.availability()) === "available") {
   const session = await appos.LanguageModel.create({
@@ -48,7 +48,7 @@ if ((await appos.LanguageModel.availability()) === "available") {
 
 ```js
 import { streamText } from "ai";
-import { apposModel } from "appos-client/ai-sdk";
+import { apposModel } from "@assistant-ui/appos/ai-sdk";
 
 const result = streamText({
   model: apposModel("claude-haiku-5-5"),

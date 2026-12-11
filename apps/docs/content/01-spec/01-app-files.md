@@ -143,7 +143,7 @@ What works, and the limits:
 Every file of an app runs on the app's one origin, so local files share its storage. Keep them apart by the file's id:
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const file = await appos.liveFile();        // { id, kind: "local" | "cloud", primary, actor?, title? }
 const key = file?.primary ? "notes" : `notes:${file.id}`;

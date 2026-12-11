@@ -1,7 +1,7 @@
 // What every screen of Blueprints' page draws with (main.tsx, reviews.tsx): the file's LiveWorker, links that route
 // inside the page, times, the header, lists of rows, and the foot every screen shares: its review bar and the Board's
 // composer. The look is appos-ui's, as nomOS's and the Board's.
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Button, cn } from "appos-ui";
 import { ChevronLeft } from "lucide-react";
 import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";

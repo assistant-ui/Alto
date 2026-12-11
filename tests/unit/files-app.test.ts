@@ -1,6 +1,6 @@
 // The Files app (apps/files): appos.files.all() as hosts, then a host's folders and files.
 import { describe, expect, it } from "vitest";
-import type { FileIndex, IndexedFile } from "appos-client";
+import type { FileIndex, IndexedFile } from "@assistant-ui/appos";
 import { fileMeta, hostMeta, hostTiles, itemsIn, moveTargets, ownsFile, pathTo } from "../../apps/files/src/group";
 
 const file = (f: Partial<IndexedFile> & Pick<IndexedFile, "key" | "host">): IndexedFile => ({

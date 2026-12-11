@@ -311,14 +311,15 @@ DID, revocable in Settings and App info). A granted microphone also puts
 `packages/appos-host` lets any website be an app's shell:
 `<AppOSApp src="…/app.swbn" services={{ ai: aiGateway({ url: "/api/ai" }) }} permissions={{ ai: "granted" }} />`.
 The app runs unchanged in this sandbox, on its own origin; the site answers
-its capability calls with its own services (`@assistant-ui/appos/server` is the
+its capability calls with its own services (`@assistant-ui/appos-host/server` is the
 gateway end) and sets default permissions. Signed `.swbn` bundles keep their
 DID; unsigned `.wbn` bundles from the site itself run on the origin of their
-URL (`appos pack`, or `pack()` from `@assistant-ui/appos/pack`). The site's origin must
+URL (`appos pack`, or `pack()` from the app side's `@assistant-ui/appos/pack`). The site's origin must
 be an allowed sandbox parent (`sandbox/src/config.ts`). `colorScheme` passes
 the site's light or dark to the app as the iframe's CSS `color-scheme`: the
 app sees it as plain `prefers-color-scheme`, from its first paint. Design, security model
-and limits: `packages/appos-host/GUIDE.md`. Published on npm as `@assistant-ui/appos`.
+and limits: `packages/appos-host/GUIDE.md`. The package is `@assistant-ui/appos-host`; an app's
+SDK and build tools are `@assistant-ui/appos` (`packages/appos-client`).
 
 ## Riff
 

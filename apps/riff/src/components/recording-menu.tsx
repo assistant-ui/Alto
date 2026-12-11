@@ -1,5 +1,5 @@
 import { Download, FilePlus, Menu, Settings, Sparkles, Type } from "lucide-react";
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 import {
   Button,
   DropdownMenu,

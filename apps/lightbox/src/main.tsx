@@ -10,7 +10,7 @@
 // The canvas (frames, their pages and pins) is drawn straight into the DOM:
 // it moves with every pointer event, and its pages load a few at a time.
 import "./styles.css";
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS, Textarea } from "appos-ui";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";

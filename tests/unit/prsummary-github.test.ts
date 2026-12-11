@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const calls: { path: string; init: Record<string, unknown> }[] = [];
-vi.mock("appos-client", () => ({
+vi.mock("@assistant-ui/appos", () => ({
   CloudError: class extends Error {
     constructor(
       readonly code: string,

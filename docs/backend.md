@@ -1020,7 +1020,7 @@ update. Keep local data versioned: an IndexedDB `version` with
 ## The client SDK (`appos-client`)
 
 ```ts
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const { id } = await appos.liveWorkers.create("Notes"); // signed out: CloudError "signed-out" (and the sheet)
 const notes = await appos.liveWorkers.open(id);     // info; shows the owner a waiting upgrade

@@ -29,7 +29,7 @@ await appos.permissions.request("github"); // "granted" | "denied"
 ## From the app's page
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const res = await appos.github.fetch("/repos/assistant-ui/assistant-ui/pulls/1");
 const pr = await res.json();

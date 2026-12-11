@@ -1,7 +1,7 @@
 // appos-client: what an app's frame uses to reach its LiveWorkers
 // (01-spec/08-live-workers.md), and to know its own version.
 //
-//   import { appos } from "appos-client";
+//   import { appos } from "@assistant-ui/appos";
 //   const { id } = await appos.liveWorkers.create("Board"); // on the user's default host
 //   const board = await appos.liveWorkers.open(id);
 //   await board.call("addStroke", stroke);              // RPC to a method of the class
@@ -21,11 +21,11 @@
 //   const composer = appos.embed(slot, "did:web:…:board", "/composer");   // the Board's composer, in `slot`
 //   appos.setSelection({ address, lines: [12, 14], text });               // it quotes what is selected here
 // The shown page reads it with appos.onSelection(fn).
-import { updateRequiredText, upgradeSheet } from "./update-text";
-import { cliInstallLine } from "./cli-line";
-import { LanguageModel, bindShell } from "./language-model";
+import { updateRequiredText, upgradeSheet } from "./update-text.ts";
+import { cliInstallLine } from "./cli-line.ts";
+import { LanguageModel, bindShell } from "./language-model.ts";
 
-export { LanguageModel } from "./language-model";
+export { LanguageModel } from "./language-model.ts";
 export type {
   Availability as LanguageModelAvailability,
   CallUsage as LanguageModelCallUsage,
@@ -36,7 +36,7 @@ export type {
   PromptOptions as LanguageModelPromptOptions,
   Tool as LanguageModelTool,
   Usage as LanguageModelUsage,
-} from "./language-model";
+} from "./language-model.ts";
 
 const VERSION_KEY = "appos:version";
 /** Request bodies through the handle, like the cloud's own cap. */

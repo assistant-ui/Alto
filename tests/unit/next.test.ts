@@ -8,10 +8,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { writeApp } from "../../packages/appos-host/src/next/adapter";
-import { definedValues, skippedTransforms } from "../../packages/appos-host/src/next/config";
-import { compile } from "../../packages/appos-host/src/next/routes";
-import { serve } from "../../packages/appos-host/src/next/runtime";
+import { writeApp } from "../../packages/appos-client/src/next/adapter";
+import { definedValues, skippedTransforms } from "../../packages/appos-client/src/next/config";
+import { compile } from "../../packages/appos-client/src/next/routes";
+import { serve } from "../../packages/appos-client/src/next/runtime";
 
 describe("compile", () => {
   it("matches static, dynamic and catch-all segments", () => {
@@ -165,7 +165,7 @@ describe("writeApp", () => {
         mkdirSync(dirname(join(projectDir, link)), { recursive: true });
         symlinkSync(resolve(projectDir, target), join(projectDir, link), "dir");
       }
-      const adapter = pathToFileURL(join(import.meta.dirname, "../../packages/appos-host/src/next/adapter.ts")).href;
+      const adapter = pathToFileURL(join(import.meta.dirname, "../../packages/appos-client/src/next/adapter.ts")).href;
       const routeOutputs = { ...outputs, appRoutes: [{ id: "/api", pathname: "/api", sourcePage: "/api/route" }] };
       const build = `import { writeApp } from ${JSON.stringify(adapter)};
         try {
@@ -555,7 +555,7 @@ describe.each(["--webpack", "--turbopack"])("next build %s with appOS's adapter"
         NODE_PATH: "",
         NEXT_TELEMETRY_DISABLED: "1",
         SHELL_SECRET: values.shell,
-        NEXT_ADAPTER_PATH: join(import.meta.dirname, "../../packages/appos-host/src/next/adapter.ts"),
+        NEXT_ADAPTER_PATH: join(import.meta.dirname, "../../packages/appos-client/src/next/adapter.ts"),
         // Relative to the app's folder, root/web.
         APPOS_OUT: "../packed/app.[hash].wbn",
       },
@@ -826,7 +826,7 @@ describe.each([
 
   beforeAll(() => {
     root = mkdtempSync(join(tmpdir(), "appos-next-hello-"));
-    const { transformSync } = createRequire(join(import.meta.dirname, "../../packages/appos-host/package.json"))("esbuild") as { transformSync(code: string, options: object): { code: string } };
+    const { transformSync } = createRequire(join(import.meta.dirname, "../../packages/appos-client/package.json"))("esbuild") as { transformSync(code: string, options: object): { code: string } };
     for (const file of readdirSync(example, { recursive: true, encoding: "utf8" })) {
       if (!/^(app|public)\//.test(file) || !/\.\w+$/.test(file)) continue;
       const to = join(root, file.replace(/\.tsx?$/, ".js"));
@@ -843,7 +843,7 @@ describe.each([
     const built = spawnSync(process.execPath, [join(root, "node_modules/next/dist/bin/next"), "build", bundler], {
       cwd: root,
       encoding: "utf8",
-      env: { ...process.env, NODE_PATH: "", NEXT_TELEMETRY_DISABLED: "1", NEXT_ADAPTER_PATH: join(import.meta.dirname, "../../packages/appos-host/src/next/adapter.ts") },
+      env: { ...process.env, NODE_PATH: "", NEXT_TELEMETRY_DISABLED: "1", NEXT_ADAPTER_PATH: join(import.meta.dirname, "../../packages/appos-client/src/next/adapter.ts") },
     });
     expect(built.status, built.stdout + built.stderr).toBe(0);
     output = built.stdout + built.stderr;

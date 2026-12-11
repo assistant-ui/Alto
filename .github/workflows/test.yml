@@ -66,10 +66,12 @@ jobs:
         run: pnpm typecheck
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm test
-      # @assistant-ui/appos as it would ship: its declarations, trimmed to what the exports reach, must check as a
-      # NodeNext consumer reads them (packages/appos-host/prune-types.mjs), or the build fails.
+      # @assistant-ui/appos and @assistant-ui/appos-host as they would ship: their declarations, trimmed to what the
+      # exports reach, must check as a NodeNext consumer reads them (scripts/prune-types.mjs), or the build fails.
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm host:build
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm client:build
       # The appOS CLI's own tests; its Board module's that start a board here need a Board checkout and are left out
       # (packages/appos-cli/scripts/test.mjs).
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}

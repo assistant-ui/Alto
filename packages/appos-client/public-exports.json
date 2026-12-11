@@ -1,0 +1,64 @@
+{
+  "approved": {
+    "./vite": [
+      "AppOSPluginOptions",
+      "appos"
+    ],
+    "./next": [
+      "default",
+      "writeApp"
+    ],
+    "./pack": [
+      "PackOptions",
+      "PackResult",
+      "pack"
+    ]
+  },
+  "pending": {
+    ".": {
+      "AccessChange": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "AppFile": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "BackendSocket": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "Capability": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "CloudError": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "EmbeddedSelection": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "FileIndex": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "GithubInit": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "GithubPermission": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "IndexedFile": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "IndexedFolder": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModel": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModelAvailability": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModelCallUsage": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModelCreateOptions": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModelInput": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModelMessage": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModelParams": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModelPromptOptions": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModelTool": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LanguageModelUsage": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LiveFile": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LiveText": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LiveTextStatus": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LiveWorker": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LiveWorkerEntry": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LiveWorkerInfo": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LiveWorkerProfile": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "LiveWorkerRole": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "PermissionState": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "Selection": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "StreamPart": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "TrashedFile": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "VoiceEvent": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "aiCall": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "appos": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "backend": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "default": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "explain": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry",
+      "showSheet": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry"
+    },
+    "./ai-sdk": {
+      "apposModel": "the package split's PR (AUI-843): the app SDK, never published before, becomes @assistant-ui/appos's main entry"
+    }
+  }
+}

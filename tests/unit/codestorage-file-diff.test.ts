@@ -2,7 +2,7 @@
 // A CodeStorage commit's file as its open box shows it (apps/codestorage/src/file-diff.ts, AUI-766): its two blobs read
 // and diffed; a file changesIn already found too large to diff isn't read at all; one the server won't make whole is
 // too large too, not a page that fails.
-import { CloudError } from "appos-client";
+import { CloudError } from "@assistant-ui/appos";
 import { describe, expect, it, vi } from "vitest";
 import { fileDiff } from "../../apps/codestorage/src/file-diff";
 import type { FileChange } from "../../apps/codestorage/src/git";

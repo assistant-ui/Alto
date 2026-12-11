@@ -1,6 +1,8 @@
-# Publishes packages/appos-host to npm as `@assistant-ui/appos`. A push to
-# main that changes its package.json publishes the version in it when npm
-# doesn't have that version yet. A manual run (Actions tab) checks and packs
+# Publishes packages/appos-client to npm as `@assistant-ui/appos` (the app
+# side: SDK and build tools). A push to main that changes its package.json
+# publishes the version in it when npm doesn't have that version yet. The
+# host side, packages/appos-host (`@assistant-ui/appos-host`), has no
+# publishing yet: it needs its own trusted publisher on npm (AUI-843). A manual run (Actions tab) checks and packs
 # only, unless dry_run is unticked.
 #
 # The pack job runs the install and the build checks; the publish job holds
@@ -12,7 +14,7 @@ name: npm Publish
 on:
   push:
     branches: [main]
-    paths: [packages/appos-host/package.json]
+    paths: [packages/appos-client/package.json]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -48,13 +50,13 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The package exports the names Simon approved in packages/appos-host/public-exports.json, no others and none
+      # The package exports the names Simon approved in packages/appos-client/public-exports.json, no others and none
       # still pending.
       - run: node scripts/check-exports.mjs --publish
-      - run: pnpm host:build
+      - run: pnpm client:build
       - name: Is this version on npm yet?
         id: version
-        working-directory: packages/appos-host
+        working-directory: packages/appos-client
         run: |
           name=$(node -p 'require("./package.json").name')
           version=$(node -p 'require("./package.json").version')
@@ -67,10 +69,11 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Pack
-        working-directory: packages/appos-host
+        working-directory: packages/appos-client
         run: |
           mkdir -p "$RUNNER_TEMP/pack"
-          npm pack --pack-destination "$RUNNER_TEMP/pack"
+          # pnpm, which packs publishConfig's exports (dist/); npm would keep the in-repo ones (src/).
+          pnpm pack --pack-destination "$RUNNER_TEMP/pack"
       # npm refuses even a dry run over a version it already has.
       - name: Publish dry run
         if: steps.version.outputs.publish == 'true'

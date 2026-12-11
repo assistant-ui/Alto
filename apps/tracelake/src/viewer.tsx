@@ -10,7 +10,7 @@ import type { AtifTrajectoriesDocument } from "atif-ui/atif";
 import { AtifTrace } from "atif-ui/trace";
 import { AtifTraceHeader } from "atif-ui/trace-header";
 import { AtifWaterfall } from "atif-ui/waterfall";
-import { CloudError, type LiveWorker } from "appos-client";
+import { CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Markdown } from "appos-ui/markdown";
 import { fold } from "cmdfold";
 import { decompress } from "fzstd";

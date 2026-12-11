@@ -4,7 +4,7 @@
 // they come aborts their downloads and converts nothing more, even when one answers anyway (h_m0bKNIr8dpE9).
 import { zstdCompressSync } from "node:zlib";
 import { converters } from "atif";
-import type { LiveWorker } from "appos-client";
+import type { LiveWorker } from "@assistant-ui/appos";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";

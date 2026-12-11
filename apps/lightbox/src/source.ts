@@ -7,7 +7,7 @@
 //   with appos.liveWorkers.list() when the app opens on a file of its own.
 // - A URL kept with a file on this device: typed into the app, or brought by
 //   a file link (/a/<did>/<name>#d=<base64url of the URL>).
-import { appos, type LiveWorker } from "appos-client";
+import { appos, type LiveWorker } from "@assistant-ui/appos";
 import { decodeLaunch, normalizeUrl } from "./model";
 
 export interface Source {

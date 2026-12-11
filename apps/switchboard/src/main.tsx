@@ -2,7 +2,7 @@
 // Statewire host (backend/src/host.ts) over cloudTransport. Keys are typed here and never shown again: the state says
 // only whether one is set. Drawn with appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, Input } from "appos-ui";
 import { useEffect, useState, type FormEvent } from "react";

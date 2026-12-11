@@ -1,14 +1,14 @@
-# @assistant-ui/appos (packages/appos-host)
+# @assistant-ui/appos-host (packages/appos-host)
 
 Embed an appOS app in your website. Your page becomes the app's shell: it
 loads the app's bundle, runs it in appOS's sandbox on the app's own origin,
 answers the app's capability calls with services you provide, and sets the
 default permissions. The app needs no changes. It calls `appos.LanguageModel` (or
-`apposModel()` from `appos-client/ai-sdk`) exactly as it does inside appOS.
+`apposModel()` from `@assistant-ui/appos/ai-sdk`) exactly as it does inside appOS.
 
 ```tsx
-import { aiGateway } from "@assistant-ui/appos";
-import { AppOSApp } from "@assistant-ui/appos/react";
+import { aiGateway } from "@assistant-ui/appos-host";
+import { AppOSApp } from "@assistant-ui/appos-host/react";
 
 <AppOSApp
   src="/apps/article-assistant.wbn"
@@ -22,7 +22,7 @@ import { AppOSApp } from "@assistant-ui/appos/react";
 Your backend's end of `aiGateway` (any runtime with `Request`/`Response`):
 
 ```ts
-import { aiResponse, aiErrorResponse } from "@assistant-ui/appos/server";
+import { aiResponse, aiErrorResponse } from "@assistant-ui/appos-host/server";
 import { createAnthropic } from "@ai-sdk/anthropic";
 
 const anthropic = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -49,77 +49,28 @@ export async function POST(request: Request) {
   it a new app, with new, empty storage. Use this for a site's own examples;
   sign apps that others embed or that keep user data across moves.
 
-Pack a built app in your site's build:
-
-```ts
-import { pack } from "@assistant-ui/appos/pack";
-
-const { out, hash } = await pack({ dir: "examples/assistant/dist", out: "public/apps/assistant.wbn" });
-// "[hash]" in `out` becomes the first 12 hex digits of the SHA-256: assistant.[hash].wbn
-```
-
-or from a shell: `appos pack examples/assistant --out public/apps/assistant.wbn`
-(it runs the folder's `build` script first, like `appos sign`; `--no-build`
-skips it). A content-hashed name gives the app a new identity, and new
-storage, on every change; use a stable name if the app keeps data.
-
-A Vite app can pack itself instead: `appos()` from `@assistant-ui/appos/vite`
-has `vite build` write the app into `node_modules/.appos/dist/` and packs it
-into `out`, relative to the app's Vite root (default `dist/app.wbn`, in
-`build.outDir`, `[hash]` as above): `dist/` holds only the bundle. appOS requires a web
-app manifest, which it finds as the web does, by `index.html`'s
-`<link rel="manifest">`. When the page links none, `appos()` adds the link: to
-`public/manifest.webmanifest` or `public/manifest.json`, or, with neither, to
-a `manifest.webmanifest` named for the page's `<title>`, else
-`package.json`'s `name` (without its scope), with `start_url` `/`, which the
-build writes and `vite` dev serves. With no icon in it, appOS uses the page's
-`<link rel="icon">` or `/favicon.*`. The page's own link always wins;
-`appos({ manifest: false })` adds nothing.
-
-```ts
-// examples/assistant/vite.config.ts
-import react from "@vitejs/plugin-react";
-import { appos } from "@assistant-ui/appos/vite";
-import { defineConfig } from "vite";
-
-export default defineConfig({ plugins: [react(), appos({ out: "../../public/apps/assistant.wbn" })] });
-```
-
-A Next.js app (16.2+) packs itself with the adapter in `@assistant-ui/appos/next`:
-`next build` writes the app as an appOS app in `.next/appos/` and packs it into
-`dist/app.wbn` in the app's folder, or the path `APPOS_OUT` names (relative to that
-folder, `[hash]` as above). The adapter bundles with esbuild, an optional
-peer: add `esbuild` to the app's devDependencies (with pnpm,
-`allowBuilds: { esbuild: false }` skips its install script, which it doesn't
-need). Details: docs/nextjs.md in the appOS repo.
-
-```ts
-// next.config.ts
-const config = { adapterPath: import.meta.resolve("@assistant-ui/appos/next") };
-export default config;
-```
-
-```sh
-APPOS_OUT=../public/apps/nextjs.wbn next build
-```
+Make the bundle with the app side's build tools, `@assistant-ui/appos`:
+`appos()` for Vite, its Next.js adapter, or `pack()` (packages/appos-client/GUIDE.md).
 
 ## Install
 
-Published on npm as `@assistant-ui/appos` (`.github/workflows/npm-publish.yml` publishes a
-version bump of this package.json from main):
+The host side of appOS, `@assistant-ui/appos-host` (until 0.0.5, part of
+`@assistant-ui/appos`, which is now the app side). Not on npm yet under this
+name:
 
 ```sh
-pnpm add @assistant-ui/appos
+pnpm add @assistant-ui/appos-host
 ```
 
-It ships built: the bundle verification and packing code it shares with appOS
+It ships built: the bundle verification code it shares with appOS
 (`src/lib`) is bundled into `dist/`. `pnpm host:build` writes it, and nothing
 in git holds it.
 
 ## Why this name and shape
 
-- `appos-host` sits next to `appos-client`: the client is what an app
-  imports, the host is what a website that runs apps imports.
+- `@assistant-ui/appos-host` sits next to `@assistant-ui/appos`: that one is
+  what an app imports (its SDK and build tools), this one is what a website
+  that runs apps imports.
 - `<AppOSApp src>` reads like `<iframe src>` or `<video src>`: one element,
   one URL. Everything else is optional.
 - `services` is keyed by capability (`ai`), the same names apps ask for
@@ -152,8 +103,8 @@ or `sandbox` reloads the app):
 | `className`, `style`, `title` | the wrapper and the frame |
 
 Without React: `embedApp(iframe, options)` returns `{ update(options), destroy() }`.
-`<AppOSApp>` is its own entry, `@assistant-ui/appos/react`, so nothing a site
-imports from `@assistant-ui/appos` loads React: a site without it installs
+`<AppOSApp>` is its own entry, `@assistant-ui/appos-host/react`, so nothing a site
+imports from `@assistant-ui/appos-host` loads React: a site without it installs
 none.
 
 `AiService = ({ options, model, signal }) => AsyncIterable<part> | ReadableStream<part>`.
@@ -259,7 +210,7 @@ them on as appOS's shell does:
   Anyone can call the URL, so treat it as untrusted:
 
 ```ts
-import { readErrorReports } from "@assistant-ui/appos/server";
+import { readErrorReports } from "@assistant-ui/appos-host/server";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);

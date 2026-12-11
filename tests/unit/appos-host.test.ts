@@ -280,7 +280,7 @@ describe("pack", () => {
   it("packs a built folder into a .wbn, with the hash in the name", async () => {
     const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
-    const { pack } = await import("../../packages/appos-host/src/pack");
+    const { pack } = await import("../../packages/appos-client/src/pack");
     const dir = mkdtempSync(join(scratch, "pack-"));
     mkdirSync(join(dir, "assets"));
     writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
@@ -297,7 +297,7 @@ describe("pack", () => {
   it("leaves out the declarations a library build (aui-build) writes beside its JavaScript", async () => {
     const { mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
-    const { pack } = await import("../../packages/appos-host/src/pack");
+    const { pack } = await import("../../packages/appos-client/src/pack");
     const dir = mkdtempSync(join(scratch, "pack-"));
     mkdirSync(join(dir, "lib"));
     writeFileSync(join(dir, "index.html"), "<!doctype html><title>Packed</title>");
@@ -326,7 +326,7 @@ describe("the Vite plugin", () => {
     const { readdirSync, readFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
     const { build } = await import("vite");
-    const { appos } = await import("../../packages/appos-host/src/vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
     const root = await app();
     await build({ root, configFile: false, logLevel: "silent", plugins: [appos({ out: "../packed/app.[hash].wbn" })] });
     const packed = join(root, "..", "packed");
@@ -340,7 +340,7 @@ describe("the Vite plugin", () => {
   it("writes dist/app.wbn by default, the only file in dist/, and leaves a failed build and vite dev alone", async () => {
     const { existsSync, mkdirSync, readdirSync, writeFileSync } = await import("node:fs");
     const { build, createServer } = await import("vite");
-    const { appos } = await import("../../packages/appos-host/src/vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
     const root = await app();
     mkdirSync(join(root, "dist"));
     writeFileSync(join(root, "dist", "index.html"), "a build from before");
@@ -375,7 +375,7 @@ describe("the Vite plugin", () => {
     const { readFileSync, rmSync, writeFileSync } = await import("node:fs");
     const { Bundle } = await import("wbn");
     const { build, createServer } = await import("vite");
-    const { appos } = await import("../../packages/appos-host/src/vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
     const { readManifest } = await import("../../src/lib/swbn/manifest");
     const root = await app();
     rmSync(join(root, "public", "manifest.webmanifest"));
@@ -407,7 +407,7 @@ describe("the Vite plugin", () => {
   it("keeps the app's own manifest, linking public/'s when the page links none, and writes none", async () => {
     const { existsSync, readFileSync, renameSync, writeFileSync } = await import("node:fs");
     const { build } = await import("vite");
-    const { appos } = await import("../../packages/appos-host/src/vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
     const root = await app();
     await build({ root, configFile: false, logLevel: "silent", plugins: [appos()] });
     expect(readFileSync(join(root, "node_modules/.appos/dist", "manifest.webmanifest"), "utf8")).toBe('{"name":"Vite app"}');
@@ -430,7 +430,7 @@ describe("the Vite plugin", () => {
   it("adds, writes and serves no manifest with manifest: false", async () => {
     const { existsSync, readFileSync, rmSync } = await import("node:fs");
     const { build } = await import("vite");
-    const { appos } = await import("../../packages/appos-host/src/vite");
+    const { appos } = await import("../../packages/appos-client/src/vite");
     const root = await app();
     rmSync(join(root, "public", "manifest.webmanifest"));
     await build({ root, configFile: false, logLevel: "silent", plugins: [appos({ manifest: false })] });

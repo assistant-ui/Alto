@@ -1,13 +1,15 @@
-// @assistant-ui/appos as a site installs it: what its install runs, and its built dist/ in a folder outside this
-// repo, with only what its package.json brings.
+// @assistant-ui/appos-host and @assistant-ui/appos as a site installs them: what their install runs, and their built
+// dist/ in a folder outside this repo, with only what their package.json brings (publishConfig's exports in place of
+// the in-repo ones, as pnpm pack does).
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const host = join(import.meta.dirname, "../../packages/appos-host");
-const pkg = JSON.parse(readFileSync(join(host, "package.json"), "utf8"));
+const client = join(import.meta.dirname, "../../packages/appos-client");
+const packages = [host, client].map((dir) => ({ dir, pkg: JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) }));
 
 /** The folder of package `name` as Node finds it from `from` (by node_modules, not `exports`, which may hide package.json). */
 function tryDir(from: string, name: string): string | undefined {
@@ -24,7 +26,7 @@ function packageDir(from: string, name: string): string {
   return dir;
 }
 
-describe("installing @assistant-ui/appos", () => {
+describe("installing @assistant-ui/appos-host and @assistant-ui/appos", () => {
   it("runs no install script: pnpm 10+ stops a fresh install on one until the site approves it", () => {
     // Each package the install brings, by its dependencies and optional dependencies, from where it is installed here.
     const scripts: string[] = [];
@@ -44,7 +46,7 @@ describe("installing @assistant-ui/appos", () => {
         walk(dir, dep.dependencies, dep.optionalDependencies);
       }
     };
-    walk(host, pkg.dependencies, pkg.optionalDependencies);
+    for (const { dir, pkg } of packages) walk(dir, pkg.dependencies, pkg.optionalDependencies);
     expect(scripts).toEqual([]);
   });
 });
@@ -55,14 +57,18 @@ describe("dist/ in a site's node_modules", () => {
   let site: string;
   beforeAll(async () => {
     site = mkdtempSync(join(tmpdir(), "appos-host-site-"));
-    const installed = join(site, "node_modules/@assistant-ui/appos");
     const { build } = await import("vite");
-    await build({ configFile: join(host, "vite.config.ts"), logLevel: "silent", build: { outDir: join(installed, "dist") } });
-    cpSync(join(host, "package.json"), join(installed, "package.json"));
-    for (const name of Object.keys(pkg.dependencies)) {
-      const dir = packageDir(host, name);
-      mkdirSync(dirname(join(site, "node_modules", name)), { recursive: true });
-      symlinkSync(dir, join(site, "node_modules", name), "dir");
+    const { writeFileSync } = await import("node:fs");
+    for (const { dir, pkg } of packages) {
+      const installed = join(site, "node_modules", pkg.name);
+      await build({ configFile: join(dir, "vite.config.ts"), logLevel: "silent", build: { outDir: join(installed, "dist") } });
+      const { publishConfig, ...published } = pkg;
+      writeFileSync(join(installed, "package.json"), JSON.stringify({ ...published, ...publishConfig }));
+      for (const name of Object.keys(pkg.dependencies)) {
+        if (existsSync(join(site, "node_modules", name))) continue;
+        mkdirSync(dirname(join(site, "node_modules", name)), { recursive: true });
+        symlinkSync(packageDir(dir, name), join(site, "node_modules", name), "dir");
+      }
     }
   }, 120_000);
   afterAll(() => rmSync(site, { recursive: true, force: true }));
@@ -75,7 +81,7 @@ describe("dist/ in a site's node_modules", () => {
     const { writeFileSync } = await import("node:fs");
     const { build } = await import("vite");
     writeFileSync(join(site, "index.html"), '<!doctype html><iframe id="app"></iframe><script type="module" src="/main.ts"></script>');
-    writeFileSync(join(site, "main.ts"), 'import { embedApp } from "@assistant-ui/appos";\nembedApp(document.getElementById("app") as HTMLIFrameElement, { src: "/app.wbn" });\n');
+    writeFileSync(join(site, "main.ts"), 'import { embedApp } from "@assistant-ui/appos-host";\nembedApp(document.getElementById("app") as HTMLIFrameElement, { src: "/app.wbn" });\n');
     const out = await build({ root: site, configFile: false, logLevel: "silent", build: { outDir: join(site, "dist") } });
     const modules = (Array.isArray(out) ? out : [out]).flatMap((o) => ("output" in o ? o.output : [])).flatMap((c) => (c.type === "chunk" ? c.moduleIds : []));
     expect(modules.some((m) => m.includes("embed"))).toBe(true);

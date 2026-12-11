@@ -7,14 +7,14 @@ import { describe, expect, it } from "vitest";
 import { APPROVED, differences, moduleNames, pendingNames, publishedExports } from "../../scripts/check-exports.mjs";
 
 const ROOT = join(import.meta.dirname, "../..");
-const HOST = "packages/appos-host";
-const ADAPTER = `${HOST}/src/next/adapter.ts`;
+const PKG = "packages/appos-client";
+const ADAPTER = `${PKG}/src/next/adapter.ts`;
 
 /** The working tree's files, with `changed` in place of theirs. */
 const reader = (changed: Record<string, string> = {}) => (path: string) =>
   changed[path] ?? (existsSync(join(ROOT, path)) ? readFileSync(join(ROOT, path), "utf8") : undefined);
 
-const hostEntries = (changed?: Record<string, string>) => publishedExports(reader(changed), [HOST, "packages/appos-ui"]);
+const pkgEntries = (changed?: Record<string, string>) => publishedExports(reader(changed), [PKG, "packages/appos-ui"]);
 
 describe("moduleNames", () => {
   const files: Record<string, string> = {
@@ -48,20 +48,20 @@ describe("moduleNames", () => {
 });
 
 describe("publishedExports", () => {
-  it("reads every exports entry of the published package from its source, and skips private packages", () => {
-    const [host, ...others] = hostEntries();
+  it("reads every exports entry (publishConfig's) of the published package from its source, and skips private packages", () => {
+    const [pkg, ...others] = pkgEntries();
     expect(others).toEqual([]);
-    expect(host.name).toBe("@assistant-ui/appos");
-    const manifest = JSON.parse(readFileSync(join(ROOT, HOST, "package.json"), "utf8"));
-    expect(Object.keys(host.entries)).toEqual(Object.keys(manifest.exports));
-    expect(host.entries["./next"]).toContain("writeApp");
+    expect(pkg.name).toBe("@assistant-ui/appos");
+    const manifest = JSON.parse(readFileSync(join(ROOT, PKG, "package.json"), "utf8"));
+    expect(Object.keys(pkg.entries)).toEqual(Object.keys(manifest.publishConfig.exports));
+    expect(pkg.entries["./next"]).toContain("writeApp");
   });
 
   it("finds a helper re-exported for tests, a name a star re-export brings and a name that's gone", () => {
-    const approved = JSON.parse(readFileSync(join(ROOT, HOST, APPROVED), "utf8"));
-    const before = differences(hostEntries()[0].entries, approved);
+    const approved = JSON.parse(readFileSync(join(ROOT, PKG, APPROVED), "utf8"));
+    const before = differences(pkgEntries()[0].entries, approved);
     const adapter = readFileSync(join(ROOT, ADAPTER), "utf8");
-    const changed = (text: string) => differences(hostEntries({ [ADAPTER]: text })[0].entries, approved).filter((d: string) => !before.includes(d));
+    const changed = (text: string) => differences(pkgEntries({ [ADAPTER]: text })[0].entries, approved).filter((d: string) => !before.includes(d));
 
     expect(changed(`${adapter}\nexport { skippedTransforms } from "./config.ts";\n`)).toEqual(["./next added: skippedTransforms"]);
     expect(changed(`${adapter}\nexport * from "./config.ts";\n`)).toEqual(["./next added: NextConfig", "./next added: definedValues", "./next added: skippedTransforms"]);
