@@ -7,7 +7,6 @@ import { apposModel } from "@assistant-ui/appos/ai-sdk";
 import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { MODEL, summarize } from "./agent";
 import { APPOS_TOKEN, isUnavailable, routeGithubThroughAppos } from "./github";
 import { loadSummaries, loadToken, saveSummaries, saveToken, type Saved } from "./store";
 import { parsePrRef, type PrRef } from "../vendor/src/github";
@@ -155,6 +154,9 @@ function App() {
     // appOS's GitHub first; a pasted token only when appOS has none to offer (it then shows Connect GitHub itself).
     let viaAppos = !needToken || !token;
     try {
+      // Opening a saved summary needs neither the AI SDK nor the agent's shell.
+      const { MODEL, summarize } = await import("./agent");
+      if (opts.signal.aborted) return;
       let s;
       try {
         s = await summarize(ref, viaAppos ? APPOS_TOKEN : token, apposModel(MODEL), opts);

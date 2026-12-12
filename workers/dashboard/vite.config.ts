@@ -4,10 +4,12 @@ import { apposAppIcons } from "../../scripts/app-icons.ts";
 import { apposPwa } from "../../scripts/pwa.ts";
 import { apposRelay } from "../../scripts/relay.ts";
 import { reactTemplate } from "../../scripts/react-template.ts";
+import { BUNDLES_ORIGIN } from "./src/lib/bundle-url.ts";
 
 export default defineConfig({
   // index.html, public/ and dist/ are this folder's; run from the repo root (pnpm dev, pnpm dashboard:build).
   root: import.meta.dirname,
+  define: { "import.meta.env.APPOS_BUNDLES_ORIGIN": JSON.stringify(BUNDLES_ORIGIN) },
   plugins: [react(), apposRelay(), apposPwa(), apposAppIcons(), reactTemplate()],
   server: {
     host: "0.0.0.0",

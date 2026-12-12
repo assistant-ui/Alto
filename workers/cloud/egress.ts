@@ -13,7 +13,7 @@
 // since a Worker can't pin the address it connects to, so a name that changes its answer in between (DNS rebinding)
 // is caught only when its first answer is private; Cloudflare's network doesn't route to private addresses either.
 
-export type Network = "none" | "public" | readonly string[];
+export type Network = "public" | readonly string[];
 
 /** The addresses a name resolves to (A and AAAA). Throws when it can't tell. */
 export type Resolve = (host: string) => Promise<string[]>;
@@ -126,7 +126,7 @@ export async function checkEgress(
 ): Promise<EgressVerdict> {
   const host = url.hostname;
   if (url.protocol !== "https:" || url.port !== "") return { ok: false, status: 403, reason: "not-https", message: `appOS: backends fetch https on port 443 only, not ${url.protocol}//${url.host}.` };
-  if (network === "none" || (network !== "public" && !network.includes(host))) {
+  if (network !== "public" && !network.includes(host)) {
     return { ok: false, status: 403, reason: "not-listed", message: `appOS: ${url.host} is not in this app's appos.network.` };
   }
   if (isIpLiteral(host) || !deps.isPublicHost(host) || deps.isPlatformHost(host)) {

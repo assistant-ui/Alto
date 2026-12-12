@@ -1,5 +1,119 @@
 # @assistant-ui/appos-host
 
+## 0.0.32
+
+- The built-in permission dialog shows the app's name as appOS's own questions do: on one line, at most 40
+  characters.
+
+## 0.0.31
+
+- Accepting a publisher's new keys (`onKeysChanged`) sticks again: 0.0.30 kept the old keys after the takeover, so the
+  next visit asked again and each yes erased the app's data on that device.
+
+## 0.0.30
+
+- A running app can no longer answer in place of its boot page: the embed keeps the identity a boot answer names only
+  when its own read of the DID confirms it, and a quick open names the keys that DID lists, so the service worker opens
+  a stored build only if one of them signed it.
+- With `did` set, a cached or early-read bundle signed as another DID is never opened, and `<AppOSApp>` reloads when
+  `did` changes.
+
+## 0.0.29
+
+- The built-in permission dialog answers no to a question a newer one replaces, so the app's earlier request settles
+  instead of waiting forever.
+
+## 0.0.28
+
+- The built-in permission dialog's 600 ms Allow delay starts over for each question: one that replaces another (a
+  second capability's) no longer finds Allow already armed.
+
+## 0.0.27
+
+- `did` (EmbedOptions) pins the app: only a bundle signed as that DID runs, and another fails with `wrong-app`. It was a
+  hint that a different bundle ignored.
+- An embed forwards an app's AI calls and permission asks to the page above only when its own page is an appOS app's
+  (on a sandbox origin). A site framed by another site serves them itself, as it does unframed.
+- The built-in permission dialog's Allow takes a click only 600 ms after it shows, so a click meant for the app can't
+  land on it.
+- AI calls: a prompt's messages and parts keep only caching and replay options (cacheControl, thinking signatures,
+  citations, compaction). A system message's `toolChanges` no longer adds tools the provider runs, nor can a part upload
+  to a container, name a code-execution caller or an MCP server; custom parts (a server-side fallback) are dropped, and
+  a file by URL or provider reference is refused (`bad-request`): files go inline.
+
+## 0.0.26
+
+- Embeds open an already verified `did:web` or `did:plc` build offline for up to seven days after a successful
+  publisher check. They recheck after reconnecting and stop the app on confirmed key removal. A different build
+  requires a live check. A `did:key` still works offline without a time limit.
+- Read the signed startup boundary on new bundles. Lazy files can be fetched when the app requests them.
+
+## 0.0.25
+
+- A file of 4 MiB or more is read four 1 MiB chunks ahead of the one being sent, so a cold read of it takes a few round
+  trips rather than one per MiB, and a Range request reads and checks its first chunk once (AUI-875). Every chunk is
+  still checked before it is sent.
+- `did` (EmbedOptions, optional): a hint of the signed bundle's DID. A cold embed that has it starts the app's boot
+  page at once, beside the bundle read; a bundle whose DID differs ignores it. Without cached metadata or a hint, the
+  page preconnects to the sandbox while the bundle's first bytes come.
+
+## 0.0.24
+
+- A copy keeps its own floor (AUI-874): its sandbox origin runs no build below the highest `appos.minimumBuild` (or
+  build) stored there, and no other bundle under a build number that already ran there. Your page's record no longer
+  gates builds, so a page that loses it, or sends an old one, can't roll the copy back. `appos.minimumBuild` in an
+  app's manifest (1 up to its `appos.build`) lets a publisher roll a bad build back to it. `Trust.highest` gates
+  nothing now; boot pages still answer with it for older pages, and it goes in a later release.
+
+## 0.0.23
+
+- `Trust` and `VerifiedIdentity` (types): the record `checkKeys` takes and the DID read it answers with, so a shell that
+  frames the sandbox itself can type what it keeps for its copy (AUI-874).
+
+## 0.0.22
+
+- A salted copy's boot page gets the app's key, never the page's salt (AUI-874): HMAC-SHA-256 of the app's id, keyed by
+  the salt. The app, on the same origin as its boot pages, could read the salt from a boot page's address before; the
+  key tells it only how to compute its own label. **Salted copies move to new origins and start fresh there: data
+  in a copy from before stays on its old origin.** Copies without a salt don't change.
+
+## 0.0.21
+
+- An embed's first open or load always carries its page's record of the copy (AUI-874): an early boot page that was
+  ready before the record was read waits for it, an async `trustStore` too, rather than opening the copy as a first
+  install (no pinned keys, no highest release).
+- `checkKeys` and `KeysCheck`: the rule appOS and its embeds follow for an app whose DID may have dropped its keys,
+  for other shells that frame the sandbox themselves (nomOS's do).
+
+## 0.0.20
+
+- A cold open of a signed bundle starts one ordinary GET. The host can start the sandbox as soon as the signed
+  head checks out and keep reading files from the same response. Hosts can use standard HTTP compression.
+  Version checks and reads that skip over unused files still use Range.
+
+## 0.0.19
+
+- Your page keeps what the sandbox checks its copy of a signed app against: the keys it pinned, when it last read the
+  app's DID, and the highest release that ran. They go with every open and `stageApp` update and come back with each
+  answer, kept in `localStorage` by the copy's origin, or in a `trustStore` (`{ get(copy), set(copy, record) }`) of
+  your own (AUI-874). The app's own origin no longer holds them: the app writes everything stored there. A visitor's
+  first open after the upgrade checks the app as on a first install.
+- `stageApp` needs a higher build than the highest that ran in the copy.
+- An app whose DID no longer lists the keys that signed it stops: it opens at once from what the sandbox keeps, and
+  when the page's last read of the DID is over 10 minutes old it is read again alongside; if it no longer lists the
+  keys, the frame boots again and the sandbox refuses the app and drops its copy. Offline, the app still opens.
+
+## 0.0.18
+
+- An AI call is charged for the model that answered, as the service's `response-metadata` names it, and at the dearest
+  model's price when it names none: never at the app's hint (AUI-874). A service that wants its calls priced right
+  yields `response-metadata` with `modelId`, as `aiGateway` passes on from the AI SDK.
+
+## 0.0.17
+
+- A running AI call holds its spend against the app's limit at the dearest model's price: the site's service picks
+  the model, so an app's hint of a cheap one no longer lets more calls start at once (AUI-874).
+
 ## 0.0.16
 
 ### An app's AI spend and frame features stay within what the site gave it (AUI-874)

@@ -8,7 +8,7 @@ import { defineConfig, type Plugin } from "vite";
 const root = import.meta.dirname;
 
 /**
- * Bakes the SHA-256 of each file the boot page needs (boot.html, /__appos/assets/, /__appos/fonts/), as the main
+ * Bakes the SHA-256 of each file the boot page needs (boot.html, /__appos/assets/, /__appos/fonts/) and of index.html, as the main
  * sandbox build left them in the output folder, into the worker as __APPOS_BOOT_DIGESTS__: it serves a cached copy
  * only if it still matches (sw.ts, serveBootFile). Run after `vite build -c workers/sandbox/vite.config.ts`.
  */
@@ -24,6 +24,8 @@ function bootDigests(): Plugin {
       }
     };
     walk(join(outDir, "__appos"));
+    // The "no app here" page: a companion origin's service worker keeps it for offline opens (sw.ts companionPage).
+    out["/index.html"] = createHash("sha256").update(readFileSync(join(outDir, "index.html"))).digest("hex");
     delete out["/__appos/sw.js"];
     delete out["/__appos/boot-hash.txt"];
     return out;

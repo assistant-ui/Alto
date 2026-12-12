@@ -72,7 +72,12 @@ const ANSWER_HEADERS = [
   "x-github-request-id",
 ];
 
-/** A GraphQL document that may change something: a mutation, or one appOS can't read as a plain query. */
+/**
+ * A GraphQL document that may change something: anything but query and fragment definitions, as the spec's lexer
+ * reads it (October 2021, "Language"), or anything appOS can't read that way. A pattern over the text isn't enough:
+ * a comment ends at \r as well as \n, and a block string holds \""" (AUI-888). Where readers of the spec could differ
+ * (a block string with a backslash before a quote, a string escape beyond the spec's few), it counts as a write.
+ */
 export function isGraphqlWrite(body: string | null | undefined): boolean {
   let query: unknown;
   try {
@@ -81,9 +86,85 @@ export function isGraphqlWrite(body: string | null | undefined): boolean {
     return true;
   }
   if (typeof query !== "string") return true;
-  // Strings and comments can't hold an operation; what's left must not say mutation or subscription anywhere.
-  const code = query.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*/g, " ");
-  return /\b(mutation|subscription)\b/.test(code);
+  const src = query;
+  let i = 0;
+  let depth = 0;
+  /** Between definitions, at the document's top: what comes next starts one. */
+  let between = true;
+  let definitions = 0;
+  const closes: string[] = [];
+  while (i < src.length) {
+    const c = src[i]!;
+    if (c === " " || c === "\t" || c === "\n" || c === "\r" || c === "," || c === "\ufeff") {
+      i++;
+      continue;
+    }
+    if (c === "#") {
+      while (i < src.length && src[i] !== "\n" && src[i] !== "\r") i++;
+      continue;
+    }
+    let name: string | undefined;
+    if (c === '"') {
+      if (src.startsWith('"""', i)) {
+        const end = src.indexOf('"""', i + 3);
+        if (end < 0) return true;
+        const inside = src.slice(i + 3, end);
+        if (/\\"/.test(inside) || inside.endsWith("\\")) return true;
+        i = end + 3;
+      } else {
+        i++;
+        for (;;) {
+          const d = src[i];
+          if (d === undefined || d === "\n" || d === "\r") return true;
+          if (d === '"') break;
+          if (d === "\\") {
+            const e = src[i + 1];
+            if (e === "u") {
+              if (!/^[0-9A-Fa-f]{4}$/.test(src.slice(i + 2, i + 6))) return true;
+              i += 6;
+            } else if (e !== undefined && '"\\/bfnrt'.includes(e)) i += 2;
+            else return true;
+          } else i++;
+        }
+        i++;
+      }
+    } else if (/[_A-Za-z]/.test(c)) {
+      const m = /^[_A-Za-z][_0-9A-Za-z]*/.exec(src.slice(i))!;
+      name = m[0];
+      i += name.length;
+    } else if (/[-0-9]/.test(c)) {
+      const m = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/.exec(src.slice(i));
+      if (!m || /^[_A-Za-z0-9.]/.test(src.slice(i + m[0].length))) return true;
+      i += m[0].length;
+    } else if (src.startsWith("...", i)) {
+      i += 3;
+    } else if ("!$&:=@|".includes(c)) {
+      i++;
+    } else if ("({[".includes(c)) {
+      if (depth === 0 && between) {
+        // A definition starts: only a query's selection set may start one bare.
+        if (c !== "{") return true;
+        between = false;
+        definitions++;
+      }
+      closes.push(c === "(" ? ")" : c === "{" ? "}" : "]");
+      depth++;
+      i++;
+      continue;
+    } else if (")}]".includes(c)) {
+      if (closes.pop() !== c) return true;
+      depth--;
+      if (depth === 0 && c === "}") between = true;
+      i++;
+      continue;
+    } else return true;
+    if (depth === 0 && between) {
+      if (name !== "query" && name !== "fragment") return true;
+      between = false;
+      definitions++;
+    }
+  }
+  return depth !== 0 || !between || definitions === 0;
 }
 
 /** The request as appOS sends it, if `scopes` allow it; else a refusal. */

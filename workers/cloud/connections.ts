@@ -146,8 +146,20 @@ export function parseCustomUrl(value: unknown): URL | undefined {
   return url;
 }
 
-/** The request as appOS sends it for a custom connection at `host`; else a refusal. */
-export function checkCustomRequest(req: unknown, host: string): { method: string; url: URL; headers: Headers; body: string | null } {
+/**
+ * Where a custom connection's key may go: its address's host, under the folder of its address's path (address
+ * https://h/team/mcp: https://h/team/…). A key for one tenant's path on a shared host never reaches another's.
+ */
+export function underAddress(url: URL, address: string): boolean {
+  const base = parseCustomUrl(address);
+  if (!base || url.hostname !== base.hostname) return false;
+  // Encoded dots and slashes a server might decode into another folder.
+  if (/%2e|%2f|%5c/i.test(url.pathname)) return false;
+  return url.pathname.startsWith(base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1));
+}
+
+/** The request as appOS sends it for a custom connection at `address` (its host `host`); else a refusal. */
+export function checkCustomRequest(req: unknown, host: string, address: string): { method: string; url: URL; headers: Headers; body: string | null } {
   const r = req as ConnectionRequest | null;
   if (!r || typeof r !== "object" || typeof r.url !== "string") throw customRefusal("bad-request", "Send { method, url, headers?, body? }.");
   const method = (typeof r.method === "string" ? r.method : "GET").toUpperCase();
@@ -155,6 +167,10 @@ export function checkCustomRequest(req: unknown, host: string): { method: string
   const url = parseCustomUrl(r.url);
   if (!url) throw customRefusal("bad-request", "url is a full https URL on the connection's server.");
   if (url.hostname !== host) throw customRefusal("host", `This connection's requests go only to ${host}.`);
+  if (!underAddress(url, address)) {
+    const base = new URL(address);
+    throw customRefusal("host", `This connection's requests go only under ${base.origin}${base.pathname.slice(0, base.pathname.lastIndexOf("/") + 1)}.`);
+  }
   const body = r.body === undefined || r.body === null ? null : r.body;
   if (body !== null && typeof body !== "string") throw customRefusal("bad-request", "body is a string.");
   if (body !== null && new TextEncoder().encode(body).length > MAX_REQUEST_BODY) throw customRefusal("bad-request", "The request body is over 1 MB.");

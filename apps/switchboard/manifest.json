@@ -22,7 +22,6 @@
       }
     },
     "mcp": true,
-    "network": "none",
     "connections": {
       "custom": true
     }

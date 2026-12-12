@@ -28,18 +28,27 @@ export function serviceWorker(bundle: OutputBundle, publicDir: string): string {
     .map((f) => relative(publicDir, f).split(sep).join("/"))
     .filter((f) => !f.startsWith("apps/"));
   const built = Object.keys(bundle).filter((f) => f !== "index.html" && !f.endsWith(".map"));
-  const precache = ["/", ...[...built, ...publicFiles].map((f) => "/" + f).sort()];
+  // Vite links the entry, its CSS and static module preloads from index.html.
+  // Keep lazy chunks out of the first install, regardless of their generated names.
+  const index = bundle["index.html"]?.source;
+  if (!index) throw new Error("Missing dashboard index.html");
+  const html = typeof index === "string" ? index : new TextDecoder().decode(index);
+  const precache = ["/", ...publicFiles.map((f) => "/" + f).sort()];
+  const lazy: string[] = [];
+  for (const f of built.sort()) {
+    const path = "/" + f;
+    (path.startsWith("/assets/") && !html.includes(path) ? lazy : precache).push(path);
+  }
   // Changes whenever anything precached does: the hashed names, index.html
   // (its asset links), the public files' contents and the worker itself.
   const source = readFileSync(SW_SOURCE, "utf8");
-  const hash = createHash("sha256").update(source).update(precache.join("\n"));
-  const index = bundle["index.html"];
-  if (index?.type === "asset" && index.source) hash.update(index.source);
+  const hash = createHash("sha256").update(source).update(JSON.stringify([precache, lazy])).update(index);
   for (const f of publicFiles) hash.update(readFileSync(join(publicDir, f)));
   const version = hash.digest("hex").slice(0, 12);
   return source
     .replace("self.__APPOS_VERSION__", JSON.stringify(version))
-    .replace("self.__APPOS_PRECACHE__", JSON.stringify(precache));
+    .replace("self.__APPOS_PRECACHE__", JSON.stringify(precache))
+    .replace("self.__APPOS_LAZY__", JSON.stringify(lazy));
 }
 
 export function apposPwa(): Plugin {

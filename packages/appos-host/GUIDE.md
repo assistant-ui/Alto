@@ -51,29 +51,36 @@ export async function POST(request: Request) {
 
 ### Serving a signed bundle: Range and CORS
 
-A signed `.swbn` at an https URL is never downloaded or stored whole. Your
-page reads its head (the signatures and the signed list of its files) and
-its small files by HTTP Range requests, and the app's sandbox reads the
-rest from the same URL, file by file, as the app asks for it, checking
-each read against the signed list. appOS opens the apps their host serves
-the same way. A 100 MB app starts after a few hundred KB, and a file the
-app never opens is never read. Checked files are cached on the app's
-origin, so a second visit reads only the head (64 KB), and an unchanged
-build opens with no read at all.
+A cold open starts one ordinary GET of the signed `.swbn` at its HTTPS URL.
+Your page reads the signatures and signed file list as the bytes arrive,
+then continues on the same stream for the files that follow. Small apps
+usually fit in that response. For a gap, the reader stops the stream and
+uses HTTP Range to skip ahead. The sandbox checks the bytes against the
+signed list and reads any missing files from the same URL as needed.
 
-What the bundle's host must answer:
+The sandbox caches verified files on the app's origin. A version check
+usually reads just the first 64 KiB by Range. New bundles can mark the end
+of their startup files. A lazy file needs a connection the first time the
+app requests it.
 
-- **Range:** `206 Partial Content` to `Range: bytes=start-end`. Static
-  hosts, CDNs, R2 and S3 do. A host that ignores Range (answers `200` with
-  the whole file) still works, slowly: each reader gets the whole file,
-  and still nothing is stored whole.
-- **CORS:** `Access-Control-Allow-Origin: *`. Two origins read the file:
+A cached `did:web` or `did:plc` build can open offline for seven days
+from the last successful publisher check. Both your page and the sandbox
+keep that deadline. After it expires, reconnect to open the app. Each new
+build needs a live publisher check. The page checks again in the background
+when the record is ten minutes old and on reconnect. A confirmed key removal
+stops the app and keeps its data. A `did:key` has no remote key list or expiry.
+
+- **HTTP** — A full GET may use ordinary HTTP compression, including
+  Brotli. Serve `Range: bytes=start-end` with `206 Partial Content` and
+  the requested bytes of the original bundle. If your host returns the
+  whole file instead, each reader may have to download the whole bundle.
+- **CORS** — Allow both origins to read the file with
+  `Access-Control-Allow-Origin: *`. The readers are
   your page and the app's sandbox origin
   (`{key}.apps.auiusercontent.com`), so allowing only your own site isn't
-  enough. A single `Range` header is CORS-safelisted, so there is no
-  preflight in current browsers; a host that preflights anyway must allow
-  the `range` header. No exposed headers are needed.
-- **https on port 443, a public host.** The sandbox reads nothing else.
+  enough. A single `Range` header with a start offset is CORS-safelisted.
+  No custom headers or preflight are needed.
+- **HTTPS** — The sandbox reads only from public hosts on port 443.
 
 Falls back to the whole bundle, downloaded by your page and stored in the
 sandbox as before (fine for small apps; browsers may refuse to store a
@@ -81,6 +88,14 @@ very big one): a bundle given as bytes, an unsigned `.wbn`, a URL on
 `localhost` or another non-public host, a bundle signed before signed
 file lists (`appos resign` adds one), and a host whose CORS lets only your
 page read it.
+
+### Serving an app from a URL: CORS
+
+`src: { remote: url }` (and appOS's Open by URL) runs whatever a server serves now, with a Web App Manifest linked
+from its page. Nothing of appOS's fetches it for you: the app's sandbox origin reads each file straight from your
+server in the browser, without cookies, and appOS reads its page, manifest and icon the same way. So your server must
+send **`Access-Control-Allow-Origin: *`** on every file (the readers are the app's sandbox origin and the page that
+opens it). Redirects must stay on your server. Without the header the app doesn't load.
 
 Make the bundle with the app side's build tools, `@assistant-ui/appos`:
 `appos()` for Vite, its Next.js adapter, or `pack()` (packages/appos-client/GUIDE.md).
@@ -117,6 +132,11 @@ in git holds it.
   it loads. The frame's `allow` is set as it loads, so the app then restarts
   (`appos.restart()`) and the frame loads again; the browser asks the
   visitor too.
+- Asks are per capability and can overlap: an app may ask for `clipboard`
+  while its `ai` question still shows. The built-in dialog shows one at a
+  time; a newer question answers the one it replaces no and waits its own
+  600 ms before Allow works. Your `onPermissionRequest` may be called again
+  before an earlier call settles, once per capability.
 - A service is a function from one call to a stream of parts, so it can be
   your backend (`aiGateway`), a model in the page, or a fake in tests.
   `aiGateway` streams NDJSON over `fetch`, because that is what every
@@ -124,18 +144,20 @@ in git holds it.
 
 ## API
 
-`<AppOSApp>` props (all of `EmbedOptions` except `src`, `sandbox` and `salt`
-change live; those reload the app):
+`<AppOSApp>` props (all of `EmbedOptions` except `src`, `did`, `sandbox` and
+`salt` change live; those reload the app):
 
 | prop | |
 | --- | --- |
 | `src` | a `.swbn` (URL or bytes), a `.wbn` URL on this site, or `{ remote: url, start? }`: an app served from a URL |
+| `did` | the signed bundle's DID, if you know it: only a bundle signed as it runs (another fails with `wrong-app`), and a cold embed starts the app's boot page at once, beside the bundle read |
 | `salt` | a secret of this page (`keepSalt()` makes one): the app's origin then names neither the app nor this page; see [Who may embed](#who-may-embed) |
 | `onKeysChanged` | `(app) => boolean \| Promise<boolean>`: the app's DID now lists keys that never signed this page's copy; yes erases the copy and runs the new one |
 | `services` | `{ ai?: AiService }` |
 | `permissions` | `{ ai?, clipboard?: "granted" \| "denied" \| "prompt" }` |
 | `spendLimit` | the app's AI spend limit, US dollars per UTC day; default `5`, `null` for none; see [Spend limit](#spend-limit) |
 | `colorScheme` | `"light" \| "dark" \| "system"` (default); see [Light and dark](#light-and-dark) |
+| `trustStore` | where your page keeps what the sandbox checks its copy of a signed app against (`{ get(copy), set(copy, record) }`, may be async); default `localStorage`; see [Security model](#security-model) |
 | `sandbox` | origin template with `{key}`; default `https://{key}.apps.auiusercontent.com`, or in an appOS app's own page the sandbox it runs in |
 | `onPermissionRequest` | `({ capability, app }) => boolean \| Promise<boolean>`; replaces the built-in dialog |
 | `onVerified`, `onLoad`, `onError`, `onLog` | progress, the app's console |
@@ -208,16 +230,20 @@ An embedded app gets the same daily AI spend limit as in appOS, and your
 page sets it: `spendLimit` (dollars per UTC day, `5` when you leave it out,
 `null` for none, whole cents up to `10000`). It can change live.
 
-- **Metered in the page, per visitor.** Each finished call's token usage
-  times the model's list price (appOS's one price table,
-  `workers/dashboard/src/lib/ai-spend.ts`), priced by the model the stream's
-  `response-metadata` names, else the app's hint. A model the table doesn't
-  know costs as much as the dearest one.
+- **Metered in the page, per visitor.** Each call's token usage times the
+  model's list price (appOS's one price table,
+  `workers/dashboard/src/lib/ai-spend.ts`), priced by the model your
+  service's stream names in `response-metadata` (`modelId`; `aiGateway`
+  passes on the AI SDK's). A stream that names none, or a model the table
+  doesn't know, costs as much as the dearest one: the app's hint never
+  prices a call. A call that stops before its finish part is charged for its
+  prompt and what it streamed.
 - **Kept in `localStorage`** on your site, per app id, so it holds across
   reloads in that browser. Where storage is blocked it lasts the page load.
   `spendStore` (`{ get(), set(value) }`, set once) keeps it elsewhere.
-- **A call starts only while the app is under its limit**, so the last one
-  can go over by what one call costs. Over it, the app gets `over-limit`:
+- **A call starts only while the app is under its limit**, counting what
+  the calls still running may cost (their prompt and output limit, at the
+  dearest price), so the last one can go over by what one call costs. Over it, the app gets `over-limit`:
   "This app reached its AI spend limit for today on this site ($5/day)."
 - **Why the host's limit, not the visitor's appOS account:** an embed has
   no appOS sign-in, and your backend pays for the calls, so the limit is
@@ -287,9 +313,16 @@ A report carries what failed, never what people wrote. Without
   every signature before it boots anything, for early errors.
   The check that matters runs in the sandbox: the boot page verifies the
   signatures, that the DID's current keys signed it, that the DID hashes to
-  the origin's label, and that the build is no older than what that origin
-  ran. The service worker checks again before serving a byte. A host can
-  only run what the app's key or publisher signed, on that app's origin.
+  the origin's label, and that the copy may run that build. The service worker checks again before serving a byte. A
+  host can only run what the app's key or publisher signed, on that app's origin.
+- **The copy keeps its builds.** Each copy's origin keeps a floor that only goes up: the highest `appos.minimumBuild`
+  of the builds stored there, or their own build when they declare none. It runs no build below it, and no other
+  bundle under a build number that already ran there. Your page can't move it, with or without its records. Erasing the
+  copy resets it, with the copy's data.
+- **Your page keeps the identity.** What the boot page checks your copy's keys against (the keys it pinned, when it
+  last read the app's DID) is kept by your page, in `localStorage` or your `trustStore`, keyed by the copy's origin,
+  and sent with every open and update: the app's own origin can't hold them, since the app could pin its own keys
+  there. Lose them and the next open checks the app's keys as on a first install.
 - **Unsigned bundles.** The sandbox takes a `.wbn` only with a URL on the
   sending page's own origin (https, or http on localhost or 127.0.0.1) and
   only on the
@@ -329,8 +362,9 @@ erases the copy first.
 **With a salt.** `salt` (a secret of your page: 32 random bytes, `keepSalt()`) runs the app on
 `labelInSalted(id, your origin, salt)` instead: still your page's alone, since the origin is checked too, but the label
 no longer names the app or your page to anyone without the salt, the app included. appOS runs every app this way. Off
-by default. The salt reaches the sandbox only in the boot page's fragment, which the boot page removes before anything
-runs there, and is never stored on the app's origin. What still tells an app who frames it:
+by default. The salt never reaches the sandbox: the boot page's fragment carries the app's key from it (HMAC-SHA-256 of
+the app's id, keyed by the salt), which the app can read. The key tells the app only how to compute its own label; it
+can't get the salt back, or another app's key. What still tells an app who frames it:
 
 - `location.ancestorOrigins`: Chromium and WebKit list every ancestor's origin, whatever the referrer policy (checked
   in Chromium 156 and WebKit 26 with a salt and `referrerpolicy="no-referrer"`, which appos-host sets on every frame).
@@ -342,8 +376,8 @@ What appOS's sandbox server sees: the label, in the host name of every request f
 page reads DID documents straight from the publisher, in the browser (so a did:web host must send
 `Access-Control-Allow-Origin: *`), a bundle at a URL is read from its own host, and `stageApp` takes the bundle from
 your page. With a salt, the label names neither the app nor your page; without one, anyone who knows the app and your
-origin can compute it. An app from a URL takes no salt: its files go through the sandbox's proxy, which fetches its
-server.
+origin can compute it. An app from a URL takes no salt; its files are read from its server in the browser, never
+through appOS (below).
 
 **Where the boot page learns its parent.** From the parent's first message (`event.origin`) and whether it is the top
 page; never from `document.referrer` or `location.ancestorOrigins`. An app's page then runs only in the frame its boot

@@ -1,16 +1,17 @@
 import { readBundleMeta } from "./bundle-meta";
-import { META, req, store } from "./db";
-import { hasKey, signWithKey, signWithNewKey } from "./signing";
-import { labelForId, parseDid } from "./swbn/identity";
+import { APPS, db, META, req, store } from "./db";
+import { createSigningKey, hasKey, signBuild, signWithNewKey } from "./signing";
+import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
 import { manifestDid, type ConnectionsInfo, type FramePermission, type GithubInfo, type ManifestInfo } from "./swbn/manifest";
 import { compareReleases, releaseLabel } from "./swbn/release";
 import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
-import type { UpdateMode } from "./swbn/updates";
+import type { UpdateEntry, UpdateMode } from "./swbn/updates";
 import { createLiveFile, liveFilesOf } from "./live-files";
 import { hostedBy } from "./remote";
+import { tabMemo } from "./tab-memo";
 import type { OriginMove } from "./origins";
-import { appBytes, installHosted, servedFrom } from "./hosted";
+import { appBytes, installHosted, servedFrom, type StoredRanges } from "./hosted";
 
 /** An installed app, kept in the dashboard's IndexedDB. */
 export interface InstalledApp {
@@ -52,7 +53,7 @@ export interface InstalledApp {
   /** The signed manifest's appos.permissions: what its frame is delegated (swbn/manifest.ts). */
   permissions?: FramePermission[];
   /** The signed manifest's appos.network: what its backend may fetch, shown in App info (workers/cloud/egress.ts). */
-  network?: "none" | "public" | string[];
+  network?: "public" | string[];
   /** The signed manifest's appos.embeddable: its pages other apps may show inside theirs (src/lib/embeds.ts). */
   embeddable?: string[];
   /** The signed manifest's appos.connections: what the app uses through appOS (01-spec/10-connections.md). */
@@ -69,8 +70,8 @@ export interface InstalledApp {
   channels?: Record<string, string>;
   /** OS updates for this app (src/lib/updates.ts). */
   updates?: UpdateState;
-  /** A verified update waiting for the app to close (see updates.pending). */
-  pendingBundle?: ArrayBuffer;
+  /** A whole update or just its startup ranges. Blobs keep listApps from copying the ranges on every read. */
+  pendingBundle?: ArrayBuffer | StoredRanges;
   /** When the app was last opened. */
   lastOpenedAt?: number;
   /**
@@ -80,10 +81,10 @@ export interface InstalledApp {
    */
   remote?: { url: string; start: string };
   /**
-   * An app its host serves (src/lib/hosted.ts): a signed bundle read from this URL by range requests and checked
-   * against its signed file list (src/lib/swbn/range.ts). `bundle` is empty: the code stays on its host, and the
-   * sandbox caches each file it checks, so the app opens offline once it has run. Its identity is the DID that signed
-   * it, as for any bundle, and its backend, LiveWorkers and updates work as for an installed app.
+   * An app its host serves (src/lib/hosted.ts): a signed bundle read from this URL (one streamed GET when cold, by range
+   * for the gaps) and checked against its signed file list (src/lib/swbn/range.ts). `bundle` is empty: the code stays
+   * on its host, and the sandbox caches each file it checks, so the app opens offline once it has run. Its identity is
+   * the DID that signed it, as for any bundle, and its backend, LiveWorkers and updates work as for an installed app.
    */
   bundleUrl?: string;
   /** An app its host serves: SHA-512 of its inner .wbn (its signed file list's), what hosts and share links call its hash. */
@@ -103,6 +104,21 @@ export interface InstalledApp {
   runsOn?: string;
   /** How its move to `runsOn` went: moved, or why it couldn't (src/lib/origins.ts). */
   originMove?: OriginMove;
+  /**
+   * What its sandbox origin checks its keys against, kept here (swbn/identity.ts Trust): the identity the sandbox last
+   * verified, with the keys pinned and when its DID was last read. Sent with every boot (sandboxTrust); the boot page
+   * answers with the next. It outlives the origin's data. (Which builds may run there, the origin keeps itself.)
+   */
+  trust?: Trust;
+}
+
+/**
+ * What the app's boot page checks its keys against (InstalledApp.trust). An app from before the shell kept one: no
+ * identity, so the sandbox reads and checks the bundle as on a first install (its keys pinned anew). Which builds may
+ * run there is the origin's own record (workers/sandbox/src/boot.ts checkRan).
+ */
+export function sandboxTrust(app: Pick<InstalledApp, "trust">): Trust {
+  return app.trust ?? {};
 }
 
 /** True if the app's code isn't kept here: an app from a URL, or an app its host serves. */
@@ -125,10 +141,10 @@ export interface UpdateState {
   channel?: string;
   /** A feed URL typed in App info ("Custom feed URL…"); wins over `channel`. */
   customFeed?: string;
-  /** A newer build found but not installed ("ask", or a manual check). */
-  available?: { version: string; build?: number; src: string };
-  /** A verified update, applied the next time the app opens. */
-  pending?: { version: string; build?: number; hash: string };
+  /** An offered build. A startup set too large for the sandbox handoff needs an explicit install. */
+  available?: UpdateEntry & { oversized?: boolean };
+  /** A verified update. Hosted builds also keep their URL for the files outside pendingBundle. */
+  pending?: { version: string; build?: number; hash: string; src?: string };
   /** The last update that was applied. */
   updated?: { from?: string; fromBuild?: number; version: string; build?: number; at: number };
 }
@@ -149,6 +165,8 @@ export interface SandboxState {
   hash: string;
   primaryPath: string;
   identity?: VerifiedSummary;
+  /** The build the origin serves, as the boot page checked it: a quick open asks for this one only (sandbox.ts). */
+  bundleHash?: string;
 }
 
 /**
@@ -276,21 +294,17 @@ async function prepare(bytes: Uint8Array, reuseKey?: string, verified?: Verified
   let signedHere: string | undefined;
   if (!isSigned(bytes)) {
     if (!isWebBundle(bytes)) throw new Error("Not an app bundle (.swbn or .wbn).");
+    // An unsigned bundle names a key this device holds only as the update of that key's app (reuseKey): anyone can
+    // write any appos.did, and signed here it would run as that app, with its data and grants (AUI-888).
     const declared = manifestDid(bytes);
-    if (declared && !(declared.startsWith("did:key:") && (await hasKey(declared)))) {
+    if (declared && declared !== reuseKey) {
       throw new Error(
         `This app's manifest says it is ${declared} (appos.did). Install the .swbn its publisher signed, or remove appos.did to install it as your own app.`,
       );
     }
-    if (declared) reuseKey = declared;
-    if (reuseKey) {
-      bundle = await signWithKey(bytes, reuseKey);
-      signedHere = reuseKey;
-    } else {
-      const made = await signWithNewKey(bytes);
-      bundle = made.bundle;
-      signedHere = made.did;
-    }
+    // Each bundle signed here is the next build of its key (signBuild), as `appos dev` does.
+    signedHere = reuseKey ?? (await createSigningKey());
+    bundle = await signBuild(bytes, signedHere);
   }
   const { inner, identity, manifest } = verified ?? (await verifySigned(bundle));
   // A did:key app whose key this device holds (a promoted dev app).
@@ -329,7 +343,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
   const input = new Uint8Array(bytes);
   if (isSigned(input)) {
     const id = parseSignedBundle(input).webBundleId;
-    const existing = (await listApps()).find((a) => a.bundleId === id);
+    const existing = await appWithBundleId(id);
     if (existing) {
       return replaceBundle(existing.id, bytes, source);
     }
@@ -390,16 +404,18 @@ export function followChannel(
 /**
  * Replaces an installed app's bundle, keeping its id and place on the home
  * screen. An unsigned bundle is signed with the app's own key, so a key app
- * keeps its origin and data. Open copies of the app reload. A release of the
- * same DID older than the installed one is refused: its sandbox would refuse
- * to run it (no release older than ran here), so it would only break the app.
- * `verified`: verifySigned's answer for `bytes`, when the caller has it (prepare).
+ * keeps its origin and data. Open copies of the app reload. A build of the
+ * same DID no newer than the installed one goes in only when the app's copy
+ * would run it (updates.ts copyTakes: its floor, appos.minimumBuild): else it
+ * would only break the app.
+ * `staged`: a bundle the app's copy took already (updates.ts stage, which checks it against its floor and stores it),
+ * with verifySigned's answer for it: neither verified nor put to the copy again.
  */
 export async function replaceBundle(
   id: string,
   bytes: ArrayBuffer,
   source?: AppSource,
-  verified?: VerifiedBundle,
+  staged?: VerifiedBundle,
 ): Promise<AppSummary> {
   const existing = await getApp(id);
   if (!existing) throw new Error(`No installed app with id ${id}`);
@@ -409,16 +425,26 @@ export async function replaceBundle(
       `${existing.name} is signed as ${existing.bundleId}; updates must be signed by its publisher.`,
     );
   }
-  const ready = await prepare(input, existing.signedHere, verified);
-  if (ready.bundleId === existing.bundleId && compareReleases(ready.manifest, existing) < 0) {
-    throw new Error(
-      `This is ${existing.name} ${releaseLabel(ready.manifest)}, older than ${releaseLabel(existing)}, which is installed. Downgrades are refused.`,
-    );
+  const ready = await prepare(input, existing.signedHere, staged);
+  if (ready.bundleId === existing.bundleId && (await sha256Hex(ready.bundle)) !== existing.hash) {
+    // Another build of the app: only one its copy may run (its floor, from appos.minimumBuild, and one bundle per build
+    // number that ran there), which the copy says; the Dev page's promotions, each a new build, and a feed update the
+    // copy staged go in without asking again. Apps
+    // without builds keep the old rule: never back.
+    if (ready.manifest.build === undefined || existing.build === undefined) {
+      if (compareReleases(ready.manifest, existing) < 0) {
+        throw new Error(`This is ${existing.name} ${releaseLabel(ready.manifest)}, older than ${releaseLabel(existing)}, which is installed. Downgrades are refused.`);
+      }
+    } else if (source?.kind !== "dev" && !staged) {
+      await (await import("./updates")).copyTakes(existing, ready.bundle).catch((error: unknown) => {
+        throw new Error(`${existing.name} ${releaseLabel(ready.manifest)} can't replace ${releaseLabel(existing)}: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
   }
   const app: InstalledApp = {
     ...existing,
     // Another id is another app, on another origin (placed below).
-    ...(ready.bundleId !== existing.bundleId ? { runsOn: undefined, originMove: undefined } : {}),
+    ...(ready.bundleId !== existing.bundleId ? { runsOn: undefined, originMove: undefined, trust: undefined } : {}),
     key: ready.label,
     bundleId: ready.bundleId,
     signedHere: ready.signedHere,
@@ -474,7 +500,7 @@ export async function installOrUpdate(
   bundle: ArrayBuffer,
   source: AppSource,
 ): Promise<{ app: AppSummary; updated: boolean }> {
-  const apps = await listApps();
+  const apps = await readApps();
   const bytes = new Uint8Array(bundle);
   const id = isSigned(bytes) ? parseSignedBundle(bytes).webBundleId : undefined;
   const match =
@@ -521,15 +547,35 @@ export async function openFile(file: File): Promise<string> {
 }
 
 let migration: Promise<void> | undefined;
+
+/** A stored app as read: one installed before appos.network lost "none" may hold it, which lists no host. */
+const stored = (app: InstalledApp): InstalledApp => ((app.network as unknown) === "none" ? { ...app, network: [] } : app);
+
+/** Every app, as stored() reads it: the one read path. In `apps` when given (a store of a transaction already open). */
+async function readApps(apps?: IDBObjectStore): Promise<InstalledApp[]> {
+  return ((await req((apps ?? (await store("readonly"))).getAll())) as InstalledApp[]).map(stored);
+}
+
+/** The app here with this bundle id (its DID), from a fresh read: install decides replace or add by it, never by a memo. */
+export async function appWithBundleId(bundleId: string): Promise<InstalledApp | undefined> {
+  return (await readApps()).find((a) => a.bundleId === bundleId);
+}
+
 /**
  * Apps installed before signing hold unsigned bundles on random origins.
  * Each is signed once with a new key and moves to its did:key origin; data on
  * the old origin is left behind.
+ * Only the first caller can reuse the scan, and only if nothing needed migrating.
+ * The shared promise keeps no bundle bytes and later callers read fresh records.
  */
-function migrated(): Promise<void> {
-  migration ??= (async () => {
-    const all = (await req((await store("readonly")).getAll())) as InstalledApp[];
-    for (const app of all.filter((a) => !a.bundleId)) {
+async function migrated(): Promise<InstalledApp[] | void> {
+  if (migration) return migration;
+  let current: InstalledApp[] | undefined;
+  migration = (async () => {
+    const all = await readApps();
+    const unsigned = all.filter((a) => !a.bundleId);
+    if (!unsigned.length) current = all;
+    for (const app of unsigned) {
       try {
         const { bundle, did } = await signWithNewKey(new Uint8Array(app.bundle));
         const buf = toBuffer(bundle);
@@ -553,26 +599,28 @@ function migrated(): Promise<void> {
     migration = undefined;
     throw error;
   });
-  return migration;
+  await migration;
+  return current;
 }
 
-const APPS_CHANGED = "appos:apps-changed";
+const appsMemo = tabMemo("apps", async (): Promise<AppSummary[]> => {
+  const first = await migrated();
+  if (first) return sortApps(first.map(summarize), await getAppOrder());
+  const tx = (await db()).transaction([APPS, META], "readonly");
+  const [all, order] = await Promise.all([readApps(tx.objectStore(APPS)), req(tx.objectStore(META).get(ORDER_KEY))]);
+  return sortApps(all.map(summarize), Array.isArray(order) ? (order as string[]) : []);
+});
 
-export function notifyAppsChanged() {
-  window.dispatchEvent(new Event(APPS_CHANGED));
-}
+const invalidateAppsCache = appsMemo.invalidate;
 
-/** Calls `fn` whenever an app is installed or removed. */
-export function onAppsChanged(fn: () => void): () => void {
-  window.addEventListener(APPS_CHANGED, fn);
-  return () => window.removeEventListener(APPS_CHANGED, fn);
-}
+/** After an app is installed or removed: every shell tab's list reads afresh and onAppsChanged runs. */
+export const notifyAppsChanged = appsMemo.notify;
 
-export async function listApps(): Promise<AppSummary[]> {
-  await migrated();
-  const all = (await req((await store("readonly")).getAll())) as InstalledApp[];
-  return sortApps(all.map(summarize), await getAppOrder());
-}
+/** Calls `fn` whenever an app is installed or removed, in any shell tab. */
+export const onAppsChanged = appsMemo.onChange;
+
+/** Installed app summaries in home-screen order, memoized in memory until an app record changes in any tab. */
+export const listApps = appsMemo.get;
 
 /**
  * Orders apps by the saved home screen order. Apps missing from it, such as
@@ -599,8 +647,10 @@ export async function getAppOrder(): Promise<string[]> {
 }
 
 export async function getApp(id: string): Promise<InstalledApp | undefined> {
-  await migrated();
-  return req((await store("readonly")).get(id));
+  const first = await migrated();
+  if (first) return first.find((app) => app.id === id);
+  const app = (await req((await store("readonly")).get(id))) as InstalledApp | undefined;
+  return app && stored(app);
 }
 
 export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
@@ -625,18 +675,20 @@ export async function updateApp(
       | "channels"
       | "pendingBundle"
       | "lastOpenedAt"
+      | "trust"
     >
   > & { updates?: Partial<UpdateState> },
-  { notify = false }: { notify?: boolean } = {},
+  { notify = false, when }: { notify?: boolean; when?: (app: InstalledApp) => boolean } = {},
 ): Promise<void> {
   const s = await store("readwrite");
   const app = (await req(s.get(id))) as InstalledApp | undefined;
-  if (!app) return;
+  if (!app || (when && !when(app))) return;
   const { updates, ...rest } = patch;
   const next: InstalledApp = { ...app, ...rest };
   // Update state merges one level deep, in the same transaction.
   if (updates) next.updates = { ...app.updates, ...updates };
   await req(s.put(next));
+  invalidateAppsCache();
   if (notify) notifyAppsChanged();
 }
 
@@ -649,6 +701,7 @@ export async function setOriginMove(id: string, move: OriginMove, runsOn?: strin
   const app = (await req(s.get(id))) as InstalledApp | undefined;
   if (!app) return;
   await req(s.put({ ...app, originMove: move, ...(runsOn ? { runsOn, sandbox: undefined } : {}) }));
+  invalidateAppsCache();
   if (runsOn) notifyAppsChanged();
 }
 

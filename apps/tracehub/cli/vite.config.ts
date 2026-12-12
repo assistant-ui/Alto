@@ -5,7 +5,7 @@
 // hooks run this file, and `tracehub upgrade` downloads it again from there.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { defineConfig } from "vite";
 import { cliUrl } from "../../../packages/appos-client/src/cli-line.ts";
@@ -15,8 +15,12 @@ const pinned = /^\/\/ A copy of assistant-ui\/tracehub \S+ at ([0-9a-f]{40}):/.e
 if (!pinned) throw new Error("apps/tracehub/upstream names no TraceHub commit: run pnpm tracehub:sync.");
 const commit = pinned[1]!;
 
-/** TraceHub's src/ and package.json at that commit, extracted once. */
-const source = join(tmpdir(), `tracehub-${commit}`);
+/**
+ * TraceHub's src/ and package.json at that commit, extracted once into this checkout (gitignored): the bundle's comments
+ * name each module by its path from dist/, so a source outside the checkout would make the build differ by where the
+ * checkout is, and `pnpm app publish --changed` would release it again from any other checkout.
+ */
+const source = join(import.meta.dirname, "node_modules", `.tracehub-${commit}`);
 if (!existsSync(join(source, "src/cli.ts"))) {
   const repo = process.env.TRACEHUB_REPO ?? join(homedir(), "code/tracehub");
   const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20 });
