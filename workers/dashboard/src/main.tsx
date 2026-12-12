@@ -20,6 +20,7 @@ import { warmSandboxOrigins } from "./lib/sandbox";
 import { loadAccount } from "./lib/cloud";
 import { syncAi } from "./lib/ai-account";
 import { watchShellErrors } from "./lib/error-filing";
+import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import "./styles.css";
 
 watchShellErrors();
@@ -35,34 +36,44 @@ void loadAccount().then((a) => {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter>
-      <Routes>
-        {/* A shared canvas frame, in any browser: no shell around it. */}
-        <Route path="share/:id" element={<ShareViewer />} />
-        {/* appOS's consent page for agents: no shell around it either. */}
-        <Route path="oauth/authorize" element={<Authorize />} />
-        <Route path="oauth/device" element={<Authorize device />} />
-        {/* Where a custom connection's server sends its sign-in window back (src/lib/connections-account.ts): no shell around it. */}
-        <Route path="settings/connections" element={<ConnectionSignIn />} />
-        <Route element={<Layout />}>
-          <Route index element={<Dashboard />} />
-          {/* An open file, then the page its app is on (src/lib/app-url.ts). */}
-          <Route path="apps/:id/*" element={<AppRoute />} />
-          <Route path="a/:did/:id" element={<ShareOpen />} />
-          <Route path="a/:did" element={<ShareOpen />} />
-          <Route path="f/:id" element={<FileOpen />} />
-          <Route path="dev" element={<Dev />} />
-          <Route path="dev/:id" element={<Dev />} />
-          <Route path="settings" element={<Settings />} />
-          <Route path="settings/github" element={<Settings />} />
-          <Route path="settings/atproto" element={<Settings />} />
-          <Route path="accounts" element={<Accounts />} />
-          {/* A file's address: /<owner's handle>/<folders>/<name> (src/pages/PathOpen.tsx). Handles never name a route above. */}
-          <Route path=":handle/*" element={<PathOpen />} />
-          {/* Any other path, such as an old /docs link, goes home. */}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
-    </BrowserRouter>
+    <ErrorBoundary
+      fallback={(error) => (
+        <div className="app-message" role="alert">
+          <h2>appOS stopped</h2>
+          <p>{errorText(error)}</p>
+          <button onClick={() => location.reload()}>Reload</button>
+        </div>
+      )}
+    >
+      <BrowserRouter>
+        <Routes>
+          {/* A shared canvas frame, in any browser: no shell around it. */}
+          <Route path="share/:id" element={<ShareViewer />} />
+          {/* appOS's consent page for agents: no shell around it either. */}
+          <Route path="oauth/authorize" element={<Authorize />} />
+          <Route path="oauth/device" element={<Authorize device />} />
+          {/* Where a custom connection's server sends its sign-in window back (src/lib/connections-account.ts): no shell around it. */}
+          <Route path="settings/connections" element={<ConnectionSignIn />} />
+          <Route element={<Layout />}>
+            <Route index element={<Dashboard />} />
+            {/* An open file, then the page its app is on (src/lib/app-url.ts). */}
+            <Route path="apps/:id/*" element={<AppRoute />} />
+            <Route path="a/:did/:id" element={<ShareOpen />} />
+            <Route path="a/:did" element={<ShareOpen />} />
+            <Route path="f/:id" element={<FileOpen />} />
+            <Route path="dev" element={<Dev />} />
+            <Route path="dev/:id" element={<Dev />} />
+            <Route path="settings" element={<Settings />} />
+            <Route path="settings/github" element={<Settings />} />
+            <Route path="settings/atproto" element={<Settings />} />
+            <Route path="accounts" element={<Accounts />} />
+            {/* A file's address: /<owner's handle>/<folders>/<name> (src/pages/PathOpen.tsx). Handles never name a route above. */}
+            <Route path=":handle/*" element={<PathOpen />} />
+            {/* Any other path, such as an old /docs link, goes home. */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Route>
+        </Routes>
+      </BrowserRouter>
+    </ErrorBoundary>
   </StrictMode>,
 );

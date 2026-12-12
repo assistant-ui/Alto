@@ -1,5 +1,16 @@
 # @assistant-ui/appos-host
 
+## 0.0.16
+
+### An app's AI spend and frame features stay within what the site gave it (AUI-874)
+
+- The spend limit counts every call: a call stopped before it finishes is charged for its prompt and what it streamed,
+  and calls running at once hold their prompt and output limit against it, so they can't all start under it.
+- AI calls pass on only tools the app runs itself (no provider-run tools) and Anthropic's thinking, effort, caching
+  and answer-shape options; other provider options are dropped.
+- `destroy()` puts the frame's `allow` back as the site set it, so an app shown next in the same frame (as
+  `<AppOSApp>` does when `src` changes) doesn't get the last app's features.
+
 ## 0.0.15
 
 ### A signed bundle at a URL opens faster (AUI-856)
