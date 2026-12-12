@@ -431,6 +431,8 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
   const answered = new Map<Capability, boolean>();
   const asking = new Map<Capability, Promise<boolean>>();
   let destroyed = false;
+  /** The frame's allow as the site set it: this app's features go on top, and come off on destroy(), so an app shown next in it starts from the site's. */
+  const ownAllow = iframe.allow;
   /** This page's copy of the app, once its bundle checked out: what erase() erases. */
   let copy: { id: string; salt?: string } | undefined;
   let preference = options.colorScheme ?? "system";
@@ -508,7 +510,6 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
 
   void (async () => {
     const nested = window.parent !== window;
-    const ownAllow = iframe.allow;
     const checkedSalt = isRemote(options.src) ? undefined : checkSalt(options.salt);
     const srcUrl =
       typeof options.src === "string" || options.src instanceof URL
@@ -797,6 +798,7 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       abort.abort();
       for (const c of cleanups.splice(0)) c();
       iframe.removeAttribute("src");
+      iframe.allow = ownAllow;
     },
   };
 }
