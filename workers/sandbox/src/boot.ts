@@ -117,9 +117,7 @@ if (sent) history.replaceState(history.state, "", `${location.pathname}${locatio
 /** The parent page's salt, when it opened this origin as an app's salted origin (labelInSalted). Never stored here. */
 const salt = sent?.s;
 
-/** How often a cached did:web/did:plc app's keys are re-checked, when online. */
-const RECHECK_MS = 10 * 60 * 1000;
-/** A re-check never holds up an open for longer than this. */
+/** A forced revocation re-check never holds up an open for longer than this. */
 const RECHECK_WAIT_MS = 2000;
 const STORE_DB = "appos-sandbox";
 /** Local test servers apps from a URL may come from (set at build time; never in production). */
@@ -241,22 +239,29 @@ function fail(origin: string, error: unknown) {
 }
 
 /**
- * Re-checks a stored app against its DID document's current keys, when `identity` (the parent's, or this origin's)
- * was last read longer ago than RECHECK_MS. Offline or slow answers keep the cached list. A document that no longer
- * lists the signing key revokes the app: the stored copy is dropped.
+ * Re-checks a stored app against its DID document's current keys when the parent explicitly asks (after its background
+ * keysHold check found a revocation). Normal opens run DID re-checks off the critical path in sw.ts (maybeRecheck) so
+ * warm opens never block on did.json.
  */
-async function recheck(db: IDBDatabase, identity: VerifiedIdentity): Promise<VerifiedIdentity> {
-  if (identity.method === "key" || !navigator.onLine) return identity;
-  // A check time not yet come counts as never (asTrust clamps the parent's the same way).
-  const age = Date.now() - identity.verifiedAt;
-  if (age >= 0 && age < RECHECK_MS) return identity;
+async function recheck(db: IDBDatabase, identity: VerifiedIdentity, force = false): Promise<VerifiedIdentity> {
+  if (!force || identity.method === "key" || !navigator.onLine) return identity;
   const fresh = checkIdentity(identity.id, identity.signers, await labelFor(identity.id), { previous: identity });
   const timeout = new Promise<undefined>((r) => setTimeout(() => r(undefined), RECHECK_WAIT_MS));
   try {
     const next = await Promise.race([fresh, timeout]);
     if (!next) {
-      // Finish in the background if we can; the open goes ahead.
-      void fresh.then((i) => writeIdentity(db, i)).catch(() => {});
+      // Finish in the background if we can; open a fresh store since the caller closes `db` on return.
+      void fresh
+        .then(async (i) => {
+          if (i.offline) return;
+          const bg = await openStore();
+          try {
+            await writeIdentity(bg, i);
+          } finally {
+            bg.close();
+          }
+        })
+        .catch(() => {});
       return identity;
     }
     if (!next.offline) await writeIdentity(db, next);
@@ -390,6 +395,7 @@ async function loadRange(
   seed?: unknown,
   didHint?: unknown,
   trust?: Trust,
+  forceRecheck = false,
 ): Promise<{ loaded: Loaded; known: { parent?: string; bound?: string } }> {
   const url = bundleUrl(raw, DEV_REMOTE_ORIGINS);
   // `pinned`: the build the shell's record names (a host's bundle by hash, a feed's build). Another is refused.
@@ -411,7 +417,7 @@ async function loadRange(
       if (!kept || !previous) throw why;
       const head = await verifyStoredHead(kept.block, await labelFor(previous.id), previous);
       const release = keptBuild(head, highest, pin);
-      const identity = await recheck(db, previous);
+      const identity = await recheck(db, previous, forceRecheck);
       const loaded = { hash: kept.hash, primaryPath: head.list.primary, cached: true, identity: identitySummary(identity), ...release, bundleHash: hex(head.list.wbn) };
       return { loaded: { ...loaded, ...(trust ? { trust: nextTrust(identity, highest, release) } : {}) }, known };
     };
@@ -520,10 +526,12 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
     current?: unknown;
     ack?: unknown;
     trust?: unknown;
+    recheck?: unknown;
   };
   const path = appPath(data?.path);
   const trust = asTrust(data?.trust);
   const ack = data?.ack === true;
+  const forceRecheck = data?.recheck === true;
   if (busy) return;
 
   if (data?.type === "appos:keep-salt" || data?.type === "appos:recall-salt") {
@@ -597,6 +605,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
         (data as { seed?: unknown }).seed,
         (data as { did?: unknown }).did,
         trust,
+        forceRecheck,
       );
       await navigate(event.origin, loaded, path, ack, known);
     } catch (error) {
@@ -624,7 +633,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
           : undefined;
       if (stored && kept && previous) {
         const { head, release } = kept;
-        const identity = await recheck(db, previous);
+        const identity = await recheck(db, previous, forceRecheck);
         db.close();
         const loaded = { hash: stored.hash, primaryPath: head.list.primary, cached: true, identity: identitySummary(identity), bundleHash: hex(head.list.wbn) };
         await navigate(event.origin, { ...loaded, ...(trust ? { trust: nextTrust(identity, highest, release) } : {}) }, path, ack, known);

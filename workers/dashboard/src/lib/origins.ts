@@ -20,7 +20,8 @@ import { COPY_LABEL_CHARS } from "./swbn/identity";
 import { db, META, req } from "./db";
 import { SALT_RE, toBase64url, writeFragment } from "./fragment";
 import { labelIn, labelInSalted } from "./swbn/identity";
-import { SANDBOX_FLAGS, sandboxOrigin } from "./sandbox";
+import { sandboxOrigin } from "./sandbox";
+import { hiddenBootFrame } from "./sandbox-frame";
 
 const SALT_KEY = "origin-salt";
 /** Set once the keep origin holds this salt, so it isn't framed again on every start. */
@@ -136,32 +137,11 @@ export function bootFrame(
   timeoutMs = FRAME_TIMEOUT_MS,
 ): Promise<Record<string, unknown>> {
   const origin = sandboxOrigin(label);
-  return new Promise<Record<string, unknown>>((resolve, reject) => {
-    const iframe = document.createElement("iframe");
-    iframe.referrerPolicy = "no-referrer";
-    iframe.setAttribute("sandbox", SANDBOX_FLAGS);
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.tabIndex = -1;
-    iframe.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
-    const timer = setTimeout(() => finish(new Error(`The sandbox did not answer within ${Math.round(timeoutMs / 1000)} s.`)), timeoutMs);
-    const finish = (error?: Error, value?: Record<string, unknown>) => {
-      clearTimeout(timer);
-      window.removeEventListener("message", onMessage);
-      iframe.remove();
-      if (error) reject(error);
-      else resolve(value!);
-    };
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== origin || event.source !== iframe.contentWindow) return;
-      const data = event.data as { type?: string; message?: string; code?: string } | null;
-      if (data?.type === "appos:ready") start((msg, transfer = []) => iframe.contentWindow?.postMessage(msg, origin, transfer));
-      else if (data?.type && until.includes(data.type)) finish(undefined, data as Record<string, unknown>);
-      else if (data?.type === "appos:error") finish(Object.assign(new Error(data.message ?? "The sandbox refused."), { code: data.code }));
-    };
-    window.addEventListener("message", onMessage);
-    iframe.src = `${origin}/__appos/boot.html${salt ? writeFragment({ s: salt }) : ""}`;
-    document.body.append(iframe);
-  });
+  const url = `${origin}/__appos/boot.html${salt ? writeFragment({ s: salt }) : ""}`;
+  return hiddenBootFrame(url, start, until, {
+    timeoutMs,
+    makeError: (code, message) => Object.assign(new Error(message), { code }),
+  }).done;
 }
 
 /**

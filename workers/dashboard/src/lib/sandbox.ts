@@ -35,9 +35,7 @@ import { ConnectionError, connectionCall, connectionList, loadCloudProvider, pol
 import { connectionsOf } from "./swbn/manifest";
 import { serveAi } from "./capabilities/ai";
 import { serveVoice } from "./capabilities/voice";
-import { watchColorScheme } from "./color-scheme";
-import { forwardFramePinch } from "./frame-pinch";
-import { openExternal } from "./external-link";
+import { checkHostedHead, createSandboxFrame, directOpenUrl, hiddenBootFrame, SANDBOX_FLAGS, type BootErrorData, type BootLoadedData } from "./sandbox-frame";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
 import { bootTarget, KEEP_LABEL, runsOn } from "./origins";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
@@ -287,8 +285,7 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
 }
 
 /** `allow-downloads`: an app hands the person a file (a link with `download`), e.g. a file kept in its blob storage. */
-export const SANDBOX_FLAGS =
-  "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
+export { SANDBOX_FLAGS };
 
 /**
  * The origin an app runs on. Production uses `<key>.<sandbox-domain>`: set
@@ -339,34 +336,9 @@ export function warmSandboxOrigins(): void {
 export async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">): Promise<void> {
   // The origin the app runs on now, with the salt it was opened with: the sandbox erases only this appOS's copy of the
   // app it names (workers/sandbox/src/boot.ts).
-  const { origin, url } = await bootTarget(app);
-  return new Promise((resolve, reject) => {
-    const iframe = document.createElement("iframe");
-    iframe.referrerPolicy = "no-referrer";
-    iframe.setAttribute("sandbox", SANDBOX_FLAGS);
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.tabIndex = -1;
-    iframe.style.display = "none";
-    const finish = (error?: Error) => {
-      clearTimeout(timer);
-      window.removeEventListener("message", onMessage);
-      iframe.remove();
-      if (error) reject(error);
-      else resolve();
-    };
-    // Its companion origin may take 10 s (workers/sandbox/src/companion.ts), a database held open 5 s more.
-    const timer = setTimeout(() => finish(new Error("The app's sandbox did not answer.")), 30_000);
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== origin || event.source !== iframe.contentWindow) return;
-      const type = (event.data as { type?: string } | null)?.type;
-      if (type === "appos:ready") iframe.contentWindow?.postMessage({ type: "appos:erase", id: app.bundleId }, origin);
-      else if (type === "appos:erased") finish();
-      else if (type === "appos:error") finish(new Error((event.data as { message?: string }).message ?? "erase failed"));
-    };
-    window.addEventListener("message", onMessage);
-    iframe.src = url;
-    document.body.append(iframe);
-  });
+  const { url } = await bootTarget(app);
+  // Its companion origin may take 10 s (workers/sandbox/src/companion.ts), a database held open 5 s more.
+  await hiddenBootFrame(url, (post) => post({ type: "appos:erase", id: app.bundleId }), ["appos:erased"], { timeoutMs: 30_000 }).done;
 }
 
 /** Erases an app origin's data, and forgets what the sandbox held and what the shell kept for it, for live-files.ts. */
@@ -515,7 +487,7 @@ export function launch(
   let origin = "";
   const start = takeOpenStart();
   let disposed = false;
-  let expectAppLoad = false;
+  const abort = new AbortController();
   let path: OpenPath = "boot-cached";
   let revealed = false;
   let hash = app.hash;
@@ -555,11 +527,6 @@ export function launch(
   let latest: Promise<InstalledApp> | undefined;
   const currentApp = () => (latest ??= getApp(app.id).then((a) => a ?? app));
   const offApps = onAppsChanged(() => (latest = undefined));
-  // The dashboard's own light or dark (it follows the system), as the frame
-  // element's color-scheme: each page it shows sees it as prefers-color-scheme.
-  const offScheme = watchColorScheme("system", (next) => {
-    iframe.style.colorScheme = next;
-  });
 
   const reveal = () => {
     if (revealed || disposed) return;
@@ -572,26 +539,16 @@ export function launch(
   };
   let timer = setTimeout(reveal, REVEAL_TIMEOUT_MS);
 
-  // Which document the frame holds, as far as the boot page's messages go. The boot page and the app share the origin
-  // and the window, so its messages are heard only while it is the frame's document: from the load after the shell sent
-  // the frame to it ("boot") until it says the app loaded ("app"). A boot on its way leaves the old document there, so
-  // it is "app" until the frame is sent; "navigating": the frame is going to the boot page and hasn't loaded it. The
-  // boot page's appos:ready can come before its load, so one heard while navigating waits for it (`readyWaits`), and
-  // every answer the boot page gives comes after the load.
-  let doc: "app" | "navigating" | "boot" = "app";
-  let readyWaits = false;
-
-  const boot = () => {
-    expectAppLoad = false;
-    doc = "app";
-    readyWaits = false;
+  let verifyKeys = false;
+  const boot = (recheck = false) => {
+    verifyKeys = recheck;
+    frame.clear();
     path = "boot-cached";
     // With the salt in its fragment when the app runs on its salted origin (src/lib/origins.ts).
     void bootTarget(app).then(
       ({ url }) => {
         if (disposed) return;
-        doc = "navigating";
-        iframe.src = url;
+        frame.openBoot(url);
       },
       (error: unknown) => onError(error instanceof Error ? error.message : String(error)),
     );
@@ -600,29 +557,17 @@ export function launch(
   // The pages of other apps this frame shows (src/lib/embeds.ts), from its first appos:embed; none for a shown page.
   let embeds: ReturnType<typeof serveEmbeds> | undefined;
   // A shown page hears the selection of the app that shows it as it changes.
-  const offSelection = embed?.selection.subscribe(() => iframe.contentWindow?.postMessage({ type: "appos:selection", selection: embed.selection.get() }, origin));
+  const offSelection = embed?.selection.subscribe(() => frame.post({ type: "appos:selection", selection: embed.selection.get() }));
 
-  const onLoad = () => {
-    // A new document: what the last one showed goes.
-    embeds?.reset();
-    if (doc === "navigating") {
-      doc = "boot";
-      if (readyWaits) {
-        readyWaits = false;
-        void answerReady();
-      }
-    }
-    if (expectAppLoad) reveal();
-  };
-  const post = (msg: unknown, transfer: Transferable[] = []) => iframe.contentWindow?.postMessage(msg, origin, transfer);
   /** The boot page's appos:ready: what it should load. */
-  const answerReady = async () => {
+  let bootGen = 0;
+  const answerReady = async (gen: number) => {
     // `ack`: this shell answers appos:loaded.
     hash ??= await sha256Hex(app.bundle);
-    if (disposed || doc !== "boot") return;
+    if (disposed || gen !== bootGen) return;
     if (app.remote) {
       // An app from a URL: the boot page checks the origin is its URL's.
-      post({ type: "appos:remote", url: app.remote.url, start: app.remote.start, path: startPath, ack: true });
+      frame.post({ type: "appos:remote", url: app.remote.url, start: app.remote.start, path: startPath, ack: true });
     } else if (app.bundleUrl) {
       // An app its host serves (src/lib/hosted.ts): the boot page reads its head by range, checks it like an install,
       // and the service worker serves the rest. Pinned to its build (`hash`) unless it follows its URL.
@@ -630,129 +575,94 @@ export function launch(
       const pin = !app.followsUrl && app.bundleHash ? { hash: app.bundleHash } : {};
       // What the shell read as it added the app: the sandbox starts from it rather than reading it again.
       const seed = takeSeed(app.bundleHash);
-      post(
-        { type: "appos:load-range", url: app.bundleUrl, did: app.bundleId, ...pin, ...(seed && { seed }), path: startPath, ...(takeover ? { takeover: true } : {}), ack: true, trust: sandboxTrust(app) },
+      frame.post(
+        {
+          type: "appos:load-range",
+          url: app.bundleUrl,
+          did: app.bundleId,
+          ...pin,
+          ...(seed && { seed }),
+          path: startPath,
+          ...(takeover ? { takeover: true } : {}),
+          ...(verifyKeys ? { recheck: true } : {}),
+          ack: true,
+          trust: sandboxTrust(app),
+        },
         seed?.map((p) => p.bytes) ?? [],
       );
     } else if (takeover) {
       path = "boot-transfer";
       const bundle = app.bundle.slice(0);
-      post({ type: "appos:load", bundle, hash, path: startPath, takeover: true, ack: true, trust: sandboxTrust(app) }, [bundle]);
+      frame.post({ type: "appos:load", bundle, hash, path: startPath, takeover: true, ack: true, trust: sandboxTrust(app) }, [bundle]);
     } else {
-      post({ type: "appos:open", hash, path: startPath, ack: true, trust: sandboxTrust(app) });
+      frame.post({ type: "appos:open", hash, path: startPath, ...(verifyKeys ? { recheck: true } : {}), ack: true, trust: sandboxTrust(app) });
     }
   };
-  const onMessage = async (event: MessageEvent) => {
-    if (event.origin !== origin || event.source !== iframe.contentWindow) {
+
+  const handleBootLoaded = (data: BootLoadedData) => {
+    bootGen++;
+    verifyKeys = false;
+    const identity = data.identity as VerifiedSummary | undefined;
+    if (identity) onIdentity?.(identity);
+    if (persist && data.hash && data.primaryPath) {
+      const trust = asTrust(data.trust);
+      void updateApp(app.id, {
+        hash: data.hash,
+        problem: undefined,
+        ...(trust ? { trust } : {}),
+        // A bundle that follows its URL may have moved to a newer version there.
+        ...(app.followsUrl && typeof data.version === "string"
+          ? { version: data.version, build: typeof data.build === "number" ? data.build : undefined }
+          : {}),
+        sandbox: {
+          origin,
+          hash: data.hash,
+          primaryPath: data.primaryPath,
+          identity,
+          ...(typeof data.bundleHash === "string" ? { bundleHash: data.bundleHash } : {}),
+        },
+      });
+    }
+  };
+
+  const handleBootError = async (data: BootErrorData) => {
+    bootGen++;
+    let moved = false;
+    const code = data.code;
+    if (code === "gone") {
+      // Off the boot page first: the relaunch on the new build sets the same URL, which wouldn't load it again.
+      frame.clear("about:blank");
+      moved = await moveOn();
+    }
+    if (disposed) return;
+    // Moved: no error, the frame stays on its loading state and boots the new build (a shell that relaunches on the
+    // change, like AppView, may get there first and dispose this).
+    const next = moved ? await getApp(app.id) : undefined;
+    if (disposed) return;
+    if (next) {
+      app = next;
+      hash = next.hash;
+      boot();
       return;
     }
-    const data = event.data as {
-      type?: string;
-      message?: string;
-      code?: string;
-      hash?: string;
-      primaryPath?: string;
-      path?: unknown;
-      identity?: VerifiedSummary;
-      version?: unknown;
-      build?: unknown;
-      bundleHash?: unknown;
-      trust?: unknown;
-    };
-    // The boot page's messages, from any other document (the app's own page, on the same origin and window): ignored.
-    // Its appos:ready may come before its load (it waits for it), and so may an error (an origin that can't run apps).
-    const BOOT: Record<string, (typeof doc)[]> = {
-      "appos:ready": ["navigating", "boot"],
-      "appos:error": ["navigating", "boot"],
-      "appos:need-bundle": ["boot"],
-      "appos:loaded": ["boot"],
-    };
-    if (typeof data?.type === "string" && Object.hasOwn(BOOT, data.type) && !BOOT[data.type].includes(doc)) return;
+    // Only text: whatever else a message carries never reaches the page as it is.
+    let problem = data.message || "Unknown error";
+    // An app read from its URL that couldn't be read (no code: not a bad bundle) and that this device has no copy
+    // of yet: say so plainly, offline above all.
+    if (app.bundleUrl && code === undefined) {
+      const host = new URL(app.bundleUrl).host;
+      problem = navigator.onLine
+        ? `${app.name} loads from ${host}, which didn't answer (${problem}). Try again in a moment.`
+        : `You're offline. ${app.name} loads from ${host}, and opens offline only once it has run on this device.`;
+    }
+    pushLog(app.id, { level: "error", text: problem, time: Date.now() });
+    if (persist) void updateApp(app.id, { problem, sandbox: undefined });
+    onError(problem, code);
+    reveal();
+  };
 
-    switch (data?.type) {
-      case "appos:ready":
-        if (doc === "navigating") readyWaits = true;
-        else await answerReady();
-        break;
-      case "appos:need-bundle": {
-        path = "boot-transfer";
-        // Copy, so the stored bundle is not detached by the transfer.
-        const bundle = app.bundle.slice(0);
-        post({ type: "appos:load", bundle, hash, path: startPath, ack: true, trust: sandboxTrust(app) }, [bundle]);
-        break;
-      }
-      case "appos:loaded":
-        // The boot page navigates to the app once it hears back: from here on the frame is the app's.
-        doc = "app";
-        expectAppLoad = true;
-        post({ type: "appos:loaded:reply" });
-        if (data.identity) onIdentity?.(data.identity);
-        if (persist && data.hash && data.primaryPath) {
-          const trust = asTrust(data.trust);
-          void updateApp(app.id, {
-            hash: data.hash,
-            problem: undefined,
-            ...(trust ? { trust } : {}),
-            // A bundle that follows its URL may have moved to a newer version there.
-            ...(app.followsUrl && typeof data.version === "string"
-              ? { version: data.version, build: typeof data.build === "number" ? data.build : undefined }
-              : {}),
-            sandbox: {
-              origin,
-              hash: data.hash,
-              primaryPath: data.primaryPath,
-              identity: data.identity,
-              ...(typeof data.bundleHash === "string" ? { bundleHash: data.bundleHash } : {}),
-            },
-          });
-        }
-        break;
-      case "appos:empty":
-        // The direct URL found nothing stored; boot the long way. The empty
-        // page may have been revealed already, so hide the frame again.
-        if (revealed) {
-          revealed = false;
-          onHide();
-          timer = setTimeout(reveal, REVEAL_TIMEOUT_MS);
-        }
-        if (persist) void updateApp(app.id, { sandbox: undefined });
-        boot();
-        break;
-      case "appos:error": {
-        let moved = false;
-        const code = typeof data.code === "string" ? data.code : undefined;
-        if (code === "gone") {
-          // Off the boot page first: the relaunch on the new build sets the same URL, which wouldn't load it again.
-          iframe.src = "about:blank";
-          moved = await moveOn();
-        }
-        if (disposed) break;
-        // Moved: no error, the frame stays on its loading state and boots the new build (a shell that relaunches on the
-        // change, like AppView, may get there first and dispose this).
-        const next = moved ? await getApp(app.id) : undefined;
-        if (disposed) break;
-        if (next) {
-          app = next;
-          hash = next.hash;
-          boot();
-          break;
-        }
-        // Only text: whatever else a message carries never reaches the page as it is.
-        let problem = typeof data.message === "string" && data.message ? data.message : "Unknown error";
-        // An app read from its URL that couldn't be read (no code: not a bad bundle) and that this device has no copy
-        // of yet: say so plainly, offline above all.
-        if (app.bundleUrl && code === undefined) {
-          const host = new URL(app.bundleUrl).host;
-          problem = navigator.onLine
-            ? `${app.name} loads from ${host}, which didn't answer (${problem}). Try again in a moment.`
-            : `You're offline. ${app.name} loads from ${host}, and opens offline only once it has run on this device.`;
-        }
-        pushLog(app.id, { level: "error", text: problem, time: Date.now() });
-        if (persist) void updateApp(app.id, { problem, sandbox: undefined });
-        onError(problem, code);
-        reveal();
-        break;
-      }
+  const onMessage = async (type: string, data: Record<string, unknown>, event: MessageEvent, post: (msg: unknown, transfer?: Transferable[]) => void) => {
+    switch (type) {
       case "appos:gone":
         // From the app's page (inject.ts): a file of its build is gone. An app may say it falsely; it could already ask
         // for its newest build (appos:check-update), which is all this does.
@@ -954,14 +864,6 @@ export function launch(
           post({ type: "appos:restart:reply", id: typeof id === "string" ? id : "", error: "unavailable", message: "This frame can't be restarted." });
         }
         break;
-      case "appos:open-external": {
-        // Synchronous, so the tap that sent it still counts as a gesture (src/lib/external-link.ts).
-        const msg = event.data as { id?: unknown; url?: unknown };
-        const id = typeof msg.id === "string" ? msg.id : "";
-        if (openExternal(msg.url)) post({ type: "appos:open-external:reply", id });
-        else post({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links can be opened." });
-        break;
-      }
       case "appos:error-report":
         // An error the app's page reports, filed with the host
         // of the file it has open, or the cloud's log (src/lib/error-filing.ts).
@@ -1068,35 +970,55 @@ export function launch(
       }
     }
   };
-  window.addEventListener("message", onMessage);
-  iframe.addEventListener("load", onLoad);
-  iframe.setAttribute("sandbox", SANDBOX_FLAGS);
-  let offPinch = () => {};
+  const frame = createSandboxFrame(iframe, {
+    colorScheme: "system",
+    pinchBlocked: () => pinchToCanvas,
+    onBootReady: () => {
+      const gen = ++bootGen;
+      void answerReady(gen);
+    },
+    onNeedBundle: (post) => {
+      path = "boot-transfer";
+      // Copy, so the stored bundle is not detached by the transfer.
+      const bundle = app.bundle.slice(0);
+      post({ type: "appos:load", bundle, hash, path: startPath, ack: true, trust: sandboxTrust(app) }, [bundle]);
+    },
+    onBootLoaded: handleBootLoaded,
+    onBootError: (data) => void handleBootError(data),
+    onEmpty: () => {
+      // The direct URL found nothing stored; boot the long way. The empty
+      // page may have been revealed already, so hide the frame again.
+      if (revealed) {
+        revealed = false;
+        onHide();
+        timer = setTimeout(reveal, REVEAL_TIMEOUT_MS);
+      }
+      if (persist) void updateApp(app.id, { sandbox: undefined });
+      boot();
+    },
+    onDocumentLoad: () => embeds?.reset(),
+    onAppLoad: reveal,
+    onMessage: (type, data, event, post) => void onMessage(type, data, event, post),
+  });
 
   const open = (placed: InstalledApp) => {
     if (disposed) return;
     app = placed;
     origin = sandboxOrigin(runsOn(app));
-    // Chrome's misrouted pinch over the frame goes to the app (src/lib/frame-pinch.ts).
-    // In the canvas layout the canvas takes pinches over windows itself.
-    offPinch = forwardFramePinch(iframe, origin, () => pinchToCanvas);
+    frame.setOrigin(origin);
     const known = app.sandbox;
     if (
       !takeover &&
-      // A bundle that follows its URL boots every time: its head is read fresh, so a newer version at the URL is picked up.
-      !app.followsUrl &&
       known?.bundleHash &&
       known.origin === origin &&
       known.hash === app.hash &&
       isPrivateOrigin(origin, runsOn(app))
     ) {
       path = "direct";
-      expectAppLoad = true;
       // The service worker opens the page only if it serves the build the boot page last checked (sw.ts quickOpen), and
       // answers a page the bundle doesn't hold with its primary document, as the boot page's landing. No salt here: the
       // service worker serves the app the boot page bound this origin to, and the app never sees it.
-      const page = startPath ?? known.primaryPath;
-      iframe.src = `${origin}/__appos/open?bundle=${encodeURIComponent(known.bundleHash)}&path=${encodeURIComponent(page)}`;
+      frame.openDirect(directOpenUrl(origin, known.bundleHash, startPath ?? known.primaryPath));
       // No boot page here to read the app's DID again: the shell does, from its own record, and a DID that no longer
       // lists the app's keys sends it the long way, where the sandbox refuses it and drops its copy.
       void keysHold(app).then((hold) => {
@@ -1106,8 +1028,16 @@ export function launch(
           onHide();
           timer = setTimeout(reveal, REVEAL_TIMEOUT_MS);
         }
-        boot();
+        boot(true);
       });
+      if (app.followsUrl && app.bundleUrl && persist) {
+        // Offline-first stale-while-revalidate: open immediately from cache, then check the URL's head in the background
+        // so a newer build is picked up on the next open.
+        const id = app.id;
+        void checkHostedHead(app.bundleUrl, { did: app.bundleId, rangeHash: known.hash }, { signal: abort.signal }).then((res) => {
+          if (!disposed && res.status === "changed") void updateApp(id, { sandbox: undefined });
+        });
+      }
     } else {
       boot();
     }
@@ -1122,15 +1052,13 @@ export function launch(
   const unmark = markRunning(app.id);
   return () => {
     disposed = true;
+    abort.abort();
     unmark();
     offApps();
-    offScheme();
     offSelection?.();
     embeds?.dispose();
     for (const close of backendPorts) close();
     clearTimeout(timer);
-    window.removeEventListener("message", onMessage);
-    iframe.removeEventListener("load", onLoad);
-    offPinch();
+    frame.dispose();
   };
 }

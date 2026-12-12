@@ -18,6 +18,7 @@ import {
   sha256Hex,
   sha512Hex,
   toResponse,
+  writeIdentity,
   type CompanionBundle,
   type RemoteMeta,
   type StoredResponse,
@@ -25,7 +26,7 @@ import {
 import { verifyStoredHead } from "../../dashboard/src/lib/swbn/verify";
 import { BundleRangeError, bundleKey, CHUNK_SIZE, hex, HttpRangeSource, KeptSource, parseHead, parseRangeHeader, RangeBundle, rangeManifest, sha256, type FileEntry, type RangeSource } from "../../dashboard/src/lib/swbn/range";
 import { bundleUrl, cacheStorageBytes, pruneRangeCaches } from "./range";
-import { labelIn } from "../../dashboard/src/lib/swbn/identity";
+import { checkIdentity, IdentityError, labelIn, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { findManifestAsync, findWbnManifest, type ManifestJson } from "../../dashboard/src/lib/swbn/boot-manifest";
 import { parseCompanion, parseServer } from "../../dashboard/src/lib/swbn/manifest";
 import { compile } from "../../../packages/appos-client/src/next/routes";
@@ -313,20 +314,57 @@ const localOnlySource = (hash: string): RangeSource => ({
   },
 });
 
+/** How often to re-check a stored app's DID document against its current keys, in the background. */
+const RECHECK_MS = 10 * 60 * 1000;
+let rechecking: Promise<void> | undefined;
+/**
+ * Offline-first DID key-revocation re-check: runs in event.waitUntil on navigations so opening an app never waits on
+ * did.json (both direct opens and boot.html opens). Offline or slow answers keep the cached copy; a DID document that
+ * no longer lists the signing key drops the stored bundle for the next open.
+ */
+function maybeRecheck(identity: VerifiedIdentity, waitUntil: (p: Promise<unknown>) => void) {
+  if (rechecking || identity.method === "key" || !self.navigator.onLine) return;
+  const age = Date.now() - identity.verifiedAt;
+  if (age >= 0 && age < RECHECK_MS) return;
+  const job = (async () => {
+    const database = await getDb();
+    const expected = await labelFor(database, identity.id);
+    if (!expected) return;
+    try {
+      const next = await checkIdentity(identity.id, identity.signers, expected, { previous: identity });
+      if (!next.offline) await writeIdentity(database, next);
+    } catch (error) {
+      if (error instanceof IdentityError) {
+        await clearBundle(database);
+        ranged = null;
+      }
+    }
+  })()
+    .catch(() => {})
+    .finally(() => {
+      rechecking = undefined;
+    });
+  rechecking = job;
+  waitUntil(job);
+}
+
 let ranged: { hash: string; bundle: RangeBundle } | null | undefined;
 /**
  * The signed bundle this origin holds (URL-hosted or installed whole), its stored head checked again
  * (signatures, label, identity). Read again on every navigation, so a new
  * version the boot page stored is picked up by the next page.
  */
-async function rangeApp(database: IDBDatabase, navigate: boolean): Promise<RangeBundle | undefined> {
+async function rangeApp(database: IDBDatabase, navigate: boolean, waitUntil?: (p: Promise<unknown>) => void): Promise<RangeBundle | undefined> {
   if (ranged !== undefined && !navigate) return ranged?.bundle;
   const meta = await readRange(database);
   if (!meta || !LABEL) {
     ranged = null;
     return undefined;
   }
-  if (ranged?.hash === meta.hash) return ranged.bundle;
+  if (ranged?.hash === meta.hash) {
+    if (navigate && waitUntil) maybeRecheck(meta.identity, waitUntil);
+    return ranged.bundle;
+  }
   try {
     // A bundle signed without a file list is kept whole: its list and its files come from that.
     const swbn = meta.url ? undefined : await readSignedBundle(database, meta.bundleHash);
@@ -339,6 +377,7 @@ async function rangeApp(database: IDBDatabase, navigate: boolean): Promise<Range
     const bundle = new RangeBundle(source, head, cacheStorageBytes(bundleKey(head)));
     ranged = { hash: meta.hash, bundle };
     void pruneRangeCaches(bundle.key).catch(() => {});
+    if (navigate && waitUntil) maybeRecheck(meta.identity, waitUntil);
   } catch (error) {
     console.error("[appos] stored range head failed verification", error);
     ranged = null;
@@ -700,7 +739,7 @@ function serveApp(event: FetchEvent, url: URL): Promise<Response> {
       const app = APP_ORIGIN ? undefined : await remoteApp(database);
       if (app) return await serveRemote(app, event.request, url);
       const navigate = event.request.mode === "navigate";
-      const bundle = APP_ORIGIN ? (await verifiedBundle(database))?.range : await rangeApp(database, navigate);
+      const bundle = APP_ORIGIN ? (await verifiedBundle(database))?.range : await rangeApp(database, navigate, (p) => event.waitUntil(p));
       if (bundle) return await serveRange(bundle, event.request, url);
       // A companion's navigation is a page of the bundle by its own path, never the app's page in its place.
       const range = navigate ? null : event.request.headers.get("range");

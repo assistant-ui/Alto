@@ -4,9 +4,10 @@
 // made for this page's origin, and its salt when it brings one.
 import { labelIn, labelInSalted } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
 import { SALT_RE, toBase64url, writeFragment } from "../../../workers/dashboard/src/lib/fragment.ts";
+import { hiddenBootFrame, SANDBOX_FLAGS } from "../../../workers/dashboard/src/lib/sandbox-frame.ts";
 
 /** The iframe's sandbox flags: the same as appOS's app frames. */
-export const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
+export { SANDBOX_FLAGS };
 
 /** The hosted sandbox: one origin per app and page. */
 export const DEFAULT_SANDBOX = "https://{key}.apps.auiusercontent.com";
@@ -67,38 +68,11 @@ export function hiddenBoot(
   other?: (data: Record<string, unknown>) => void,
   timeoutMs = HIDDEN_TIMEOUT_MS,
 ): { done: Promise<Record<string, unknown>>; cancel: () => void } {
-  const origin = new URL(url).origin;
-  const iframe = document.createElement("iframe");
-  let cancel = () => {};
-  const done = new Promise<Record<string, unknown>>((resolve, reject) => {
-    iframe.setAttribute("sandbox", SANDBOX_FLAGS);
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.referrerPolicy = "no-referrer";
-    iframe.tabIndex = -1;
-    iframe.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
-    const timer = setTimeout(() => finish(new EmbedError("no-sandbox", `The sandbox at ${origin} did not answer.`)), timeoutMs);
-    const finish = (error?: Error, value?: Record<string, unknown>) => {
-      clearTimeout(timer);
-      window.removeEventListener("message", onMessage);
-      iframe.remove();
-      if (error) reject(error);
-      else resolve(value!);
-    };
-    cancel = () => finish(new EmbedError("cancelled", "Cancelled."));
-    const onMessage = (event: MessageEvent) => {
-      if (event.origin !== origin || event.source !== iframe.contentWindow) return;
-      const data = event.data as Record<string, unknown> | null;
-      const type = typeof data?.type === "string" ? data.type : "";
-      if (type === "appos:ready") start((msg, transfer = []) => iframe.contentWindow?.postMessage(msg, origin, transfer));
-      else if (until.includes(type)) finish(undefined, data!);
-      else if (type === "appos:error") finish(new EmbedError(typeof data!.code === "string" ? data!.code : "sandbox", String(data!.message ?? "The sandbox refused.")));
-      else if (data) other?.(data);
-    };
-    window.addEventListener("message", onMessage);
-    iframe.src = url;
-    document.body.append(iframe);
+  return hiddenBootFrame(url, start, until, {
+    timeoutMs,
+    onOther: other,
+    makeError: (code, message) => new EmbedError(code, message),
   });
-  return { done, cancel };
 }
 
 /** Erases this page's copy of the app `id`: its data and the sandbox's stored bundle. */
