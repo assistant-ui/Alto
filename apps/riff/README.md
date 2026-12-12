@@ -4,7 +4,7 @@
 is a local file, Riff's server engine runs in the page, AI and voice come
 from the shell. `pnpm app publish riff` signs a dev build (did:key,
 `~/.config/appos/keys/riff.pem`) into `~/.appos/docs-feed/riff`, which the
-local feed server (`pnpm docs:serve`) serves on the tailnet. Install link:
+local feed server (`pnpm feed:serve`) serves on the tailnet. Install link:
 `https://appos.assistant-ui.workers.dev/?install=https://mac-mini.taile68139.ts.net:10061/riff/riff.swbn`.
 `pnpm app publish riff --release` signs a release and uploads it to the App
 Store. Store installs update from

@@ -1,4 +1,4 @@
-// Handles (docs/backend.md, "Handles"): what one is, which are reserved, and the one an email suggests. Pure;
+// Handles: what one is, which are reserved, and the one an email suggests. Pure;
 // the cloud's Directory (workers/cloud/handles.ts) and the shell (a file's address, src/pages/PathOpen.tsx) share it.
 
 export const HANDLE_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])$/;

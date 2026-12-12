@@ -23,7 +23,7 @@ import { agentName, ago, projectOf, size, tokens } from "./words";
 const NAME = manifest.name;
 document.title = NAME;
 const GB = 1024 ** 3;
-/** What a file's blobs may hold (docs/backend.md, "More room for files"): 1 GB and 10,000 blobs until its owner gives more. */
+/** What a file's blobs may hold: 1 GB and 10,000 blobs until its owner gives more. */
 type Room = { bytes: number; blobs: number; most: number };
 const BASE_ROOM: Room = { bytes: GB, blobs: 10_000, most: GB };
 
@@ -47,7 +47,7 @@ function useRoom(worker: LiveWorker): [Room & { owner: boolean }, (room: Room) =
 }
 
 /**
- * The owner's ask for more room (appos.requestStorage, docs/backend.md "More room for files"): double it (5 GB at
+ * The owner's ask for more room (appos.requestStorage): double it (5 GB at
  * least), up to the most the host gives. Asked once by itself when the page opens on a file 90% full; after that, on
  * the button. A host that gives no more (the personal host: 1 GB) says so, and imports go on until the file is full.
  */

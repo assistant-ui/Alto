@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./AppIcon";
+import { ago } from "./HomeSheets";
 import { appFileName, bundleless, downloadApp, publisherLabel, sourceLabel, type AppSummary } from "../lib/apps";
 import { fileLocation, type HomeFile } from "../lib/files";
 import { getApp } from "../lib/apps";
@@ -31,22 +32,12 @@ export function formatSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** How long ago, tersely: "now", "5m", "3h", "2d", or a date. */
-export function ago(t: number, now = Date.now()): string {
-  const s = Math.max(0, (now - t) / 1000);
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
-  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
 /** A file's line under its name: where it is stored, its size when known, and when it was last opened. */
 export function fileMeta(f: Pick<HomeFile, "host" | "role" | "liveFile" | "workspace" | "size" | "at">): string {
   return [fileLocation(f), f.size !== undefined && formatSize(f.size), f.at !== undefined && ago(f.at)].filter(Boolean).join(" · ");
 }
 
-/** A file open to the web: says so, and its owner closes it here (docs/backend.md, "Open to the web"). */
+/** A file open to the web: says so, and its owner closes it here. */
 function OpenWebRow({ app, file }: { app: AppSummary; file: HomeFile }) {
   const [state, setState] = useState<"open" | "closing" | "closed" | string>("open");
   if (state === "closed") return null;
@@ -72,8 +63,7 @@ function OpenWebRow({ app, file }: { app: AppSummary; file: HomeFile }) {
 }
 
 /**
- * A file its owner gave more room for its files: says how much, and its owner takes it back here (docs/backend.md,
- * "More room for files"). Nothing is deleted; the app can't add more until it is under 1 GB again.
+ * A file its owner gave more room for its files: says how much, and its owner takes it back here. Nothing is deleted; the app can't add more until it is under 1 GB again.
  */
 function StorageRow({ app, file, bytes }: { app: AppSummary; file: HomeFile; bytes: number }) {
   const [state, setState] = useState<"given" | "taking" | "taken" | string>("given");
@@ -228,7 +218,8 @@ function AppFiles({ app, files, onOpen, onNew }: { app: AppSummary } & AppFilesP
 /** What the app may use beyond its sandbox (src/lib/permissions.ts), when it ever asked. */
 function AppPermissions({ did, name, declared, network }: { did: string; name: string; declared?: FramePermission[]; network?: AppSummary["network"] }) {
   const grants = useGrants()[did];
-  if (!grants && !declared?.length && (!network || network === "none")) return null;
+  const reaches = network === "public" || !!network?.length;
+  if (!grants && !declared?.length && !reaches) return null;
   return (
     <section className="app-updates" aria-label="Permissions">
       <h3>Permissions</h3>
@@ -243,7 +234,7 @@ function AppPermissions({ did, name, declared, network }: { did: string; name: s
           ))}
         </ul>
       ) : null}
-      {network && network !== "none" ? (
+      {reaches ? (
         <ul className="grant-list" aria-label="Internet">
           <li data-testid="app-network">
             <span>{network === "public" ? "Any public website" : "Websites"}</span>
@@ -262,9 +253,9 @@ export function networkDetail(network: "public" | string[]): string {
     : `Declared by the app. Its backend can reach ${network.join(", ")} over https.`;
 }
 
-/** appos.permissions as App info shows them: the app declares them, and the browser asks before the first use (the clipboard after appOS's own prompt). */
+/** appos.permissions as App info shows them: the app declares them, and the browser asks before the first use, after appOS's own prompt (ASKED_FRAME_PERMISSIONS: the clipboard and the local network). */
 const DECLARED: Record<FramePermission, { label: string; detail: string }> = {
-  "local-network": { label: "Local network", detail: "Declared by the app. Your browser asks before it first reaches a device on your network." },
+  "local-network": { label: "Local network", detail: "Declared by the app. appOS asks you as it first opens, then your browser asks before it first reaches a device on your network." },
   "clipboard-read": { label: "Clipboard", detail: "Declared by the app. appOS asks you when the app first needs it, then your browser asks before it first reads what you copied." },
 };
 

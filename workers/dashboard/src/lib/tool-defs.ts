@@ -164,7 +164,7 @@ const docId = {
 
 /**
  * Markdown documents agents can read and write. They are live files in the
- * appOS cloud (docs/backend.md, "Live files"), so the dev relay runs these
+ * appOS cloud, so the dev relay runs these
  * itself (scripts/documents.ts): they work with no appOS tab open, and an
  * open document shows each write at once. Not on WebMCP.
  */

@@ -1,9 +1,0 @@
-# Its own workspace: the root install (and Deploy) never downloads Next, its compiler or sharp.
-# Install with `pnpm -C examples/next-hello install`.
-packages:
-  - "."
-allowBuilds:
-  sharp: false
-  "@swc/core": false
-# Only versions published at least 3 days ago (minutes), as in the root.
-minimumReleaseAge: 4320

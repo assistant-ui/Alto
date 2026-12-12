@@ -10,13 +10,19 @@ export const RANGE_CACHE_PREFIX = "appos-range-";
 export function cacheStorageBytes(bundleKey: string): ByteCache {
   const name = RANGE_CACHE_PREFIX + bundleKey;
   const url = (key: string) => `${location.origin}/__appos/range-cache/${key}`;
+  let opened: Promise<Cache> | undefined;
+  const open = () =>
+    (opened ??= caches.open(name).catch((error) => {
+      opened = undefined;
+      throw error;
+    }));
   return {
     async get(key) {
-      const hit = await (await caches.open(name)).match(url(key));
+      const hit = await (await open()).match(url(key));
       return hit ? new Uint8Array(await hit.arrayBuffer()) : undefined;
     },
     async put(key, bytes) {
-      await (await caches.open(name)).put(url(key), new Response(bytes as BodyInit));
+      await (await open()).put(url(key), new Response(bytes as BodyInit));
     },
   };
 }

@@ -4,7 +4,7 @@
 // bin has the same step as `appos-pack <dir> --out app.wbn` (pack-cli.ts).
 //
 //   import { pack } from "@assistant-ui/appos/pack";
-//   const { out } = await pack({ dir: "examples/assistant/dist", out: "public/apps/assistant.[hash].wbn" });
+//   const { out } = await pack({ dir: "assistant/dist", out: "public/apps/assistant.[hash].wbn" });
 //
 // Imports carry .ts so Node can run this file with type stripping.
 import { createHash } from "node:crypto";

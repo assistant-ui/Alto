@@ -1,6 +1,8 @@
-// Range-loaded bundles: a signed .swbn on any static host that answers HTTP
-// Range requests, served file by file without downloading it whole, and
-// without trusting that host (AUI-745).
+// Range-loaded bundles: a signed .swbn on any static host that answers GET
+// and HTTP Range requests, served file by file without keeping it whole,
+// and without trusting that host (AUI-745). A cold read streams one GET from
+// the start and reads only the gaps it skips by range; a warm one reads by
+// range.
 //
 // The signer adds one attribute to the bundle's integrity block, next to
 // webBundleId:
@@ -11,6 +13,7 @@
 //     "version": tstr,        ; the manifest's version ("0" if none)
 //     ? "build": uint,        ; appos.build
 //     "primary": tstr,        ; the path the app opens on
+//     ? "startupEnd": uint,   ; prefetch only files before this offset in the .wbn
 //     "files": { path: [status, headers, offset, length, sha256, ? table] }
 //   }
 //   table = [offset, length, sha256]   ; files of CHUNK_CUTOFF bytes or more
@@ -36,7 +39,7 @@ import { CborError, type CborValue } from "./cbor.ts";
 import { parseSignedBundle, verifySignatures, type SignedBundle } from "./integrity.ts";
 import { findManifestAsync, readBootManifest, type ManifestJson } from "./boot-manifest.ts";
 import { releaseError } from "./release.ts";
-import { CHUNK_CUTOFF, CHUNK_SIZE, CHUNKS_PREFIX, chunkTable } from "./chunks.ts";
+import { CHUNK_CUTOFF, CHUNK_SIZE, CHUNKS_PREFIX, STARTUP_MARKER, chunkTable } from "./chunks.ts";
 import { pathOfUrl, readWbn, type WbnResponse } from "./wbn.ts";
 
 export { CHUNK_CUTOFF, CHUNK_SIZE, CHUNKS_PREFIX, chunkTable } from "./chunks.ts";
@@ -45,8 +48,6 @@ export { pathOfUrl, type WbnResponse } from "./wbn.ts";
 export const FILES_ATTRIBUTE = "apposFiles";
 /** The first read of a bundle: enough for the integrity block of most apps. */
 export const HEAD_READ = 64 * 1024;
-/** The first read when cold (nothing stored yet): brings the head and small apps in one round trip. */
-export const COLD_HEAD_READ = 1024 * 1024;
 /** The biggest integrity block accepted. */
 export const MAX_HEAD = 16 * 1024 * 1024;
 const MAX_FILES = 100_000;
@@ -73,6 +74,7 @@ export interface FileList {
   version: string;
   build?: number;
   primary: string;
+  startupEnd?: number;
   files: Map<string, FileEntry>;
 }
 
@@ -121,6 +123,7 @@ export async function buildFileList(wbn: Uint8Array): Promise<Map<string, CborVa
   const manifest = readBootManifest(wbn);
   const version = manifest.version ?? "0";
   const byPath = new Map(responses.map((r) => [r.path, r]));
+  const startupEnd = byPath.get(STARTUP_MARKER)?.offset;
   const files = new Map<CborValue, CborValue>();
   for (const r of responses) {
     if (r.path.startsWith("/__appos/")) continue;
@@ -140,6 +143,7 @@ export async function buildFileList(wbn: Uint8Array): Promise<Map<string, CborVa
     ["version", version],
     ...(manifest.build !== undefined ? ([["build", manifest.build]] as [string, CborValue][]) : []),
     ["primary", primary ?? (byPath.has("/") ? "/" : "/index.html")],
+    ...(startupEnd !== undefined ? ([["startupEnd", startupEnd]] as [string, CborValue][]) : []),
     ["files", files],
   ]);
 }
@@ -162,11 +166,13 @@ export function decodeFileList(attributes: Map<CborValue, CborValue>): FileList 
   const version = m.get("version");
   const build = m.get("build");
   const primary = m.get("primary");
+  const startupEnd = m.get("startupEnd");
   const files = m.get("files");
   if (!(wbn instanceof Uint8Array) || wbn.length !== 64) bad("wbn");
   if (typeof version !== "string") bad("version");
   if (build !== undefined && !uint(build)) bad("build");
   if (typeof primary !== "string" || !primary.startsWith("/")) bad("primary");
+  if (startupEnd !== undefined && !uint(startupEnd)) bad("startupEnd");
   if (!(files instanceof Map) || files.size > MAX_FILES) bad("files");
   const out = new Map<string, FileEntry>();
   for (const [path, e] of files as Map<CborValue, CborValue>) {
@@ -198,6 +204,7 @@ export function decodeFileList(attributes: Map<CborValue, CborValue>): FileList 
   }
   const list: FileList = { wbn: wbn as Uint8Array, version: version as string, primary: primary as string, files: out };
   if (build !== undefined) list.build = build as number;
+  if (startupEnd !== undefined) list.startupEnd = startupEnd as number;
   const problem = releaseError({ version: list.version, build: list.build });
   if (problem) bad(problem);
   return list;
@@ -237,7 +244,12 @@ export class KeptSource implements RangeSource {
 
   constructor(inner?: RangeSource, parts: KeptPart[] = []) {
     this.inner = inner;
-    for (const p of parts) this.#parts.push({ start: p.start, end: p.start + p.bytes.length, bytes: Promise.resolve(p.bytes), got: p.bytes });
+    for (const p of parts) this.keep(p);
+  }
+
+  /** A local copy of a part. RangeBundle still checks the file against its signed digest. */
+  keep({ start, bytes }: KeptPart) {
+    this.#parts.push({ start, end: start + bytes.length, bytes: Promise.resolve(bytes), got: bytes });
   }
 
   /** The bytes it holds. */
@@ -291,15 +303,56 @@ export class KeptSource implements RangeSource {
   }
 }
 
-/**
- * A bundle at a URL, read with Range requests. A host that answers 200 (no
- * Range support) is read whole once, and every later read is a slice of
- * that. No cookies, no referrer.
- */
+/** The start of an ordinary GET. Offsets count bytes after the browser's HTTP decompression. */
+class Download {
+  readonly #reader: ReadableStreamDefaultReader<Uint8Array>;
+  #left: Uint8Array = new Uint8Array();
+  #pending = Promise.resolve<Uint8Array>(this.#left);
+  #next = 0;
+
+  constructor(body: ReadableStream<Uint8Array>) {
+    this.#reader = body.getReader();
+  }
+
+  /** Reserve consecutive reads in order. Leave gaps and unbounded reads to HTTP Range. */
+  read(start: number, end: number): Promise<Uint8Array> | undefined {
+    if (start !== this.#next || end - start > MAX_HEAD) return;
+    this.#next = end;
+    this.#pending = this.#pending.then(() => this.#take(end - start));
+    return this.#pending;
+  }
+
+  async #take(length: number): Promise<Uint8Array> {
+    const bytes = new Uint8Array(length);
+    let at = 0;
+    while (at < length) {
+      if (!this.#left.length) {
+        const { done, value } = await this.#reader.read();
+        if (done) return bytes.slice(0, at);
+        this.#left = value;
+      }
+      const take = Math.min(this.#left.length, length - at);
+      bytes.set(this.#left.subarray(0, take), at);
+      this.#left = this.#left.subarray(take);
+      at += take;
+    }
+    return bytes;
+  }
+
+  /** A parallel seek must leave the first span's in-flight read intact. */
+  stop() {
+    void this.#pending.then(() => {
+      // Give a completed response a chance to report EOF before cancelling the unused tail.
+      void this.#reader.read().catch(() => {});
+      return this.#reader.cancel();
+    }).catch(() => {});
+  }
+}
+
+/** Cold opens stream the start of a bundle. Head checks and seeks use Range. No cookies, no referrer. */
 export class HttpRangeSource implements RangeSource {
+  #download?: Download;
   #whole?: Promise<Uint8Array>;
-  /** False once the host answered a Range request with the whole file (200): it has no Range support. */
-  ranged = true;
 
   readonly url: string;
   private readonly fetcher: typeof fetch;
@@ -309,30 +362,60 @@ export class HttpRangeSource implements RangeSource {
     this.fetcher = fetcher;
   }
 
+  async #get(range?: string): Promise<Response> {
+    const res = await this.fetcher(this.url, {
+      headers: range ? { range } : undefined,
+      credentials: "omit",
+      // A cached encoded GET can give a later Range the wrong bytes. Cache only verified files and chunks (ByteCache).
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+    });
+    if (res.status === 200 || (range && (res.status === 206 || res.status === 416))) return res;
+    void res.body?.cancel().catch(() => {});
+    // "gone": the host no longer keeps this build (feeds prune old ones). The shell moves the app to its feed's newest.
+    throw new BundleRangeError(`${this.url} answered ${res.status}.`, res.status === 404 || res.status === 410 ? "gone" : "fetch");
+  }
+
+  /** Start a plain GET when the head and the files after it are both wanted. */
+  async start() {
+    const res = await this.#get();
+    if (!res.body) throw new BundleRangeError(`${this.url} answered with no body.`, "fetch");
+    this.#download = new Download(res.body);
+  }
+
+  stop() {
+    this.#download?.stop();
+    this.#download = undefined;
+  }
+
   async read(start: number, end: number): Promise<Uint8Array> {
     if (end <= start) return new Uint8Array(0);
     if (this.#whole) return (await this.#whole).slice(start, end);
-    const res = await this.fetcher(this.url, {
-      headers: { range: `bytes=${start}-${end - 1}` },
-      credentials: "omit",
-      // Revalidate: a new version may have replaced the file. Checked bytes are cached apart (ByteCache).
-      cache: "no-cache",
-      referrerPolicy: "no-referrer",
-    });
+    if (this.#download) {
+      const part = this.#download.read(start, end);
+      if (part) return part;
+      this.stop();
+    }
+    const res = await this.#get(`bytes=${start}-${end - 1}`);
     if (res.status === 206) {
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (bytes.length > end - start) throw new BundleRangeError(`${this.url} answered more bytes than asked for.`);
       return bytes;
     }
-    if (res.status === 200) {
-      // No Range support: this one answer is the whole file.
-      this.ranged = false;
-      this.#whole ??= res.arrayBuffer().then((b) => new Uint8Array(b));
-      return (await this.#whole).slice(start, end);
+    if (res.status === 416) {
+      void res.body?.cancel().catch(() => {});
+      return new Uint8Array(0);
     }
-    if (res.status === 416) return new Uint8Array(0);
-    // "gone": the host no longer keeps this build (feeds prune old ones). The shell moves the app to its feed's newest.
-    throw new BundleRangeError(`${this.url} answered ${res.status}.`, res.status === 404 || res.status === 410 ? "gone" : "fetch");
+    // A host can ignore a Range for the head and send the whole file. Stream just the prefix now.
+    // A contiguous read can keep going on this response, otherwise stop() cancels the unused tail.
+    if (start === 0 && end <= MAX_HEAD && res.body && !this.#whole && !this.#download) {
+      this.#download = new Download(res.body);
+      return this.#download.read(0, end)!;
+    }
+    // No Range support: keep one whole answer even if several seeks were in flight.
+    if (this.#whole) void res.body?.cancel().catch(() => {});
+    else this.#whole = res.arrayBuffer().then((b) => new Uint8Array(b));
+    return (await this.#whole).slice(start, end);
   }
 }
 
@@ -374,6 +457,11 @@ export async function wholeHead(swbn: Uint8Array): Promise<RangeHead> {
 /** Reads the head with as few reads as it takes: `initialRead` bytes (HEAD_READ by default), then more if the block is bigger. */
 export async function readHead(source: RangeSource, initialRead = HEAD_READ): Promise<RangeHead> {
   let want = Math.max(HEAD_READ, Math.min(initialRead, MAX_HEAD));
+  // A complete small bundle handed over by the parent can be shorter than HEAD_READ. Do not seek past EOF.
+  const seed = source instanceof KeptSource && source.parts.find((p) => p.start === 0);
+  if (seed && seed.bytes.length < want) {
+    try { return parseHead(seed.bytes); } catch { /* A partial seed still needs the rest of the head. */ }
+  }
   for (;;) {
     const bytes = await source.read(0, want);
     try {
@@ -396,6 +484,13 @@ export function verifyHead(head: RangeHead): Promise<string[]> {
 export interface ByteCache {
   get(key: string): Promise<Uint8Array | undefined>;
   put(key: string, bytes: Uint8Array): Promise<void>;
+}
+
+/** A chunked file's checked table, and its chunk `index`, checked against it. */
+export interface CheckedChunk {
+  table: Uint8Array;
+  index: number;
+  bytes: Uint8Array;
 }
 
 export interface ByteRange {
@@ -426,6 +521,9 @@ export function parseRangeHeader(value: string | null, size: number): ByteRange 
 /** What a bundle's cached bytes are filed under: its hash. */
 export const bundleKey = (head: RangeHead): string => hex(head.list.wbn).slice(0, 32);
 
+/** How many chunks a stream reads beyond the one it is sending. */
+const READ_AHEAD = 4;
+
 /** What a first open reads in one go (prefetch): the app's small files, up to this many bytes. */
 export const PREFETCH_BYTES = 4 * 1024 * 1024;
 /** Files closer than this in the bundle are read in one range, gap and all. */
@@ -433,8 +531,20 @@ const PREFETCH_GAP = 64 * 1024;
 
 /** A verified bundle at a URL: each file read on demand and checked before use. */
 export class RangeBundle {
-  /** Checked bytes of prefetched files, by offset. */
+  /** Checked bytes of prefetched and recently served small files, by offset (bounded by PREFETCH_BYTES). */
   #memo = new Map<number, Uint8Array>();
+  #memoBytes = 0;
+
+  #remember(offset: number, bytes: Uint8Array) {
+    if (this.#memo.has(offset) || bytes.byteLength > PREFETCH_BYTES) return;
+    while (this.#memoBytes + bytes.byteLength > PREFETCH_BYTES && this.#memo.size > 0) {
+      const oldest = this.#memo.keys().next().value!;
+      this.#memoBytes -= this.#memo.get(oldest)!.byteLength;
+      this.#memo.delete(oldest);
+    }
+    this.#memo.set(offset, bytes);
+    this.#memoBytes += bytes.byteLength;
+  }
 
   readonly source: RangeSource;
   readonly head: RangeHead;
@@ -447,23 +557,33 @@ export class RangeBundle {
   }
 
   /**
-   * Reads many files at once: those `want` picks (by default every file
-   * without a chunk table), up to `maxBytes`, as few ranges as their places in
+   * Reads many files at once: those `want` picks (by default the small startup files,
+   * or all small files without a startup boundary), up to `maxBytes`, as few ranges as their places in
    * the bundle allow, all read in parallel. Each file is checked like any
    * other read and kept (in the cache, and here) for the reads that follow.
    * So a first open costs about one round trip, not one per file.
    */
-  async prefetch({ want = (e: FileEntry) => !e.table, maxBytes = PREFETCH_BYTES }: { want?: (e: FileEntry) => boolean; maxBytes?: number } = {}): Promise<void> {
+  async prefetch({ want, maxBytes = PREFETCH_BYTES, required }: {
+    want?: (e: FileEntry) => boolean;
+    maxBytes?: number;
+    /** A queued update must be usable before it replaces the installed build. */
+    required?: boolean;
+  } = {}): Promise<void> {
+    const { startupEnd } = this.head.list;
+    want ??= (e) => !e.table && (startupEnd === undefined || e.offset + e.length <= startupEnd);
     const picked: FileEntry[] = [];
     let total = 0;
     const seen = new Set<number>();
-    for (const e of this.head.list.files.values()) {
+    // Only new bundles have an intentional packing order. Preserve the previous selection on older builds.
+    const entries = this.head.list.files.values();
+    const files = startupEnd === undefined ? entries : [...entries].sort((a, b) => a.offset - b.offset);
+    for (const e of files) {
       if (!want(e) || seen.has(e.offset) || total + e.length > maxBytes) continue;
       seen.add(e.offset);
       picked.push(e);
       total += e.length;
     }
-    picked.sort((a, b) => a.offset - b.offset);
+    if (startupEnd === undefined) picked.sort((a, b) => a.offset - b.offset);
     // Skip files already verified in cache (e.g. when a bundle moved URLs or a previous boot was cut off).
     const missing = this.cache
       ? (
@@ -471,7 +591,7 @@ export class RangeBundle {
             picked.map(async (e) => {
               const cached = await this.cache!.get(`${this.key}/f/${e.offset}`).catch(() => undefined);
               if (cached && cached.length === e.length && equal(await sha256(cached), e.sha256)) {
-                this.#memo.set(e.offset, cached);
+                this.#remember(e.offset, cached);
                 return undefined;
               }
               return e;
@@ -494,9 +614,12 @@ export class RangeBundle {
         await Promise.all(
           span.map(async (e) => {
             const body = bytes.slice(e.offset - start, e.offset - start + e.length);
-            // A file that doesn't check out is left for its own read, which reports it.
-            if (body.length !== e.length || !equal(await sha256(body), e.sha256)) return;
-            this.#memo.set(e.offset, body);
+            // Optional prefetch leaves a mismatch for the file's own read, which reports it.
+            if (body.length !== e.length || !equal(await sha256(body), e.sha256)) {
+              if (required) throw new BundleRangeError(`${e.path} does not match the bundle's signed file list.`, "mismatch");
+              return;
+            }
+            this.#remember(e.offset, body);
             await this.cache?.put(`${this.key}/f/${e.offset}`, body).catch(() => {});
           }),
         );
@@ -538,10 +661,12 @@ export class RangeBundle {
   }
 
   /** A whole file, checked against its hash. */
-  file(entry: FileEntry): Promise<Uint8Array> {
+  async file(entry: FileEntry): Promise<Uint8Array> {
     const memo = this.#memo.get(entry.offset);
-    if (memo) return Promise.resolve(memo);
-    return this.#checked(`${this.key}/f/${entry.offset}`, entry.offset, entry.offset + entry.length, entry.sha256, entry.path);
+    if (memo) return memo;
+    const bytes = await this.#checked(`${this.key}/f/${entry.offset}`, entry.offset, entry.offset + entry.length, entry.sha256, entry.path);
+    this.#remember(entry.offset, bytes);
+    return bytes;
   }
 
   /** A big file's chunk hashes, from its checked table. */
@@ -559,11 +684,11 @@ export class RangeBundle {
 
   /**
    * Bytes [start, end) of a file as a stream that never carries an unchecked
-   * byte: a chunked file is read chunk by chunk, each checked, then trimmed;
+   * byte: a chunked file is read chunk by chunk (a few ahead), each checked, then trimmed;
    * any other file is read whole and checked first. A mismatch errors the
    * stream.
    */
-  stream(entry: FileEntry, { start, end }: ByteRange = { start: 0, end: entry.length }): ReadableStream<Uint8Array> {
+  stream(entry: FileEntry, { start, end }: ByteRange = { start: 0, end: entry.length }, checked?: CheckedChunk): ReadableStream<Uint8Array> {
     if (!entry.table) {
       return new ReadableStream({
         pull: async (c) => {
@@ -572,9 +697,24 @@ export class RangeBundle {
         },
       });
     }
-    let table: Uint8Array | undefined;
+    let table = checked?.table;
     let i = Math.floor(start / CHUNK_SIZE);
     const last = Math.floor((end - 1) / CHUNK_SIZE);
+    // The chunks after the one being sent are read meanwhile (READ_AHEAD of them): a cold read of a big file is then
+    // a few round trips, not one per chunk. Each is still checked before it is sent.
+    const ahead = new Map<number, Promise<Uint8Array>>();
+    if (checked) ahead.set(checked.index, Promise.resolve(checked.bytes));
+    const read = (t: Uint8Array) => {
+      for (let j = i; j <= Math.min(last, i + READ_AHEAD); j++) {
+        if (ahead.has(j)) continue;
+        const bytes = this.chunk(entry, t, j);
+        bytes.catch(() => {});
+        ahead.set(j, bytes);
+      }
+      const next = ahead.get(i)!;
+      ahead.delete(i);
+      return next;
+    };
     return new ReadableStream({
       pull: async (c) => {
         if (end <= start || i > last) {
@@ -582,7 +722,7 @@ export class RangeBundle {
           return;
         }
         table ??= await this.table(entry);
-        const bytes = await this.chunk(entry, table, i);
+        const bytes = await read(table);
         const from = i * CHUNK_SIZE;
         c.enqueue(bytes.slice(Math.max(0, start - from), Math.min(bytes.length, end - from)));
         if (++i > last) c.close();
@@ -590,12 +730,16 @@ export class RangeBundle {
     });
   }
 
+  /** Restore checked startup files when an approved key change cleared the cache they came from. */
+  async storePrefetched(cache: ByteCache): Promise<void> {
+    await Promise.all(Array.from(this.#memo, ([offset, bytes]) => cache.put(`${this.key}/f/${offset}`, bytes).catch(() => {})));
+  }
+
   /**
    * Checks and caches every file (and chunked file's table and chunks) from a complete .swbn buffer in memory.
    * Used when a signed bundle is installed whole (appos:load / appos:stage) so the service worker serves it from ByteCache.
    */
-  async storeAll(swbn: Uint8Array): Promise<void> {
-    if (!this.cache) return;
+  async storeAll(swbn: Uint8Array, cache: ByteCache): Promise<void> {
     const base = this.#base();
     const seen = new Set<number>();
     const entries = [...this.head.list.files.values()].filter((e) => {
@@ -611,7 +755,7 @@ export class RangeBundle {
           if (tableBytes.length !== t.length || !equal(await sha256(tableBytes), t.sha256)) {
             throw new BundleRangeError(`The chunk table of ${e.path} does not match the bundle's signed file list.`, "mismatch");
           }
-          await this.cache!.put(`${this.key}/t/${t.offset}`, tableBytes);
+          await cache.put(`${this.key}/t/${t.offset}`, tableBytes);
           const count = Math.ceil(e.length / CHUNK_SIZE);
           for (let i = 0; i < count; i++) {
             const start = e.offset + i * CHUNK_SIZE;
@@ -620,7 +764,7 @@ export class RangeBundle {
             if (chunk.length !== end - start || !equal(await sha256(chunk), tableBytes.subarray(i * 32, i * 32 + 32))) {
               throw new BundleRangeError(`${e.path} (chunk ${i}) does not match the bundle's signed file list.`, "mismatch");
             }
-            await this.cache!.put(`${this.key}/c/${e.offset}/${i}`, chunk);
+            await cache.put(`${this.key}/c/${e.offset}/${i}`, chunk);
           }
           return;
         }
@@ -629,13 +773,17 @@ export class RangeBundle {
           throw new BundleRangeError(`${e.path} does not match the bundle's signed file list.`, "mismatch");
         }
         this.#memo.set(e.offset, body);
-        await this.cache!.put(`${this.key}/f/${e.offset}`, body);
+        await cache.put(`${this.key}/f/${e.offset}`, body);
       }),
     );
   }
 
-  /** The response for a request of `entry`, honoring a single Range. Headers come from the signed list. Pass `preloaded` (already checked) to skip re-reading. */
-  respond(entry: FileEntry, rangeHeader: string | null, preloaded?: Uint8Array): Response {
+  /**
+   * The response for a request of `entry`, honoring a single Range. Headers come from the signed list. Pass `preloaded`
+   * (the whole file, already checked) or, for a chunked file, `checked` (its table and the chunk the answer starts in)
+   * to skip reading them again.
+   */
+  respond(entry: FileEntry, rangeHeader: string | null, preloaded?: Uint8Array, checked?: CheckedChunk): Response {
     const headers = new Headers(entry.headers);
     headers.set("accept-ranges", "bytes");
     if (NULL_BODY.has(entry.status)) return new Response(null, { status: entry.status, headers });
@@ -648,22 +796,16 @@ export class RangeBundle {
       headers.set("content-range", `bytes ${range.start}-${range.end - 1}/${entry.length}`);
       headers.set("content-length", String(range.end - range.start));
       return new Response(
-        preloaded ? (preloaded.subarray(range.start, range.end) as BodyInit) : this.stream(entry, range),
+        preloaded ? (preloaded.subarray(range.start, range.end) as BodyInit) : this.stream(entry, range, checked),
         { status: 206, headers },
       );
     }
     headers.set("content-length", String(entry.length));
-    return new Response(preloaded ? (preloaded as BodyInit) : this.stream(entry), { status: entry.status, headers });
+    return new Response(preloaded ? (preloaded as BodyInit) : this.stream(entry, undefined, checked), { status: entry.status, headers });
   }
 }
 
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
-
-/** The primary document's text, checked (or "" if it has none). */
-export async function primaryHtml(bundle: RangeBundle): Promise<string> {
-  const e = bundle.find(bundle.head.list.primary, true);
-  return e ? new TextDecoder().decode(await bundle.file(e)) : "";
-}
 
 /** The bundle's manifest (findManifest), from its checked files. */
 export function rangeManifest(bundle: RangeBundle): Promise<ManifestJson | undefined> {

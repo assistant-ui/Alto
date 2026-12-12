@@ -1,6 +1,6 @@
 // An event stream an app answers with, as one the platform can end (AppRunner #track): when its person's access
-// ends, when an agent's token expires (docs/oauth.md, "At a file's address") and when a signed URL does
-// (docs/backend.md, "Signed URLs"). Pure; worker.ts keeps the cuts by person.
+// ends, when an agent's token expires, when a signed URL does and when its file is closed to the web. Pure; worker.ts
+// keeps the cuts by person.
 
 /**
  * `res` as a stream the platform can end, when it is an event stream (text/event-stream) with a body; undefined for

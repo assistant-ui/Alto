@@ -45,15 +45,15 @@ export interface HomeFile {
   install?: AppRef;
   /** Its storage in bytes, when its host reports it. */
   size?: number;
-  /** Open to the web: requests from anywhere reach it (docs/backend.md, "Open to the web"). */
+  /** Open to the web: requests from anywhere reach it. */
   openWeb?: true;
-  /** The room for its blobs its owner gave it past the 1 GB every file has, in bytes (docs/backend.md, "More room for files"). */
+  /** The room for its blobs its owner gave it past the 1 GB every file has, in bytes. */
   storage?: number;
   /** Someone besides its owner holds a role in it. */
   shared?: true;
-  /** The folder it is in on its host, by id (at the top when absent; docs/backend.md, "Files and folders"). */
+  /** The folder it is in on its host, by id (at the top when absent). */
   folder?: string;
-  /** Its address on its host, /<owner's handle>/<folders>/<name> (docs/backend.md, "File paths"). */
+  /** Its address on its host, /<owner's handle>/<folders>/<name>. */
   path?: string;
   /** When it last changed, when its host says. */
   updated?: number;
@@ -142,7 +142,7 @@ export function homeFiles(
 
 const placed = (f: HostName): Pick<HomeFile, "folder" | "path"> => ({ ...(f.folder ? { folder: f.folder } : {}), ...(f.path ? { path: f.path } : {}) });
 
-/** A folder on a host (the cloud's Drive; docs/backend.md, "Files and folders"). */
+/** A folder on a host (the cloud's Drive). */
 export interface HostFolder extends CloudFolder {
   host: FileHost;
 }
@@ -353,6 +353,18 @@ export function fileAppTab(appId: string, liveFiles: readonly LiveFile[], tabs: 
  * or makes a file. Any other app opens its home file (appos.home), else its last-used file or workspace, else a new one.
  */
 export async function openApp(appId: string): Promise<string> {
+  return (await whereAppOpens(appId, true))!;
+}
+
+/**
+ * Where openApp goes when that is a file there already, without making one (undefined otherwise): what a press on the
+ * app starts loading before its click (src/lib/opening.ts).
+ */
+export function findOpen(appId: string): Promise<string | undefined> {
+  return whereAppOpens(appId, false);
+}
+
+async function whereAppOpens(appId: string, make: boolean): Promise<string | undefined> {
   const app = await getApp(appId);
   if (!app) throw new Error("That app is gone.");
   if (app.extension) return fileAppTab(app.id, await liveFilesOf(app.id), getTabs());
@@ -360,17 +372,19 @@ export async function openApp(appId: string): Promise<string> {
   const liveWorkers = app.remote ? [] : await listLiveWorkers(b);
   if (app.home) {
     const cls = firstClass(app);
+    const home = liveWorkers.some((e) => e.home);
+    if (!make && !home) return undefined;
     const liveWorker = await homeFile({
       list: async () => liveWorkers,
       create: () => (cls ? newLiveWorker(b, cls, { home: true }) : Promise.reject(new Error(`${app.name} has no home file on any host yet.`))),
       defaultHost: defaultLiveWorkerHost(),
     });
-    return liveFileForLiveWorker(app, liveWorker);
+    return make ? liveFileForLiveWorker(app, liveWorker) : (await findLiveWorkerLiveFile(app.id, liveWorker))?.id;
   }
   const own = homeFiles([app], await liveFilesOf(app.id), new Map([[app.id, liveWorkers]]), await hiddenLiveWorkers());
   // Newest first: the one opened last here.
-  if (own.length) return openHomeFile(own[0]);
-  return newFile(app);
+  if (own.length) return make ? openHomeFile(own[0]) : own[0].liveFile?.id;
+  return make ? newFile(app) : undefined;
 }
 
 /** New: a LiveWorker on the default host when the app has LiveWorkers, else a file on this device. Returns the live file id. */

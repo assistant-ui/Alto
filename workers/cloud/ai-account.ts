@@ -84,8 +84,12 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     return s?.day === utcDay() ? s.apps : {};
   }
 
-  /** Adds a finished call's cost (micro-dollars) to the app's spend today. */
-  addSpend(did: string, micros: number) {
+  /** What each app's running calls hold against its limit (callMeter's held), till they end. */
+  #holds = new Map<string, number>();
+
+  /** An authorized call ended: its hold goes, and what it cost (micro-dollars) is added to the app's spend today. */
+  end(did: string, held: number, micros: number) {
+    this.#holds.set(did, Math.max(0, (this.#holds.get(did) ?? 0) - held));
     if (!(micros > 0)) return;
     const apps = this.#spend();
     apps[did] = (apps[did] ?? 0) + micros;
@@ -93,10 +97,12 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
   }
 
   /**
-   * Before one of `did`'s calls: the key to call with, or why not. A refusal
-   * is remembered, so the request that caused it can tell the shell.
+   * Before one of `did`'s calls, which holds `held` micro-dollars while it runs: the key to call with, or why not. A
+   * call starts only while the app's spend today and its running calls' holds are under its limit, so calls started at
+   * once can't all pass; end() releases the hold. A refusal is remembered, so the request that caused it can tell the
+   * shell.
    */
-  async begin(did: string): Promise<{ apiKey: string } | { refused: AiRefusal; limit?: SpendLimit }> {
+  async begin(did: string, held: number): Promise<{ apiKey: string } | { refused: AiRefusal; limit?: SpendLimit }> {
     const refuse = (refused: AiRefusal, limit?: SpendLimit) => {
       this.ctx.storage.kv.put(`refused:${did}`, { refused, at: Date.now() });
       return { refused, ...(limit !== undefined ? { limit } : {}) };
@@ -106,8 +112,15 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     if (!policy.allowed) return refuse("denied");
     const stored = this.ctx.storage.kv.get<StoredKey>("key");
     if (!stored) return refuse("no-key");
-    if ((this.#spend()[did] ?? 0) >= limitMicros(policy.limit)) return refuse("over-limit", policy.limit);
-    return { apiKey: await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#user(), stored) };
+    if ((this.#spend()[did] ?? 0) + (this.#holds.get(did) ?? 0) >= limitMicros(policy.limit)) return refuse("over-limit", policy.limit);
+    // Held before anything awaits, so a call let in next counts it.
+    this.#holds.set(did, (this.#holds.get(did) ?? 0) + (held > 0 ? held : 0));
+    try {
+      return { apiKey: await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#user(), stored) };
+    } catch (e) {
+      this.end(did, held, 0);
+      throw e;
+    }
   }
 
   /** The app's last refusal, if it came at or after `since` (ms). */

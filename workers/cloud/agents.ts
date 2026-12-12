@@ -1,4 +1,4 @@
-// The agents a file let in (docs/oauth.md): one grant per consent, kept with the file itself (AppRunner), next to
+// The agents a file let in: one grant per consent, kept with the file itself (AppRunner), next to
 // who holds a role there, one key per grant. A grant holds its authorization code until it is redeemed, then its
 // refresh token, as hashes. Revoking it is deleting it: the next request with any token it gave is refused, because
 // AppEntry asks the file's runner on every one. Pure over the runner's KV.
@@ -6,7 +6,7 @@
 // Every change hashes what it needs first and then reads and writes the grant with no await in between, so two
 // requests on the same Durable Object never interleave inside one (the runtime runs synchronous code to completion).
 //
-// A grant can also come from the person's workspace (docs/oauth.md, "Workspace"): attaching a file to an agent
+// A grant can also come from the person's workspace: attaching a file to an agent
 // connected to their workspace links a grant here (`workspace`, that workspace grant's id) with no code and no refresh
 // token. No token is ever issued for it; only the workspace's own forward, which names the workspace grant, may use it
 // (check), and it lives until the workspace, the Share sheet or the person losing their role ends it. The same class

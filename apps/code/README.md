@@ -127,7 +127,7 @@ says so in its terminal.
 In the App Store, as "Code". Release: `pnpm app publish code`, signed with
 `~/.config/appos/keys/appos-code.pem` (nomOS secret `APPOS_CODE_KEY`).
 At 106 MiB the app goes to the App Store in parts (`pnpm app publish code`,
-docs/backend.md "Bundles in parts") and opens read by Range: the image is
+`workers/dashboard/src/lib/swbn/parts.ts`) and opens read by Range: the image is
 never downloaded whole, only the 1 MiB chunks the guest reads. Build the
 workbench (`node apps/code/workbench/build.ts`) and the image (`node packages/appos-client/src/linux/image.ts apps/code/linux.json`)
 first; both are gitignored, and the publish packs what is there. A site's

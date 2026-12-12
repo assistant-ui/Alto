@@ -1,9 +1,0 @@
-{
-  "name": "Todo",
-  "short_name": "Todo",
-  "version": "0.0.1",
-  "appos": { "build": 1 },
-  "start_url": "/",
-  "display": "standalone",
-  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
-}

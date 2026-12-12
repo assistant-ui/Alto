@@ -52,8 +52,8 @@ function UploadApp() {
   );
 }
 
-/** The Docs app (apps/docs), published by the demo Worker. */
-const DOCS_BUNDLE = "https://appos.assistant-ui.workers.dev/apps/docs/docs.swbn";
+/** The "Build with agents" docs page, on the appOS examples site. */
+const AGENTS_DOCS = "https://appos-examples.assistant-ui.workers.dev/#/agents";
 
 /** The Dev viewer: dev apps, their files, the running app and its logs. */
 export function Dev() {
@@ -106,8 +106,10 @@ export function Dev() {
         </nav>
         {apps && apps.length === 0 && (
           <p className="muted dev-hint">
-            No dev apps yet. Create one here, or ask an agent. How: "Build with agents" in the{" "}
-            <Link to={`/?install=${encodeURIComponent(DOCS_BUNDLE)}`}>Docs app</Link>
+            No dev apps yet. Create one here, or ask an agent. How:{" "}
+            <a href={AGENTS_DOCS} target="_blank" rel="noreferrer">
+              Build with agents
+            </a>
           </p>
         )}
       </aside>

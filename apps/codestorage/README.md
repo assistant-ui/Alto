@@ -9,7 +9,7 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
 (`src/git.ts`).
 
 - **Git from anywhere:** once the file's owner opens it to the web
-  (`appos.openWeb`, appOS's own prompt, docs/backend.md "Open to the web"),
+  (`appos.openWeb`, appOS's own prompt),
   stock git reaches `fetch()` at the file's address plus `.git`:
   `git clone https://appos.assistant-ui.workers.dev/simon/new-repository.git`
   (folders and spaces percent-encoded: `…/simon/My%20Work/Engine%20room.git`;
@@ -30,8 +30,8 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   its members through appOS's own sign-in. Once per machine,
   `node scripts/appos.mjs git-setup` (or `appos git-setup`) points git at
   `appos git-credential`; the first clone of each file opens appOS to allow
-  git there, and the helper keeps and refreshes that file's token
-  (docs/oauth.md, "git"). The token is the file's: the person's role, capped
+  git there, and the helper keeps and refreshes that file's token.
+  The token is the file's: the person's role, capped
   on every request, listed and revoked in the Share sheet.
 - **Auth:** git access tokens each member makes in the app (Clone → Git
   access tokens), per repository, stored hashed and shown once, given as the

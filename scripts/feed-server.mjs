@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // A tiny static server for a local update feed (updates.json and .swbn
-// files), e.g. the docs feed from `pnpm app publish docs --local`.
+// files), e.g. Riff's dev feed from `pnpm app publish riff`, in
+// ~/.appos/docs-feed/riff (the folder keeps the name of the Docs app it was
+// first made for).
 //
 //   node scripts/feed-server.mjs [dir] [--port 10061] [--host 127.0.0.1]
 //

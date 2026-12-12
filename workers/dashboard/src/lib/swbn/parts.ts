@@ -1,5 +1,4 @@
-// Sending a bundle over 32 MB to the cloud in parts (workers/cloud/worker.ts, "A bundle over 32 MB"; docs/backend.md,
-// "Bundles in parts"): its first bytes start the upload, each part goes up on its own, and the parts' etags end it.
+// Sending a bundle over 32 MB to the cloud in parts (workers/cloud/worker.ts, "A bundle over 32 MB"): its first bytes start the upload, each part goes up on its own, and the parts' etags end it.
 // The sender never holds the bundle whole: `read` answers one part at a time, from a file or by range from a URL.
 // The same in Node (scripts/app-store.mjs) and the shell (src/lib/cloud.ts).
 import { HEAD_READ, MAX_HEAD } from "./range.ts";
@@ -8,12 +7,15 @@ import { HEAD_READ, MAX_HEAD } from "./range.ts";
 export type PartsSend = (method: "POST" | "PUT", query: string, body: Uint8Array | string) => Promise<any>;
 
 /**
- * What the publisher signs to start an upload into the App Store, where no sign-in stands behind it: the app, the
- * bundle's size and the time (ms), with the key that signs its builds. Sent as `at` and `sig` (base64url) with the
- * first bytes; the store takes one made within PROOF_MS.
+ * What the publisher signs to upload into the App Store, where no sign-in stands behind it: the app, the bundle's size
+ * and the time (ms), with a key the DID lists. Sent as `at` and `sig` (base64url) with a bundle sent whole, and with
+ * the first bytes and the end of one sent in parts; the store takes one made within PROOF_MS.
  */
 export const partsProof = (did: string, size: number, at: number) => `appos-parts:${did}:${size}:${at}`;
 export const PROOF_MS = 5 * 60_000;
+
+/** What the publisher signs to take its app out of the App Store (AppStore.remove), with the time (ms). */
+export const removalProof = (did: string, at: number) => `appos-remove:${did}:${at}`;
 
 /** Parts sent at once. */
 const AT_ONCE = 4;
@@ -42,5 +44,6 @@ export async function uploadParts<T>(send: PartsSend, read: (start: number, end:
     const batch = Array.from({ length: Math.min(AT_ONCE, count - i) }, (_, j) => i + j);
     etags.push(...(await Promise.all(batch.map(async (n) => (await send("PUT", `${query}&part=${n + 1}`, await read(n * partBytes, Math.min(size, (n + 1) * partBytes)))).etag as string))));
   }
-  return send("POST", query, JSON.stringify(etags));
+  // The proof again: a build the store holds already is listed by its publisher only.
+  return send("POST", `${query}&size=${size}${proof && `&${proof}`}`, JSON.stringify(etags));
 }

@@ -1,4 +1,4 @@
-// An app's own CLI (manifest appos.cli, docs/appos-cli.md "An app's own CLI"): where it is published and the line that
+// An app's own CLI (manifest appos.cli): where it is published and the line that
 // installs it. Apart from index.ts, which needs a page, so a build config on Node (an app's cli/vite.config.ts) can use
 // it too; a page gets the line from appos.cliLine.
 
@@ -6,7 +6,7 @@
 const COMMAND = /^[a-z][a-z0-9-]{0,31}$/;
 
 /**
- * Where an app's command-line tool is published (manifest `appos.cli`, docs/appos-cli.md "An app's own CLI"): beside the
+ * Where an app's command-line tool is published (manifest `appos.cli`): beside the
  * app's DID document, `<did:web base>/<command>.mjs`, one file that runs on Node with nothing installed. Undefined for
  * an app whose DID isn't did:web.
  */

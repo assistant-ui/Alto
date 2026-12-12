@@ -20,6 +20,20 @@ import { gb } from "../../../cloud/blobs";
 import { DEFAULT_LIMIT, type SpendLimit } from "../lib/ai-spend";
 import { LimitNoticeBar, LimitPicker } from "./SpendLimit";
 
+
+/** How long a question's yes waits after it shows, so a click or key meant for the app can't answer it. */
+const YES_DELAY_MS = 600;
+
+/** False until YES_DELAY_MS after the dialog shows. */
+function useArmed(): boolean {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setArmed(true), YES_DELAY_MS);
+    return () => clearTimeout(t);
+  }, []);
+  return armed;
+}
+
 /**
  * The shell's own permission prompt: "Riff wants to use your microphone". One
  * at a time. Then, if an app's AI call found no provider, "Set up AI". Then a
@@ -63,6 +77,7 @@ function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const armed = useArmed();
   useEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -108,7 +123,7 @@ function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
         className="connection-key"
         onSubmit={(e) => {
           e.preventDefault();
-          run(() => addWithKey(prompt.target, key.trim() || undefined));
+          if (armed) run(() => addWithKey(prompt.target, key.trim() || undefined));
         }}
       >
         <input type="password" autoComplete="off" aria-label={`Key for ${prompt.host}`} placeholder={prompt.oauth ? "Or a key" : "Key, if it needs one"} value={key} disabled={busy} onChange={(e) => setKey(e.target.value)} />
@@ -123,11 +138,11 @@ function ConnectionDialog({ prompt }: { prompt: ConnectionPrompt }) {
             Cancel
           </button>
           {prompt.oauth && (
-            <button type="button" disabled={busy || !!key.trim()} onClick={signIn}>
+            <button type="button" disabled={!armed || busy || !!key.trim()} onClick={signIn}>
               Sign in at {prompt.host}
             </button>
           )}
-          <button type="submit" className={prompt.oauth ? "ghost" : undefined} disabled={busy || (prompt.oauth && !key.trim())}>
+          <button type="submit" className={prompt.oauth ? "ghost" : undefined} disabled={!armed || busy || (prompt.oauth && !key.trim())}>
             {key.trim() ? "Connect with key" : "Connect"}
           </button>
         </div>
@@ -188,6 +203,7 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
     ref.current?.showModal();
   }, []);
   const cap = CAPABILITIES[prompt.cap];
+  const armed = useArmed();
   // AI: the app's daily spend limit, $5/day unless the user picks another.
   const [limit, setLimit] = useState<SpendLimit | undefined>(DEFAULT_LIMIT);
   const ai = prompt.cap === "ai";
@@ -202,7 +218,7 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
       className="app-info permission-prompt"
       aria-labelledby="permission-title"
       data-testid="permission-prompt"
-      // Escape: no answer yet; it asks again next time.
+      // Escape: no answer; a no, and not asked again in this page till the person decides (requestPermission).
       onClose={() => answer(undefined)}
     >
       <div className="app-info-head">
@@ -217,10 +233,10 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
       {ai && <LimitPicker value={DEFAULT_LIMIT} onChange={setLimit} />}
       <p className="notice">You can change this in Settings.</p>
       <div className="app-info-actions permission-actions">
-        <button type="button" className="ghost" onClick={() => answer("denied")}>
+        <button type="button" className="ghost" autoFocus onClick={() => answer("denied")}>
           Don't allow
         </button>
-        <button type="button" autoFocus disabled={ai && limit === undefined} onClick={() => answer("granted")}>
+        <button type="button" disabled={!armed || (ai && limit === undefined)} onClick={() => answer("granted")}>
           Allow
         </button>
       </div>
@@ -241,6 +257,7 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
   useEffect(() => {
     ref.current?.showModal();
   }, []);
+  const armed = useArmed();
   const answer = (allow: boolean) => {
     if (answered.current) return;
     answered.current = true;
@@ -276,10 +293,10 @@ function OwnerDialog({ prompt }: { prompt: OwnerPrompt }) {
         </>
       )}
       <div className="app-info-actions permission-actions">
-        <button type="button" className="ghost" onClick={() => answer(false)}>
+        <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
           Don't allow
         </button>
-        <button type="button" onClick={() => answer(true)}>
+        <button type="button" disabled={!armed} onClick={() => answer(true)}>
           Allow
         </button>
       </div>
@@ -300,6 +317,7 @@ function InstallDialog({ prompt }: { prompt: InstallPrompt }) {
   useEffect(() => {
     ref.current?.showModal();
   }, []);
+  const armed = useArmed();
   const answer = (install: boolean) => {
     if (answered.current) return;
     answered.current = true;
@@ -325,12 +343,9 @@ function InstallDialog({ prompt }: { prompt: InstallPrompt }) {
         ) : installed?.kind === "open" ? (
           `${installed.name} ${installed.from} is installed already, from this same bundle; nothing changes.`
         ) : (
-          <>
-            {installed
-              ? `${prompt.appName} holds this build, signed by ${installed.name}'s publisher; appOS hasn't checked what it does. It replaces ${installed.from}, keeping ${installed.name}'s data`
-              : `${prompt.appName} made or holds this app; appOS hasn't checked what it does. It runs in its own sandbox, apart from your other apps and their data`}
-            {prompt.network === "none" ? ", and it can't reach the network." : ". It can reach the network."}
-          </>
+          installed
+            ? `${prompt.appName} holds this build, signed by ${installed.name}'s publisher; appOS hasn't checked what it does. It replaces ${installed.from}, keeping ${installed.name}'s data.`
+            : `${prompt.appName} made or holds this app; appOS hasn't checked what it does. It runs in its own sandbox, apart from your other apps and their data.`
         )}
       </p>
       <div className="app-info-actions permission-actions">
@@ -340,10 +355,10 @@ function InstallDialog({ prompt }: { prompt: InstallPrompt }) {
           </button>
         ) : (
           <>
-            <button type="button" className="ghost" onClick={() => answer(false)}>
+            <button type="button" className="ghost" autoFocus onClick={() => answer(false)}>
               Cancel
             </button>
-            <button type="button" autoFocus onClick={() => answer(true)}>
+            <button type="button" disabled={!armed} onClick={() => answer(true)}>
               {installed?.kind === "open" ? "Open" : installed ? "Update and open" : "Install and open"}
             </button>
           </>

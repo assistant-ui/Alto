@@ -37,7 +37,7 @@ type Client = ReturnType<typeof useStatewire<State | undefined, Commands>>;
 
 // --- Where the page is: / the runs, /runs/<id> one run (/runs/<id>/output its output), and ?base= the run's files are
 // compared with when it isn't the default (compare.ts). Real paths, so appOS's address bar shows them and a reload or a
-// copied link lands on the same run (appOS docs/backend.md, "Your page's URL").
+// copied link lands on the same run.
 
 type Place = { run?: number; output?: boolean; base?: Base };
 const placeOf = (path: string, search: string): Place => {

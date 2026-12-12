@@ -2,13 +2,15 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { apposAppIcons } from "../../scripts/app-icons.ts";
 import { apposPwa } from "../../scripts/pwa.ts";
+import { reactRuntime, reactTemplate } from "../../scripts/react-runtime.ts";
 import { apposRelay } from "../../scripts/relay.ts";
-import { reactTemplate } from "../../scripts/react-template.ts";
+import { BUNDLES_ORIGIN } from "./src/lib/bundle-url.ts";
 
 export default defineConfig({
   // index.html, public/ and dist/ are this folder's; run from the repo root (pnpm dev, pnpm dashboard:build).
   root: import.meta.dirname,
-  plugins: [react(), apposRelay(), apposPwa(), apposAppIcons(), reactTemplate()],
+  define: { "import.meta.env.APPOS_BUNDLES_ORIGIN": JSON.stringify(BUNDLES_ORIGIN) },
+  plugins: [react(), reactRuntime(), apposRelay(), apposPwa(), apposAppIcons(), reactTemplate()],
   server: {
     host: "0.0.0.0",
     port: 10031,

@@ -15,7 +15,7 @@ function isAddress(pathname: string): boolean {
   }
 }
 
-// A file's address: /<owner's handle>/<folders>/<name>[.<extension>] (docs/backend.md, "File paths").
+// A file's address: /<owner's handle>/<folders>/<name>[.<extension>].
 //
 // The host resolves it for the signed-in person: only someone the file is shared with (or its owner) gets an
 // answer; anyone else gets the same "nothing here" as for a path that names nothing. The file then opens like

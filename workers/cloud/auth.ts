@@ -1,4 +1,4 @@
-// Who is calling: the auth adapter every appOS host plugs in (docs/host-contract.md, "Auth").
+// Who is calling: the auth adapter every appOS host plugs in.
 //
 // Apps and CLIs see one contract on every host: sign-in, device login for CLIs (RFC 8628 through the host's
 // own /api/auth/device/* routes), an access token the host verifies, and from it the person's id, name and
@@ -122,8 +122,7 @@ export { AGENT_SCOPES, agentScopes, type AgentScope };
 
 /**
  * A device login on a host with one account: one of the account's agents, from the device that asked, for one app or for
- * host actions (`scopes`), never both. Never the person themselves: what its tokens reach is that agent's
- * (docs/host-contract.md, "People").
+ * host actions (`scopes`), never both. Never the person themselves: what its tokens reach is that agent's.
  */
 export interface Login {
   id: string;

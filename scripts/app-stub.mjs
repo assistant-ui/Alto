@@ -37,7 +37,7 @@ export async function startStub(app) {
   let modules;
   const facetModules = {
     name: "app-stub-facet",
-    resolveId: (id, importer) => (id === "virtual:app-stub" ? "\0app-stub/appos.js" : id === "./app.js" && importer === "\0app-stub/appos.js" ? "\0app-stub/app.js" : null),
+    resolveId: (id, importer) => (id === "virtual:app-stub" ? "\0app-stub/appos.js" : importer === "\0app-stub/appos.js" && id.startsWith("./") && modules[id.slice(2)] ? "\0app-stub/" + id.slice(2) : null),
     load: (id) => (id.startsWith("\0app-stub/") ? modules[id.slice("\0app-stub/".length)].js : null),
   };
   const cloudflareWorkers = {

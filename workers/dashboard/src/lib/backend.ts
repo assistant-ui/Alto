@@ -3,8 +3,7 @@
 // MessagePort; requests on it go to /api/cloud/app/v1/<path> on this origin
 // with the app's token and its running build, which the shell adds itself.
 // The frame never sees the token, and no URL an app fetches reaches a
-// backend: the sandbox has no cloud path (docs/backend.md, "No fetch path
-// to a backend").
+// backend: the sandbox has no cloud path.
 //
 // LiveWorker paths (/actors, /actor/<id>/…) go through the LiveWorker router first
 // (src/lib/live-workers/hosts.ts): it picks a new LiveWorker's host and sends requests
@@ -59,6 +58,9 @@ export function backendUrl(path: unknown, origin = location.origin): URL | undef
   return url;
 }
 
+/** A backend path as the URL resolves it (dot segments gone): what is checked, and what goes on. */
+const pathOf = (url: URL) => url.pathname.slice(BASE.length) + url.search;
+
 type Message =
   | { op: "fetch"; id: number; method: string; path: string; headers: [string, string][]; body?: ArrayBuffer }
   | { op: "abort"; id: number }
@@ -66,11 +68,15 @@ type Message =
   | { op: "ws-send"; id: number; data: string | ArrayBuffer }
   | { op: "ws-close"; id: number; code?: number; reason?: string };
 
-async function token(did: string, fresh = false) {
+async function checkSignedIn() {
   const acct = await loadAccount();
   if (acct.status === "unavailable" && acct.unreachable) throw new CloudError("unreachable", "appOS can't reach your account right now.");
   if (acct.status === "unavailable") throw new CloudError("unavailable", "The appOS cloud is not available here.");
   if (acct.status !== "signed-in") throw new CloudError("signed-out", "Sign in to appOS Cloud first.");
+}
+
+async function token(did: string, fresh = false) {
+  await checkSignedIn();
   return (await appToken(did, fresh)).token;
 }
 
@@ -87,8 +93,8 @@ async function clientHeaders(app: BackendApp, h: Headers) {
 async function sendToCloud(app: BackendApp, url: URL, method: string, headers: Headers, body: ArrayBuffer | undefined, signal: AbortSignal) {
   const h = new Headers(headers);
   await clientHeaders(app, h);
-  const go = async (fresh: boolean) => {
-    h.set("authorization", `Bearer ${await token(app.did, fresh)}`);
+  const go = async (bearer: string) => {
+    h.set("authorization", `Bearer ${bearer}`);
     const dial = dialLimit(signal, url.pathname);
     try {
       return await fetch(url, { method, headers: h, body, credentials: "omit", cache: "no-store", redirect: "manual", signal: dial.signal });
@@ -97,15 +103,17 @@ async function sendToCloud(app: BackendApp, url: URL, method: string, headers: H
     }
   };
   try {
-    // Signed out: say so before uploading the bundle for nothing.
-    await token(app.did);
-    // Listing and the shell's own calls run no code: no upload for them (Home lists every app's LiveWorkers).
-    if (!(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length))) {
-      await ensureUploaded(app.did, uploadOf(app));
-    }
-    const res = await go(false);
+    // Signed out: say so before uploading the bundle for nothing; signed in, mint the token and check the bundle in parallel.
+    await checkSignedIn();
+    const needsUpload =
+      !(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length));
+    const [bearer] = await Promise.all([
+      token(app.did, false),
+      needsUpload ? ensureUploaded(app.did, uploadOf(app)) : Promise.resolve(""),
+    ]);
+    const res = await go(bearer);
     // An expired or rotated token: once more with a new one.
-    return res.status === 401 ? await go(true) : res;
+    return res.status === 401 ? await go(await token(app.did, true)) : res;
   } catch (e) {
     if (signal.aborted) throw e;
     return e instanceof CloudError ? jsonError(e.code === "signed-out" ? 401 : 503, e.code, e.message) : jsonError(503, "unavailable", String(e));
@@ -162,6 +170,16 @@ export const backendApp = (
     }),
 });
 
+/** Pre-warms the signed-in person's app token and cloud bundle check in parallel while the app's frame boots. */
+export function warmBackend(app: BackendApp): void {
+  if (!declares(app)) return;
+  void loadAccount().then((acct) => {
+    if (acct.status !== "signed-in") return;
+    void appToken(app.did).catch(() => {});
+    void ensureUploaded(app.did, uploadOf(app)).catch(() => {});
+  });
+}
+
 /** The user's LiveWorkers of this app on every host, as the app's appos.liveWorkers.list() sees them; [] when none answers. */
 export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[]> {
   const res = await routeLiveWorker(app, { method: "GET", path: "/actors", headers: new Headers() }, cloudSide(app)).catch(() => undefined);
@@ -209,8 +227,8 @@ export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | 
 }
 
 /**
- * A file's name as the file itself gives it: its LiveWorker's title() method, through the host's RPC route
- * (docs/host-contract.md). Undefined when the class has none, the host refuses, or it takes over 5 s. The shell
+ * A file's name as the file itself gives it: its LiveWorker's title() method, through the host's RPC route.
+ * Undefined when the class has none, the host refuses, or it takes over 5 s. The shell
  * shows it and keeps no copy.
  */
 export async function fileTitle(app: BackendApp, id: string): Promise<string | undefined> {
@@ -321,11 +339,12 @@ export function serveBackend(
     aborts.set(m.id, abort);
     try {
       const url = backendUrl(m.path);
+      const path = url ? pathOf(url) : "";
       const method = typeof m.method === "string" ? m.method.toUpperCase() : "";
       let res: Response;
       if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
       else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
-      else if (shellOnly(url.pathname.slice(BASE.length))) res = jsonError(403, "shell-only", "Only appOS itself deletes, restores, opens files to the web and manages their agents.");
+      else if (shellOnly(path)) res = jsonError(403, "shell-only", "Only appOS itself deletes, restores, opens files to the web and manages their agents.");
       else if (m.body !== undefined && (!(m.body instanceof ArrayBuffer) || m.body.byteLength > MAX_BODY)) {
         res = jsonError(413, "too-big", "Request bodies are capped at 1 MB.");
       } else {
@@ -336,14 +355,14 @@ export function serveBackend(
         }
         const body = method === "GET" || method === "HEAD" ? undefined : m.body;
         res =
-          (await routeLiveWorker(app, { method, path: m.path, headers, body, signal: abort.signal }, cloudSide(app))) ??
+          (await routeLiveWorker(app, { method, path, headers, body, signal: abort.signal }, cloudSide(app))) ??
           (await sendToCloud(app, url, method, headers, body, abort.signal));
       }
       // workers/cloud/worker.ts AI_REFUSED_HEADER and AI_SINCE_HEADER: for the shell, not the app.
       const refused = res.headers.get("x-appos-ai-refused");
       const since = res.headers.get("x-appos-ai-since");
       if (refused) onAiRefused?.(refused);
-      const access = await accessOf(res, m.path);
+      const access = await accessOf(res, path);
       if (access) onAccess?.(access);
       // For the shell, not the app: the page hears its role through appos.onAccess.
       const headers = [...res.headers].filter(([k]) => !/^x-appos-(ai-|role$)/i.test(k));
@@ -370,27 +389,33 @@ export function serveBackend(
   }
 
   async function doSocket(m: Extract<Message, { op: "ws" }>) {
+    const url = backendUrl(m.path);
+    const path = url ? pathOf(url) : "";
     try {
-      const url = backendUrl(m.path);
       if (!url) throw new CloudError("bad-path", "Not a backend path.");
-      const liveWorker = /^\/actor\/([^/?]+)/.exec(m.path);
+      const liveWorker = /^\/actor\/([^/?]+)/.exec(path);
       if (liveWorker && parseLiveWorkerId(liveWorker[1])?.host !== "cloud") {
         throw new CloudError("unsupported", "Live connections reach only live files in the cloud for now.");
       }
       const app = await current();
-      await ensureUploaded(app.did, uploadOf(app));
+      await checkSignedIn();
+      const [bearer, hash] = await Promise.all([
+        token(app.did),
+        hashOf(app),
+        ensureUploaded(app.did, uploadOf(app)),
+      ]);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("appos_v", encodeURIComponent(app.version ?? "0"));
       if (app.build !== undefined) url.searchParams.set("appos_b", String(app.build));
-      url.searchParams.set("appos_h", await hashOf(app));
+      url.searchParams.set("appos_h", hash);
       const own = (Array.isArray(m.protocols) ? m.protocols : []).filter(
         (p) => typeof p === "string" && /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/.test(p) && !p.startsWith("appos"),
       );
-      const ws = new WebSocket(url, ["appos", `appos.bearer.${await token(app.did)}`, ...own]);
+      const ws = new WebSocket(url, ["appos", `appos.bearer.${bearer}`, ...own]);
       ws.binaryType = "arraybuffer";
       sockets.set(m.id, ws);
       ws.onopen = () => {
-        const liveWorker = liveWorkerOf(m.path);
+        const liveWorker = liveWorkerOf(path);
         onAccess?.({ state: "ok", ...(liveWorker && { liveWorker }) });
         send({ op: "ws-open", id: m.id, protocol: ws.protocol === "appos" ? "" : ws.protocol });
       };
@@ -401,7 +426,7 @@ export function serveBackend(
       };
     } catch (e) {
       const code = (e as { code?: string })?.code;
-      const liveWorker = liveWorkerOf(m.path);
+      const liveWorker = liveWorkerOf(path);
       if (code === "signed-out" || code === "unreachable") onAccess?.({ state: code, ...(liveWorker && { liveWorker }) });
       send({ op: "error", id: m.id, code: code ?? "network", message: e instanceof Error ? e.message : String(e) });
     }

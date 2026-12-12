@@ -1,4 +1,4 @@
-// Open to the web (docs/backend.md, "Open to the web"): a file of an app whose
+// Open to the web: a file of an app whose
 // manifest declares appos.openWeb can be reached from the open web, once the
 // file's owner says so in appOS's own prompt ("Allow connections from the open
 // web to <file>?"): git at its address plus .git, its webhook URL and the URLs

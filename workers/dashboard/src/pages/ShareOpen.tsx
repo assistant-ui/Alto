@@ -21,7 +21,8 @@ import { compareReleases } from "../lib/swbn/release";
 import { checkUpdateUrl, fetchPublished, parseUpdateManifest, pickUpdate } from "../lib/swbn/updates";
 import { closeTab, getTabs, setStartPath } from "../lib/tabs";
 import { installVerifiedUpdate } from "../lib/updates";
-import { appHash, cloudBundleUrl, installHosted, moveToCloudBuild, servedFrom } from "../lib/hosted";
+import { appHash, installHosted, moveToCloudBuild, servedFrom } from "../lib/hosted";
+import { bundleUrl } from "../lib/bundle-url";
 
 // A share link: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
 //
@@ -92,7 +93,7 @@ export async function appForLink(did: string, hint: string | undefined, link: st
           : hint
         : (hint ?? latest?.hash);
     // The cloud's copy, read by range: nothing downloaded. Downloaded whole for a build without a file list.
-    const hosted = best ? await installHosted(cloudBundleUrl(did, best), { kind: "url", value: link }, did).catch(() => null) : null;
+    const hosted = best ? await installHosted(bundleUrl(did, best), { kind: "url", value: link }, did).catch(() => null) : null;
     if (hosted) return hosted;
     if (best) bytes = await fetchCloudBundle(did, best).catch((e: Error) => ((hintError = e), undefined));
     if (hintError?.message.includes("does not match")) throw hintError;

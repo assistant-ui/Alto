@@ -13,7 +13,6 @@ and uploads it to the App Store.
 
 Live files shared by link, `/f/<id>#k=<key>`, have no owner and need no
 account: the link is the capability, and anyone who has it opens the document
-and edits it live (`appos.shareFile()`, `appos.liveText()`; docs/backend.md,
-"Shared by link"). The key stays in the fragment, so no server sees it. Old file links,
+and edits it live (`appos.shareFile()`, `appos.liveText()`). The key stays in the fragment, so no server sees it. Old file links,
 `/a/<app DID>/<name>#d=<data>`, still open (`appos.launchData()`), but
 Markdown no longer makes them.

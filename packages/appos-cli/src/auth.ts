@@ -1,6 +1,6 @@
 /**
  * Sign-in. A board lives on a host, and the board's URL names it: the CLI signs in with that host and nobody else.
- * Every appOS host serves the same door for a CLI (appOS docs/host-contract.md, "People" and "Clients"):
+ * Every appOS host serves the same door for a CLI:
  * - the device grant (`/api/auth/device/*`) on the host's own origin, so the person approves the code where the host
  *   says (`aui-auth/cli` with the host's origin as client and app, and as audience, except on a personal host: `auth`);
  * - the issuer whose userinfo names the person: the one the host's `/.well-known/oauth-protected-resource` lists
@@ -141,7 +141,7 @@ export function guardRefresh(host: string, fetcher: typeof fetch = fetch, sleep:
 /**
  * The sign-in (`aui-auth/cli`) for the host of a URL, and the app the URL names (`appIn`), the host's issuer as last
  * discovered (or discovered now). In the cloud one sign-in serves every app on the host. A host that is its own provider
- * (a personal host) signs a CLI in as an agent for one app (appOS docs/host-contract.md, "People"), so there the CLI
+ * (a personal host) signs a CLI in as an agent for one app, so there the CLI
  * keeps one sign-in per app and names the app as the grant's resource, which the host's approve page shows. The one
  * sign-in kept for such a host before still answers for an app that has none of its own, until it gets one (the host
  * refuses it for any app but its own: `bearer`). Signing out ends the sign-in that answers for the app.

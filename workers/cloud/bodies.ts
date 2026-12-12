@@ -1,4 +1,4 @@
-// Request bodies the platform refuses (docs/backend.md, "Quotas"). A request answered while its body is still coming
+// Request bodies the platform refuses. A request answered while its body is still coming
 // loses its connection under the answer: the client (git, curl, fetch) sees a reset in place of the 413 ("other side
 // closed"), and so does whatever relays it (wrangler dev's proxy: "Network connection lost." on its next request). A
 // runner that cancels a body the edge streams to it races its answer back to the edge, which then fails the request

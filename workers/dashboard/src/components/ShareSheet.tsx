@@ -3,7 +3,7 @@
 // is on it; its owner also invites people by handle or appOS ID, changes their
 // role or removes them, and picks who the file's link lets in. Sharing is per
 // file: there are no shared folders. It also lists the agents (MCP clients,
-// CLIs, git) people let act as them in this file, each with Revoke (docs/oauth.md):
+// CLIs, git) people let act as them in this file, each with Revoke:
 // the owner sees and revokes all of them, anyone else their own. The cloud
 // enforces all of it (workers/cloud/acl.ts, workers/cloud/agents.ts); this only shows it. Menus are the sheet's own, inside the
 // dialog, so they sit above it and the keyboard reaches them.
@@ -87,7 +87,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
     const app = await getApp(appId);
     if (!app) throw new Error("That app is gone.");
     const b = backendApp(app);
-    // Agents sign in to files in the cloud (docs/oauth.md); other hosts have none to list yet.
+    // Agents sign in to files in the cloud; other hosts have none to list yet.
     const cloud = parseLiveWorkerId(liveWorker)?.host === "cloud";
     const [hash, info, members, people, agents] = await Promise.all([
       appHash(app),
@@ -193,7 +193,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
   const remove = (id: string) =>
     void run(async (b) => {
       const r = await shareCall<{ rotated?: { id: string } }>(b, liveWorker, "_members", "DELETE", { user: id });
-      return r.rotated ? `Removed ${nameOf(id)}. The link they joined by was replaced.` : `Removed ${nameOf(id)}.`;
+      return r.rotated ? `Removed ${nameOf(id)}. The links they could rejoin by were replaced.` : `Removed ${nameOf(id)}.`;
     });
 
   const setAccess = (next: LinkAccess) =>

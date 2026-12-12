@@ -79,6 +79,56 @@ export function costMicros(model: string, usage: AiUsage | undefined): number {
   return Math.ceil(fresh * p.input + read * p.cacheRead + write * p.cacheWrite + out * p.output);
 }
 
+/** Output tokens a running call is held for when it sets no maxOutputTokens. */
+const HELD_OUTPUT_TOKENS = 4096;
+/** Text as tokens, a token per 3 characters: more than most text has, so an estimate rarely under-counts. */
+const tokensIn = (chars: number) => Math.ceil(chars / 3);
+/** A token count, plain or as the AI SDK's { total }. */
+const total = (v: unknown) => (typeof v === "object" && v ? (v as { total?: unknown }).total : v);
+/** Usage with the provider's input and output counts. */
+const measured = (u: unknown): u is AiUsage =>
+  !!u && typeof u === "object" && typeof total((u as AiUsage).inputTokens) === "number" && typeof total((u as AiUsage).outputTokens) === "number";
+
+/**
+ * One call's meter, for each path that meters calls. `held(model)` is what the call counts against the app's
+ * limit while it runs (its prompt and tools, and the output it may write), so calls started at once can't all start
+ * under the limit. `cost(model)` is what it spent: its finish part's usage, or, for a call stopped or cut off before
+ * that part, its prompt and what it streamed, counted from their characters (the provider bills those either way).
+ * A stream cut off upstream still ends with a finish part, without counts: that call is cut off too.
+ */
+export function callMeter(options: { prompt?: unknown; tools?: unknown; maxOutputTokens?: unknown }) {
+  const input = tokensIn(JSON.stringify([options.prompt ?? null, options.tools ?? null]).length);
+  let output = 0;
+  let usage: AiUsage | undefined;
+  return {
+    held: (model: string) => costMicros(model, { inputTokens: input, outputTokens: n(options.maxOutputTokens) || HELD_OUTPUT_TOKENS }),
+    part(part: { type: string; usage?: unknown; delta?: unknown }) {
+      if (part.type === "finish" && measured(part.usage)) usage = part.usage;
+      else if (typeof part.delta === "string") output += part.delta.length;
+    },
+    cost: (model: string) => costMicros(model, usage ?? { inputTokens: input, outputTokens: tokensIn(output) }),
+  };
+}
+
+/** What each app's running calls hold against its limit, on this page (callMeter's held). */
+const holds = new Map<string, number>();
+
+/**
+ * Starts a call of `app` that holds `held` micro-dollars while it runs, if what the app spent today (`spent`) and what
+ * its running calls hold is still under `limit` (micro-dollars); else undefined. Returns the release, which runs once.
+ */
+export function holdSpend(app: string, spent: number, limit: number, held: number): (() => void) | undefined {
+  const running = holds.get(app) ?? 0;
+  if (spent + running >= limit) return undefined;
+  holds.set(app, running + held);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds.set(app, (holds.get(app) ?? 0) - held);
+  };
+}
+
 /** Dollars per day; null is no limit. */
 export type SpendLimit = number | null;
 

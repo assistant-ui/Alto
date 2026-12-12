@@ -22,17 +22,17 @@ export interface LiveWorkerEntry {
   home?: true;
   /** Its storage in bytes, when its host measures it (the appOS cloud does). */
   size?: number;
-  /** Its owner opened it to the web (docs/backend.md, "Open to the web"). */
+  /** Its owner opened it to the web. */
   openWeb?: true;
-  /** The room for its blobs its owner gave it past the 1 GB every file has (docs/backend.md, "More room for files"). */
+  /** The room for its blobs its owner gave it past the 1 GB every file has. */
   storage?: number;
   /** Someone besides its owner holds a role in it (or it is someone else's, shared with the user). */
   shared?: true;
-  /** Its name on its host (the owner's Drive in the cloud; docs/backend.md, "Files and folders"). */
+  /** Its name on its host (the owner's Drive in the cloud). */
   title?: string;
   /** The folder it is in there, by id; at the top when absent. */
   folder?: string;
-  /** Its address on its host: /<owner's handle>/<folders>/<name>, URL-encoded (docs/backend.md, "File paths"). */
+  /** Its address on its host: /<owner's handle>/<folders>/<name>, URL-encoded. */
   path?: string;
   /** When it last changed (ms), to the minute, when its host keeps that (the appOS cloud does). */
   updated?: number;

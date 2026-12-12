@@ -1,4 +1,4 @@
-// Errors in app pages and in the shell, filed where someone can see them (docs/host-contract.md, "Error reports").
+// Errors in app pages and in the shell, filed where someone can see them.
 // An app's page sends appos:error-report (the sandbox's script does it for every uncaught error, rejection and
 // resource that failed to load); the shell files each report with the host of the file the app has open, or with
 // the appOS cloud's log for an app with no file there and for the shell's own errors (app "appos-shell").

@@ -1,6 +1,5 @@
 // An open file's URL in the shell: /apps/<file id>, then the page its app is on, so the address bar shows that page
-// (Bakeoff's run 3: /apps/<id>/runs/3) and a copied link, a reload or back and forward land on it (docs/backend.md,
-// "Your page's URL"). The app's root is the file's own URL, /apps/<id>, which also means "the file, on whatever page it
+// (Bakeoff's run 3: /apps/<id>/runs/3) and a copied link, a reload or back and forward land on it. The app's root is the file's own URL, /apps/<id>, which also means "the file, on whatever page it
 // shows". The query is the app's, except `side`, the shell's own (src/lib/windows.ts). Pure.
 //
 // The path comes from the app's page (appos:location) or from a URL anyone can write, so both ways it goes through the

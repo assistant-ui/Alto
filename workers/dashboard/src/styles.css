@@ -1219,6 +1219,34 @@ input.sharing-manual {
   visibility: hidden !important;
 }
 
+/* A pane's frame paints as it loads, under the pane's loading state rather
+   than hidden: a hidden frame doesn't paint, and the app shows at its first
+   paint (src/lib/sandbox.ts launch, paints). */
+.app-pane .app-frame {
+  visibility: visible;
+}
+
+/* A file opening (src/lib/opening.ts): its pane is laid out and painting
+   behind what shows, under .app-cover, until its tab takes it. */
+.app-host .app-pane.behind {
+  visibility: visible;
+  z-index: -2;
+  pointer-events: none;
+}
+
+.app-host .app-pane.behind .app-frame {
+  visibility: visible !important;
+}
+
+.app-cover {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  visibility: visible;
+  background: var(--bg);
+  pointer-events: none;
+}
+
 /* The side window's bar (src/pages/AppView.tsx SideWindow), over its pane. */
 .side-bar {
   position: absolute;
@@ -1278,8 +1306,19 @@ input.sharing-manual {
   color: var(--danger);
 }
 
+/* Over the frame until the app has painted. Its words fade in late, so an
+   open that shows them only for a moment doesn't flash them. */
 .app-message.app-loading {
-  background: transparent;
+  color: transparent;
+  /* Use an opaque gradient so Chrome still reports a covered frame's first paint. */
+  background: linear-gradient(var(--bg), var(--bg));
+  animation: app-loading-words 0.3s ease 0.4s forwards;
+}
+
+@keyframes app-loading-words {
+  to {
+    color: var(--muted);
+  }
 }
 
 /* What's wrong with the person's access to the frame's file (AppView AccessBar): above the frame, over "Opening…". */
@@ -2963,7 +3002,7 @@ button.host-choice small {
   gap: 8px;
 }
 
-/* --- The consent page for agents (src/pages/Authorize.tsx, docs/oauth.md) */
+/* --- The consent page for agents (src/pages/Authorize.tsx) */
 
 .consent {
   position: fixed;
@@ -3101,7 +3140,7 @@ button.consent-secondary:hover {
   }
 }
 
-/* The Share sheet's connected agents (docs/oauth.md): a person's row, with Revoke where the role menu goes. */
+/* The Share sheet's connected agents: a person's row, with Revoke where the role menu goes. */
 .sharing-agents button.sharing-secondary {
   height: 30px;
   padding: 0 12px;

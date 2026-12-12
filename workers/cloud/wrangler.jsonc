@@ -1,4 +1,4 @@
-// appOS cloud: runs the backends signed app bundles carry (docs/backend.md).
+// appOS cloud: runs the backends signed app bundles carry.
 // No routes and no workers.dev: only the sandbox worker (AppEntry) and the
 // dashboard worker (ShellEntry) reach it, over service bindings.
 // Deploy before the sandbox and the dashboard: pnpm cloud:deploy.
@@ -24,7 +24,7 @@
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
   // Blob storage for actors (env.appos.blobs, workers/cloud/blobs.ts): each actor's files under a prefix of its own.
-  // Signed bundles by DID and hash (BUNDLES): public at https://bundles.auiusercontent.com/<DID>/<hash>, its custom domain. Never
+  // Signed bundles by DID and hash (BUNDLES): public at https://bundles.cdn.auiusercontent.com/<DID>/<hash>, its custom domain. Never
   // BLOBS, which is private.
   "r2_buckets": [
     { "binding": "BLOBS", "bucket_name": "appos-blobs" },
@@ -33,8 +33,7 @@
   "vars": {
     "APPOS_ENV": "production",
     "AUI_ISSUER": "https://accounts.assistant-ui.com",
-    // The dashboard's origin client: its tokens name its origin as audience
-    // (docs/backend.md, "Sign-in").
+    // The dashboard's origin client: its tokens name its origin as audience.
     "AUI_AUDIENCE": "https://appos.assistant-ui.workers.dev",
     // The only page that may send app backend requests (an app's handle,
     // relayed by the shell). App origins have no path to AppEntry.

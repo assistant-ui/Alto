@@ -7,7 +7,7 @@
 // provider, as on Vercel. AI_GATEWAY_API_KEY is "appos" unless the app sets
 // its own: requests to the Vercel gateway host with that key are answered
 // by appOS's AI gateway (the cloud's outbound gateway, or the page through
-// the service worker). docs/nextjs.md, "AI".
+// the service worker).
 import { compile } from "./routes.ts";
 import { NextRequest } from "./server.ts";
 

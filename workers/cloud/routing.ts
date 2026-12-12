@@ -99,7 +99,7 @@ export class OriginError extends Error {
  * WebSocket request) is one of the shell origins, never an app's.
  * Sec-Fetch-Site, when sent, must be same-origin (the shell's own page).
  * A request with no Origin is not a browser's: that is how a CLI signed in
- * by device login sends its app token (docs/backend.md, "CLI sign-in").
+ * by device login sends its app token.
  */
 export async function checkShell(
   request: Request,

@@ -1,6 +1,6 @@
-// Minimal manifest parser for sandbox boot verification (did, version, build).
+// Minimal manifest parser for sandbox boot verification (did, version, build, minimumBuild).
 // Kept separate from manifest.ts so boot.html doesn't bundle dashboard/server/permission schema parsers.
-import { parseBuild } from "./release.ts";
+import { minimumBuildError, parseBuild } from "./release.ts";
 import { pathOfUrl, readWbn } from "./wbn.ts";
 
 export interface BootManifestInfo {
@@ -10,7 +10,9 @@ export interface BootManifestInfo {
   version?: string;
   /** appos.build, if present and a positive integer. */
   build?: number;
-  /** Why appos.build was refused, when it is present but malformed. */
+  /** appos.minimumBuild, if present and valid (release.ts minimumBuildError): the lowest build that may replace this one. */
+  minimumBuild?: number;
+  /** Why appos.build or appos.minimumBuild was refused, when present but malformed. */
   buildError?: string;
 }
 
@@ -87,6 +89,11 @@ export function bootManifestInfo(m: ManifestJson | undefined): BootManifestInfo 
     const build = parseBuild(appos.build);
     if (build === undefined) out.buildError = "appos.build must be a whole number from 1 to 2147483647.";
     else out.build = build;
+  }
+  if (appos && "minimumBuild" in appos && !out.buildError) {
+    const problem = minimumBuildError(appos.minimumBuild, out.build);
+    if (problem) out.buildError = problem;
+    else out.minimumBuild = appos.minimumBuild as number;
   }
   return out;
 }

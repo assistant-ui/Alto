@@ -35,8 +35,8 @@ export interface UpdateEntry {
 export class UpdateError extends Error {}
 
 /**
- * Local update feeds for development, such as a docs feed served on the
- * Mac mini (pnpm docs:serve). Only a dev dashboard (import.meta.env.DEV)
+ * Local update feeds for development, such as Riff's feed served on the
+ * Mac mini (pnpm feed:serve). Only a dev dashboard (import.meta.env.DEV)
  * reads them, in the browser, from VITE_APPOS_DEV_UPDATE_ORIGINS
  * (comma-separated origins); production builds never do. The sandbox reads
  * no feeds (AUI-856).

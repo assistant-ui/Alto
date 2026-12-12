@@ -12,7 +12,7 @@ reads at the file's address with the hosted API's own routes (`backend/index.ts`
   GitHub (`backend/access.ts`), asked as each caller through appOS's GitHub (`appos.github` in the manifest), among
   the people the file is shared with; only who uploaded a session replaces or retracts it. The page has appOS connect
   GitHub and ask for it once. Without a GitHub App there are no pull request pages, checks or attached context.
-- **The CLI:** the app serves the tracehub CLI (`appos.cli`, docs/appos-cli.md "An app's own CLI") at
+- **The CLI:** the app serves the tracehub CLI (`appos.cli`) at
   `https://appos.assistant-ui.workers.dev/apps/tracehub/tracehub.mjs`, and the page shows the line that installs it
   and runs `tracehub setup --host <the file's address>`. `cli/vite.config.ts` builds it into one file from
   assistant-ui/tracehub's src/ at the commit `upstream/` is copied from (it needs that checkout, `TRACEHUB_REPO`,

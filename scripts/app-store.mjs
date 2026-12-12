@@ -1,16 +1,22 @@
-// The App Store, as `pnpm app publish` uses it (scripts/app-publish.mjs, apps/docs/publish.mjs, apps/riff/publish.mjs): the
+// The App Store, as `pnpm app publish` uses it (scripts/app-publish.mjs, apps/riff/publish.mjs): the
 // newest build the cloud holds of an app, which the next build goes above, and the upload that puts a signed build
-// live. The bundle's signature is the upload's only credential (workers/dashboard/worker.ts storeUpload); the dashboard then
+// live. The publisher's signature over the upload (partsProof) is its only credential (workers/dashboard/worker.ts storeUpload); the dashboard then
 // serves it at the app's feed and file paths (workers/dashboard/store-uploads.ts), so installed copies update.
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { partsProof, uploadParts } from "../workers/dashboard/src/lib/swbn/parts.ts";
 import { BUNDLE_MAX_BYTES } from "../workers/dashboard/src/lib/swbn/updates.ts";
 
 const CLOUD = "https://appos.assistant-ui.workers.dev/api/cloud";
 
-/** The newest build of the app the cloud holds, as { version, build }; undefined for none. */
+/**
+ * The newest build of the app the cloud holds, as { version, build }; undefined for none. Its hash isn't asked for: the
+ * cloud names a members-only app's to members alone (workers/dashboard/store.ts), and nobody signs in here.
+ */
 export async function newestBuild(did) {
   const res = await fetch(`${CLOUD}/bundles/${encodeURIComponent(did)}/latest`);
   if (res.status === 404) return undefined;
@@ -18,6 +24,13 @@ export async function newestBuild(did) {
   const { version, build } = await res.json();
   if (!Number.isInteger(build)) throw new Error(`The appOS cloud's newest build of ${did} has no build number.`);
   return { version, build };
+}
+
+/** Whether the cloud holds a build of the app with this hash (the SHA-512 of its .wbn): a build is public by its hash. */
+async function holds(did, hash) {
+  const res = await fetch(`${CLOUD}/bundles/${encodeURIComponent(did)}/${hash}/info`);
+  if (res.status !== 404 && !res.ok) throw new Error(`The appOS cloud's build ${hash.slice(0, 16)}… of ${did} answered ${res.status}.`);
+  return res.ok;
 }
 
 /**
@@ -33,9 +46,42 @@ export async function releasedBuild(did, first = false) {
 }
 
 /**
+ * Whether the app at `app` differs from the Store's newest build of `did`: `buildAs(version, build)` builds it into its
+ * dist/ as that build, and the cloud is asked for a build with the packed .wbn's SHA-512. One it holds is the newest
+ * build itself (the hash covers the manifest's build number); one it doesn't is a change. Says which; undefined when the
+ * Store has no build of it (nothing to compare: its first release is a person's call).
+ */
+export async function changedSinceNewest(did, app, title, buildAs) {
+  const newest = await newestBuild(did);
+  if (!newest) {
+    console.log(`${title}: the App Store has no build of it, so nothing to compare (its first release is --first).`);
+    return undefined;
+  }
+  buildAs(newest.version, newest.build);
+  const changed = !(await holds(did, packedHash(app)));
+  console.log(`${title}: ${changed ? "changed since" : "the same as"} ${newest.version} (build ${newest.build}), the App Store's newest.`);
+  return changed;
+}
+
+/**
+ * The SHA-512 of the .wbn `appos publish <app> --no-build` would sign from the app's dist/ (`appos pack` packs it the same
+ * way): what the cloud knows a build by, so an app built as its newest build is found there by it.
+ */
+export function packedHash(app) {
+  const dir = mkdtempSync(join(tmpdir(), "app-pack-"));
+  try {
+    const out = join(dir, "app.wbn");
+    execFileSync(process.execPath, [join(import.meta.dirname, "appos.mjs"), "pack", app, "--no-build", "--out", out], { stdio: ["ignore", "ignore", "inherit"] });
+    return crypto.createHash("sha512").update(readFileSync(out)).digest("hex");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
  * Uploads a signed build (.swbn): live once it answers. Uploading the same file again answers the same. One over
- * 32 MB goes up in parts, read from the file a part at a time (workers/dashboard/src/lib/swbn/parts.ts), which `key`, the file of the
- * key that signed it, starts: the store opens an upload only for a holder of the app's key.
+ * 32 MB goes up in parts, read from the file a part at a time (workers/dashboard/src/lib/swbn/parts.ts). `key`, the file of the
+ * key that signed it, signs the upload: the store takes one only from a holder of the app's key.
  */
 export async function upload(did, file, key) {
   const url = `${CLOUD}/store/${encodeURIComponent(did)}`;
@@ -45,16 +91,16 @@ export async function upload(did, file, key) {
     return body;
   };
   const { size } = statSync(file);
-  if (size <= BUNDLE_MAX_BYTES) return answer(await fetch(url, { method: "POST", body: readFileSync(file) }));
+  const at = Date.now();
+  const proof = `at=${at}&sig=${crypto.sign(null, Buffer.from(partsProof(did, size, at)), crypto.createPrivateKey(readFileSync(key))).toString("base64url")}`;
+  if (size <= BUNDLE_MAX_BYTES) return answer(await fetch(`${url}?${proof}`, { method: "POST", body: readFileSync(file) }));
   const fd = await open(file);
   try {
     const read = async (start, end) => {
       const { bytesRead, buffer } = await fd.read(Buffer.alloc(end - start), 0, end - start, start);
       return buffer.subarray(0, bytesRead);
     };
-    const at = Date.now();
-    const sig = crypto.sign(null, Buffer.from(partsProof(did, size, at)), crypto.createPrivateKey(readFileSync(key))).toString("base64url");
-    return await uploadParts(async (method, query, body) => answer(await fetch(`${url}/parts?${query}`, { method, body })), read, size, `at=${at}&sig=${sig}`);
+    return await uploadParts(async (method, query, body) => answer(await fetch(`${url}/parts?${query}`, { method, body })), read, size, proof);
   } finally {
     await fd.close();
   }

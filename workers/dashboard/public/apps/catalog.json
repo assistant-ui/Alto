@@ -1,15 +1,6 @@
 {
   "apps": [
     {
-      "id": "did:web:simonfarshid.com:apps:docs",
-      "name": "Docs",
-      "description": "How appOS works: app files, signing, updates.",
-      "icon": "docs/icon.svg",
-      "publisher": "simonfarshid.com",
-      "feed": "docs/updates.json",
-      "bundle": "docs/docs.swbn"
-    },
-    {
       "id": "did:web:simonfarshid.com:apps:draw",
       "name": "Draw",
       "description": "Shared whiteboards. Needs sign-in.",

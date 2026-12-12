@@ -1,4 +1,4 @@
-// What an app's page keeps on this device, kept by the shell too (docs/host-contract.md §8, `appos:keep`). An app runs
+// What an app's page keeps on this device, kept by the shell too (`appos:keep`). An app runs
 // on its own sandbox origin, another site than the shell, and WebKit (Safari, every iOS web view) keeps a cross-site
 // frame's localStorage and IndexedDB in memory only: a reload of the page finds them, a restart of Safari or of the app
 // doesn't. The shell's page is first-party, so its IndexedDB lasts; the page tells it what must survive (the Board: its
@@ -22,7 +22,7 @@
 // - `askKey(appId, user)`: that pair, or null.
 // - `forgetKeys()`: every app's, every person's (sign-out). `forgetKept(appId)` takes the app's too.
 //
-// Kept this way, a shell that later signs for every app with a device key of its own (docs/appos-cli.md §8) can take
+// Kept this way, a shell that later signs for every app with a device key of its own can take
 // this one as it: the same key, so the device needs no new pairing.
 
 export const MAX_KEY = 256;

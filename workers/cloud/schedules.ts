@@ -6,7 +6,7 @@
 //   - one primitive, "wake me at T, at least once" (`setAlarm`): a Durable Object alarm in the cloud,
 //     Pinboard's ctx.alarm on a Mac. The runtime calls `run()` when it fires.
 //
-// Delivery is at least once (docs/backend.md, "Schedules"): a schedule's row goes only after its handler
+// Delivery is at least once: a schedule's row goes only after its handler
 // resolved. A handler that throws, or a process that dies under it, is tried again after 5 s, doubling up to
 // 5 min, LIMITS.attempts times in all; then the schedule is dropped. A handler can run twice for one schedule
 // and must be idempotent; `id` is the same on every try and `attempt` counts from 1.
@@ -54,7 +54,7 @@ export type Deliver = (id: string, data: unknown, info: { attempt: number }) => 
 
 export class Schedules {
   readonly #rt: ScheduleRuntime;
-  /** Ids whose handler is running now: not pending (docs/host-contract.md, "Schedules"). */
+  /** Ids whose handler is running now: not pending. */
   readonly #delivering = new Set<string>();
 
   constructor(runtime: ScheduleRuntime) {

@@ -8,7 +8,7 @@ import { AGENT_NAME } from "./auth";
 
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "24";
+export const RUNTIME_VERSION = "26";
 export const COMPATIBILITY_DATE = "2026-12-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -37,6 +37,8 @@ export const isUnattached = (e: unknown) => (e instanceof Error ? e.message : St
 /** Source of appos.js. Kept as plain JS: it runs as is in the app's isolate. */
 const RUNTIME = String.raw`
 import { AsyncLocalStorage } from "node:async_hooks";
+import { DurableObject } from "cloudflare:workers";
+import { OBJECT_PROTO, PROMISE, REJECT, ERROR, apply, construct, create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, ownKeys, setPrototypeOf } from "./appos-prims.js";
 import * as app from "./app.js";
 
 const RESERVED = new Set(__RESERVED__);
@@ -48,64 +50,149 @@ const attached = (self) => {
   if (ATTACH_FIRST && !self.__apposState.platform) throw new Error(UNATTACHED);
 };
 
-// The storage quota (docs/backend.md, "Quotas and limits"), or null on a host without one. Over it, a unit of writing
+// The storage quota, or null on a host without one. Over it, a unit of writing
 // that leaves the SQLite file bigger is rolled back and throws storage-full; one that keeps or shrinks it (a delete, a
 // shorter value) goes through, so a full file can be opened and cleaned up. A unit is one call into the facet's storage
 // (every method of storage, storage.sql and storage.kv), or a whole storage.transaction(), checked as it ends.
 const STORAGE_BYTES = __STORAGE_BYTES__;
 const STORAGE_FULL = "storage-full: This live file is over its " + (STORAGE_BYTES >> 20) + " MB storage quota. Remove something from it first.";
-function capStorage(storage) {
+
+/**
+ * A stand-in for one of the runtime's objects (ctx, storage, sql, kv, a transaction): each of its methods and accessors,
+ * forwarded by a closure that holds the real one. Nothing on it leads back: no prototype but Object's, no constructor,
+ * and a method's this is never the real object. A name in over is that value instead (a function, or { get }); one
+ * over sets to null is left out. call(fn, real, name) makes each forwarding closure.
+ */
+function seal(real, over, call) {
+  const out = {};
+  for (let p = real; p !== null && p !== OBJECT_PROTO; p = getPrototypeOf(p)) {
+    const keys = ownKeys(p);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (typeof k !== "string" || k === "constructor" || hasOwn(out, k)) continue;
+      if (hasOwn(over, k)) {
+        const o = over[k];
+        if (o !== null) defineProperty(out, k, typeof o === "function" ? { __proto__: null, value: o, enumerable: true } : { __proto__: null, get: o.get, enumerable: true });
+        continue;
+      }
+      // Each read is of an own property, and each descriptor has no prototype: no getter the app set on Object's runs.
+      const d = getOwnPropertyDescriptor(p, k);
+      const value = hasOwn(d, "value") ? d.value : undefined;
+      const get = hasOwn(d, "get") ? d.get : undefined;
+      if (typeof value === "function") defineProperty(out, k, { __proto__: null, value: call(value, real, k), enumerable: true });
+      else if (typeof get === "function") defineProperty(out, k, { __proto__: null, get: () => apply(get, real, []), enumerable: true });
+      else if (hasOwn(d, "value")) defineProperty(out, k, { __proto__: null, get: () => real[k], enumerable: true });
+    }
+  }
+  return freeze(out);
+}
+const forward = (fn, real) => (...args) => apply(fn, real, args);
+/** sql.databaseSize, read with the getter as it was when the facet started. */
+function sizeReader(sql) {
+  for (let p = sql; p !== null; p = getPrototypeOf(p)) {
+    const d = getOwnPropertyDescriptor(p, "databaseSize");
+    if (d) {
+      const get = hasOwn(d, "get") ? d.get : undefined;
+      return typeof get === "function" ? () => apply(get, sql, []) : () => sql.databaseSize;
+    }
+  }
+  return () => sql.databaseSize;
+}
+
+/**
+ * The ctx the app's class gets: ctx with storage as a sealed, capped stand-in (seal), so the app never holds the real
+ * storage, and so can't write around the quota. ctx.facets is left out: a facet's own facets would be storage of their
+ * own, outside it.
+ */
+function sealCtx(ctx) {
+  const storage = ctx.storage;
   const sql = storage.sql;
-  const size = () => sql.databaseSize;
+  const size = sizeReader(sql);
   const check = (before) => {
-    if (size() > STORAGE_BYTES && size() > before) throw new Error(STORAGE_FULL);
+    if (size() > STORAGE_BYTES && size() > before) throw new ERROR(STORAGE_FULL);
   };
-  const transactionSync = storage.transactionSync.bind(storage);
-  const transaction = storage.transaction.bind(storage);
+  const transactionSync = storage.transactionSync;
+  const transaction = storage.transaction;
   // One call: as it is under the quota, else in a transaction the check can roll back. The KV API's async methods
   // answer the refusal as a rejection.
-  const capped = (target, name, async) => {
-    const fn = target[name].bind(target);
-    target[name] = (...args) => {
-      if (size() <= STORAGE_BYTES) return fn(...args);
-      try {
-        return transactionSync(() => {
+  const capped = (async) => (fn, real) => (...args) => {
+    if (size() <= STORAGE_BYTES) return apply(fn, real, args);
+    try {
+      return apply(transactionSync, storage, [
+        () => {
           const before = size();
-          const out = fn(...args);
+          const out = apply(fn, real, args);
           check(before);
           return out;
-        });
-      } catch (e) {
-        if (async) return Promise.reject(e);
-        throw e;
-      }
-    };
-  };
-  const methods = (o) => {
-    const names = new Set();
-    for (let p = o; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-      for (const n of Object.getOwnPropertyNames(p)) {
-        const d = Object.getOwnPropertyDescriptor(p, n);
-        if (n !== "constructor" && typeof d?.value === "function") names.add(n);
-      }
+        },
+      ]);
+    } catch (e) {
+      if (async) return apply(REJECT, PROMISE, [e]);
+      throw e;
     }
-    return names;
   };
-  for (const n of methods(sql)) capped(sql, n, false);
-  if (storage.kv) for (const n of methods(storage.kv)) capped(storage.kv, n, false);
-  for (const n of methods(storage)) if (n !== "transaction") capped(storage, n, n !== "transactionSync");
-  // A transaction is one unit: whatever it wrote (txn.put, sql.exec, …) is checked as it ends, and rolled back with it.
-  storage.transaction = (fn, ...rest) =>
-    transaction(async (txn) => {
-      const before = size();
-      const out = await fn(txn);
-      check(before);
-      return out;
-    }, ...rest);
+  const none = create(null);
+  const sealedSql = seal(sql, { __proto__: null, Cursor: null, Statement: null }, capped(false));
+  const kv = hasOwn(storage, "kv") ? storage.kv : undefined;
+  const sealedKv = kv && seal(kv, none, capped(false));
+  const sealedStorage = seal(
+    storage,
+    {
+      __proto__: null,
+      sql: { get: () => sealedSql },
+      kv: { get: () => sealedKv },
+      // A transaction is one unit: whatever it wrote (txn.put, sql.exec, …) is checked as it ends, and rolled back with it.
+      transaction: (fn, options) =>
+        apply(transaction, storage, [
+          async (txn) => {
+            const before = size();
+            const out = await fn(seal(txn, none, forward));
+            check(before);
+            return out;
+          },
+          options,
+        ]),
+    },
+    (fn, real, name) => capped(name !== "transactionSync")(fn, real),
+  );
+  return seal(ctx, { __proto__: null, storage: { get: () => sealedStorage }, facets: null }, forward);
+}
+
+/**
+ * Under a sealed ctx, the parent of the app's class in place of DurableObject, whose constructor takes only the
+ * runtime's own ctx. The app's constructor passes the sealed one up; this gives DurableObject the real one, held in
+ * unsealing while the wrapped class is being made, and taken once. DurableObject stores it with an assignment
+ * (this.ctx = ctx), which a setter the app put on its prototypes would see, so it makes the object on a prototype with
+ * none (Bare), and the object then takes the app's prototype and the sealed ctx.
+ */
+let unsealing = null;
+function Bare() {}
+Bare.prototype = create(null);
+class SealedBase extends DurableObject {
+  constructor(_ctx, env) {
+    const pair = unsealing;
+    unsealing = null;
+    if (pair === null) throw new ERROR("appos: a LiveWorker's class is made by the platform only.");
+    const self = construct(DurableObject, [pair.real, env], Bare);
+    setPrototypeOf(self, new.target.prototype);
+    defineProperty(self, "ctx", { __proto__: null, value: pair.sealed, writable: true, configurable: true, enumerable: true });
+    return self;
+  }
+}
+/** Puts SealedBase in place of DurableObject among Base's parents, once (two classes may share them). */
+function reparent(Base) {
+  for (let c = Base; typeof c === "function"; c = getPrototypeOf(c)) {
+    const parent = getPrototypeOf(c);
+    if (parent === SealedBase) return;
+    if (parent === DurableObject) {
+      if (!setPrototypeOf(c, SealedBase) || !setPrototypeOf(c.prototype, SealedBase.prototype)) throw new ERROR("appos: the backend's class can't be sealed.");
+      return;
+    }
+  }
 }
 
 // How a request reached the app, as the supervisor stamps it in x-appos-via: a CLI's app token, or an agent's file
-// token (docs/oauth.md) for MCP, a CLI or git.
+// token for MCP, a CLI or git.
 const VIAS = new Set(["cli", "mcp", "git"]);
 // An agent's grant on this file (x-appos-grant): its WebSockets carry it, so revoking it closes them.
 const GRANT_RE = /^[A-Za-z0-9_-]{16}$/;
@@ -410,7 +497,7 @@ function makeAppos(state) {
     },
     /**
      * A URL of path under this file's address ("/pkg.tgz") that GET and HEAD reach with no sign-in until it expires:
-     * { ttlSeconds } from 1 to 3600, 900 by default (docs/backend.md, "Signed URLs"). The request arrives as nobody:
+     * { ttlSeconds } from 1 to 3600, 900 by default. The request arrives as nobody:
      * caller() { roles: [], signed: true }. Undefined while the file has no address, and on a host without addresses.
      */
     async signUrl(path, options) {
@@ -440,49 +527,61 @@ function wrap(Base, name) {
   if (typeof Base !== "function") {
     throw new Error("The backend's main module does not export class " + name + ".");
   }
-  return class extends Base {
+  if (STORAGE_BYTES !== null) reparent(Base);
+  const Wrapped = class extends Base {
+    // The runtime's own ctx: the platform's methods use it, the app has a sealed one (sealCtx).
+    #ctx;
     constructor(ctx, env) {
       const state = { platform: null, info: null };
-      super(ctx, { ...env, appos: makeAppos(state) });
-      Object.defineProperty(this, "__apposState", { value: state });
-      // Hibernatable WebSockets carry their person, so __apposAccess can close them when access ends.
+      // Hibernatable WebSockets carry their person, so __apposCloseUser can close them when access ends.
       try {
-        const accept = ctx.acceptWebSocket?.bind(ctx);
-        if (accept) {
+        const accept = ctx.acceptWebSocket;
+        if (typeof accept === "function") {
           ctx.acceptWebSocket = (ws, tags) => {
             const store = als.getStore();
             const mine = [...(store?.user ? ["appos.user:" + store.user] : []), ...(store?.grant ? ["appos.grant:" + store.grant] : [])];
-            return accept(ws, mine.length ? [...(tags ?? []), ...mine] : tags);
+            return apply(accept, ctx, [ws, mine.length ? [...(tags ?? []), ...mine] : tags]);
           };
         }
       } catch {
         // A state that can't be wrapped: its sockets end when the app ends them.
       }
-      if (STORAGE_BYTES !== null && ctx.storage?.sql) capStorage(ctx.storage);
+      const sealed = STORAGE_BYTES !== null ? sealCtx(ctx) : ctx;
+      unsealing = sealed === ctx ? null : { real: ctx, sealed };
+      try {
+        super(sealed, { ...env, appos: makeAppos(state) });
+      } finally {
+        unsealing = null;
+      }
+      this.#ctx = ctx;
+      Object.defineProperty(this, "__apposState", { value: state });
     }
     /**
-     * Someone's access changed ({ type: "granted" | "role" | "revoked" | "left", user, role?, was?, rev, at }).
-     * Their WebSockets close when they lost access or their role changed (4403), since each was let in under the old
-     * one; then the app's onAccess(event) runs, with no caller. Throwing keeps the event queued: the platform tries
-     * again before the next request.
+     * Someone's access changed ({ type: "granted" | "role" | "revoked" | "left", user, role?, was?, rev, at }): the
+     * app's onAccess(event) runs, with no caller. Throwing keeps the event queued: the platform tries again before the
+     * next request. Their WebSockets were closed already (__apposCloseUser), whatever onAccess does.
      */
     async __apposAccess(event) {
       attached(this);
-      const out = event.type !== "granted";
-      if (out && typeof this.ctx.getWebSockets === "function") {
-        for (const ws of this.ctx.getWebSockets("appos.user:" + event.user)) {
-          try { ws.close(4403, "access changed"); } catch {}
-        }
-      }
       if (typeof this.onAccess === "function") await als.run({ user: undefined, roles: [], access: true }, () => this.onAccess(event));
       return true;
     }
-    /** An agent's grant was revoked (docs/oauth.md): the WebSockets it opened close (4403). Its person's others stay. */
+    /** Someone lost access or their role changed: the WebSockets they opened close (4403), each let in under the old one. */
+    __apposCloseUser(user) {
+      attached(this);
+      if (typeof user !== "string" || !user || typeof this.#ctx.getWebSockets !== "function") return 0;
+      let n = 0;
+      for (const ws of this.#ctx.getWebSockets("appos.user:" + user)) {
+        try { ws.close(4403, "access changed"); n++; } catch {}
+      }
+      return n;
+    }
+    /** An agent's grant was revoked: the WebSockets it opened close (4403). Its person's others stay. */
     __apposCloseGrant(grant) {
       attached(this);
-      if (typeof grant !== "string" || !GRANT_RE.test(grant) || typeof this.ctx.getWebSockets !== "function") return 0;
+      if (typeof grant !== "string" || !GRANT_RE.test(grant) || typeof this.#ctx.getWebSockets !== "function") return 0;
       let n = 0;
-      for (const ws of this.ctx.getWebSockets("appos.grant:" + grant)) {
+      for (const ws of this.#ctx.getWebSockets("appos.grant:" + grant)) {
         try { ws.close(4403, "access revoked"); n++; } catch {}
       }
       return n;
@@ -511,7 +610,7 @@ function wrap(Base, name) {
         headers.delete("x-appos-ticket");
         request = new Request(request, { headers });
       }
-      // The file's MCP server (appos.mcp; docs/backend.md, "MCP"): the platform's /mcp reaches onMcp(request), never
+      // The file's MCP server (appos.mcp): the platform's /mcp reaches onMcp(request), never
       // fetch(), and only with a caller the platform verified. The supervisor refuses it for a build that doesn't
       // declare appos.mcp, and every other spelling of the segment (/MCP, /mcp/x) before it gets here.
       if (new URL(request.url).pathname === "/mcp") {
@@ -528,7 +627,7 @@ function wrap(Base, name) {
         return als.run({ user: undefined, roles: [], signed: true }, () => handler.call(this, new Request(request, { headers })));
       }
       // No x-appos-user (the supervisor strips every x-appos-* a client sent): a request from the open web, to a file
-      // its owner opened (docs/backend.md, "Open to the web"). Nobody the platform vouches for: the app checks it.
+      // its owner opened. Nobody the platform vouches for: the app checks it.
       return als.run(stamp ?? { user: undefined, roles: [], web: true }, () => handler.call(this, request));
     }
     async __apposRpc(method, args, caller) {
@@ -563,17 +662,33 @@ function wrap(Base, name) {
       return true;
     }
     __apposSize() {
-      return this.ctx.storage.sql.databaseSize;
+      return this.#ctx.storage.sql.databaseSize;
     }
     // The rows written since this facet started (SQLite's total_changes(), the KV API's too): when it goes up, the
     // file changed. Reads leave it.
     __apposWrites() {
-      return this.ctx.storage.sql.exec("SELECT total_changes() AS n").one().n;
+      return this.#ctx.storage.sql.exec("SELECT total_changes() AS n").one().n;
     }
   };
+  // The platform's methods stay its own: app code can't put others on this prototype.
+  freeze(Wrapped.prototype);
+  return Wrapped;
 }
 
 __EXPORTS__
+`;
+
+/**
+ * Source of appos-prims.js: the built-ins the platform's code calls with the runtime's own objects, as they are before
+ * app.js runs (appos.js imports it first). App code may replace a global, but never sees what the platform hands these.
+ */
+const PRIMS = String.raw`
+export const { apply, construct, getPrototypeOf, setPrototypeOf, ownKeys, getOwnPropertyDescriptor, defineProperty } = Reflect;
+export const { hasOwn, freeze, create } = Object;
+export const OBJECT_PROTO = Object.prototype;
+export const PROMISE = Promise;
+export const REJECT = Promise.reject;
+export const ERROR = Error;
 `;
 
 /**
@@ -595,6 +710,7 @@ export function backendModules(code: string, classes: string[], options: { attac
         .replace("__STORAGE_BYTES__", JSON.stringify(options.storageBytes ?? null))
         .replace("__EXPORTS__", exports),
     },
+    "appos-prims.js": { js: PRIMS },
     "app.js": { js: code },
   };
 }

@@ -16,8 +16,8 @@
 // is safe to run on a schedule. It parses nothing: converting is the app's (packages/atif), so a converter fix needs
 // no reimport. Antigravity's files are skipped while the conversation is active (changed in the last 2 minutes).
 //
-// The sign-in is for this one file wherever its host offers that (the appOS cloud: packages/appos-cli/src/file-grant.ts,
-// appOS docs/oauth.md "Device sign-in"): `tracelake login <address>` asks for the file's /api, prints the link and the
+// The sign-in is for this one file wherever its host offers that (the appOS cloud: packages/appos-cli/src/file-grant.ts
+// and workers/cloud/oauth.ts): `tracelake login <address>` asks for the file's /api, prints the link and the
 // code to approve, and waits; the person approves on appOS's page from any device. Nothing else of theirs is reached:
 // no other file, and in this one only its /api. So an agent can sign in for its owner with no terminal and no browser.
 // It is kept in ~/.config/appos/files/, and the file is in ~/.config/tracelake/config.json ({ file, grant: "file" }:

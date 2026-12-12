@@ -1,12 +1,11 @@
 // appOS cloud: runs app backends that signed bundles carry, one supervised
 // instance per LiveWorker, each with its own SQLite.
-// Design and rules: docs/backend.md.
 //
 // The worker has no public route. Two callers reach it over service bindings:
 //   AppEntry    the dashboard worker, for /api/cloud/app/* on the dashboard:
 //               requests an app made through its backend handle, which the
 //               shell page sends with the app's token. No app origin has a
-//               path to it (docs/backend.md, "No fetch path to a backend").
+//               path to it.
 //   ShellEntry  the dashboard worker, for /api/cloud/* on the dashboard
 //               (token minting, bundle upload and download, notifications),
 //               with the person's assistant-ui access token when signed in
@@ -39,7 +38,6 @@ import {
 } from "../dashboard/src/lib/swbn/identity";
 import { isStorePath } from "../dashboard/store";
 import type { Upload } from "../dashboard/store-uploads";
-import { parseRange, rangeAnswer, rangeHeaders } from "../dashboard/byte-range";
 import { BUNDLE_MAX_BYTES, MANIFEST_MAX_BYTES, checkUpdateUrl, parseUpdateManifest, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
 import {
   BUNDLE_PART_BYTES,
@@ -49,15 +47,17 @@ import {
   releaseLess,
   releaseOf,
   sha256Hex,
+  signedByDid,
   verifyDeploy,
   verifyDeployRange,
   verifyPartsHead,
   type Deployed,
+  storedDeployed,
   type DeployResult,
 } from "./deploy";
 import { MAX_HEAD } from "../dashboard/src/lib/swbn/range";
-import { bundleObject } from "../dashboard/src/lib/bundle-url";
-import { partsProof, PROOF_MS } from "../dashboard/src/lib/swbn/parts";
+import { BUNDLES_ORIGIN, bundleObject, bundleUrl } from "../dashboard/src/lib/bundle-url";
+import { partsProof, PROOF_MS, removalProof } from "../dashboard/src/lib/swbn/parts";
 import { compareReleases, isDisplayVersion, parseBuild, releaseLabel, sameRelease, type Release } from "../dashboard/src/lib/swbn/release";
 import {
   APP_PROTOCOL,
@@ -113,8 +113,9 @@ import { ConnectionsAccount, parseConnectionPolicy, type ConnectionPolicy, type 
 import { CUSTOM_ID, CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "./connections";
 import { providerOf } from "./providers";
 import { connectionsOf, parseConnections } from "../dashboard/src/lib/swbn/manifest";
-import { NO_KEY_MESSAGE, costMicros, overLimitMessage } from "../dashboard/src/lib/ai-spend";
+import { NO_KEY_MESSAGE, overLimitMessage } from "../dashboard/src/lib/ai-spend";
 import { SecretsError, verifySecrets } from "./secrets";
+import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
 import { Directory as HandleDirectory, HandleError, cleanHandle } from "./handles";
 import { addressPath, parseGitAddress } from "../dashboard/src/lib/address";
@@ -124,6 +125,7 @@ import { Unreachable, WorkspaceFiles, parseWorkspaceResource, workspaceCovers, w
 import type { ReadBudget, WorkspaceFile } from "./workspace-mcp";
 import { SIG_PARAM, canonicalPath, checkSig, importUrlKey, parseSig, signPath, signedAnswer, signedUrlLifetime } from "./signed-url";
 import { endable } from "./streams";
+import { withoutCookies } from "./cookies";
 import {
   FILE_TOKEN_TYPE,
   TOKEN_LIFETIME_S,
@@ -148,7 +150,7 @@ import {
 export interface Env {
   LOADER: WorkerLoader;
   /**
-   * An R2 bucket: blob storage for LiveWorkers (env.appos.blobs), and the bundles sent in parts (AppStore.putParts).
+   * An R2 bucket: blob storage for LiveWorkers (env.appos.blobs), and the bundles sent in parts while they are checked (AppStore.putParts).
    * Without it, blobs answer "no blob storage" and bundles stay at 32 MB.
    */
   BLOBS?: R2BucketLike;
@@ -232,13 +234,16 @@ function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
 const shellOrigins = (env: Env) => (env.APPOS_SHELL_ORIGINS ?? "").split(/\s+/).filter(Boolean);
 const storeOrigins = (env: Env) => (env.APPOS_STORE_ORIGIN ?? "").split(/\s+/).filter(Boolean);
 
-// --- Limits (docs/backend.md, "Quotas")
+// --- Limits
 /** A full store (LIMITS.bundlesPerApp) prunes down to this many bundles, so it doesn't prune on every new build. */
 const BUNDLES_AFTER_PRUNE = 40;
 /** The newest builds a store never prunes: pages a few builds behind still find theirs. */
 const BUNDLES_KEPT_NEWEST = 10;
 /** The App Store uploads an app's feed lists (AppStore.publish). */
 const STORE_FEED_KEPT = 5;
+// One AppStore instance reserved for the Store's derived index. App instances are named by DID.
+const STORE_CATALOG = "store-catalog";
+const CATALOG_MAX_AGE = 10 * 60 * 1000;
 export const LIMITS = {
   /** Request bodies from app frames. */
   requestBytes: 1024 * 1024,
@@ -248,7 +253,7 @@ export const LIMITS = {
   bundlesPerApp: 50,
   /** Apps ShellEntry GET /actors lists one user's LiveWorkers of (the most recent). */
   appsPerUser: 200,
-  /** A facet's SQLite; above it, writes that grow it are refused (runtime.ts capStorage). */
+  /** A facet's SQLite; above it, writes that grow it are refused (runtime.ts sealCtx). */
   storageBytes: 256 * 1024 * 1024,
   /** Per invocation of app code. */
   cpuMs: 5000,
@@ -264,11 +269,10 @@ export const LIMITS = {
   accessQueue: 200,
   /** Webhook deliveries per LiveWorker per minute. */
   webhooksPerMinute: 120,
-  /** Requests from the open web to one LiveWorker its owner opened (docs/backend.md, "Open to the web"). */
+  /** Requests from the open web to one LiveWorker its owner opened. */
   openWebPerMinute: 600,
   /**
-   * The most room for blobs the cloud gives one LiveWorker when its owner allows it (docs/backend.md, "More room for
-   * files"); every one has BLOB_LIMITS.totalBytes (1 GB) without asking.
+   * The most room for blobs the cloud gives one LiveWorker when its owner allows it; every one has BLOB_LIMITS.totalBytes (1 GB) without asking.
    */
   blobRoomBytes: 20 * 1024 ** 3,
   /** Members whose profile a LiveWorker has never seen are looked up at most this often. */
@@ -299,7 +303,7 @@ const NOT_OPEN =
 /**
  * A file's address, refused (AppEntry #atAddress): the one answer for an address that names nothing and for every
  * refusal of one that does, so nobody learns a file is there. Its challenge names the resource's metadata (RFC 9728),
- * from the path alone: appOS's OAuth server for an agent (docs/oauth.md). At git's routes the resource is the
+ * from the path alone: appOS's OAuth server for an agent. At git's routes the resource is the
  * repository (…/<name>.git), and a Basic challenge follows, so git asks for a password: an appOS token, or one from
  * the file's app for a file its owner opened to the web. `invalid` says a token came and wasn't good here.
  */
@@ -394,6 +398,20 @@ async function bodyBytes(request: Request): Promise<BodyInit | null | undefined>
   return (await readRequestCapped(request, LIMITS.requestBytes)) as BodyInit | undefined;
 }
 
+/**
+ * A JSON body, capped at LIMITS.requestBytes as it arrives (a chunked request declares no Content-Length for AppEntry to
+ * refuse): null when it is not JSON, undefined over the cap.
+ */
+async function jsonBody(request: Request): Promise<unknown> {
+  const bytes = await readRequestCapped(request, LIMITS.requestBytes).catch(() => new Uint8Array());
+  if (!bytes) return undefined;
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
 /** GETs a public https URL: no redirects, capped, timed out. */
 async function getPublic(env: Env, raw: string, max: number, timeoutMs: number): Promise<Uint8Array> {
   return (await getPublicWith(env, raw, max, timeoutMs)).bytes;
@@ -408,20 +426,53 @@ async function getPublicWith(env: Env, raw: string, max: number, timeoutMs: numb
   const url = checkUpdateUrl(raw);
   if (typeof url === "string") throw new Error(url);
   const init: RequestInit = { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
-  // The dashboard's store-only folders, and the builds it keeps by hash (which those apps' feeds list): through its
-  // internal entrypoint, never a public request.
-  const res =
-    internal && env.STORE_FILES && storeOrigins(env).includes(url.origin) && (isStorePath(url.pathname) || url.pathname.startsWith("/api/cloud/bundles/"))
-      ? await env.STORE_FILES.fetch(new Request(url.href, init))
-      : await fetch(url.href, init);
-  if (res.status >= 300 && res.status < 400) throw new Error(`${url.href} redirects; redirects are not followed`);
+  // A build the cloud keeps, at its address or the old one: from the bucket.
+  const kept = internal ? keptBundle(env, url) : undefined;
+  if (kept) return readKept(env, kept, url, max);
+  // The dashboard's store-only folders: through its internal entrypoint, never a public request.
+  const store = internal && env.STORE_FILES && storeOrigins(env).includes(url.origin) && isStorePath(url.pathname);
+  const res = store ? await env.STORE_FILES!.fetch(new Request(url.href, init)) : await fetch(url.href, init);
+  if (res.status >= 300 && res.status < 400) {
+    // A store app's bundle (/apps/<app>/<app>.swbn) is its newest build's address.
+    const to = store ? keptBundle(env, new URL(res.headers.get("location") ?? "", url)) : undefined;
+    await res.body?.cancel();
+    if (to) return readKept(env, to, url, max);
+    throw new Error(`${url.href} redirects; redirects are not followed`);
+  }
   if (!res.ok) throw new Error(`${url.host} answered ${res.status}`);
   const bytes = await readCapped(res.body, max, res.headers.get("content-length"));
   if (!bytes) throw new Error(`${url.href} is too big`);
   return { bytes, cacheControl: res.headers.get("cache-control") };
 }
 
-// --- Following the feeds (docs/backend.md, "Versions")
+/**
+ * The BUNDLES object a URL names: a build's address (bundleUrl), or its old one on a store origin
+ * (/api/cloud/bundles/<DID>/<hash>, which redirects there).
+ */
+function keptBundle(env: Env, url: URL): string | undefined {
+  const m =
+    url.origin === BUNDLES_ORIGIN
+      ? /^\/([^/]+)\/([0-9a-f]{128})$/.exec(url.pathname)
+      : storeOrigins(env).includes(url.origin)
+        ? /^\/api\/cloud\/bundles\/([^/]+)\/([0-9a-f]{128})$/.exec(url.pathname)
+        : null;
+  if (!m) return undefined;
+  try {
+    return bundleObject(decodeURIComponent(m[1]!), m[2]!);
+  } catch {
+    return undefined;
+  }
+}
+
+async function readKept(env: Env, key: string, url: URL, max: number): Promise<{ bytes: Uint8Array; cacheControl: string | null }> {
+  const o = await env.BUNDLES?.get(key);
+  if (!o) throw new Error(`${url.host} answered 404`);
+  const bytes = await readCapped(o.body, max, String(o.size));
+  if (!bytes) throw new Error(`${url.href} is too big`);
+  return { bytes, cacheControl: BUNDLE_HTTP.cacheControl };
+}
+
+// --- Following the feeds
 
 /** How often an app's store reads its feeds while it has LiveWorkers. */
 const FEED_POLL_MS = 60_000;
@@ -455,6 +506,9 @@ const listedKey = (e: UpdateEntry) => `${e.build ?? ""}:${e.version}:${e.hash ??
 
 /** A feed's bundle that isn't what the feed says (unsigned, another build, another hash): not tried again. */
 class ListedBundleRefused extends Error {}
+
+/** A build's DID document could not be read: nothing was decided about it, and it is tried again later. */
+class IdentityOffline extends Error {}
 
 /** The running build's onUpgrade threw: nothing reaches that build until it succeeds (AppRunner #upgraded). */
 class UpgradeFailed extends Error {}
@@ -559,11 +613,14 @@ export class AppStore extends DurableObject<Env> {
     }
   }
 
-  /** Moves an owner's LiveWorker to Trash (its runner said so). No longer their home file: the next open makes a new one. */
+  /**
+   * Moves an owner's LiveWorker to Trash (its runner said so). No longer their home file: the next open makes a new one.
+   * Closed to the web too, as its runner closed it.
+   */
   async trash(app: string, className: string, name: string, owner: string, title: string | null, now: number) {
     const sql = this.ctx.storage.sql;
     this.ctx.storage.kv.put("did", app);
-    sql.exec(`UPDATE rooms SET deleted = ?, title = ? WHERE class = ? AND name = ? AND owner = ?`, now, title, className, name, owner);
+    sql.exec(`UPDATE rooms SET deleted = ?, title = ?, open_web = NULL WHERE class = ? AND name = ? AND owner = ?`, now, title, className, name, owner);
     sql.exec(`DELETE FROM homes WHERE owner = ? AND class = ? AND name = ?`, owner, className, name);
     await this.#arm();
   }
@@ -831,35 +888,10 @@ export class AppStore extends DurableObject<Env> {
     return out;
   }
 
-  /** A stored blob's size, from its row count and last row: no other row is read. */
-  #size(hash: string, kind: string): number | undefined {
-    const sql = this.ctx.storage.sql;
-    const last = sql.exec(`SELECT idx, length(data) AS n FROM chunks WHERE hash = ? AND kind = ? ORDER BY idx DESC LIMIT 1`, hash, kind).toArray()[0];
-    return last ? (last.idx as number) * CHUNK + (last.n as number) : undefined;
-  }
-
-  /** Bytes [start, end) of a stored blob: only the rows that cover them are read. */
-  #readRange(hash: string, kind: string, start: number, end: number): Uint8Array {
-    const first = Math.floor(start / CHUNK);
-    const rows = this.ctx.storage.sql
-      .exec(`SELECT data FROM chunks WHERE hash = ? AND kind = ? AND idx BETWEEN ? AND ? ORDER BY idx`, hash, kind, first, Math.floor((end - 1) / CHUNK))
-      .toArray();
-    const out = new Uint8Array(end - start);
-    let at = first * CHUNK;
-    for (const r of rows) {
-      const part = new Uint8Array(r.data as ArrayBuffer);
-      const from = Math.max(start, at);
-      const to = Math.min(end, at + part.length);
-      if (to > from) out.set(part.subarray(from - at, to - at), from - start);
-      at += part.length;
-    }
-    return out;
-  }
-
   /** The record of a stored bundle (no code), or null. */
   get(hash: string): Deployed | null {
     const row = this.ctx.storage.sql.exec(`SELECT record FROM bundles WHERE hash = ?`, hash).toArray()[0];
-    return row ? (JSON.parse(row.record as string) as Deployed) : null;
+    return row ? storedDeployed(JSON.parse(row.record as string) as Deployed) : null;
   }
 
   /** The stored bundle with the highest release, or null. */
@@ -869,7 +901,7 @@ export class AppStore extends DurableObject<Env> {
       const r = JSON.parse(row.record as string) as Deployed;
       if (!best || releaseLess(releaseOf(best), releaseOf(r))) best = r;
     }
-    return best;
+    return best && storedDeployed(best);
   }
 
   /** A stored bundle's backend code and record. */
@@ -879,11 +911,19 @@ export class AppStore extends DurableObject<Env> {
     return record && code ? { record, code: new TextDecoder().decode(code) } : null;
   }
 
-  /** A stored bundle's appos.server module and record. */
-  serverCode(hash: string): { record: Deployed; code: string } | null {
+  /**
+   * A stored bundle's appos.server module and record, or `retired`: its build is below the highest appos.minimumBuild a
+   * stored build declares. The client names the build it runs, and anyone may store an old signed build, so the
+   * publisher's floor is what keeps an old server from running with today's secrets.
+   */
+  serverCode(hash: string): { record: Deployed; code: string } | { retired: number } | null {
     const record = this.get(hash);
     const code = record?.server && this.#read(hash, "server");
-    return record && code ? { record, code: new TextDecoder().decode(code) } : null;
+    if (!record || !code) return null;
+    let floor = 0;
+    for (const row of this.ctx.storage.sql.exec(`SELECT record FROM bundles`).toArray()) floor = Math.max(floor, (JSON.parse(row.record as string) as Deployed).minimumBuild ?? 0);
+    if (floor && !((record.build ?? 0) >= floor)) return { retired: floor };
+    return { record, code: new TextDecoder().decode(code) };
   }
 
   /** The app server's secrets (workers/cloud/secrets.ts) and their revision, which names the loaded code. */
@@ -907,16 +947,19 @@ export class AppStore extends DurableObject<Env> {
    * now) and stores it by the SHA-512 of its inner .wbn. Storing changes no
    * instance: each instance decides on its own upgrades (AppRunner).
    */
-  async put(bytes: Uint8Array, did: string, { frontendOnly = false }: { frontendOnly?: boolean } = {}): Promise<Deployed> {
-    return this.#keep(await verifyDeploy(bytes, undefined, { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly }), did, bytes);
+  async put(bytes: Uint8Array, did: string, { frontendOnly = false, list = false }: { frontendOnly?: boolean; list?: boolean } = {}): Promise<Deployed> {
+    return this.#keep(await verifyDeploy(bytes, undefined, { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly }), did, bytes, list);
   }
 
   /**
-   * Stores a verified bundle: its bytes in chunks, or, for one sent in parts, the size of its object in R2. Either way
-   * it goes to BUNDLES first, so a recorded bundle is always served there.
+   * Stores a verified bundle: into BUNDLES, where it is served, before it is recorded, so a recorded bundle is always
+   * there. Kept here: its record and its backend's code. `swbn` is its bytes, or, for one sent in parts, the size of
+   * its object staged in BLOBS. With `list` (an App Store upload), one the feed would refuse is refused before anything
+   * is kept.
    */
-  async #keep(result: Omit<DeployResult, "swbn">, did: string, swbn: Uint8Array | number): Promise<Deployed> {
+  async #keep(result: Omit<DeployResult, "swbn">, did: string, swbn: Uint8Array | number, list = false): Promise<Deployed> {
     if (result.record.did !== did) throw new DeployError(`This bundle is ${result.record.did}, not ${did}.`, "wrong-app");
+    if (list) this.#listable({ build: result.record.build, hash: result.record.bundleHash });
     const existing = this.get(result.record.bundleHash);
     if (existing) return existing;
     if (this.#full()) await this.#makeRoom(did);
@@ -931,8 +974,6 @@ export class AppStore extends DurableObject<Env> {
     const { record } = result;
     this.#write(record.bundleHash, "code", new TextEncoder().encode(result.code));
     if (result.serverCode !== undefined) this.#write(record.bundleHash, "server", new TextEncoder().encode(result.serverCode));
-    if (typeof swbn === "number") this.ctx.storage.sql.exec(`INSERT OR REPLACE INTO chunks (hash, kind, idx, data) VALUES (?, 'r2', 0, ?)`, record.bundleHash, swbn);
-    else this.#write(record.bundleHash, "swbn", swbn);
     this.ctx.storage.sql.exec(
       `INSERT INTO bundles (hash, version, record, created) VALUES (?, ?, ?, ?)`,
       record.bundleHash,
@@ -947,7 +988,7 @@ export class AppStore extends DurableObject<Env> {
   /** Puts a verified bundle in BUNDLES: its bytes, or, for one sent in parts, its object in BLOBS as a stream. */
   async #publish(did: string, hash: string, swbn: Uint8Array | number) {
     const bundles = this.env.BUNDLES;
-    if (!bundles) return;
+    if (!bundles) throw new DeployError("This host keeps no bundles.", "host-limit", 409);
     if (typeof swbn !== "number") {
       await bundles.put(bundleObject(did, hash), swbn, { httpMetadata: BUNDLE_HTTP });
       return;
@@ -958,49 +999,7 @@ export class AppStore extends DurableObject<Env> {
   }
 
   /**
-   * Copies every bundle this store keeps into BUNDLES that isn't there yet (bundles kept before BUNDLES): from its
-   * chunks, or from its object in BLOBS. Reads nothing else and deletes nothing. What it found, for the migration.
-   */
-  async moveBundles(): Promise<{ did?: string; bundles: number; copied: number; present: number; missing: { hash: string; why: string }[]; bytes: number }> {
-    const out = { did: this.ctx.storage.kv.get<string>("did"), bundles: 0, copied: 0, present: 0, missing: [] as { hash: string; why: string }[], bytes: 0 };
-    const bundles = this.env.BUNDLES;
-    if (!bundles) throw new Error("No BUNDLES bucket.");
-    for (const row of this.ctx.storage.sql.exec(`SELECT hash, record FROM bundles`).toArray()) {
-      const hash = row.hash as string;
-      const did = (JSON.parse(row.record as string) as Deployed).did;
-      out.bundles++;
-      out.did ??= did;
-      if (await bundles.head(bundleObject(did, hash))) {
-        out.present++;
-        continue;
-      }
-      const big = this.#inR2(hash);
-      if (big === undefined && this.#size(hash, "swbn") === undefined) {
-        out.missing.push({ hash, why: "no bytes kept" });
-        continue;
-      }
-      try {
-        await this.#publish(did, hash, big ?? this.#read(hash, "swbn")!);
-      } catch (e) {
-        out.missing.push({ hash, why: `${big === undefined ? "chunks" : "parts"}: ${e instanceof Error ? e.message : String(e)}` });
-        continue;
-      }
-      out.copied++;
-      out.bytes += big ?? this.#size(hash, "swbn")!;
-    }
-    log("bundles-moved", { app: out.did ?? "", ...out, missing: out.missing.length });
-    return out;
-  }
-
-  /** The size of a bundle whose bytes are in R2 (one sent in parts); undefined for one in chunks. */
-  #inR2(hash: string): number | undefined {
-    const row = this.ctx.storage.sql.exec(`SELECT data FROM chunks WHERE hash = ? AND kind = 'r2'`, hash).toArray()[0];
-    return row ? Number(row.data) : undefined;
-  }
-
-  /**
-   * A bundle over 32 MB comes in parts, an R2 multipart upload, and is never held whole (docs/backend.md, "Bundles in
-   * parts"). This starts one, from the bundle's first bytes: its integrity block, which must be signed by a key the
+   * A bundle over 32 MB comes in parts, an R2 multipart upload, and is never held whole. This starts one, from the bundle's first bytes: its integrity block, which must be signed by a key the
    * DID lists now. So only the publisher's signature starts an upload, as it is the only credential of a whole one.
    * No `upload` in the answer: the store holds this bundle already.
    *
@@ -1026,10 +1025,7 @@ export class AppStore extends DurableObject<Env> {
     );
     if (checked.did !== did) throw new DeployError(`This bundle is ${checked.did}, not ${did}.`, "wrong-app");
     if (this.get(checked.hash)) return { hash: checked.hash, partBytes: BUNDLE_PART_BYTES };
-    const live = this.published()[0]?.build ?? 0;
-    if (!by && !(checked.build !== undefined && checked.build > live)) {
-      throw new DeployError(checked.build === undefined ? "An App Store build needs appos.build in its manifest." : `Build ${checked.build} isn't newer than build ${live}, the live one.`, "not-newer", 409);
-    }
+    if (!by) this.#listable(checked);
     const mine = (u: OpenUpload) => u.by === by;
     await this.#endUploads((u) => (mine(u) && u.hash === checked.hash) || uploadEnds(u) <= now);
     // Nothing awaits between this check and the upload's write below but the create, after which it is checked again.
@@ -1087,13 +1083,15 @@ export class AppStore extends DurableObject<Env> {
    * recorded bundle is served; one that fails is deleted. An object is written only here, under #checking and with no
    * record, so a stored bundle is never replaced.
    */
-  async putParts(did: string, hash: string, uploadId: string | undefined, etags: string[], { frontendOnly = false }: { frontendOnly?: boolean } = {}): Promise<Deployed> {
+  async putParts(did: string, hash: string, uploadId: string | undefined, etags: string[], { frontendOnly = false, list = false, proven }: { frontendOnly?: boolean; list?: boolean; proven?: () => Promise<boolean> } = {}): Promise<Deployed> {
     const bucket = this.env.BLOBS;
     if (!bucket) throw new DeployError("This host takes bundles of at most 32 MB.", "host-limit", 409);
     const key = bundleKey(did, hash);
     const existing = this.get(hash);
     if (existing) {
       if (uploadId) await bucket.resumeMultipartUpload(key, uploadId).abort().catch(() => {});
+      // A stored build is listed only by its publisher: any signed build is stored by hash, and public once it is.
+      if (list && !(await proven?.())) throw new DeployError("Sign the upload with the app's key, now (pnpm app publish does).", "no-proof", 403);
       return existing;
     }
     if (!uploadId || !this.partOpen(hash, uploadId, etags.length)) throw new DeployError("That upload isn't open: start it again.", "no-upload", 404);
@@ -1126,10 +1124,11 @@ export class AppStore extends DurableObject<Env> {
           { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly },
         );
         if (result.record.bundleHash !== hash) throw new DeployError("This is not the bundle the upload was started for.", "verify");
-        return await this.#keep(result, did, size);
+        return await this.#keep(result, did, size, list);
       } finally {
-        // Not recorded (it failed a check, or the same bundle came whole meanwhile): nothing serves the object.
-        if (this.#inR2(hash) === undefined) await bucket.delete(key).catch(() => {});
+        // Copied to BUNDLES once verified, or not recorded (it failed a check, or the same bundle came whole meanwhile):
+        // either way nothing reads the staged object again.
+        await bucket.delete(key).catch(() => {});
       }
     } finally {
       this.#checking.delete(hash);
@@ -1145,26 +1144,119 @@ export class AppStore extends DurableObject<Env> {
     return this.ctx.storage.kv.get<Upload[]>("store-feed") ?? [];
   }
 
+  // Only the catalog instance uses these. A cold index asks each listed store once. A publish/removal invalidates
+  // just its own row, including a read that was still in flight. A missed invalidation expires on its own.
+  #readingHeads = new Map<string, Promise<void>>();
+
+  async catalogHeads(dids: string[]): Promise<Record<string, Upload>> {
+    const kv = this.ctx.storage.kv;
+    const out: Record<string, Upload> = {};
+    await Promise.all(dids.map(async (did) => {
+      const key = "head:" + did;
+      const cached = kv.get<{ at: number; head?: Upload }>(key);
+      if (cached && Date.now() - cached.at < CATALOG_MAX_AGE) {
+        if (cached.head) out[did] = cached.head;
+        return;
+      }
+      let read = this.#readingHeads.get(did);
+      if (!read) {
+        const feed: Promise<Upload[]> = this.ctx.exports.AppStore.getByName(did).published();
+        read = feed.then((feed) => {
+          if (this.#readingHeads.get(did) === read) kv.put(key, { at: Date.now(), head: feed[0] });
+        }).finally(() => {
+          if (this.#readingHeads.get(did) === read) this.#readingHeads.delete(did);
+        });
+        this.#readingHeads.set(did, read);
+      }
+      // If an app is unavailable its Open can use its ordinary feed.
+      try { await read; } catch { return; }
+      const head = kv.get<{ head?: Upload }>(key)?.head;
+      if (head) out[did] = head;
+    }));
+    return out;
+  }
+
+  forgetHead(did: string) {
+    this.#readingHeads.delete(did);
+    this.ctx.storage.kv.delete("head:" + did);
+  }
+
+  #feedChanged(did: string) {
+    this.ctx.waitUntil(this.ctx.exports.AppStore.getByName(STORE_CATALOG).forgetHead(did));
+  }
+
   /**
    * An App Store upload: a signed bundle (put() checks it against the DID's keys) with a build above the last upload,
    * with a backend or without (every app is released this way: `pnpm app publish`). The same bundle as the last upload
    * again is a retry and answers the same. The feed keeps the newest STORE_FEED_KEPT.
    */
   async publish(bytes: Uint8Array, did: string): Promise<Upload> {
-    return this.#list(await this.put(bytes, did, { frontendOnly: true }), did);
+    return this.#list(await this.put(bytes, did, { frontendOnly: true, list: true }), did);
+  }
+
+  /**
+   * Throws unless the feed takes this build: it has one, above the live build's, or it is the live build again (a retry).
+   * After a removal, above the last build it listed: installed copies never go down a build.
+   */
+  #listable({ build, hash }: { build?: number; hash: string }): number {
+    if (build === undefined) throw new DeployError("An App Store build needs appos.build in its manifest.", "no-build");
+    const head = this.published()[0];
+    const live = Math.max(head?.build ?? 0, this.ctx.storage.kv.get<number>("store-floor") ?? 0);
+    if (head?.hash !== hash && build <= live) throw new DeployError(`Build ${build} isn't newer than build ${live}, the live one.`, "not-newer", 409);
+    return build;
   }
 
   /** Puts a stored build at the head of the App Store's feed. */
   #list(record: Deployed, did: string): Upload {
-    if (record.build === undefined) throw new DeployError("An App Store build needs appos.build in its manifest.", "no-build");
     const feed = this.published();
-    const upload = { version: record.version, build: record.build, hash: record.bundleHash };
+    const upload = { version: record.version, build: this.#listable({ build: record.build, hash: record.bundleHash }), hash: record.bundleHash };
     if (feed[0]?.hash === upload.hash) return feed[0];
-    const live = feed[0]?.build ?? 0;
-    if (upload.build <= live) throw new DeployError(`Build ${upload.build} isn't newer than build ${live}, the live one.`, "not-newer", 409);
     this.ctx.storage.kv.put("store-feed", [upload, ...feed].slice(0, STORE_FEED_KEPT));
+    this.#feedChanged(did);
     log("store-published", { app: did, build: upload.build, hash: upload.hash.slice(0, 16) });
     return upload;
+  }
+
+  /**
+   * Takes the app out of the App Store (DELETE /store/<DID>): its feed, and every build it holds with its bytes. Its
+   * publisher asks: `key` (ed25519:<base64url>), one the DID's document lists now, signed removalProof(did, at) as
+   * `signature`, within PROOF_MS. So an app is removed before its DID document goes. Refused while the app has files:
+   * their LiveWorkers run its builds.
+   */
+  async remove(did: string, key: string, at: number, signature: Uint8Array): Promise<{ removed: number } | { error: string; message: string; status: number }> {
+    const sql = this.ctx.storage.sql;
+    const records = sql.exec(`SELECT record FROM bundles`).toArray().map((r) => JSON.parse(r.record as string) as Deployed);
+    let raw: Uint8Array | undefined;
+    try {
+      raw = key.startsWith("ed25519:") ? fromBase64(key.slice(8)) : undefined;
+    } catch {
+      /* not a key */
+    }
+    const ok =
+      raw?.length === 32 &&
+      signature.length === 64 &&
+      Math.abs(Date.now() - at) <= PROOF_MS &&
+      (await crypto.subtle.verify("Ed25519", await crypto.subtle.importKey("raw", raw as BufferSource, "Ed25519", false, ["verify"]), signature as BufferSource, new TextEncoder().encode(removalProof(did, at))));
+    if (!ok) return { error: "no-proof", message: "Sign the removal, now, with a key the app's DID lists.", status: 403 };
+    // The DID's keys as its document lists them now, as for a publish; never keys seen on stored builds, which anyone's
+    // upload can bring, and no cached list when the document doesn't answer.
+    try {
+      await checkIdentity(did, [key], await labelForId(did), { fetcher: didFetcher(this.env, this.ctx.exports) });
+    } catch (e) {
+      return { error: "no-proof", message: e instanceof Error ? e.message : String(e), status: 403 };
+    }
+    if ((sql.exec(`SELECT count(*) AS n FROM rooms`).one().n as number) > 0) return { error: "in-use", message: "This app has files in the cloud, whose LiveWorkers run its builds.", status: 409 };
+    const head = this.published()[0];
+    if (head?.build !== undefined) this.ctx.storage.kv.put("store-floor", Math.max(head.build, this.ctx.storage.kv.get<number>("store-floor") ?? 0));
+    this.ctx.storage.kv.delete("store-feed");
+    this.#feedChanged(did);
+    for (const { bundleHash: hash } of records) {
+      await this.env.BUNDLES?.delete(bundleObject(did, hash));
+      sql.exec(`DELETE FROM chunks WHERE hash = ?`, hash);
+      sql.exec(`DELETE FROM bundles WHERE hash = ?`, hash);
+    }
+    log("store-removed", { app: did, n: records.length });
+    return { removed: records.length };
   }
 
   /**
@@ -1204,7 +1296,6 @@ export class AppStore extends DurableObject<Env> {
     const old = bundles.slice(0, Math.max(0, bundles.length - BUNDLES_KEPT_NEWEST)).filter((b) => !inUse.has(b.hash));
     const go = old.slice(0, Math.max(0, bundles.length - BUNDLES_AFTER_PRUNE));
     for (const b of go) {
-      if (this.#inR2(b.hash) !== undefined) await this.env.BLOBS?.delete(bundleKey(did, b.hash));
       await this.env.BUNDLES?.delete(bundleObject(did, b.hash));
       sql.exec(`DELETE FROM chunks WHERE hash = ?`, b.hash);
       sql.exec(`DELETE FROM bundles WHERE hash = ?`, b.hash);
@@ -1223,56 +1314,34 @@ export class AppStore extends DurableObject<Env> {
       const parts = url.pathname === "/parts";
       const body = parts && hash ? undefined : await readRequestCapped(request, parts ? MAX_HEAD : MAX_BUNDLE_BYTES);
       if (body === undefined && !(parts && hash)) return fail("too-big", parts ? "Send only the bundle's first bytes: its integrity block." : "The bundle is over 32 MB: send it in parts.", 413);
+      const q = url.searchParams;
+      let signature: Uint8Array | undefined;
       try {
-        if (parts && !hash) {
-          const q = url.searchParams;
-          let signature: Uint8Array | undefined;
-          try {
-            signature = Uint8Array.from(atob((q.get("sig") ?? "").replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-          } catch {
-            /* no proof */
-          }
-          const proof = signature?.length ? { at: Number(q.get("at")), signature } : undefined;
-          return json(await this.beginParts(body!, Number(q.get("size")), did, publish ? "" : (q.get("by") ?? ""), proof));
-        }
+        signature = Uint8Array.from(atob((q.get("sig") ?? "").replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      } catch {
+        /* no proof */
+      }
+      const proof = signature?.length ? { at: Number(q.get("at")), signature } : undefined;
+      // Into the App Store, the sender holds a key the DID lists now (partsProof over the bundle's size, within PROOF_MS).
+      const proven = async (size: number) =>
+        !!proof && Math.abs(Date.now() - proof.at) <= PROOF_MS && (await signedByDid(did, partsProof(did, size, proof.at), proof.signature, didFetcher(this.env, this.ctx.exports)));
+      try {
+        if (parts && !hash) return json(await this.beginParts(body!, Number(q.get("size")), did, publish ? "" : (q.get("by") ?? ""), proof));
         let record: Deployed;
         if (parts) {
-          const etags = (await request.json().catch(() => null)) as unknown;
+          const etags = (await jsonBody(request)) as unknown;
           if (!HASH.test(hash!) || !Array.isArray(etags) || etags.some((e) => typeof e !== "string")) return fail("bad-request", "Send the parts' etags, in order.", 400);
-          record = await this.putParts(did, hash!, url.searchParams.get("upload") ?? undefined, etags as string[], { frontendOnly: publish });
-        } else record = await this.put(body!, did, { frontendOnly: publish });
+          record = await this.putParts(did, hash!, q.get("upload") ?? undefined, etags as string[], { frontendOnly: publish, list: publish, proven: () => proven(Number(q.get("size"))) });
+        } else {
+          if (publish && !(await proven(body!.length))) return fail("no-proof", "Sign the upload with the app's key, now (pnpm app publish does).", 403);
+          record = await this.put(body!, did, { frontendOnly: publish, list: publish });
+        }
         if (publish) return json(this.#list(record, did));
         return json({ hash: record.bundleHash, version: record.version, build: record.build });
       } catch (e) {
         if (e instanceof DeployError) return fail(e.code, e.message, e.status);
         return fail("deploy", e instanceof Error ? e.message : String(e), 400);
       }
-    }
-    if (request.method === "GET" && url.pathname === "/swbn") {
-      const hash = url.searchParams.get("hash") ?? "";
-      const record = this.get(hash);
-      const big = record ? this.#inR2(hash) : undefined;
-      const size = record ? (big ?? this.#size(hash, "swbn")) : undefined;
-      if (size === undefined) return fail("not-found", "This cloud has no bundle with that hash.", 404);
-      // Public and by ranges, to any origin: the shell's sandbox opens an app by reading its bundle a range at a
-      // time (workers/dashboard/src/lib/swbn/range.ts), and checks every byte against the bundle's signature.
-      const headers = rangeHeaders(
-        new Headers({
-          "Content-Type": "application/octet-stream",
-          "Content-Disposition": "attachment",
-          "Content-Security-Policy": "default-src 'none'; sandbox",
-          // Content-addressed: the same hash is always the same bytes.
-          "Cache-Control": "public, max-age=31536000, immutable",
-          "X-Content-Type-Options": "nosniff",
-        }),
-      );
-      const range = parseRange(request.headers.get("range"), size);
-      // One sent in parts is in R2: its range, or all of it, as a stream. Never held whole.
-      const object = big !== undefined && range !== "unsatisfiable" ? await this.env.BLOBS?.get(bundleKey(record!.did, hash), range && { range: { offset: range.start, length: range.end - range.start } }) : undefined;
-      if (big !== undefined && range !== "unsatisfiable" && !object) return fail("not-found", "This cloud lost that bundle's bytes.", 404);
-      if (range) return rangeAnswer(range, size, headers, () => (range === "unsatisfiable" ? null : object ? object.body : (this.#readRange(hash, "swbn", range.start, range.end) as BodyInit)));
-      headers.set("Content-Length", String(size));
-      return new Response(object ? object.body : (this.#read(hash, "swbn") as BodyInit), { headers });
     }
     return fail("not-found", "Not found", 404);
   }
@@ -1429,7 +1498,7 @@ export class Directory extends DurableObject<Env> {
   }
 }
 
-// --- Workspace: one person's workspace MCP server (workspace.ts; docs/oauth.md, "Workspace")
+// --- Workspace: one person's workspace MCP server (workspace.ts)
 
 /** A workspace agent as the person's own pages list it: the grant (no secrets) and the files attached to it. */
 export type WorkspaceAgent = ReturnType<AgentGrants["list"]>[number] & { files: Attachment[] };
@@ -1591,17 +1660,24 @@ const REFUSALS: Record<string, (limit?: number | null) => Refusal> = {
   "over-limit": (limit) => ({ status: 429, type: "rate_limit_exceeded", code: "over-limit", message: overLimitMessage(limit ?? null) }),
 };
 
-/** One user's calls for one app: their policy and key, and the spend after. */
-function aiBudget(exports: any, user: string, app: string): CallBudget {
+/**
+ * One user's call for one app: their policy and key, its hold while it runs, and its spend after. `waitUntil` is the
+ * request's: a call the client walked away from ends after its response is gone, and is still charged.
+ */
+function aiBudget(exports: any, user: string, app: string, waitUntil: (p: Promise<unknown>) => void): CallBudget {
   const account = exports.AiAccount.getByName(user);
+  let hold = 0;
   return {
-    async authorize() {
-      const r: { apiKey: string } | { refused: string; limit?: number | null } = await account.begin(app);
+    async authorize(_model, held) {
+      const r: { apiKey: string } | { refused: string; limit?: number | null } = await account.begin(app, held);
       if (!("apiKey" in r)) return REFUSALS[r.refused](r.limit);
+      hold = held;
       return r;
     },
-    async spend(model, usage) {
-      await account.addSpend(app, costMicros(model, usage));
+    async end(micros) {
+      const ended: Promise<void> = account.end(app, hold, micros);
+      waitUntil(ended);
+      await ended;
     },
   };
 }
@@ -1609,7 +1685,7 @@ function aiBudget(exports: any, user: string, app: string): CallBudget {
 // --- What app code may reach
 
 /**
- * globalOutbound for apps that declare a network: https to the hosts it lists, or to any public host ("public").
+ * globalOutbound for app code: https to the hosts its appos.network lists, or to any public host ("public").
  * An app server's (props.ai) also reaches appOS's AI gateway: requests to
  * the Vercel AI Gateway host with appOS's key (workers/cloud/ai.ts).
  */
@@ -1619,7 +1695,7 @@ export class Gateway extends WorkerEntrypoint<Env> {
     const url = new URL(request.url);
     if (ai && isApposGatewayCall(request)) {
       if (!user) return gatewayError(424, "failed_dependency", "appOS's AI gateway serves signed-in users' calls only.");
-      const res = await gatewayResponse(request, aiBudget(this.ctx.exports, user, app));
+      const res = await gatewayResponse(request, aiBudget(this.ctx.exports, user, app, (p) => this.ctx.waitUntil(p)));
       log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
       return res;
     }
@@ -1630,8 +1706,13 @@ export class Gateway extends WorkerEntrypoint<Env> {
       log("egress-blocked", { app, host: url.hostname, why: verdict.reason });
       return new Response(verdict.message, { status: verdict.status });
     }
-    // Redirects come back to the app, whose next fetch passes here again, so each hop is checked.
-    return fetch(new Request(request, { redirect: "manual" }));
+    // Redirects come back to the app, whose next fetch passes here again, so each hop is checked. Only the checked URL,
+    // the method, headers and body go out: never the request's cf options (resolveOverride, cache keys), which would
+    // send it somewhere or keep it in a way the check never saw.
+    const headers = new Headers(request.headers);
+    for (const name of [...headers.keys()]) if (name.startsWith("cf-")) headers.delete(name);
+    const body = request.method === "GET" || request.method === "HEAD" ? undefined : request.body;
+    return fetch(url, { method: request.method, headers, body, redirect: "manual" });
   }
 }
 
@@ -1705,27 +1786,30 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
 
 // --- AppRunner: the supervisor of one instance
 
+/** What a file's grant store answers an agent's token request (AppRunner platformAgentRedeem, platformAgentRefresh). */
+type AgentTokens = { user: string; role: Role; via: OAuthVia; resource: string; refresh: string };
+
 /** What AppEntry tells the supervisor about a request it verified. */
-export interface Call {
+interface Call {
   app: string;
-  label: string;
   user: string;
   /** Its call may also be "_create": AppEntry's, never a client path. */
   target: InstanceTarget;
   client: { version?: string; build?: number; hash?: string };
   /** The caller's name and avatar, from their app token. */
   profile?: Profile;
-  /** "cli": the token was minted for a CLI (no bundle of its own; the running build serves it). An agent's file token says how it came. */
-  via?: OAuthVia;
-  /** A request from the open web: no user, no token (AppEntry #atAddress; docs/backend.md, "Open to the web"). */
+  /** "cli": the token was minted for a CLI (no bundle of its own; the running build serves it). */
+  via?: "cli";
+  /** A request from the open web: no user, no token (AppEntry #atAddress). */
   open?: true;
   /**
-   * A GET or HEAD at a signed URL (AppEntry #atAddress; docs/backend.md, "Signed URLs"): no user, no token; the
-   * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends.
+   * A GET or HEAD at a signed URL (AppEntry #atAddress): no user, no token; the
+   * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends;
+   * `grant`, the open-web grant it was signed under (its `at`), which must still be the file's.
    */
-  signed?: { exp: number };
+  signed?: { exp: number; grant: number };
   /**
-   * An agent's file token at the file's address (AppEntry #atAddress, docs/oauth.md): the grant it came from, and its
+   * An agent's file token at the file's address (AppEntry #atAddress): the grant it came from, and its
    * aud. `gitPush`: git's push at the repository (POST …/<name>.git/git-receive-pack), whose body may be as large as
    * the build declares for git. `workspace`: the workspace's forward for that workspace grant (AppEntry #asWorkspace),
    * through the grant it linked here; `resource` is then the workspace's.
@@ -1739,7 +1823,6 @@ interface Meta {
   /** The LiveWorker's key. */
   name: string;
   owner: string;
-  created: number;
   /** In Trash since then (the owner deleted it). */
   deleted?: number;
 }
@@ -1749,13 +1832,8 @@ interface Pending {
   version: string;
   build?: number;
   by: string;
-  at: number;
   denied?: boolean;
 }
-
-type Gate =
-  | { ok: true }
-  | { ok: false; response: Response };
 
 export class AppRunner extends DurableObject<Env> {
   #facetHash?: string;
@@ -1773,9 +1851,9 @@ export class AppRunner extends DurableObject<Env> {
    * env.appos.connections' link to the person a request runs for: a random ticket per request into the facet, for a
    * build that declares appos.connections, kept here only while that request runs (and never past CALLER_TICKET_MS).
    * The facet names the ticket, never a user, so app code can't use a connection as anyone but the person it is
-   * serving now.
+   * serving now. `role` is the request's: an agent's is the capped one #handle sends as x-appos-roles.
    */
-  #callerTickets = new Map<string, { user: string; exp: number }>();
+  #callerTickets = new Map<string, { user: string; role: Role; exp: number }>();
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
   /** The running build's onUpgrade while it runs: every call into the facet waits for it (#upgraded). */
@@ -1803,7 +1881,8 @@ export class AppRunner extends DurableObject<Env> {
     return this.#kv.get<Meta>("meta");
   }
   #running() {
-    return this.#kv.get<Deployed>("running");
+    const running = this.#kv.get<Deployed>("running");
+    return running && storedDeployed(running);
   }
   /** The owner and every grant. */
   #grants(): Grants {
@@ -1812,9 +1891,6 @@ export class AppRunner extends DurableObject<Env> {
   }
   #setGrants(g: Grants) {
     this.#kv.put("grants", g.grants);
-  }
-  #members() {
-    return Object.keys(this.#grants().grants);
   }
   #store(app: string) {
     return this.ctx.exports.AppStore.getByName(app);
@@ -1850,7 +1926,7 @@ export class AppRunner extends DurableObject<Env> {
     const answer = call.open || call.signed ? res : withRole(res, call.agent ? null : this.#roleNow(call.user));
     log("request", {
       app: call.app,
-      kind: call.target.kind,
+      kind: call.open ? "open-web" : call.signed ? "signed" : call.target.kind,
       class: call.target.className,
       call: call.target.call ?? "fetch",
       status: res.status,
@@ -1876,7 +1952,7 @@ export class AppRunner extends DurableObject<Env> {
       if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash: call.client.hash ?? "" });
       const ok = await store.claimLiveWorker(target.className, target.name, user);
       if (!ok) return fail("quota", `You can own at most ${LIMITS.liveWorkersPerUser} live files in this app.`, 429);
-      meta = { app: call.app, className: target.className, name: target.name, owner: user, created: Date.now() };
+      meta = { app: call.app, className: target.className, name: target.name, owner: user };
       this.#kv.put("meta", meta);
       this.#kv.put("running", record);
       log("instance-started", { app: call.app, version: record.version });
@@ -1885,7 +1961,7 @@ export class AppRunner extends DurableObject<Env> {
     const isOwner = meta.owner === user;
     let roles = rolesOf(this.#grants(), user);
     const isMember = roles.length > 0;
-    // An agent's file token (docs/oauth.md): its grant must still live here, for its person and client, for the very
+    // An agent's file token: its grant must still live here, for its person and client, for the very
     // resource the token names, and its person must still hold a role (no role: the grant is revoked, and what it has
     // open closes). It reaches the app's fetch() only, with the lowest of the grant's role, the person's role now and
     // the token's, and as the grant says it came (via), never as a header or the token says.
@@ -1908,19 +1984,30 @@ export class AppRunner extends DurableObject<Env> {
     }
 
     if (target.call === "_create") {
-      return json({ id: liveWorkerId({ host: "cloud", name: meta.className, key: meta.name }), name: meta.className, role: "owner" }, 201);
+      return json({ id: this.#id(meta), name: meta.className, role: "owner" }, 201);
     }
-    // In Trash: only its owner reaches it, to restore it or delete it now.
+    // In Trash: only its owner reaches it, to restore it or delete it now, or to delete it again when the first
+    // _delete failed at AppStore or the Drive (#trashCall).
     const trashCall = target.call === "_delete" || target.call === "_restore" || target.call === "_purge";
     // A CLI (an agent on its person's device login) moves a file to Trash and back; deleting it for good is the
     // person's own act, in appOS (Simon, 2026-12-11: "deletions should go through after, say, 30 days in trash").
     if (target.call === "_purge" && call.via === "cli") return fail("shell-only", "Only appOS itself deletes a file for good. Trash keeps it 30 days, then deletes it.", 403);
-    if (meta.deleted !== undefined && !(isOwner && trashCall && target.call !== "_delete")) {
+    if (meta.deleted !== undefined && !(isOwner && trashCall)) {
       return fail("no-actor", "This file was deleted.", 404);
     }
     if (trashCall) return this.#trashCall(request, meta, target.call!, isOwner);
     if (target.call === "_join") return this.#join(request, user, isMember);
-    if (!isMember) return fail("not-member", "You are not a member of this live file. Ask for a share link.", 403);
+    if (!isMember) {
+      // Leaving again: a leave whose index call failed (#setRole) sends it again, so the file leaves their lists.
+      if (target.call === "_members" && request.method === "DELETE") {
+        const body = (await jsonBody(request)) as { user?: unknown } | null | undefined;
+        if (body?.user === user) {
+          await this.#store(meta.app).setGrant(meta.className, meta.name, user, null);
+          return json({ left: true });
+        }
+      }
+      return fail("not-member", "You are not a member of this live file. Ask for a share link.", 403);
+    }
     this.#seen(user, call.profile);
 
     switch (target.call) {
@@ -1956,12 +2043,12 @@ export class AppRunner extends DurableObject<Env> {
 
     // Any request (a CLI's too) that finds the LiveWorker behind its feed moves it first.
     await this.#followFeeds(call.app);
-    const gate = await this.#gate(call, meta, isOwner);
-    if (!gate.ok) return gate.response;
+    const refused = await this.#gate(call, meta, isOwner);
+    if (refused) return refused;
     if (!this.#running()!.backend?.classes.includes(meta.className)) {
       return fail("no-class", `This app's backend has no class ${meta.className}.`, 404);
     }
-    // The file's MCP server (appos.mcp; docs/backend.md, "MCP"): /mcp is the platform's. The runtime hands it to the
+    // The file's MCP server (appos.mcp): /mcp is the platform's. The runtime hands it to the
     // class's onMcp(request), and only for a build that declares it; GET /agent says where it is.
     // Every spelling of that first segment, and what is under it, is the platform's too: only /mcp itself, in a
     // build that declares it, goes on; nothing reaches fetch() there.
@@ -1980,11 +2067,12 @@ export class AppRunner extends DurableObject<Env> {
     const via = agent ? agent.via : call.via;
     if (request.method !== "GET" && request.method !== "HEAD") await this.#measure();
     if (target.call === "_rpc") {
-      const body = (await request.json().catch(() => null)) as { method?: unknown; args?: unknown } | null;
+      const body = (await jsonBody(request)) as { method?: unknown; args?: unknown } | null | undefined;
+      if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
       if (!body || typeof body.method !== "string") return fail("bad-rpc", "Send { method, args }.", 400);
       try {
         await this.#changesFirst();
-        const ticket = this.#callerTicket(user);
+        const ticket = this.#callerTicket(user, roles[0]!);
         const result = await this.#withFacet((facet) =>
           facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }),
         ).finally(() => ticket && this.#callerTickets.delete(ticket));
@@ -1993,7 +2081,7 @@ export class AppRunner extends DurableObject<Env> {
       } catch (e) {
         if (e instanceof UpgradeFailed || isCodeReset(e)) throw e;
         const message = e instanceof Error ? e.message : String(e);
-        // A write over the storage quota (runtime.ts capStorage) keeps the platform's code.
+        // A write over the storage quota (runtime.ts sealCtx) keeps the platform's code.
         if (message.startsWith("storage-full: ")) return fail("storage-full", message.slice("storage-full: ".length), 507);
         return fail("rpc-error", message, 400);
       }
@@ -2010,10 +2098,10 @@ export class AppRunner extends DurableObject<Env> {
     // An agent's grant: its WebSockets are tagged with it, so revoking it closes them (runtime.ts).
     if (agent) headers.set("x-appos-grant", agent.id);
     else headers.delete("x-appos-grant");
-    // Only a personal host's sign-in names an agent (x-appos-agent, docs/host-contract.md "People"); the cloud's never does.
+    // Only a personal host's sign-in names an agent (x-appos-agent); the cloud's never does.
     headers.delete("x-appos-agent");
     // env.appos.connections' ticket for this request (#callerTicket), for a build that declares appos.connections.
-    const ticket = this.#callerTicket(user);
+    const ticket = this.#callerTicket(user, roles[0]!);
     if (ticket) headers.set("x-appos-ticket", ticket);
     else headers.delete("x-appos-ticket");
     // An agent's git push (AppEntry #asAgent) streams in up to the limit the build declares for git
@@ -2054,7 +2142,8 @@ export class AppRunner extends DurableObject<Env> {
       return tooBig(pushLimit!);
     }
     if (write) this.#noteChange();
-    // An agent's event stream ends when its token does (its WebSockets: docs/oauth.md, "At a file's address").
+    // An agent's event stream ends when its token does. Its WebSockets stay open past the token, and close when the
+    // grant is revoked (#agentGone) or the person's access changes (#closeConnections).
     return this.#track(agent ? [user, `grant:${agent.id}`] : [user], res, agent && call.agent ? call.agent.exp * 1000 : undefined);
   }
 
@@ -2064,10 +2153,14 @@ export class AppRunner extends DurableObject<Env> {
     if (!isOwner) return fail("forbidden", "Only the file's owner can delete it.", 403);
     const store = this.#store(meta.app);
     if (call === "_delete") {
-      const body = (await request.json().catch(() => null)) as { title?: unknown } | null;
+      const body = (await jsonBody(request)) as { title?: unknown } | null;
       const title = typeof body?.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : null;
-      const deleted = Date.now();
-      this.#kv.put("meta", { ...meta, deleted });
+      // Again on a file in Trash: the index calls again, for a first try that failed after the runner had it deleted.
+      const deleted = meta.deleted ?? Date.now();
+      if (meta.deleted === undefined) this.#kv.put("meta", { ...meta, deleted });
+      // Trash closes it to the web, as closing does: restored, it is closed, its webhook URL and signed URLs gone.
+      this.#kv.delete("open-web");
+      this.#kv.delete("hook");
       // Its live connections end with it.
       this.#stopFacet();
       await store.trash(meta.app, meta.className, meta.name, meta.owner, title, deleted);
@@ -2093,6 +2186,14 @@ export class AppRunner extends DurableObject<Env> {
   /** Its owner's file tree (drive.ts), which names and places it. */
   #drive(meta: Meta) {
     return this.ctx.exports.Drive.getByName(meta.owner);
+  }
+
+  /** The file's entry in its owner's Drive (its name and path); null when it has none or the Drive doesn't answer. */
+  async #named(meta: Meta): Promise<(DriveFile & { path?: string[] }) | null> {
+    const [named]: ((DriveFile & { path?: string[] }) | null)[] = await this.#drive(meta)
+      .names([{ app: meta.app, id: this.#id(meta) }])
+      .catch(() => [null]);
+    return named ?? null;
   }
 
   #id(meta: Meta) {
@@ -2147,8 +2248,9 @@ export class AppRunner extends DurableObject<Env> {
     const pending = this.#pending();
     const isOwner = meta.owner === user;
     const g = this.#grants();
+    const address = await this.#addressOf(meta);
     return {
-      id: liveWorkerId({ host: "cloud", name: meta.className, key: meta.name }),
+      id: this.#id(meta),
       className: meta.className,
       owner: meta.owner,
       isOwner,
@@ -2157,9 +2259,9 @@ export class AppRunner extends DurableObject<Env> {
       roles: rolesOf(g, user),
       grants: isOwner ? g.grants : undefined,
       // Open to the web: its address, for the app to show its members.
-      openWeb: await this.#openWebState(meta),
-      // Its address, for whoever may open it: what an agent or a CLI names it by (docs/oauth.md). None while it has none.
-      ...(await this.#addressOf(meta).then((address) => (address ? { address } : {}))),
+      openWeb: await this.#openWebState(meta, { address }),
+      // Its address, for whoever may open it: what an agent or a CLI names it by. None while it has none.
+      ...(address ? { address } : {}),
       // Room for its blobs, and the most this host gives (appOS's prompt asks for more within it).
       storage: await this.#storageState(),
       running: running && { version: running.version, build: running.build, hash: running.bundleHash },
@@ -2176,74 +2278,64 @@ export class AppRunner extends DurableObject<Env> {
   // --- Version gate and upgrades
 
   /**
-   * Decides which backend version serves this client (docs/backend.md,
-   * "Versions"): the build that made the instance runs it (one that never ran starts on the first client's); a newer
+   * Decides which backend version serves this client: the build that made the instance runs it (one that never ran starts on the first client's); a newer
    * client upgrades it only if the running version's own feed lists that
-   * version, or the owner approves (a user's own instance: implicitly).
+   * version, or the owner approves (a user's own instance: implicitly). Answers the refusal; nothing lets it through.
    */
-  async #gate(call: Call, meta: Meta, isOwner: boolean): Promise<Gate> {
+  async #gate(call: Call, meta: Meta, isOwner: boolean): Promise<Response | undefined> {
     const { version, build, hash } = call.client;
     const client: Release = { version, build };
     // A CLI carries no bundle: the build the LiveWorker runs serves it, and it never starts one (#followFeeds may have moved it to its feed's newest).
     if ((call.via === "cli" || call.agent) && !hash) {
-      if (this.#running()) return { ok: true };
-      return { ok: false, response: fail("not-started", "Open this file in appOS once; a CLI can't start its LiveWorker.", 409) };
+      if (this.#running()) return;
+      return fail("not-started", "Open this file in appOS once; a CLI can't start its LiveWorker.", 409);
     }
     if (!version || !hash) {
-      return { ok: false, response: fail("client-version", "Send x-appos-client-version and x-appos-client-hash.", 400) };
+      return fail("client-version", "Send x-appos-client-version and x-appos-client-hash.", 400);
     }
     let running = this.#running();
     const store = this.#store(call.app);
     if (!running) {
       const record: Deployed | null = await store.get(hash);
       if (!record) {
-        return { ok: false, response: fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash }) };
+        return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
       }
       this.#kv.put("running", record);
       log("instance-started", { app: call.app, version: record.version });
-      return { ok: true };
+      return;
     }
     if (hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
-      const pending = this.#pending();
       const upgraded =
         (await this.#upgradeFromFeed(running, client, hash).catch((e) => {
           log("feed-error", { app: call.app, message: e instanceof Error ? e.message : String(e) });
           return false;
         })) ||
-        // The owner's own newer client is the owner's approval.
-        (isOwner && (await this.#upgradeTo(hash, "owner")));
+        // The owner's own newer client is the owner's approval (a DID document that can't be read: asked again next time).
+        (isOwner && (await this.#upgradeTo(hash, "owner").catch((e) => {
+          if (e instanceof IdentityOffline) return false;
+          throw e;
+        })));
       // Another request may have upgraded the LiveWorker while this one waited: re-read before asking anyone.
       running = this.#running()!;
+      const pending = this.#pending();
       if (!upgraded && hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
         if (!pending || pending.hash !== hash) {
           if (!(await store.get(hash))) {
-            return { ok: false, response: fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash }) };
+            return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
           }
-          this.#kv.put("pending", { hash, version, build, by: call.user, at: Date.now() } satisfies Pending);
+          this.#kv.put("pending", { hash, version, build, by: call.user } satisfies Pending);
         }
         const now = this.#kv.get<Pending>("pending")!;
         const runs = releaseLabel(releaseOf(running));
         const wants = releaseLabel(client);
-        return {
-          ok: false,
-          response: fail(
-            now.denied ? "upgrade-denied" : "upgrade-pending",
-            now.denied
-              ? `This live file runs ${runs}; its owner declined ${wants}.`
-              : `This live file runs ${runs}; its owner must approve ${wants}.`,
-            409,
-            {
-              running: running.version,
-              runningBuild: running.build,
-              requested: version,
-              requestedBuild: build,
-              canApprove: isOwner,
-            },
-          ),
-        };
+        return fail(
+          now.denied ? "upgrade-denied" : "upgrade-pending",
+          now.denied ? `This live file runs ${runs}; its owner declined ${wants}.` : `This live file runs ${runs}; its owner must approve ${wants}.`,
+          409,
+          { running: running.version, runningBuild: running.build, requested: version, requestedBuild: build, canApprove: isOwner },
+        );
       }
     }
-    return { ok: true };
   }
 
   /**
@@ -2349,16 +2441,16 @@ export class AppRunner extends DurableObject<Env> {
     }
   }
 
-  /**
-   * The app's store saw a new build in a feed (AppStore.#pollFeeds): moves
-   * to the newest one this LiveWorker's own trusted feeds list, if any. Throws
-   * when a feed can't be read (the store asks again).
-   */
   /** The bundles this LiveWorker runs or waits on its owner to approve: the app's store never prunes them (AppStore.#makeRoom). */
   platformBundlesInUse(): string[] {
     return [this.#running()?.bundleHash, this.#kv.get<Pending>("pending")?.hash].filter((h): h is string => !!h);
   }
 
+  /**
+   * The app's store saw a new build in a feed (AppStore.#pollFeeds): moves
+   * to the newest one this LiveWorker's own trusted feeds list, if any. Throws
+   * when a feed can't be read (the store asks again).
+   */
   async platformFeedCheck(): Promise<"upgraded" | "current" | "idle"> {
     const meta = this.#meta();
     const running = this.#running();
@@ -2371,7 +2463,8 @@ export class AppRunner extends DurableObject<Env> {
    * Switches the instance to a stored bundle: the DID's current keys must
    * include a signer the instance already trusts (pinned, or endorsed by a
    * pinned key), and the version must be higher. Its onUpgrade runs before
-   * the next call into the facet (#upgraded), whichever call that is.
+   * the next call into the facet (#upgraded), whichever call that is. False when refused; throws IdentityOffline when
+   * the DID document can't be read, so no caller counts that as a refusal.
    */
   async #upgradeTo(hash: string, reason: string): Promise<boolean> {
     const running = this.#running()!;
@@ -2383,6 +2476,7 @@ export class AppRunner extends DurableObject<Env> {
         previous: running.identity,
         fetcher: didFetcher(this.env, this.ctx.exports),
       });
+      if (identity.offline) throw new IdentityOffline(`The DID document of ${record.did} could not be read.`);
     } catch (e) {
       if (e instanceof KeysChangedError || e instanceof IdentityError) {
         log("upgrade-refused", { app: record.did, version: record.version, message: e.message });
@@ -2413,13 +2507,18 @@ export class AppRunner extends DurableObject<Env> {
 
   async #upgradeCall(request: Request, meta: Meta, isOwner: boolean): Promise<Response> {
     const pending = this.#pending();
-    if (request.method === "GET") return json((await this.#info(meta, meta.owner)).pending ?? null);
-    if (request.method !== "POST") return fail("method", "GET or POST.", 405);
+    if (request.method !== "POST") return fail("method", "POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the live file's owner can approve updates.", 403);
     if (!pending) return fail("none", "No update is waiting.", 404);
-    const body = (await request.json().catch(() => null)) as { approve?: unknown } | null;
+    const body = (await jsonBody(request)) as { approve?: unknown } | null;
     if (body?.approve === true) {
-      const ok = await this.#upgradeTo(pending.hash, "approved");
+      let ok: boolean;
+      try {
+        ok = await this.#upgradeTo(pending.hash, "approved");
+      } catch (e) {
+        if (e instanceof IdentityOffline) return fail("identity-offline", "The app's identity couldn't be checked just now; try again.", 503);
+        throw e;
+      }
       if (!ok) return fail("upgrade-refused", "That version can't run here: its keys or version don't follow from the running one.", 409);
       return json({ upgraded: true, version: pending.version });
     }
@@ -2457,10 +2556,7 @@ export class AppRunner extends DurableObject<Env> {
           mainModule: "appos.js",
           modules: backendModules(stored.code, running.backend?.classes ?? [], { attachFirst: true, storageBytes: LIMITS.storageBytes }),
           env: {},
-          globalOutbound:
-            running.network === "none"
-              ? null
-              : this.ctx.exports.Gateway({ props: { allow: running.network, app: running.did } }),
+          globalOutbound: this.ctx.exports.Gateway({ props: { allow: running.network, app: running.did } }),
           limits: { cpuMs: LIMITS.cpuMs, subRequests: FACET_BUDGET.subRequests },
           tails: [this.ctx.exports.Tail({ props: { app: running.did } })],
         };
@@ -2599,15 +2695,14 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * Measures the file every 25 writes, for the Files app and the owner's warning. The quota itself is the facet's
-   * (runtime.ts capStorage): over it, only writes that grow the file are refused, so a full file can still be opened
+   * Measures the file on the first write request of each wake and every 25th after (#writes is this instance's), for
+   * the Files app and the owner's warning. The quota itself is the facet's
+   * (runtime.ts sealCtx): over it, only writes that grow the file are refused, so a full file can still be opened
    * and cleaned up (assistant-ui/appOS#69).
    */
   async #measure() {
-    const usage = this.#kv.get<{ size: number }>("usage");
-    if ((!usage || ++this.#writes % 25 === 0) && this.#running()) {
+    if (this.#writes++ % 25 === 0 && this.#running()) {
       const size = Number(await this.#withFacet((facet) => facet.__apposSize()));
-      this.#kv.put("usage", { size });
       // For the Files app: what each file holds (best effort).
       const meta = this.#meta();
       if (meta) await this.#store(meta.app).setSize(meta.className, meta.name, size).catch(() => {});
@@ -2630,7 +2725,7 @@ export class AppRunner extends DurableObject<Env> {
     log("storage-warning", { app: meta.app, className: meta.className, name: meta.name, size, limit: LIMITS.storageBytes });
     await this.ctx.exports.Inbox.getByName(meta.owner).add({
       app: meta.app,
-      instance: liveWorkerId({ host: "cloud", name: meta.className, key: meta.name }),
+      instance: this.#id(meta),
       title: `A live file is ${Math.round(share * 100)}% full`,
       body: `It holds ${mb(size)} MB of its ${mb(LIMITS.storageBytes)} MB. When it's full, it refuses whatever would add to it until something in it is removed.`,
       at: Date.now(),
@@ -2644,6 +2739,13 @@ export class AppRunner extends DurableObject<Env> {
   }
   #vias() {
     return this.#kv.get<Record<string, Via>>("grant-via") ?? {};
+  }
+  /**
+   * Each person the owner removed or lowered: the most a share link gives them back (#join), null for nothing. It
+   * stays until the owner makes them an editor, so a key they read while they had more doesn't undo the owner's change.
+   */
+  #joinCaps() {
+    return this.#kv.get<Record<string, "viewer" | null>>("join-cap") ?? {};
   }
   /** Everyone who ever held a role here, with when they first did: people() answers for them. */
   #ever() {
@@ -2706,7 +2808,7 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** Writes one person's role (null: none), the index for "my files", and what the app is told. */
-  async #setRole(meta: Meta, user: string, role: GrantRole | null, how: { type?: AccessType; via?: string; by: string }) {
+  async #setRole(meta: Meta, user: string, role: GrantRole | null, how: { type?: AccessType; via?: string } = {}) {
     const g = this.#grants();
     const was = g.grants[user];
     const grants = { ...g.grants };
@@ -2715,24 +2817,28 @@ export class AppRunner extends DurableObject<Env> {
     this.#setGrants({ owner: g.owner, grants });
     const vias = this.#vias();
     if (role === null) delete vias[user];
-    else if (!was || how.via) vias[user] = { via: how.via ?? "direct", by: how.by, at: Date.now() };
+    else if (!was || how.via) vias[user] = { via: how.via ?? "direct" };
     this.#kv.put("grant-via", vias);
     if ((role !== null || was) && !this.#ever()[user]) this.#kv.put("ever", { ...this.#ever(), [user]: Date.now() });
+    const rev = this.#bump();
+    const type: AccessType = how.type ?? (role === null ? "revoked" : was ? "role" : "granted");
+    const changed = role !== was || type === "revoked" || type === "left";
+    // The runner's own steps first, so a failing index call below (a retry sends it again) leaves no way in open.
+    if (changed) {
+      // Out: the agents they let in go with them.
+      if (role === null) this.#agents().revokeUser(user);
+      // Out or a new role: their open connections end now, since each was let in under the old one. The page's next
+      // request, a stream's redial too, finds the new role (x-appos-role), and the shell tells the page (appos.onAccess).
+      if (was) await this.#closeConnections(user);
+      this.#queueAccess({ type, user, ...(role ? { role } : {}), ...(was ? { was } : {}), rev, at: Date.now() });
+    }
     await this.#store(meta.app).setGrant(meta.className, meta.name, user, role);
     // No longer an editor: the connections they added for the file come off it now (#connectionsNow checks again
     // on every use).
     if (role !== "editor") await this.#sweepConnections(meta);
     // So the file is in their files on every device from now on (ShellEntry GET /actors), opened or not.
     if (role !== null && !was) await this.ctx.exports.Inbox.getByName(user).noteApp(meta.app);
-    const rev = this.#bump();
-    const type: AccessType = how.type ?? (role === null ? "revoked" : was ? "role" : "granted");
-    if (role === was && type !== "revoked" && type !== "left") return;
-    // Out: the agents they let in go with them (docs/oauth.md).
-    if (role === null) this.#agents().revokeUser(user);
-    // Out or a new role: their open connections end now, since each was let in under the old one. The page's next
-    // request, a stream's redial too, finds the new role (x-appos-role), and the shell tells the page (appos.onAccess).
-    if (was) this.#closeConnections(user);
-    await this.#access({ type, user, ...(role ? { role } : {}), ...(was ? { was } : {}), rev, at: Date.now() });
+    if (changed) await this.#deliverAccess();
   }
 
   async #membersCall(request: Request, meta: Meta, user: string, isOwner: boolean): Promise<Response> {
@@ -2750,10 +2856,10 @@ export class AppRunner extends DurableObject<Env> {
     };
     if (request.method === "GET") return json(view());
     if (request.method !== "POST" && request.method !== "DELETE") return fail("method", "GET, POST or DELETE.", 405);
-    const body = (await request.json().catch(() => null)) as { user?: unknown; role?: unknown } | null;
+    const body = (await jsonBody(request)) as { user?: unknown; role?: unknown } | null;
     // DELETE { user: <self> }: anyone but the owner leaves.
     if (request.method === "DELETE" && !isOwner && body?.user === user) {
-      await this.#setRole(meta, user, null, { type: "left", by: user });
+      await this.#setRole(meta, user, null, { type: "left" });
       return json({ left: true });
     }
     if (!isOwner) return fail("forbidden", "Only the live file's owner can change members.", 403);
@@ -2768,18 +2874,33 @@ export class AppRunner extends DurableObject<Env> {
     }
     const who = (body!.user as string).trim();
     const role = next.grants[who] ?? null;
-    if (role === null && !(who in g.grants)) return json(view());
+    if (role === null && !(who in g.grants)) {
+      // Out already: the index call again, for a removal whose first try failed there (#setRole).
+      await this.#store(meta.app).setGrant(meta.className, meta.name, who, null);
+      return json(view());
+    }
     let rotated: { id: string; key: string; role: GrantRole } | undefined;
     if (role === null) {
-      // The link they came by goes with them; a live one is replaced, so the others it was sent to can still join.
+      // The links they could rejoin by go with them: the one they came by, and the standing ones every member of their
+      // role reads (#invite). A live one is replaced, so there is still a link of that role to hand out (the old URL stops
+      // working for everyone).
+      const links = await this.#links();
       const via = this.#vias()[who]?.via;
-      if (via && via !== "direct") {
-        const links = await this.#links();
-        rotated = await this.#revokeLink(links, via, true, user);
-        this.#kv.put("links", links);
+      const known = new Set<string>();
+      if (via && via !== "direct") known.add(via);
+      for (const r of g.grants[who] === "viewer" ? ["viewer"] : ["viewer", "editor"]) {
+        const standing = this.#kv.get<string>(`invite-link:${r}`);
+        if (standing) known.add(standing);
       }
+      for (const id of known) rotated = (await this.#revokeLink(links, id, true, user)) ?? rotated;
+      if (known.size) this.#kv.put("links", links);
     }
-    await this.#setRole(meta, who, role, { by: user, via: role !== null && !(who in g.grants) ? "direct" : undefined });
+    // What the owner takes away stays away (#joinCaps). Leaving on one's own changes nothing here.
+    const caps = this.#joinCaps();
+    if (role === "editor") delete caps[who];
+    else if (role === null || g.grants[who] === "editor" || who in caps) caps[who] = role;
+    this.#kv.put("join-cap", caps);
+    await this.#setRole(meta, who, role);
     return json({ ...view(), ...(rotated ? { rotated } : {}) });
   }
 
@@ -2817,7 +2938,7 @@ export class AppRunner extends DurableObject<Env> {
       );
       return json({ links: out });
     }
-    const body = (await request.json().catch(() => null)) as { role?: unknown; rotate?: unknown; id?: unknown; expiresIn?: unknown} | null;
+    const body = (await jsonBody(request)) as { role?: unknown; rotate?: unknown; id?: unknown; expiresIn?: unknown} | null;
     if (request.method === "DELETE") {
       const id = typeof body?.id === "string" ? body.id : "";
       if (!links[id]) return fail("no-link", "No such link.", 404);
@@ -2877,18 +2998,21 @@ export class AppRunner extends DurableObject<Env> {
   async #join(request: Request, user: string, isMember: boolean): Promise<Response> {
     if (isMember) return json({ joined: true });
     if (request.method !== "POST") return fail("method", "POST { key }.", 405);
-    const body = (await request.json().catch(() => null)) as { key?: unknown } | null;
+    const body = (await jsonBody(request)) as { key?: unknown } | null;
     const given = typeof body?.key === "string" ? body.key : "";
     const link = await linkForKey(await this.#links(), given);
     const state = link && linkState(link, Date.now());
     if (!link || state === "revoked") return fail("bad-key", "This share link is not valid (it may have been replaced).", 403);
     if (state === "expired") return fail("link-expired", "This share link has expired. Ask for a new one.", 403);
+    const cap = this.#joinCaps()[user];
+    if (cap === null) return fail("forbidden", "The file's owner removed you. Only they can add you again.", 403);
+    const role = cap ?? link.role;
     const meta = this.#meta()!;
     const g = this.#grants();
     if (Object.keys(g.grants).length >= LIMITS.membersPerLiveWorker) return fail("quota", "This live file is full.", 429);
-    await this.#setRole(meta, user, link.role, { by: user, via: link.id });
-    log("joined", { app: meta.app, role: link.role });
-    return json({ joined: true, role: link.role });
+    await this.#setRole(meta, user, role, { via: link.id });
+    log("joined", { app: meta.app, role });
+    return json({ joined: true, role });
   }
 
   /** Anyone who ever held a role here, as { id, role (null once gone), name?, image? }: old authors keep a name. */
@@ -2905,15 +3029,15 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- Connections and access events
 
-  /** Each person's open streams (SSE answers from the app), to end when their access ends. */
+  /** Each person's open streams (SSE answers from the app), to end when their access ends; "web": the open web's and signed URLs'. */
   #streams = new Map<string, Set<() => void>>();
   /** Every open stream, a signed URL's and the open web's too, to end when the facet that answered it does (#cutStreams). */
   #open = new Set<() => void>();
 
   /**
-   * An event stream answer, tracked under `keys` (its person; an agent's also under grant:<id>) so #closeConnections
-   * can end it, and ended at `until` (epoch ms: an agent's token's or a signed URL's expiry) when given
-   * (workers/cloud/streams.ts). Other answers pass as they are.
+   * An event stream answer, tracked under `keys` (its person; an agent's also under grant:<id>; the open web's and a
+   * signed URL's under web, which closing the file cuts) so it can be ended, and ended at `until` (epoch ms: an
+   * agent's token's or a signed URL's expiry) when given (workers/cloud/streams.ts). Other answers pass as they are.
    */
   #track(keys: string[], res: Response, until?: number): Response {
     let sets: (readonly [string, Set<() => void>])[] = [];
@@ -2936,15 +3060,34 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** Ends `user`'s open streams here and asks the facet to close their WebSockets (tagged at accept). */
-  #closeConnections(user: string) {
+  async #closeConnections(user: string) {
     for (const cut of [...(this.#streams.get(user) ?? [])]) cut();
+    await this.#closeSockets((facet) => facet.__apposCloseUser(user));
   }
 
-  /** Queues an access event for the app's onAccess and delivers the queue. */
-  async #access(e: AccessEvent) {
+  /**
+   * Closes WebSockets in the facet (runtime.ts tags each with its person and grant), in a call of its own: never
+   * behind onAccess, which may throw. A file in Trash runs nothing: its facet ended with its sockets (#trashCall).
+   */
+  async #closeSockets(fn: (facet: FacetStub) => Promise<unknown>) {
+    const meta = this.#meta();
+    if (!meta || meta.deleted !== undefined || !this.#running()?.backend?.classes.includes(meta.className)) return;
+    await this.#withFacet(fn).catch((e) => log("socket-close-error", { app: meta.app, message: e instanceof Error ? e.message : String(e) }));
+  }
+
+  /** Counts one more under `key` in this window of `ms` (a minute, an hour): true once past `limit`. */
+  #over(key: string, ms: number, limit: number): boolean {
+    const at = Math.floor(Date.now() / ms);
+    const rate = this.#kv.get<{ at: number; n: number }>(key);
+    const n = rate?.at === at ? rate.n + 1 : 1;
+    this.#kv.put(key, { at, n });
+    return n > limit;
+  }
+
+  /** Queues an access event for the app's onAccess; #deliverAccess delivers it. */
+  #queueAccess(e: AccessEvent) {
     const queue = this.#kv.get<AccessEvent[]>("access-queue") ?? [];
     this.#kv.put("access-queue", [...queue, e].slice(-LIMITS.accessQueue));
-    await this.#deliverAccess();
   }
 
   /**
@@ -2957,11 +3100,12 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta();
     const running = this.#running();
     if (!meta || !running?.backend?.classes.includes(meta.className)) return;
-    let sent = 0;
+    // By rev (each event has its own): another request may queue or deliver meanwhile, so positions shift.
+    const sent = new Set<number>();
     try {
       for (const e of queue) {
         await this.#withFacet((facet) => facet.__apposAccess(e));
-        sent++;
+        sent.add(e.rev);
       }
     } catch (err) {
       // The running build's onUpgrade failed: this request fails with it (and its access events wait).
@@ -2969,7 +3113,7 @@ export class AppRunner extends DurableObject<Env> {
       log("access-error", { app: meta.app, message: err instanceof Error ? err.message : String(err) });
     } finally {
       const now = this.#kv.get<AccessEvent[]>("access-queue") ?? [];
-      this.#kv.put("access-queue", now.slice(sent));
+      if (sent.size) this.#kv.put("access-queue", now.filter((e) => !sent.has(e.rev)));
     }
   }
 
@@ -2988,17 +3132,11 @@ export class AppRunner extends DurableObject<Env> {
       exec: (query, ...params) => this.ctx.storage.sql.exec(query, ...params).toArray() as Record<string, unknown>[],
       objects: r2Objects(bucket, prefix),
       most: LIMITS.blobRoomBytes,
-      base: this.#blobBase(),
     });
     return this.#blobStore;
   }
 
-  /** The room every LiveWorker's blobs have before its owner gives more: 1 GB. */
-  #blobBase(): number {
-    return BLOB_LIMITS.totalBytes;
-  }
-
-  // --- More room for files (docs/backend.md, "More room for files")
+  // --- More room for files
 
   /** The room this LiveWorker's blobs have, and the most the cloud gives one: `_info`'s `storage`. None without R2. */
   async #storageState(): Promise<BlobRoom | null> {
@@ -3015,7 +3153,7 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the file's owner gives it room.", 403);
     if (call.via || call.agent) return fail("forbidden", "Only appOS's own prompt gives a file room.", 403);
-    const body = (await request.json().catch(() => null)) as { bytes?: unknown } | null;
+    const body = (await jsonBody(request)) as { bytes?: unknown } | null;
     const bytes = body?.bytes;
     if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return fail("bad-request", "Send { bytes: <a whole number> }.", 400);
     if (!this.env.BLOBS) return fail("host-limit", "This host keeps no files for a LiveWorker.", 409);
@@ -3028,7 +3166,7 @@ export class AppRunner extends DurableObject<Env> {
       if (e instanceof BlobError) return json({ error: e.code, message: e.message, most: blobs.room().most }, 409);
       throw e;
     }
-    await this.#store(meta.app).setStorage(meta.className, meta.name, room.bytes > this.#blobBase() ? room.bytes : null).catch(() => {});
+    await this.#store(meta.app).setStorage(meta.className, meta.name, room.bytes > BLOB_LIMITS.totalBytes ? room.bytes : null).catch(() => {});
     log("storage", { app: meta.app, class: meta.className, bytes: room.bytes });
     return json({ storage: room });
   }
@@ -3075,15 +3213,11 @@ export class AppRunner extends DurableObject<Env> {
     const m = (typeof message === "string" ? { title: message } : message) as { title?: unknown; body?: unknown; user?: unknown } | null;
     if (!m || typeof m.title !== "string" || !m.title.trim()) throw new Error("notify({ title, body?, user? })");
     const user = typeof m.user === "string" ? m.user : meta.owner;
-    if (user !== meta.owner && !this.#members().includes(user)) throw new Error("notify(): that user is not in this live file.");
-    const hour = Math.floor(Date.now() / 3600_000);
-    const rate = this.#kv.get<{ hour: number; n: number }>("notify-rate");
-    const n = rate?.hour === hour ? rate.n + 1 : 1;
-    if (n > LIMITS.notifyPerHour) throw new Error(`notify(): at most ${LIMITS.notifyPerHour} an hour.`);
-    this.#kv.put("notify-rate", { hour, n });
+    if (user !== meta.owner && !Object.hasOwn(this.#grants().grants, user)) throw new Error("notify(): that user is not in this live file.");
+    if (this.#over("notify-rate", 3600_000, LIMITS.notifyPerHour)) throw new Error(`notify(): at most ${LIMITS.notifyPerHour} an hour.`);
     await this.ctx.exports.Inbox.getByName(user).add({
       app: meta.app,
-      instance: liveWorkerId({ host: "cloud", name: meta.className, key: meta.name }),
+      instance: this.#id(meta),
       title: m.title.slice(0, 200),
       ...(typeof m.body === "string" ? { body: m.body.slice(0, 1000) } : {}),
       at: Date.now(),
@@ -3099,20 +3233,14 @@ export class AppRunner extends DurableObject<Env> {
     return { owner: meta.owner, members: Object.keys(g.grants), roles: g.grants };
   }
 
-  /**
-   * env.appos.webhookUrl(): <shell origin>/api/cloud/hook/<app DID>/<LiveWorker id>/<key>, only while the file's owner
-   * has it open to the web (#openWebGrant); otherwise it throws NOT_OPEN. The key is made on first use and lasts until
-   * the owner closes the file; it is in the path because a webhook sender can't carry a fragment or a header of ours,
-   * so it reaches request logs. It only says "deliver to this LiveWorker": onWebhook checks who sent it.
-   */
-  /** A ticket for env.appos.connections in a request `user` makes, when the running build declares appos.connections. */
-  #callerTicket(user: string): string | undefined {
+  /** A ticket for env.appos.connections in a request `user` makes as `role`, when the running build declares appos.connections. */
+  #callerTicket(user: string, role: Role): string | undefined {
     const running = this.#running();
     if (!connectionsOf(running) && !(running && this.#isMint(running.did))) return undefined;
     const now = Date.now();
     for (const [t, v] of this.#callerTickets) if (v.exp < now) this.#callerTickets.delete(t);
     const ticket = toB64(crypto.getRandomValues(new Uint8Array(24)));
-    this.#callerTickets.set(ticket, { user, exp: now + CALLER_TICKET_MS });
+    this.#callerTickets.set(ticket, { user, role, exp: now + CALLER_TICKET_MS });
     return ticket;
   }
 
@@ -3221,9 +3349,10 @@ export class AppRunner extends DurableObject<Env> {
    *   A custom one is the one added for this file, for its owner and editors, while whoever added it is still the
    *   file's owner or an editor (#connectionsNow); otherwise "not-found". Answers { ok: { status, headers, body } }
    *   or { refused, message }.
-   *   A custom one is also only for a caller who is the file's owner or an editor now: appOS checks that itself, so
-   *   an app that forgets to can't let a viewer, or anyone else it serves, spend the adder's key. Each such call counts
-   *   for its caller where only the adder sees it: who, how often, when last (ConnectionsAccount #noteUse).
+   *   A custom one is also only for a caller who is the file's owner or an editor now, and whose request is too (an
+   *   agent's is capped at its person's role when they consented): appOS checks that itself, so an app that forgets
+   *   to can't let a viewer, or anyone else it serves, spend the adder's key. Each such call counts for its caller
+   *   where only the adder sees it: who, how often, when last (ConnectionsAccount #noteUse).
    * - list: the connections fetch would take now, for this caller.
    */
   async platformConnections(ticket: unknown, op: unknown, input: unknown): Promise<ConnectionResult | { list: ConnectionInfo[] } | { refused: RefusalCode; message: string }> {
@@ -3242,8 +3371,9 @@ export class AppRunner extends DurableObject<Env> {
     // are read, so nothing waits between that check and the call.
     const name = op === "fetch" && !provider ? (await this.#profiles()).find((p) => p.id === held.user)?.name : undefined;
     // Read now, on every list and fetch: a connection whose adder no longer writes to the file isn't there, and none
-    // is there for a caller who doesn't write to it either.
-    const callerRole = this.#roleNow(held.user);
+    // is there for a caller who doesn't write to it either: the lower of the request's role and theirs now.
+    const roleNow = this.#roleNow(held.user);
+    const callerRole = roleNow && capRole(held.role, roleNow);
     const bound = callerRole === "owner" || callerRole === "editor" ? this.#connectionsNow(meta) : {};
     if (op === "list") {
       const mine: ConnectionInfo[] = await account(held.user).list({ app: meta.app, declared }, "providers");
@@ -3285,6 +3415,12 @@ export class AppRunner extends DurableObject<Env> {
     }
   }
 
+  /**
+   * env.appos.webhookUrl(): <shell origin>/api/cloud/hook/<app DID>/<LiveWorker id>/<key>, only while the file's owner
+   * has it open to the web (#openWebGrant); otherwise it throws NOT_OPEN. The key is made on first use and lasts until
+   * the owner closes the file; it is in the path because a webhook sender can't carry a fragment or a header of ours,
+   * so it reaches request logs. It only says "deliver to this LiveWorker": onWebhook checks who sent it.
+   */
   async platformWebhookUrl(): Promise<string> {
     this.#budget.charge();
     const meta = this.#meta()!;
@@ -3296,7 +3432,7 @@ export class AppRunner extends DurableObject<Env> {
       log("webhook-url", { app: meta.app, class: meta.className });
     }
     const origin = shellOrigins(this.env)[0] ?? "";
-    return `${origin}/api/cloud/hook/${encodeURIComponent(meta.app)}/${liveWorkerId({ host: "cloud", name: meta.className, key: meta.name })}/${key}`;
+    return `${origin}/api/cloud/hook/${encodeURIComponent(meta.app)}/${this.#id(meta)}/${key}`;
   }
 
   /**
@@ -3304,13 +3440,11 @@ export class AppRunner extends DurableObject<Env> {
    * moves and the owner's handle). Undefined while it has none: its owner has no handle yet, or it isn't in their files.
    */
   async #addressOf(meta: Meta): Promise<string | undefined> {
-    const [handle, named]: [string | null, ({ path?: string[] } | null)[]] = await Promise.all([
+    const [handle, named]: [string | null, (DriveFile & { path?: string[] }) | null] = await Promise.all([
       this.ctx.exports.Directory.getByName("all").handleOf(meta.owner),
-      this.#drive(meta)
-        .names([{ app: meta.app, id: this.#id(meta) }])
-        .catch(() => [null]),
+      this.#named(meta),
     ]);
-    const path = named[0]?.path;
+    const path = named?.path;
     return handle && path ? `${shellOrigins(this.env)[0] ?? ""}${addressPath(handle, path)}` : undefined;
   }
 
@@ -3318,7 +3452,8 @@ export class AppRunner extends DurableObject<Env> {
    * env.appos.signUrl(path, { ttlSeconds }): a URL of `path` under this file's address that GET and HEAD reach with
    * no sign-in until it expires (15 minutes unless asked, an hour at most): the edge checks the signature and lets
    * that one path through (AppEntry #atAddress) at any address the file has until then. Only while the file's owner
-   * has it open to the web (#openWebGrant), else it throws NOT_OPEN; undefined while the file has no address.
+   * has it open to the web (#openWebGrant), else it throws NOT_OPEN; undefined while the file has no address. It is
+   * signed under that grant: closing the file ends it for good, and opening it again makes a new grant.
    */
   async platformSignUrl(path: unknown, options: unknown): Promise<string | undefined> {
     this.#budget.charge();
@@ -3326,23 +3461,24 @@ export class AppRunner extends DurableObject<Env> {
     if (!clean) throw new Error("signUrl: the path is one or more URL segments under the file, like /pkg.tgz (none empty, dotted or starting with _).");
     const lifetime = signedUrlLifetime(options);
     if (lifetime === undefined) throw new Error("signUrl: ttlSeconds is a whole number of seconds from 1 to 3600.");
-    if (!(await this.#openWebGrant())) throw new Error(NOT_OPEN);
+    const grant = await this.#openWebGrant();
+    if (!grant) throw new Error(NOT_OPEN);
     const meta = this.#meta();
     const origin = shellOrigins(this.env)[0];
     if (!meta || meta.deleted !== undefined || !origin) return undefined;
     const address = await this.#addressOf(meta);
     if (!address) return undefined;
     const exp = Math.floor(Date.now() / 1000) + lifetime;
-    const sig = await signPath(await urlKey(this.ctx.exports), { origin, app: meta.app, liveWorker: this.#id(meta), path: clean }, exp);
+    const sig = await signPath(await urlKey(this.ctx.exports), { origin, app: meta.app, liveWorker: this.#id(meta), path: clean }, grant.at, exp);
     log("signed-url", { app: meta.app, class: meta.className, path: clean, lifetime });
     return `${address}${clean}?${SIG_PARAM}=${sig}`;
   }
 
   /**
    * A GET or HEAD at a signed URL (AppEntry #atAddress checked the signature, the path and the expiry), while the file
-   * is open to the web. It reaches the app's fetch() with no user: the runtime's caller() says { roles: [], signed: true }.
-   * Headers as the open web's: the client's own, minus cookies and anything x-appos-*. An event stream it answers ends
-   * when the URL expires.
+   * is open to the web under the grant it was signed under. It reaches the app's fetch() with no user: the runtime's
+   * caller() says { roles: [], signed: true }. Headers as the open web's: the client's own, minus cookies and anything
+   * x-appos-*. An event stream it answers ends when the URL expires, or when the file is closed to the web.
    */
   async #signedRequest(request: Request, call: Call): Promise<Response> {
     const meta = this.#meta();
@@ -3351,14 +3487,10 @@ export class AppRunner extends DurableObject<Env> {
     if (!meta || meta.deleted !== undefined || typeof exp !== "number" || meta.app !== call.app || meta.className !== call.target.className || call.target.call !== undefined || !running?.backend?.classes.includes(meta.className)) {
       return signedOut();
     }
-    if (!(await this.#openWebGrant())) return signedOut();
+    const grant = await this.#openWebGrant();
+    if (!grant || grant.at !== call.signed?.grant) return signedOut();
     if (request.method !== "GET" && request.method !== "HEAD") return signedOut();
-    const started = Date.now();
-    const minute = Math.floor(started / 60_000);
-    const rate = this.#kv.get<{ minute: number; n: number }>("signed-rate");
-    const n = rate?.minute === minute ? rate.n + 1 : 1;
-    this.#kv.put("signed-rate", { minute, n });
-    if (n > LIMITS.openWebPerMinute) return fail("rate-limited", "Too many requests to this file; try again in a minute.", 429);
+    if (this.#over("signed-rate", 60_000, LIMITS.openWebPerMinute)) return fail("rate-limited", "Too many requests to this file; try again in a minute.", 429);
     await this.#deliverAccess();
     const url = new URL(request.url);
     url.pathname = call.target.path;
@@ -3371,16 +3503,15 @@ export class AppRunner extends DurableObject<Env> {
     }
     headers.set("x-appos-signed", "1");
     const res = await this.#withFacet((facet) => facet.fetch(new Request(url, { method: request.method, headers, redirect: "manual" })));
-    log("request", { app: meta.app, kind: "signed", class: meta.className, status: res.status, ms: Date.now() - started });
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
     for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-    // An event stream ends when the URL does, as an agent's ends with its token.
-    return this.#track([], out, exp * 1000);
+    // An event stream ends when the URL does, as an agent's ends with its token, or when the file is closed to the web.
+    return this.#track(["web"], out, exp * 1000);
   }
 
   /**
-   * A delivery to the LiveWorker's webhook URL (ShellEntry, POST /hook/…; docs/backend.md, "Webhooks"). Only a
+   * A delivery to the LiveWorker's webhook URL (ShellEntry, POST /hook/…). Only a
    * LiveWorker open to the web that asked for its URL has one; a wrong key, a LiveWorker that never asked or was
    * closed, a deleted one and an unknown one all answer the same 404. The app's onWebhook runs with no caller.
    */
@@ -3390,11 +3521,7 @@ export class AppRunner extends DurableObject<Env> {
     const want = this.#kv.get<string>("hook");
     if (!meta || meta.deleted !== undefined || !want || !timingSafeEqual(key, want) || !this.#running()) return none();
     if (!(await this.#openWebGrant())) return none();
-    const minute = Math.floor(Date.now() / 60_000);
-    const rate = this.#kv.get<{ minute: number; n: number }>("hook-rate");
-    const n = rate?.minute === minute ? rate.n + 1 : 1;
-    this.#kv.put("hook-rate", { minute, n });
-    if (n > LIMITS.webhooksPerMinute) return fail("rate-limited", "Too many webhook deliveries; try again in a minute.", 429, {});
+    if (this.#over("hook-rate", 60_000, LIMITS.webhooksPerMinute)) return fail("rate-limited", "Too many webhook deliveries; try again in a minute.", 429, {});
     const body = await readRequestCapped(request, LIMITS.requestBytes);
     if (!body) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
     const headers = new Headers();
@@ -3423,19 +3550,20 @@ export class AppRunner extends DurableObject<Env> {
     return out;
   }
 
-  // --- Open to the web (docs/backend.md, "Open to the web")
+  // --- Open to the web
 
   /**
    * The owner's grant, which every way a plain URL reaches this LiveWorker needs (its address, its webhook URL, a URL it
    * signed): set through appOS's own prompt, cleared in App info or Files. A webhook URL made before URLs needed it
    * counts as allowed once: the grant is written then, and its owner sees it and closes it like any other. Closing
-   * deletes the URL's key, so a key with no grant is only ever one of those.
+   * (and Trash) deletes the URL's key, so a key with no grant is only ever one of those. A URL it signed names the
+   * grant's `at`, so it is good under that grant alone.
    */
-  async #openWebGrant(): Promise<{ at: number; by: string } | undefined> {
-    const grant = this.#kv.get<{ at: number; by: string }>("open-web");
+  async #openWebGrant(): Promise<{ at: number } | undefined> {
+    const grant = this.#kv.get<{ at: number }>("open-web");
     const meta = this.#meta();
     if (grant || !meta || this.#kv.get<string>("hook") === undefined) return grant;
-    const made = { at: Date.now(), by: meta.owner };
+    const made = { at: Date.now() };
     this.#kv.put("open-web", made);
     await this.#store(meta.app).setOpenWeb(meta.className, meta.name, true).catch(() => {});
     log("open-web", { app: meta.app, class: meta.className, open: true, from: "webhook" });
@@ -3447,10 +3575,10 @@ export class AppRunner extends DurableObject<Env> {
    * url while the file has no address: its owner has no handle yet (claimed on their next Home visit) or it isn't
    * in their files. The address changes when the file is renamed or moved, or its owner's handle changes.
    */
-  async #openWebState(meta: Meta): Promise<{ url?: string; since: number } | null> {
+  async #openWebState(meta: Meta, known?: { address: string | undefined }): Promise<{ url?: string; since: number } | null> {
     const grant = await this.#openWebGrant();
     if (!grant) return null;
-    const address = await this.#addressOf(meta);
+    const address = known ? known.address : await this.#addressOf(meta);
     return { ...(address ? { url: `${address}.git` } : {}), since: grant.at };
   }
 
@@ -3458,20 +3586,23 @@ export class AppRunner extends DurableObject<Env> {
    * The shell's _openweb { open }: appOS's prompt opened this file to the web, or App info or Files closed it. Only its
    * owner, and never with a CLI's token (an agent on the person's account doesn't open their file to the internet).
    * App frames never reach it: the shell's relay refuses it, as it does Delete (workers/dashboard/src/lib/backend.ts, shellOnly).
-   * Closing ends the webhook URL for good: opening again makes a new one.
+   * Closing ends the webhook URL and every URL the file signed for good (opening again makes a new grant and a new
+   * webhook URL), and the event streams the open web and signed URLs have open.
    */
   async #openWebCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the file's owner opens it to the web.", 403);
     if (call.via || call.agent) return fail("forbidden", "Only appOS's own prompt opens a file to the web.", 403);
-    const body = (await request.json().catch(() => null)) as { open?: unknown } | null;
+    const body = (await jsonBody(request)) as { open?: unknown } | null;
     if (typeof body?.open !== "boolean") return fail("bad-request", "Send { open: true } or { open: false }.", 400);
     if (body.open) {
       if (!this.#running()?.openWeb) return fail("not-declared", "This app's build doesn't declare appos.openWeb.", 409);
-      if (!(await this.#openWebGrant())) this.#kv.put("open-web", { at: Date.now(), by: call.user });
+      if (!(await this.#openWebGrant())) this.#kv.put("open-web", { at: Date.now() });
     } else {
       this.#kv.delete("open-web");
       this.#kv.delete("hook");
+      // Its open-web and signed-URL event streams end with it.
+      for (const cut of [...(this.#streams.get("web") ?? [])]) cut();
     }
     await this.#store(meta.app).setOpenWeb(meta.className, meta.name, body.open).catch(() => {});
     log("open-web", { app: meta.app, class: meta.className, open: body.open });
@@ -3493,12 +3624,7 @@ export class AppRunner extends DurableObject<Env> {
       return signedOut();
     }
     if (!(await this.#openWebGrant())) return signedOut();
-    const started = Date.now();
-    const minute = Math.floor(started / 60_000);
-    const rate = this.#kv.get<{ minute: number; n: number }>("open-web-rate");
-    const n = rate?.minute === minute ? rate.n + 1 : 1;
-    this.#kv.put("open-web-rate", { minute, n });
-    if (n > LIMITS.openWebPerMinute) return fail("rate-limited", "Too many requests to this file; try again in a minute.", 429);
+    if (this.#over("open-web-rate", 60_000, LIMITS.openWebPerMinute)) return fail("rate-limited", "Too many requests to this file; try again in a minute.", 429);
     const tooBig = () => fail("too-big", `Requests to this file are capped at ${limit} bytes.`, 413);
     const write = request.method !== "GET" && request.method !== "HEAD";
     if (write) await this.#measure();
@@ -3533,14 +3659,14 @@ export class AppRunner extends DurableObject<Env> {
       return tooBig();
     }
     if (write) this.#noteChange();
-    log("request", { app: meta.app, kind: "open-web", class: meta.className, status: res.status, ms: Date.now() - started });
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
     for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-    return this.#track([], out);
+    // An event stream ends when the file is closed to the web (#openWebCall).
+    return this.#track(["web"], out);
   }
 
-  // --- Agents: OAuth grants on this file (workers/cloud/agents.ts, docs/oauth.md)
+  // --- Agents: OAuth grants on this file (workers/cloud/agents.ts)
 
   #agents() {
     return new AgentGrants(this.#kv);
@@ -3581,20 +3707,21 @@ export class AppRunner extends DurableObject<Env> {
    * The token endpoint's authorization_code grant, against this file's grant. A file that is gone answers as a code
    * that isn't valid: nobody learns from it whether a file is there.
    */
-  async platformAgentRedeem(input: { app: string; className: string; grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string }): Promise<{ user: string; role: Role; via: OAuthVia; resource: string; refresh: string } | AgentRefusal> {
-    if (!this.#agentFile(input.app, input.className)) return { error: "invalid_grant", description: "This authorization code is not valid." };
-    const r = await this.#agents().redeem({ ...input, roleOf: (u) => this.#roleNow(u) });
-    if (isRefusal(r)) {
-      if (r.revoked) await this.#agentGone(r.revoked);
-      return { error: r.error, description: r.description };
-    }
-    return { user: r.grant.user, role: r.role, via: r.grant.via, resource: r.grant.resource, refresh: r.refresh };
+  async platformAgentRedeem(input: { app: string; className: string; grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string }): Promise<AgentTokens | AgentRefusal> {
+    return this.#agentTokens(input, "redeem", "This authorization code is not valid.");
   }
 
   /** The token endpoint's refresh_token grant, against this file's grant; a file that is gone as a token that isn't valid. */
-  async platformAgentRefresh(input: { app: string; className: string; grant: string; secret: string; client: string; resource?: string }): Promise<{ user: string; role: Role; via: OAuthVia; resource: string; refresh: string } | AgentRefusal> {
-    if (!this.#agentFile(input.app, input.className)) return { error: "invalid_grant", description: "This refresh token is not valid." };
-    const r = await this.#agents().refresh({ ...input, roleOf: (u) => this.#roleNow(u) });
+  async platformAgentRefresh(input: { app: string; className: string; grant: string; secret: string; client: string; resource?: string }): Promise<AgentTokens | AgentRefusal> {
+    return this.#agentTokens(input, "refresh", "This refresh token is not valid.");
+  }
+
+  /** Redeem or refresh at the grant store, with the person's role now; a grant it revoked on the way ends here. */
+  async #agentTokens(input: { app: string; className: string; grant: string; secret: string; client: string; redirect?: unknown; verifier?: unknown; device?: true; resource?: string }, op: "redeem" | "refresh", invalid: string): Promise<AgentTokens | AgentRefusal> {
+    if (!this.#agentFile(input.app, input.className)) return { error: "invalid_grant", description: invalid };
+    const agents = this.#agents();
+    const args = { ...input, roleOf: (u: string) => this.#roleNow(u) };
+    const r = op === "redeem" ? await agents.redeem(args) : await agents.refresh(args);
     if (isRefusal(r)) {
       if (r.revoked) await this.#agentGone(r.revoked);
       return { error: r.error, description: r.description };
@@ -3603,7 +3730,7 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * The Share sheet's agents (docs/oauth.md): GET lists the grants that can still be used, all of them for the owner
+   * The Share sheet's agents: GET lists the grants that can still be used, all of them for the owner
    * and a member's own for a member; DELETE { id } revokes one (the owner any, a member their own), which refuses its
    * tokens and closes what it has open. Only appOS's own sheet: never a CLI's or an agent's token, and never a frame
    * (the shell's relay refuses it, workers/dashboard/src/lib/backend.ts shellOnly).
@@ -3613,7 +3740,7 @@ export class AppRunner extends DurableObject<Env> {
     const agents = this.#agents();
     if (request.method === "GET") return json({ agents: await this.#withoutDeadLinks(agents.list().filter((g) => isOwner || g.user === user)) });
     if (request.method !== "DELETE") return fail("method", "GET or DELETE.", 405);
-    const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
+    const body = (await jsonBody(request)) as { id?: unknown } | null;
     const g = typeof body?.id === "string" ? agents.get(body.id) : undefined;
     if (!g || (g.codeUsed === undefined && g.workspace === undefined)) return fail("no-agent", "No such agent.", 404);
     if (!isOwner && g.user !== user) return fail("forbidden", "Only the file's owner revokes someone else's agent.", 403);
@@ -3667,11 +3794,9 @@ export class AppRunner extends DurableObject<Env> {
     const { app: _a, className: _c, ...rest } = input;
     const { grant, evicted } = this.#agents().link({ ...rest, role });
     for (const g of evicted) await this.#agentGone(g);
-    const [named] = await this.#drive(meta)
-      .names([{ app: meta.app, id: this.#id(meta) }])
-      .catch(() => [null]);
+    const named = await this.#named(meta);
     log("agent-link", { app: input.app });
-    return { grant: grant.id, role, name: (named as DriveFile | null)?.name ?? meta.className };
+    return { grant: grant.id, role, name: named?.name ?? meta.className };
   }
 
   /**
@@ -3706,10 +3831,7 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#agentFile(input.app, input.className);
     const g = meta && this.#agents().list().find((v) => v.id === input.grant && v.user === input.user);
     if (!meta || !g) return null;
-    const [named] = await this.#drive(meta)
-      .names([{ app: meta.app, id: this.#id(meta) }])
-      .catch(() => [null]);
-    return { ...g, file: (named as DriveFile | null)?.name ?? meta.className };
+    return { ...g, file: (await this.#named(meta))?.name ?? meta.className };
   }
 
   /** The person ends one of their own agents here from Settings, Accounts: as the Share sheet's Revoke. True when one went. */
@@ -3742,10 +3864,7 @@ export class AppRunner extends DurableObject<Env> {
   async #agentGone(g: AgentGrant) {
     log("agent-revoked", { app: this.#meta()?.app, via: g.via });
     for (const cut of [...(this.#streams.get(`grant:${g.id}`) ?? [])]) cut();
-    const meta = this.#meta();
-    if (meta && this.#running()?.backend?.classes.includes(meta.className)) {
-      await this.#withFacet((facet) => facet.__apposCloseGrant(g.id)).catch((e) => log("agent-close-error", { message: e instanceof Error ? e.message : String(e) }));
-    }
+    await this.#closeSockets((facet) => facet.__apposCloseGrant(g.id));
   }
 
   /** Notes a member's name and avatar from their token, when they changed. */
@@ -3779,7 +3898,7 @@ export class AppRunner extends DurableObject<Env> {
   async #profiles(): Promise<{ id: string; role: Role; name?: string; image?: string }[]> {
     const meta = this.#meta()!;
     const g = this.#grants();
-    const ids = [meta.owner, ...Object.keys(g.grants).filter((u) => u !== meta.owner)];
+    const ids = [meta.owner, ...Object.keys(g.grants)];
     let known = this.#kv.get<Record<string, Profile>>("profiles") ?? {};
     const looked = this.#kv.get<Record<string, number>>("profile-lookups") ?? {};
     const now = Date.now();
@@ -3928,7 +4047,8 @@ function safeDecode(s: string): string {
 
 export class AppEntry extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
-    return leaving(request, () => this.#answer(request), () => streamedOn.has(request));
+    // Every answer here is app code's or carries it: none sets a cookie at appOS's origin (cookies.ts).
+    return withoutCookies(await leaving(request, () => this.#answer(request), () => streamedOn.has(request)));
   }
 
   async #answer(request: Request): Promise<Response> {
@@ -3990,7 +4110,6 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     } else instance = target;
     const call: Call = {
       app: claims.aud,
-      label: claims.lbl,
       user: claims.sub,
       target: instance,
       client: {
@@ -4037,7 +4156,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * A file's address and what is under it (docs/oauth.md, docs/backend.md "Open to the web"): the dashboard sends
+   * A file's address and what is under it: the dashboard sends
    * /<handle>/<folders>/<name>[/<path>] here as /v1/at/<that path>, for any request that isn't a page load. Three
    * ways in, never from a page (an Origin, fetch metadata or a cookie is refused before anything is looked up):
    *   - an agent's appOS file token (Bearer, or the password of git's Basic): checked here (#asAgent), then the
@@ -4057,7 +4176,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // None of appOS's tokens (nor an accounts one) reaches app code in what it sees: the query, or a header.
     const issuers = platformIssuers(this.env);
     if (carriesPlatformElsewhere(request, url, issuers)) return nothing(true);
-    // A signed URL (docs/backend.md, "Signed URLs"): GET or HEAD of the one path it names, nothing else with it.
+    // A signed URL: GET or HEAD of the one path it names, nothing else with it.
     if (url.searchParams.has(SIG_PARAM)) return this.#signed(request, url, pathname, origin);
     const credential = credentialOf(h.get("authorization"), issuers);
     if (credential?.kind === "appos") return this.#asAgent(request, url, pathname, credential.token, origin);
@@ -4070,7 +4189,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const ref = hit ? parseLiveWorkerId(hit.id) : undefined;
     if (!hit || !ref || ref.host !== "cloud" || !parseDid(hit.app)) return nothing();
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path: address.route };
-    const call: Call = { app: hit.app, label: "", user: "", target, client: {}, open: true };
+    const call: Call = { app: hit.app, user: "", target, client: {}, open: true };
     const headers = new Headers();
     for (const [k, v] of h) {
       const name = k.toLowerCase();
@@ -4096,16 +4215,16 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * A signed URL at an address (docs/backend.md, "Signed URLs"). It passes only when every one of these holds; any
+   * A signed URL at an address. It passes only when every one of these holds; any
    * that doesn't is the address's one answer for nothing, so a probe learns nothing of the file:
    *   - GET or HEAD, no Authorization, no WebSocket, and `appos-sig` the query's one parameter, once;
    *   - the address reaches a file now, and the path under it is one (canonicalPath: no empty or dot segments, none
    *     the platform's);
    *   - the signature, made with this deployment's key for its origin, that file's app and LiveWorker id, this path
-   *     in its one spelling and its expiry, verifies;
+   *     in its one spelling, the open-web grant it names and its expiry, verifies;
    *   - it hasn't expired, and expires within the longest lifetime.
-   * It reaches the file's runner with no user (Call.signed), which forwards it to the app's fetch() at the canonical
-   * path, without the signature.
+   * It reaches the file's runner with no user (Call.signed), which lets it in only under that same grant and forwards
+   * it to the app's fetch() at the canonical path, without the signature.
    */
   async #signed(request: Request, url: URL, pathname: string, origin: string): Promise<Response> {
     const nothing = () => nothingAtAddress(origin, pathname);
@@ -4123,7 +4242,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const sig = url.searchParams.get(SIG_PARAM)!;
     if (!origin || !path || !(await checkSig(await urlKey(this.ctx.exports), sig, { origin, app: hit.app, liveWorker: hit.id, path }))) return nothing();
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path };
-    const call: Call = { app: hit.app, label: "", user: "", target, client: {}, signed: { exp: parseSig(sig)!.exp } };
+    const { exp, grant } = parseSig(sig)!;
+    const call: Call = { app: hit.app, user: "", target, client: {}, signed: { exp, grant } };
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));
     const res: Response = await toRunner(
@@ -4139,7 +4259,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * An agent's file token at an address (docs/oauth.md). It passes only when every one of these holds; any that
+   * An agent's file token at an address. It passes only when every one of these holds; any that
    * doesn't is the same 401 (invalid_token), so a token for one file says nothing about another:
    *   - it is a platform file token (signature, type, an hour at most), issued by this deployment (iss);
    *   - its resource (aud) is on this deployment's origin, and the request is that resource or under it, segment by
@@ -4170,7 +4290,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     if (hit.rest[0]?.startsWith("_")) return refused();
     const raw = pathname.split("/").slice(2 + hit.at + 1);
     // A token for the file's MCP server (…/<name>/mcp, in any spelling) reaches that server alone: the path /mcp as the
-    // platform routes it, never fetch() under or beside it (docs/backend.md, "MCP").
+    // platform routes it, never fetch() under or beside it.
     const sub = aud.segments.slice(hit.at + 1);
     if (sub.length === 1 && sub[0]!.toLowerCase() === "mcp" && !(raw.length === 1 && raw[0] === "mcp")) return refused();
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path: `/${raw.join("/")}` };
@@ -4191,7 +4311,6 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     // How it came (via) is the grant's to say (AppRunner #handle), not the token's.
     const call: Call = {
       app: hit.app,
-      label: "",
       user: claims.sub,
       target,
       client: {},
@@ -4222,7 +4341,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * An agent's workspace token at its person's workspace (docs/oauth.md, "Workspace"): /<handle>/mcp, the workspace's
+   * An agent's workspace token at its person's workspace: /<handle>/mcp, the workspace's
    * MCP server (workers/cloud/workspace-mcp.ts), and GET /<handle>/agent, which says where it is. It passes only when every one
    * of these holds; any that doesn't is the same 401 (invalid_token):
    *   - it is a platform workspace token (signature, type, an hour at most), issued by this deployment (iss);
@@ -4317,7 +4436,6 @@ export class AppEntry extends WorkerEntrypoint<Env> {
         const target: InstanceTarget = { kind: "actor", className: r.ref.name, name: r.ref.key, path: "/mcp" };
         const call: Call = {
           app: a.app,
-          label: "",
           user: claims.sub,
           target,
           client: {},
@@ -4372,7 +4490,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string): Promise<Response> {
     const started = Date.now();
     const store = this.ctx.exports.AppStore.getByName(claims.aud);
-    const stored: { record: Deployed; code: string } | null = HASH.test(hash) ? await store.serverCode(hash) : null;
+    const stored: { record: Deployed; code: string } | { retired: number } | null = HASH.test(hash) ? await store.serverCode(hash) : null;
+    if (stored && "retired" in stored) return fail("build-retired", `The publisher retired this build's server: update the app to build ${stored.retired} or later.`, 409);
     if (!stored) {
       const known = HASH.test(hash) && (await store.get(hash));
       return known ? fail("no-server", "This app declares no appos.server.", 404) : fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
@@ -4487,6 +4606,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     return this.ctx.exports.AppStore.getByName(did).published();
   }
 
+  storeHeads(dids: string[]): Promise<Record<string, Upload>> {
+    return this.ctx.exports.AppStore.getByName(STORE_CATALOG).catalogHeads(dids);
+  }
+
   /** The person a verified accounts token names, with the name and avatar it carries. */
   async #person(request: Request): Promise<({ sub: string; handle?: string } & Profile) | undefined> {
     const auth = request.headers.get("authorization");
@@ -4506,7 +4629,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (request.method !== "POST") return fail("method", "POST it.", 405);
     try {
       if (path === "/cli/mint/call") {
-        const body = (await request.json().catch(() => null)) as { op?: unknown; input?: unknown } | null;
+        const body = (await jsonBody(request)) as { op?: unknown; input?: unknown } | null;
         if (!body || typeof body.op !== "string") return fail("bad-request", "Send { op, input }.", 400);
         return json(await mintCall(this.ctx.exports, user, body.op, body.input));
       }
@@ -4548,7 +4671,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * A file's address, /<owner's handle>/<folders>/<name>[.<extension>] (docs/backend.md, "File paths"): the file
+   * A file's address, /<owner's handle>/<folders>/<name>[.<extension>]: the file
    * it names, for someone who may open it. Anyone else gets the same 404 as for a path that names nothing.
    */
   async #resolvePath(p: string, user: string): Promise<Response> {
@@ -4585,7 +4708,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   async #drive(request: Request, path: string, user: string): Promise<Response> {
     const drive = this.ctx.exports.Drive.getByName(user);
     if (path === "/drive" && request.method === "GET") return json(await drive.list());
-    const body = request.method === "POST" ? ((await request.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    const body = request.method === "POST" ? ((await jsonBody(request)) as Record<string, unknown> | null) : null;
     if (path === "/drive" && request.method === "POST") {
       const op = driveOp(body);
       if (!op) return fail("bad-request", "Send { op: rename | move | mkdir | folder | rmdir, … }.", 400);
@@ -4611,7 +4734,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * The person's workspace (workers/cloud/workspace.ts; docs/oauth.md, "Workspace"), as they manage it:
+   * The person's workspace (workers/cloud/workspace.ts), as they manage it:
    *   GET    /workspace                          { address, mcp, agents: [{ id, client, name, kind, via, resource, at, used?, files }] }
    *   POST   /workspace/files { agent, app, id }  attaches one of their files to an agent: its runner links a grant
    *                                              for that agent, with their role there now (none, no MCP: refused)
@@ -4626,7 +4749,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const origin = shellOrigins(this.env)[0] ?? "";
       return json({ ...(handle ? { address: `${origin}/${handle}`, mcp: `${origin}/${handle}/mcp` } : {}), agents: await ws.agents() });
     }
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = (await jsonBody(request)) as Record<string, unknown> | null;
     const str = (k: string) => (typeof body?.[k] === "string" ? (body[k] as string) : "");
     if (path === "/workspace/agents" && request.method === "DELETE") {
       return (await ws.revoke(str("id"))) ? json({ revoked: str("id") }) : fail("no-agent", "No such agent in your workspace.", 404);
@@ -4689,7 +4812,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const path = url.pathname.replace(/^\/api\/cloud/, "");
     const latest =/^\/bundles\/([^/]+)\/latest$/.exec(path);
     if (latest && request.method === "GET") {
-      // Public like bundles by hash: the newest build anyone ran with this cloud.
+      // The newest build anyone ran with this cloud. Public, but the dashboard keeps the hash of a store-only app's for
+      // members (workers/dashboard/worker.ts storeOnlyLatest): the hash is what opens a build.
       const did = decodeURIComponent(latest[1]);
       if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
       const r: Deployed | null = await this.ctx.exports.AppStore.getByName(did).latest();
@@ -4751,9 +4875,9 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
           ? json({ version: r.version, build: r.build, hash: r.bundleHash, did: r.did })
           : fail("not-found", "Unknown bundle.", 404);
       }
-      if (request.method === "GET" && m[2]) {
-        const range = request.headers.get("range");
-        return store.fetch(new Request(`https://store/swbn?hash=${m[2]}`, range ? { headers: { range } } : {}));
+      // Served from BUNDLES, on its own domain (AUI-868): where links and feeds made before point.
+      if ((request.method === "GET" || request.method === "HEAD") && m[2]) {
+        return new Response(null, { status: 301, headers: { Location: bundleUrl(did, m[2]), "Cache-Control": "public, max-age=31536000, immutable", "Access-Control-Allow-Origin": "*" } });
       }
       if (request.method === "POST" && !m[2]) {
         if (!(await this.#user(request))) return fail("signed-out", "Sign in to upload app backends.", 401);
@@ -4767,18 +4891,35 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       }
       return fail("method", "Not allowed.", 405);
     }
-    // An App Store upload, from the dashboard: the signature is the credential.
+    // An App Store upload, from the dashboard: the publisher's signature over this upload is the credential.
     const upload = /^\/store\/([^/]+)$/.exec(path);
     if (upload && request.method === "POST") {
       const did = decodeURIComponent(upload[1]);
       if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
+      const to = new URL("https://store/publish");
+      for (const name of ["at", "sig"]) if (url.searchParams.has(name)) to.searchParams.set(name, url.searchParams.get(name)!);
+      to.searchParams.set("did", did);
       return this.ctx.exports.AppStore.getByName(did).fetch(
-        new Request(`https://store/publish?did=${encodeURIComponent(did)}`, {
+        new Request(to, {
           method: "POST",
           body: request.body,
           headers: { "content-length": request.headers.get("content-length") ?? "" },
         }),
       );
+    }
+    // An app out of the App Store (AppStore.remove): its publisher's signature is the credential.
+    if (upload && request.method === "DELETE") {
+      const did = decodeURIComponent(upload[1]);
+      if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
+      const q = url.searchParams;
+      let signature: Uint8Array;
+      try {
+        signature = fromBase64(q.get("sig") ?? "");
+      } catch {
+        return fail("no-proof", "Send ?key=&at=&sig=.", 403);
+      }
+      const r = await this.ctx.exports.AppStore.getByName(did).remove(did, q.get("key") ?? "", Number(q.get("at")), signature);
+      return "error" in r ? fail(r.error, r.message, r.status) : json(r);
     }
     // An app server's secrets: the publisher's signature is the credential (workers/cloud/secrets.ts).
     const sec = /^\/secrets\/([^/]+)$/.exec(path);
@@ -4826,7 +4967,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         () => new Request("https://runner.invalid/_hook", { method: "POST", headers, body: request.body }),
       );
     }
-    // appOS as the OAuth server for agents (workers/cloud/oauth-routes.ts, docs/oauth.md): the public endpoints need no
+    // appOS as the OAuth server for agents (workers/cloud/oauth-routes.ts): the public endpoints need no
     // sign-in; the consent page's calls check it themselves.
     const oauth = await oauthRoute(request, path, {
       origin: shellOrigins(this.env)[0] ?? "",
@@ -4866,7 +5007,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (!user) return fail("signed-out", "Sign in with assistant-ui.", 401);
     if (path === "/error-reports" && request.method === "POST") return this.#errorReports(request);
     if (path === "/me/handle" && request.method === "PUT") {
-      const body = (await request.json().catch(() => null)) as { handle?: unknown } | null;
+      const body = (await jsonBody(request)) as { handle?: unknown } | null;
       const r: { handle?: string; error?: { code: string; message: string; status: number } } = await this.ctx.exports.Directory.getByName("all").set(user, body?.handle);
       return r.error ? fail(r.error.code, r.error.message, r.error.status) : json({ handle: r.handle });
     }
@@ -4892,14 +5033,14 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // The person's file tree (workers/cloud/drive.ts): the page's, or a CLI's on their device login.
     const drive = path === "/drive" || path.startsWith("/drive/") ? path : path === "/cli/drive" || path.startsWith("/cli/drive/") ? path.slice(4) : undefined;
     if (drive) return this.#drive(request, drive, user);
-    // The person's workspace (docs/oauth.md, "Workspace"): their page's, or a CLI's on their device login.
+    // The person's workspace: their page's, or a CLI's on their device login.
     const workspace = path === "/workspace" || path.startsWith("/workspace/") ? path : path === "/cli/workspace" || path.startsWith("/cli/workspace/") ? path.slice(4) : undefined;
     if (workspace) return this.#workspace(request, workspace, user);
     // /token: the shell's, per app. /cli/token: the same for a CLI signed in by
     // device login (the dashboard worker sends it here only without an Origin);
     // its token says via: "cli", which AppEntry refuses from any browser.
     if ((path === "/token" || path === "/cli/token") && request.method === "POST") {
-      const body = (await request.json().catch(() => null)) as { app?: unknown; url?: unknown } | null;
+      const body = (await jsonBody(request)) as { app?: unknown; url?: unknown } | null;
       const cli = path === "/cli/token";
       // A CLI may name the app by a LiveWorker's CLI URL (…/api/cloud/cli/app/<DID>/actor/<id>), which carries the DID.
       const app = typeof body?.app === "string" ? body.app : cli && typeof body?.url === "string" ? (cliUrlApp(body.url) ?? "") : "";
@@ -4928,7 +5069,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
           const store = this.ctx.exports.AppStore.getByName(did);
           const [liveWorkers, latest]: [ReturnType<AppStore["liveWorkersOf"]>, Deployed | null] = await Promise.all([store.liveWorkersOf(user), store.latest()]);
           if (!latest) return [];
-          const src = `/api/cloud/bundles/${encodeURIComponent(did)}/${latest.bundleHash}`;
+          const src = bundleUrl(did, latest.bundleHash);
           return liveWorkers.map(({ owner, ...a }) => ({ ...a, owner: owner ?? user, app: { did, src } }));
         }),
       );
@@ -4976,7 +5117,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         }),
       });
     }
-    if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports);
+    if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports, (p) => this.ctx.waitUntil(p));
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });
@@ -5011,7 +5152,7 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
  * /ai/refused (an app server's call refused since a time), and POST
  * /ai/call, the shell's own model calls for an app.
  */
-async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any, waitUntil: (p: Promise<unknown>) => void): Promise<Response> {
   const account = exports.AiAccount.getByName(user);
   const body = async () => {
     const raw = await readRequestCapped(request, 4 * 1024 * 1024);
@@ -5056,7 +5197,7 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
       if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
       const res = await modelCall(
         { modelId: typeof model === "string" ? `anthropic/${model}` : null, streaming: true, options, signal: request.signal },
-        aiBudget(exports, user, app),
+        aiBudget(exports, user, app, waitUntil),
       );
       log("ai", { app, status: res.status, model, via: "shell" });
       return res;

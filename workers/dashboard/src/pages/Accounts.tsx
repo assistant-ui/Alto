@@ -150,7 +150,7 @@ function AgentSignIns({ host }: { host: string }) {
 const VIA: Record<FileAgent["via"], string> = { mcp: "MCP", cli: "command line", git: "git" };
 
 /**
- * The person's agents in their files on the appOS cloud (docs/oauth.md): each one a program or agent they let into one
+ * The person's agents in their files on the appOS cloud: each one a program or agent they let into one
  * file (a code they approved, or the consent page), what it says it is, the file, and Sign out, which ends it as the
  * file's Share sheet does.
  */

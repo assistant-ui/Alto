@@ -1,5 +1,6 @@
 # Publishes @assistant-ui/appos (packages/appos-client) and @assistant-ui/appos-host when a push to main bumps a
-# version npm doesn't have. A manual run is a dry run unless dry_run is unticked.
+# version npm doesn't have. A push publishes only 0.0.x patches; any other version waits for a person to run it
+# manually. A manual run is a dry run unless dry_run is unticked.
 # The publish job holds the npm identity (trusted publishing over OIDC) and runs no package code.
 name: npm Publish
 
@@ -39,7 +40,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           pnpm-version: ${{ env.PNPM_VERSION }}
-      - run: node scripts/check-exports.mjs --publish
+      - run: node scripts/check-exports.mjs --publish=packages/${{ matrix.package }}
       - run: pnpm ${{ matrix.package == 'appos-client' && 'client' || 'host' }}:build
       # A version npm has staged but not yet released is invisible to npm view; the publish step skips it on npm's 409.
       - name: Is this version on npm yet?
@@ -53,6 +54,10 @@ jobs:
             echo false > "$RUNNER_TEMP/pack/publish"
           else
             echo "$name@$version is new."
+            if [ "$GITHUB_EVENT_NAME" = push ] && ! [[ "$version" =~ ^0\.0\.[0-9]+$ ]]; then
+              echo "::error::$name@$version is not a 0.0.x patch, so it doesn't publish on push. A person publishes it with a manual run of this workflow, dry_run unticked."
+              exit 1
+            fi
             echo true > "$RUNNER_TEMP/pack/publish"
           fi
       - name: Pack

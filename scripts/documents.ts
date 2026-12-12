@@ -1,7 +1,7 @@
 // Markdown documents for agents (the dev relay's documents API and MCP tools).
 //
-// A document is a live file of the Markdown app in the appOS cloud
-// (docs/backend.md, "Live files"): its link /f/<id>#k=<key> opens it in any
+// A document is a live file of the Markdown app in the appOS cloud:
+// its link /f/<id>#k=<key> opens it in any
 // appOS, and every write shows at once in each open copy. The relay keeps the
 // documents it knows (id + key) in ~/.appos/documents.json (mode 600), so it
 // works with no appOS tab open. Writes take a baseRev: the cloud refuses one

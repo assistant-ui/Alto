@@ -1,7 +1,6 @@
 # appos (CLI)
 
-The appOS CLI: one install attaches a coding agent to appOS apps, the Board first, with its Claude Code plugin. The
-design is [docs/appos-cli.md](../../docs/appos-cli.md). Package `appos-cli`, command `appos`, Claude Code only for now.
+The appOS CLI: one install attaches a coding agent to appOS apps, the Board first, with its Claude Code plugin. Package `appos-cli`, command `appos`, Claude Code only for now.
 
 Its Board module is the Board CLI (assistant-ui/board `packages/cli`): its commands are `appos board <command>`, and
 the `board` shim runs the same. That code is the Board's, copied here (below, "The Board module"). The commands every app shares (sign-in, attach, the

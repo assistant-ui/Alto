@@ -3,7 +3,7 @@
 // Pure, with no imports, so the browser takes it as it is.
 
 /**
- * What an agent may do on a host itself, outside any app's files (docs/host-contract.md, "Host actions"): each scope is
+ * What an agent may do on a host itself, outside any app's files: each scope is
  * one action, named as the CLI asks for it (`scope`) and described as the approve page shows it. A later action is one
  * more line here and one more route on the host; nothing else changes.
  */

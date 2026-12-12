@@ -172,7 +172,7 @@ export async function importVerifyingKey(kid: string, jwk: JsonWebKey): Promise<
 
 // --- Other tokens the platform key signs: each its own `typ`, so none passes as another.
 
-/** A file token (docs/oauth.md): an agent's access to one file, for its person, through the grant they consented to. */
+/** A file token: an agent's access to one file, for its person, through the grant they consented to. */
 export const FILE_TOKEN_TYPE = "appos-file+jwt";
 /** An authorization request the consent page holds while its person decides (workers/cloud/oauth.ts). */
 export const AUTHZ_REQUEST_TYPE = "appos-authz+jwt";
@@ -266,7 +266,7 @@ export async function verifyFileToken(token: string, keys: VerifyingKey[], maxLi
 }
 
 /**
- * A workspace token (docs/oauth.md, "Workspace"): an agent's access to its person's workspace MCP server
+ * A workspace token: an agent's access to its person's workspace MCP server
  * (<handle>/mcp), through the workspace grant they consented to. Its own type, so it never passes as a file token,
  * nor a file token as it.
  */
@@ -301,7 +301,7 @@ export async function verifyWorkspaceToken(token: string, keys: VerifyingKey[], 
 //
 // A request at a file's address reaches app code with what the client sent (a file open to the web gets its headers
 // and query; any file gets the query). None of it may carry one of appOS's own tokens, or an accounts token, however
-// it was written: the app would replay it (AppEntry #atAddress refuses such a request; docs/oauth.md).
+// it was written: the app would replay it (AppEntry #atAddress refuses such a request).
 
 /** Something shaped like a JWT: three base64url parts (a JOSE header is at least `{"alg":…}`, 10 characters). */
 const JWT_SHAPE = /[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]*/g;

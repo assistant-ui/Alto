@@ -13,8 +13,8 @@
 // documents, feeds, the store's catalog), which the dashboard worker passes on.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { signBundle, webCryptoSigner, innerBundle } from "../dashboard/src/lib/swbn/integrity";
+import { bundleObject, bundleUrl } from "../dashboard/src/lib/bundle-url";
 import {
-  bundleUrl,
   catalogUrl,
   checkSlug,
   DEPLOYMENT_ID,
@@ -35,12 +35,13 @@ export interface MintEnv {
   MINT_ORIGIN?: string;
   /** appOS's page, which opens a build from its link: https://appos.assistant-ui.workers.dev. */
   MINT_PAGE_ORIGIN?: string;
+  /** The bucket the cloud's builds are served from (workers/dashboard/src/lib/bundle-url.ts). */
+  BUNDLES?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
 }
 
 /** The AppStore's side, as Mint uses it (workers/cloud/worker.ts). */
 interface AppStoreStub {
   put(bytes: Uint8Array, did: string, options?: { frontendOnly?: boolean }): Promise<{ bundleHash: string; version: string; build?: number }>;
-  fetch(request: Request): Promise<Response>;
 }
 
 /** An app as Mint lists it. */
@@ -285,7 +286,7 @@ export class MintStore extends DurableObject<MintEnv> {
     if (file === "updates.json") {
       const current = this.#promotions(row.slug)[0];
       const d = current && this.#deployment(current.deployment);
-      return { versions: d ? [{ version: d.version, build: d.build, src: bundleUrl(origin, urls.did, d.hash) }] : [] };
+      return { versions: d ? [{ version: d.version, build: d.build, src: bundleUrl(urls.did, d.hash) }] : [] };
     }
     return null;
   }
@@ -315,9 +316,9 @@ export class MintStore extends DurableObject<MintEnv> {
     const row = this.#appRow(target.app)!;
     const build = row.next_build;
     this.ctx.storage.sql.exec(`UPDATE apps SET next_build = ? WHERE slug = ?`, build + 1, target.app);
-    const res = await this.#appStore(urls.did).fetch(new Request(`https://store/swbn?hash=${target.hash}`));
-    if (!res.ok) throw new MintError("gone", `The cloud no longer keeps build ${target.build}, so Mint can't go back to it.`, 410);
-    const old = innerBundle(new Uint8Array(await res.arrayBuffer()));
+    const kept = await this.env.BUNDLES?.get(bundleObject(urls.did, target.hash));
+    if (!kept) throw new MintError("gone", `The cloud no longer keeps build ${target.build}, so Mint can't go back to it.`, 410);
+    const old = innerBundle(new Uint8Array(await kept.arrayBuffer()));
     const stamped = restamp(old, { did: urls.did, build, feed: urls.feed });
     const signed = await signBundle(stamped.wbn, urls.did, [await this.#signer(target.app)]);
     const record = await this.#keep(urls.did, signed);
@@ -374,7 +375,7 @@ export class MintStore extends DurableObject<MintEnv> {
 
   #links(app: string, hash: string): Links {
     const { origin, page } = origins(this.env);
-    const bundle = bundleUrl(origin, mintUrls(origin, this.#store().slug, app).did, hash);
+    const bundle = bundleUrl(mintUrls(origin, this.#store().slug, app).did, hash);
     return { bundle, open: openLink(page, bundle) };
   }
 

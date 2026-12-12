@@ -1,4 +1,4 @@
-// appOS as an OAuth 2.1 authorization server for agents: MCP clients, CLIs and git (docs/oauth.md). Pure parts:
+// appOS as an OAuth 2.1 authorization server for agents: MCP clients, CLIs and git. Pure parts:
 // the metadata, client checks (Client ID Metadata Documents and dynamic registration), redirect URIs, PKCE, the
 // resource a token is for, and the shapes of codes and refresh tokens. workers/cloud/worker.ts wires them up; the grants
 // themselves live with each file (AppRunner), so revoking one is immediate.
@@ -187,7 +187,7 @@ export interface ClientInfo {
 /**
  * appOS's own clients, built in with fixed ids: the consent page shows them as appOS's, and Deny returns to them. Its
  * own hosts can't publish a metadata document (clientOf), and its own tools don't register themselves. The git
- * credential helper (scripts/appos.mjs, docs/oauth.md "git") is a native client on a loopback port.
+ * credential helper (scripts/appos.mjs) is a native client on a loopback port.
  */
 export const APPOS_CLIENTS: Readonly<Record<string, ClientInfo>> = {
   "appos-git": {
@@ -200,7 +200,7 @@ export const APPOS_CLIENTS: Readonly<Record<string, ClientInfo>> = {
     appos_via: "git",
   },
   /**
-   * An app's own command-line tool (packages/appos-cli fileSignIn, docs/oauth.md "Device sign-in"): it signs in to one
+   * An app's own command-line tool (packages/appos-cli fileSignIn): it signs in to one
    * file with the device grant, so the person approves on appOS's page from any device, and an agent with no browser
    * or terminal can ask. It names the program and the machine as `device_name`, which the page shows as the CLI's own
    * words.

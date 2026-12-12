@@ -7,7 +7,6 @@ dist
 dist-host
 # A backend package's copy that aui-build builds in (apps/static-app.vite.ts), if a build stopped before removing it.
 .aui-build-*
-apps/docs/content/*notes/
 .next
 # What the site serves of the appOS CLI, written as the Deploy workflow builds it (packages/appos-cli/scripts/site.mjs).
 workers/dashboard/public/appos-cli.tgz
@@ -19,3 +18,5 @@ apps/code/public/vscode/
 apps/code/linux-source/
 # The terminal's distro image, built by `node packages/appos-client/src/linux/image.ts apps/code/linux.json`.
 apps/code/public/linux/
+# A wrangler deploy --dry-run bundle of the cloud Worker (--outdir resolves beside its wrangler.jsonc).
+workers/cloud-out/

@@ -64,7 +64,7 @@ background: Plain, Whiteboard, Paper or Desk. Notes and the background are
 kept in localStorage (`appos:canvas-notes`), like the layout.
 
 Right-click inside a frame → Share… shares it live with anyone who has the
-link (docs/shell.md, "Shared frames"); window previews come from
+link; window previews come from
 `shell.capture` (main.cjs `shell:capture`, the page's own pixels) and the
 Browser's snapshots.
 

@@ -1,4 +1,4 @@
-// A person's workspace (docs/oauth.md, "Workspace"; docs/backend.md, "Workspace MCP"): one MCP server per person, at
+// A person's workspace: one MCP server per person, at
 // <origin>/<handle>/mcp, that reaches the files they attached to an agent, each through that file's own /mcp as them.
 // Three layers: a file's MCP server (its app's tools for that one file) → the workspace (one URL, the files you gave
 // this agent) → appOS (sign-in, manifests, routing).

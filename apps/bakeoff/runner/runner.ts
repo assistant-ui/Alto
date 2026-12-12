@@ -122,8 +122,8 @@ export class Bakeoff {
   /**
    * Waits for `queued` after `cursor`, up to `ms`, and answers the cursor to pass next. Over the file's event stream
    * (statewire's events/stream), not wait_for_events: a stream's answer starts at once, where wait_for_events answers
-   * only when an event comes or 50 s pass, and a host may stop a call that hasn't answered in 30 s (docs/host-contract.md,
-   * "Limits"; a personal host does, and stops the whole LiveWorker with it).
+   * only when an event comes or 50 s pass, and a host may stop a call that hasn't answered in 30 s (a personal host
+   * does, and stops the whole LiveWorker with it).
    */
   async queued(cursor: string | undefined, ms: number): Promise<string | undefined> {
     const client = (this.#client ??= await this.open());
@@ -624,9 +624,11 @@ export async function runOne(file: Bakeoff, run: Run, token: string): Promise<vo
       });
   };
   /** A convert run: appOS's kit, at /appos in its containers. */
-  const kit = run.from === undefined ? undefined : ensureKit();
+  let kit: string | undefined;
   const inContainer = (args: string[], input = "") => script(args, input, ["-v", `${dir}:/work`]);
   try {
+    // Made here, so a failed fetch of appOS's docs fails the run with its reason.
+    if (run.from !== undefined) kit = await ensureKit();
     ensureImage();
     say(`Run ${run.id}: started.`);
     if (run.from !== undefined) {
@@ -734,7 +736,7 @@ export const script = (args: string[], input: string, mounts: string[]) =>
  * manifest's) redacted. Answers the app's name and did.
  */
 export async function signApp(file: Pick<Bakeoff, "call">, id: number, dir: string, args: string[], redact: (text: string) => string): Promise<{ name: string; did: string }> {
-  const app = JSON.parse(await script([sign, ...args], "", ["-v", `${dir}:/work:ro`, "-v", `${ensureKit()}:/appos:ro`])) as { name: string; did: string; bundle: string };
+  const app = JSON.parse(await script([sign, ...args], "", ["-v", `${dir}:/work:ro`, "-v", `${await ensureKit({ docs: false })}:/appos:ro`])) as { name: string; did: string; bundle: string };
   const bytes = (app.bundle.length * 3) / 4;
   if (bytes > LIMITS.app) throw new Error(`The app is ${Math.round(bytes / 1e6)} MB; Bakeoff keeps apps up to ${LIMITS.app / 1024 / 1024} MB.`);
   for (let part = 0; part * LIMITS.appPart < app.bundle.length; part++) {

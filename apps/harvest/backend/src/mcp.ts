@@ -4,7 +4,7 @@
 //   claude mcp add --transport http harvest https://appos.assistant-ui.workers.dev/<handle>/<folders>/<name>/mcp
 //
 // The manifest declares it (appos.mcp) and the platform serves it: the agent signs in to this one file through
-// appOS's OAuth (docs/oauth.md), as any MCP client does, the platform checks its token, caps the body and hands the
+// appOS's OAuth, as any MCP client does, the platform checks its token, caps the body and hands the
 // request to the LiveWorker's onMcp() with who calls, and this code never sees a token. A call acts as the person
 // the agent acts for, with their role here.
 //

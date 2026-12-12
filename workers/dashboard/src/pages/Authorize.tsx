@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import { loadAccount, signIn, useAccount } from "../lib/cloud";
 import { listApps } from "../lib/apps";
 
-// appOS's consent page for agents (docs/oauth.md): /oauth/authorize, where an MCP client, a CLI or git sends the
+// appOS's consent page for agents: /oauth/authorize, where an MCP client, a CLI or git sends the
 // person to let it act as them in one file. The cloud checks the request (POST /api/cloud/oauth/request) and keeps
 // it signed while the person decides; Allow or Deny (POST /api/cloud/oauth/decide) answers where to send them back.
 // The page never sees a code before the person allows, and never sends anyone to an address the client didn't
-// register. A request for the person's own workspace (<handle>/mcp, docs/oauth.md "Workspace") names no file: the
+// register. A request for the person's own workspace (<handle>/mcp) names no file: the
 // agent reaches what they attach to it, each file with their role there.
 //
-// /oauth/device (docs/oauth.md, "Device sign-in") is the same page for a CLI that asked with the device grant: the
+// /oauth/device is the same page for a CLI that asked with the device grant: the
 // link carries its code (or the person types it), the cloud says what it asked for (POST /api/cloud/oauth/device),
 // and Allow hands the waiting CLI its grant. Nobody is sent anywhere.
 

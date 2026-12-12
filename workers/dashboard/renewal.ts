@@ -1,13 +1,14 @@
 // A browser's sign-in renews here, in the Worker: the access token and the refresh token are host-only, HttpOnly
 // cookies (aui-auth), and a request whose access token is due spends the refresh token at accounts and answers with
 // new cookies. accounts rotates the refresh token on every use; a spent one that comes back after its 60-second
-// grace counts as theft and ends every appOS sign-in of the person (every browser, the CLI, nomOS). A browser can
-// send a spent one: a request that took its cookies before a renewal answered and went out after it (a tab that
-// slept), or an answer whose cookies never reached the jar (LIFE-3042: 95 s later, from a Board tab).
+// grace counts as theft and ends that browser's sign-in (the token's whole chain; the person's other sign-ins stay).
+// A browser can send a spent one: a request that took its cookies before a renewal answered and went out after it (a
+// tab that slept), or an answer whose cookies never reached the jar (LIFE-3042: 95 s later, from a Board tab).
 //
-// So this Worker never sends accounts a refresh token it has already exchanged. Each exchange is written down
-// (the spent token's hash -> the new refresh token, sealed with a key only the spent token derives), and a request
-// that brings a spent token is answered from it:
+// So for an hour after it exchanged a refresh token (RENEWAL_KEEP_MS), this Worker doesn't send it to accounts again;
+// after that a spent token is accounts' to judge. Each exchange is written down (the spent token's hash -> the new
+// refresh token, sealed with a key only the spent token derives), and a request that brings a spent token is answered
+// from it:
 // - the newer token was never used (its answer was lost): the request goes on with the newer token, and the browser
 //   gets it in a cookie;
 // - the newer token was used too (the request is stale): the request goes on without a refresh token and leaves the
@@ -15,16 +16,22 @@
 // A request whose access token is fresh renews nothing and never reads the record. Tabs renewing at once present the
 // same token: accounts answers the second with the first's answer inside its grace, and both are written down alike.
 
+import { REFRESH_MARGIN_MS, type TokenCookieNames } from "aui-auth";
+
 /** Where exchanges are written down: shared by every isolate (workers/cloud/renewals.ts). */
 export type RenewalStore = {
   get(id: string): Promise<string | null>;
   put(id: string, value: string): Promise<void>;
 };
 
-/** aui-auth refreshes an access token this close to expiry (REFRESH_MARGIN_MS). */
-const REFRESH_MARGIN_MS = 60_000;
-/** aui-auth's cookie names: `__Host-aui.<kind>` on https, `aui-<client>.<kind>` on http://localhost. */
-const TOKEN_COOKIE = /^(__Host-aui|aui-[A-Za-z0-9-]+)\.(at|rt)$/;
+/**
+ * The names of the sign-in's two token cookies for a request (aui-auth's tokenCookieNames). Only these: a cookie named
+ * like them that the sign-in never set (an app's, say, at another path, which the browser sends first) is not the
+ * sign-in's, and a renewal recorded under it would hand the person's next refresh token to whoever planted it.
+ */
+export type TokenNames = TokenCookieNames;
+
+const isTokenName = (name: string, names: TokenNames) => name === names.accessToken || name === names.refreshToken;
 const REFRESH_COOKIE_SECONDS = 14 * 24 * 60 * 60;
 
 export type Prepared = {
@@ -47,13 +54,13 @@ function cookies(header: string | null): [string, string][] {
   return out;
 }
 
-function tokenCookies(header: string | null) {
+/** The request's token cookies: the first of each name, as aui-auth reads them. */
+function tokenCookies(header: string | null, names: TokenNames) {
   let at: { name: string; value: string } | undefined;
   let rt: { name: string; value: string } | undefined;
   for (const [name, value] of cookies(header)) {
-    const kind = TOKEN_COOKIE.exec(name)?.[2];
-    if (kind === "at" && !at) at = { name, value };
-    if (kind === "rt" && !rt) rt = { name, value };
+    if (name === names.accessToken && !at) at = { name, value };
+    if (name === names.refreshToken && !rt) rt = { name, value };
   }
   return { at, rt };
 }
@@ -67,6 +74,16 @@ function expiresAt(jwt: string): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The request as a session is resolved from: its URL, method and headers, without its body. A renewal goes on with a
+ * copy of the request that has other cookies (withCookieHeader), and a copy takes the body with it: the body has to
+ * stay the request's own, for whatever forwards it after (AUI-880: a POST /api/cloud/token that waited on another
+ * request's renewal reached the cloud with its body already gone).
+ */
+export function withoutBody(request: Request): Request {
+  return new Request(request.url, { method: request.method, headers: request.headers });
 }
 
 function withCookieHeader(request: Request, header: string): Request {
@@ -112,28 +129,28 @@ function refreshCookie(name: string, value: string, secure: boolean) {
 }
 
 /** The refresh token a Set-Cookie list hands the browser, if any. */
-function setRefreshToken(setCookies: string[]): string | undefined {
+function setRefreshToken(setCookies: string[], names: TokenNames): string | undefined {
   for (const c of setCookies) {
     const [pair] = c.split(";");
     const i = pair!.indexOf("=");
-    if (i > 0 && TOKEN_COOKIE.exec(pair!.slice(0, i).trim())?.[2] === "rt") return pair!.slice(i + 1).trim() || undefined;
+    if (i > 0 && pair!.slice(0, i).trim() === names.refreshToken) return pair!.slice(i + 1).trim() || undefined;
   }
   return undefined;
 }
 
 /** Whether a Set-Cookie is one of the sign-in's token cookies. */
-export function isTokenCookie(setCookie: string): boolean {
+export function isTokenCookie(setCookie: string, names: TokenNames): boolean {
   const pair = setCookie.split(";")[0]!;
-  return TOKEN_COOKIE.test(pair.slice(0, pair.indexOf("=")).trim());
+  return isTokenName(pair.slice(0, pair.indexOf("=")).trim(), names);
 }
 
 /**
  * Readies a request for aui-auth: unchanged unless it would renew with a refresh token this Worker already
  * exchanged. `now` is the clock the access token's expiry is read against.
  */
-export async function prepare(request: Request, store: RenewalStore, now = Date.now()): Promise<Prepared> {
+export async function prepare(request: Request, store: RenewalStore, names: TokenNames, now = Date.now()): Promise<Prepared> {
   const header = request.headers.get("cookie");
-  const { at, rt } = tokenCookies(header);
+  const { at, rt } = tokenCookies(header, names);
   const plain: Prepared = { request, setCookies: [], stale: false };
   if (!rt) return plain;
   const exp = at ? expiresAt(at.value) : undefined;
@@ -141,7 +158,7 @@ export async function prepare(request: Request, store: RenewalStore, now = Date.
   const record = await store.get(await renewalId(rt.value)).catch(() => null);
   const opened = record ? await open(rt.value, record) : undefined;
   if (!opened) return { ...plain, spends: rt.value };
-  const others = cookies(header).filter(([name]) => !TOKEN_COOKIE.test(name));
+  const others = cookies(header).filter(([name]) => !isTokenName(name, names));
   const rest = others.map(([n, v]) => `${n}=${v}`);
   const secure = rt.name.startsWith("__Host-");
   if (await store.get(opened.nextId).catch(() => null)) {
@@ -159,34 +176,34 @@ export async function prepare(request: Request, store: RenewalStore, now = Date.
 }
 
 /** Writes down what a renewal exchanged `spent` for, from the cookies its answer sets. */
-export async function record(store: RenewalStore, spent: string | undefined, setCookies: string[]): Promise<void> {
+export async function record(store: RenewalStore, spent: string | undefined, setCookies: string[], names: TokenNames): Promise<void> {
   if (!spent) return;
-  const next = setRefreshToken(setCookies);
+  const next = setRefreshToken(setCookies, names);
   if (!next || next === spent) return;
   await store.put(await renewalId(spent), await seal(spent, next));
 }
 
 /** The Set-Cookies to send: the prepared ones first, then the session's own (a later one for a name wins). */
-export function answerCookies(prepared: Prepared, setCookies: string[]): string[] {
-  if (prepared.stale) return setCookies.filter((c) => !isTokenCookie(c));
+export function answerCookies(prepared: Prepared, setCookies: string[], names: TokenNames): string[] {
+  if (prepared.stale) return setCookies.filter((c) => !isTokenCookie(c, names));
   return [...prepared.setCookies, ...setCookies];
 }
 
 /** The refresh token a request would renew with now (its access token is missing or due), else undefined. */
-export function renewalDue(request: Request, now = Date.now()): string | undefined {
-  const { at, rt } = tokenCookies(request.headers.get("cookie"));
+export function renewalDue(request: Request, names: TokenNames, now = Date.now()): string | undefined {
+  const { at, rt } = tokenCookies(request.headers.get("cookie"), names);
   if (!rt) return undefined;
   const exp = at ? expiresAt(at.value) : undefined;
   return exp !== undefined && exp - now > REFRESH_MARGIN_MS ? undefined : rt.value;
 }
 
 /** The token cookies a Set-Cookie list hands the browser, as `name=value` pairs. */
-function setTokenPairs(setCookies: string[]): Map<string, string> {
+function setTokenPairs(setCookies: string[], names: TokenNames): Map<string, string> {
   const out = new Map<string, string>();
   for (const c of setCookies) {
     const pair = c.split(";")[0]!;
     const i = pair.indexOf("=");
-    if (i > 0 && TOKEN_COOKIE.test(pair.slice(0, i).trim()) && pair.slice(i + 1).trim()) out.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
+    if (i > 0 && isTokenName(pair.slice(0, i).trim(), names) && pair.slice(i + 1).trim()) out.set(pair.slice(0, i).trim(), pair.slice(i + 1).trim());
   }
   return out;
 }
@@ -203,31 +220,32 @@ const underway = new Map<string, Promise<string[]>>();
 export async function renewOnce<T>(
   request: Request,
   store: RenewalStore,
+  names: TokenNames,
   run: (request: Request) => Promise<T>,
   setCookiesOf: (result: T) => string[],
   now = () => Date.now(),
 ): Promise<{ result: T; setCookies: string[] }> {
-  const due = renewalDue(request, now());
+  const due = renewalDue(request, names, now());
   const running = due ? underway.get(due) : undefined;
   if (running) {
     const set = await running.catch(() => [] as string[]);
-    const fresh = setTokenPairs(set);
+    const fresh = setTokenPairs(set, names);
     if (fresh.size > 0) {
-      const others = cookies(request.headers.get("cookie")).filter(([name]) => !TOKEN_COOKIE.test(name));
+      const others = cookies(request.headers.get("cookie")).filter(([name]) => !isTokenName(name, names));
       const header = [...others.map(([n, v]) => `${n}=${v}`), ...[...fresh].map(([n, v]) => `${n}=${v}`)].join("; ");
       const result = await run(withCookieHeader(request, header));
-      return { result, setCookies: [...set.filter(isTokenCookie), ...setCookiesOf(result)] };
+      return { result, setCookies: [...set.filter((c) => isTokenCookie(c, names)), ...setCookiesOf(result)] };
     }
   }
   // The first request to renew with a token here leads; later ones (above) take its cookies.
   let finish: ((set: string[]) => void) | undefined;
   if (due && !underway.has(due)) underway.set(due, new Promise<string[]>((done) => (finish = done)));
   try {
-    const prepared = await prepare(request, store, now());
+    const prepared = await prepare(request, store, names, now());
     const result = await run(prepared.request);
     const set = setCookiesOf(result);
-    await record(store, prepared.spends, set).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
-    const answer = answerCookies(prepared, set);
+    await record(store, prepared.spends, set, names).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));
+    const answer = answerCookies(prepared, set, names);
     finish?.(answer);
     return { result, setCookies: answer };
   } finally {

@@ -1,10 +1,14 @@
 // The record of sign-in renewals the dashboard Worker keeps (workers/dashboard/renewal.ts): for each refresh token it has
 // exchanged at accounts, the token it got (sealed with a key only the spent token derives) under the spent token's
-// hash. One object for the whole host, so every isolate and every location reads the same record; a row lasts a day,
-// longer than any request a sleeping tab holds back.
+// hash. One object for the whole host, so every isolate and every location reads the same record.
+//
+// A row lasts an hour. While it lasts, a spent token is answered here and accounts' theft check never sees it: a copy
+// of the token gets the newer one the same way the browser would. An hour covers a retry, a dropped connection and a
+// short sleep; a browser that comes back later with a spent token signs in again, and nothing else of the person's is
+// signed out.
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 
-export const RENEWAL_KEEP_MS = 24 * 60 * 60 * 1000;
+export const RENEWAL_KEEP_MS = 60 * 60 * 1000;
 /** Rows past this many are dropped oldest first (a row is ~200 bytes; a browser renews every ~10 minutes at most). */
 const MAX_ROWS = 200_000;
 

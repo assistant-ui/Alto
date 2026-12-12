@@ -2,7 +2,7 @@
 // page used one, dropped after a day if none did), and Client ID Metadata Documents fetched lately (kept as their
 // Cache-Control says, within bounds). One for the host ("all").
 //
-// The instance "device" keeps device authorizations instead (RFC 8628, docs/oauth.md "Device sign-in"): what a CLI
+// The instance "device" keeps device authorizations instead (RFC 8628): what a CLI
 // asked for, by its device code's hash and by its user code, until the person decides on appOS's page and the CLI
 // collects its tokens, or it expires.
 import { DurableObject } from "cloudflare:workers";
@@ -48,13 +48,16 @@ export class OAuthClients extends DurableObject {
     return sql;
   }
 
-  /** A client registered here, or null. Notes the use, so the registration stays. */
-  registered(id: string): ClientInfo | null {
+  /**
+   * A client registered here, or null. With `note` (a signed-in person's consent page asked), notes the use, so the
+   * registration stays; a request nobody signed in to makes keeps nothing.
+   */
+  registered(id: string, note = false): ClientInfo | null {
     const now = Date.now();
     const row = this.#sql.exec(`SELECT info, registered, used FROM dcr WHERE id = ?`, id).toArray()[0];
     if (!row) return null;
     if (row.used === null && (row.registered as number) < now - UNUSED_REGISTRATION_MS) return null;
-    if (row.used === null || (row.used as number) < now - 3600_000) this.#sql.exec(`UPDATE dcr SET used = ? WHERE id = ?`, now, id);
+    if (note && (row.used === null || (row.used as number) < now - 3600_000)) this.#sql.exec(`UPDATE dcr SET used = ? WHERE id = ?`, now, id);
     return JSON.parse(row.info as string) as ClientInfo;
   }
 

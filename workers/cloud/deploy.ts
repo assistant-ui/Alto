@@ -2,7 +2,7 @@
 // runs before it stores a bundle (workers/dashboard/src/lib/swbn/verify.ts), then reads the
 // backend out of the verified bytes. Nothing reaches the Worker Loader that
 // did not pass here.
-import { checkIdentity, labelForId, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
+import { RESOLVERS, checkIdentity, labelForId, parseDid, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
 import { parseSignedBundle, verifyOne } from "../dashboard/src/lib/swbn/integrity";
 import { parseKey } from "../dashboard/src/lib/swbn/keys";
 import { manifestInfo, readBundleFile, type BackendInfo, type ConnectionsInfo, type GithubInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
@@ -32,6 +32,8 @@ export interface Deployed {
   version: string;
   /** appos.build: what orders this app's bundles (workers/dashboard/src/lib/swbn/release.ts). */
   build?: number;
+  /** appos.minimumBuild: no server below it runs once this build is stored (AppStore.serverCode). */
+  minimumBuild?: number;
   /**
    * The highest release this instance ever ran (never goes down). Records
    * from before builds hold a bare version string; read with asRelease.
@@ -44,13 +46,13 @@ export interface Deployed {
   server?: ServerInfo & { codeHash: string };
   /** appos.update of this version: the feed the host reads for upgrades. */
   update?: string;
-  /** appos.network: "none", the hosts listed, or "public" (any public host): workers/cloud/egress.ts. */
-  network: "none" | "public" | string[];
-  /** appos.openWeb: its files' owners may open one to the open web, with this largest body (docs/backend.md, "Open to the web"). */
+  /** appos.network: the hosts listed, or "public" (any public host): workers/cloud/egress.ts. */
+  network: "public" | string[];
+  /** appos.openWeb: its files' owners may open one to the open web, with this largest body. */
   openWeb?: OpenWebInfo;
-  /** appos.mcp: each file serves MCP at its address + /mcp, the LiveWorker's onMcp (docs/backend.md, "MCP"). */
+  /** appos.mcp: each file serves MCP at its address + /mcp, the LiveWorker's onMcp. */
   mcp?: true;
-  /** appos.storage: its files' owners may give a file more room for blobs (docs/backend.md, "More room for files"). */
+  /** appos.storage: its files' owners may give a file more room for blobs. */
   storage?: true;
   /** appos.home: the app has a home file (01-spec/01-app-files.md, "Home files"), its first class's. Kit 17; a build kept before reads as none. */
   home?: true;
@@ -224,6 +226,24 @@ export async function verifyPartsHead(
   return { did, hash: hex(head.list.wbn), build: head.list.build };
 }
 
+/**
+ * Whether `signature` over `text` is by a key the DID's document lists now: asked of the publisher, never a cached
+ * list. The App Store's credential where no sign-in stands behind a request (partsProof): a signed bundle is public
+ * once its build is, so holding one proves nothing.
+ */
+export async function signedByDid(did: string, text: string, signature: Uint8Array, fetcher?: (url: string) => Promise<Response>): Promise<boolean> {
+  const id = parseDid(did);
+  if (!id || !signature.length) return false;
+  const { keys, reached } = await RESOLVERS[id.method].resolveAllowedKeys(id, fetcher);
+  if (!reached) return false;
+  const data = new TextEncoder().encode(text);
+  for (const k of keys) {
+    const key = parseKey(k);
+    if (key && (await verifyOne(key, signature, data))) return true;
+  }
+  return false;
+}
+
 /** The record and modules of a verified bundle: `size` and `read` answer for a module by its path in the bundle. */
 async function deployed(
   did: string,
@@ -258,6 +278,7 @@ async function deployed(
       bundleHash: verified.bundleHash,
       version: verified.version,
       ...(verified.build !== undefined ? { build: verified.build } : {}),
+      ...(manifest.minimumBuild !== undefined ? { minimumBuild: manifest.minimumBuild } : {}),
       highest: verified.highest,
       identity: verified.identity,
       ...(manifest.backend ? { backend: manifest.backend } : {}),
@@ -269,7 +290,7 @@ async function deployed(
       ...(manifest.home ? { home: true as const } : {}),
       ...(manifest.embeddable ? { embeddable: manifest.embeddable } : {}),
       ...(manifest.connections ? { connections: manifest.connections } : {}),
-      network: manifest.network ?? "none",
+      network: manifest.network ?? [],
       codeHash: liveWorkers ? await sha256Hex(liveWorkers.file) : "",
       deployedAt: now,
     },
@@ -277,6 +298,10 @@ async function deployed(
     ...(server ? { serverCode: server.text } : {}),
   };
 }
+
+/** A stored record as read: one kept before appos.network lost "none" may hold it, which lists no host. */
+export const storedDeployed = (record: Deployed): Deployed =>
+  (record.network as unknown) === "none" ? { ...record, network: [] } : record;
 
 /** A deployed record's own release. */
 export const releaseOf = (d: Pick<Deployed, "version" | "build">): Release => ({ version: d.version, build: d.build });

@@ -9,7 +9,7 @@ a session is read, so a better converter needs no re-import.
   `appos.cli`), published beside its DID document at `https://appos.assistant-ui.workers.dev/apps/tracelake/tracelake.mjs`.
   The page's Import (top bar, and the empty list) shows one line to paste into a terminal, with nothing installed but
   Node: it puts `tracelake` in `~/.local/bin` and runs `tracelake login <this file's address>`. That signs in to this
-  file alone (docs/oauth.md, "Device sign-in"): it prints a link and a code, the file's owner approves on appOS's page
+  file alone: it prints a link and a code, the file's owner approves on appOS's page
   from any device, and it reaches only the file's `/api`. An agent can run it with no terminal and no browser, and its
   owner approves the link it prints; Settings, Accounts lists it, where the owner signs it out. On a host that doesn't
   offer that (a personal host), it is the host's own CLI sign-in for the app. Then `tracelake import [--since 14d]`,

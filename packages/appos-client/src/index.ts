@@ -58,6 +58,10 @@ export class CloudError extends Error {
 
 function parentOrigin(): string | undefined {
   if (window.parent === window) return undefined;
+  // In appOS's sandbox the page's agent (workers/sandbox/src/inject.ts) names the parent it checked: only that one, never
+  // whichever page frames this one now.
+  const checked = (window as unknown as Record<string, unknown>)["appos:parent"];
+  if (typeof checked === "string") return checked;
   try {
     const a = location.ancestorOrigins?.[0];
     if (a) return a;
@@ -69,6 +73,11 @@ function parentOrigin(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Whether a message is the shell's: from this frame's parent, on the parent's origin as parentOrigin says it. */
+function fromShell(e: MessageEvent, origin = parentOrigin()): boolean {
+  return e.source === window.parent && (!origin || e.origin === origin);
 }
 
 let seq = 0;
@@ -88,7 +97,7 @@ function ask<T>(
       reject(new CloudError("timeout", `appOS did not answer ${type}.`));
     }, timeoutMs);
     const onMessage = (e: MessageEvent) => {
-      if (e.source !== window.parent || (origin && e.origin !== origin)) return;
+      if (!fromShell(e, origin)) return;
       const d = e.data as { type?: string; id?: string; error?: string; message?: string } | null;
       if (d?.type !== `${type}:reply` || d.id !== id) return;
       clearTimeout(timer);
@@ -324,7 +333,7 @@ function embed(slot: HTMLElement, app: string, path: string): { remove(): void }
   addEventListener("resize", later);
   const onSize = (e: MessageEvent) => {
     const d = e.data as { type?: unknown; id?: unknown; height?: unknown } | null;
-    if (e.source !== window.parent || d?.type !== "appos:embed-size" || d.id !== id || typeof d.height !== "number") return;
+    if (!fromShell(e) || d?.type !== "appos:embed-size" || d.id !== id || typeof d.height !== "number") return;
     slot.style.height = `${d.height}px`;
   };
   addEventListener("message", onSize);
@@ -362,7 +371,7 @@ function shownBy(first: EmbeddedSelection | null) {
   for (const fn of [...selectionListeners]) fn(shownSelection);
   addEventListener("message", (e: MessageEvent) => {
     const d = e.data as { type?: unknown; selection?: EmbeddedSelection | null } | null;
-    if (e.source !== window.parent || d?.type !== "appos:selection") return;
+    if (!fromShell(e) || d?.type !== "appos:selection") return;
     shownSelection = d.selection ?? null;
     for (const fn of [...selectionListeners]) fn(shownSelection);
   });
@@ -618,17 +627,26 @@ function onWire(e: MessageEvent) {
   }
 }
 
-/** The port to the shell, set up on first use. */
+/** The port to the shell, set up on first use and pipelined so the first call doesn't wait on appos:backend:reply. */
 function bridge(): Promise<MessagePort> {
-  port ??= (async () => {
+  if (window.parent === window) return Promise.reject(new CloudError("no-shell", "Open this app from appOS."));
+  if (!port) {
     const channel = new MessageChannel();
     channel.port1.onmessage = onWire;
-    await ask("appos:backend", {}, 20_000, [channel.port2]);
-    return channel.port1;
-  })().catch((e) => {
-    port = undefined;
-    throw e;
-  });
+    const ready = Promise.resolve(channel.port1);
+    port = ready;
+    ask("appos:backend", {}, 20_000, [channel.port2]).catch((e: unknown) => {
+      if (port === ready) port = undefined;
+      channel.port1.close();
+      const err = e instanceof CloudError ? e : new CloudError("unavailable", e instanceof Error ? e.message : String(e));
+      for (const [id, p] of [...pending]) {
+        pending.delete(id);
+        if (p.fail) p.fail(err);
+        else p.stream?.error(err);
+        p.socket?._closed(1006, err.message, false);
+      }
+    });
+  }
   return port;
 }
 
@@ -949,7 +967,7 @@ const liveWorkers = {
   async grant(id: string, user: string, role: "editor" | "viewer"): Promise<void> {
     await liveWorkerJson(`${new LiveWorker(id).path}/_members`, { method: "POST", json: { user, role } });
   },
-  /** Owner only: takes `user`'s role in LiveWorker `id` away. */
+  /** Owner only: takes `user`'s role in LiveWorker `id` away. A share link doesn't let them back in; only grant() does. */
   async revoke(id: string, user: string): Promise<void> {
     await liveWorkerJson(`${new LiveWorker(id).path}/_members`, { method: "DELETE", json: { user } });
   },
@@ -1007,7 +1025,7 @@ export interface AccessChange {
 function onAccess(fn: (change: AccessChange) => void): () => void {
   const origin = parentOrigin();
   const listener = (e: MessageEvent) => {
-    if (e.source !== window.parent || (origin && e.origin !== origin)) return;
+    if (!fromShell(e, origin)) return;
     const d = e.data as { type?: unknown; actor?: unknown; role?: unknown } | null;
     if (d?.type !== "appos:access" || typeof d.actor !== "string") return;
     fn({ actor: d.actor, role: d.role === "owner" || d.role === "editor" || d.role === "viewer" ? d.role : null });
@@ -1676,7 +1694,7 @@ export const appos = {
    * page's uncaught errors on its own: appOS files it where the app's errors go (the host of the file it has open, or
    * appOS's log), once per code and message, repeats as a count. `code` names what failed, steadily
    * ("runs-didnt-load"); `error` is what was thrown or shown, of which only its first line goes. Never put what people
-   * wrote in either. Nothing comes back; outside a shell it does nothing (appos:error-report, docs/host-contract.md).
+   * wrote in either. Nothing comes back; outside a shell it does nothing (appos:error-report).
    */
   reportError(code: string, error?: unknown): void {
     const message = error === undefined ? "" : error instanceof Error ? `${error.name}: ${error.message}` : String(error);
@@ -1708,6 +1726,23 @@ export const appos = {
       return new Promise<never>(() => {});
     }
     return ask<never>("appos:restart", {}, 10_000);
+  },
+  /**
+   * Holds the app off the screen while it gets ready: appOS shows the app's frame once its page has painted, and, after
+   * a call to this, not before every hold is released (call what it returns once the app looks ready). Call it before
+   * the page first paints, as the app starts; a hold taken after appOS showed the app does nothing. A hold appOS hears
+   * no release for lasts a few seconds at most. Outside appOS, nothing.
+   */
+  delayShow(): () => void {
+    if (window.parent === window) return () => {};
+    const hold = `${Date.now()}-${++seq}`;
+    tell("appos:hold", { hold });
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      tell("appos:release", { hold });
+    };
   },
   /**
    * Opens a web page (https) as a new top-level page with no opener: sign-in pages, docs, anything outside the

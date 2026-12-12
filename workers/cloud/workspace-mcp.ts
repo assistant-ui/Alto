@@ -1,4 +1,4 @@
-// The workspace's MCP server (docs/backend.md, "Workspace MCP"): what an agent signed in to <handle>/mcp sees. Its
+// The workspace's MCP server: what an agent signed in to <handle>/mcp sees. Its
 // tools are every attached file's own, named `<file>.<tool>` (workers/cloud/workspace.ts toolName), plus three for MCP clients
 // that take one URL and no CLI:
 //

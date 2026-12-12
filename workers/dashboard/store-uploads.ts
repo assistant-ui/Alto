@@ -5,6 +5,7 @@
 // catalog (most icons are the apps' own, copied in by scripts/app-icons.ts).
 import catalog from "./public/apps/catalog.json";
 import { normalize } from "./store";
+import { bundleUrl } from "./src/lib/bundle-url";
 
 /** An uploaded build, as the cloud lists them: newest first. */
 export interface Upload {
@@ -57,7 +58,7 @@ export function appFileAt(pathname: string): AppFile | undefined {
   if (name === `${own}.swbn`) return { did, kind: "bundle", own };
   const build = /-(\d{1,9})\.swbn$/.exec(name);
   if (build) return { did, kind: "build", build: Number(build[1]), own };
-  // An app's CLI (manifest appos.cli, docs/appos-cli.md "An app's own CLI"): in its build, at /<command>.mjs.
+  // An app's CLI (manifest appos.cli): in its build, at /<command>.mjs.
   if (/^[a-z][a-z0-9-]{0,31}\.mjs$/.test(name)) return { did, kind: "cli", file: `/${name}`, own };
   return undefined;
 }
@@ -70,8 +71,6 @@ export function feedPath(did: string): string | undefined {
   return own && `/apps/${own}/updates.json`;
 }
 
-/** A build's public address, by hash: the cloud's bundle route. */
-export const bundleSrc = (did: string, hash: string) => `/api/cloud/bundles/${encodeURIComponent(did)}/${hash}`;
 
 /**
  * The app's feed: its uploads, each at its public address by hash, so an app's sandbox, which can't send a sign-in,
@@ -79,5 +78,17 @@ export const bundleSrc = (did: string, hash: string) => `/api/cloud/bundles/${en
  * feed and the catalog, which are members-only; the bytes are for anyone who has the hash.
  */
 export function uploadsFeed(uploads: Upload[], did: string) {
-  return { versions: uploads.map((u) => ({ version: u.version, build: u.build, src: bundleSrc(did, u.hash), hash: u.hash })) };
+  return { versions: uploads.map((u) => ({ version: u.version, build: u.build, src: bundleUrl(did, u.hash), hash: u.hash })) };
+}
+
+/** Only the member-gated catalog may advertise these URLs. External feeds still resolve on Open. */
+export async function storeCatalog(read: (dids: string[]) => Promise<Record<string, Upload>>) {
+  const dids = catalog.apps.filter((a) => !/^[a-z]+:/i.test(a.feed)).map((a) => a.id);
+  const heads = await read(dids);
+  return {
+    apps: catalog.apps.map((app) => {
+      const head = heads[app.id];
+      return head && dids.includes(app.id) ? { ...app, latest: { ...head, src: bundleUrl(app.id, head.hash) } } : app;
+    }),
+  };
 }

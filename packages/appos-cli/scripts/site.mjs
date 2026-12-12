@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// What the appOS site serves of the CLI (docs/appos-cli.md, "Updates and versions"): the package, `appos-cli.tgz`,
+// What the appOS site serves of the CLI (src/self-update.ts reads it): the package, `appos-cli.tgz`,
 // and which release it is, `appos-cli.json` ({ name, version, stamp?, build?, sha256, signature? }), for the site's
 // install line and for installed CLIs to update from (src/self-update.ts). The Deploy workflow writes both into a
 // folder of its own while the site builds, and copies them into the built site: first the package (no secret near the

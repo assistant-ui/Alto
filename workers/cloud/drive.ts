@@ -1,4 +1,4 @@
-// A person's file tree on this host (docs/backend.md, "Files and folders"): their folders, and the name and
+// A person's file tree on this host: their folders, and the name and
 // folder of each file they own. The AppStore of each app stays the truth for which files exist, who holds a
 // role in them and what is in Trash; this only places and names them. One Drive per person (worker.ts).
 //

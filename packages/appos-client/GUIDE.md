@@ -12,7 +12,11 @@ console.log(await model.prompt("Hello"));
 ```
 
 `apposModel()` from `@assistant-ui/appos/ai-sdk` is the same model for the AI
-SDK. The spec says what each capability does (apps/docs/content/01-spec).
+SDK. The spec says what each capability does (https://appos-examples.assistant-ui.workers.dev/#/ai-and-voice).
+
+appOS shows an app once its page has first painted. An app that paints before
+it looks ready holds it off: `const show = appos.delayShow()` as it starts,
+then `show()` once it's ready (appOS waits a few seconds at most).
 
 ## Making the bundle
 
@@ -21,7 +25,7 @@ Pack a built app (an unsigned `.wbn`, which a site embeds from its own URL):
 ```ts
 import { pack } from "@assistant-ui/appos/pack";
 
-const { out, hash } = await pack({ dir: "examples/assistant/dist", out: "public/apps/assistant.wbn" });
+const { out, hash } = await pack({ dir: "assistant/dist", out: "public/apps/assistant.wbn" });
 // "[hash]" in `out` becomes the first 12 hex digits of the SHA-256: assistant.[hash].wbn
 ```
 
@@ -34,7 +38,7 @@ appos-pack site --out dist/app.wbn
 # appos: packed site into dist/app.wbn (3 files, 2 KB)
 ```
 
-In the appOS repo, `appos pack examples/assistant --out public/apps/assistant.wbn`
+In the appOS repo, `pnpm appos pack ./assistant --out public/apps/assistant.wbn`
 does the same after running the folder's `build` script (`--no-build` skips it). A content-hashed name gives the app a new identity, and new
 storage, on every change; use a stable name if the app keeps data.
 
@@ -52,7 +56,7 @@ build writes and `vite` dev serves. With no icon in it, appOS uses the page's
 `appos({ manifest: false })` adds nothing.
 
 ```ts
-// examples/assistant/vite.config.ts
+// assistant/vite.config.ts
 import react from "@vitejs/plugin-react";
 import { appos } from "@assistant-ui/appos/vite";
 import { defineConfig } from "vite";
@@ -77,8 +81,14 @@ wrap next.config in `withAppOS`, and `next build` writes the app as an appOS app
 `out` names (relative to that folder, `[hash]` as above). `manifest: false` works as
 in `appos()`: the build then fails when no page links a manifest. `next dev` is
 untouched. Nothing else to install: the adapter bundles route handlers with
-`esbuild-wasm`, a dependency with no install script. Details: docs/nextjs.md in the
-appOS repo.
+`esbuild-wasm`, a dependency with no install script.
+
+A build that sets the adapter with `NEXT_ADAPTER_PATH` instead (as `appos pack`
+does, or a site that embeds the app and builds it for appOS) is only for appOS:
+it writes to `<distDir>/cache/appos/` (`.next/cache/appos/` by default), which the app's own `next build` leaves alone,
+so the two can run at the same time. It checks its own types with
+`node_modules/.appos/tsconfig.json`, which extends the app's tsconfig and leaves it
+as it is.
 
 ```ts
 // next.config.ts

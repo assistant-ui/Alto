@@ -16,7 +16,7 @@ import { loadAiSettings } from "./settings";
 import { loadAccount } from "../cloud";
 import { cloudModel } from "../ai-account";
 import { addLocalSpend, limitOf, localSpent } from "../ai-budget";
-import { costMicros, limitMicros, overLimitMessage, withCost } from "../ai-spend";
+import { callMeter, holdSpend, limitMicros, overLimitMessage, withCost } from "../ai-spend";
 // The same option rules as every @assistant-ui/appos-host shell.
 import { AiError, sanitizeAiOptions } from "../../../../../packages/appos-host/src/ai-call";
 
@@ -86,19 +86,38 @@ export interface AiHooks {
   onNotConfigured?: () => void;
   /** Over the app's limit: the shell offers to raise it. */
   onOverLimit?: () => void;
+  /** Keeps the calling tab awake while a stream is running. */
+  hold?: () => () => void;
 }
 
-/** A model for this app's call, and how to meter it: the account's when signed in, else this device's key. */
-async function modelFor(did: string, hint: string | undefined): Promise<{ model: ShellModel; meter?: (part: Record<string, unknown>) => void }> {
+/**
+ * A model for this app's call: the account's when signed in, else this device's key, with the call's end, which
+ * charges what it cost (`answered`: the provider may have billed it). Signed out, a call starts only while the app is
+ * under its limit, counting what its running calls hold.
+ */
+async function modelFor(
+  did: string,
+  hint: string | undefined,
+  meter: ReturnType<typeof callMeter>,
+): Promise<{ model: ShellModel; end?: (answered: boolean) => void }> {
   if ((await loadAccount()).status === "signed-in") return { model: cloudModel(did, hint) };
   const limit = await limitOf(did);
-  if ((await localSpent(did)) >= limitMicros(limit)) throw new CapabilityError("over-limit", overLimitMessage(limit));
   const model = await (await pickProvider()).model(hint);
   const id = model.modelId ?? DEFAULT_MODEL;
+  const spent = await localSpent(did);
+  // From the read to the hold, nothing awaits: two calls can't both pass on the same total. The hold is priced at the
+  // model the shell calls (id), whatever the app hinted.
+  const release = holdSpend(did, spent, limitMicros(limit), meter.held(id));
+  if (!release) throw new CapabilityError("over-limit", overLimitMessage(limit));
+  let ended = false;
   return {
     model,
-    meter: (part) => {
-      if (part.type === "finish") void addLocalSpend(did, costMicros(id, part.usage as never));
+    end: (answered) => {
+      if (ended) return;
+      ended = true;
+      // The hold goes once the spend is written, so a call starting between sees one or the other.
+      if (answered) void addLocalSpend(did, meter.cost(id)).then(release, release);
+      else release();
     },
   };
 }
@@ -108,8 +127,9 @@ async function modelFor(did: string, hint: string | undefined): Promise<{ model:
  * { done } or { error }, out. { abort } from the app stops it. `allowed`
  * runs the permission check (and prompt) first.
  */
-export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigured, onOverLimit }: AiHooks): () => void {
+export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigured, onOverLimit, hold }: AiHooks): () => void {
   const abort = new AbortController();
+  let releaseHold: (() => void) | undefined;
   const send = (m: unknown) => {
     try {
       port.postMessage(m);
@@ -121,21 +141,30 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
     const msg = e.data as { op?: string; options?: unknown; model?: unknown };
     if (msg?.op === "abort") return abort.abort();
     if (msg?.op !== "stream") return;
+    const doneHold = (releaseHold = hold?.());
     try {
       if (!(await allowed())) throw new CapabilityError("denied", "AI is turned off for this app. Turn it on in appOS Settings.");
       const options = sanitizeAiOptions(msg.options);
-      const { model, meter } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined);
-      const { stream } = await model.doStream({ ...options, abortSignal: abort.signal });
-      const reader = stream.getReader();
-      // The model that answered (response-metadata), else the provider's or the app's, prices the call for the app.
-      let served = model.modelId ?? (typeof msg.model === "string" ? msg.model : undefined);
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        meter?.(value);
-        if (value.type === "response-metadata" && typeof value.modelId === "string") served = value.modelId;
-        const p = plainPart(withCost(value as { type: string }, served));
-        if (p) send({ part: p });
+      const meter = callMeter(options);
+      const { model, end } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined, meter);
+      // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
+      let answered = false;
+      try {
+        const { stream } = await model.doStream({ ...options, abortSignal: abort.signal });
+        answered = true;
+        const reader = stream.getReader();
+        // The model that answered (response-metadata), else the provider's or the app's, prices the call for the app.
+        let served = model.modelId ?? (typeof msg.model === "string" ? msg.model : undefined);
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          meter.part(value as { type: string });
+          if (value.type === "response-metadata" && typeof value.modelId === "string") served = value.modelId;
+          const p = plainPart(withCost(value as { type: string }, served));
+          if (p) send({ part: p });
+        }
+      } finally {
+        end?.(answered || abort.signal.aborted);
       }
       send({ done: true });
     } catch (err) {
@@ -145,11 +174,15 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
       if (error.code === "over-limit") onOverLimit?.();
       send({ error });
     } finally {
+      doneHold?.();
+      if (releaseHold === doneHold) releaseHold = undefined;
       port.close();
     }
   };
   port.start();
   return () => {
+    releaseHold?.();
+    releaseHold = undefined;
     abort.abort();
     port.close();
   };

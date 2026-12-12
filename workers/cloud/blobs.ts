@@ -1,4 +1,4 @@
-// Blob storage for LiveWorkers: env.appos.blobs, the same on every host (docs/host-contract.md, "Blobs").
+// Blob storage for LiveWorkers: env.appos.blobs, the same on every host.
 //
 // For what doesn't belong in a LiveWorker's SQLite: files people attach. One implementation of the rules, used by the
 // cloud's supervisor (worker.ts) and, through the host kit, by any other host. A host gives it two things:
@@ -10,7 +10,7 @@
 // one LiveWorker: its key is the LiveWorker's own name for it, and no other LiveWorker can name it.
 //
 // Room: every LiveWorker has 1 GB and 10,000 blobs. Its owner can give it more, up to what its host offers (`most`),
-// through appOS's own prompt (docs/backend.md, "More room for files"); the grant is kept here, beside the index.
+// through appOS's own prompt; the grant is kept here, beside the index.
 // Taking it back deletes nothing: puts past the room fail `full` until the app deletes enough.
 
 /** Runs one statement and returns its rows (empty for a write). */
@@ -70,20 +70,18 @@ export class Blobs {
   readonly #exec: BlobExec;
   readonly #objects: BlobObjects;
   readonly #now: () => number;
-  readonly #base: number;
   readonly #most: number;
 
   /**
    * `most`: the most room, in bytes, this host gives one LiveWorker when its owner allows it (the cloud: 20 GB; a host
    * that keeps files on its own disk: what its disk allows). Absent, the host gives none past the 1 GB every
-   * LiveWorker has. `base` is that 1 GB (tests make it smaller).
+   * LiveWorker has.
    */
-  constructor(runtime: { exec: BlobExec; objects: BlobObjects; now?: () => number; most?: number; base?: number }) {
+  constructor(runtime: { exec: BlobExec; objects: BlobObjects; now?: () => number; most?: number }) {
     this.#exec = runtime.exec;
     this.#objects = runtime.objects;
     this.#now = runtime.now ?? Date.now;
-    this.#base = runtime.base ?? BLOB_LIMITS.totalBytes;
-    this.#most = Math.max(this.#base, runtime.most ?? 0);
+    this.#most = Math.max(BLOB_LIMITS.totalBytes, runtime.most ?? 0);
     runtime.exec(`CREATE TABLE IF NOT EXISTS blobs (key TEXT PRIMARY KEY, size INTEGER NOT NULL, type TEXT NOT NULL, parts INTEGER NOT NULL, at INTEGER NOT NULL)`);
     runtime.exec(`CREATE TABLE IF NOT EXISTS blob_room (id INTEGER PRIMARY KEY CHECK (id = 1), bytes INTEGER NOT NULL)`);
     // list() pages in this order.
@@ -109,8 +107,8 @@ export class Blobs {
   /** The room this LiveWorker has now: its owner's grant, within what the host gives today, or the base. */
   room(): BlobRoom {
     const granted = this.#exec(`SELECT bytes FROM blob_room WHERE id = 1`)[0]?.bytes as number | undefined;
-    const bytes = Math.max(this.#base, Math.min(granted ?? 0, this.#most));
-    return { bytes, blobs: Math.floor((BLOB_LIMITS.count * bytes) / this.#base), most: this.#most };
+    const bytes = Math.max(BLOB_LIMITS.totalBytes, Math.min(granted ?? 0, this.#most));
+    return { bytes, blobs: Math.floor((BLOB_LIMITS.count * bytes) / BLOB_LIMITS.totalBytes), most: this.#most };
   }
 
   /**
@@ -120,9 +118,21 @@ export class Blobs {
    */
   setRoom(bytes: number): BlobRoom {
     if (bytes > this.#most) throw new BlobError("host-limit", `This host gives a file at most ${gb(this.#most)} for its files.`);
-    if (bytes <= this.#base) this.#exec(`DELETE FROM blob_room`);
+    if (bytes <= BLOB_LIMITS.totalBytes) this.#exec(`DELETE FROM blob_room`);
     else this.#exec(`INSERT INTO blob_room (id, bytes) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET bytes = excluded.bytes`, bytes);
     return this.room();
+  }
+
+  /** Each key's writes, one at a time: a replace, an append or a delete that overlapped another left parts no row counts. */
+  #queues = new Map<string, Promise<unknown>>();
+  #serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.#queues.get(key) ?? Promise.resolve()).then(fn);
+    const tail = run.catch(() => {});
+    this.#queues.set(key, tail);
+    void tail.then(() => {
+      if (this.#queues.get(key) === tail) this.#queues.delete(key);
+    });
+    return run;
   }
 
   #row(key: string): BlobInfo | null {
@@ -138,6 +148,10 @@ export class Blobs {
     if (typeof key !== "string" || !BLOB_KEY.test(key)) throw new BlobError("bad-key", "A blob's key is 1 to 128 letters, digits, dots, dashes or underscores.");
     if (!(bytes instanceof Uint8Array)) throw new BlobError("bad-part", "blobs.put(key, bytes): bytes is a Uint8Array or an ArrayBuffer.");
     if (bytes.byteLength > BLOB_LIMITS.partBytes) throw new BlobError("too-big", "One put is at most 1 MB; append the rest in further parts.");
+    return this.#serial(key, () => this.#put(key, bytes, options));
+  }
+
+  async #put(key: string, bytes: Uint8Array, options: { type?: unknown; append?: unknown }): Promise<BlobInfo> {
     const existing = this.#row(key);
     const append = options.append === true;
     if (append && !existing) throw new BlobError("no-blob", "Nothing to append to: write the first part without append.");
@@ -155,7 +169,7 @@ export class Blobs {
     await this.#objects.put(`${key}/${part}`, bytes);
     if (existing && !append && existing.parts > 1) await this.#objects.delete(Array.from({ length: existing.parts - 1 }, (_, i) => `${key}/${i + 1}`));
     const at = base?.at ?? this.#now();
-    // The row as it is now (another put may have changed it while the bytes went), so the totals move by what changes.
+    // The row as it is now (clear() may have run while the bytes went), so the totals move by what changes.
     const was = this.#row(key);
     this.#addToTotals(size - (was?.size ?? 0), was ? 0 : 1);
     this.#exec(`INSERT INTO blobs (key, size, type, parts, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET size = excluded.size, type = excluded.type, parts = excluded.parts, at = excluded.at`, key, size, type, part + 1, at);
@@ -176,6 +190,10 @@ export class Blobs {
 
   async delete(key: unknown): Promise<boolean> {
     if (typeof key !== "string") return false;
+    return this.#serial(key, () => this.#delete(key));
+  }
+
+  async #delete(key: string): Promise<boolean> {
     const info = this.#row(key);
     if (!info) return false;
     this.#exec(`DELETE FROM blobs WHERE key = ?`, key);

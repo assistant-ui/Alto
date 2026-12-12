@@ -1,4 +1,4 @@
-// The dashboard's side of the appOS cloud (docs/backend.md): the person's
+// The dashboard's side of the appOS cloud: the person's
 // assistant-ui sign-in, app tokens for app frames, bundle upload and
 // download by hash, and share links.
 //
@@ -10,6 +10,7 @@ import { innerBundle } from "./swbn/integrity";
 import { uploadParts } from "./swbn/parts";
 import { HttpRangeSource } from "./swbn/range";
 import { BUNDLE_MAX_BYTES } from "./swbn/updates";
+import { bundleUrl } from "./bundle-url";
 import type { HostFile } from "./live-workers/hosts";
 import { FILE_KEY_HEADER } from "../livefile/protocol";
 import { forgetKeys } from "./kept";
@@ -157,6 +158,7 @@ export function restoreReturnHash() {
  */
 export function signOut(doc: Pick<Document, "createElement" | "body"> = document) {
   tokens.clear();
+  pendingTokens.clear();
   // The apps' device keys go with the sign-in (kept.ts): one small IndexedDB clear, in long before the logout's answer
   // replaces this page. Each is kept by person besides, so a key never reaches someone else's sign-in either way.
   void forgetKeys();
@@ -233,10 +235,16 @@ export interface LazyBundle {
  */
 async function uploadBig(base: string, url: string, hash: string): Promise<boolean> {
   const probe = await fetch(url, { headers: { range: "bytes=0-0" }, credentials: "omit" }).catch(() => undefined);
+  // A server that ignores Range is already sending the whole bundle. We only need its headers here.
+  void probe?.body?.cancel().catch(() => {});
   const size = Number(/\/(\d+)$/.exec((probe?.status === 206 && probe.headers.get("content-range")) || "")?.[1]);
   if (!(size > BUNDLE_MAX_BYTES)) return false;
   const source = new HttpRangeSource(url);
-  const out = await uploadParts<{ hash: string }>((method, query, body) => cloudJson(`${base}/parts?${query}`, { method, body: body as BodyInit }), (start, end) => source.read(start, end), size);
+  const out = await uploadParts<{ hash: string }>(
+    (method, query, body) => cloudJson(`${base}/parts?${query}`, { method, body: body as BodyInit }),
+    (start, end) => source.read(start, end),
+    size,
+  ).finally(() => source.stop());
   if (out.hash !== hash) throw new CloudError("bad-hash", "The bundle does not match its hash.");
   return true;
 }
@@ -269,7 +277,7 @@ export async function ensureUploaded(did: string, swbn: ArrayBuffer | LazyBundle
 
 /** A bundle the cloud stores, by hash; checked against the hash before it is used. */
 export async function fetchCloudBundle(did: string, hash: string): Promise<ArrayBuffer> {
-  const res = await fetch(`/api/cloud/bundles/${encodeURIComponent(did)}/${hash}`, { credentials: "omit" });
+  const res = await fetch(bundleUrl(did, hash), { credentials: "omit" });
   if (!res.ok) throw new CloudError("not-found", "The appOS cloud has no build with that hash.");
   const bytes = await res.arrayBuffer();
   if ((await bundleHash(bytes)) !== hash) throw new CloudError("bad-hash", "The bundle does not match its hash.");
@@ -284,10 +292,14 @@ export async function cloudBundleInfo(did: string, hash: string): Promise<{ vers
   }
 }
 
-/** The newest build of an app the cloud holds (anyone who ran it uploaded it), if any. */
+/**
+ * The newest build of an app the cloud holds (anyone who ran it uploaded it), if any. None for a store-only app asked
+ * about by someone who isn't a member: the answer has no hash (workers/dashboard/worker.ts storeOnlyLatest).
+ */
 export async function latestCloudBundle(did: string): Promise<{ version: string; build?: number; hash: string } | undefined> {
   try {
-    return await cloudJson<{ version: string; build?: number; hash: string }>(`/bundles/${encodeURIComponent(did)}/latest`);
+    const latest = await cloudJson<{ version: string; build?: number; hash?: string }>(`/bundles/${encodeURIComponent(did)}/latest`);
+    return latest.hash ? { ...latest, hash: latest.hash } : undefined;
   } catch {
     return undefined;
   }
@@ -301,27 +313,39 @@ interface AppToken {
   user: string;
 }
 const tokens = new Map<string, AppToken>();
+const pendingTokens = new Map<string, Promise<AppToken>>();
 
 /** An app token for `did`, minted by the cloud for the signed-in person. */
 export async function appToken(did: string, fresh = false): Promise<AppToken> {
   const cached = tokens.get(did);
   if (!fresh && cached && cached.exp * 1000 - Date.now() > 120_000) return cached;
-  try {
-    // Goes with the sign-in, which it may renew; bounded like the sign-in read, since every backend call waits on it.
-    const res = await signedInFetch(
-      "/api/cloud/token",
-      { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: did }) },
-      SESSION_ANSWER_MS,
-    ).catch(() => {
-      throw new CloudError("unreachable", "appOS can't reach the cloud right now.");
-    });
-    const t = await cloudAnswer<AppToken>(res);
-    tokens.set(did, t);
-    return t;
-  } catch (e) {
-    if (e instanceof CloudError && e.code === "signed-out") void loadAccount(true);
-    throw e;
+  if (!fresh) {
+    const inflight = pendingTokens.get(did);
+    if (inflight) return inflight;
   }
+  let run: Promise<AppToken> | undefined;
+  run = (async () => {
+    try {
+      // Goes with the sign-in, which it may renew; bounded like the sign-in read, since every backend call waits on it.
+      const res = await signedInFetch(
+        "/api/cloud/token",
+        { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: did }) },
+        SESSION_ANSWER_MS,
+      ).catch(() => {
+        throw new CloudError("unreachable", "appOS can't reach the cloud right now.");
+      });
+      const t = await cloudAnswer<AppToken>(res);
+      tokens.set(did, t);
+      return t;
+    } catch (e) {
+      if (e instanceof CloudError && e.code === "signed-out") void loadAccount(true);
+      throw e;
+    } finally {
+      if (pendingTokens.get(did) === run) pendingTokens.delete(did);
+    }
+  })();
+  pendingTokens.set(did, run);
+  return run;
 }
 
 /** A folder in the person's cloud files (workers/cloud/drive.ts). `parent` is "" at the top. */
@@ -333,7 +357,7 @@ export interface CloudFolder {
 
 /**
  * The signed-in person's cloud LiveWorkers of every app, each with its app (src: its newest build here), its name
- * and folder, and their folders (docs/backend.md, "Files and folders").
+ * and folder, and their folders.
  */
 export async function cloudTree(): Promise<{ files: HostFile[]; folders: CloudFolder[] }> {
   const { files, folders } = await cloudJson<{ files: HostFile[]; folders?: CloudFolder[] }>("/actors");
@@ -364,7 +388,7 @@ export function personByHandle(handle: string): Promise<{ id: string; handle: st
   return cloudJson(`/people/${encodeURIComponent(handle.trim().replace(/^@/, ""))}`);
 }
 
-/** One of the person's agents in a file (docs/oauth.md, "Device sign-in"): what it is, where, and the file it reaches. */
+/** One of the person's agents in a file: what it is, where, and the file it reaches. */
 export interface FileAgent {
   id: string;
   app: string;

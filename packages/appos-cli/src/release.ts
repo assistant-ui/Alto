@@ -1,5 +1,5 @@
 /**
- * Signed CLI releases (docs/appos-cli.md, "Updates and versions"). The appOS site serves the CLI (`/appos-cli.tgz`) and
+ * Signed CLI releases. The appOS site serves the CLI (`/appos-cli.tgz`) and
  * which release it is (`/appos-cli.json`), and an installed CLI updates itself from there (self-update.ts). The site
  * can serve the CLI but not change it: a release is signed where it is built, by the release workflow (the Deploy
  * workflow's "Sign the CLI" step, with the APPOS_CLI_RELEASE_KEY secret), and a CLI installs only a package one of the

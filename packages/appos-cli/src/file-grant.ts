@@ -1,5 +1,5 @@
 /**
- * A CLI signed in to one file (appOS docs/oauth.md, "Device sign-in"): the device grant (RFC 8628) at the host's OAuth
+ * A CLI signed in to one file: the device grant (RFC 8628) at the host's OAuth
  * server, for a resource at the file's address (or under it, `…/<name>/api`), as appOS's own CLI client (`appos-cli`).
  * The person approves on appOS's page, from any device, and nothing else of theirs is reached: no other file, and in
  * this file only what is under the resource, with at most their role there. So an agent with no terminal and no

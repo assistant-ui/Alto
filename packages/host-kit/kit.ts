@@ -41,14 +41,14 @@ import { parseSignedBundle } from "../../workers/dashboard/src/lib/swbn/integrit
 
 /**
  * The DID a signed bundle says it is (its webBundleId), not yet verified: what a host looks up the app's newest kept build
- * by before verifyDeploy checks the bundle over it (a bundle an agent sends, docs/host-contract.md, "Host actions").
+ * by before verifyDeploy checks the bundle over it (a bundle an agent sends).
  * Throws for bytes that aren't a signed bundle.
  */
 export const signedBundleId = (bytes: Uint8Array): string => parseSignedBundle(bytes).webBundleId;
 export { sha512Hex } from "../../workers/dashboard/src/lib/swbn/verify";
 export { packFiles } from "../../workers/dashboard/src/lib/pack";
 
-// What every appOS host gives a LiveWorker, from one source (docs/host-contract.md): schedules delivered at
+// What every appOS host gives a LiveWorker, from one source: schedules delivered at
 // least once over the runtime's one wake primitive, the auth adapter (accounts, or a host's single account),
 // app tokens (a CLI's token trade), and the routing checks a CLI's requests pass.
 export { SCHEDULE_LIMITS, Schedules, type Deliver, type ScheduleExec, type ScheduleOptions, type ScheduleRuntime } from "../../workers/cloud/schedules";

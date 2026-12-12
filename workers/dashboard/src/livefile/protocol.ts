@@ -25,7 +25,7 @@ export const FILE_KEY_PROTOCOL = "appos.file-key.";
 /** The header that carries the key on plain requests. */
 export const FILE_KEY_HEADER = "x-appos-file-key";
 
-// --- Limits (docs/backend.md, "Live files")
+// --- Limits
 
 /** A file's text, UTF-8: 512 KB. */
 export const MAX_FILE_BYTES = 512 * 1024;

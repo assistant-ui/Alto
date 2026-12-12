@@ -30,7 +30,6 @@ export class FacetBudget {
   #calls = 0;
   #exhausted = false;
   #facet = 0;
-  readonly #restartAt: number = FACET_BUDGET.restartAt;
 
   /** Which facet is running: a call into the facet notes it when it starts, for failed(). */
   get facet(): number {
@@ -58,7 +57,7 @@ export class FacetBudget {
    */
   restartDue(busy: number): boolean {
     if (this.#exhausted) return true;
-    return this.#calls >= this.#restartAt && busy === 0;
+    return this.#calls >= FACET_BUDGET.restartAt && busy === 0;
   }
 
   /** A new facet started: nothing is charged to it yet. */

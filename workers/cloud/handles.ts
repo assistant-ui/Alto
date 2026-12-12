@@ -1,4 +1,4 @@
-// Handles (docs/backend.md, "Handles"): each person's unique, URL-safe name on this host, the one other people
+// Handles: each person's unique, URL-safe name on this host, the one other people
 // invite them by and, next, the first segment of their files' paths. The id stays what the platform keys
 // everything by; a handle only points at it, and can change.
 //

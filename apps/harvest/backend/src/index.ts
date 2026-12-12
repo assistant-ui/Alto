@@ -35,7 +35,7 @@ type Caller = StatewireHost.Caller;
 
 interface Env {
   appos: {
-    /** Runs onSchedule later; a pending one with the same key is replaced (docs/backend.md, "Schedules"). */
+    /** Runs onSchedule later; a pending one with the same key is replaced. */
     schedule(when: Date, data: unknown, options: { key: string }): Promise<unknown>;
   };
 }

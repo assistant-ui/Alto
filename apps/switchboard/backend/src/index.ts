@@ -4,10 +4,10 @@
 //   Through appOS, signed in (the page): /sw/stream and /sw/frames, the file's state over Statewire, and its commands
 //   Through appOS, signed in, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares
 //     (appos.mcp) and the platform hands to onMcp(). This is Switchboard's one endpoint: every connection's tools, as
-//     <connection>.<tool>. appOS's OAuth server signs agents in to it (docs/oauth.md).
+//     <connection>.<tool>. appOS's OAuth server signs agents in to it.
 //
 // Who calls is the person the platform verified, with their role on the file (appos-statewire's checks); nobody gets
-// in without one. Its backend has no network of its own (appos.network "none"): it reaches each connection through
+// in without one. Its backend lists no host of its own (no appos.network): it reaches each connection through
 // appOS (appos.connections, env.appos.connections), which holds the connection's key or sign-in and sends a request
 // only to the connection's own server.
 import { DurableObject } from "cloudflare:workers";

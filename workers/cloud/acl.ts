@@ -33,8 +33,6 @@ export interface Link {
 /** How a member got their role: a link's id, or "direct" (the owner granted it, or before links). */
 export interface Via {
   via: string;
-  by: string;
-  at: number;
 }
 
 export type AccessType = "granted" | "role" | "revoked" | "left";

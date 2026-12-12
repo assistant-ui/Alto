@@ -4,17 +4,19 @@
 // The catalog and the apps only the store lists answer 401 signed out and 403
 // to anyone else; the dashboard hides the store when the catalog does not load
 // (src/lib/catalog.ts). Those apps' builds are public by hash all the same
-// (/api/cloud/bundles/<did>/<hash>, the cloud's): their feeds list
-// them there, so they open by range like the others (AUI-745).
+// (https://bundles.cdn.auiusercontent.com/<did>/<hash>, the cloud's): their feeds list
+// them there, so they open by range like the others (AUI-745). The hash is what opens a build, so only members are
+// told one: the feed and the catalog list them, and the cloud's newest build of such an app (/api/cloud/bundles/<DID>/latest)
+// names its hash to members alone (worker.ts storeOnlyLatest).
 import type { Session } from "aui-auth";
 
 /** The email domain whose accounts see the App Store. */
 export const STORE_EMAIL_DOMAIN = "assistant-ui.com";
 
 /**
- * App folders under /apps/ that only the App Store lists. Docs and Draw are
- * not here: their install links and update feeds predate the store, and
- * everyone's installed copies update from them.
+ * App folders under /apps/ that only the App Store lists. Draw is not here:
+ * its install links and update feed predate the store, and everyone's
+ * installed copies update from them.
  */
 export const STORE_ONLY_DIRS = new Set(["riff", "indexical", "board", "prsummary"]);
 

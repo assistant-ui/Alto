@@ -7,8 +7,6 @@ packages:
   - "apps/riff"
   # An app's backend, a package of its own so aui-build builds it (apps/static-app.vite.ts), as the baseline app's is.
   - "apps/*/backend"
-# examples/next-hello is a workspace of its own (pnpm -C examples/next-hello install), as apps/desktop is: Next, its
-# compiler and sharp stay out of the dashboard's install and the Deploy workflow's.
 # wrangler works without these install scripts; skip them.
 allowBuilds:
   esbuild: false
@@ -23,3 +21,5 @@ minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
   # @statewire/signature 0.2.0 (Dec 10), assistant-ui's own: the Board module checks signed owner words with it (AUI-738). Can go after Dec 13.
   - "@statewire/signature@0.2.0"
+  # aui-auth 0.4.0 (Dec 12), assistant-ui's own: renewal.ts names the token cookies through its tokenCookieNames (appOS#413, AUI-888). Can go after Dec 15.
+  - "aui-auth@0.4.0"

@@ -1,4 +1,4 @@
-// The webhook relay, a personal host's end (docs/host-contract.md, "Webhooks"; the cloud's end is relay.ts).
+// The webhook relay, a personal host's end (the cloud's end is relay.ts).
 // Plain fetch, no runtime of its own: the host kit exports it for Node.
 
 export const RELAY_LIMITS = {

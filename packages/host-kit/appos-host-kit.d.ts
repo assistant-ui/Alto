@@ -35,6 +35,8 @@ export interface Deployed {
   bundleHash: string;
   version: string;
   build?: number;
+  /** appos.minimumBuild: no server below it runs once this build is stored. */
+  minimumBuild?: number;
   highest: Release | string;
   identity: VerifiedIdentity;
   /** appos.actors, if the app has LiveWorkers. */
@@ -42,8 +44,8 @@ export interface Deployed {
   /** appos.server, if the app has one. */
   server?: { main: string; routes: string[]; codeHash: string };
   update?: string;
-  /** appos.network: "none", the hosts listed, or "public" (any public host). */
-  network: "none" | "public" | string[];
+  /** appos.network: the hosts listed, or "public" (any public host). */
+  network: "public" | string[];
   /** appos.openWeb: its files' owners may open one to the open web, with this largest body. */
   openWeb?: OpenWebInfo;
   /** appos.mcp: each file serves MCP at its address + /mcp, the LiveWorker's onMcp. */
@@ -89,8 +91,8 @@ export declare function releaseLess(a: Release | string | undefined, b: Release 
 export declare const RUNTIME_VERSION: string;
 export declare const RESERVED_METHODS: string[];
 /**
- * "appos.js" (the wrapper, exporting each class) and "app.js" (the app's module). `storageBytes`: the storage limit
- * (docs/host-contract.md, "Limits"), past which a write that grows the facet's SQLite throws storage-full.
+ * "appos.js" (the wrapper, exporting each class) and "app.js" (the app's module). `storageBytes`: the storage limit,
+ * past which a write that grows the facet's SQLite throws storage-full.
  */
 export declare function backendModules(code: string, classes: string[], options?: { storageBytes?: number }): Record<string, { js: string }>;
 
@@ -429,7 +431,7 @@ export declare class Blobs {
    * `exec`: the host's own SQLite for the actor (its index and its room); `objects`: where the bytes go; `most`: the
    * most room in bytes this host gives one actor when its owner allows it (absent: none past the 1 GB each has).
    */
-  constructor(runtime: { exec: BlobExec; objects: BlobObjects; now?: () => number; most?: number; base?: number });
+  constructor(runtime: { exec: BlobExec; objects: BlobObjects; now?: () => number; most?: number });
   /** The room the actor has now: its owner's grant within `most`, or 1 GB. `_info` answers it as `storage`. */
   room(): BlobRoom;
   /** The owner's answer, from the host's `_storage` route: throws BlobError "host-limit" past `most`; nothing is deleted. */
