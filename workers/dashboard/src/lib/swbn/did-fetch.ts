@@ -112,3 +112,21 @@ export function browserDidFetch(u: string): Promise<Response> {
     fetch(href, { ...init, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", mode: "cors" }),
   );
 }
+
+/**
+ * Start a publisher lookup while the bundle arrives. Only the verifier's request for that exact DID may take
+ * the answer, once. Each side of the frame does its own lookup, even when the parent suggested the DID.
+ */
+export function prefetchDid(id: unknown): typeof browserDidFetch {
+  const did = parseDid(id);
+  if (!did || did.method === "key") return browserDidFetch;
+  const url = `/__appos/did?id=${encodeURIComponent(did.id)}`;
+  let pending: Promise<Response> | undefined = browserDidFetch(url);
+  pending.catch(() => {});
+  return (u) => {
+    if (u !== url || !pending) return browserDidFetch(u);
+    const answer = pending;
+    pending = undefined;
+    return answer;
+  };
+}

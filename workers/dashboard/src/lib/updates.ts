@@ -363,7 +363,7 @@ async function apply(app: InstalledApp, entry: UpdateEntry): Promise<CheckResult
 async function moveHosted(app: InstalledApp, entry: UpdateEntry): Promise<CheckResult | undefined> {
   let read;
   try {
-    read = await readHosted(entry.src);
+    read = await readHosted(entry.src, app.bundleId);
   } catch (error) {
     if (error instanceof BundleRangeError && error.code === "no-list") return undefined;
     throw new UpdateError(message(error));
@@ -420,6 +420,43 @@ async function swapIn(app: InstalledApp, bundle: ArrayBuffer, staged: Staged) {
   );
 }
 
+/** The Store just read this feed to choose the build it installed. Only its immediate open may use that check. */
+export interface StoreCheck {
+  feed: string;
+  entry: UpdateEntry;
+  checked: number;
+}
+const STORE_CHECK_MS = 5000;
+const storeChecks = new Map<string, StoreCheck>();
+
+export function rememberStoreCheck(id: string, check: StoreCheck) {
+  storeChecks.delete(id);
+  const remaining = check.checked + STORE_CHECK_MS - Date.now();
+  if (!check.entry.hash || remaining <= 0 || remaining > STORE_CHECK_MS) return;
+  storeChecks.set(id, check);
+  setTimeout(() => {
+    if (storeChecks.get(id) === check) storeChecks.delete(id);
+  }, remaining);
+}
+
+async function feedEntries(app: InstalledApp, url: string, opening: boolean) {
+  const check = storeChecks.get(app.id);
+  storeChecks.delete(app.id);
+  if (opening && check && check.feed === url && currentChannel(app) === DEFAULT_CHANNEL) {
+    const { entry } = check;
+    const age = Date.now() - check.checked;
+    if (
+      age >= 0 && age < STORE_CHECK_MS &&
+      entry.hash === app.bundleHash && entry.src === app.bundleUrl &&
+      entry.build === app.build && entry.version === releaseOf(app).version
+    ) {
+      return [entry];
+    }
+  }
+  const res = await publishedFetch("manifest", url);
+  return parseUpdateManifest(await res.json(), url, DEV_ORIGINS);
+}
+
 const running = new Map<string, Promise<CheckResult>>();
 
 /** One update operation per app at a time; a second call joins the first. */
@@ -456,8 +493,7 @@ export function checkForUpdate(
     try {
       const url = checkUpdateUrl(feed, DEV_ORIGINS);
       if (typeof url === "string") throw new UpdateError(`The app's update URL is not allowed: ${url}.`);
-      const res = await publishedFetch("manifest", url.href);
-      const entries = parseUpdateManifest(await res.json(), url.href, DEV_ORIGINS);
+      const entries = await feedEntries(app, url.href, !manual && !!onFeed);
       await updateApp(id, { updates: { lastCheck: Date.now(), lastError: undefined } });
       const best = pickUpdate(entries, releaseOf(app));
       onFeed?.(best !== undefined && mode === "auto");

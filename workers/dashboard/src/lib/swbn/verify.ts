@@ -17,7 +17,7 @@ import { checkIdentity, labelForId, type VerifiedIdentity } from "./identity.ts"
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures, type SignedBundle } from "./integrity.ts";
 import { type BootManifestInfo } from "./boot-manifest.ts";
 import { readManifest, type ManifestInfo } from "./manifest.ts";
-import { hex, parseHead, verifyHead, type RangeHead } from "./range.ts";
+import { hex, parseHead, verifyHead, wholeHead, type RangeHead } from "./range.ts";
 import {
   asRelease,
   compareReleases,
@@ -194,9 +194,15 @@ export async function verifyRangeHead<M extends BootManifestInfo>(head: RangeHea
  * identity that was verified. The DID's keys are re-checked on a timer, as
  * for stored bundles.
  */
-export async function verifyStoredHead(block: Uint8Array | undefined, label: string | undefined, identity: VerifiedIdentity): Promise<RangeHead> {
+export async function verifyStoredHead(
+  block: Uint8Array | undefined,
+  label: string | undefined,
+  identity: VerifiedIdentity,
+  /** The whole .swbn, kept for a bundle signed without a file list: the list comes from it (wholeHead). */
+  swbn?: Uint8Array,
+): Promise<RangeHead> {
   if (!block) throw new VerifyError("The stored app is missing its signed head.");
-  const head = parseHead(block);
+  const head = swbn ? await wholeHead(swbn) : parseHead(block);
   const signers = await verifyHead(head);
   if (!label || (await labelForId(head.signed.webBundleId).catch(() => "")) !== label) {
     throw new VerifyError(`This bundle is signed as ${head.signed.webBundleId}, which does not run on this origin (${label}).`);

@@ -56,6 +56,7 @@ import {
   type DeployResult,
 } from "./deploy";
 import { MAX_HEAD } from "../dashboard/src/lib/swbn/range";
+import { bundleObject } from "../dashboard/src/lib/bundle-url";
 import { partsProof, PROOF_MS } from "../dashboard/src/lib/swbn/parts";
 import { compareReleases, isDisplayVersion, parseBuild, releaseLabel, sameRelease, type Release } from "../dashboard/src/lib/swbn/release";
 import {
@@ -151,6 +152,11 @@ export interface Env {
    * Without it, blobs answer "no blob storage" and bundles stay at 32 MB.
    */
   BLOBS?: R2BucketLike;
+  /**
+   * An R2 bucket of every bundle an AppStore keeps, by hash, served publicly from its custom domain (BUNDLES_ORIGIN).
+   * Only AppStore writes it, and only a bundle it verified.
+   */
+  BUNDLES?: R2BucketLike;
   /** "production" | "dev". */
   APPOS_ENV: string;
   /** The accounts origin whose access tokens the shell presents. */
@@ -183,8 +189,9 @@ export interface Env {
 
 /** The little of R2 the blob store and the bundles sent in parts use. */
 interface R2BucketLike {
-  put(key: string, value: ArrayBuffer | Uint8Array): Promise<unknown>;
-  get(key: string, options?: { range: { offset: number; length?: number } }): Promise<{ body: ReadableStream<Uint8Array>; arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  put(key: string, value: ArrayBuffer | Uint8Array | ReadableStream, options?: { httpMetadata?: Record<string, string> }): Promise<unknown>;
+  get(key: string, options?: { range: { offset: number; length?: number } }): Promise<{ size: number; body: ReadableStream<Uint8Array>; arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  head(key: string): Promise<{ size: number } | null>;
   delete(keys: string | string[]): Promise<void>;
   createMultipartUpload(key: string): Promise<R2UploadLike>;
   resumeMultipartUpload(key: string, uploadId: string): R2UploadLike;
@@ -201,6 +208,12 @@ interface R2UploadLike {
  * nothing of theirs is under "bundles/".
  */
 const bundleKey = (did: string, hash: string) => `bundles/${did}/${hash}`;
+
+/**
+ * How a bundle is kept in BUNDLES (bundleObject), so its custom domain serves it as the cloud always has. The zone adds
+ * what R2 can't keep: Content-Security-Policy and X-Content-Type-Options.
+ */
+const BUNDLE_HTTP = { contentType: "application/octet-stream", contentDisposition: "attachment", cacheControl: "public, max-age=31536000, immutable" };
 
 /** One LiveWorker's objects in the bucket: under a prefix only its supervisor knows how to name. */
 function r2Objects(bucket: R2BucketLike, prefix: string): BlobObjects {
@@ -898,12 +911,17 @@ export class AppStore extends DurableObject<Env> {
     return this.#keep(await verifyDeploy(bytes, undefined, { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly }), did, bytes);
   }
 
-  /** Stores a verified bundle: its bytes in chunks, or, for one sent in parts, the size of its object in R2. */
+  /**
+   * Stores a verified bundle: its bytes in chunks, or, for one sent in parts, the size of its object in R2. Either way
+   * it goes to BUNDLES first, so a recorded bundle is always served there.
+   */
   async #keep(result: Omit<DeployResult, "swbn">, did: string, swbn: Uint8Array | number): Promise<Deployed> {
     if (result.record.did !== did) throw new DeployError(`This bundle is ${result.record.did}, not ${did}.`, "wrong-app");
     const existing = this.get(result.record.bundleHash);
     if (existing) return existing;
     if (this.#full()) await this.#makeRoom(did);
+    // Another put of the same build may write it too: either copy is this build, signed for this DID.
+    if (!this.get(result.record.bundleHash) && !this.#full()) await this.#publish(did, result.record.bundleHash, swbn);
     // The same bundle sent several times at once (LiveWorkers reading one feed): another put may have stored it, or
     // made the room, while this one awaited the verify or the prune. Nothing awaits from here on, so these checks and
     // the insert can't race.
@@ -924,6 +942,54 @@ export class AppStore extends DurableObject<Env> {
     );
     log("bundle-stored", { app: did, hash: record.bundleHash.slice(0, 16), version: record.version });
     return record;
+  }
+
+  /** Puts a verified bundle in BUNDLES: its bytes, or, for one sent in parts, its object in BLOBS as a stream. */
+  async #publish(did: string, hash: string, swbn: Uint8Array | number) {
+    const bundles = this.env.BUNDLES;
+    if (!bundles) return;
+    if (typeof swbn !== "number") {
+      await bundles.put(bundleObject(did, hash), swbn, { httpMetadata: BUNDLE_HTTP });
+      return;
+    }
+    const staged = await this.env.BLOBS?.get(bundleKey(did, hash));
+    if (!staged) throw new DeployError("This cloud lost the bundle's parts: send it again.", "bad-parts");
+    await bundles.put(bundleObject(did, hash), staged.body.pipeThrough(new (globalThis as any).FixedLengthStream(staged.size)), { httpMetadata: BUNDLE_HTTP });
+  }
+
+  /**
+   * Copies every bundle this store keeps into BUNDLES that isn't there yet (bundles kept before BUNDLES): from its
+   * chunks, or from its object in BLOBS. Reads nothing else and deletes nothing. What it found, for the migration.
+   */
+  async moveBundles(): Promise<{ did?: string; bundles: number; copied: number; present: number; missing: { hash: string; why: string }[]; bytes: number }> {
+    const out = { did: this.ctx.storage.kv.get<string>("did"), bundles: 0, copied: 0, present: 0, missing: [] as { hash: string; why: string }[], bytes: 0 };
+    const bundles = this.env.BUNDLES;
+    if (!bundles) throw new Error("No BUNDLES bucket.");
+    for (const row of this.ctx.storage.sql.exec(`SELECT hash, record FROM bundles`).toArray()) {
+      const hash = row.hash as string;
+      const did = (JSON.parse(row.record as string) as Deployed).did;
+      out.bundles++;
+      out.did ??= did;
+      if (await bundles.head(bundleObject(did, hash))) {
+        out.present++;
+        continue;
+      }
+      const big = this.#inR2(hash);
+      if (big === undefined && this.#size(hash, "swbn") === undefined) {
+        out.missing.push({ hash, why: "no bytes kept" });
+        continue;
+      }
+      try {
+        await this.#publish(did, hash, big ?? this.#read(hash, "swbn")!);
+      } catch (e) {
+        out.missing.push({ hash, why: `${big === undefined ? "chunks" : "parts"}: ${e instanceof Error ? e.message : String(e)}` });
+        continue;
+      }
+      out.copied++;
+      out.bytes += big ?? this.#size(hash, "swbn")!;
+    }
+    log("bundles-moved", { app: out.did ?? "", ...out, missing: out.missing.length });
+    return out;
   }
 
   /** The size of a bundle whose bytes are in R2 (one sent in parts); undefined for one in chunks. */
@@ -1139,6 +1205,7 @@ export class AppStore extends DurableObject<Env> {
     const go = old.slice(0, Math.max(0, bundles.length - BUNDLES_AFTER_PRUNE));
     for (const b of go) {
       if (this.#inR2(b.hash) !== undefined) await this.env.BLOBS?.delete(bundleKey(did, b.hash));
+      await this.env.BUNDLES?.delete(bundleObject(did, b.hash));
       sql.exec(`DELETE FROM chunks WHERE hash = ?`, b.hash);
       sql.exec(`DELETE FROM bundles WHERE hash = ?`, b.hash);
     }

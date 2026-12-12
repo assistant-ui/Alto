@@ -1,6 +1,6 @@
-import { bundleUrlId, checkIdentity, IdentityError, KeysChangedError, labelIn, labelForUrl, labelInSalted, parseDid, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
+import { bundleUrlId, checkIdentity, IdentityError, KeysChangedError, labelIn, labelForUrl, labelInSalted, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { readFragment, SALT_RE } from "../../dashboard/src/lib/fragment";
-import { browserDidFetch } from "../../dashboard/src/lib/swbn/did-fetch";
+import { browserDidFetch, prefetchDid } from "../../dashboard/src/lib/swbn/did-fetch";
 import { isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
 import { normalizeAppUrl } from "../../dashboard/src/lib/remote";
 import { APP_HOST_SUFFIXES, KEEP_LABEL, originLabel } from "./config";
@@ -16,6 +16,7 @@ import {
   readKeptSalt,
   readParent,
   readRange,
+  readSignedBundle,
   storedId,
   readUrlBundle,
   sha256Hex,
@@ -30,7 +31,8 @@ import {
 } from "./store";
 import { asRelease, type Release } from "../../dashboard/src/lib/swbn/release";
 import { identitySummary, verifyRangeHead, verifyStoredHead, VerifyError } from "../../dashboard/src/lib/swbn/verify";
-import { bundleKey, COLD_HEAD_READ, HEAD_READ, hex, HttpRangeSource, KeptSource, parseHead, RangeBundle, rangeBootManifest, readHead, sha256, BundleRangeError, type KeptPart } from "../../dashboard/src/lib/swbn/range";
+import { bundleKey, COLD_HEAD_READ, FILES_ATTRIBUTE, HEAD_READ, hex, HttpRangeSource, KeptSource, RangeBundle, rangeManifest, readHead, sha256, wholeHead, BundleRangeError, type KeptPart } from "../../dashboard/src/lib/swbn/range";
+import { bootManifestInfo } from "../../dashboard/src/lib/swbn/boot-manifest";
 import { bundleUrl, cacheStorageBytes } from "./range";
 
 // Protocol with the appOS parent:
@@ -322,8 +324,9 @@ async function owns(id: unknown): Promise<boolean> {
 let boundId: string | undefined;
 
 /**
- * Verifies a whole signed .swbn in memory using the unified range/integrity-block path (apposFiles + ByteCache).
- * Throws VerifyError for unsigned/non-bundle bytes, or BundleRangeError("no-list") if signed without apposFiles.
+ * Verifies a whole signed .swbn in memory using the unified range/integrity-block path (apposFiles + ByteCache). One
+ * signed without a file list gets it from its bytes (wholeHead), and `swbn` is the bundle to keep for it (writeRange).
+ * Throws VerifyError for unsigned/non-bundle bytes.
  */
 async function verifyWholeSigned(
   bytes: Uint8Array,
@@ -334,13 +337,13 @@ async function verifyWholeSigned(
       isWebBundle(bytes) ? "This app is not signed. appOS runs only signed bundles (.swbn)." : "This is not an app bundle.",
     );
   }
-  const head = parseHead(bytes);
+  const head = await wholeHead(bytes);
   const expectedLabel = await labelFor(head.signed.webBundleId);
   const source = new KeptSource(undefined, [{ start: 0, bytes }]);
   const bundle = new RangeBundle(source, head, cacheStorageBytes(bundleKey(head)));
-  const manifest = await rangeBootManifest(bundle);
+  const manifest = bootManifestInfo(await rangeManifest(bundle));
   const verified = await verifyRangeHead(head, manifest, expectedLabel, { ...options, fetcher: browserDidFetch });
-  return { head, bundle, verified };
+  return { head, bundle, verified, swbn: head.signed.blockAttributes.has(FILES_ATTRIBUTE) ? undefined : bytes };
 }
 /**
  * Loads the signed bundle at `raw` by range reads (appos:load-range). Returns
@@ -400,10 +403,8 @@ async function loadRange(
     // When cold (or switching to a new pinned build) with no seed, read 1 MiB up front so small apps arrive in one RTT,
     // and start fetching the publisher's DID document from the parent's hint in parallel (verified against the signed head).
     const cold = !stored || (pin !== undefined && stored.bundleHash !== pin);
-    const hint = cold && typeof didHint === "string" ? parseDid(didHint) : undefined;
-    let pendingDidUrl = hint && hint.method !== "key" ? `/__appos/did?id=${encodeURIComponent(hint.id)}` : undefined;
-    let pendingDid = pendingDidUrl ? browserDidFetch(pendingDidUrl) : undefined;
-    pendingDid?.catch(() => {});
+    const hint = cold ? didHint : undefined;
+    const hinted = prefetchDid(hint);
     let head;
     try {
       head = await readHead(source, cold && seeded.length === 0 ? COLD_HEAD_READ : HEAD_READ);
@@ -416,27 +417,12 @@ async function loadRange(
     const hash = `range:${hex(await sha256(head.block))}`;
     if (stored?.url === url && stored.hash === hash) return await reopen();
     const expectedLabel = await labelFor(head.signed.webBundleId);
-    // Start resolving did:web / did:plc keys right away (or reuse the speculative fetch if the hint matched) so it overlaps with bundle.prefetch().
-    const did = parseDid(head.signed.webBundleId);
-    const didUrl = did && did.method !== "key" ? `/__appos/did?id=${encodeURIComponent(did.id)}` : undefined;
-    if (didUrl && didUrl !== pendingDidUrl) {
-      pendingDidUrl = didUrl;
-      // Read in the browser, straight from the publisher (did-fetch.ts): the sandbox's server never sees it.
-      pendingDid = browserDidFetch(didUrl);
-      pendingDid.catch(() => {});
-    }
-    const fetcher = (u: string) => {
-      if (pendingDid && u === pendingDidUrl) {
-        const p = pendingDid;
-        pendingDid = undefined;
-        return p;
-      }
-      return browserDidFetch(u);
-    };
+    // On a missing or wrong hint, resolve the actual publisher alongside the file reads.
+    const fetcher = head.signed.webBundleId === hint ? hinted : prefetchDid(head.signed.webBundleId);
     const bundle = new RangeBundle(source, head, cacheStorageBytes(bundleKey(head)));
     // The app's small files in one go, checked and cached: the page then loads them from the cache, as from an install.
     await bundle.prefetch();
-    const manifest = await rangeBootManifest(bundle);
+    const manifest = bootManifestInfo(await rangeManifest(bundle));
     const options = { previous: stored?.identity, highest, fetcher };
     let verified;
     try {
@@ -594,7 +580,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
       const known = { parent: savedParent, bound: savedBound };
       if (stored?.hash === data.hash) {
         // Checked again from storage: signatures, label, identity.
-        await verifyStoredHead(stored.block, await labelFor(stored.identity.id), stored.identity);
+        await verifyStoredHead(stored.block, await labelFor(stored.identity.id), stored.identity, await readSignedBundle(db, stored.bundleHash));
         const identity = await recheck(db, stored.identity);
         db.close();
         const loaded = { hash: stored.hash, primaryPath: stored.primaryPath, cached: true, identity: identitySummary(identity) };
@@ -633,7 +619,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
         : data.current === undefined
           ? undefined
           : asRelease(data.current as Release | string);
-      const { head, bundle, verified } = await verifyWholeSigned(bytes, { previous: stored?.identity, highest, newerThan: current });
+      const { head, bundle, verified, swbn } = await verifyWholeSigned(bytes, { previous: stored?.identity, highest, newerThan: current });
       if (data.apply === true) {
         await bundle.storeAll(bytes);
         await writeRange(
@@ -649,6 +635,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
             identity: verified.identity,
           },
           verified.highest,
+          swbn,
         );
       }
       db.close();
@@ -734,6 +721,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
         identity: res.verified.identity,
       },
       res.verified.highest,
+      res.swbn,
     );
     db.close();
     const loaded = { hash, primaryPath: res.head.list.primary, cached: stored?.hash === hash, identity: identitySummary(res.verified.identity) };

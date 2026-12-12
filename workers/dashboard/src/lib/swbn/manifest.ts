@@ -23,14 +23,11 @@
 // "clipboard" permission); the browser still asks the user on the first
 // such request.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
-import { manifestPath, manifestPaths, type BootManifestInfo } from "./boot-manifest.ts";
-import { parseBuild } from "./release.ts";
+import { bootManifestInfo, findManifest, findWbnManifest, type ManifestJson } from "./boot-manifest.ts";
 import { pathOfUrl, readWbn } from "./wbn.ts";
 
 export { compareVersions, parseVersion } from "./release.ts";
 export { manifestPath, manifestPaths, type BootManifestInfo } from "./boot-manifest.ts";
-
-const pathOf = pathOfUrl;
 
 /** appos.actors: { Name: { main } }, the app's LiveWorkers (01-spec/08-live-workers.md). */
 export type LiveWorkersInfo = Record<string, { main: string }>;
@@ -399,76 +396,51 @@ export function parseChannels(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Reads the app's manifest from a file lookup function: the <link rel=manifest>, else /manifest.webmanifest or /manifest.json. */
-export function readManifestFrom(text: (path: string) => string | undefined, primary: string): ManifestInfo {
-  const html = text(primary) ?? text("/index.html") ?? "";
-  for (const path of manifestPaths(html, primary)) {
-    const json = text(path);
-    if (json === undefined) continue;
-    let m: { appos?: { did?: unknown; update?: unknown } & Record<string, unknown>; version?: unknown; description?: unknown };
-    try {
-      m = JSON.parse(json);
-    } catch {
-      continue;
-    }
-    if (!m || typeof m !== "object") continue;
-    const out: ManifestInfo = {};
-    if (m.appos && typeof m.appos === "object" && "did" in m.appos) {
-      out.did = typeof m.appos.did === "string" ? m.appos.did : JSON.stringify(m.appos.did);
-    }
-    if (m.appos && typeof m.appos === "object" && typeof m.appos.update === "string") {
-      out.update = m.appos.update;
-    }
-    if (m.appos && typeof m.appos === "object" && m.appos.home === true) out.home = true;
-    if (m.appos && typeof m.appos === "object" && m.appos.multiple === true) out.multiple = true;
-    if (m.appos && typeof m.appos === "object" && typeof m.appos.extension === "string" && EXTENSION_RE.test(m.appos.extension)) out.extension = m.appos.extension;
-    if (m.appos && typeof m.appos === "object" && m.appos.placement === "server") out.placement = "server";
-    if (m.appos && typeof m.appos === "object") {
-      const permissions = parsePermissions(m.appos.permissions);
-      if (permissions) out.permissions = permissions;
-      const embeddable = parseEmbeddable(m.appos.embeddable);
-      if (embeddable) out.embeddable = embeddable;
-      const connections = parseConnections(m.appos.connections, m.appos.github);
-      if (connections) out.connections = connections;
-    }
-    if (m.version !== undefined) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
-    const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";
-    if (description) out.description = description;
-    if (m.appos && typeof m.appos === "object" && "build" in m.appos) {
-      const build = parseBuild(m.appos.build);
-      if (build === undefined) out.buildError = "appos.build must be a whole number from 1 to 2147483647.";
-      else out.build = build;
-    }
-    if (m.appos && typeof m.appos === "object" && "companion" in m.appos) {
-      const companion = parseCompanion(m.appos.companion);
-      if (companion) out.companion = companion;
-    }
-    if (m.appos && typeof m.appos === "object" && "channels" in m.appos) {
-      const channels = parseChannels(m.appos.channels);
-      if (channels) out.channels = channels;
-    }
-    if (m.appos && typeof m.appos === "object" && ("actors" in m.appos || "server" in m.appos || "network" in m.appos)) {
-      Object.assign(out, parseBackend(m.appos));
-    }
-    return out;
+/** What appOS reads from an app's manifest (findManifest): the boot fields and the rest. */
+export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
+  const out: ManifestInfo = bootManifestInfo(m);
+  if (!m) return out;
+  const appos = m.appos && typeof m.appos === "object" ? (m.appos as Record<string, unknown>) : undefined;
+  if (typeof appos?.update === "string") out.update = appos.update;
+  if (appos?.home === true) out.home = true;
+  if (appos?.multiple === true) out.multiple = true;
+  if (typeof appos?.extension === "string" && EXTENSION_RE.test(appos.extension)) out.extension = appos.extension;
+  if (appos?.placement === "server") out.placement = "server";
+  if (appos) {
+    const permissions = parsePermissions(appos.permissions);
+    if (permissions) out.permissions = permissions;
+    const embeddable = parseEmbeddable(appos.embeddable);
+    if (embeddable) out.embeddable = embeddable;
+    const connections = parseConnections(appos.connections, appos.github);
+    if (connections) out.connections = connections;
   }
-  return {};
+  const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";
+  if (description) out.description = description;
+  if (appos && "companion" in appos) {
+    const companion = parseCompanion(appos.companion);
+    if (companion) out.companion = companion;
+  }
+  if (appos && "channels" in appos) {
+    const channels = parseChannels(appos.channels);
+    if (channels) out.channels = channels;
+  }
+  if (appos && ("actors" in appos || "server" in appos || "network" in appos)) Object.assign(out, parseBackend(appos));
+  return out;
 }
 
-/** Reads the app's manifest from a .wbn: the <link rel=manifest>, else
- * /manifest.webmanifest or /manifest.json. */
+/** Reads the app's manifest from a file lookup function (findManifest). */
+export function readManifestFrom(text: (path: string) => string | undefined, primary: string): ManifestInfo {
+  return manifestInfo(findManifest(text, primary));
+}
+
+/** Reads the app's manifest from a .wbn (findManifest). */
 export function readManifest(wbn: Uint8Array): ManifestInfo {
-  const { primary, byPath } = readWbn(wbn);
-  const text = (path: string) => {
-    const res = byPath.get(path);
-    return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
-  };
-  return readManifestFrom(text, primary ?? "/");
+  return manifestInfo(findWbnManifest(wbn));
 }
 
 /** One file of a .wbn by path ("/backend.js"), or undefined if it has none. */
 export function readBundleFile(wbn: Uint8Array, path: string): Uint8Array | undefined {
-  const res = readWbn(wbn).byPath.get(pathOf(path));
+  const res = readWbn(wbn).byPath.get(pathOfUrl(path));
   return res?.status === 200 ? res.body : undefined;
 }
 

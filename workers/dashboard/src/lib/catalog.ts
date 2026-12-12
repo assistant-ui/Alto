@@ -14,9 +14,11 @@ import { useEffect, useState } from "react";
 import { fetchBundle, installBundle, type AppSummary } from "./apps";
 import { useAccount } from "./cloud";
 import { installHosted, servedFrom } from "./hosted";
+import { getSalt } from "./origins";
 import { DEV_REMOTE_ORIGINS } from "./remote-apps";
 import { parseDid } from "./swbn/identity";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
+import { rememberStoreCheck, type StoreCheck } from "./updates";
 
 export const CATALOG_URL = "/apps/catalog.json";
 
@@ -93,11 +95,13 @@ export async function loadCatalog(href = CATALOG_URL): Promise<CatalogApp[]> {
 }
 
 /** The newest build the app's feed lists: a file that never changes (a build's own .swbn, or the cloud's by hash). */
-async function newestBuild(c: CatalogApp): Promise<string | undefined> {
+async function newestBuild(c: CatalogApp): Promise<StoreCheck | undefined> {
   if (!c.feed) return undefined;
   try {
     const res = await fetch(c.feed, { cache: "no-cache", credentials: "same-origin" });
-    return res.ok ? pickUpdate(parseUpdateManifest(await res.json(), c.feed, DEV_REMOTE_ORIGINS), undefined)?.src : undefined;
+    if (!res.ok) return undefined;
+    const entry = pickUpdate(parseUpdateManifest(await res.json(), c.feed, DEV_REMOTE_ORIGINS), undefined);
+    if (entry) return { feed: c.feed, entry, checked: res.redirected ? 0 : Date.now() };
   } catch {
     return undefined;
   }
@@ -110,9 +114,12 @@ async function newestBuild(c: CatalogApp): Promise<string | undefined> {
  * uploadsFeed), so it opens the same way. Downloaded and installed whole only where the build has no signed file list.
  */
 export async function storeApp(c: CatalogApp): Promise<AppSummary> {
+  // A first install can recover its origin salt while the feed and bundle load. newPlacement awaits the same read.
+  void getSalt().catch(() => {});
   const build = await newestBuild(c);
-  const src = build ?? c.bundle;
+  const src = build?.entry.src ?? c.bundle;
   const hosted = servedFrom(src) ? await installHosted(src, { kind: "url", value: src }, c.id, { followsUrl: !build }) : null;
+  if (hosted && build) rememberStoreCheck(hosted.id, build);
   return hosted ?? installBundle(await fetchBundle(src), { kind: "url", value: src });
 }
 

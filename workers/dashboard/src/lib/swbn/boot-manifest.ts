@@ -38,48 +38,70 @@ export function manifestPaths(html: string, primary: string): string[] {
   return [...(linked ? [linked] : []), "/manifest.webmanifest", "/manifest.json"];
 }
 
-/** Parses just the identity and release fields the sandbox checks on boot. */
-export function parseBootManifestJson(json: string): BootManifestInfo | undefined {
-  let m: { appos?: Record<string, unknown>; version?: unknown };
-  try {
-    m = JSON.parse(json);
-  } catch {
-    return undefined;
+/** A manifest as JSON: what findManifest answers, each caller reading the fields it needs. */
+export type ManifestJson = Record<string, unknown> & { appos?: unknown; version?: unknown };
+
+/**
+ * The app's manifest, found as the web finds it: through its primary document's link, then at the usual paths
+ * (manifestPaths). The first of those files that is a JSON object, and its path; undefined if none is.
+ */
+export function findManifestAt(read: (path: string) => string | undefined, primary: string): { path: string; manifest: ManifestJson } | undefined {
+  const html = read(primary) ?? read("/index.html") ?? "";
+  for (const path of manifestPaths(html, primary)) {
+    const json = read(path);
+    if (json === undefined) continue;
+    try {
+      const m: unknown = JSON.parse(json);
+      if (m && typeof m === "object" && !Array.isArray(m)) return { path, manifest: m as ManifestJson };
+    } catch {
+      // Not JSON: the next path.
+    }
   }
-  if (!m || typeof m !== "object") return undefined;
+  return undefined;
+}
+
+/** findManifestAt's manifest. */
+export function findManifest(read: (path: string) => string | undefined, primary: string): ManifestJson | undefined {
+  return findManifestAt(read, primary)?.manifest;
+}
+
+/** findManifest over reads that wait (a range-loaded bundle's files): each file it asks for is read once, then it looks again. */
+export async function findManifestAsync(read: (path: string) => Promise<string | undefined>, primary: string): Promise<ManifestJson | undefined> {
+  const got = new Map<string, string | undefined>();
+  for (;;) {
+    const wanted = new Set<string>();
+    const found = findManifest((path) => (got.has(path) ? got.get(path) : void wanted.add(path)), primary);
+    if (!wanted.size) return found;
+    await Promise.all([...wanted].map(async (path) => got.set(path, await read(path))));
+  }
+}
+
+/** The identity and release fields the sandbox checks on boot. */
+export function bootManifestInfo(m: ManifestJson | undefined): BootManifestInfo {
   const out: BootManifestInfo = {};
-  if (m.appos && typeof m.appos === "object" && "did" in m.appos) {
-    out.did = typeof m.appos.did === "string" ? m.appos.did : JSON.stringify(m.appos.did);
-  }
-  if (m.version !== undefined) {
-    out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
-  }
-  if (m.appos && typeof m.appos === "object" && "build" in m.appos) {
-    const build = parseBuild(m.appos.build);
+  if (!m) return out;
+  const appos = m.appos && typeof m.appos === "object" ? (m.appos as Record<string, unknown>) : undefined;
+  if (appos && "did" in appos) out.did = typeof appos.did === "string" ? appos.did : JSON.stringify(appos.did);
+  if (m.version !== undefined) out.version = typeof m.version === "string" ? m.version : JSON.stringify(m.version);
+  if (appos && "build" in appos) {
+    const build = parseBuild(appos.build);
     if (build === undefined) out.buildError = "appos.build must be a whole number from 1 to 2147483647.";
     else out.build = build;
   }
   return out;
 }
 
-/** Reads the boot-relevant manifest fields from a file lookup function. */
-export function readBootManifestFrom(readText: (path: string) => string | undefined, primary: string): BootManifestInfo {
-  const html = readText(primary) ?? readText("/index.html") ?? "";
-  for (const path of manifestPaths(html, primary)) {
-    const json = readText(path);
-    if (json === undefined) continue;
-    const parsed = parseBootManifestJson(json);
-    if (parsed) return parsed;
-  }
-  return {};
+/** findManifest over a .wbn's files (those answered 200), from its primary URL. */
+export function findWbnManifest(wbn: Uint8Array): ManifestJson | undefined {
+  const { primary, byPath } = readWbn(wbn);
+  const read = (path: string) => {
+    const res = byPath.get(path);
+    return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
+  };
+  return findManifest(read, primary ?? "/");
 }
 
 /** Reads the boot-relevant manifest fields from a .wbn buffer. */
 export function readBootManifest(wbn: Uint8Array): BootManifestInfo {
-  const { primary, byPath } = readWbn(wbn);
-  const text = (path: string) => {
-    const res = byPath.get(path);
-    return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
-  };
-  return readBootManifestFrom(text, primary ?? "/");
+  return bootManifestInfo(findWbnManifest(wbn));
 }

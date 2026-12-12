@@ -24,7 +24,12 @@
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
   // Blob storage for actors (env.appos.blobs, workers/cloud/blobs.ts): each actor's files under a prefix of its own.
-  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "appos-blobs" }],
+  // Signed bundles by DID and hash (BUNDLES): public at https://bundles.auiusercontent.com/<DID>/<hash>, its custom domain. Never
+  // BLOBS, which is private.
+  "r2_buckets": [
+    { "binding": "BLOBS", "bucket_name": "appos-blobs" },
+    { "binding": "BUNDLES", "bucket_name": "appos-bundles" }
+  ],
   "vars": {
     "APPOS_ENV": "production",
     "AUI_ISSUER": "https://accounts.assistant-ui.com",

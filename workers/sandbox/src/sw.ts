@@ -4,6 +4,7 @@ import { agentScript, companionRelayScript, injectIntoHtml } from "./inject";
 import {
   bundleDigests,
   clearBundle,
+  forgetRangeHash,
   lookup,
   matchesBundle,
   openStore,
@@ -22,12 +23,11 @@ import {
   type StoredResponse,
 } from "./store";
 import { verifyStoredHead } from "../../dashboard/src/lib/swbn/verify";
-import { BundleRangeError, bundleKey, CHUNK_SIZE, hex, HttpRangeSource, parseHead, parseRangeHeader, RangeBundle, sha256, type FileEntry, type RangeSource } from "../../dashboard/src/lib/swbn/range";
+import { BundleRangeError, bundleKey, CHUNK_SIZE, hex, HttpRangeSource, KeptSource, parseHead, parseRangeHeader, RangeBundle, rangeManifest, sha256, type FileEntry, type RangeSource } from "../../dashboard/src/lib/swbn/range";
 import { bundleUrl, cacheStorageBytes, pruneRangeCaches } from "./range";
 import { labelIn } from "../../dashboard/src/lib/swbn/identity";
-import { manifestPaths } from "../../dashboard/src/lib/swbn/boot-manifest";
+import { findManifestAsync, findWbnManifest, type ManifestJson } from "../../dashboard/src/lib/swbn/boot-manifest";
 import { parseCompanion, parseServer } from "../../dashboard/src/lib/swbn/manifest";
-import { readWbn } from "../../dashboard/src/lib/swbn/wbn";
 import { compile } from "../../../packages/appos-client/src/next/routes";
 
 declare const self: ServiceWorkerGlobalScope;
@@ -134,7 +134,7 @@ async function verifiedBundle(database: IDBDatabase): Promise<Verified | undefin
           if (!meta || `range:${hex(await sha256(meta.block))}` !== hash) throw new Error("The stored bundle head isn't the one the app sent.");
           const head = parseHead(meta.block);
           const range = new RangeBundle(sourceFor(bundleUrl(meta.url, DEV_BUNDLE_ORIGINS), meta.hash), head, cacheStorageBytes(bundleKey(head)));
-          return { bundleHash: hash, primaryPath: meta.primaryPath, digests: new Map(), companion: await rangeCompanionPages(range, meta.primaryPath), range };
+          return { bundleHash: hash, primaryPath: meta.primaryPath, digests: new Map(), companion: await rangeCompanionPages(range), range };
         }
       : async () => {
           const bytes = await readSignedBundle(database, hash);
@@ -196,40 +196,16 @@ const PIN = /^(?:[0-9a-f]{128}|range:[0-9a-f]{64})$/;
 
 /** appos.companion from an unsigned .wbn's manifest. */
 function wbnCompanionPages(wbn: Uint8Array): string[] {
-  const { primary, byPath } = readWbn(wbn);
-  const read = (path: string) => {
-    const res = byPath.get(path);
-    return res?.status === 200 ? new TextDecoder().decode(res.body) : undefined;
-  };
-  const p = primary ?? "/";
-  for (const path of manifestPaths(read(p) ?? read("/index.html") ?? "", p)) {
-    const json = read(path);
-    if (json === undefined) continue;
-    try {
-      return parseCompanion(JSON.parse(json)?.appos?.companion) ?? [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
+  return companionOf(findWbnManifest(wbn));
 }
 
-/** appos.companion from a range-loaded bundle's manifest, found as readManifest finds it. */
-async function rangeCompanionPages(bundle: RangeBundle, primaryPath: string): Promise<string[]> {
-  const read = async (path: string) => {
-    const entry = bundle.find(path, false);
-    return entry && new TextDecoder().decode(await bundle.file(entry));
-  };
-  for (const path of manifestPaths((await read(primaryPath)) ?? "", primaryPath)) {
-    const json = await read(path);
-    if (json === undefined) continue;
-    try {
-      return parseCompanion(JSON.parse(json)?.appos?.companion) ?? [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
+/** appos.companion from a range-loaded bundle's manifest. */
+async function rangeCompanionPages(bundle: RangeBundle): Promise<string[]> {
+  return companionOf(await rangeManifest(bundle));
+}
+
+function companionOf(m: ManifestJson | undefined): string[] {
+  return parseCompanion((m?.appos as { companion?: unknown } | undefined)?.companion) ?? [];
 }
 
 /**
@@ -325,10 +301,16 @@ function tellingGone(source: RangeSource): RangeSource {
   };
 }
 
-/** RangeSource for signed bundles installed whole (url === ""): every file is in ByteCache; a cache miss asks to reopen. */
-const localOnlySource: RangeSource = {
-  read: () => Promise.reject(new BundleRangeError("This app's cached files are missing. Open it again to reinstall.", "missing")),
-};
+/**
+ * RangeSource for signed bundles installed whole (url === "") with a signed list: every file is in ByteCache. A miss
+ * (the app cleared its caches) makes the next open ask the parent for the bundle again (forgetRangeHash).
+ */
+const localOnlySource = (hash: string): RangeSource => ({
+  read: async () => {
+    await forgetRangeHash(await getDb(), hash).catch(() => {});
+    throw new BundleRangeError("This app's cached files are missing. Open it again to reinstall.", "missing");
+  },
+});
 
 let ranged: { hash: string; bundle: RangeBundle } | null | undefined;
 /**
@@ -345,8 +327,14 @@ async function rangeApp(database: IDBDatabase, navigate: boolean): Promise<Range
   }
   if (ranged?.hash === meta.hash) return ranged.bundle;
   try {
-    const head = await verifyStoredHead(meta.block, await labelFor(database, meta.identity.id), meta.identity);
-    const source = meta.url ? tellingGone(sourceFor(bundleUrl(meta.url, DEV_BUNDLE_ORIGINS), meta.hash)) : localOnlySource;
+    // A bundle signed without a file list is kept whole: its list and its files come from that.
+    const swbn = meta.url ? undefined : await readSignedBundle(database, meta.bundleHash);
+    const head = await verifyStoredHead(meta.block, await labelFor(database, meta.identity.id), meta.identity, swbn);
+    const source = meta.url
+      ? tellingGone(sourceFor(bundleUrl(meta.url, DEV_BUNDLE_ORIGINS), meta.hash))
+      : swbn
+        ? new KeptSource(undefined, [{ start: 0, bytes: swbn }])
+        : localOnlySource(meta.hash);
     const bundle = new RangeBundle(source, head, cacheStorageBytes(bundleKey(head)));
     ranged = { hash: meta.hash, bundle };
     void pruneRangeCaches(bundle.key).catch(() => {});
@@ -379,6 +367,9 @@ async function serveRange(bundle: RangeBundle, request: Request, url: URL): Prom
     const bytes = entry.length > 0 ? await bundle.file(entry) : new Uint8Array(0);
     return bundle.respond(entry, rangeHeader, bytes);
   } catch (error) {
+    // A page whose files went from the cache (localOnlySource): the server's "no app here" page, so appOS boots it the
+    // long way and sends the bundle again.
+    if (navigate && error instanceof BundleRangeError && error.code === "missing") return fetch(request);
     // A file this device hasn't read yet, with the bundle's host out of reach: offline, say that plainly.
     if (!(error instanceof BundleRangeError) && !self.navigator.onLine) {
       return text(503, `You're offline. This app reads its files from where it is published, and this part of ${entry.path} hasn't been read on this device yet.`);
@@ -449,45 +440,26 @@ async function routesOf(database: IDBDatabase): Promise<((path: string) => unkno
   const bundle = await rangeApp(database, false);
   if (bundle && ranged) {
     if (serverRoutes?.hash === ranged.hash) return serverRoutes.match;
-    let match: ((path: string) => unknown)[] = [];
-    const primary = bundle.head.list.primary;
-    const read = async (path: string) => {
-      const entry = bundle.find(path, false);
-      return entry ? new TextDecoder().decode(await bundle.file(entry)) : undefined;
-    };
-    for (const path of manifestPaths((await read(primary)) ?? "", primary)) {
-      const json = await read(path);
-      if (json === undefined) continue;
-      try {
-        const server = parseServer(JSON.parse(json)?.appos?.server);
-        if (!("error" in server)) match = server.routes.map(compile);
-      } catch {
-        // Not JSON: no server.
-      }
-      break;
-    }
+    const match = serverMatchers(await rangeManifest(bundle));
     serverRoutes = { hash: ranged.hash, match };
     return match;
   }
   const verified = await verifiedBundle(database);
   if (!verified) return [];
   if (serverRoutes?.hash === verified.bundleHash) return serverRoutes.match;
-  let match: ((path: string) => unknown)[] = [];
-  // Where readManifest looks: the page's link, then the usual paths.
-  const page = await verifiedLookup(database, verified.primaryPath, false);
-  for (const path of manifestPaths(page && page !== "tampered" ? new TextDecoder().decode(page.body) : "", verified.primaryPath)) {
+  const read = async (path: string) => {
     const record = await verifiedLookup(database, path, false);
-    if (!record || record === "tampered") continue;
-    try {
-      const server = parseServer(JSON.parse(new TextDecoder().decode(record.body))?.appos?.server);
-      if (!("error" in server)) match = server.routes.map(compile);
-    } catch {
-      // Not JSON: no server.
-    }
-    break;
-  }
+    return record && record !== "tampered" ? new TextDecoder().decode(record.body) : undefined;
+  };
+  const match = serverMatchers(await findManifestAsync(read, verified.primaryPath));
   serverRoutes = { hash: verified.bundleHash, match };
   return match;
+}
+
+/** appos.server's routes, as matchers ([] without a server). */
+function serverMatchers(m: ManifestJson | undefined): ((path: string) => unknown)[] {
+  const server = parseServer((m?.appos as { server?: unknown } | undefined)?.server);
+  return "error" in server ? [] : server.routes.map(compile);
 }
 
 /** Whether a request is for the app's server: a route it declares, or (another host) its model calls. */
@@ -716,7 +688,7 @@ async function companionBundle(url: URL): Promise<Response> {
     const range = await readRange(database);
     const ranged = range && (await rangeApp(database, false));
     if (range && ranged) {
-      if (!(await rangeCompanionPages(ranged, range.primaryPath)).length) return none();
+      if (!(await rangeCompanionPages(ranged)).length) return none();
       if (!range.url) return text(404, "appOS: companion pages require a URL-served bundle.");
       const { block, ...meta } = range;
       const record: CompanionBundle = { kind: "range", meta };
