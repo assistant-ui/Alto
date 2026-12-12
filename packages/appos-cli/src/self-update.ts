@@ -40,7 +40,7 @@ export type Cli = { version: string; stamp?: number; contract?: number };
 /** The package name this installs, and nothing else. */
 export const PACKAGE = "appos-cli";
 /** The appOS site this CLI updates from (APPOS_SITE: another, such as a site on this machine). */
-export const DEFAULT_SITE = "https://app-os.assistant-ui.workers.dev";
+export const DEFAULT_SITE = "https://appos.assistant-ui.workers.dev";
 export const siteOf = (env: NodeJS.ProcessEnv = process.env) => (env.APPOS_SITE || DEFAULT_SITE).replace(/\/+$/, "");
 /** The line that installs this CLI from the site, on a machine without it. */
 export const installLine = (site = siteOf()) => `npm i -g --allow-remote=all '${site}/appos-cli.tgz'`;

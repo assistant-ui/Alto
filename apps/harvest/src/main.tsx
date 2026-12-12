@@ -8,7 +8,7 @@
 // app's page syncs), and the page reads what it shows again. Drawn with
 // appos-ui, as nomOS and the Board are: quiet, no spinners, nothing moves.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, cn, Input, SEGMENT, SEGMENT_ON, SEGMENTS } from "appos-ui";
 import { ChevronDown, ChevronRight } from "lucide-react";

@@ -1,6 +1,6 @@
 // pnpm host:kit: host/kit.ts as one ES module for Node, every dependency
-// inlined (dist-host/appos-host-kit.js), plus its types (host/kit.d.ts is
-// written by tsc beside it; see scripts/host-kit.mjs).
+// inlined (dist-host/appos-host-kit.js); scripts/host-kit.mjs puts its types
+// (host/appos-host-kit.d.ts) beside it.
 import { defineConfig } from "vite";
 
 export default defineConfig({

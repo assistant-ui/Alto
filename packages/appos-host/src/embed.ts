@@ -5,6 +5,12 @@
 // then answers the app's capability calls (appos:ai, appos:permission) with
 // its own services and default permissions.
 //
+// A host page that is itself framed (an appOS app's page, or a site inside
+// another) runs the app on an origin of its own for this page, labelIn(id,
+// this page's origin) (sandbox/src/frame-policy.ts and frame-policy.md), and
+// answers none of its asks: appos:ai and appos:permission go up to this page's
+// own parent as this page's, so appOS asks the person and meters the spend.
+//
 // Wire (sandbox/src/boot.ts has the boot side, src/lib/sandbox.ts appOS's):
 //   boot -> host  appos:ready
 //   host -> boot  appos:open { hash, ack }   the origin may hold it already
@@ -16,7 +22,7 @@
 //   app  -> host  appos:error-report { report }   filed to `forwardErrors`, when set (src/lib/error-reports.ts)
 //   host -> frame appos:pinch-in { x, y, deltaY, deltaMode }  a trackpad pinch
 //                 Chrome gave this page instead of the app (src/lib/frame-pinch.ts)
-import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../src/lib/swbn/identity.ts";
+import { bundleUrlId, labelForId, labelForUrl, labelIn, parseDid } from "../../../src/lib/swbn/identity.ts";
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../src/lib/swbn/integrity.ts";
 import { readBundleMeta } from "../../../src/lib/bundle-meta.ts";
 import { frameAllow, readManifest, type FramePermission } from "../../../src/lib/swbn/manifest.ts";
@@ -72,7 +78,7 @@ export class EmbedError extends Error {
 export interface EmbedOptions {
   /**
    * The bundle: a signed .swbn (a URL or its bytes), or an unsigned .wbn at
-   * a URL on this page's own origin, https or http on localhost.
+   * a URL on this page's own origin, https or http on localhost, *.localhost or 127.0.0.1.
    */
   src: string | URL | ArrayBuffer | Uint8Array;
   services?: Services;
@@ -96,7 +102,8 @@ export interface EmbedOptions {
   colorScheme?: ColorSchemePreference;
   /**
    * The sandbox origin template, with `{key}` for the app's label. Default
-   * DEFAULT_SANDBOX. The host's origin must be one of the sandbox's allowed
+   * DEFAULT_SANDBOX, or, in an app's own page, the sandbox that page runs in
+   * (ownSandbox). The host's origin must be one of the sandbox's allowed
    * parents (sandbox/src/config.ts).
    */
   sandbox?: string;
@@ -117,7 +124,7 @@ export interface EmbedOptions {
    * shared with the page's own sendBeacon and keepalive fetches, has room; otherwise, or when one fails, as plain
    * requests, which a closing page may lose. A batch whose answer was lost after it arrived may arrive twice.
    * Missing: nothing is sent.
-   * `readErrorReports` (appos-host/server) checks a body.
+   * `readErrorReports` (@assistant-ui/appos-host/server) checks a body.
    */
   forwardErrors?: string | URL;
 }
@@ -130,6 +137,15 @@ export interface Embed {
   update(options: LiveOptions): void;
   /** Stops listening, aborts open calls and blanks the frame. */
   destroy(): void;
+}
+
+/**
+ * In an app's own page (an origin `<52-character label>.<sandbox host>`), the sandbox it runs in, as a template: its
+ * apps run beside it, in a local or test sandbox too, not in the hosted one.
+ */
+export function ownSandbox(at: Pick<Location, "protocol" | "hostname" | "port"> = location): string | undefined {
+  const m = /^[a-z2-7]{52}\.(.+)$/.exec(at.hostname);
+  return m ? `${at.protocol}//{key}.${m[1]}${at.port ? `:${at.port}` : ""}` : undefined;
 }
 
 /** The iframe's sandbox flags: the same as appOS's app frames. */
@@ -185,7 +201,7 @@ export async function loadBundle(src: EmbedOptions["src"], signal?: AbortSignal)
   if (!isSigned(view)) {
     if (!isWebBundle(view)) throw new EmbedError("not-a-bundle", "Not an app bundle (.wbn or .swbn).");
     const id = url ? bundleUrlId(url) : undefined;
-    if (!url || !id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost).");
+    if (!url || !id) throw new EmbedError("unsigned", "An unsigned bundle (.wbn) needs an https URL (or http on localhost, *.localhost or 127.0.0.1).");
     if (new URL(id).origin !== location.origin) {
       throw new EmbedError("unsigned", `An unsigned bundle must come from this site (${location.origin}). Sign it (appos sign) to embed it from ${new URL(id).origin}.`);
     }
@@ -279,10 +295,36 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
     return p;
   };
 
+  /**
+   * Nested: the app's ask for AI, sent up as this page's own. appOS (or the site on top) answers it, asking the person
+   * there if it must; this page's permissions and onPermissionRequest never do.
+   */
+  const askUp = (request: boolean) =>
+    new Promise<string>((resolve) => {
+      const upId = `appos-host-${crypto.randomUUID()}`;
+      const done = (state: string) => {
+        window.removeEventListener("message", onReply);
+        abort.signal.removeEventListener("abort", stop);
+        resolve(state);
+      };
+      const onReply = (e: MessageEvent) => {
+        const d = e.data as { type?: unknown; id?: unknown; state?: unknown } | null;
+        if (e.source !== window.parent || d?.type !== "appos:permission:reply" || d.id !== upId) return;
+        done(d.state === "granted" || d.state === "prompt" ? d.state : "denied");
+      };
+      const stop = () => done("denied");
+      window.addEventListener("message", onReply);
+      abort.signal.addEventListener("abort", stop);
+      window.parent.postMessage({ type: "appos:permission", id: upId, cap: "ai", request }, "*");
+    });
+
   void (async () => {
     const bundle = await loadBundle(options.src, abort.signal);
     if (destroyed) return;
-    const origin = sandboxOrigin(options.sandbox ?? DEFAULT_SANDBOX, bundle.key);
+    // Inside other pages, the app's asks go up as this page's own (askUp), and the app gets an origin for the chain.
+    const nested = window.parent !== window;
+    const origin = sandboxOrigin(options.sandbox ?? ownSandbox() ?? DEFAULT_SANDBOX, nested ? await labelIn(bundle.id, location.origin) : bundle.key);
+    if (destroyed) return;
     const app: EmbeddedApp = { id: bundle.id, signed: bundle.signed, name: bundle.name, icon: bundle.icon, origin };
     // Not a limit (missing, NaN, over MAX_LIMIT): the default, never none.
     const limit = () => parseLimit(live.spendLimit) ?? DEFAULT_LIMIT;
@@ -336,13 +378,21 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         }
         case "appos:ai": {
           const port = event.ports[0];
-          if (port) cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(app, "ai"), budget));
+          if (!port) return;
+          // Nested: the call goes up as this page's own, so appOS (or the site on top) asks and meters it.
+          // To this page's parent, whichever origin it is: it holds this page's frame for as long as the page lives.
+          if (nested) window.parent.postMessage({ type: "appos:ai" }, "*", [port]);
+          else cleanups.push(serveAiPort(port, live.services?.ai, () => allowed(app, "ai"), budget));
           return;
         }
         case "appos:permission": {
           const reply = (body: Record<string, unknown>) => send({ type: "appos:permission:reply", id, ...body });
           if (data?.cap !== "ai") {
             reply({ state: "denied" });
+            return;
+          }
+          if (nested) {
+            void askUp(!!data.request).then((state) => reply({ state }));
             return;
           }
           if (!live.services?.ai) reply({ state: "denied" });
@@ -395,6 +445,9 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       offPinch();
     });
     iframe.setAttribute("sandbox", SANDBOX_FLAGS);
+    // The app's first page needs no referrer: the boot page learns this page from its messages. (Browsers still
+    // list the ancestors in the app's location.ancestorOrigins: frame-policy.md.)
+    iframe.referrerPolicy = "no-referrer";
     // What the app declared (appos.permissions), before the frame loads: allow is read at navigation.
     const extra = frameAllow(bundle.permissions);
     if (extra.length) iframe.allow = [...new Set([...iframe.allow.split(";").map((f) => f.trim()).filter(Boolean), ...extra])].join("; ");

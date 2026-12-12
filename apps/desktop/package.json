@@ -7,7 +7,7 @@
   "main": "main.cjs",
   "scripts": {
     "dev": "electron .",
-    "demo": "APPOS_URL=https://app-os.assistant-ui.workers.dev electron .",
+    "demo": "APPOS_URL=https://appos.assistant-ui.workers.dev electron .",
     "smoke": "APPOS_SMOKE=1 electron .",
     "build": "electron-builder --mac --dir",
     "postinstall": "node fix-pty.cjs",

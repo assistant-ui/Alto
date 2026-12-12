@@ -372,7 +372,8 @@ export class HttpRangeSource implements RangeSource {
       return (await this.#whole).slice(start, end);
     }
     if (res.status === 416) return new Uint8Array(0);
-    throw new BundleRangeError(`${this.url} answered ${res.status}.`, "fetch");
+    // "gone": the host no longer keeps this build (feeds prune old ones). The shell moves the app to its feed's newest.
+    throw new BundleRangeError(`${this.url} answered ${res.status}.`, res.status === 404 || res.status === 410 ? "gone" : "fetch");
   }
 }
 

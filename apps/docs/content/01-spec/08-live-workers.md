@@ -32,7 +32,7 @@
 ## Use them
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const { id, url } = await appos.liveWorkers.create("Board"); // the user owns it
 const board = await appos.liveWorkers.open(id);
@@ -79,7 +79,7 @@ A host other than the cloud is its own OAuth authorization server. Any shell con
   }
   ```
 
-- **Finding a host's sign-in.** Manage accounts → Add account → Custom…, with the host's address (`home.example.com`, or `you@home.example.com` like an email address: the part after the @ is the host, and the whole is sent as `login_hint`). https only (http only on localhost), no credentials in the URL. The shell reads the host's authorization server metadata (RFC 8414), with no credentials and no redirects:
+- **Finding a host's sign-in.** Manage accounts → Add account → Custom…, with the host's address (`home.example.com`, or `you@home.example.com` like an email address: the part after the @ is the host, and the whole is sent as `login_hint`). https only (http only on `localhost` or `127.0.0.1`), no credentials in the URL. The shell reads the host's authorization server metadata (RFC 8414), with no credentials and no redirects:
 
   ```json
   GET https://home.example.com/.well-known/oauth-authorization-server
@@ -208,7 +208,7 @@ const line = await appos.cliLine("tracelake", ["login", address]);
 ```
 
 - `appos.cliLine(command, args?)` answers the one line a person pastes into a terminal: it downloads `<command>.mjs` from beside the app's DID document (`did:web:example.com:apps:notes` → `https://example.com/apps/notes/<command>.mjs`) to `~/.local/bin/<command>`, makes it runnable, and runs it with `args`, each quoted for the shell. Running the line again updates the tool.
-- The app publishes that file itself, one module that runs on Node. appOS's own apps list theirs in the manifest's `appos.cli` (`["tracelake"]`), and `pnpm <app>:publish` puts it there.
+- The app publishes that file itself, one module that runs on Node. appOS's own apps list theirs in the manifest's `appos.cli` (`["tracelake"]`), and `pnpm app publish <app>` puts it there.
 - Undefined when the app's DID isn't `did:web`, or `command` isn't a lowercase name (a letter, then letters, digits and `-`, up to 32).
 
 ## Share

@@ -5,7 +5,7 @@
 // sandbox/src/inject.ts) and the page doesn't zoom. The listener also makes
 // the pinch cancelable here: without a blocking wheel listener, Chrome zooms
 // the whole page. Used by appOS's app frames (src/lib/sandbox.ts) and
-// appos-host's embeds (packages/appos-host/src/embed.ts).
+// @assistant-ui/appos's embeds (packages/appos-host/src/embed.ts).
 
 /**
  * Hands ctrl+wheel on `iframe` to the app at `origin`, at the same point in

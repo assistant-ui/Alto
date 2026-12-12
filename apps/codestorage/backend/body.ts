@@ -21,8 +21,7 @@ import { Gunzip } from "fflate";
  * The most a push may bring. Its pack streams into storage as it comes and is indexed from there (smart-http.ts
  * PushBody, intake.ts), so memory doesn't bound it: the platform's limit on what one request may carry does (100 MB,
  * OPEN_WEB_MAX_BODY in src/lib/swbn/manifest.ts, the Workers runtime's own), less a megabyte. The app declares the
- * platform's limit for git, `appos.openWeb.maxBody` in apps/codestorage/manifest.json (tests/unit/codestorage-body.test.ts
- * checks them): so a push past this one is refused here, in git's words, before the platform cuts it off (at a file's
+ * platform's limit for git, `appos.openWeb.maxBody` in apps/codestorage/manifest.json: so a push past this one is refused here, in git's words, before the platform cuts it off (at a file's
  * address it answers that with its 401).
  */
 export const GIT_PUSH_MAX = 99 * 1024 * 1024;

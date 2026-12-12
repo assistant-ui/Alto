@@ -216,7 +216,7 @@ export function gb(bytes: number): string {
   return `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB`;
 }
 
-/** An object store in memory, for tests. */
+/** An object store in memory (pnpm app:stub, and hosts that keep blobs in memory). */
 export function memoryBlobObjects(): BlobObjects & { names(): string[] } {
   const all = new Map<string, Uint8Array>();
   return {

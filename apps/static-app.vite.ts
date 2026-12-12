@@ -25,8 +25,8 @@ import { build, defineConfig, type Plugin } from "vite";
 /**
  * Builds the backend package at `dir` with aui-build and returns the folder it built in; the caller removes it.
  * aui-build writes dist/ in the folder it runs in and empties it first, so it runs in a fresh copy of the package
- * inside `dir` (where its imports and tsconfig's `extends` resolve as they do for the package): two builds at once,
- * as the cloud suites start, never share one dist/.
+ * inside `dir` (where its imports and tsconfig's `extends` resolve as they do for the package): two builds at once
+ * never share one dist/.
  */
 function auiBuild(dir: string) {
   const work = mkdtempSync(join(dir, ".aui-build-"));
@@ -66,7 +66,7 @@ function builtAt(dir: string, work: string): Plugin {
 }
 
 /**
- * For code that runs a package backend from its src/ (the unit tests, scripts/app-stub.mjs): "react" there reads as
+ * For code that runs a package backend from its src/ (scripts/app-stub.mjs): "react" there reads as
  * tap's react-shim, as aui-build builds it, so a hook inside a tap resource runs as tap's. A resolver rather than an
  * alias: the shim itself imports react.
  */

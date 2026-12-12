@@ -1,7 +1,7 @@
 // Draws the appOS icon and renders the PWA icons into public/icons/:
 //   node scripts/icons.ts
 // The mark: four app tiles on a dark square, one in the accent blue.
-import { chromium } from "@playwright/test";
+import { chromium } from "playwright";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 

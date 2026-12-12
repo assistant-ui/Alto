@@ -3,13 +3,14 @@ import { META, req, store } from "./db";
 import { hasKey, signWithKey, signWithNewKey } from "./signing";
 import { labelForId, parseDid } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
-import { manifestDid, type FramePermission, type GithubInfo, type ManifestInfo } from "./swbn/manifest";
+import { manifestDid, type ConnectionsInfo, type FramePermission, type GithubInfo, type ManifestInfo } from "./swbn/manifest";
 import { compareReleases, releaseLabel } from "./swbn/release";
 import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
 import { sandboxOrigin } from "./sandbox";
 import type { UpdateMode } from "./swbn/updates";
 import { createLiveFile, liveFilesOf } from "./live-files";
 import { hostedBy } from "./remote";
+import type { OriginMove } from "./origins";
 import { appBytes, installHosted, servedFrom } from "./hosted";
 
 /** An installed app, kept in the dashboard's IndexedDB. */
@@ -55,7 +56,9 @@ export interface InstalledApp {
   network?: "none" | "public" | string[];
   /** The signed manifest's appos.embeddable: its pages other apps may show inside theirs (src/lib/embeds.ts). */
   embeddable?: string[];
-  /** The signed manifest's appos.github: the app uses the user's GitHub through appOS, with these scopes (01-spec/09-github.md). */
+  /** The signed manifest's appos.connections: what the app uses through appOS (01-spec/10-connections.md). */
+  connections?: ConnectionsInfo;
+  /** An app installed before appos.connections kept its GitHub declaration here; read both with connectionsOf. */
   github?: GithubInfo;
   /** The signed manifest's appos.multiple: the picker picks several files, saved as a workspace (src/lib/picker.ts). */
   multiple?: true;
@@ -93,6 +96,13 @@ export interface InstalledApp {
   followsUrl?: true;
   /** An app its host serves: its signed manifest as read when it was opened (there are no bytes here to read it from). */
   manifest?: ManifestInfo;
+  /**
+   * The label of the origin the app runs on in this appOS, labelSalted(bundleId, this install's salt), once it moved
+   * there (src/lib/origins.ts). Missing: it runs on `key`, its id's own (an app not opened since, or not salted).
+   */
+  runsOn?: string;
+  /** How its move to `runsOn` went: moved, or why it couldn't (src/lib/origins.ts). */
+  originMove?: OriginMove;
 }
 
 /** True if the app's code isn't kept here: an app from a URL, or an app its host serves. */
@@ -357,8 +367,9 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
     permissions: ready.manifest.permissions,
     network: ready.manifest.network,
     embeddable: ready.manifest.embeddable,
-    github: ready.manifest.github,
+    connections: ready.manifest.connections,
   };
+  Object.assign(app, await (await import("./origins")).newPlacement(app));
   await req((await store("readwrite")).put(app));
   notifyAppsChanged();
   return summarize(app);
@@ -410,6 +421,8 @@ export async function replaceBundle(
   }
   const app: InstalledApp = {
     ...existing,
+    // Another id is another app: its salted origin is another, made on its first open.
+    ...(ready.bundleId !== existing.bundleId ? { runsOn: undefined, originMove: undefined } : {}),
     key: ready.label,
     bundleId: ready.bundleId,
     signedHere: ready.signedHere,
@@ -435,7 +448,8 @@ export async function replaceBundle(
     permissions: ready.manifest.permissions,
     network: ready.manifest.network,
     embeddable: ready.manifest.embeddable,
-    github: ready.manifest.github,
+    connections: ready.manifest.connections,
+    github: undefined,
     // A re-push or a newer install supersedes what updates had found.
     updates: (existing.updates || followChannel(existing, ready.manifest)) && {
       ...existing.updates,
@@ -545,11 +559,6 @@ function migrated(): Promise<void> {
   return migration;
 }
 
-/** Test hook: run the pre-signing migration again on the next read. */
-export function resetMigration() {
-  migration = undefined;
-}
-
 const APPS_CHANGED = "appos:apps-changed";
 
 export function notifyAppsChanged() {
@@ -632,6 +641,18 @@ export async function updateApp(
   if (updates) next.updates = { ...app.updates, ...updates };
   await req(s.put(next));
   if (notify) notifyAppsChanged();
+}
+
+/**
+ * Records how an app's move to its salted origin went (src/lib/origins.ts); with `runsOn`, it runs there from now on,
+ * so what the shell knew of its old origin goes.
+ */
+export async function setOriginMove(id: string, move: OriginMove, runsOn?: string): Promise<void> {
+  const s = await store("readwrite");
+  const app = (await req(s.get(id))) as InstalledApp | undefined;
+  if (!app) return;
+  await req(s.put({ ...app, originMove: move, ...(runsOn ? { runsOn, sandbox: undefined } : {}) }));
+  if (runsOn) notifyAppsChanged();
 }
 
 export async function removeApp(id: string): Promise<void> {

@@ -32,7 +32,15 @@ label  = base32(SHA-256(UTF-8 DID))   lowercase, no padding, 52 characters
 origin = https://<label>.apps.auiusercontent.com
 ```
 
-The rule is the same for every DID method and uses all 256 bits. Labels that don't belong to an app always contain a hyphen, so they can never match one. `appos origin <did>` prints the origin. App info shows the DID; hover it to see the origin.
+The rule is the same for every DID method and uses all 256 bits. Labels that don't belong to an app always contain a hyphen, so they can never match one. That is the app's origin in a site that embeds it, and `appos origin <did>` prints it.
+
+appOS itself runs each app on an origin of its own per install, so the origin doesn't name the app to anyone but that appOS (`src/lib/origins.ts`). Each install keeps a random salt, and:
+
+```
+label  = base32(SHA-256(UTF-8 JSON ["appos:salted", DID, salt]))   52 characters
+```
+
+The salt reaches the sandbox only in the boot page's fragment (`#appos=`, `src/lib/fragment.ts`), which the boot page removes before anything else runs on the origin, and is never stored there. An app installed before this moves on its first open: the sandbox copies its data to the new origin, both sides compare a digest of what they hold, and the old origin keeps its copy. App info shows the origin; nothing outside that appOS can compute it.
 
 ## The manifest
 
@@ -95,7 +103,7 @@ The did.json lists the public key:
 }
 ```
 
-Keys are written with mode 600. `appos sign` takes a folder (built first if it has a build script) or a `.wbn`, and signs with wbn-sign when it is installed. To ship new versions to installed copies, see [Updates](03-updates.md).
+Keys are written with mode 600. `appos sign` takes a folder (built first if it has a build script) or a `.wbn`, and signs it with appOS's own signer (`src/lib/swbn/integrity.ts`), which also signs the bundle's file list so it loads from any static host that answers Range requests. To ship new versions to installed copies, see [Updates](03-updates.md).
 
 ## Apps of your own
 

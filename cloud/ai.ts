@@ -74,10 +74,7 @@ export interface CallBudget {
   spend(model: string, usage: AiUsage | undefined): Promise<void>;
 }
 
-export interface GatewayOptions extends CallBudget {
-  /** Tests: the model's fetch. */
-  fetch?: typeof fetch;
-}
+export type GatewayOptions = CallBudget;
 
 export const refusalResponse = (r: Refusal) =>
   Response.json({ error: { message: r.message, type: r.type, code: r.code } }, { status: r.status, headers: { "cache-control": "no-store" } });
@@ -109,7 +106,7 @@ export async function gatewayResponse(request: Request, opts: GatewayOptions): P
  */
 export async function modelCall(
   call: { modelId: string | null; streaming: boolean; options: unknown; signal?: AbortSignal },
-  { authorize, spend, fetch: f }: GatewayOptions,
+  { authorize, spend }: GatewayOptions,
 ): Promise<Response> {
   let options: Record<string, unknown>;
   try {
@@ -123,7 +120,7 @@ export async function modelCall(
   const asked = Number(options.maxOutputTokens);
   options.maxOutputTokens = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS;
 
-  const model = createAnthropic({ apiKey: auth.apiKey, ...(f ? { fetch: f } : {}) })(modelId);
+  const model = createAnthropic({ apiKey: auth.apiKey })(modelId);
   const opts = { ...options, abortSignal: call.signal } as Parameters<typeof model.doStream>[0];
   try {
     if (!call.streaming) {

@@ -7,24 +7,24 @@ appOS gives apps two capabilities beyond their sandbox: AI (language models) and
 The first time an app uses a capability, appOS asks: "Riff wants to use AI", "Riff wants to use your microphone". The answer is kept per app DID, so updates keep it and the app can't change it. The user changes it in Settings or App info.
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 await appos.permissions.query("microphone");   // "granted" | "denied" | "prompt"
 await appos.permissions.request("microphone"); // asks if never asked
 ```
 
-- Capabilities: `ai`, `microphone`, `github` ([GitHub](09-github.md)). Camera, location and notifications come later the same way.
+- Capabilities: `ai`, `microphone`, `github` ([GitHub](09-github.md), one of an app's [connections](10-connections.md)). Camera, location and notifications come later the same way.
 - AI's prompt also sets the app's **spend limit**: $1, $5 or $20 a day, no limit, or a custom amount. It starts at $5/day. App info and Settings show what the app spent today and change the limit or turn AI off.
 - A granted `microphone` also lets the app's frame call `getUserMedia` itself, from its next launch. `appos.voice` needs no such delegation.
 - A public URL to one of the app's files (its webhook URL, git at its address, a URL it signs) is a permission too, asked of the file's owner for that file and closed in App info or Files: [Open a file to the web](04-cloud.md#open-a-file-to-the-web). Off by default.
-- `appos.permissions` in the manifest lists browser features the app's frame needs. `"local-network"` delegates Chrome's Local Network Access (`allow="local-network-access"`), so the app can fetch and frame private addresses: a server on the LAN or a tailnet. appOS delegates it only to apps that declare it, and only when it makes the frame, since a frame's `allow` is fixed when it loads. The browser still asks the user on the first local request. App info lists it. Embeds (appos-host) follow the same rule.
+- `appos.permissions` in the manifest lists browser features the app's frame needs. `"local-network"` delegates Chrome's Local Network Access (`allow="local-network-access"`), so the app can fetch and frame private addresses: a server on the LAN or a tailnet. appOS delegates it only to apps that declare it, and only when it makes the frame, since a frame's `allow` is fixed when it loads. The browser still asks the user on the first local request. App info lists it. Embeds (@assistant-ui/appos-host) follow the same rule.
 
 ## AI
 
 `appos.LanguageModel` is the browser's Prompt API (Chrome's `LanguageModel`), served by the model the user set up in appOS instead of one in the browser. The names and what they do are the standard's:
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 if ((await appos.LanguageModel.availability()) === "available") {
   const session = await appos.LanguageModel.create({
@@ -48,7 +48,7 @@ if ((await appos.LanguageModel.availability()) === "available") {
 
 ```js
 import { streamText } from "ai";
-import { apposModel } from "appos-client/ai-sdk";
+import { apposModel } from "@assistant-ui/appos/ai-sdk";
 
 const result = streamText({
   model: apposModel("claude-haiku-5-5"),
@@ -70,7 +70,7 @@ for await (const text of result.textStream) show(text);
 - A call starts only while the app is under its limit, so the last call can go over by what one call costs.
 - Signed in, the account meters both paths together. Signed out, appOS meters the app's calls on that device.
 - There are no call caps: every call runs on the user's own key, so the spend limit is the only daily limit. In the cloud, a call returns at most 4,096 output tokens.
-- An app embedded on another site (appos-host) gets the same limit, set by the host page (`spendLimit`, $5/day unless it says otherwise, `null` for none). The embed meters it per visitor in that browser. The visitor's appOS account isn't used: an embed has no appOS sign-in.
+- An app embedded on another site (@assistant-ui/appos-host) gets the same limit, set by the host page (`spendLimit`, $5/day unless it says otherwise, `null` for none). The embed meters it per visitor in that browser. The visitor's appOS account isn't used: an embed has no appOS sign-in.
 - `appos-client/ai-sdk` is its own subpath so the core SDK needs no AI SDK. `@ai-sdk/provider` is an optional peer, for types.
 
 ## Voice
@@ -106,4 +106,4 @@ Apps never see a key. Voice keys stay in appOS on that device. A local model or 
 
 - `appos.openExternal(url)` opens a web page as a new top-level page, with no opener and no referrer: a sign-in page, docs, anything outside the app. Call it from the tap or click itself.
 - Why: a popup the app's sandboxed frame opens inherits the sandbox, and browsers won't show a page that sends Cross-Origin-Opener-Policy there. Sign-in pages do. Safari says "Navigation was blocked by Cross-Origin-Opener-Policy". The shell isn't sandboxed, so it opens the page.
-- Only `https:` links, and `http:` on localhost. Embeds (appos-host) answer it the same way.
+- Only `https:` links, and `http:` on `localhost`, `127.0.0.1` or `[::1]`. Embeds (@assistant-ui/appos-host) answer it the same way.

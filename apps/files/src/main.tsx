@@ -4,7 +4,7 @@
 // It reads only what appos.files.*() gives, which the shell gives this app alone, and never a file's data.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
-import { appos, CloudError, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "appos-client";
+import { appos, CloudError, type FileIndex, type IndexedFile, type IndexedFolder, type TrashedFile } from "@assistant-ui/appos";
 import {
   Button,
   cn,

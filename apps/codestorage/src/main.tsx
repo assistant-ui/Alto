@@ -18,7 +18,7 @@
 // file, counts) fill in as they come.
 import "./buffer";
 import "./styles.css";
-import { appos, CloudError, type AppFile, type LiveWorker } from "appos-client";
+import { appos, CloudError, type AppFile, type LiveWorker } from "@assistant-ui/appos";
 import {
   Button,
   cn,

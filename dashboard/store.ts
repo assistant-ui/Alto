@@ -4,7 +4,7 @@
 // The catalog and the apps only the store lists answer 401 signed out and 403
 // to anyone else; the dashboard hides the store when the catalog does not load
 // (src/lib/catalog.ts). Those apps' builds are public by hash all the same
-// (/api/cloud/bundles/<did>/<hash>, worker.ts committedBuild): their feeds list
+// (/api/cloud/bundles/<did>/<hash>, the cloud's): their feeds list
 // them there, so they open by range like the others (AUI-745).
 import type { Session } from "aui-auth";
 

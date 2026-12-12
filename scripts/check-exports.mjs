@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Each published package exports the names Simon approved, no more and no fewer. A published package is one under
-// packages/ that isn't private and has an `exports` map (today @assistant-ui/appos). Its public-exports.json holds,
+// packages/ that isn't private and has an `exports` map (@assistant-ui/appos and @assistant-ui/appos-host); its
+// publishConfig.exports, when it has them, are what npm gets. Its public-exports.json holds,
 // per entry of `exports`, the `approved` names: the names npm has (seeded from @assistant-ui/appos 0.0.2's tarball)
 // and the changes Simon approved since. A name added to or removed from an entry fails the check until the export is
 // undone or Simon approves the change to that file: changing `approved` is the approval. A name waiting on a decision
@@ -11,7 +12,7 @@
 // each entry's declaration file (its `types` condition) is traced back to the source tsc emits it from
 // (tsconfig.build.json's rootDir and outDir), and that source's export statements are read, `export *` followed.
 //
-//   node scripts/check-exports.mjs [<commit>]              every difference fails (test.yml, pre-push)
+//   node scripts/check-exports.mjs [<commit>]              every difference fails (pre-push)
 //   node scripts/check-exports.mjs [<commit>] --publish    a pending name fails too (npm-publish.yml)
 import { execFileSync } from "node:child_process";
 import { posix, resolve } from "node:path";
@@ -92,9 +93,12 @@ export function publishedExports(read, packageDirs) {
   for (const dir of packageDirs) {
     const manifest = JSON.parse(read(`${dir}/package.json`) ?? "null");
     if (!manifest || manifest.private || !manifest.exports) continue;
+    // What npm gets: publishConfig's exports when the package has them (pnpm pack puts them in place of the in-repo
+    // ones, which may name source files).
+    const exports = manifest.publishConfig?.exports ?? manifest.exports;
     const { rootDir, outDir } = JSON.parse(read(`${dir}/tsconfig.build.json`) ?? "{}").compilerOptions ?? {};
     if (!rootDir || !outDir) throw new Error(`${dir}/tsconfig.build.json sets no rootDir and outDir, so ${manifest.name}'s declarations can't be traced to their source`);
-    const map = typeof manifest.exports === "string" || !Object.keys(manifest.exports).some((k) => k.startsWith(".")) ? { ".": manifest.exports } : manifest.exports;
+    const map = typeof exports === "string" || !Object.keys(exports).some((k) => k.startsWith(".")) ? { ".": exports } : exports;
     const entries = {};
     for (const [key, target] of Object.entries(map)) {
       const types = typesPath(target);

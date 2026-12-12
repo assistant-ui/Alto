@@ -10,8 +10,7 @@ A person's workspace is a resource too: one URL, `<origin>/<handle>/mcp`, for th
 
 Card: AUI-408 (Simon approved the design on 2026-11-26). Code: `cloud/oauth.ts` (pure rules), `cloud/agents.ts`
 (a file's grants), `cloud/oauth-routes.ts` (the endpoints), `cloud/oauth-clients.ts` (registrations and client
-documents), `src/pages/Authorize.tsx` (the consent page). Tests: `tests/unit/oauth.test.ts`,
-`tests/cloud/oauth.spec.ts`, `tests/cloud/oauth-ui.spec.ts`.
+documents), `src/pages/Authorize.tsx` (the consent page).
 
 ## Endpoints
 
@@ -31,10 +30,6 @@ The token, registration, revocation and device authorization endpoints and both 
 no session, and answer CORS for any origin. The consent page's own calls are `POST /api/cloud/oauth/request { query }`,
 `POST /api/cloud/oauth/device { user_code }` and `POST /api/cloud/oauth/decide { request, allow }`, same-origin with
 the person's session.
-
-The issuer's address has no page since appOS's page moved to app-os (AUI-602), so it sends `GET /oauth/authorize` and
-`GET /oauth/device` on, with their query, to the page's origin (`APPOS_PAGE_ORIGIN`, dashboard/worker.ts
-`consentPage`), where the person is signed in. Everything else stays on the issuer.
 
 ## Clients
 
@@ -148,8 +143,7 @@ A CLI with no browser on its machine, or an agent with no terminal at all, signs
 (RFC 8628) (AUI-731). It needs nothing of the person but their approval, from any device they are signed in on, so an
 agent can ask for its owner while they are away. Code: `cloud/oauth-routes.ts` (`deviceAuthorization`,
 `deviceRequest`, `decideDevice`, the token endpoint's device grant), `cloud/oauth-clients.ts` (the `device` instance),
-`src/pages/Authorize.tsx` (`/oauth/device`), `packages/appos-cli/src/file-grant.ts` (the CLI side). Tests:
-`tests/unit/oauth.test.ts`, `tests/cloud/device-sign-in.spec.ts`, `packages/appos-cli/src/file-grant.test.ts`.
+`src/pages/Authorize.tsx` (`/oauth/device`), `packages/appos-cli/src/file-grant.ts` (the CLI side).
 
 1. The CLI asks: `POST /oauth/device_authorization` with `client_id=appos-cli`, `resource` (the file's address, or a
    URL under it: Tracelake asks for `…/<name>/api`), and `device_name`, what it is and where it runs ("tracelake on
@@ -207,8 +201,7 @@ the caller's own id, so the sheet can tell your agents from others'.
 One URL per person for agents: `<origin>/<handle>/mcp`, an MCP server over the files the person attached to that
 agent, each reached at its own `/mcp` as them (2026-11-28, AUI-497). Three layers: a file's MCP server → the workspace
 → appOS. Code: `cloud/workspace.ts` (pure rules), `cloud/workspace-mcp.ts` (the server), the `Workspace` Durable
-Object and AppEntry `#asWorkspace` in `cloud/worker.ts`. Tests: `tests/unit/workspace-mcp.test.ts`,
-`tests/cloud/workspace-mcp.spec.ts`.
+Object and AppEntry `#asWorkspace` in `cloud/worker.ts`.
 
 - **Resource:** `<origin>/<handle>` (the workspace: its MCP server and `GET …/agent`) or `<origin>/<handle>/mcp` (the
   MCP server alone, as an MCP client names the URL it was given). Its metadata is at
@@ -317,7 +310,5 @@ git clone https://appos.assistant-ui.workers.dev/simon/engine.git
 - **Never:** a token for another origin, for plain http except to this machine, or for a URL with no repository path.
 - **Submodules:** each submodule in appOS is its own file, so `git clone --recurse-submodules` (or `git submodule
   update`) asks the person to allow git once for each of them, one page after another.
-- Tests: `tests/unit/git-credential.test.ts` (a mock appOS), `tests/cloud/git-credential.spec.ts` (stock git
-  against the cloud stack: clone, push, fetch, a push over 1 MB, refresh, revoke and erase, a non-member, a viewer).
 
 The device-login CLI path (docs/backend.md, "CLI sign-in") is unchanged; it is not folded into these endpoints yet.

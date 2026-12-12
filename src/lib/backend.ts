@@ -284,8 +284,8 @@ const liveWorkerOf = (path: string) => {
   return m ? decodeURIComponent(m[1]) : undefined;
 };
 
-/** What an answer to a frame's backend call at `path` says about the person's access. Exported for tests. */
-export async function accessOf(res: Response, path: string): Promise<Access | undefined> {
+/** What an answer to a frame's backend call at `path` says about the person's access. */
+async function accessOf(res: Response, path: string): Promise<Access | undefined> {
   const liveWorker = liveWorkerOf(path);
   const at = (state: Access["state"]): Access => ({ state, ...(liveWorker && { liveWorker }) });
   if (res.ok || res.status === 101) {

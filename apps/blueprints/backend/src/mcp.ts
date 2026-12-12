@@ -30,7 +30,7 @@
 // Events live in the file's SQLite (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker restarts
 // or upgrades. A change a command made names its caller (`by`), so the MCP session that made it doesn't hear it back.
 //
-// Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as tap's
+// Hooks come from "react", which aui-build (this package's build) and scripts/app-stub.mjs read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";

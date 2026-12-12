@@ -34,7 +34,7 @@
 // or an upgrade starts the file without it), a migration's too, goes into the file's SQLite as the server keeps its
 // events, and the server has it once it starts (fileEvents).
 //
-// Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as tap's
+// Hooks come from "react", which aui-build (this package's build) and scripts/app-stub.mjs read as tap's
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";

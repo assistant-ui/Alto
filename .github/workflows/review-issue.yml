@@ -1,0 +1,73 @@
+# nomOS's code-review bot dispatches this, so each finding on main opens as an issue by github-actions[bot], not by a person.
+# open: a finding's issue; its body ends with the Harvest item it is (harvest), which is how nomOS finds the issue again.
+# close: nomOS closes a review issue when its Harvest item is marked fixed (reason completed, comment linking the fix)
+# or invalid/kill (not planned, comment the note).
+name: Review issue
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [open, close]
+        default: open
+      title:
+        type: string
+      body:
+        type: string
+      severe:
+        type: boolean
+        default: false
+      harvest:
+        description: "open: the finding's Harvest item (h_…)"
+        type: string
+      issue:
+        description: "close: the review issue's number"
+        type: string
+      comment:
+        description: "close: one line, the fix's commit link or why it won't be fixed"
+        type: string
+      reason:
+        type: choice
+        options: [completed, not planned]
+        default: completed
+
+permissions:
+  issues: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - if: inputs.mode == 'open'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+          SEVERE: ${{ inputs.severe }}
+          HARVEST: ${{ inputs.harvest }}
+        run: |
+          [ -n "$TITLE" ] && [ -n "$BODY" ] || { echo "open needs title and body"; exit 1; }
+          gh label create review --color 5319e7 --description "nomOS's code review of main" --force
+          labels=review
+          if [ "$SEVERE" = true ]; then
+            gh label create severe --color b60205 --description "Roll back" --force
+            labels=review,severe
+          fi
+          if [ -n "$HARVEST" ]; then BODY=$(printf '%s\n\nHarvest: %s' "$BODY" "$HARVEST"); fi
+          gh issue create --title "$TITLE" --body "$BODY" --label "$labels"
+      - if: inputs.mode == 'close'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ inputs.issue }}
+          COMMENT: ${{ inputs.comment }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          case "$ISSUE" in ''|*[!0-9]*) echo "close needs an issue number"; exit 1;; esac
+          [ -n "$COMMENT" ] || { echo "close needs a comment"; exit 1; }
+          # Only an open issue this workflow opened for a review.
+          state=$(gh issue view "$ISSUE" --json state,labels --jq '.state + " " + ([.labels[].name] | index("review") != null | tostring)')
+          [ "$state" = "OPEN true" ] || { echo "#$ISSUE is not an open review issue ($state)"; exit 0; }
+          gh issue close "$ISSUE" --comment "$COMMENT" --reason "$REASON"

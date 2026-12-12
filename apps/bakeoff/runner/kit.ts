@@ -9,10 +9,15 @@ import { dirname, join } from "node:path";
 /** The kit's sources, keyed by their paths in the repository ("./docs/backend.md"). */
 const KIT_FILES = import.meta.glob(
   [
-    "./docs/*.md",
+    // The docs an agent making an app needs; the rest of docs/ is about running appOS itself.
+    "./docs/{backend,host-contract,appos-cli,nextjs,oauth}.md",
     "./apps/docs/content/01-spec/*.md",
     "./packages/appos-client/package.json",
     "./packages/appos-client/src/**/*",
+    // The SDK only: the build tools (appos(), the Next.js adapter, pack()) import appOS's src/lib by a path out of the
+    // package, which breaks once an agent copies them into its repository. The kit's CLI packs and signs instead.
+    "!./packages/appos-client/src/{vite,pack,default-manifest}.ts",
+    "!./packages/appos-client/src/next/**",
     "./packages/appos-statewire/package.json",
     "./packages/appos-statewire/src/**/*",
     "./apps/baseline/**/*",
@@ -22,6 +27,8 @@ const KIT_FILES = import.meta.glob(
     "./apps/static-app.vite.ts",
     "./scripts/appos.mjs",
     "./src/lib/pack.ts",
+    // The signing code scripts/appos.mjs and pack.ts import from source.
+    "./src/lib/swbn/*.ts",
     "./apps/bakeoff/runner/kit/README.md",
   ],
   { base: "../../../", query: "?raw", import: "default", eager: true },
@@ -39,7 +46,7 @@ export function kitFiles(): Record<string, string> {
       const [re, to] = moves.find(([re]) => re.test(path))!;
       const at = path.replace(re, to);
       // The SDK's packages name each other as workspace packages; in the kit, as the folders beside them.
-      return [at, at === "packages/appos-statewire/package.json" ? text.replace('"appos-client": "workspace:*"', '"appos-client": "file:../appos-client"') : text];
+      return [at, at === "packages/appos-statewire/package.json" ? text.replace('"@assistant-ui/appos": "workspace:*"', '"@assistant-ui/appos": "file:../appos-client"') : text];
     }),
   );
 }

@@ -67,36 +67,8 @@ export function parseKey(text: unknown): PublicKey | undefined {
   return { type, raw };
 }
 
-/** The canonical text form of a key string, or undefined if invalid. */
-export function normalizeKey(text: unknown): string | undefined {
-  const key = parseKey(text);
-  return key && formatKey(key);
-}
-
 export async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
-}
-
-
-const B32_INDEX = new Map([...BASE32].map((c, i) => [c, i]));
-
-/** Decodes lowercase unpadded base32. Undefined unless it round-trips. */
-export function fromBase32(text: string): Uint8Array | undefined {
-  let bits = 0;
-  let value = 0;
-  const out: number[] = [];
-  for (const c of text) {
-    const v = B32_INDEX.get(c);
-    if (v === undefined) return undefined;
-    value = ((value << 5) | v) & 0xffff;
-    bits += 5;
-    if (bits >= 8) {
-      out.push((value >>> (bits - 8)) & 0xff);
-      bits -= 8;
-    }
-  }
-  const bytes = Uint8Array.from(out);
-  return base32(bytes) === text ? bytes : undefined;
 }
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
