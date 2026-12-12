@@ -2614,6 +2614,13 @@ export class AppRunner extends DurableObject<Env> {
   #vias() {
     return this.#kv.get<Record<string, Via>>("grant-via") ?? {};
   }
+  /**
+   * Each person the owner removed or lowered: the most a share link gives them back (#join), null for nothing. It
+   * stays until the owner makes them an editor, so a key they read while they had more doesn't undo the owner's change.
+   */
+  #joinCaps() {
+    return this.#kv.get<Record<string, "viewer" | null>>("join-cap") ?? {};
+  }
   /** Everyone who ever held a role here, with when they first did: people() answers for them. */
   #ever() {
     return this.#kv.get<Record<string, number>>("ever") ?? {};
@@ -2748,6 +2755,11 @@ export class AppRunner extends DurableObject<Env> {
         this.#kv.put("links", links);
       }
     }
+    // What the owner takes away stays away (#joinCaps). Leaving on one's own changes nothing here.
+    const caps = this.#joinCaps();
+    if (role === "editor") delete caps[who];
+    else if (role === null || g.grants[who] === "editor" || who in caps) caps[who] = role;
+    this.#kv.put("join-cap", caps);
     await this.#setRole(meta, who, role, { by: user, via: role !== null && !(who in g.grants) ? "direct" : undefined });
     return json({ ...view(), ...(rotated ? { rotated } : {}) });
   }
@@ -2852,12 +2864,15 @@ export class AppRunner extends DurableObject<Env> {
     const state = link && linkState(link, Date.now());
     if (!link || state === "revoked") return fail("bad-key", "This share link is not valid (it may have been replaced).", 403);
     if (state === "expired") return fail("link-expired", "This share link has expired. Ask for a new one.", 403);
+    const cap = this.#joinCaps()[user];
+    if (cap === null) return fail("forbidden", "The file's owner removed you. Only they can add you again.", 403);
+    const role = cap ?? link.role;
     const meta = this.#meta()!;
     const g = this.#grants();
     if (Object.keys(g.grants).length >= LIMITS.membersPerLiveWorker) return fail("quota", "This live file is full.", 429);
-    await this.#setRole(meta, user, link.role, { by: user, via: link.id });
-    log("joined", { app: meta.app, role: link.role });
-    return json({ joined: true, role: link.role });
+    await this.#setRole(meta, user, role, { by: user, via: link.id });
+    log("joined", { app: meta.app, role });
+    return json({ joined: true, role });
   }
 
   /** Anyone who ever held a role here, as { id, role (null once gone), name?, image? }: old authors keep a name. */

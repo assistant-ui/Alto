@@ -949,7 +949,7 @@ const liveWorkers = {
   async grant(id: string, user: string, role: "editor" | "viewer"): Promise<void> {
     await liveWorkerJson(`${new LiveWorker(id).path}/_members`, { method: "POST", json: { user, role } });
   },
-  /** Owner only: takes `user`'s role in LiveWorker `id` away. */
+  /** Owner only: takes `user`'s role in LiveWorker `id` away. A share link doesn't let them back in; only grant() does. */
   async revoke(id: string, user: string): Promise<void> {
     await liveWorkerJson(`${new LiveWorker(id).path}/_members`, { method: "DELETE", json: { user } });
   },
