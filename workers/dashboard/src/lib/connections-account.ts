@@ -8,6 +8,7 @@
 //   and the app's LiveWorkers follow it.
 // - Custom connections: a server the person chose, added in appOS's own dialog (ConnectionDialog) when an app asks
 //   (appos.connections.add), removed in Settings.
+import { shownName } from "./shown-name";
 import { loadAccount } from "./cloud";
 import { onPermissionsChanged, grantsOf, type Grant, type ProviderCapability } from "./permissions";
 import { listApps } from "./apps";
@@ -222,7 +223,7 @@ export async function requestConnection(app: { bundleId: string; name: string; i
   // Before the dialog opens, the cloud says the file is this app's and this person's to add to, and how the server signs in.
   const { oauth } = await post<{ oauth: boolean }>("/custom/probe", full);
   return new Promise((resolve) => {
-    queue.push({ id: ++seq, appName: app.name, icon: app.icon, appKey: app.key, host: url.hostname, ...(target.liveWorker && fileName ? { fileName } : {}), oauth, target: full, answer: resolve });
+    queue.push({ id: ++seq, appName: shownName(app.name), icon: app.icon, appKey: app.key, host: url.hostname, ...(target.liveWorker && fileName ? { fileName } : {}), oauth, target: full, answer: resolve });
     promptListeners.forEach((fn) => fn());
   });
 }

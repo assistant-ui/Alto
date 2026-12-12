@@ -2,7 +2,7 @@
 // apposModel() from appos-client/ai-sdk) exactly as inside appOS; each call
 // reaches the host as one AiService invocation.
 import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call.ts";
-import { callMeter, formatLimit, limitMicros, utcDay, withCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
+import { callMeter, formatLimit, holdSpend, limitMicros, utcDay, withCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
 
 export type { AiStreamPart };
 
@@ -144,9 +144,6 @@ export interface AiBudget {
 /** What an embedded app sees over its limit. */
 export const embedOverLimitMessage = (limit: SpendLimit) => `This app reached its AI spend limit for today on this site (${formatLimit(limit)}).`;
 
-/** What each app's running calls hold, on this page. */
-const holds = new Map<string, number>();
-
 export function aiBudget(app: string, limit: () => SpendLimit, store: SpendStore): AiBudget {
   const read = (): { day: string; apps: Record<string, number> } => {
     try {
@@ -160,13 +157,13 @@ export function aiBudget(app: string, limit: () => SpendLimit, store: SpendStore
   return {
     start(held) {
       const l = limit();
-      if ((read().apps[app] ?? 0) + (holds.get(app) ?? 0) >= limitMicros(l)) throw new AiError("over-limit", embedOverLimitMessage(l));
-      holds.set(app, (holds.get(app) ?? 0) + held);
+      const release = holdSpend(app, read().apps[app] ?? 0, limitMicros(l), held);
+      if (!release) throw new AiError("over-limit", embedOverLimitMessage(l));
       let ended = false;
       return (cost) => {
         if (ended) return;
         ended = true;
-        holds.set(app, (holds.get(app) ?? 0) - held);
+        release();
         if (!(cost > 0)) return;
         const s = read();
         s.apps[app] = (s.apps[app] ?? 0) + cost;
@@ -206,10 +203,12 @@ export function serveAiPort(
       if (!(await allowed())) throw new AiError("denied", "AI is turned off for this app on this site.");
       const options = sanitizeAiOptions(msg.options);
       const model = typeof msg.model === "string" ? msg.model : undefined;
-      // The model that answered (response-metadata), else the app's hint, prices the call; with neither, the dearest.
-      let served = model;
+      // The model that answered (response-metadata) prices the call; without one, the dearest. Never the app's hint:
+      // the site's service picks the model.
+      let served: string | undefined;
       const meter = callMeter(options);
-      const end = budget?.start(meter.held(model ?? ""));
+      // The site's service picks the model, and the hint may name a cheap one: the hold is priced as the dearest.
+      const end = budget?.start(meter.held(""));
       // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
       let answered = false;
       try {

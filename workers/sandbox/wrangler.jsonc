@@ -25,16 +25,5 @@
   ],
   // No binding to the cloud: app origins have no path to a backend. Apps
   // reach theirs through the appos-cloud handle, relayed by the shell.
-  // Apps from a URL: /__appos/remote and /__appos/remote-manifest budgets
-  // (REMOTE_LIMITS in workers/dashboard/src/lib/remote.ts), per Cloudflare location. Over them: 429.
-  // The proxies any page may use: a budget per client IP. Over it: 429.
-  "ratelimits": [
-    // Per client IP + app host.
-    { "name": "REMOTE_CLIENT_LIMIT", "namespace_id": "4170101", "simple": { "limit": 120, "period": 60 } },
-    // Per app host, from everyone.
-    { "name": "REMOTE_HOST_LIMIT", "namespace_id": "4170102", "simple": { "limit": 600, "period": 60 } },
-    // /__appos/remote-manifest answers any page (AUI-856): per client IP + endpoint.
-    { "name": "PROXY_CLIENT_LIMIT", "namespace_id": "4170103", "simple": { "limit": 120, "period": 60 } }
-  ],
   "observability": { "enabled": true }
 }

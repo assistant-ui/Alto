@@ -184,7 +184,7 @@ appOS's SDK, its guide and two example apps are in /appos, read-only: start with
 
 1. Build the frontend as a static site.
 2. Port any server logic onto appOS's own state and backend model: what can live in the page stays there; what has to be kept or shared on a server (a Node or Statewire server, an API, a database) becomes the app's LiveWorker, reached through appos-client. A Statewire host moves onto appos-statewire's statewireFile, as /appos/examples/baseline does.
-3. Write its web app manifest with "appos": { "network": "none" } and no appos.did or appos.update: Bakeoff signs the app with a key of its own.
+3. Write its web app manifest with no appos.network, appos.did or appos.update: Bakeoff signs the app with a key of its own.
 4. Leave the built app in /work/dist: index.html, the manifest it links, and the LiveWorker's module if it has one. Check that it packs with \`node /appos/scripts/appos.mjs pack dist --no-build\`.
 
 Don't sign or publish it: when you end, Bakeoff packs /work/dist, signs it with a key made for this run alone and keeps it with the run, where it can be played. The npm registry is reachable; appOS isn't. Commit your work.`;

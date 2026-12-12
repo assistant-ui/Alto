@@ -10,6 +10,12 @@
 //   pnpm app publish <app>          the next build, version 0.0.<build>, one above the newest the cloud holds
 //                                   (scripts/app.mjs runs this)
 //   pnpm app publish <app> --first  the app's first release, build 1: refused without it when the cloud has none
+//   pnpm app publish <app> --if-changed
+//                                   only when the build differs from the App Store's newest: it builds the app as that
+//                                   build (its version and build number) and asks the cloud whether it holds a build
+//                                   with the packed .wbn's SHA-512, so a commit that changes nothing in the app releases nothing.
+//                                   An app the cloud has no build of isn't released (its first release is --first).
+//   pnpm app publish <app> --check  only says whether it differs (exit 0 either way), releasing nothing
 //
 // An app with a command-line tool names it in its manifest (`appos.cli`: ["<command>"]): its apps/<app>/cli/vite.config.ts builds it to cli/dist/<command>.mjs, one file that runs on Node, which
 // goes into the build at /<command>.mjs; the dashboard serves the newest build's at <feed>/<command>.mjs, where
@@ -20,7 +26,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { releasedBuild, upload } from "./app-store.mjs";
+import { changedSinceNewest, releasedBuild, upload } from "./app-store.mjs";
 
 const repo = resolve(import.meta.dirname, "..");
 /** The apps it publishes: each folder in apps/ whose Vite config is staticApp's. */
@@ -54,17 +60,11 @@ const flag = (flagName) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const key = resolve(flag("--key") ?? join(homedir(), `.config/appos/keys/appos-${name}.pem`));
-if (!existsSync(key)) {
-  console.error(`app publish ${name}: no key at ${key} (the nomOS secret ${ENV}_KEY holds it).`);
-  process.exit(1);
-}
 
-const build = (await releasedBuild(did, args.includes("--first"))).build + 1;
-const version = `0.0.${build}`;
-const env = { ...process.env, INIT_CWD: repo, [`${ENV}_VERSION`]: version, [`${ENV}_BUILD`]: String(build) };
-const node = (a) => execFileSync(process.execPath, a, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });
-const out = mkdtempSync(join(tmpdir(), `app-publish-${name}-`));
-try {
+/** Builds the app into its dist/ as `version` and `build`; returns a runner of node with the env it built with. */
+function buildAs(version, build) {
+  const env = { ...process.env, INIT_CWD: repo, [`${ENV}_VERSION`]: version, [`${ENV}_BUILD`]: String(build) };
+  const node = (a) => execFileSync(process.execPath, a, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });
   node([join(repo, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "vite.config.ts"), "--logLevel", "warn"]);
   // The app's CLI, in the build: the dashboard serves the newest build's beside the DID document.
   if (clis.length) {
@@ -75,6 +75,23 @@ try {
       copyFileSync(built, join(app, "dist", `${command}.mjs`));
     }
   }
+  return node;
+}
+
+if (args.includes("--if-changed") || args.includes("--check")) {
+  if (!(await changedSinceNewest(did, app, title, buildAs)) || args.includes("--check")) process.exit(0);
+}
+
+if (!existsSync(key)) {
+  console.error(`app publish ${name}: no key at ${key} (the nomOS secret ${ENV}_KEY holds it).`);
+  process.exit(1);
+}
+
+const build = (await releasedBuild(did, args.includes("--first"))).build + 1;
+const version = `0.0.${build}`;
+const out = mkdtempSync(join(tmpdir(), `app-publish-${name}-`));
+try {
+  const node = buildAs(version, build);
   node([join(repo, "scripts/appos.mjs"), "publish", app, "--key", key, "--out", out, "--feed", "updates.json", "--no-build"]);
   // The signed file is named for the manifest's name ("PR Summaries" → pr-summaries-…): the feed says which.
   const written = JSON.parse(readFileSync(join(out, "updates.json"), "utf8")).versions.find((v) => v.build === build).src;

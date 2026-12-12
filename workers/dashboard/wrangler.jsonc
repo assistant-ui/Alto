@@ -1,5 +1,5 @@
 // appOS's dashboard Worker: appOS's page and everything programs fetch, at appos.<subdomain>.workers.dev.
-// Build with the deployed sandbox origin, then deploy: pnpm dashboard:deploy.
+// Build with the deployed sandbox origin, then deploy: node scripts/deploy-dashboard.mjs (Deploy runs its upload and promote).
 {
   "name": "appos",
   "main": "worker.ts",

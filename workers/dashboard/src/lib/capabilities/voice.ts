@@ -380,6 +380,7 @@ export function currentVoiceNotice(): string | undefined {
 export function showVoiceNotice(message: string) {
   if (closed.has(message)) return;
   notice = message;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("appos:voice-notice"));
   noticeListeners.forEach((fn) => fn());
 }
 
@@ -482,7 +483,7 @@ async function pickProvider(deps: VoiceDeps): Promise<{ provider: VoiceProvider;
 }
 
 /** Serves one transcription session on `port`. `allowed` runs the mic permission check (and prompt). */
-export function serveVoice(port: MessagePort, did: string, allowed: () => Promise<boolean>, deps: VoiceDeps = defaultDeps): () => void {
+export function serveVoice(port: MessagePort, did: string, allowed: () => Promise<boolean>, deps: VoiceDeps = defaultDeps, hold?: () => () => void): () => void {
   let cleanup: (() => void) | undefined;
   let over = false;
   const send = (e: VoiceEvent) => {
@@ -503,7 +504,7 @@ export function serveVoice(port: MessagePort, did: string, allowed: () => Promis
     const msg = e.data as { op?: string; options?: unknown };
     if (msg?.op === "stop") return end();
     if (msg?.op !== "start" || cleanup) return;
-    const disposers: (() => void)[] = [];
+    const disposers: (() => void)[] = hold ? [hold()] : [];
     cleanup = () => disposers.splice(0).reverse().forEach((d) => d());
     try {
       if (!(await allowed())) throw new CapabilityError("denied", "The microphone is turned off for this app. Turn it on in appOS Settings.");

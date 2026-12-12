@@ -9,6 +9,8 @@ export const CHUNK_SIZE = 1024 * 1024;
 export const CHUNK_CUTOFF = 4 * 1024 * 1024;
 /** Where a file's chunk table sits in the bundle: this, then the file's path. */
 export const CHUNKS_PREFIX = "/__appos/chunks";
+/** Empty exchange after the startup files. The signer records its position and omits the exchange. */
+export const STARTUP_MARKER = "/__appos/startup";
 
 /** The chunk table of `body`: SHA-256 of each CHUNK_SIZE piece, back to back. */
 export function chunkTable(body: Uint8Array): Uint8Array {

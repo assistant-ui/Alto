@@ -14,6 +14,7 @@
 //   DELETE /cli/relay/<id>                (the owner)                   → 204
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { RELAY_LIMITS } from "./relay-client";
+import { readRequestCapped } from "./bodies";
 
 export { RELAY_LIMITS };
 
@@ -129,8 +130,10 @@ export async function relayRoute(request: Request, path: string, user: string | 
   if (hook) {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     if (!RELAY_ID.test(hook[1]!)) return fail("not-found", "No such webhook.", 404);
-    if (Number(request.headers.get("content-length")) > RELAY_LIMITS.bodyBytes) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
-    const body = await request.arrayBuffer();
+    // Read only up to the cap, declared length or not.
+    const bytes = await readRequestCapped(request, RELAY_LIMITS.bodyBytes);
+    if (!bytes) return fail("too-big", "Webhook bodies are capped at 1 MB.", 413);
+    const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const r: { status: number; error?: string } = await stub(hook[1]!).deliver(hook[2]!, [...request.headers], body);
     if (r.status === 202) return json({ ok: true, relayed: true }, 202);
     return fail(r.error ?? "error", r.status === 404 ? "No such webhook." : r.status === 413 ? "Webhook bodies are capped at 1 MB." : "Too many deliveries are waiting; try again later.", r.status);

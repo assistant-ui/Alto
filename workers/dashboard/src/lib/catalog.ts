@@ -17,6 +17,9 @@ import { installHosted, servedFrom } from "./hosted";
 import { getSalt } from "./origins";
 import { DEV_REMOTE_ORIGINS } from "./remote-apps";
 import { parseDid } from "./swbn/identity";
+import { bundleUrl } from "./bundle-url";
+import { parseSignedBundle } from "./swbn/integrity";
+import { sha512Hex } from "./swbn/verify";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
 import { rememberStoreCheck, type StoreCheck } from "./updates";
 
@@ -33,6 +36,8 @@ export interface CatalogApp {
   publisher: string;
   /** The stable update feed (updates.json), absolute. */
   feed?: string;
+  /** A recent, immutable build in the members-only catalog. Always checked by hash and DID before installing. */
+  latest?: StoreCheck;
   /** The newest signed bundle (.swbn), absolute. */
   bundle: string;
 }
@@ -72,6 +77,7 @@ export function parseCatalog(json: unknown, base: string): CatalogApp[] {
     seen.add(id);
     const icon = url(e.icon, base);
     const feed = url(e.feed, base);
+    const entry = feed && e.latest ? parseUpdateManifest({ versions: [e.latest] }, feed)[0] : undefined;
     out.push({
       id,
       name,
@@ -79,6 +85,7 @@ export function parseCatalog(json: unknown, base: string): CatalogApp[] {
       ...(icon ? { icon } : {}),
       publisher: str(e.publisher, 100) ?? id,
       ...(feed ? { feed } : {}),
+      ...(feed && entry?.hash && entry.src === bundleUrl(id, entry.hash) ? { latest: { feed, entry, checked: Date.now() } } : {}),
       bundle,
     });
   }
@@ -116,11 +123,27 @@ async function newestBuild(c: CatalogApp): Promise<StoreCheck | undefined> {
 export async function storeApp(c: CatalogApp): Promise<AppSummary> {
   // A first install can recover its origin salt while the feed and bundle load. newPlacement awaits the same read.
   void getSalt().catch(() => {});
+  const hint = c.latest;
+  if (hint && Date.now() >= hint.checked && Date.now() - hint.checked < 60_000) {
+    const { src, hash } = hint.entry;
+    // A pruned or stale hint falls back to the feed. No record is written before checking the expected hash.
+    const hosted = await installHosted(src, { kind: "url", value: src }, c.id, { expectedHash: hash }).catch(() => null);
+    if (hosted) {
+      rememberStoreCheck(hosted.id, hint);
+      return hosted;
+    }
+  }
   const build = await newestBuild(c);
   const src = build?.entry.src ?? c.bundle;
-  const hosted = servedFrom(src) ? await installHosted(src, { kind: "url", value: src }, c.id, { followsUrl: !build }) : null;
+  const hosted = servedFrom(src) ? await installHosted(src, { kind: "url", value: src }, c.id, { followsUrl: !build, expectedHash: build?.entry.hash }) : null;
   if (hosted && build) rememberStoreCheck(hosted.id, build);
-  return hosted ?? installBundle(await fetchBundle(src), { kind: "url", value: src });
+  if (hosted) return hosted;
+  const bytes = await fetchBundle(src);
+  const signed = parseSignedBundle(new Uint8Array(bytes));
+  if (signed.webBundleId !== c.id || (build?.entry.hash && build.entry.hash !== await sha512Hex(signed.bundle))) {
+    throw new Error("The bundle does not match the Store listing.");
+  }
+  return installBundle(bytes, { kind: "url", value: src });
 }
 
 let access: { key: string; open: Promise<boolean> } | undefined;
@@ -128,7 +151,7 @@ let access: { key: string; open: Promise<boolean> } | undefined;
 /** Whether this person may open the App Store: the catalog loads. Checked once per sign-in state. */
 export function storeAccess(key: string): Promise<boolean> {
   if (access?.key !== key) {
-    const open = fetch(new URL(CATALOG_URL, location.href), { cache: "no-cache", credentials: "same-origin" }).then(
+    const open = fetch(new URL(CATALOG_URL, location.href), { method: "HEAD", cache: "no-cache", credentials: "same-origin" }).then(
       (res) => res.ok,
       () => false,
     );

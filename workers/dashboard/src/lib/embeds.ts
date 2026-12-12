@@ -72,16 +72,19 @@ export function readRect(v: unknown): Rect | null {
   return { x: r.x as number, y: r.y as number, width: r.width as number, height: r.height as number };
 }
 
-/** Whether `path` (with a query, maybe) is one of the pages the app lists in appos.embeddable. */
-export function embeddable(app: { embeddable?: string[] }, path: string): boolean {
-  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\") || path.length > 2048) return false;
-  let pathname: string;
+/**
+ * `path` (with a query, maybe) as the URL reads it, when its page is one the app lists in appos.embeddable; else
+ * undefined. What is checked is what is shown: the frame gets this, never `path` as the app spelled it.
+ */
+export function embeddable(app: { embeddable?: string[] }, path: string): string | undefined {
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\") || path.length > 2048) return undefined;
+  let url: URL;
   try {
-    pathname = new URL(path, "https://app.invalid").pathname;
+    url = new URL(path, "https://app.invalid");
   } catch {
-    return false;
+    return undefined;
   }
-  return !!app.embeddable?.includes(pathname);
+  return url.origin === "https://app.invalid" && app.embeddable?.includes(url.pathname) ? url.pathname + url.search : undefined;
 }
 
 /** What a shell gives serveEmbeds. */
@@ -143,13 +146,14 @@ export function serveEmbeds<App extends { embeddable?: string[] }>(host: HTMLIFr
     const app = await shell.find(s.app);
     if (shown.get(id) !== s) return;
     if (!app) return fail("that app isn't here.");
-    if (!embeddable(app, s.path)) return fail("that app doesn't list the page in appos.embeddable.");
+    const path = embeddable(app, s.path);
+    if (!path) return fail("that app doesn't list the page in appos.embeddable.");
     const onSize = (height: number) => void (shown.get(id) === s && post({ type: "appos:embed-size", id, height }));
     const loaded = (on: boolean) => {
       s.box.style.visibility = on ? "visible" : "hidden";
       s.box.classList.toggle("loaded", on);
     };
-    const stop = await shell.mount(s.box, app, s.path, { by, selection: selected, onSize }, { loaded, fail });
+    const stop = await shell.mount(s.box, app, path, { by, selection: selected, onSize }, { loaded, fail });
     if (shown.get(id) !== s) return stop();
     s.stop = stop;
   };

@@ -48,13 +48,16 @@ export class OAuthClients extends DurableObject {
     return sql;
   }
 
-  /** A client registered here, or null. Notes the use, so the registration stays. */
-  registered(id: string): ClientInfo | null {
+  /**
+   * A client registered here, or null. With `note` (a signed-in person's consent page asked), notes the use, so the
+   * registration stays; a request nobody signed in to makes keeps nothing.
+   */
+  registered(id: string, note = false): ClientInfo | null {
     const now = Date.now();
     const row = this.#sql.exec(`SELECT info, registered, used FROM dcr WHERE id = ?`, id).toArray()[0];
     if (!row) return null;
     if (row.used === null && (row.registered as number) < now - UNUSED_REGISTRATION_MS) return null;
-    if (row.used === null || (row.used as number) < now - 3600_000) this.#sql.exec(`UPDATE dcr SET used = ? WHERE id = ?`, now, id);
+    if (note && (row.used === null || (row.used as number) < now - 3600_000)) this.#sql.exec(`UPDATE dcr SET used = ? WHERE id = ?`, now, id);
     return JSON.parse(row.info as string) as ClientInfo;
   }
 

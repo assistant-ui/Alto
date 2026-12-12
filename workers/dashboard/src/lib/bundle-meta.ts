@@ -1,5 +1,5 @@
 import { findManifestAt } from "./swbn/boot-manifest.ts";
-import { pathOfUrl, readWbn } from "./swbn/wbn.ts";
+import { pathOfUrl, readWbn, type WbnResponse } from "./swbn/wbn.ts";
 
 export interface BundleMeta {
   /** Manifest name, else the primary document's <title>. */
@@ -9,7 +9,7 @@ export interface BundleMeta {
 }
 
 /** Icons bigger than this are skipped; the grid falls back to a monogram. */
-const MAX_ICON_BYTES = 256 * 1024;
+export const MAX_ICON_BYTES = 256 * 1024;
 
 const ICON_TYPES: Record<string, string> = {
   svg: "image/svg+xml",
@@ -38,23 +38,12 @@ function iconSize(icon: ManifestIcon): number {
   );
 }
 
-export interface BundleMetaEntry {
-  status: number;
-  headers: Record<string, string>;
-  body: Uint8Array;
-}
-
-/** Reads the app's name and icon from a file lookup function (used by readBundleMeta and range-loaded bundles). */
-export function readBundleMetaFrom(lookup: (path: string) => BundleMetaEntry | undefined, primaryPath = "/"): BundleMeta {
-  const get = (path: string) => {
-    const res = lookup(path);
-    return res?.status === 200 ? res : undefined;
-  };
-  const text = (path: string) => {
-    const res = get(path);
-    return res ? new TextDecoder().decode(res.body) : undefined;
-  };
-
+/** Choose the icon using just the file list. A hosted bundle only needs to fetch the chosen file. */
+export function bundleMeta<T extends WbnResponse>(
+  text: (path: string) => string | undefined,
+  files: ReadonlyMap<string, T>,
+  primaryPath: string,
+) {
   const html = text(primaryPath) ?? text("/index.html");
   const doc = html
     ? new DOMParser().parseFromString(html, "text/html")
@@ -81,24 +70,19 @@ export function readBundleMetaFrom(lookup: (path: string) => BundleMetaEntry | u
   }
   iconPaths.push("/favicon.svg", "/favicon.png", "/favicon.ico");
 
-  let icon: string | undefined;
-  for (const path of iconPaths) {
-    const res = get(path);
-    if (!res || res.body.length === 0 || res.body.length > MAX_ICON_BYTES) continue;
-    const ext = path.split(".").pop()?.toLowerCase() ?? "";
-    const type =
-      res.headers["content-type"]?.split(";")[0] || ICON_TYPES[ext];
-    if (!type?.startsWith("image/")) continue;
-    icon = `data:${type};base64,${toBase64(res.body)}`;
-    break;
-  }
-
   const name =
     manifest?.short_name?.trim() ||
     manifest?.name?.trim() ||
     doc?.title.trim() ||
     undefined;
-  return { name, icon };
+  for (const path of iconPaths) {
+    const file = files.get(path);
+    if (!file || file.status !== 200 || !file.length || file.length > MAX_ICON_BYTES) continue;
+    const ext = path.split(".").pop()?.toLowerCase() ?? "";
+    const type = file.headers["content-type"]?.split(";")[0] || ICON_TYPES[ext];
+    if (type?.startsWith("image/")) return { name, manifest: found?.manifest, icon: { file, type } };
+  }
+  return { name, manifest: found?.manifest };
 }
 
 /**
@@ -109,13 +93,17 @@ export function readBundleMetaFrom(lookup: (path: string) => BundleMetaEntry | u
  */
 export function readBundleMeta(bytes: Uint8Array): BundleMeta {
   const { primary, byPath } = readWbn(bytes);
-  return readBundleMetaFrom((path) => byPath.get(path), primary ?? "/");
+  const { name, icon } = bundleMeta((path) => {
+    const file = byPath.get(path);
+    return file?.status === 200 ? new TextDecoder().decode(file.body) : undefined;
+  }, byPath, primary ?? "/");
+  return { name, icon: icon && iconDataUrl(icon.type, icon.file.body) };
 }
 
-function toBase64(bytes: Uint8Array): string {
+export function iconDataUrl(type: string, bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   }
-  return btoa(binary);
+  return `data:${type};base64,${btoa(binary)}`;
 }
