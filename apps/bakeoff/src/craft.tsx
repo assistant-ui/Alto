@@ -2,7 +2,7 @@
 // says it's doing, the questions and approvals it waits on, which the page answers, and its checks with the pictures
 // each took. The pictures come through the LiveWorker (worker.fetch): only people on the file may see them, and a plain
 // <img src> carries no sign-in.
-import type { LiveWorker } from "appos-client";
+import type { LiveWorker } from "@assistant-ui/appos";
 import { Button, Input, PANEL, cn } from "appos-ui";
 import { AppWindow, Check, ChevronRight, CircleCheck, CircleX, ImageOff, LoaderCircle, X } from "lucide-react";
 import { useEffect, useState } from "react";
