@@ -2,7 +2,7 @@
 // apposModel() from appos-client/ai-sdk) exactly as inside appOS; each call
 // reaches the host as one AiService invocation.
 import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call.ts";
-import { costMicros, formatLimit, limitMicros, utcDay, withCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
+import { callMeter, formatLimit, limitMicros, utcDay, withCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
 
 export type { AiStreamPart };
 
@@ -130,14 +130,21 @@ export function browserSpendStore(): SpendStore {
 /**
  * One app's daily AI spend limit in an embed, metered like appOS's signed-out
  * shell (workers/dashboard/src/lib/ai-budget.ts): each call's token usage times the model's list
- * price (workers/dashboard/src/lib/ai-spend.ts), per UTC day. A call starts only while the app
- * is under its limit.
+ * price (workers/dashboard/src/lib/ai-spend.ts callMeter), per UTC day. A call starts only while the app's
+ * spend and what its running calls may cost are under its limit.
  */
 export interface AiBudget {
-  /** Throws AiError("over-limit") once the app spent its limit today. */
-  check(): void;
-  /** Meters one stream part (a finish part's usage); `model` prices it. */
-  meter(part: AiStreamPart, model: string | undefined): void;
+  /** Starts one call; throws AiError("over-limit") once the app's spend today and its running calls reach its limit. */
+  start(options: Record<string, unknown>, model: string | undefined): BudgetedCall;
+}
+
+export interface BudgetedCall {
+  /** Meters one stream part; `model` (the model that answered, else the app's hint) prices the call. */
+  see(part: AiStreamPart, model: string | undefined): void;
+  /** The service failed the call, and not because the app cancelled it (ai-spend.ts CallMeter). */
+  providerFailed(): void;
+  /** The call is over, however it ended: what it cost counts. */
+  end(): void;
 }
 
 /** What an embedded app sees over its limit. */
@@ -153,19 +160,33 @@ export function aiBudget(app: string, limit: () => SpendLimit, store: SpendStore
     }
     return { day: utcDay(), apps: {} };
   };
+  // What each running call may cost so far. No model id: priced as the dearest model, so the limit never under-counts.
+  const running = new Set<() => number>();
   return {
-    check() {
+    start(options, hint) {
       const l = limit();
-      if ((read().apps[app] ?? 0) >= limitMicros(l)) throw new AiError("over-limit", embedOverLimitMessage(l));
-    },
-    meter(part, model) {
-      if (part.type !== "finish") return;
-      // No model id: priced as the dearest model, so the limit never under-counts.
-      const micros = costMicros(model ?? "", part.usage as never);
-      if (!(micros > 0)) return;
-      const s = read();
-      s.apps[app] = (s.apps[app] ?? 0) + micros;
-      store.set(JSON.stringify(s));
+      let held = read().apps[app] ?? 0;
+      for (const cost of running) held += cost();
+      if (held >= limitMicros(l)) throw new AiError("over-limit", embedOverLimitMessage(l));
+      const meter = callMeter(options);
+      let model = hint;
+      const cost = () => meter.cost(model ?? "");
+      running.add(cost);
+      return {
+        see(part, served) {
+          model = served;
+          meter.see(part);
+        },
+        providerFailed: meter.providerFailed,
+        end() {
+          if (!running.delete(cost)) return;
+          const micros = cost();
+          if (!(micros > 0)) return;
+          const s = read();
+          s.apps[app] = (s.apps[app] ?? 0) + micros;
+          store.set(JSON.stringify(s));
+        },
+      };
     },
   };
 }
@@ -195,25 +216,30 @@ export function serveAiPort(
     const msg = e.data as { op?: string; options?: unknown; model?: unknown };
     if (msg?.op === "abort") return abort.abort();
     if (msg?.op !== "stream") return;
+    let call: BudgetedCall | undefined;
     try {
       if (!service) throw new AiError("unavailable", "This site doesn't offer AI to its apps.");
       if (!(await allowed())) throw new AiError("denied", "AI is turned off for this app on this site.");
-      budget?.check();
       const options = sanitizeAiOptions(msg.options);
       const model = typeof msg.model === "string" ? msg.model : undefined;
+      call = budget?.start(options, model);
       // The model that answered (response-metadata), else the app's hint, prices the call.
       let served = model;
       for await (const part of parts(service({ options, model, signal: abort.signal }))) {
         if (part.type === "response-metadata" && typeof part.modelId === "string") served = part.modelId;
-        budget?.meter(part, served);
+        call?.see(part, served);
         if (abort.signal.aborted) break;
         const p = plainPart(withCost(part, served));
         if (p) send({ part: p });
       }
       send({ done: true });
     } catch (err) {
-      if (!abort.signal.aborted) send({ error: plainAiError(err) });
+      if (!abort.signal.aborted) {
+        call?.providerFailed();
+        send({ error: plainAiError(err) });
+      }
     } finally {
+      call?.end();
       port.close();
     }
   };

@@ -79,6 +79,59 @@ export function costMicros(model: string, usage: AiUsage | undefined): number {
   return Math.ceil(fresh * p.input + read * p.cacheRead + write * p.cacheWrite + out * p.output);
 }
 
+/** The output tokens a call that doesn't say may return: the Anthropic provider asks for the model's most, 128K now. */
+const MAX_OUTPUT_TOKENS_UNSET = 128_000;
+
+/** Usage with both totals: a finished call's. A stream that closes early ends with a finish part without them. */
+function measured(usage: unknown): usage is AiUsage {
+  const total = (t: unknown) => typeof t === "number" || typeof (t as { total?: unknown } | null | undefined)?.total === "number";
+  const u = usage as AiUsage | undefined;
+  return !!u && total(u.inputTokens) && total(u.outputTokens);
+}
+
+export interface CallMeter {
+  /** Each stream part as it arrives (a generate result as its finish part). */
+  see(part: { type: string; kind?: unknown; usage?: unknown; providerMetadata?: unknown }): void;
+  /** The provider failed the call, and not because its caller cancelled it: if nothing streamed, nothing was used. */
+  providerFailed(): void;
+  /** What the call has cost so far, in micro-dollars, priced as `model`. */
+  cost(model: string): number;
+}
+
+/**
+ * Meters one call while it runs, so a call that ends early still counts. Until something is measured it counts its
+ * bound: the request's size in bytes as input tokens at the cache-write rate (no token is shorter than a byte of
+ * text) and its most output tokens. Anthropic reports the input as the message starts, before any output (the
+ * provider's anthropic.message_start part), and the output only at the end, so a call that ends without a measured
+ * finish counts its input and its most output: cancelling never costs less than finishing.
+ */
+export function callMeter(options: Record<string, unknown>): CallMeter {
+  const asked = Number(options.maxOutputTokens);
+  const outputTokens = Number.isFinite(asked) && asked > 0 ? asked : MAX_OUTPUT_TOKENS_UNSET;
+  let usage: AiUsage | undefined = { inputTokens: { cacheWrite: new TextEncoder().encode(JSON.stringify(options)).length }, outputTokens };
+  let seen = false;
+  let finished = false;
+  return {
+    see(part) {
+      seen = true;
+      if (part.type === "finish" && measured(part.usage)) {
+        usage = part.usage;
+        finished = true;
+      } else if (!finished && part.type === "custom" && part.kind === "anthropic.message_start") {
+        const u = (part.providerMetadata as { anthropic?: { usage?: Record<string, unknown> } } | undefined)?.anthropic?.usage;
+        if (typeof u?.input_tokens === "number") {
+          const inputTokens = { noCache: u.input_tokens, cacheRead: n(u.cache_read_input_tokens), cacheWrite: n(u.cache_creation_input_tokens) };
+          usage = { inputTokens, outputTokens };
+        }
+      }
+    },
+    providerFailed() {
+      if (!seen) usage = undefined;
+    },
+    cost: (model) => costMicros(model, usage),
+  };
+}
+
 /** Dollars per day; null is no limit. */
 export type SpendLimit = number | null;
 

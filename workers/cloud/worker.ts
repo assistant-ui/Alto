@@ -111,7 +111,7 @@ import { ConnectionsAccount, parseConnectionPolicy, type ConnectionPolicy, type 
 import { CUSTOM_ID, CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "./connections";
 import { providerOf } from "./providers";
 import { connectionsOf, parseConnections } from "../dashboard/src/lib/swbn/manifest";
-import { NO_KEY_MESSAGE, costMicros, overLimitMessage } from "../dashboard/src/lib/ai-spend";
+import { NO_KEY_MESSAGE, overLimitMessage } from "../dashboard/src/lib/ai-spend";
 import { SecretsError, verifySecrets } from "./secrets";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
@@ -1561,17 +1561,22 @@ const REFUSALS: Record<string, (limit?: number | null) => Refusal> = {
   "over-limit": (limit) => ({ status: 429, type: "rate_limit_exceeded", code: "over-limit", message: overLimitMessage(limit ?? null) }),
 };
 
-/** One user's calls for one app: their policy and key, and the spend after. */
-function aiBudget(exports: any, user: string, app: string): CallBudget {
+/** One user's calls for one app: their policy and key, a hold on the app's limit while each runs, and its cost after. */
+function aiBudget(exports: any, user: string, app: string, waitUntil: (promise: Promise<unknown>) => void): CallBudget {
   const account = exports.AiAccount.getByName(user);
   return {
-    async authorize() {
-      const r: { apiKey: string } | { refused: string; limit?: number | null } = await account.begin(app);
+    async authorize(_model, hold) {
+      const r: { apiKey: string; hold: string } | { refused: string; limit?: number | null } = await account.begin(app, hold);
       if (!("apiKey" in r)) return REFUSALS[r.refused](r.limit);
-      return r;
-    },
-    async spend(model, usage) {
-      await account.addSpend(app, costMicros(model, usage));
+      return {
+        apiKey: r.apiKey,
+        settle(micros) {
+          // A cancelled call settles after its response is gone; waitUntil keeps the worker up until it has.
+          const settled: Promise<void> = account.settle(r.hold, micros);
+          waitUntil(settled);
+          return settled;
+        },
+      };
     },
   };
 }
@@ -1589,7 +1594,7 @@ export class Gateway extends WorkerEntrypoint<Env> {
     const url = new URL(request.url);
     if (ai && isApposGatewayCall(request)) {
       if (!user) return gatewayError(424, "failed_dependency", "appOS's AI gateway serves signed-in users' calls only.");
-      const res = await gatewayResponse(request, aiBudget(this.ctx.exports, user, app));
+      const res = await gatewayResponse(request, aiBudget(this.ctx.exports, user, app, (p) => this.ctx.waitUntil(p)));
       log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
       return res;
     }
@@ -4954,7 +4959,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         }),
       });
     }
-    if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports);
+    if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports, (p) => this.ctx.waitUntil(p));
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });
@@ -4989,7 +4994,14 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
  * /ai/refused (an app server's call refused since a time), and POST
  * /ai/call, the shell's own model calls for an app.
  */
-async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+async function aiRoute(
+  request: Request,
+  path: string,
+  user: string,
+  env: Env,
+  exports: any,
+  waitUntil: (promise: Promise<unknown>) => void,
+): Promise<Response> {
   const account = exports.AiAccount.getByName(user);
   const body = async () => {
     const raw = await readRequestCapped(request, 4 * 1024 * 1024);
@@ -5034,7 +5046,7 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
       if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
       const res = await modelCall(
         { modelId: typeof model === "string" ? `anthropic/${model}` : null, streaming: true, options, signal: request.signal },
-        aiBudget(exports, user, app),
+        aiBudget(exports, user, app, waitUntil),
       );
       log("ai", { app, status: res.status, model, via: "shell" });
       return res;

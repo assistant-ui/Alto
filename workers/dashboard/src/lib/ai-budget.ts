@@ -50,6 +50,31 @@ export async function localSpent(did: string): Promise<number> {
   return (await readSpend()).apps[did] ?? 0;
 }
 
+/** This page's running calls on this device's key, per app: what each may cost so far. */
+const running = new Map<string, Set<() => number>>();
+
+/**
+ * Starts one of the app's calls on this device's key: null when the app's spend today and what its running calls
+ * may cost (`cost`, micro-dollars, as each meters itself) reach `limit`; else the end to call once it is over, which
+ * adds what it cost. The call leaves `running` only once its spend is written, so it never counts zero times.
+ */
+export async function startLocal(did: string, limit: number, cost: () => number): Promise<(() => Promise<void>) | null> {
+  const spent = await localSpent(did);
+  let calls = running.get(did);
+  if (!calls) running.set(did, (calls = new Set()));
+  let held = 0;
+  for (const c of calls) held += c();
+  if (spent + held >= limit) return null;
+  calls.add(cost);
+  return async () => {
+    try {
+      await addLocalSpend(did, cost());
+    } finally {
+      calls.delete(cost);
+    }
+  };
+}
+
 export async function addLocalSpend(did: string, micros: number): Promise<void> {
   if (!(micros > 0)) return;
   const s = await store("readwrite", META);

@@ -15,8 +15,8 @@ import { CapabilityError } from "./errors";
 import { loadAiSettings } from "./settings";
 import { loadAccount } from "../cloud";
 import { cloudModel } from "../ai-account";
-import { addLocalSpend, limitOf, localSpent } from "../ai-budget";
-import { costMicros, limitMicros, overLimitMessage, withCost } from "../ai-spend";
+import { limitOf, startLocal } from "../ai-budget";
+import { callMeter, limitMicros, overLimitMessage, withCost, type CallMeter } from "../ai-spend";
 // The same option rules as every @assistant-ui/appos-host shell.
 import { AiError, sanitizeAiOptions } from "../../../../../packages/appos-host/src/ai-call";
 
@@ -88,19 +88,23 @@ export interface AiHooks {
   onOverLimit?: () => void;
 }
 
-/** A model for this app's call, and how to meter it: the account's when signed in, else this device's key. */
-async function modelFor(did: string, hint: string | undefined): Promise<{ model: ShellModel; meter?: (part: Record<string, unknown>) => void }> {
+/**
+ * A model for this app's call: the account's when signed in (the cloud meters it), else this device's key, metered
+ * here: `meter` sees the call's parts and `end`, once it is over, adds what it cost.
+ */
+async function modelFor(
+  did: string,
+  hint: string | undefined,
+  options: Record<string, unknown>,
+): Promise<{ model: ShellModel; meter?: CallMeter; end?: () => Promise<void> }> {
   if ((await loadAccount()).status === "signed-in") return { model: cloudModel(did, hint) };
-  const limit = await limitOf(did);
-  if ((await localSpent(did)) >= limitMicros(limit)) throw new CapabilityError("over-limit", overLimitMessage(limit));
   const model = await (await pickProvider()).model(hint);
   const id = model.modelId ?? DEFAULT_MODEL;
-  return {
-    model,
-    meter: (part) => {
-      if (part.type === "finish") void addLocalSpend(did, costMicros(id, part.usage as never));
-    },
-  };
+  const meter = callMeter(options);
+  const limit = await limitOf(did);
+  const end = await startLocal(did, limitMicros(limit), () => meter.cost(id));
+  if (!end) throw new CapabilityError("over-limit", overLimitMessage(limit));
+  return { model, meter, end };
 }
 
 /**
@@ -121,10 +125,12 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
     const msg = e.data as { op?: string; options?: unknown; model?: unknown };
     if (msg?.op === "abort") return abort.abort();
     if (msg?.op !== "stream") return;
+    let metered: { meter?: CallMeter; end?: () => Promise<void> } = {};
     try {
       if (!(await allowed())) throw new CapabilityError("denied", "AI is turned off for this app. Turn it on in appOS Settings.");
       const options = sanitizeAiOptions(msg.options);
-      const { model, meter } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined);
+      const { model, ...rest } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined, options);
+      metered = rest;
       const { stream } = await model.doStream({ ...options, abortSignal: abort.signal });
       const reader = stream.getReader();
       // The model that answered (response-metadata), else the provider's or the app's, prices the call for the app.
@@ -132,19 +138,21 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        meter?.(value);
+        metered.meter?.see(value as { type: string });
         if (value.type === "response-metadata" && typeof value.modelId === "string") served = value.modelId;
         const p = plainPart(withCost(value as { type: string }, served));
         if (p) send({ part: p });
       }
       send({ done: true });
     } catch (err) {
+      if (!abort.signal.aborted) metered.meter?.providerFailed();
       const error = plainError(err);
       // The shell offers Settings itself; the app only sees the code.
       if (error.code === "not-configured") onNotConfigured?.();
       if (error.code === "over-limit") onOverLimit?.();
       send({ error });
     } finally {
+      void metered.end?.();
       port.close();
     }
   };
