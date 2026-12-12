@@ -60,7 +60,7 @@ export class Host extends DurableObject {
 ```
 
 - `env.appos.github` has the same `fetch` and `permission` (and `env.appos.connections.fetch("github", url)` is the same call), as the person the current request or RPC comes from ([Claims](08-live-workers.md#claims)), with their token and their decision for this app.
-- Only while that request runs. With no one calling (`onSchedule`, a webhook, the open web, a URL the LiveWorker signed) it fails with `no-caller`: a LiveWorker never acts on GitHub as its owner on its own.
+- Only while that request runs. With no one calling (`onSchedule`, a webhook, the open web, a URL the LiveWorker signed) it fails with `no-caller`: a LiveWorker never acts on GitHub as its owner on its own. It fails the same way in `webSocketMessage` and `webSocketClose`, even though a person opened the socket.
 - A CLI's or an agent's request is its person's: their GitHub, their decision.
 - `env.appos.github` is undefined on a host without the service.
 

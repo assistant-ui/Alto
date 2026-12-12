@@ -82,7 +82,7 @@ export class Switchboard extends DurableObject {
 - `env.appos.connections` has `list()` and `fetch(id, url, init)`, and nothing that adds a connection: one is only ever added in appOS's own dialog, by the person. A LiveWorker can't ask the person for anything: the app's page does.
 - `"github"` is the GitHub of the person the current request or RPC comes from, under their decision for this app.
 - A custom connection is one added for this file. appOS itself lets only the file's owner and editors use it: for any other caller (a viewer, someone who joined by a read-only link, an agent of theirs) `fetch` fails with `not-found` and `list` leaves it out, whatever the app's own code checks.
-- Only while a request runs. With no one calling (`onSchedule`, a webhook, the open web, a URL the LiveWorker signed) it fails with `no-caller`.
+- Only while a request or RPC runs. With no one calling (`onSchedule`, a webhook, the open web, a URL the LiveWorker signed) it fails with `no-caller`. It fails the same way in `webSocketMessage` and `webSocketClose`, even though a person opened the socket: a message isn't a request, so the page makes such a call as an RPC.
 - `env.appos.connections` is undefined on a host without the service.
 
 ## Errors
