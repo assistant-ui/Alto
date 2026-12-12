@@ -299,8 +299,10 @@ onPermissionsChanged((did, cap, fromAccount) => {
   following = following.then(async () => {
     const grant = (await grantsOf(did))[cap];
     if (!grant) return pushPolicy(cap, did, null);
+    // An app not installed here declares nothing here: the account keeps the scopes the person allowed before.
     const app = (await listApps()).find((a) => a.bundleId === did);
-    await pushPolicy(cap, did, { allowed: grant === "granted", scopes: connectionsOf(app)?.[cap]?.scopes ?? (cap === "github" ? ["read"] : []) });
+    const scopes = connectionsOf(app)?.[cap]?.scopes ?? (await loadCloudProvider(cap))?.apps[did]?.scopes ?? (cap === "github" ? ["read"] : []);
+    await pushPolicy(cap, did, { allowed: grant === "granted", scopes });
   }).catch(() => {});
 });
 
