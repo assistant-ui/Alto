@@ -7,6 +7,7 @@ import { setOpenWeb } from "../lib/open-web";
 import { setStorage } from "../lib/storage";
 import { gb } from "../../cloud/blobs";
 import { sandboxOrigin } from "../lib/sandbox";
+import { runsOn } from "../lib/origins";
 import { releaseLabel } from "../lib/swbn/release";
 import { GrantList, useGrants } from "../pages/Settings";
 import type { UpdateMode } from "../lib/swbn/updates";
@@ -110,7 +111,7 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
   useEffect(() => {
     ref.current?.showModal();
   }, []);
-  const origin = sandboxOrigin(app.key);
+  const origin = sandboxOrigin(runsOn(app));
   const publisher = publisherLabel(app);
   const identity = app.sandbox?.identity;
   return (

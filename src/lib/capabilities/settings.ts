@@ -40,6 +40,3 @@ export function maskKey(key: string | undefined): string {
   if (!key) return "";
   return `${key.slice(0, Math.min(7, key.length - 4))}…${key.slice(-4)}`;
 }
-
-/** Where an app's "Set up AI" button lands. */
-export const SETTINGS_PATH = "/settings";

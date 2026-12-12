@@ -11,8 +11,6 @@
     "bin",
     "dev-tool",
     "dist",
-    "!dist/**/*.test.js",
-    "!dist/test-support",
     ".claude-plugin",
     "plugin",
     "monitor-plugin",
@@ -21,7 +19,6 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json && node scripts/stamp.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "rm -rf dist && tsc -p tsconfig.json && node scripts/stamp.mjs && node ../../scripts/own-tmpdir.mjs node scripts/test.mjs",
     "site": "node scripts/site.mjs",
     "sync:board": "node scripts/sync-board.mjs"
   },

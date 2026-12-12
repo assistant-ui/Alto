@@ -22,8 +22,6 @@ import { parseLiveWorkerId } from "../src/lib/live-workers/model";
 /** appOS's own hosts: backends never fetch these by URL, even when listed. */
 export { isPlatformHost } from "../src/lib/swbn/identity";
 
-/** Where the dashboard forwards handle requests: /api/cloud/app/<rest> becomes /<rest>. */
-export const SHELL_APP_PREFIX = "/api/cloud/app/";
 export const API_PREFIX = "/v1/";
 const CLASS_RE = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;

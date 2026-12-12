@@ -47,20 +47,3 @@ export function rangeAnswer(range: ByteRange | "unsatisfiable", size: number, he
   h.set("Content-Length", String(range.end - range.start));
   return new Response(body(), { status: 206, headers: h });
 }
-
-/**
- * A whole-file answer (`res`, 200) turned into the answer to `rangeHeader`: the slice asked for, else the whole file;
- * with the bundle headers either way. A 206 or any other status passes through with the headers added.
- */
-export async function sliceAnswer(res: Response, rangeHeader: string | null): Promise<Response> {
-  if (res.status !== 200 || !rangeHeader) return new Response(res.body, { status: res.status, statusText: res.statusText, headers: rangeHeaders(new Headers(res.headers)) });
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const range = parseRange(rangeHeader, bytes.length);
-  if (!range) {
-    const h = rangeHeaders(new Headers(res.headers));
-    h.delete("Content-Encoding");
-    h.set("Content-Length", String(bytes.length));
-    return new Response(bytes, { status: 200, headers: h });
-  }
-  return rangeAnswer(range, bytes.length, res.headers, () => (range === "unsatisfiable" ? null : bytes.slice(range.start, range.end)));
-}

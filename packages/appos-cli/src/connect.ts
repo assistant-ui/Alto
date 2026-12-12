@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/connect.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/connect.ts at 68e81599c94a41fff23ee25b99977cb351f69bf4: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board connect` (AUI-487; Simon: "paste a prompt and convert their currently running thread into a board agent"): a
  * coding agent's session that is already running joins the board as it is, with no restart and no plugin. Its owner
@@ -33,7 +33,7 @@ export const MONITOR_TIMEOUT_MS = 1_800_000;
  * for named agents (BOARD_AGENT, a standing agent's folder) and checkouts, until named agents come to appos (appOS
  * docs/appos-cli.md, section 4).
  */
-export const APPOS_INSTALL = "npm i -g --allow-remote=all 'https://app-os.assistant-ui.workers.dev/appos-cli.tgz'";
+export const APPOS_INSTALL = "npm i -g --allow-remote=all 'https://appos.assistant-ui.workers.dev/appos-cli.tgz'";
 
 /** A shell word: the string in single quotes, each of its own quotes closed, escaped and reopened (as the Board's connect.ts). */
 const shellWord = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;

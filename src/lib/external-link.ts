@@ -6,8 +6,6 @@
 // sandboxed, so it opens the page instead, synchronously in its message handler, where the tap that sent
 // the request still counts as a user gesture.
 
-export const OPEN_EXTERNAL = "appos:open-external";
-
 /** The URL to open: https, or http on a loopback host. Anything else (javascript:, data:, blob:, file:) is refused. */
 export function externalUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 8192) return undefined;

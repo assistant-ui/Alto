@@ -1,7 +1,7 @@
 // The agents a file let in (docs/oauth.md): one grant per consent, kept with the file itself (AppRunner), next to
 // who holds a role there, one key per grant. A grant holds its authorization code until it is redeemed, then its
 // refresh token, as hashes. Revoking it is deleting it: the next request with any token it gave is refused, because
-// AppEntry asks the file's runner on every one. Pure over the runner's KV, so the unit tests run it on a Map.
+// AppEntry asks the file's runner on every one. Pure over the runner's KV.
 //
 // Every change hashes what it needs first and then reads and writes the grant with no await in between, so two
 // requests on the same Durable Object never interleave inside one (the runtime runs synchronous code to completion).

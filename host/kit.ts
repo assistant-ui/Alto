@@ -91,3 +91,20 @@ export const verifyDeploy: typeof verifyCloudDeploy = async (...args) => {
   }
   return result;
 };
+
+// host/appos-host-kit.d.ts is the kit's types as the one file a host vendors beside the built module. TypeScript 7
+// can't emit one file, so it's kept by hand, and `pnpm typecheck` holds it to this module: it declares exactly the
+// values exported here, and the records a host reads field by field match theirs, field for field and type for type
+// (AUI-518: nomOS read record.mcp, which the types left out; appOS#211: HostSignIn.alwaysOn). A mismatch fails below.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type Fields<A, B> = { [K in keyof A | keyof B]-?: K extends keyof A ? (K extends keyof B ? Same<A[K], B[K]> : false) : false };
+type AllSame<A, B> = false extends Fields<A, B>[keyof Fields<A, B>] ? false : true;
+type Holds<T extends true> = T;
+type Kit = typeof import("./kit");
+type Declared = typeof import("./appos-host-kit");
+type _KitTypesMatch = [
+  Holds<Same<keyof Declared, keyof Kit>>,
+  Holds<AllSame<import("./appos-host-kit").Deployed, import("../cloud/deploy").Deployed>>,
+  Holds<AllSame<Awaited<ReturnType<Declared["verifyDeploy"]>>, import("../cloud/deploy").DeployResult>>,
+  Holds<AllSame<import("./appos-host-kit").HostSignIn, import("../src/lib/live-workers/host-client").HostSignIn>>,
+];

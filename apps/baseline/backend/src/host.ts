@@ -12,7 +12,7 @@
 // Its events live in the file's SQLite too (appos-statewire's fileEvents), so a cursor resumes after the LiveWorker
 // restarts or upgrades. Every change raises its event through file.events, whatever door it came through, so a change
 // made before the host is built (a route of the class's own, a schedule) is kept for the server too. A command names
-// its caller (`by`), so the MCP session that made a note doesn't hear it back. Hooks come from "react", which aui-build (this package's build) and the tests (vitest.config.ts) read as
+// its caller (`by`), so the MCP session that made a note doesn't hear it back. Hooks come from "react", which aui-build (this package's build) and scripts/app-stub.mjs read as
 // tap's react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { statewireFile, type AppOSClaims, type FileEvents } from "appos-statewire/server";

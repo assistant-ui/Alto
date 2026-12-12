@@ -1,6 +1,6 @@
 // Shared frames: the wire format between the owner's canvas, the cloud's
 // ShareRoom and guests' viewers, and the rules the room enforces. Pure, so
-// the cloud worker, the dashboard and the unit tests use the same code.
+// the cloud worker and the dashboard use the same code.
 //
 // The owner's canvas is the only source of truth. The room stores no canvas
 // content: it relays the owner's scene, window previews and cursor to

@@ -107,7 +107,6 @@ export function parseDid(id: unknown): AppIdentity | undefined {
 
 /** Characters of base32 in a label: all 256 bits of SHA-256. */
 export const LABEL_CHARS = 52;
-const APP_LABEL = new RegExp(`^[a-z2-7]{${LABEL_CHARS}}$`);
 
 /** The origin label a DID runs on. */
 export async function labelForId(id: string): Promise<string> {
@@ -126,8 +125,33 @@ export async function labelForUrl(base: string): Promise<string> {
 }
 
 /**
- * The identity of an unsigned .wbn served at `raw` (appos-host embeds): its
- * URL without query or fragment. Only https, or http on localhost for dev;
+ * The origin label of an app framed inside another page (sandbox/src/frame-policy.ts, "nested"): `id` is its DID or,
+ * unsigned, its URL; `parent` is the origin of the page right around its frame. Without one, its own label
+ * (labelForId, or labelForUrl). With one, the same hash of [id, parent] as JSON, which starts with "[" where a DID
+ * starts with "did:" and a URL with "http", so it never equals another app's own label. A parent that is itself a
+ * nested app has such a label in its origin, so the whole chain is folded in, one step at a time, without being
+ * spelled out anywhere: 52 characters at any depth.
+ */
+export async function labelIn(id: string, parent?: string): Promise<string> {
+  const own = await (id.startsWith("did:") ? labelForId(id) : labelForUrl(id));
+  if (parent === undefined) return own;
+  return base32(await sha256(new TextEncoder().encode(JSON.stringify([id, parent])))).slice(0, LABEL_CHARS);
+}
+
+/**
+ * The origin label of an app opened in appOS (AUI-844 step 6): a hash of its id and a random salt this appOS install
+ * keeps (src/lib/origins.ts), so the origin says nothing to anyone without the salt about which app it is, and differs
+ * on every install. The JSON starts with "[\"appos:salted\"", which neither an own label's input (a DID or a URL) nor
+ * labelIn's ("[" and the id) does, so it never equals another app's label of another kind.
+ */
+export async function labelSalted(id: string, salt: string): Promise<string> {
+  if (!id.startsWith("did:") && !/^https?:\/\//.test(id)) throw new Error(`Not an app id: ${id}`);
+  return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:salted", id, salt])))).slice(0, LABEL_CHARS);
+}
+
+/**
+ * The identity of an unsigned .wbn served at `raw` (@assistant-ui/appos-host embeds): its
+ * URL without query or fragment. Only https, or http on localhost, 127.0.0.1 or [::1] for dev;
  * its origin label is labelForUrl of it. Undefined if not allowed.
  */
 export function bundleUrlId(raw: unknown): string | undefined {
@@ -138,7 +162,9 @@ export function bundleUrlId(raw: unknown): string | undefined {
   } catch {
     return undefined;
   }
-  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  // A *.localhost name is loopback too (RFC 6761; every engine resolves it there): an app's own origin in a local
+  // sandbox, where an app that hosts apps serves their bundles.
+  const local = u.hostname === "localhost" || u.hostname.endsWith(".localhost") || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
   if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return undefined;
   if (u.username || u.password) return undefined;
   return `${u.origin}${u.pathname}`;
@@ -150,11 +176,6 @@ export function bundleUrlId(raw: unknown): string | undefined {
  */
 export function isPlatformHost(host: string): boolean {
   return /(^|\.)(auiusercontent\.com|assistant-ui\.workers\.dev)$/.test(host);
-}
-
-/** True if a label can belong to an app identity (no hyphen, 52 base32). */
-export function isAppLabel(label: string): boolean {
-  return APP_LABEL.test(label);
 }
 
 // --- DID documents
@@ -206,13 +227,6 @@ export function updateFeedsFromDidDocument(doc: unknown, did: string): string[] 
     if (typeof e?.serviceEndpoint === "string" && e.serviceEndpoint.startsWith("https://")) out.push(e.serviceEndpoint);
   }
   return [...new Set(out)].slice(0, 4);
-}
-
-/** The atproto handle a did:plc document claims (not verified). */
-export function claimedHandle(doc: unknown): string | undefined {
-  const aka = (doc as { alsoKnownAs?: unknown } | null)?.alsoKnownAs;
-  const first = Array.isArray(aka) ? aka.find((a) => typeof a === "string" && a.startsWith("at://")) : undefined;
-  return first?.slice(5);
 }
 
 export interface PublisherKeys {

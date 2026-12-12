@@ -1,13 +1,13 @@
 /// <reference lib="webworker" />
-import { ALLOWED_PARENTS, RESERVED_PREFIX, originLabel } from "./config";
+import { RESERVED_PREFIX, originLabel } from "./config";
 import { agentScript, injectIntoHtml } from "./inject";
-import { lookup, openStore, readMeta, readRange, readRemote, readSignedBundle, readUrlBundle, sha512Hex, toResponse, type RemoteMeta, type StoredResponse } from "./store";
+import { lookup, openStore, readBound, readMeta, readNested, readRange, readRemote, readSignedBundle, readUrlBundle, sha512Hex, toResponse, type RemoteMeta, type StoredResponse } from "./store";
 import { verifyStored, verifyStoredHead } from "../../src/lib/swbn/verify";
-import { bundleKey, HttpRangeSource, RangeBundle, type FileEntry } from "../../src/lib/swbn/range";
+import { BundleRangeError, bundleKey, HttpRangeSource, RangeBundle, type FileEntry, type RangeSource } from "../../src/lib/swbn/range";
 import { bundleUrl, cacheStorageBytes, pruneRangeCaches } from "./range";
-import { labelForUrl } from "../../src/lib/swbn/identity";
-import { parseServer } from "../../src/lib/swbn/manifest";
-import { compile } from "../../packages/appos-host/src/next/routes";
+import { labelIn } from "../../src/lib/swbn/identity";
+import { manifestPaths, parseServer } from "../../src/lib/swbn/manifest";
+import { compile } from "../../packages/appos-client/src/next/routes";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -30,8 +30,35 @@ function getDb() {
   return db;
 }
 
-const AGENT = agentScript(ALLOWED_PARENTS);
 const LABEL = originLabel(self.location.hostname);
+
+/**
+ * The parent this origin was made for, on a nested origin (frame-policy.ts); null on an app's own origin. Read until
+ * the boot page records it at the first install; a record that doesn't hash to this origin's label serves nothing.
+ */
+let nested: string | null = null;
+async function nestedParent(database: IDBDatabase): Promise<string | null> {
+  nested ??= (await readNested(database)) ?? null;
+  return nested;
+}
+
+/**
+ * The label the stored app `id` (a DID, or an unsigned bundle's URL) is checked against: this origin's; on a nested
+ * origin id's own label when this origin's is labelIn(id, parent); on a salted one id's own label when the boot page
+ * bound this origin to id (boot.ts's labelFor); else none.
+ */
+async function labelFor(database: IDBDatabase, id: string): Promise<string | undefined> {
+  const parent = await nestedParent(database);
+  if (parent) return LABEL && LABEL === (await labelIn(id, parent).catch(() => "")) ? labelIn(id) : undefined;
+  // A salted origin (labelSalted): the app its boot page checked with the salt, which this worker never has. An own
+  // origin (labelForId): this origin's label, checked against the app's as before.
+  const own = await labelIn(id).catch(() => undefined);
+  if (own === LABEL) return LABEL;
+  return (await readBound(database)) === id ? own : undefined;
+}
+
+/** The agent for this origin's pages (inject.ts): they run only in a frame the boot page put them in. */
+const AGENT = agentScript();
 
 let verified = false;
 /**
@@ -46,7 +73,7 @@ async function storeIsVerified(database: IDBDatabase): Promise<boolean> {
   const meta = await readMeta(database);
   if (!LABEL || !meta) return false;
   try {
-    await verifyStored(await readSignedBundle(database, meta.bundleHash), meta.bundleHash, LABEL, meta.identity);
+    await verifyStored(await readSignedBundle(database, meta.bundleHash), meta.bundleHash, await labelFor(database, meta.identity.id), meta.identity);
     verified = true;
   } catch (error) {
     console.error("[appos] stored app failed verification", error);
@@ -66,7 +93,7 @@ async function urlBundleIsValid(database: IDBDatabase): Promise<boolean> {
   if (!LABEL || !meta) return false;
   try {
     const wbn = await readSignedBundle(database, meta.bundleHash);
-    unsignedOk = !!wbn && LABEL === (await labelForUrl(meta.url)) && (await sha512Hex(wbn)) === meta.bundleHash;
+    unsignedOk = !!wbn && !!LABEL && (await labelFor(database, meta.url)) === (await labelIn(meta.url)) && (await sha512Hex(wbn)) === meta.bundleHash;
   } catch {
     unsignedOk = false;
   }
@@ -81,7 +108,8 @@ let remote: RemoteMeta | null | undefined;
 async function remoteApp(database: IDBDatabase): Promise<RemoteMeta | undefined> {
   if (remote === undefined) {
     const r = await readRemote(database);
-    remote = r && LABEL && LABEL === (await labelForUrl(r.base).catch(() => "")) ? r : null;
+    // Only appOS opens apps from a URL, so never on a nested origin.
+    remote = r && LABEL && !(await nestedParent(database)) && LABEL === (await labelIn(r.base).catch(() => "")) ? r : null;
   }
   return remote ?? undefined;
 }
@@ -109,6 +137,22 @@ function sourceFor(url: string, fresh = false): HttpRangeSource {
   return source;
 }
 
+/**
+ * A bundle's reads, telling this origin's pages (inject.ts, then the shell) when its host no longer has the build: the
+ * shell moves the app to its feed's newest (src/lib/sandbox.ts), as an open session two builds behind needs.
+ */
+function tellingGone(source: RangeSource): RangeSource {
+  return {
+    read: (start, end) =>
+      source.read(start, end).catch(async (error: unknown) => {
+        if (error instanceof BundleRangeError && error.code === "gone") {
+          for (const client of await self.clients.matchAll({ type: "window" })) client.postMessage({ type: "appos:gone" });
+        }
+        throw error;
+      }),
+  };
+}
+
 let ranged: { hash: string; bundle: RangeBundle } | null | undefined;
 /**
  * The range-loaded bundle this origin holds, its stored head checked again
@@ -124,8 +168,8 @@ async function rangeApp(database: IDBDatabase, navigate: boolean): Promise<Range
   }
   if (ranged?.hash === meta.hash) return ranged.bundle;
   try {
-    const head = await verifyStoredHead(meta.block, LABEL, meta.identity);
-    const bundle = new RangeBundle(sourceFor(bundleUrl(meta.url, DEV_BUNDLE_ORIGINS)), head, cacheStorageBytes(bundleKey(head)));
+    const head = await verifyStoredHead(meta.block, await labelFor(database, meta.identity.id), meta.identity);
+    const bundle = new RangeBundle(tellingGone(sourceFor(bundleUrl(meta.url, DEV_BUNDLE_ORIGINS))), head, cacheStorageBytes(bundleKey(head)));
     ranged = { hash: meta.hash, bundle };
     void pruneRangeCaches(bundle.key).catch(() => {});
   } catch (error) {
@@ -169,7 +213,9 @@ self.addEventListener("message", (event) => {
     const copy = bytes.slice();
     port.postMessage({ bytes: copy.buffer }, [copy.buffer]);
   };
-  event.waitUntil(read().catch((error) => port.postMessage({ error: error instanceof Error ? error.message : String(error) })));
+  const fail = (error: unknown) =>
+    port.postMessage({ error: error instanceof Error ? error.message : String(error), ...(error instanceof BundleRangeError && error.code === "gone" && { code: "gone" }) });
+  event.waitUntil(read().catch(fail));
 });
 
 /**
@@ -231,7 +277,9 @@ async function routesOf(database: IDBDatabase): Promise<((path: string) => unkno
   if (!meta || !((await storeIsVerified(database)) || (await urlBundleIsValid(database)))) return [];
   if (serverRoutes?.hash === meta.bundleHash) return serverRoutes.match;
   let match: ((path: string) => unknown)[] = [];
-  for (const path of ["/manifest.webmanifest", "/manifest.json"]) {
+  // Where readManifest looks: the page's link, then the usual paths.
+  const page = await lookup(database, meta.primaryPath, { navigate: false });
+  for (const path of manifestPaths(page ? new TextDecoder().decode(page.body) : "", meta.primaryPath)) {
     const record = await lookup(database, path, { navigate: false });
     if (!record) continue;
     try {
@@ -272,7 +320,7 @@ async function inBundle(path: string): Promise<boolean> {
 }
 
 /**
- * Hands a request to the page that made it (packages/appos-host/src/next/page.ts):
+ * Hands a request to the page that made it (packages/appos-client/src/next/page.ts):
  * it sends route handler requests to the app's server Worker through the backend
  * handle, or runs the server module itself, and model calls to the shell's AI.
  * The response streams back over a MessagePort.

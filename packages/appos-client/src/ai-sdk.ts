@@ -1,15 +1,15 @@
 // appos-client/ai-sdk: the "ai" capability as an AI SDK language model.
 //
 //   import { streamText } from "ai";
-//   import { apposModel } from "appos-client/ai-sdk";
+//   import { apposModel } from "@assistant-ui/appos/ai-sdk";
 //   const result = streamText({ model: apposModel("claude-haiku-5-5"), prompt: "Hi" });
 //
 // The shell that runs the app (appOS, or a site embedding it with
-// appos-host) serves the call: it picks the provider, holds the key and
+// @assistant-ui/appos) serves the call: it picks the provider, holds the key and
 // makes the request. The app never sees a key. Its own subpath so the core
 // SDK needs no AI SDK; @ai-sdk/provider is an optional peer, for types only.
 import type { LanguageModelV4, LanguageModelV4Content, LanguageModelV4GenerateResult, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { CloudError, aiCall } from "./index";
+import { CloudError, aiCall } from "./index.ts";
 
 /**
  * A language model the shell serves. The id is a hint: the shell's provider

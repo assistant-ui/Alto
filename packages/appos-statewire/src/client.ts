@@ -12,7 +12,7 @@
 // top of the cloud's upgrade rules.
 import { type Statewire } from "statewire";
 import { StatewireHttp } from "statewire/http";
-import { backend, explain, CloudError, type LiveWorker } from "appos-client";
+import { backend, explain, CloudError, type LiveWorker } from "@assistant-ui/appos";
 
 type HttpOptions = Parameters<typeof StatewireHttp>[0];
 

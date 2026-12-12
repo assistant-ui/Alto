@@ -117,7 +117,7 @@ await appos.files.folders.create("cloud", "Work");         // rename, move, dele
 
 - `appos.files.all()` is read-only: each file's key, title, app (DID, name, icon, extension), host, folder, address, where it is stored, size, when it was opened, the user's role, and whether it is shared; each host's folders. Never its data, link keys or tokens. The Files app's own files are left out.
 - `appos.files.openInApp(key)` asks the shell to open the file in its app, as Recent files does. It gives the caller nothing. The other calls change only where a file is and what it's called, through its host, which enforces who may.
-- Only the Files app's DID gets any of these; every other app gets `forbidden`. There is no prompt and no grant in Settings: the shell gives it by DID, and the DID is a did:web on appOS's own domain, so only appOS's key signs a bundle that passes as it. Dev builds also let one DID set in `localStorage["appos:dev-files-did"]` pass, for tests.
+- Only the Files app's DID gets any of these; every other app gets `forbidden`. There is no prompt and no grant in Settings: the shell gives it by DID, and the DID is a did:web on appOS's own domain, so only appOS's key signs a bundle that passes as it.
 - Why an app, not a built-in: it shows the capability model can carry a system view (a signed DID, a scoped read-only API), and it ships and updates through the store like any app.
 
 ## Apps from a URL
@@ -143,7 +143,7 @@ What works, and the limits:
 Every file of an app runs on the app's one origin, so local files share its storage. Keep them apart by the file's id:
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const file = await appos.liveFile();        // { id, kind: "local" | "cloud", primary, actor?, title? }
 const key = file?.primary ? "notes" : `notes:${file.id}`;

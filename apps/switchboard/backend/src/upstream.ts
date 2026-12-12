@@ -4,7 +4,8 @@
 //   tools()                      the connection's tool list (MCP tools/list, every page)
 //   call(name, args, signal)     one tool call; the result exactly as the connection answered it
 //
-// v1 has one kind, a remote MCP server reached over Streamable HTTP from appOS's cloud (mcpUpstream). A runner (a
+// v1 has one kind, a remote MCP server reached over Streamable HTTP through its appOS connection (mcpUpstream): appOS
+// holds the connection's key or sign-in and attaches it on the way out, so nothing here ever holds one. A runner (a
 // machine that offers tools the cloud can't reach: stdio servers, a private network) is the next kind, behind the same
 // two calls.
 import { Client, StreamableHTTPClientTransport, type CallToolResult, type FetchLike, type Tool } from "@modelcontextprotocol/client";
@@ -35,34 +36,49 @@ export class UpstreamError extends Error {
   }
 }
 
+/** The part of the LiveWorker's env.appos.connections Switchboard uses. */
+export interface Connections {
+  /** One request through connection `id` to a URL on its own server; throws an Error with a `code` when appOS won't make it. */
+  fetch(id: string, url: string, init?: { method?: string; headers?: Record<string, string> | Headers; body?: string | null }): Promise<Response>;
+}
+
+export const NOT_CONNECTED = "This connection isn't connected yet. Connect it on Switchboard's page in appOS.";
+
 /**
- * fetch for a connection: its key as `Authorization: Bearer <key>`, and never a redirect (the key would follow it to
- * another host). A 401 or 403 says the key is missing or wrong.
+ * fetch for a connection, through appOS: each request goes out as `connections.fetch(id, url, ...)`, where appOS adds
+ * the connection's key or sign-in and sends it only to the connection's own server. A redirect comes back as it is
+ * and is refused here. A 401 or 403 says the server no longer takes the key or sign-in.
  */
-export function connectionFetch(fetcher: FetchLike, key: string | undefined): FetchLike {
+export function connectionFetch(connections: Connections | undefined, id: string | undefined): FetchLike {
   return async (input, init) => {
-    const headers = new Headers(init?.headers);
-    if (key) headers.set("authorization", `Bearer ${key}`);
-    const res = await fetcher(input, { ...init, headers, redirect: "manual" });
-    if (res.status >= 300 && res.status < 400) throw new UpstreamError(`The server redirected (${res.status}); Switchboard doesn't follow redirects. Use the address it redirects to.`, "redirect");
-    if (res.status === 401 || res.status === 403) {
-      // appOS's Gateway refuses a host it won't reach (a private address, appOS itself) with 403 and its own words.
-      const said = res.status === 403 ? await res.text().catch(() => "") : "";
-      if (said.startsWith("appOS:")) throw new UpstreamError(said.slice(0, 300), "unreachable");
-      throw new UpstreamError(key ? `The server refused the key (${res.status}). Set a new one on Switchboard's page.` : `The server needs a key (${res.status}). Add one on Switchboard's page.`, "unauthorized");
+    if (!connections || !id) throw new UpstreamError(NOT_CONNECTED, "unauthorized");
+    const method = (init?.method ?? "GET").toUpperCase();
+    // The listening stream an MCP client may open. A connection answers whole responses, never an open stream, and
+    // MCP lets a server answer 405 to say it offers none: so this answers 405 without calling out.
+    if (method === "GET") return new Response(null, { status: 405 });
+    let res: Response;
+    try {
+      res = await connections.fetch(id, String(input), { method, headers: new Headers(init?.headers), body: typeof init?.body === "string" ? init.body : null });
+    } catch (e) {
+      const code = (e as { code?: unknown } | undefined)?.code;
+      if (code === "not-found") throw new UpstreamError("This connection was removed in appOS. Connect it again on Switchboard's page.", "unauthorized");
+      if (code === "reconnect") throw new UpstreamError("The server no longer accepts this connection's sign-in. Connect it again on Switchboard's page.", "unauthorized");
+      throw new UpstreamError(e instanceof Error ? e.message : String(e), "unreachable");
     }
+    if (res.status >= 300 && res.status < 400) throw new UpstreamError(`The server redirected (${res.status}); Switchboard doesn't follow redirects. Use the address it redirects to.`, "redirect");
+    if (res.status === 401 || res.status === 403) throw new UpstreamError(`The server refused this connection's key or sign-in (${res.status}). Connect it again on Switchboard's page.`, "unauthorized");
     return res;
   };
 }
 
-/** A remote MCP server at `url`, connected once and reused until closed. */
-export function mcpUpstream({ url, key, fetch: fetcher = (input, init) => fetch(input, init) }: { url: string; key?: string; fetch?: FetchLike }): Upstream {
+/** A remote MCP server at `url`, reached with `fetch` (a connection's, from connectionFetch), connected once and reused until closed. */
+export function mcpUpstream({ url, fetch: fetcher }: { url: string; fetch: FetchLike }): Upstream {
   let client: Promise<Client> | undefined;
   const connect = () => {
     client ??= (async () => {
       // The Workers-safe validator (no code generation), whichever condition the bundle was built for.
       const c = new Client({ name: "switchboard", version: "1.0.0" }, { versionNegotiation: { mode: "auto" }, jsonSchemaValidator: new CfWorkerJsonSchemaValidator() });
-      await c.connect(new StreamableHTTPClientTransport(new URL(url), { fetch: connectionFetch(fetcher, key) }));
+      await c.connect(new StreamableHTTPClientTransport(new URL(url), { fetch: fetcher }));
       return c;
     })().catch((e) => {
       client = undefined;
@@ -110,5 +126,5 @@ export function mcpUpstream({ url, key, fetch: fetcher = (input, init) => fetch(
 function wrap(e: unknown): Error {
   if (e instanceof UpstreamError) return e;
   const message = e instanceof Error ? e.message : String(e);
-  return new UpstreamError(`The server didn't answer as an MCP server: ${message}`, /fetch failed|network|ENOTFOUND|ECONNREFUSED|appOS:/i.test(message) ? "unreachable" : "protocol");
+  return new UpstreamError(`The server didn't answer as an MCP server: ${message}`, /fetch failed|network|ENOTFOUND|ECONNREFUSED/i.test(message) ? "unreachable" : "protocol");
 }

@@ -1,0 +1,32 @@
+# Node, pnpm and the workspace's packages, in about a second plus the install. actions/setup-node spends 1-5 s
+# printing versions, pnpm/action-setup installs pnpm with npm and then switches it to the wanted version, and the pnpm
+# store cache restores no faster than pnpm downloads the packages (Dec 11 timings, AUI-853), so: the runner image's
+# own Node when it has this major (setup-node when it doesn't), pnpm's binary straight from npm, and no cache.
+name: Node and pnpm
+description: Puts Node and pnpm on PATH and installs the workspace.
+inputs:
+  node-version:
+    required: true
+  pnpm-version:
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: tools
+      shell: bash
+      env:
+        NODE_VERSION: ${{ inputs.node-version }}
+        PNPM_VERSION: ${{ inputs.pnpm-version }}
+      run: |
+        arch=$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')
+        node_bin=$(ls -d "$RUNNER_TOOL_CACHE/node/$NODE_VERSION".*/"$arch"/bin 2>/dev/null | sort -V | tail -1 || true)
+        if [ -n "$node_bin" ]; then echo "$node_bin" >> "$GITHUB_PATH"; echo node=found >> "$GITHUB_OUTPUT"; fi
+        mkdir -p "$RUNNER_TEMP/pnpm"
+        curl -fsSL "https://registry.npmjs.org/@pnpm/exe.linux-$arch/-/exe.linux-$arch-$PNPM_VERSION.tgz" | tar xz -C "$RUNNER_TEMP/pnpm" --strip-components 1
+        echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
+    - if: steps.tools.outputs.node != 'found'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+    - shell: bash
+      run: node -v && pnpm install --frozen-lockfile

@@ -35,9 +35,9 @@ const PAGE_CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
-  // appOS shells, and any site embedding an app (appos-host). The boot page
-  // checks the rest itself (src/frame-policy.ts): no appOS and no other
-  // app among the ancestors of an embed.
+  // appOS shells, and any site or app embedding an app (@assistant-ui/appos-host; app origins are https). The
+  // boot page checks the rest itself (src/frame-policy.ts): under a framed parent, an app runs only on the origin
+  // made for that parent.
   `frame-ancestors ${[...ALLOWED_PARENTS, ...EMBEDDER_SOURCES].join(" ")}`,
 ].join("; ");
 
