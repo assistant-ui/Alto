@@ -290,10 +290,11 @@ export async function finishSignIn(query: URLSearchParams): Promise<{ ok: boolea
 }
 
 // A provider's grant changed here (the prompt, App info, Settings): the account follows, with the scopes the app
-// declares, one change after another.
+// declares, one change after another. A grant copied from the account is already there: sent back, it would carry
+// this device's build's scopes (or none, for an app not installed here) in place of the ones the person allowed.
 let following: Promise<void> = Promise.resolve();
-onPermissionsChanged((did, cap) => {
-  if (cap !== "github" && cap !== "atproto") return;
+onPermissionsChanged((did, cap, fromAccount) => {
+  if (fromAccount || (cap !== "github" && cap !== "atproto")) return;
   following = following.then(async () => {
     const grant = (await grantsOf(did))[cap];
     if (!grant) return pushPolicy(cap, did, null);

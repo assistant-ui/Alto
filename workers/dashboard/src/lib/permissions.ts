@@ -69,8 +69,8 @@ async function readAll(): Promise<Record<string, Grants>> {
   return ((await req((await store("readonly", META)).get(KEY))) as Record<string, Grants> | undefined) ?? {};
 }
 
-const listeners = new Set<(did: string, cap: Capability) => void>();
-export function onPermissionsChanged(fn: (did: string, cap: Capability) => void): () => void {
+const listeners = new Set<(did: string, cap: Capability, fromAccount: boolean) => void>();
+export function onPermissionsChanged(fn: (did: string, cap: Capability, fromAccount: boolean) => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
@@ -83,8 +83,8 @@ export async function allGrants(): Promise<Record<string, Grants>> {
   return readAll();
 }
 
-/** Sets or clears (undefined: ask again next time) one grant. */
-export async function setGrant(did: string, cap: Capability, grant: Grant | undefined): Promise<void> {
+/** Sets or clears (undefined: ask again next time) one grant. `fromAccount`: it is the account's decision, copied to this device. */
+export async function setGrant(did: string, cap: Capability, grant: Grant | undefined, fromAccount = false): Promise<void> {
   const s = await store("readwrite", META);
   const all = ((await req(s.get(KEY))) as Record<string, Grants> | undefined) ?? {};
   const mine = { ...all[did] };
@@ -93,7 +93,7 @@ export async function setGrant(did: string, cap: Capability, grant: Grant | unde
   if (Object.keys(mine).length) all[did] = mine;
   else delete all[did];
   await req(s.put(all, KEY));
-  for (const fn of listeners) fn(did, cap);
+  for (const fn of listeners) fn(did, cap, fromAccount);
 }
 
 // --- Prompts: one at a time, shown by PermissionPrompts.
@@ -148,7 +148,7 @@ export function requestPermission(
     if ((cap === "github" || cap === "atproto") && !again) {
       const known = await (await import("./connections-account")).accountGrant(cap, did);
       if (known) {
-        await setGrant(did, cap, known);
+        await setGrant(did, cap, known, true);
         return known === "granted";
       }
     }
