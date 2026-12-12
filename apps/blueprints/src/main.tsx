@@ -15,7 +15,7 @@
 //   /r                   hunch reviews: trust per principle, the philosophy edits waiting, the reviews (reviews.tsx)
 //   /r/<n>               one review: its hunches, your agree or disagree on each, and the hunches it missed
 import "./styles.css";
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, Textarea } from "appos-ui";
 import { History } from "lucide-react";

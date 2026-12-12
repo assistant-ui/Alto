@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/codex.ts at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board.
+// A copy of assistant-ui/board packages/cli/src/codex.ts at 68e81599c94a41fff23ee25b99977cb351f69bf4: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board install codex`: the board plugin in Codex, on and with its hooks trusted, in one command that needs no screen.
  * Codex runs a plugin's hooks only once a person trusts them, and the only place to do that is `/hooks` in its TUI, so a

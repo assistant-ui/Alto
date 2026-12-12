@@ -13,7 +13,7 @@
 import "../src/buffer";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { durableSql } from "../../../tests/unit/durable-sql";
+import { durableSql } from "../../../scripts/durable-sql";
 import { GIT_PUSH_MAX } from "../backend/body";
 import { FLUSH, PushBody, advertise, concat, pkt, receivePack } from "../backend/smart-http";
 import { SqlFs, type Sql } from "../backend/sqlfs";
@@ -33,7 +33,7 @@ interface Counts {
 const counts: Counts = { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 };
 const zero = () => Object.assign(counts, { statements: 0, rowsRead: 0, rowsWritten: 0, bytesWritten: 0, ms: 0 });
 
-/** A Durable Object's SQLite (tests/unit/durable-sql.ts), counting what each statement does. */
+/** A Durable Object's SQLite (scripts/durable-sql.ts), counting what each statement does. */
 function sqlite(): { sql: Sql; transaction<T>(fn: () => T): T } {
   const db = new DatabaseSync(":memory:");
   const durable = durableSql(db, { cache: true });

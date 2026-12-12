@@ -6,7 +6,7 @@
 import type { AtifTrajectoriesDocument, DocumentMeta, FinalMetrics, Session, SessionRecord, StepMetrics, TrajectoryWithSteps } from "atif-ui/atif";
 
 /** The draft this package follows: RFC 0004 at this commit of its pull request (Dec 5, 2026), the one atif-ui's types
- * follow. A sync of atif-ui that moves the draft fails tests/unit/tracelake.test.ts until this moves with it. */
+ * follow. A sync of atif-ui that moves the draft moves this with it. */
 export const RFC = {
   rfc: "0004",
   url: "https://github.com/harbor-framework/harbor/pull/4134",

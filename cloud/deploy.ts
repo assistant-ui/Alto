@@ -4,7 +4,7 @@
 // did not pass here.
 import { labelForId, type VerifiedIdentity } from "../src/lib/swbn/identity";
 import { parseSignedBundle } from "../src/lib/swbn/integrity";
-import { readBundleFile, type BackendInfo, type GithubInfo, type OpenWebInfo, type ServerInfo } from "../src/lib/swbn/manifest";
+import { readBundleFile, type BackendInfo, type ConnectionsInfo, type GithubInfo, type OpenWebInfo, type ServerInfo } from "../src/lib/swbn/manifest";
 import { asRelease, compareReleases, parseVersion, type Release } from "../src/lib/swbn/release";
 import { verifyBundle, VerifyError } from "../src/lib/swbn/verify";
 
@@ -47,7 +47,9 @@ export interface Deployed {
   home?: true;
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path (src/lib/embeds.ts). */
   embeddable?: string[];
-  /** appos.github: the user's GitHub through env.appos.github, with these scopes (cloud/github.ts, 01-spec/09-github.md). */
+  /** appos.connections: what the build uses through env.appos.connections (cloud/connections.ts, 01-spec/10-connections.md). */
+  connections?: ConnectionsInfo;
+  /** A build deployed before appos.connections kept its GitHub declaration here; read both with connectionsOf. */
   github?: GithubInfo;
   /** SHA-256 of the LiveWorkers' module text, hex; checked again before it runs ("" without LiveWorkers). */
   codeHash: string;
@@ -90,7 +92,16 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 export async function verifyDeploy(
   bytes: Uint8Array,
   previous: Deployed | undefined,
-  { fetcher, now = Date.now() }: { fetcher?: (url: string) => Promise<Response>; now?: number } = {},
+  {
+    fetcher,
+    now = Date.now(),
+    frontendOnly = false,
+  }: {
+    fetcher?: (url: string) => Promise<Response>;
+    now?: number;
+    /** Keep a build without a backend too: Mint's (cloud/mint.ts), which the cloud keeps to serve by hash. */
+    frontendOnly?: boolean;
+  } = {},
 ): Promise<DeployResult> {
   if (bytes.length > MAX_BUNDLE_BYTES) throw new DeployError("The bundle is over 32 MB.", "too-big", 413);
   let did: string;
@@ -119,7 +130,7 @@ export async function verifyDeploy(
   }
   const { manifest } = verified;
   if (manifest.backendError) throw new DeployError(manifest.backendError, "backend");
-  if (!manifest.backend && !manifest.server) throw new DeployError("This app declares no appos.actors or appos.server.", "no-backend");
+  if (!manifest.backend && !manifest.server && !frontendOnly) throw new DeployError("This app declares no appos.actors or appos.server.", "no-backend");
   const moduleText = (main: string) => {
     const file = readBundleFile(verified.inner, `/${main}`);
     if (!file) throw new DeployError(`The bundle has no ${main}.`, "backend");
@@ -150,7 +161,7 @@ export async function verifyDeploy(
       ...(manifest.storage ? { storage: true as const } : {}),
       ...(manifest.home ? { home: true as const } : {}),
       ...(manifest.embeddable ? { embeddable: manifest.embeddable } : {}),
-      ...(manifest.github ? { github: manifest.github } : {}),
+      ...(manifest.connections ? { connections: manifest.connections } : {}),
       network: manifest.network ?? "none",
       codeHash: liveWorkers ? await sha256Hex(liveWorkers.file) : "",
       deployedAt: now,

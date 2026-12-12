@@ -3,7 +3,7 @@
 // (SharedFile.tsx). The editor works on a pure document model (model/) whose every change is a batch of ops with its
 // inverse, so undo is a batch and a shared file sends the same batches.
 import "./styles.css";
-import { appos, CloudError } from "appos-client";
+import { appos, CloudError } from "@assistant-ui/appos";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App, Problem } from "./App";

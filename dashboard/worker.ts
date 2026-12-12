@@ -19,9 +19,11 @@ import { csp } from "./csp";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { isStoreMember, isStorePath } from "./store";
 import { isProgramFile, refusal } from "./members-only";
-import { COMMITTED_BUILD, bundleSrc, catalogFile, committedSrc, feedPath, servedFeed, topBuild, withUploads, type Feed, type Upload } from "./store-uploads";
+import { parseMintPath } from "../cloud/mint-core";
+import { appFileAt, bundleSrc, feedPath, uploadsFeed, type Upload } from "./store-uploads";
+import { Bundle } from "wbn";
+import { innerBundle } from "../src/lib/swbn/integrity";
 import { renewOnce, type RenewalStore } from "./renewal";
-import { sliceAnswer } from "./byte-range";
 import { parseGitAddress } from "../src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
 import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
@@ -43,21 +45,12 @@ interface Env {
   AUI_ISSUER?: string;
   /** The origin client's key (a secret the worker-key job writes). */
   AUI_ORIGIN_CLIENT_KEY?: string;
-  /** Tests: the local sandbox's app origins for the CSP (http://*.localhost:10072). */
-  APPOS_APPS_SRC?: string;
   /** More emails that see the App Store once verified, comma separated (a secret; dashboard/store.ts). */
   STORE_EXTRA_MEMBERS?: string;
   /** Set: only App Store members load the shell or use the signed-in cloud routes (dashboard/members-only.ts). */
   APPOS_MEMBERS_ONLY?: string;
   /** This Worker's own origin, when it isn't aui.json's: the origin client it signs in as (the app-os Worker). */
   APPOS_ORIGIN?: string;
-  /** Set: this address has no page and no signed-in cloud routes, for anyone; only what programs fetch (the old address). */
-  APPOS_PROGRAMS_ONLY?: string;
-  /**
-   * Where appOS's page is, for an address with none (APPOS_PROGRAMS_ONLY): the OAuth issuer's consent pages
-   * (/oauth/authorize, /oauth/device) are sent there, where the person is signed in.
-   */
-  APPOS_PAGE_ORIGIN?: string;
   /** Dynamic client registrations (POST /oauth/register) per client IP (an IPv6 /64) per minute, before the cloud. */
   REGISTER_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
@@ -75,7 +68,7 @@ function signInReady(env: Env) {
   return env.AUI_ENV !== "production" || Boolean(env.AUI_ORIGIN_CLIENT_KEY);
 }
 
-/** App origins (production; the test env names its local sandbox in APPOS_APPS_SRC). */
+/** App origins. */
 const APPS_SRC = "https://*.apps.auiusercontent.com";
 
 let auth: ReturnType<typeof createAuth> | undefined;
@@ -177,37 +170,31 @@ function withCookies(res: Response, cookies: string[]): Response {
   return out;
 }
 
-/** A catalog app's committed feed (public/apps/), or none. */
-async function committedFeed(env: Env, did: string, origin: string): Promise<Feed> {
-  const res = await env.ASSETS.fetch(new Request(new URL(feedPath(did)!, origin)));
-  // A missing file falls back to the SPA's index.html: no feed.
-  return res.ok && (res.headers.get("Content-Type") ?? "").includes("json") ? ((await res.json()) as Feed) : { versions: [] };
-}
-
 /**
- * A static file, with the App Store's uploaded builds (dashboard/store-uploads.ts): a catalog app's feed lists them
- * beside its committed builds, and its bundle path serves the newest build of either. When the cloud doesn't answer,
- * the committed files alone. A members-only app's feed lists every build by hash (servedFeed).
+ * An app's files under /apps/ from the App Store's uploads (dashboard/store-uploads.ts): its feed, its stable bundle
+ * (the newest build), each build's own file name, and its CLI from the newest build. Every other path is a static
+ * file (DID documents, icons, the catalog).
  */
 async function appFile(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url);
-  const file = request.method === "GET" ? catalogFile(pathname) : undefined;
-  if (!file) return staticFile(request, env);
-  const uploads = env.CLOUD?.storeFeed
-    ? await env.CLOUD.storeFeed(file.did).catch((e: unknown) => {
-        console.error("store feed", file.did, e instanceof Error ? e.message : String(e));
-        return [];
-      })
-    : [];
-  if (file.kind === "feed") {
-    if (uploads.length === 0 && !isStorePath(pathname)) return staticFile(request, env);
-    return Response.json(servedFeed(withUploads(await committedFeed(env, file.did, request.url), uploads, file.did), file.did, pathname));
+  const file = request.method === "GET" ? appFileAt(pathname) : undefined;
+  if (!file || (file.own && !(await isAsset(env, `/apps/${file.own}/did.json`, request.url)))) return env.ASSETS.fetch(request);
+  if (!env.CLOUD?.storeFeed) return NOT_FOUND();
+  let uploads: Upload[];
+  try {
+    uploads = await env.CLOUD.storeFeed(file.did);
+  } catch (e) {
+    console.error("store feed", file.did, e instanceof Error ? e.message : String(e));
+    return Response.json({ error: "cloud-error", message: "The App Store didn't answer. Try again." }, { status: 503, headers: { "Retry-After": "2" } });
   }
-  if (uploads.length === 0 || !env.CLOUD) return staticFile(request, env);
-  if (uploads[0]!.build <= topBuild(await committedFeed(env, file.did, request.url))) return staticFile(request, env);
+  if (file.kind === "feed") return uploads.length ? Response.json(uploadsFeed(uploads, file.did)) : NOT_FOUND();
+  const upload = file.kind === "build" ? uploads.find((u) => u.build === file.build) : uploads[0];
+  if (!upload) return NOT_FOUND();
+  // A build from before CLIs went into builds has none: the committed file, until the app's next publish.
+  if (file.kind === "cli") return (await cliFile(env, file.did, upload.hash, file.file, request.url)) ?? env.ASSETS.fetch(request);
   const range = request.headers.get("range");
-  const res = await env.CLOUD.fetch(new Request(new URL(bundleSrc(file.did, uploads[0]!.hash), request.url), range ? { headers: { range } } : {}));
-  if (!res.ok) return staticFile(request, env);
+  const res = await env.CLOUD.fetch(new Request(new URL(bundleSrc(file.did, upload.hash), request.url), range ? { headers: { range } } : {}));
+  if (!res.ok) return NOT_FOUND();
   const h = new Headers({ "Content-Type": "application/webbundle" });
   for (const name of ["content-length", "content-range", "accept-ranges", "access-control-allow-origin", "access-control-expose-headers"]) {
     const v = res.headers.get(name);
@@ -216,64 +203,23 @@ async function appFile(request: Request, env: Env): Promise<Response> {
   return new Response(res.body, { status: res.status, headers: h });
 }
 
-/**
- * A file from public/: a bundle (.swbn under /apps/) answers a Range request with the range, sliced here when the
- * assets don't, and any origin may read it (dashboard/byte-range.ts).
- */
-async function staticFile(request: Request, env: Env): Promise<Response> {
-  const res = await env.ASSETS.fetch(request);
-  const { pathname } = new URL(request.url);
-  if (request.method !== "GET" || !pathname.startsWith("/apps/") || !pathname.toLowerCase().endsWith(".swbn")) return res;
-  // A missing file falls back to the SPA's index.html: not a bundle, so no range of it either.
-  if ((res.headers.get("Content-Type") ?? "").startsWith("text/html")) return res;
-  return sliceAnswer(res, request.headers.get("range"));
+/** Whether public/ has this file: a missing one falls back to the SPA's index.html. */
+async function isAsset(env: Env, path: string, base: string): Promise<boolean> {
+  const res = await env.ASSETS.fetch(new Request(new URL(path, base)));
+  return res.ok && !(res.headers.get("Content-Type") ?? "").startsWith("text/html");
 }
 
-/**
- * GET /api/cloud/bundles/<did>/<hash> for a build committed to a catalog app's folder (public/apps/): its file, by
- * ranges, to any origin and with no sign-in, as the cloud answers the builds it keeps (docs/host-contract.md,
- * "Bundles by hash"). Undefined for any other build: the cloud answers it.
- *
- * This is how members-only apps' builds open by range (AUI-745; Simon: "yes apps should be public by hash"): their
- * feeds list them here (store-uploads.ts servedFeed), since their own folder answers only members and an app's
- * sandbox can't send the sign-in. Membership stays where it is: the catalog, the feeds, the apps' folders and any
- * sign-in an app needs as it runs are members-only. Only the signed bytes are public, to whoever has the hash.
- */
-async function committedBuild(request: Request, env: Env): Promise<Response | undefined> {
-  const url = new URL(request.url);
-  const m = request.method === "GET" ? /^\/api\/cloud\/bundles\/([^/]+)\/([0-9a-f]{128})$/.exec(url.pathname) : null;
-  if (!m) return undefined;
-  let did = "";
-  try {
-    did = decodeURIComponent(m[1]!);
-  } catch {
-    return undefined;
-  }
-  const feed = feedPath(did);
-  const src = feed && committedSrc(await committedFeed(env, did, url.origin), m[2]!);
-  if (!feed || !src) return undefined;
-  const res = await env.ASSETS.fetch(new Request(new URL(src, new URL(feed, url.origin))));
-  // A missing file falls back to the SPA's index.html: not this build.
-  if (!res.ok || (res.headers.get("Content-Type") ?? "").startsWith("text/html")) return undefined;
-  const out = await sliceAnswer(res, request.headers.get("range"));
-  out.headers.set("Content-Type", "application/webbundle");
-  // Not immutable: a committed build can be signed again (pnpm store:resign) with the same hash.
-  out.headers.set("Cache-Control", "no-cache");
-  return out;
-}
+const NOT_FOUND = () => new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 
-/** The old address's answer where the page was (APPOS_PROGRAMS_ONLY): nothing, and no word on where it went. */
-const NO_PAGE = () => new Response("Not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
-
-/**
- * The OAuth issuer's two consent pages at an address with no page (the old one, which is still the issuer): sent on to
- * appOS's page (APPOS_PAGE_ORIGIN) with their query, since an agent's client was sent here by the issuer's metadata.
- * Everything else that was the page stays NO_PAGE.
- */
-function consentPage(request: Request, env: Env): Response | undefined {
-  const url = new URL(request.url);
-  if (!env.APPOS_PAGE_ORIGIN || request.method !== "GET" || (url.pathname !== "/oauth/authorize" && url.pathname !== "/oauth/device")) return undefined;
-  return new Response(null, { status: 302, headers: { Location: `${env.APPOS_PAGE_ORIGIN}${url.pathname}${url.search}`, "Cache-Control": "no-store" } });
+/** An app's CLI (docs/appos-cli.md "An app's own CLI"): the file at `path` in its newest uploaded build, if it has one. */
+async function cliFile(env: Env, did: string, hash: string, path: string, base: string): Promise<Response | undefined> {
+  const res = await env.CLOUD!.fetch(new Request(new URL(bundleSrc(did, hash), base)));
+  if (!res.ok) return undefined;
+  const bundle = new Bundle(innerBundle(new Uint8Array(await res.arrayBuffer())));
+  const url = bundle.urls.find((u) => new URL(u, "https://bundle.invalid/").pathname === path);
+  const file = url && bundle.getResponse(url);
+  if (!file || file.status !== 200) return undefined;
+  return new Response(new Uint8Array(file.body), { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
 }
 
 /**
@@ -281,12 +227,11 @@ function consentPage(request: Request, env: Env): Response | undefined {
  * programs fetch is served to anyone, unless the path named no file and fell back to the shell's page.
  */
 async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-  if (!env.APPOS_MEMBERS_ONLY && !env.APPOS_PROGRAMS_ONLY) return appFile(request, env);
+  if (!env.APPOS_MEMBERS_ONLY) return appFile(request, env);
   if (isProgramFile(new URL(request.url).pathname)) {
     const res = await appFile(request, env);
     if (!(res.headers.get("Content-Type") ?? "").startsWith("text/html")) return res;
   }
-  if (env.APPOS_PROGRAMS_ONLY) return consentPage(request, env) ?? NO_PAGE();
   // Before the Worker has its key (a new Worker's first deploy), nobody is signed in.
   const { session, setCookies } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };
   const no = refusal(request, session, env.STORE_EXTRA_MEMBERS, isPageLoad(request));
@@ -295,8 +240,8 @@ async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response
 
 /**
  * POST /api/cloud/store/<DID>: a build for a catalog app (`curl --data-binary @<app>.swbn`). No session and no
- * cookies go along: the cloud checks the bundle's signature against the app's DID, and takes it only above the
- * newest build its committed feed lists, which goes along, and above the last upload.
+ * cookies go along: the cloud checks the bundle's signature against the app's DID, and takes it only above the last
+ * upload.
  */
 async function storeUpload(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
@@ -309,7 +254,7 @@ async function storeUpload(request: Request, env: Env): Promise<Response> {
     /* not a DID */
   }
   if (!feedPath(did)) return Response.json({ error: "not-in-store", message: "The App Store doesn't list this app." }, { status: 404 });
-  const headers = new Headers({ [COMMITTED_BUILD]: String(topBuild(await committedFeed(env, did, url.origin))) });
+  const headers = new Headers();
   const length = request.headers.get("content-length");
   if (length) headers.set("content-length", length);
   return env.CLOUD.fetch(new Request(new URL(`/api/cloud/store/${encodeURIComponent(did)}`, url.origin), { method: "POST", headers, body: request.body }));
@@ -417,6 +362,17 @@ async function hook(request: Request, env: Env): Promise<Response> {
 /** For the cloud, on a CLI's sign-in: with APPOS_MEMBERS_ONLY it lets only members through (cloud/auth.ts MEMBERS_ONLY). */
 const membersOnly = (env: Env): Record<string, string> => (env.APPOS_MEMBERS_ONLY ? { [MEMBERS_ONLY]: env.STORE_EXTRA_MEMBERS ?? "" } : {});
 
+/**
+ * Mint's public files (cloud/mint.ts): its apps' DID documents and feeds, and its stores' catalogs, at
+ * /mint/<store>[/<app>]/<file>. What programs fetch (the sandbox resolves the DIDs), so no sign-in and no members-only.
+ */
+async function mintFile(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response("Not found\n", { status: 404 });
+  if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
+  const url = new URL(request.url);
+  return env.CLOUD.fetch(new Request(new URL(`/api/cloud${url.pathname}`, url), { method: request.method }));
+}
+
 async function cli(request: Request, env: Env): Promise<Response> {
   const noStore = { "Cache-Control": "no-store" };
   const url = new URL(request.url);
@@ -436,7 +392,7 @@ async function cli(request: Request, env: Env): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   // The webhook relay's host side (cloud/relay.ts), the person's file tree (cloud/drive.ts), a file's address
   // ("File paths") and their workspace (cloud/workspace.ts): the owner's accounts token, as on the token route.
-  if (/^\/api\/cloud\/cli\/(relay|drive|path|workspace)(\/|$)/.test(url.pathname)) {
+  if (/^\/api\/cloud\/cli\/(relay|drive|path|workspace|mint)(\/|$)/.test(url.pathname)) {
     if (!auth?.startsWith("Bearer ")) return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
     const headers = new Headers({ Authorization: auth, ...membersOnly(env) });
     const type = h.get("content-type");
@@ -547,9 +503,7 @@ async function files(request: Request, env: Env): Promise<Response> {
     const v = request.headers.get(name);
     if (v) headers.set(name, v);
   }
-  // Local test runs name a client IP per test, so the creation limits can be tested.
-  const testIp = env.AUI_ENV === "test" ? request.headers.get("x-test-client-ip") : null;
-  headers.set("x-appos-client-ip", testIp ?? request.headers.get("cf-connecting-ip") ?? "unknown");
+  headers.set("x-appos-client-ip", request.headers.get("cf-connecting-ip") ?? "unknown");
   return env.CLOUD.fetch(new Request(url, { method: request.method, headers, body: write ? request.body : undefined }));
 }
 
@@ -596,8 +550,7 @@ async function oauth(request: Request, env: Env): Promise<Response> {
     const v = request.headers.get(name);
     if (v) headers.set(name, v);
   }
-  const testIp = env.AUI_ENV === "test" ? request.headers.get("x-test-client-ip") : null;
-  const ip = testIp ?? request.headers.get("cf-connecting-ip") ?? "unknown";
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
   headers.set("x-appos-client-ip", ip);
   // The cloud serves registration, tokens and revocation only with this (cloud/oauth-routes.ts OAUTH_FRONT).
   headers.set(OAUTH_FRONT, "1");
@@ -635,15 +588,13 @@ function clientMetadata(origin: string) {
 /**
  * The cloud worker's way to read store-only app folders (update feeds and
  * bundles), which answer 401 to the public. Only a service binding reaches a
- * named entrypoint, so this is never a public route. GET of store paths, and of the committed builds their feeds
- * list by hash, only.
+ * named entrypoint, so this is never a public route. GET of store paths, and of builds by hash (the cloud's own), only.
  */
 export class StoreFiles extends WorkerEntrypoint<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    // A committed build by hash: what a store-only app's feed lists (committedBuild).
-    if (request.method === "GET" && url.pathname.startsWith("/api/cloud/bundles/")) {
-      return (await committedBuild(new Request(url.href), this.env)) ?? new Response("Not found\n", { status: 404 });
+    if (request.method === "GET" && url.pathname.startsWith("/api/cloud/bundles/") && this.env.CLOUD) {
+      return this.env.CLOUD.fetch(new Request(url.href, { headers: request.headers }));
     }
     if (request.method !== "GET" || !isStorePath(url.pathname) || url.pathname.toLowerCase() === "/apps/catalog.json") {
       return new Response("Not found\n", { status: 404 });
@@ -676,7 +627,7 @@ export default {
     } else if (pathname.startsWith("/api/auth/")) {
       res = (await authRoute(request, env, ctx)) ?? new Response("Not found\n", { status: 404 });
     } else if (pathname === "/api/cloud/share" || pathname.startsWith("/api/cloud/share/")) {
-      res = env.APPOS_PROGRAMS_ONLY ? NO_PAGE() : await share(request, env, ctx);
+      res = await share(request, env, ctx);
       if (res.status === 101) return res;
     } else if (pathname === "/api/cloud/cli" || pathname.startsWith("/api/cloud/cli/")) {
       res = await cli(request, env);
@@ -691,10 +642,7 @@ export default {
       res = await files(request, env);
       if (res.status === 101) return res;
     } else if (pathname.startsWith("/api/cloud/")) {
-      // Bundles stay (hosts and publish scripts read them); the rest is the page's own.
-      res =
-        (await committedBuild(request, env)) ??
-        (env.APPOS_PROGRAMS_ONLY && !pathname.startsWith("/api/cloud/bundles/") ? NO_PAGE() : await cloud(request, env, ctx));
+      res = await cloud(request, env, ctx);
     } else if (pathname.startsWith("/api/")) {
       res = new Response("Not found\n", { status: 404 });
     } else if (Object.hasOwn(OAUTH_PUBLIC, pathname) || (pathname.startsWith(RESOURCE_METADATA) && pathname.length > RESOURCE_METADATA.length)) {
@@ -712,6 +660,9 @@ export default {
       res = signInReady(env)
         ? await storeFile(request, env, ctx)
         : Response.json({ error: "sign-in-not-configured" }, { status: 503 });
+    } else if (parseMintPath(pathname)) {
+      // Before files' addresses: "mint" is a reserved handle (src/lib/handles.ts), so no file is at these paths.
+      res = await mintFile(request, env);
     } else if (parseGitAddress(pathname) || (parseResourcePath(pathname, "") && !isPageLoad(request))) {
       res = await address(request, env);
       if (res.status === 101) return res;
@@ -734,7 +685,7 @@ export default {
       // the same on an agent's answers; the shell's page CSP would let scripts from 'self' run).
       h.set("Content-Security-Policy", "sandbox; default-src 'none'");
     } else if ((h.get("Content-Type") ?? "").startsWith("text/html")) {
-      h.set("Content-Security-Policy", csp(env.APPOS_APPS_SRC ?? APPS_SRC, issuerOf(env)));
+      h.set("Content-Security-Policy", csp(APPS_SRC, issuerOf(env)));
       h.set("Cache-Control", "no-cache");
     } else if (pathname === "/sw.js" || pathname === "/manifest.webmanifest") {
       // The PWA's service worker and manifest: always checked for updates.
@@ -743,13 +694,13 @@ export default {
       // Per person: never shared by a cache, never readable by other sites.
       h.set("Cache-Control", "private, no-cache");
       h.set("Vary", "Cookie");
-      // Members' files: no other site reads them (staticFile opens bundles to every origin).
+      // Members' files: no other site reads them (the cloud opens bundles to every origin).
       for (const name of ["Access-Control-Allow-Origin", "Access-Control-Expose-Headers"]) h.delete(name);
       if (pathname.endsWith(".swbn") && res.ok) h.set("Content-Type", "application/webbundle");
     } else if (pathname.startsWith("/apps/")) {
-      // Published app feeds (public/apps/: the Docs app). Signed files, so
-      // any dashboard may fetch them; always revalidated, so a push to main
-      // is the release.
+      // Published apps' feeds, builds and DID documents (appFile). Signed
+      // files, so any dashboard may fetch them; always revalidated, so an
+      // upload is the release.
       h.set("Cache-Control", "no-cache");
       h.set("Access-Control-Allow-Origin", "*");
       if (pathname.endsWith(".swbn")) h.set("Content-Type", "application/webbundle");

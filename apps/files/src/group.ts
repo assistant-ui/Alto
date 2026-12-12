@@ -1,7 +1,7 @@
 // What the Files app shows, from appos.files.all(): the hosts (this device first, then the appOS cloud and each
 // saved host, in the shell's order; empty ones too, so the user sees every place their data could be), and in a
 // host, one folder's folders and files. The files are the host's: their names and folders are what the host keeps.
-import type { FileIndex, IndexedFile, IndexedFolder } from "appos-client";
+import type { FileIndex, IndexedFile, IndexedFolder } from "@assistant-ui/appos";
 
 export interface HostTile {
   id: string;

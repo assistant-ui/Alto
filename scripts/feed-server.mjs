@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A tiny static server for a local update feed (updates.json and .swbn
-// files), e.g. the docs feed from `pnpm docs:publish --local`.
+// files), e.g. the docs feed from `pnpm app publish docs --local`.
 //
 //   node scripts/feed-server.mjs [dir] [--port 10061] [--host 127.0.0.1]
 //

@@ -9,7 +9,7 @@
     "./client": "./src/client.ts"
   },
   "dependencies": {
-    "appos-client": "workspace:*"
+    "@assistant-ui/appos": "workspace:*"
   },
   "peerDependencies": {
     "statewire": "0.33.1"

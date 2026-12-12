@@ -1,6 +1,6 @@
 // Types of the appOS host kit (host/kit.ts, built by `pnpm host:kit`).
-// Kept by hand next to the source; tests/unit/host-kit.test.ts checks that
-// every name here is exported by the built module and the other way round.
+// Kept by hand next to the source (TypeScript 7 can't emit one file); the end
+// of host/kit.ts holds it to the module at `pnpm typecheck`.
 
 // --- Identity (src/lib/swbn/identity.ts)
 export declare function didKeyFor(raw: Uint8Array): string;
@@ -27,7 +27,7 @@ export interface VerifiedIdentity {
 export interface OpenWebInfo {
   maxBody: number;
 }
-/** What verifyDeploy makes of a bundle (cloud/deploy.ts Deployed; tests/unit/host-kit.test.ts checks they match). */
+/** What verifyDeploy makes of a bundle (cloud/deploy.ts Deployed; keep them matching). */
 export interface Deployed {
   did: string;
   label: string;
@@ -54,7 +54,12 @@ export interface Deployed {
   home?: true;
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
   embeddable?: string[];
-  /** appos.github: the user's GitHub through env.appos.github, with these scopes. A host without the service ignores it. */
+  /**
+   * appos.connections: the person's accounts at other services through env.appos.connections (their GitHub with these
+   * scopes; servers they choose). A host without the service ignores it.
+   */
+  connections?: { github?: { scopes: ("read" | "write")[] }; custom?: true };
+  /** A build deployed before appos.connections kept its GitHub declaration here. */
   github?: { scopes: ("read" | "write")[] };
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;

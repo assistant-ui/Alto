@@ -1,13 +1,9 @@
 node_modules
 dist
-dist-e2e
-test-results
-playwright-report
 *.log
 .DS_Store
 .wrangler
 .appos-token
-dist-cloud-e2e
 dist-host
 # A backend package's copy that aui-build builds in (apps/static-app.vite.ts), if a build stopped before removing it.
 .aui-build-*

@@ -382,11 +382,6 @@ export const sha256B64 = async (s: string) => toBase64Url(new Uint8Array(await c
 
 /** A code_challenge as RFC 7636 makes them: 43 to 128 characters of [A-Za-z0-9-._~]. S256's is always 43. */
 export const isChallenge = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{43}$/.test(v);
-export const isVerifier = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9._~-]{43,128}$/.test(v);
-
-export async function pkceOk(verifier: unknown, challenge: string): Promise<boolean> {
-  return isVerifier(verifier) && timingSafeEqual(await sha256B64(verifier), challenge);
-}
 
 export function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;

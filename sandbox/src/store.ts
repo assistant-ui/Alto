@@ -237,6 +237,57 @@ export async function readMeta(
   return meta?.identity && meta.bundleHash ? meta : undefined;
 }
 
+/**
+ * On a nested origin (frame-policy.ts), the origin of the parent it was made for: its label is labelIn(the app's id,
+ * this parent), so a changed record only makes the app's files unservable (sw.ts). The app learns nothing from it:
+ * every message its parent sends it carries the same origin.
+ */
+const NESTED_KEY = "nested";
+
+export async function readNested(db: IDBDatabase): Promise<string | undefined> {
+  const parent = await req(db.transaction(META).objectStore(META).get(NESTED_KEY));
+  return typeof parent === "string" && parent ? parent : undefined;
+}
+
+export async function writeNested(db: IDBDatabase, parent: string): Promise<void> {
+  const tx = db.transaction(META, "readwrite");
+  tx.objectStore(META).put(parent, NESTED_KEY);
+  return done(tx);
+}
+
+/**
+ * On a salted origin (labelSalted, src/lib/origins.ts), the app id the boot page checked this origin's label against
+ * with the salt in its fragment. The salt itself is never kept on an app's origin, where the app could read it: the
+ * service worker serves the stored app only when its id is this one (sw.ts). An app that changes the record only
+ * changes what its own origin serves.
+ */
+const BOUND_KEY = "bound";
+
+export async function readBound(db: IDBDatabase): Promise<string | undefined> {
+  const id = await req(db.transaction(META).objectStore(META).get(BOUND_KEY));
+  return typeof id === "string" && id ? id : undefined;
+}
+
+export async function writeBound(db: IDBDatabase, id: string): Promise<void> {
+  const tx = db.transaction(META, "readwrite");
+  tx.objectStore(META).put(id, BOUND_KEY);
+  return done(tx);
+}
+
+/** On the shell's keep origin (KEEP_LABEL in config.ts): the salt of the appOS install that framed it, kept in case appOS loses its own copy. */
+const SALT_KEY = "salt";
+
+export async function readKeptSalt(db: IDBDatabase): Promise<string | undefined> {
+  const salt = await req(db.transaction(META).objectStore(META).get(SALT_KEY));
+  return typeof salt === "string" && salt ? salt : undefined;
+}
+
+export async function writeKeptSalt(db: IDBDatabase, salt: string): Promise<void> {
+  const tx = db.transaction(META, "readwrite");
+  tx.objectStore(META).put(salt, SALT_KEY);
+  return done(tx);
+}
+
 /** Updates the stored identity (after a re-check), keeping the bundle (or range head). */
 export async function writeIdentity(db: IDBDatabase, identity: VerifiedIdentity): Promise<void> {
   const tx = db.transaction(META, "readwrite");

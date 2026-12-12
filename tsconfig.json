@@ -26,10 +26,7 @@
     "apps/*/backend",
     "apps/*/vite.config.ts",
     "scripts",
-    "tests",
-    "vite.config.ts",
-    "vitest.config.ts",
-    "playwright.config.ts"
+    "vite.config.ts"
   ],
   "exclude": ["apps/riff", "packages/appos-cli"]
 }

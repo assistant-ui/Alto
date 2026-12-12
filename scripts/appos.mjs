@@ -10,13 +10,14 @@
 //   appos dev <dir> [--name <slot>] [--url <appos>] [--token <t>] [--no-build] [--no-open]
 //   appos sign <dir|file.wbn> --key <keyfile> [--did <did>] [--out <file.swbn>] [--no-build]
 //   appos pack <dir> [--out <file.wbn>] [--no-build]
-//              an unsigned .wbn, for a site that embeds it (appos-host)
+//              an unsigned .wbn, for a site that embeds it (@assistant-ui/appos)
 //   appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]
 //                 [--keep <n>] [--force] [--no-build]
 //   appos prune <dir|feed.json> --keep <n>
 //   appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]
 //   appos keygen [<keyfile>] [--did did:web:<host>[:path]]
 //   appos origin <did> [--sandbox <origin template>]
+//                 the app's origin in a site that embeds it (appOS salts its own: App info shows it)
 //   appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard url>]
 //                 the server env (not NEXT_PUBLIC_*) of a Next.js app's .env files, for
 //                 its server Worker in the appOS cloud; signed with the app's key, never bundled
@@ -66,7 +67,7 @@ function usage(code = 1) {
       "  appos resign <file.swbn> --key <keyfile> [--out <file.swbn>]\n" +
       "             sign a published bundle again with the key that signed it, adding its signed file list\n" +
       "  appos pack <dir> [--out <file.wbn>] [--no-build]\n" +
-      "             an unsigned .wbn, for a site that embeds it (appos-host)\n" +
+      "             an unsigned .wbn, for a site that embeds it (@assistant-ui/appos)\n" +
       "  appos publish <dir> --key <keyfile> [--did <did>] --out <dir> [--channel <name>] [--feed <file>]\n" +
       "                [--keep <n>] [--force] [--no-build]\n" +
       "  appos prune <dir|feed.json> --keep <n>\n" +
@@ -74,6 +75,7 @@ function usage(code = 1) {
       "  appos promote <dir> --from <channel|feed.json> --to <channel|feed.json> [--build <n>]\n" +
       "  appos keygen [<keyfile>] [--did did:web:<host>[:path]]\n" +
       "  appos origin <did>\n" +
+      "             the app's origin in a site that embeds it; in appOS, App info shows the app's origin there\n" +
       "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
       "             the app server's env (not NEXT_PUBLIC_*), for its server Worker in the appOS cloud\n" +
       "  appos git-setup [<appOS origin>]\n" +
@@ -142,10 +144,10 @@ function isNext(dir, pkg) {
   return ["next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs"].some((f) => existsSync(join(dir, f))) || !!(pkg?.dependencies?.next ?? pkg?.devDependencies?.next);
 }
 
-/** appos-host's Next.js adapter, built from its source first, so it is never out of date. */
+/** @assistant-ui/appos's Next.js adapter, built from its source first, so it is never out of date. */
 function nextAdapter() {
-  run("pnpm", ["host:build"], resolve(here, ".."));
-  return resolve(here, "../packages/appos-host/dist/next.js");
+  run("pnpm", ["client:build"], resolve(here, ".."));
+  return resolve(here, "../packages/appos-client/dist/next.js");
 }
 
 function build(dir) {
@@ -179,15 +181,18 @@ function build(dir) {
   if (config && existsSync(vite)) run(process.execPath, [vite, "build", "--config", config, "--logLevel", "warn"], dir);
 }
 
+/** Where a build writes the app: Next's adapter, the appos() Vite plugin (which packs it into dist/), or the usual folders. */
+const BUILT = [".next/appos", "node_modules/.appos/dist", "dist", "build", "out"];
+
 function appRoot(dir) {
-  for (const sub of [".next/appos", "dist", "build", "out"]) {
+  for (const sub of BUILT) {
     if (existsSync(join(dir, sub, "index.html"))) return join(dir, sub);
   }
   if (existsSync(join(dir, "index.html"))) return dir;
-  die(`No index.html in ${dir} (or its .next/appos/, dist/, build/, out/).`);
+  die(`No index.html in ${dir} (or its ${BUILT.map((d) => `${d}/`).join(", ")}).`);
 }
 
-/** The web app manifest of a built folder, parsed, if it has one. */
+/** The web app manifest a built folder's index.html links, parsed, if it links one. */
 function manifestJson(root) {
   const html = existsSync(join(root, "index.html")) ? readFileSync(join(root, "index.html"), "utf8") : "";
   const files = [];
@@ -198,7 +203,6 @@ function manifestJson(root) {
       files.push(join(root, href.replace(/^\/+/, "").split(/[?#]/)[0]));
     }
   }
-  files.push(join(root, "manifest.webmanifest"), join(root, "manifest.json"));
   for (const f of files) {
     if (!existsSync(f)) continue;
     try {
@@ -219,15 +223,8 @@ function manifestDid(root) {
 }
 
 function slotFor(dir, root) {
-  for (const f of ["manifest.webmanifest", "manifest.json"]) {
-    const p = join(root, f);
-    if (!existsSync(p)) continue;
-    try {
-      const m = JSON.parse(readFileSync(p, "utf8"));
-      if (m.short_name || m.name) return String(m.short_name || m.name);
-    } catch {}
-  }
-  return basename(dir);
+  const m = manifestJson(root)?.json;
+  return m?.short_name || m?.name ? String(m.short_name || m.name) : basename(dir);
 }
 
 // --- Signed Web Bundles: src/lib/swbn/integrity.ts writes and reads them, identity.ts and keys.ts name their DIDs
@@ -257,7 +254,7 @@ function writeKey(file) {
 /**
  * Signs a .wbn into a .swbn as `id` with the app's signBundle (src/lib/swbn/integrity.ts), so it carries the signed file
  * list (range.ts) and also loads from any static host that answers Range requests. APPOS_NO_FILE_LIST leaves the list
- * out: the same bytes as wbn-sign (tests/unit/cli.test.ts).
+ * out: the same bytes as wbn-sign.
  */
 async function signBundle(wbn, privateKey, id) {
   if (!isWebBundle(wbn)) die("Not a Web Bundle (.wbn).");
@@ -520,9 +517,11 @@ function keepCount(value) {
  * `"pinned": true` (set by hand, for a build something still needs from
  * this folder), and deletes the bundles of the entries it drops, unless a
  * feed in the same folder still lists them (promote shares bundles across
- * channels). Only bundles in the feed's own folder are deleted; installed
- * copies and the appOS cloud hold their own copies by hash, and clients only
- * ever take a build above the one they run.
+ * channels). Only bundles in the feed's own folder are deleted. Clients only
+ * ever take a build above the one they run, but an app its host serves
+ * (src/lib/hosted.ts) reads its build's file by range: a session open as a
+ * new build lands, or an app whose updates are ask or off, can't read what it
+ * hadn't cached once its build's file is gone. The publish scripts keep 2.
  */
 function pruneFeeds(files, keep) {
   const removed = [];
@@ -687,6 +686,8 @@ async function origin(did, opts) {
   if (!parseDid(did)) die(`"${did}" is not a supported DID (did:key, did:web or did:plc).`);
   const template = opts.sandbox ?? process.env.VITE_APPOS_SANDBOX_ORIGIN ?? "https://{key}.apps.auiusercontent.com";
   console.log(template.replace("{key}", await labelForId(did)));
+  // appOS opens each app on its own salted origin per install (src/lib/origins.ts): only that appOS knows it.
+  console.error("That is the app's origin in a site that embeds it. In appOS, each install runs it on an origin of its own: App info shows it.");
 }
 
 /** Uploads a bundle to appOS's relay. Returns the HTTP status and its JSON. */
@@ -908,7 +909,7 @@ async function secrets(target, opts) {
   const dir = resolve(process.env.INIT_CWD ?? process.cwd(), target);
   const values = serverEnv(dir, opts.env && resolve(dir, opts.env));
   const key = readKey(resolve(opts.key));
-  const built = [".next/appos", "dist", "build", "out"].map((d) => join(dir, d)).find((d) => existsSync(join(d, "index.html")));
+  const built = BUILT.map((d) => join(dir, d)).find((d) => existsSync(join(d, "index.html")));
   const did = resolveDid(opts.did ?? opts.id, key, built ? manifestDid(built) : undefined);
   const payload = Buffer.from(JSON.stringify({ type: "appos-secrets", did, iat: Date.now(), secrets: values }));
   const b64 = (b) => Buffer.from(b).toString("base64url");

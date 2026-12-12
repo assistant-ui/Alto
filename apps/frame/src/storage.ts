@@ -1,7 +1,7 @@
 // One design = one appOS live file. A local file's document is one JSON record in this origin's IndexedDB, keyed by the
 // live file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does). A
 // cloud file's document is its LiveWorker's (SharedFile.tsx), and only its viewport is kept here, beside it.
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const DB = "frame";
 const STORE = "docs";

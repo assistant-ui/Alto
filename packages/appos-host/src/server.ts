@@ -1,10 +1,10 @@
-// appos-host/server: the host backend's end of aiGateway(), and readErrorReports for the end of the embed's
+// @assistant-ui/appos-host/server: the host backend's end of aiGateway(), and readErrorReports for the end of the embed's
 // forwardErrors. aiResponse takes the JSON
 // body the embed posts ({ model?, options }), calls the host's model and
 // streams NDJSON back. Web Request/Response types, so it runs in Node,
 // Workers, Deno or Bun; rate limiting and auth stay the host's.
 //
-//   import { aiResponse, aiErrorResponse } from "appos-host/server";
+//   import { aiResponse, aiErrorResponse } from "@assistant-ui/appos-host/server";
 //   import { createAnthropic } from "@ai-sdk/anthropic";
 //   const anthropic = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 //   return aiResponse(await request.json(), { model: () => anthropic("claude-haiku-5-5"), signal: request.signal });

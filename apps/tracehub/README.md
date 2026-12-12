@@ -1,0 +1,27 @@
+# TraceHub
+
+`apps/tracehub` (did:web:appos.assistant-ui.workers.dev:apps:tracehub, DID document
+`public/apps/tracehub/did.json`) is a TraceHub host of your own: each file is one host, and a person's home file,
+`…/<handle>/TraceHub`, is the address `tracehub setup` asks for. The tracehub CLI signs in to that file through
+appOS's OAuth (its client document is `https://tracehub.aui.dev/cli/appos-client.json`) and uploads, retracts and
+reads at the file's address with the hosted API's own routes (`backend/index.ts`): `PUT
+/repos/<owner>/<repo>/traces/<id>/sessions/<name>` (gzipped: appOS takes 1 MB a request), `PUT
+…/commits/<sha>/traces/<id>`, `DELETE …/traces/<id>`, and `GET /t/…` and `/c/…` with `.json`.
+
+- **Who:** as on tracehub.aui.dev, a repository's traces are for people with write, maintain or admin access to it on
+  GitHub (`backend/access.ts`), asked as each caller through appOS's GitHub (`appos.github` in the manifest), among
+  the people the file is shared with; only who uploaded a session replaces or retracts it. The page has appOS connect
+  GitHub and ask for it once. Without a GitHub App there are no pull request pages, checks or attached context.
+- **The CLI:** the app serves the tracehub CLI (`appos.cli`, docs/appos-cli.md "An app's own CLI") at
+  `https://appos.assistant-ui.workers.dev/apps/tracehub/tracehub.mjs`, and the page shows the line that installs it
+  and runs `tracehub setup --host <the file's address>`. `cli/vite.config.ts` builds it into one file from
+  assistant-ui/tracehub's src/ at the commit `upstream/` is copied from (it needs that checkout, `TRACEHUB_REPO`,
+  default `~/code/tracehub`), with `TRACEHUB_BUNDLE` naming its version and that URL: its Git hooks run the file, and
+  `tracehub upgrade` downloads it again from the app, never from npm. It keeps the sign-in above (the browser, once).
+- **TraceHub's own code:** the trace format, redaction, storage and pages are copies from assistant-ui/tracehub in
+  `apps/tracehub/upstream/` (`pnpm tracehub:sync [<commit>]`; change them there). Storage runs on the file's SQLite
+  (gzipped, in 1 MB parts) and redacts on write and read as the hosted Worker does. A trace shows in TraceHub's own
+  page, rendered here and shown in a sandboxed frame without the app's origin.
+- Install: `https://appos.assistant-ui.workers.dev/?install=/apps/tracehub/tracehub.swbn`, or Get in the App Store.
+  Release: `pnpm app publish tracehub` signs the next build, with the CLI in it, with
+  `~/.config/appos/keys/appos-tracehub.pem` and uploads it to the App Store.

@@ -2,7 +2,7 @@
 // Statewire, and only the viewport stays on this device. The editor is the local one with the sync hooked in (sync.ts):
 // its batches go out as `apply` commands, and the shared nodes, with its own unanswered batches on top, come back
 // through editor.receive. Where this person points and what they selected go out as `presence`.
-import type { LiveWorker } from "appos-client";
+import type { LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStatewire } from "statewire";

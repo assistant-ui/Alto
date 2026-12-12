@@ -21,8 +21,8 @@ cpSync(dist, app, { recursive: true, dereference: true });
 const html = readFileSync(join(app, "index.html"), "utf8");
 const tag = (html.match(/<link\b[^>]*>/gi) ?? []).find((t) => /\brel\s*=\s*["']?manifest\b/i.test(t));
 const href = tag && /\bhref\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1];
-const manifestPath = href && !/^[a-z]+:/i.test(href) ? resolve(app, `.${href.startsWith("/") ? "" : "/"}${href.replace(/[?#].*$/, "")}`) : join(app, "manifest.json");
-if (!manifestPath.startsWith(`${app}/`) || !existsSync(manifestPath)) fail("The built app has no web app manifest (a <link rel=\"manifest\"> in index.html, or manifest.json).");
+const manifestPath = href && !/^[a-z]+:/i.test(href) ? resolve(app, `.${href.startsWith("/") ? "" : "/"}${href.replace(/[?#].*$/, "")}`) : undefined;
+if (!manifestPath?.startsWith(`${app}/`) || !existsSync(manifestPath)) fail("The built app has no web app manifest (a <link rel=\"manifest\"> in index.html).");
 let manifest;
 try {
   manifest = JSON.parse(readFileSync(manifestPath, "utf8"));

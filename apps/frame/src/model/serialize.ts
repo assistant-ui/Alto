@@ -10,10 +10,12 @@ const color = z.string().regex(/^#[0-9a-f]{6}$/i);
 const fill = z.object({ color, opacity: unit });
 const stroke = z.object({ color, opacity: unit, width: size });
 const vec = z.object({ x: finite, y: finite });
+// newId()'s ids only: nodes are keys of a plain object, where an id like "__proto__" would replace its prototype.
+const nodeId = z.string().regex(/^[0-9a-z]{16}$/);
 
 const base = {
-  id: z.string().min(1),
-  parentId: z.string().min(1).nullable(),
+  id: nodeId,
+  parentId: nodeId.nullable(),
   index: z.string().min(1),
   name: z.string(),
   x: finite,
@@ -61,8 +63,8 @@ const propsSchema = z.strictObject({ ...painted, ...frameProps, ...pathProps, ..
 
 const opSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("create"), node: nodeSchema }),
-  z.object({ type: z.literal("delete"), id: z.string().min(1) }),
-  z.object({ type: z.literal("set"), id: z.string().min(1), props: propsSchema }),
+  z.object({ type: z.literal("delete"), id: nodeId }),
+  z.object({ type: z.literal("set"), id: nodeId, props: propsSchema }),
 ]);
 
 const viewportSchema = z.object({ x: finite, y: finite, zoom: z.number().positive() });

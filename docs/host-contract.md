@@ -310,7 +310,23 @@ notification surface for its person (nomOS: its stream and its app's notificatio
 may interrupt). The API, the limit (30 an hour per LiveWorker) and "best effort, never an error the app must
 handle" are the same. A host with no surface yet still accepts and keeps them.
 
-## 6. A LiveWorker the host provides itself
+## 6. Connections
+
+`env.appos.connections` (and `env.appos.github`, its `"github"` connection) is the cloud's alone today
+(docs/backend.md, "Connections"): the person's accounts at other services, with each credential held by the host and
+added to an app's request on the way out, only to the connection's own server.
+
+- A host without it passes a platform with no `connections` method, and the platform module then gives
+  `env.appos.connections` and `env.appos.github` as `undefined`. An app checks for that before it uses either.
+- The deploy record carries what the manifest declares (`connections`; a build kept before has `github` alone,
+  read with `connectionsOf`). A host without the service ignores it, and its shell answers an app page's
+  `appos:connections` and `appos:github` messages with `not-declared` or `not-connected`.
+- A host that adds it keeps the cloud's rules: a credential joins a request in one place, which refuses every host
+  but the connection's own; no call returns one; a provider's connection is used only as the person a request comes
+  from, a custom one only by the app and file it was added for; removing one ends it at once.
+- Switchboard is the app that depends on it: on a host without connections its connections read as not connected.
+
+## 7. A LiveWorker the host provides itself
 
 A host may answer for a LiveWorker id with code of its own instead of a bundle's (nomOS's `Board-main`, its own
 board, is one). That is outside this contract: such an entry need not offer any of it, and the app treats it
@@ -320,18 +336,14 @@ LiveWorker of the app on the host, play the export into it (`POST /api/board/imp
 new LiveWorker as the app's home file and stop answering for the old id. Until that is done the host-provided
 entry stays as it is.
 
-## 7. Proving it
+## 8. Proving it
 
-A host passes when these run unchanged against it, given only its origin and a way to sign a test person in:
+A host passes when an app's own end-to-end run passes unchanged against it, given only its origin and a way to sign a
+test person in (the Board's `apps/board/scripts/e2e-cloud.mjs` in assistant-ui/board, and its CLI's `cloud-check.sh`).
 
-1. `tests/cloud/platform.spec.ts`: profiles, CLI sign-in, a schedule that fails and is retried, webhooks.
-2. `tests/unit/host-runtime.test.ts`: the shared schedules and the single-account provider.
-3. An app's own end-to-end run (the Board's `apps/board/scripts/e2e-cloud.mjs` in assistant-ui/board, and its
-   CLI's `cloud-check.sh`).
+## 9. The shell and an app's page
 
-## 8. The shell and an app's page
-
-The page that frames an app is its shell: appOS, a site with `appos-host`, or a host's own page that plays the
+The page that frames an app is its shell: appOS, a site with `@assistant-ui/appos-host`, or a host's own page that plays the
 shell. The two talk over `postMessage`, each checking the other's origin and source. The boot protocol is in
 `sandbox/src/boot.ts` (`appos:open { hash, path? }` lands the app on `path`), the sandbox's script at the top of
 every app page in `sandbox/src/inject.ts` (`appos:location`), and the app's side in
@@ -345,7 +357,7 @@ behave as before.
 |---|---|---|---|
 | `appos:navigate` | shell → app page | `{ type: "appos:navigate", path }` | Go to `path` after boot. The sandbox's script does it for every app: `history.pushState(null, "", path)`, then a `popstate` event, so the app's router follows as it does for back and forward. The page reports its location once (`appos:location`, from the `popstate`). `path` is a path on the app's origin as `sandbox/src/app-path.ts` checks it, the one check the boot page, this script and appOS's URL share: it starts with `/`, parses to no other origin (not `//host` or `/\host`), is not under `/__appos/`, and is at most 2,048 characters once normalized. Anything else is ignored without an answer. When the page is already there (same path and query, and the same hash or none given) nothing happens, so an app that handles the message itself with the same meaning moves once. No reply. |
 | `appos:badge` | app page → shell | `{ type: "appos:badge", count }`, `count` a whole number ≥ 0 | A count for the shell to show on the app's tile or tab (unread items); `0` clears it. The SDK sends it with `appos.setBadge(count)` (a `RangeError` for anything but a whole number ≥ 0). No reply. A shell may show it or ignore it; appOS takes it and shows nothing yet. |
-| `appos:error-report` | app page → shell | `{ type: "appos:error-report", report }`, `report` a plain object with a string `code` | An error the app's page reports so its shell can file it: the Board page sends one for each error the person was shown and each uncaught error, rejection and render error, deduplicated in the page (board-ui `page-errors.ts` has the report's fields; it carries codes, never what people typed). No reply. The shell decides where it goes: nomOS files it into its error list; appOS files it with the host of the file the app has open, or with appOS cloud's log for a file in the cloud or none (section 3, "Error reports"); a site that embeds the app with appos-host POSTs it to its `forwardErrors` URL, batched the same way (packages/appos-host/GUIDE.md, "Error reports"). The sandbox's script sends one for every app: `code` `uncaught`, `rejection` or `resource` (a resource that failed to load), `message` and `route` as there, once per code and message per page, and at most 20 a page. An app sends its own, for an error it caught and showed, with appos-client's `appos.reportError(code, error)`. |
+| `appos:error-report` | app page → shell | `{ type: "appos:error-report", report }`, `report` a plain object with a string `code` | An error the app's page reports so its shell can file it: the Board page sends one for each error the person was shown and each uncaught error, rejection and render error, deduplicated in the page (board-ui `page-errors.ts` has the report's fields; it carries codes, never what people typed). No reply. The shell decides where it goes: nomOS files it into its error list; appOS files it with the host of the file the app has open, or with appOS cloud's log for a file in the cloud or none (section 3, "Error reports"); a site that embeds the app with @assistant-ui/appos-host POSTs it to its `forwardErrors` URL, batched the same way (packages/appos-host/GUIDE.md, "Error reports"). The sandbox's script sends one for every app: `code` `uncaught`, `rejection` or `resource` (a resource that failed to load), `message` and `route` as there, once per code and message per page, and at most 20 a page. An app sends its own, for an error it caught and showed, with appos-client's `appos.reportError(code, error)`. |
 | `appos:key` | app page → shell | `{ type: "appos:key", key, code, meta, ctrl, alt, shift }`: `key` and `code` as the `KeyboardEvent` has them, the rest booleans | A key with ⌘ or Ctrl held that the app didn't take, so the shell can act on its own shortcuts (back, forward, its menus) while focus is in the app. The sandbox's script sends it for every app: a trusted `keydown` with `metaKey` or `ctrlKey`, still not `defaultPrevented` once the app's own handlers ran (it looks a task later). Never plain typing: not for a key without ⌘ or Ctrl (⌥ alone types characters on a Mac), AltGr, a modifier on its own, a key repeat, or a key during composition. An app that handles a shortcut calls `preventDefault()` and the shell hears nothing. No reply. A shell may act on it or ignore it; appOS ignores it. |
 | `appos:keep` | app page → shell | `{ type: "appos:keep", key, value }`: `key` 1–256 characters without control characters; `value` a string, a `Blob`, or `null` | Keep `value` under `key` for this app, on this device, or drop it (`null`). An app runs on its own origin, another site than its shell, and WebKit (Safari, every iOS web view) keeps a cross-site frame's `localStorage` and IndexedDB in memory only: a reload finds them, a restart of Safari or of the app doesn't. The shell's page is first-party, so what it keeps lasts. The app tells it what must survive (the Board: its replies on their way, the files they wait to upload, its draft, its view's choices). The shell keeps it per app and sends it nowhere. A string up to 1M characters, a `Blob` up to 10 MB (50 MB of them per app), up to 500 keys: past a limit nothing is kept, and the value kept before under that key is dropped, so an older copy never comes back in its place. Messages are handled in the order they came. No reply. appOS keeps it in its own IndexedDB (`src/lib/kept.ts`) and forgets it with the app's data; nomOS's dashboard keeps it with its other device copies, which signing out clears. |
 | `appos:keep-ask` | app page → shell | `{ type: "appos:keep-ask", id, keys? }` | What the shell kept for this app: `{ values }`, every string (no `keys`), or the values of up to 50 `keys`, `Blob`s too. Answered after every `appos:keep` sent before it. A shell that can't keep anything on this device answers an error; one that doesn't know the message never answers, and the app keeps nothing with it. The app asks as it starts, sends nothing before the answer, and takes a value back only where its own storage had none. |

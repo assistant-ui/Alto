@@ -1,14 +1,6 @@
+# Rotates the dashboard Workers' (appos, app-os) accounts origin-client key monthly (scripts/worker-key.mjs).
 name: Worker key
 
-# The dashboard's Workers, appos (https://appos.assistant-ui.workers.dev) and
-# app-os (https://app-os.assistant-ui.workers.dev, where the page lives), each
-# sign in to accounts as the origin client of their origin, proving it with an
-# Ed25519 key this job generates, registers (scripts/worker-key.mjs, copied
-# from assistant-internal) and writes into the Worker's AUI_ORIGIN_CLIENT_KEY
-# secret. accounts accepts the key only from this file, in this repository,
-# in the production environment (its ORIGIN_WORKERS rule for the origin).
-# Run it once after that rule is deployed; it rotates monthly. Until the
-# secret exists, the dashboard shows no sign-in.
 on:
   workflow_dispatch:
   schedule:
@@ -18,8 +10,7 @@ permissions:
   contents: read
   id-token: write
 
-# accounts keeps the last three keys, so a slower run overlapping a newer one
-# could write a key that has already been dropped.
+# accounts keeps only the last three keys: never let an older run overlap a newer one.
 concurrency:
   group: worker-key
   cancel-in-progress: false
@@ -30,26 +21,21 @@ env:
 
 jobs:
   rotate:
-    # One Worker's failure doesn't stop the other's rotation.
     strategy:
       fail-fast: false
       matrix:
         worker: [appos, app-os]
     runs-on: ubuntu-latest
-    # The environment is part of the rule accounts checks this job against.
+    # accounts accepts the key only from this workflow in this environment.
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          pnpm-version: ${{ env.PNPM_VERSION }}
       - run: >-
           node scripts/worker-key.mjs
           --client https://${{ matrix.worker }}.assistant-ui.workers.dev

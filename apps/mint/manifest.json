@@ -1,0 +1,15 @@
+{
+  "name": "Mint",
+  "short_name": "Mint",
+  "description": "Your own app store: deploy appOS apps, share each build by link, promote one to production, roll back.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:mint",
+    "update": "https://appos.assistant-ui.workers.dev/apps/mint/updates.json",
+    "home": true,
+    "actors": { "Mint": { "main": "backend.js" } },
+    "cli": ["mint"]
+  }
+}

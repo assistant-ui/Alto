@@ -101,12 +101,6 @@ export function liveFileUrl(origin: string, id: string, key: string): string {
   return `${origin}/f/${id}#k=${key}`;
 }
 
-/** { id, key } from a live file URL or its path and hash, if well-formed. */
-export function parseLiveFileUrl(url: string): { id: string; key: string } | undefined {
-  const m = /\/f\/([A-Za-z0-9_-]{11})\/?#k=([A-Za-z0-9_-]{22})$/.exec(url);
-  return m ? { id: m[1], key: m[2] } : undefined;
-}
-
 // --- Creation limits: a sliding window of creation times per client
 
 /**

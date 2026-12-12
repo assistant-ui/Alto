@@ -1,10 +1,10 @@
 // pnpm app:stub <app>: an app's page (apps/<app>) on Vite's dev server, against the app's own LiveWorker running in
 // this process, so a change can be seen and screenshotted live with no appOS shell, cloud or real file.
 //
-//   - The page is served with the app's own Vite config. Its "appos-client" is scripts/app-stub-client.ts: the real
+//   - The page is served with the app's own Vite config. Its "@assistant-ui/appos" is scripts/app-stub-client.ts: the real
 //     client with the shell's side stood in for (appos.embed and appos.setSelection are kept on window.apposStub).
 //   - The LiveWorker is the class the manifest's appos.actors names, from the app's backend, wrapped as the platform
-//     wraps it (cloud/runtime.ts), over an in-memory SQLite as a Durable Object's storage (tests/unit/durable-sql.ts).
+//     wraps it (cloud/runtime.ts), over an in-memory SQLite as a Durable Object's storage (scripts/durable-sql.ts).
 //     "react" in its src/ is tap's react-shim, as in its build.
 //   - <url>/__appos/actor/stub/<path> reaches it. A request comes in as the owner, as from the page, unless it carries
 //     x-appos-* headers of its own (an agent through its host: x-appos-user simon, x-appos-roles owner,host). Answers
@@ -85,11 +85,11 @@ export async function startStub(app) {
     configFile: join(root, "vite.config.ts"),
     logLevel: "warn",
     server: { strictPort: false },
-    resolve: { alias: [{ find: /^appos-client$/, replacement: join(repo, "scripts/app-stub-client.ts") }] },
+    resolve: { alias: [{ find: /^@assistant-ui\/appos$/, replacement: join(repo, "scripts/app-stub-client.ts") }] },
     plugins: [backendReactShim(), cloudflareWorkers, facetModules, doors],
   });
   const { backendModules } = await server.ssrLoadModule(join(repo, "cloud/runtime.ts"));
-  const { durableStorage } = await server.ssrLoadModule(join(repo, "tests/unit/durable-sql.ts"));
+  const { durableStorage } = await server.ssrLoadModule(join(repo, "scripts/durable-sql.ts"));
   const { Blobs, BlobError, memoryBlobObjects } = await server.ssrLoadModule(join(repo, "cloud/blobs.ts"));
   modules = backendModules(`export * from ${JSON.stringify(entry)};`, [className]);
   const LiveWorker = (await server.ssrLoadModule("virtual:app-stub"))[className];

@@ -2,8 +2,8 @@
 // LiveWorker or an app server sends, and sends it only when the answer is ok.
 //
 // - https on 443 only, to a hostname (never an IP literal), never appOS's own hosts or a private or special-use name;
-// - a host the manifest lists (`appos.network: [..]`), or any such host for `"public"` (AUI-721: a gateway such as
-//   Switchboard reaches URLs its user picks);
+// - a host the manifest lists (`appos.network: [..]`), or any such host for `"public"` (an app that reaches URLs
+//   its user picks);
 // - every address the host resolves to (A and AAAA, through DNS over HTTPS) is public: no loopback, private,
 //   link-local (cloud metadata at 169.254.169.254 among them), CGNAT and Tailscale (100.64/10), multicast or reserved
 //   address, and no IPv6 form of one. A name that resolves to nothing is refused too.

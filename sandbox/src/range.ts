@@ -6,7 +6,7 @@
 // MessageChannel (appos:range-read). The worker hands back raw bytes; the
 // boot page checks them, as the worker checks everything it serves.
 import { checkUpdateUrl } from "../../src/lib/swbn/updates";
-import type { ByteCache, RangeSource } from "../../src/lib/swbn/range";
+import { BundleRangeError, type ByteCache, type RangeSource } from "../../src/lib/swbn/range";
 
 /** Caches of checked bytes are named for one bundle: this, then its hash. */
 export const RANGE_CACHE_PREFIX = "appos-range-";
@@ -60,8 +60,10 @@ export class WorkerSource implements RangeSource {
     return new Promise((resolve, reject) => {
       port1.onmessage = (e) => {
         port1.close();
-        const { bytes, error } = e.data as { bytes?: ArrayBuffer; error?: string };
+        const { bytes, error, code } = e.data as { bytes?: ArrayBuffer; error?: string; code?: string };
         if (bytes instanceof ArrayBuffer) resolve(new Uint8Array(bytes));
+        // A build its host no longer has fails the open (boot.ts), so the shell moves the app on; anything else may be offline.
+        else if (code === "gone") reject(new BundleRangeError(error ?? "The bundle is gone.", "gone"));
         else reject(new Error(error ?? "The sandbox could not read the bundle."));
       };
       this.worker.postMessage({ type: "appos:range-read", url: this.url, start, end, fresh }, [port2]);
