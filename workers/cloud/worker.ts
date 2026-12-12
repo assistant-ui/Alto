@@ -3155,7 +3155,8 @@ export class AppRunner extends DurableObject<Env> {
    *   file's owner or an editor (#connectionsNow); otherwise "not-found". Answers { ok: { status, headers, body } }
    *   or { refused, message }.
    *   A custom one is also only for a caller who is the file's owner or an editor now: appOS checks that itself, so
-   *   an app that forgets to can't let a viewer, or anyone else it serves, spend the adder's key.
+   *   an app that forgets to can't let a viewer, or anyone else it serves, spend the adder's key. Each such call counts
+   *   for its caller where only the adder sees it: who, how often, when last (ConnectionsAccount #noteUse).
    * - list: the connections fetch would take now, for this caller.
    */
   async platformConnections(ticket: unknown, op: unknown, input: unknown): Promise<ConnectionResult | { list: ConnectionInfo[] } | { refused: RefusalCode; message: string }> {
@@ -3168,11 +3169,15 @@ export class AppRunner extends DurableObject<Env> {
     if (!held || held.exp < Date.now()) return refused("no-caller");
     const liveWorker = this.#id(meta);
     const account = (user: string) => this.#connectionsAccount(user);
+    const i = (input ?? {}) as { id?: unknown; request?: unknown };
+    const provider = typeof i.id === "string" ? providerOf(i.id) : undefined;
+    // A custom one's adder sees who called through it from here, by their name in the file. Looked up before the roles
+    // are read, so nothing waits between that check and the call.
+    const name = op === "fetch" && !provider ? (await this.#profiles()).find((p) => p.id === held.user)?.name : undefined;
     // Read now, on every list and fetch: a connection whose adder no longer writes to the file isn't there, and none
     // is there for a caller who doesn't write to it either.
     const callerRole = this.#roleNow(held.user);
     const bound = callerRole === "owner" || callerRole === "editor" ? this.#connectionsNow(meta) : {};
-    const i = (input ?? {}) as { id?: unknown; request?: unknown };
     if (op === "list") {
       const mine: ConnectionInfo[] = await account(held.user).list({ app: meta.app, declared }, "providers");
       const owners = [...new Set(Object.values(bound))];
@@ -3180,10 +3185,10 @@ export class AppRunner extends DurableObject<Env> {
       return { list: [...mine, ...theirs.flat().filter((c) => Object.hasOwn(bound, c.id))] };
     }
     if (op !== "fetch") return refused("bad-request");
-    const provider = typeof i.id === "string" ? providerOf(i.id) : undefined;
     const owner = provider ? held.user : typeof i.id === "string" && Object.hasOwn(bound, i.id) ? bound[i.id] : undefined;
     if (!owner) return refused("not-found");
-    const r: ConnectionResult = await account(owner).call({ app: meta.app, declared, ...(provider ? {} : { liveWorker }) }, i.id, i.request);
+    const by = { id: held.user, ...(name ? { name } : {}) };
+    const r: ConnectionResult = await account(owner).call({ app: meta.app, declared, ...(provider ? {} : { liveWorker, by }) }, i.id, i.request);
     log("connection", { app: meta.app, provider: provider?.id ?? "custom", via: "liveworker", ...("ok" in r ? { status: r.ok.status } : { refused: r.refused }) });
     return r;
   }

@@ -2126,6 +2126,11 @@ button.file-row-open {
   margin-top: 2px;
 }
 
+.settings-hint.connection-uses {
+  display: block;
+  margin: 2px 0 0;
+}
+
 .settings-saved {
   display: flex;
   align-items: center;

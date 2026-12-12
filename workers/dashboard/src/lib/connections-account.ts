@@ -39,6 +39,8 @@ export interface CustomConnection {
   app: string;
   liveWorker?: string;
   at: number;
+  /** One added for a file: who has called through it from there, by user id. */
+  uses?: Record<string, { name?: string; calls: number; last: number }>;
 }
 
 /** A connection somebody else added for a file of this person's: theirs to take off the file, never to use elsewhere. */

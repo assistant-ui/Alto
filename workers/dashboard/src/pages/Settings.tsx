@@ -252,6 +252,7 @@ function ConnectionsSection() {
     return onAppsChanged(load);
   }, []);
   if (!signedIn || custom.length + shared.length === 0) return null;
+  const me = account.user.id;
   const appName = (did: string) => apps.find((a) => a.bundleId === did)?.name ?? "an app no longer installed";
   const remove = (id: string) => void removeConnection(id).then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   const how = { key: "a key", oauth: "a sign-in", none: "no key" } as const;
@@ -263,6 +264,7 @@ function ConnectionsSection() {
         <div key={c.id} className="settings-row" data-testid="connection">
           <span>
             {c.label} <span className="settings-hint">{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
+            {c.uses && <span className="settings-hint connection-uses">Used through its file by {usesLine(c.uses, me)}</span>}
           </span>
           <button type="button" className="ghost" onClick={() => remove(c.id)}>
             Remove
@@ -287,6 +289,15 @@ function ConnectionsSection() {
       )}
     </section>
   );
+}
+
+/** Who called through a connection from its file, most calls first: "Ana, 40 calls, last Dec 9 · you, 1 call, last Dec 11". */
+function usesLine(uses: NonNullable<CustomConnection["uses"]>, me: string): string {
+  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return Object.entries(uses)
+    .sort(([, a], [, b]) => b.calls - a.calls)
+    .map(([id, u]) => `${id === me ? "you" : (u.name ?? "a member without a name")}, ${u.calls} call${u.calls === 1 ? "" : "s"}, last ${day(u.last)}`)
+    .join(" · ");
 }
 
 /**

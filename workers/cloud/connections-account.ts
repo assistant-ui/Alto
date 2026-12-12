@@ -84,6 +84,17 @@ export interface CustomSummary {
   app: string;
   liveWorker?: string;
   at: number;
+  /** One added for a file: who has called through it from there, by user id (#noteUse). Only its adder sees this. */
+  uses?: Record<string, ConnectionUse>;
+}
+
+/** One person's calls through a connection someone added for a file they write to. */
+export interface ConnectionUse {
+  /** Their name in the file when they last called, if they have one. */
+  name?: string;
+  calls: number;
+  /** Their last call (epoch ms). */
+  last: number;
 }
 
 /**
@@ -107,6 +118,9 @@ const REVOKE_MS = 10_000;
 /** The most connections of other people's an account lists for its files. */
 const MAX_SHARED = 1000;
 
+/** The most people one connection's uses name: a file's member limit. The one whose last call is oldest goes first. */
+const MAX_USERS = 100;
+
 export interface ConnectionsSummary {
   providers: Record<string, ProviderSummary>;
   custom: CustomSummary[];
@@ -121,6 +135,8 @@ export interface Caller {
   declared: ConnectionsInfo | undefined;
   /** The file whose LiveWorker calls; absent for the app's page, which uses its own person's connections. */
   liveWorker?: string;
+  /** With liveWorker: the person whose request the call is for, counted on a custom connection's uses (#noteUse). */
+  by?: { id: string; name?: string };
 }
 
 /** A custom connection to add: for an app, and for one of its files when a LiveWorker is to use it. */
@@ -244,7 +260,10 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
   summary(): ConnectionsSummary {
     return {
       providers: Object.fromEntries(Object.values(PROVIDERS).map((p) => [p.id, this.#providerSummary(p)])),
-      custom: Object.values(this.#custom()).map(({ secret: _s, host: _h, ...shown }) => shown),
+      custom: Object.values(this.#custom()).map(({ secret: _s, host: _h, ...shown }) => {
+        const uses = this.#kv.get<Record<string, ConnectionUse>>(`uses:${shown.id}`);
+        return uses ? { ...shown, uses } : shown;
+      }),
       shared: Object.values(this.#shared()),
     };
   }
@@ -517,6 +536,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     if (!row || (app !== undefined && row.app !== app) || (liveWorker !== undefined && row.liveWorker !== liveWorker)) return { removed: false };
     delete all[id];
     this.#kv.put("custom", all);
+    this.#kv.delete(`uses:${id}`);
     if (row.auth === "oauth" && row.secret) {
       // A refresh under way finishes first, so the tokens it gets are ended too (it finds the row gone).
       const late = await this.#refreshing.get(id)?.catch(() => undefined);
@@ -598,12 +618,27 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return (await refreshing).access;
   }
 
+  /**
+   * One more call through connection `id` from its file, for `by`: what its adder sees in Settings of who spends their
+   * key. Written before the call goes out, while the row is surely there, so removeCustom never leaves one behind.
+   */
+  #noteUse(id: string, by: { id: string; name?: string }) {
+    const uses = this.#kv.get<Record<string, ConnectionUse>>(`uses:${id}`) ?? {};
+    const was = uses[by.id];
+    const name = by.name ?? was?.name;
+    uses[by.id] = { ...(name ? { name } : {}), calls: (was?.calls ?? 0) + 1, last: Date.now() };
+    const ids = Object.keys(uses);
+    if (ids.length > MAX_USERS) delete uses[ids.reduce((a, b) => (uses[a]!.last <= uses[b]!.last ? a : b))];
+    this.#kv.put(`uses:${id}`, uses);
+  }
+
   async #callCustom(caller: Caller, id: string, request: unknown): Promise<ConnectionResult> {
     if (!caller.declared?.custom) throw customRefusal("not-declared");
     const row = this.#custom()[id];
     // Another app's, another file's, removed, or never there: all the same to the caller.
     if (!row || row.app !== caller.app || (caller.liveWorker !== undefined && row.liveWorker !== caller.liveWorker)) throw customRefusal("not-found");
     const req = checkCustomRequest(request, row.host);
+    if (caller.liveWorker !== undefined && caller.by) this.#noteUse(id, caller.by);
     const send = async (token: string | undefined) => {
       const headers = withCredential(req.url, [row.host], req.headers, token);
       try {
