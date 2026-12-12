@@ -22,6 +22,7 @@ import type { Plugin, ResolvedConfig } from "vite";
 import { manifestPath } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
 import { defaultManifest, linksManifest } from "./default-manifest.ts";
 import { pack } from "./pack.ts";
+import { startupInput } from "./startup.ts";
 
 /** Where the app's server goes in the bundle, as the Next.js adapter puts it. */
 const SERVER_MAIN = "_appos/server.js";
@@ -31,6 +32,8 @@ const PAGE_ID = "virtual:appos-page";
 
 /** Where `vite build` writes the app before it is packed, relative to the Vite root. */
 const STAGE = "node_modules/.appos/dist";
+/** The file a build names the app folder it wrote in, relative to the Vite root: `{ "app": "<folder>" }`. */
+const VITE_BUILT = "node_modules/.appos/vite.json";
 
 /** Whether `path` is strictly inside `dir`. */
 const inside = (dir: string, path: string) => {
@@ -144,6 +147,8 @@ export function appos({ out, manifest: writeManifest = true, server }: AppOSPlug
       generated = undefined;
     },
     generateBundle(_options, bundle) {
+      const input = startupInput(bundle);
+      if (input) this.emitFile(input);
       if (generated && !("manifest.webmanifest" in bundle)) this.emitFile({ type: "asset", fileName: "manifest.webmanifest", source: generated });
     },
     writeBundle() {
@@ -160,6 +165,9 @@ export function appos({ out, manifest: writeManifest = true, server }: AppOSPlug
       if (server) await buildServer(config, server, outDir);
       const r = await pack({ dir: outDir, out: target });
       config.logger.info(`appos: packed ${relative(root, outDir) || "."} into ${relative(root, r.out)} (${r.files} files, ${Math.round(r.size / 1024)} KB)`);
+      // Where the app is, for the appos CLI (`appos pack|sign|push|dev`), as a Next build names its own (next.json).
+      mkdirSync(join(root, "node_modules/.appos"), { recursive: true });
+      writeFileSync(join(root, VITE_BUILT), `${JSON.stringify({ app: relative(root, outDir).split("\\").join("/") })}\n`);
     },
   };
 }

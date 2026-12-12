@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/trust.ts at c23673c6ba03666134c5d1a121e0fd4502e2ec76: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/trust.ts at aa5bfb454d379ebe66a8223060b6eff14f273153: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The keys of the owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if
  * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harness-launcher's

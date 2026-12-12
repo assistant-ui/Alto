@@ -14,6 +14,10 @@ console.log(await model.prompt("Hello"));
 `apposModel()` from `@assistant-ui/appos/ai-sdk` is the same model for the AI
 SDK. The spec says what each capability does (https://appos-examples.assistant-ui.workers.dev/#/ai-and-voice).
 
+appOS shows an app once its page has first painted. An app that paints before
+it looks ready holds it off: `const show = appos.delayShow()` as it starts,
+then `show()` once it's ready (appOS waits a few seconds at most).
+
 ## Making the bundle
 
 Pack a built app (an unsigned `.wbn`, which a site embeds from its own URL):
@@ -78,6 +82,13 @@ wrap next.config in `withAppOS`, and `next build` writes the app as an appOS app
 in `appos()`: the build then fails when no page links a manifest. `next dev` is
 untouched. Nothing else to install: the adapter bundles route handlers with
 `esbuild-wasm`, a dependency with no install script.
+
+A build that sets the adapter with `NEXT_ADAPTER_PATH` instead (as `appos pack`
+does, or a site that embeds the app and builds it for appOS) is only for appOS:
+it writes to `<distDir>/cache/appos/` (`.next/cache/appos/` by default), which the app's own `next build` leaves alone,
+so the two can run at the same time. It checks its own types with
+`node_modules/.appos/tsconfig.json`, which extends the app's tsconfig and leaves it
+as it is.
 
 ```ts
 // next.config.ts

@@ -1,5 +1,70 @@
 # @assistant-ui/appos
 
+## 0.0.20
+
+### The appos() Vite plugin names the app folder it wrote
+
+Each `vite build` with `appos()` writes `node_modules/.appos/vite.json`, `{ "app": "<folder>" }`, as a Next build writes
+`next.json`: the appos CLI finds the build from it, however the config loads the plugin.
+
+## 0.0.19
+
+### A Next build names the app folder it wrote
+
+Each `next build` with the adapter writes `node_modules/.appos/next.json`, `{ "app": "<folder>" }`, the app folder it
+wrote relative to the app's: the appos CLI reads it to find the build under any distDir, with or without `--no-build`,
+instead of loading next.config itself.
+
+## 0.0.18
+
+### A build only for appOS reads the app's tsconfig as Next does
+
+The include of the tsconfig a build only for appOS checks with is read with Next's own tsconfig parser, so a comment
+after a trailing comma no longer drops the app's include for Next's default. The docs say where the build goes as it
+is: `<distDir>/cache/appos/`, `.next/cache/appos/` by default.
+
+## 0.0.17
+
+### Pipeline the backend handle's first call
+
+`backend.fetch()` and `backend.connect()` now queue their first request onto the `MessagePort` in the same step that
+hands the port to appOS, without waiting a message round-trip for `appos:backend:reply` first.
+
+## 0.0.16
+
+### A build only for appOS checks its own types
+
+0.0.15's build only for appOS checked types with the app's include, so with the app's `.next/types` (stale, or from
+another build) and not its own. It now writes to `.next/cache/appos/` (the app's own `next build` empties everything in
+`.next/` but `cache/`, and every app ignores `.next/`), and checks types with `node_modules/.appos/tsconfig.json`,
+which now extends the app's tsconfig and includes what the app's includes, but for `.next/`'s types, and the build's own
+types. In 0.0.15 the build wrote to `node_modules/.appos/next/`, where the app's `node_modules` exclude kept its types out.
+
+## 0.0.15
+
+### A build only for appOS writes its own folder
+
+A `next build` with the adapter set through `NEXT_ADAPTER_PATH` (`appos pack`, a site building an app it embeds) now
+writes to `node_modules/.appos/next/` instead of the app's `.next/`, so it can run beside the app's own `next build`.
+It checks types with `node_modules/.appos/tsconfig.json`, which extends the app's tsconfig, so the app's tsconfig.json
+is left as it is. A build through `withAppOS` still writes `.next/appos/` next to the app's own build.
+
+## 0.0.14
+
+### `appos.delayShow()`: the app says when it's ready to show (AUI-876)
+
+appOS now shows an app's frame once its page has first painted, not at its load, so an app that builds itself in
+script no longer shows blank first. An app that paints before it looks ready (a skeleton, a page that waits on data)
+calls `appos.delayShow()` as it starts and the function it returns once it is ready: appOS shows the app once every
+hold is released, and after a few seconds at most. Outside appOS it does nothing.
+
+## 0.0.13
+
+### Pack startup assets together
+
+The Vite plugin puts the entry page, manifest, initial JavaScript and CSS first in a bundle. Once signed, a
+supporting sandbox can start the app without first downloading lazy views and backend code.
+
 ## 0.0.12
 
 ### The SDK talks only to the parent appOS checked (AUI-874)

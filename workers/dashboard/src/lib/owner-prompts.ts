@@ -2,6 +2,8 @@
 // it to the open web (src/lib/open-web.ts) and giving it more room for its files (src/lib/storage.ts). The app only
 // asks; the answer becomes a grant on the file's LiveWorker, never with the app.
 
+import { shownName } from "./shown-name";
+
 export interface OwnerPrompt {
   id: number;
   appName: string;
@@ -36,7 +38,7 @@ export function answerOwnerPrompt(id: number, allow: boolean) {
 /** Asks the owner and waits for their answer. */
 export function askOwner(prompt: Omit<OwnerPrompt, "id" | "answer">): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    queue.push({ ...prompt, id: ++seq, answer: resolve });
+    queue.push({ ...prompt, appName: shownName(prompt.appName), id: ++seq, answer: resolve });
     listeners.forEach((fn) => fn());
   });
 }

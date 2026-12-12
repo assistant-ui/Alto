@@ -9,7 +9,6 @@
     "did": "did:web:simonfarshid.com:apps:draw",
     "build": 7,
     "update": "https://appos.assistant-ui.workers.dev/apps/draw/updates.json",
-    "actors": { "Board": { "main": "backend.js" } },
-    "network": "none"
+    "actors": { "Board": { "main": "backend.js" } }
   }
 }

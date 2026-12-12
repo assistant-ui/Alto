@@ -9,21 +9,25 @@
 //
 // "version" is what App info shows. "appos.build" (a positive integer that
 // goes up with every published build) orders builds: the sandbox remembers
-// the highest build each origin ran and refuses older ones (release.ts).
+// the highest build each copy ran and refuses lower ones (release.ts RanBuilds).
 // Apps without a build order by a dot-number version ("1.2.3", up to four
 // integers), as before; a missing version counts as 0, so such apps can be
 // updated freely but give no rollback protection.
+// "appos.minimumBuild" (from 1 up to appos.build): a copy that has run this
+// build may be replaced by any build from minimumBuild up, the publisher's
+// way to roll a bad build back. Without it, the build itself is the floor.
 // "appos.channels" names more update feeds, like { "beta": "https://…" };
 // the default feed (appos.update) is the "stable" channel.
 // "appos.permissions" lists what the app's frame needs from the browser,
 // delegated when the frame is made (an iframe's allow is fixed then):
 // "local-network" lets it reach private addresses (Chrome's Local Network
-// Access), "clipboard-read" lets it read what the user copied (Paste in a
-// menu), once the app asked and the user allowed it in appOS (the
-// "clipboard" permission); the browser still asks the user on the first
-// such request.
+// Access), once the user allowed it in appOS as the app opened (the
+// "local-network" permission), "clipboard-read" lets it read what the user
+// copied (Paste in a menu), once the app asked and the user allowed it in
+// appOS (the "clipboard" permission); the browser still asks the user on the
+// first such request.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
-import { bootManifestInfo, findManifest, findWbnManifest, type ManifestJson } from "./boot-manifest.ts";
+import { bootManifestInfo, findWbnManifest, type ManifestJson } from "./boot-manifest.ts";
 import { pathOfUrl, readWbn } from "./wbn.ts";
 
 export { compareVersions, parseVersion } from "./release.ts";
@@ -66,7 +70,9 @@ export interface ManifestInfo {
   description?: string;
   /** appos.build, if present and a positive integer. */
   build?: number;
-  /** Why appos.build was refused, when it is present but malformed. */
+  /** appos.minimumBuild: the lowest build that may replace this one in a copy that ran it (release.ts). */
+  minimumBuild?: number;
+  /** Why appos.build or appos.minimumBuild was refused, when present but malformed. */
   buildError?: string;
   /** appos.channels: more update feeds by name (the default is appos.update). */
   channels?: Record<string, string>;
@@ -120,11 +126,11 @@ export interface ManifestInfo {
   /** Why appos.actors, appos.server, appos.network, appos.openWeb, appos.mcp or appos.storage was refused. */
   backendError?: string;
   /**
-   * appos.network: the hosts the LiveWorkers may fetch (https only), "public" for any public host (an app that
-   * fetches URLs its user gives it), or "none". Missing means "none": a LiveWorker reaches
-   * nothing it did not declare. The Gateway's rules: workers/cloud/egress.ts.
+   * appos.network: the hosts the LiveWorkers may fetch (https only), or "public" for any public host (an app that
+   * fetches URLs its user gives it). Missing means no host: a LiveWorker reaches nothing it did not declare. The
+   * Gateway's rules: workers/cloud/egress.ts.
    */
-  network?: "none" | "public" | string[];
+  network?: "public" | string[];
 }
 
 /** What appos.permissions may list, and the iframe allow feature each delegates. */
@@ -236,7 +242,7 @@ export const BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"] as const
  * Chrome keys a delegated permission on the top-level origin, so after one browser grant every frame whose allow
  * names it would use it silently, whichever app runs there.
  */
-export const ASKED_FRAME_PERMISSIONS = { "clipboard-read": "clipboard" } as const satisfies Partial<Record<FramePermission, string>>;
+export const ASKED_FRAME_PERMISSIONS = { "clipboard-read": "clipboard", "local-network": "local-network" } as const satisfies Partial<Record<FramePermission, string>>;
 export type AskedCapability = (typeof ASKED_FRAME_PERMISSIONS)[keyof typeof ASKED_FRAME_PERMISSIONS];
 
 /** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS), less what the user hasn't allowed. */
@@ -319,16 +325,16 @@ type BackendFields = "backend" | "backendError" | "network" | "actors" | "server
 export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, BackendFields> {
   const out: Pick<ManifestInfo, BackendFields> = {};
   const net = appos.network;
-  if (net === undefined || net === "none") out.network = "none";
-  else if (net === "public") out.network = "public";
+  if (net === "public") out.network = "public";
   else if (
     Array.isArray(net) &&
     net.length <= MAX_NETWORK_HOSTS &&
     net.every((h) => typeof h === "string" && HOST.test(h))
   ) {
     out.network = [...new Set(net as string[])];
-  } else {
-    out.backendError = `appos.network must be "none", "public" or a list of up to ${MAX_NETWORK_HOSTS} lowercase host names.`;
+  } else if (net !== undefined && net !== "none") {
+    // An older manifest's "none" lists no host, as a missing appos.network does: every app has the network.
+    out.backendError = `appos.network must be "public" or a list of up to ${MAX_NETWORK_HOSTS} lowercase host names.`;
   }
   if ("server" in appos) {
     const server = parseServer(appos.server);
@@ -425,11 +431,6 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
   }
   if (appos && ("actors" in appos || "server" in appos || "network" in appos)) Object.assign(out, parseBackend(appos));
   return out;
-}
-
-/** Reads the app's manifest from a file lookup function (findManifest). */
-export function readManifestFrom(text: (path: string) => string | undefined, primary: string): ManifestInfo {
-  return manifestInfo(findManifest(text, primary));
 }
 
 /** Reads the app's manifest from a .wbn (findManifest). */

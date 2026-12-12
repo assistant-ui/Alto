@@ -68,11 +68,15 @@ type Message =
   | { op: "ws-send"; id: number; data: string | ArrayBuffer }
   | { op: "ws-close"; id: number; code?: number; reason?: string };
 
-async function token(did: string, fresh = false) {
+async function checkSignedIn() {
   const acct = await loadAccount();
   if (acct.status === "unavailable" && acct.unreachable) throw new CloudError("unreachable", "appOS can't reach your account right now.");
   if (acct.status === "unavailable") throw new CloudError("unavailable", "The appOS cloud is not available here.");
   if (acct.status !== "signed-in") throw new CloudError("signed-out", "Sign in to appOS Cloud first.");
+}
+
+async function token(did: string, fresh = false) {
+  await checkSignedIn();
   return (await appToken(did, fresh)).token;
 }
 
@@ -89,8 +93,8 @@ async function clientHeaders(app: BackendApp, h: Headers) {
 async function sendToCloud(app: BackendApp, url: URL, method: string, headers: Headers, body: ArrayBuffer | undefined, signal: AbortSignal) {
   const h = new Headers(headers);
   await clientHeaders(app, h);
-  const go = async (fresh: boolean) => {
-    h.set("authorization", `Bearer ${await token(app.did, fresh)}`);
+  const go = async (bearer: string) => {
+    h.set("authorization", `Bearer ${bearer}`);
     const dial = dialLimit(signal, url.pathname);
     try {
       return await fetch(url, { method, headers: h, body, credentials: "omit", cache: "no-store", redirect: "manual", signal: dial.signal });
@@ -99,15 +103,17 @@ async function sendToCloud(app: BackendApp, url: URL, method: string, headers: H
     }
   };
   try {
-    // Signed out: say so before uploading the bundle for nothing.
-    await token(app.did);
-    // Listing and the shell's own calls run no code: no upload for them (Home lists every app's LiveWorkers).
-    if (!(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length))) {
-      await ensureUploaded(app.did, uploadOf(app));
-    }
-    const res = await go(false);
+    // Signed out: say so before uploading the bundle for nothing; signed in, mint the token and check the bundle in parallel.
+    await checkSignedIn();
+    const needsUpload =
+      !(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length));
+    const [bearer] = await Promise.all([
+      token(app.did, false),
+      needsUpload ? ensureUploaded(app.did, uploadOf(app)) : Promise.resolve(""),
+    ]);
+    const res = await go(bearer);
     // An expired or rotated token: once more with a new one.
-    return res.status === 401 ? await go(true) : res;
+    return res.status === 401 ? await go(await token(app.did, true)) : res;
   } catch (e) {
     if (signal.aborted) throw e;
     return e instanceof CloudError ? jsonError(e.code === "signed-out" ? 401 : 503, e.code, e.message) : jsonError(503, "unavailable", String(e));
@@ -163,6 +169,16 @@ export const backendApp = (
       },
     }),
 });
+
+/** Pre-warms the signed-in person's app token and cloud bundle check in parallel while the app's frame boots. */
+export function warmBackend(app: BackendApp): void {
+  if (!declares(app)) return;
+  void loadAccount().then((acct) => {
+    if (acct.status !== "signed-in") return;
+    void appToken(app.did).catch(() => {});
+    void ensureUploaded(app.did, uploadOf(app)).catch(() => {});
+  });
+}
 
 /** The user's LiveWorkers of this app on every host, as the app's appos.liveWorkers.list() sees them; [] when none answers. */
 export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[]> {
@@ -382,15 +398,20 @@ export function serveBackend(
         throw new CloudError("unsupported", "Live connections reach only live files in the cloud for now.");
       }
       const app = await current();
-      await ensureUploaded(app.did, uploadOf(app));
+      await checkSignedIn();
+      const [bearer, hash] = await Promise.all([
+        token(app.did),
+        hashOf(app),
+        ensureUploaded(app.did, uploadOf(app)),
+      ]);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       url.searchParams.set("appos_v", encodeURIComponent(app.version ?? "0"));
       if (app.build !== undefined) url.searchParams.set("appos_b", String(app.build));
-      url.searchParams.set("appos_h", await hashOf(app));
+      url.searchParams.set("appos_h", hash);
       const own = (Array.isArray(m.protocols) ? m.protocols : []).filter(
         (p) => typeof p === "string" && /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/.test(p) && !p.startsWith("appos"),
       );
-      const ws = new WebSocket(url, ["appos", `appos.bearer.${await token(app.did)}`, ...own]);
+      const ws = new WebSocket(url, ["appos", `appos.bearer.${bearer}`, ...own]);
       ws.binaryType = "arraybuffer";
       sockets.set(m.id, ws);
       ws.onopen = () => {

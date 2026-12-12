@@ -4,13 +4,17 @@
 // keeps its origin and its data.
 import { KEYS, req, store } from "./db";
 import { didKeyFor } from "./swbn/identity";
+import { ownBuild, withBuild } from "./pack";
 import { signBundle, webCryptoSigner, type Signer } from "./swbn/integrity";
+import { MAX_BUILD } from "./swbn/release";
 
 interface StoredKey {
   did: string;
   privateKey: CryptoKey;
   publicRaw: Uint8Array;
   createdAt: number;
+  /** The last build signed with it (signBuild). */
+  build?: number;
 }
 
 /**
@@ -61,4 +65,28 @@ export async function signWithKey(bytes: Uint8Array, did: string): Promise<Uint8
 export async function signWithNewKey(bytes: Uint8Array): Promise<{ bundle: Uint8Array; did: string }> {
   const did = await createSigningKey();
   return { bundle: await signWithKey(bytes, did), did };
+}
+
+/**
+ * The next build for the key `did`, kept beside it: above the last one signed with it, and at least `own`, the
+ * manifest's. (None yet: above `own`, which a bundle signed before may have had.)
+ */
+async function nextBuild(did: string, own: number | undefined): Promise<number> {
+  const keys = await store("readwrite", KEYS);
+  const record = (await req(keys.get(did))) as StoredKey | undefined;
+  if (!record) throw new Error("The signing key for this app is not on this device.");
+  const build = Math.max((record.build ?? own ?? 0) + 1, own ?? 1);
+  if (build > MAX_BUILD) throw new Error(`This app's next build would be ${build}, above ${MAX_BUILD}.`);
+  await req(keys.put({ ...record, build }));
+  return build;
+}
+
+/**
+ * Signs a .wbn as the key's did:key with the next build (nextBuild) in its manifest's appos.build, as `appos dev`
+ * does: each bundle signed here is its own build, since a copy refuses a second bundle under a build it ran. A bundle
+ * this can't rewrite (no manifest, or not packed by appOS's packer) is signed as it is.
+ */
+export async function signBuild(bytes: Uint8Array, did: string): Promise<Uint8Array> {
+  if (!withBuild(bytes, 1)) return signWithKey(bytes, did);
+  return signWithKey(withBuild(bytes, await nextBuild(did, ownBuild(bytes)))!, did);
 }

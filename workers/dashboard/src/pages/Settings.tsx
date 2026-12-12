@@ -158,7 +158,7 @@ function ProviderSection({ id, name, title, hint, handle }: { id: ProviderCapabi
     if (!p) return;
     void (async () => {
       for (const [did, policy] of Object.entries(p.apps)) {
-        if (!(await grantsOf(did))[id]) await setGrant(did, id, policy.allowed ? "granted" : "denied");
+        if (!(await grantsOf(did))[id]) await setGrant(did, id, policy.allowed ? "granted" : "denied", true);
       }
     })();
   }, [p, id]);

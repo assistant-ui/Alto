@@ -87,6 +87,16 @@ export function useSheet(onClose: () => void) {
   };
 }
 
+/** How long ago, tersely: "now", "5m", "3h", "2d", or a date. */
+export function ago(t: number, now = Date.now()): string {
+  const s = Math.max(0, (now - t) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
+  return new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 /** One app on Home: its icon and name, opened by a click; its menu by a right-click or a long press. */
 export interface AppsItem {
   key: string;
@@ -96,6 +106,14 @@ export interface AppsItem {
   /** "Update available", with a badge. */
   update?: string;
   open: () => void;
+  /** A press that may become a click: starts what opening takes (src/lib/opening.ts). */
+  press?: () => void;
+  /** The press ended without a click. */
+  unpress?: () => void;
+  /** Mouse hover intent over the tile. */
+  hover?: () => void;
+  /** Mouse left the tile without pressing. */
+  unhover?: () => void;
   menu?: (x: number, y: number) => void;
 }
 
@@ -129,8 +147,15 @@ export function AppGrid({ items, label = "Apps", className = "" }: { items: Apps
               const r = e.currentTarget.getBoundingClientRect();
               a.menu(e.clientX || r.left + r.width / 2, e.clientY || r.bottom);
             }}
+            onPointerMove={(e) => {
+              if (e.pointerType === "mouse" && e.buttons === 0) a.hover?.();
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === "mouse" && e.buttons === 0) a.unhover?.();
+            }}
             onPointerDown={(e) => {
               pressed.current = false;
+              if (e.button === 0) a.press?.();
               if (e.pointerType !== "touch" || !a.menu) return;
               const { clientX: x, clientY: y } = e;
               window.clearTimeout(timer.current);
@@ -140,7 +165,11 @@ export function AppGrid({ items, label = "Apps", className = "" }: { items: Apps
               }, 500);
             }}
             onPointerUp={() => window.clearTimeout(timer.current)}
-            onPointerCancel={() => window.clearTimeout(timer.current)}
+            onPointerCancel={() => {
+              window.clearTimeout(timer.current);
+              a.unhover?.();
+              a.unpress?.();
+            }}
           >
             <AppIcon name={a.name} icon={a.icon} appKey={a.appKey} />
             {a.update && <span className="update-badge" aria-hidden="true" title={`Update available: ${a.update}`} />}

@@ -603,7 +603,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     const row = this.#custom()[id];
     // Another app's, another file's, removed, or never there: all the same to the caller.
     if (!row || row.app !== caller.app || (caller.liveWorker !== undefined && row.liveWorker !== caller.liveWorker)) throw customRefusal("not-found");
-    const req = checkCustomRequest(request, row.host);
+    const req = checkCustomRequest(request, row.host, row.url);
     const send = async (token: string | undefined) => {
       const headers = withCredential(req.url, [row.host], req.headers, token);
       try {

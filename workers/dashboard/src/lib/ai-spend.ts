@@ -104,6 +104,25 @@ export function callMeter(options: { prompt?: unknown; tools?: unknown; maxOutpu
   };
 }
 
+/** What each app's running calls hold against its limit, on this page (callMeter's held). */
+const holds = new Map<string, number>();
+
+/**
+ * Starts a call of `app` that holds `held` micro-dollars while it runs, if what the app spent today (`spent`) and what
+ * its running calls hold is still under `limit` (micro-dollars); else undefined. Returns the release, which runs once.
+ */
+export function holdSpend(app: string, spent: number, limit: number, held: number): (() => void) | undefined {
+  const running = holds.get(app) ?? 0;
+  if (spent + running >= limit) return undefined;
+  holds.set(app, running + held);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds.set(app, (holds.get(app) ?? 0) - held);
+  };
+}
+
 /** Dollars per day; null is no limit. */
 export type SpendLimit = number | null;
 
