@@ -1,0 +1,15 @@
+{
+  "name": "Slides",
+  "short_name": "Slides",
+  "description": "Slide decks in Markdown, one per file, live for everyone on it and for their agents. Present from any device.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:slides",
+    "extension": "slides",
+    "update": "https://appos.assistant-ui.workers.dev/apps/slides/updates.json",
+    "actors": { "Slides": { "main": "backend.js" } },
+    "mcp": true
+  }
+}
