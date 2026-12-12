@@ -590,11 +590,14 @@ export class AppStore extends DurableObject<Env> {
     }
   }
 
-  /** Moves an owner's LiveWorker to Trash (its runner said so). No longer their home file: the next open makes a new one. */
+  /**
+   * Moves an owner's LiveWorker to Trash (its runner said so). No longer their home file: the next open makes a new one.
+   * Closed to the web too, as its runner closed it.
+   */
   async trash(app: string, className: string, name: string, owner: string, title: string | null, now: number) {
     const sql = this.ctx.storage.sql;
     this.ctx.storage.kv.put("did", app);
-    sql.exec(`UPDATE rooms SET deleted = ?, title = ? WHERE class = ? AND name = ? AND owner = ?`, now, title, className, name, owner);
+    sql.exec(`UPDATE rooms SET deleted = ?, title = ?, open_web = NULL WHERE class = ? AND name = ? AND owner = ?`, now, title, className, name, owner);
     sql.exec(`DELETE FROM homes WHERE owner = ? AND class = ? AND name = ?`, owner, className, name);
     await this.#arm();
   }
@@ -1691,9 +1694,10 @@ export interface Call {
   open?: true;
   /**
    * A GET or HEAD at a signed URL (AppEntry #atAddress): no user, no token; the
-   * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends.
+   * signature the LiveWorker asked for lets it in. `exp` is its expiry (epoch seconds), when an event stream ends;
+   * `grant`, the open-web grant it was signed under (its `at`), which must still be the file's.
    */
-  signed?: { exp: number };
+  signed?: { exp: number; grant: number };
   /**
    * An agent's file token at the file's address (AppEntry #atAddress): the grant it came from, and its
    * aud. `gitPush`: git's push at the repository (POST …/<name>.git/git-receive-pack), whose body may be as large as
@@ -2038,6 +2042,9 @@ export class AppRunner extends DurableObject<Env> {
       const title = typeof body?.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : null;
       const deleted = Date.now();
       this.#kv.put("meta", { ...meta, deleted });
+      // Trash closes it to the web, as closing does: restored, it is closed, its webhook URL and signed URLs gone.
+      this.#kv.delete("open-web");
+      this.#kv.delete("hook");
       // Its live connections end with it.
       this.#stopFacet();
       await store.trash(meta.app, meta.className, meta.name, meta.owner, title, deleted);
@@ -2880,8 +2887,9 @@ export class AppRunner extends DurableObject<Env> {
   #open = new Set<() => void>();
 
   /**
-   * An event stream answer, tracked under `keys` (its person; an agent's also under grant:<id>) so #closeConnections
-   * can end it, and ended at `until` (epoch ms: an agent's token's or a signed URL's expiry) when given
+   * An event stream answer, tracked under `keys` (its person; an agent's also under grant:<id>; the open web's and a
+   * signed URL's under open-web) so #closeConnections can end it, and ended at `until` (epoch ms: an agent's token's
+   * or a signed URL's expiry) when given
    * (workers/cloud/streams.ts). Other answers pass as they are.
    */
   #track(keys: string[], res: Response, until?: number): Response {
@@ -3282,7 +3290,8 @@ export class AppRunner extends DurableObject<Env> {
    * env.appos.signUrl(path, { ttlSeconds }): a URL of `path` under this file's address that GET and HEAD reach with
    * no sign-in until it expires (15 minutes unless asked, an hour at most): the edge checks the signature and lets
    * that one path through (AppEntry #atAddress) at any address the file has until then. Only while the file's owner
-   * has it open to the web (#openWebGrant), else it throws NOT_OPEN; undefined while the file has no address.
+   * has it open to the web (#openWebGrant), else it throws NOT_OPEN; undefined while the file has no address. It is
+   * signed under that grant: closing the file ends it for good, and opening it again makes a new grant.
    */
   async platformSignUrl(path: unknown, options: unknown): Promise<string | undefined> {
     this.#budget.charge();
@@ -3290,23 +3299,24 @@ export class AppRunner extends DurableObject<Env> {
     if (!clean) throw new Error("signUrl: the path is one or more URL segments under the file, like /pkg.tgz (none empty, dotted or starting with _).");
     const lifetime = signedUrlLifetime(options);
     if (lifetime === undefined) throw new Error("signUrl: ttlSeconds is a whole number of seconds from 1 to 3600.");
-    if (!(await this.#openWebGrant())) throw new Error(NOT_OPEN);
+    const grant = await this.#openWebGrant();
+    if (!grant) throw new Error(NOT_OPEN);
     const meta = this.#meta();
     const origin = shellOrigins(this.env)[0];
     if (!meta || meta.deleted !== undefined || !origin) return undefined;
     const address = await this.#addressOf(meta);
     if (!address) return undefined;
     const exp = Math.floor(Date.now() / 1000) + lifetime;
-    const sig = await signPath(await urlKey(this.ctx.exports), { origin, app: meta.app, liveWorker: this.#id(meta), path: clean }, exp);
+    const sig = await signPath(await urlKey(this.ctx.exports), { origin, app: meta.app, liveWorker: this.#id(meta), path: clean }, grant.at, exp);
     log("signed-url", { app: meta.app, class: meta.className, path: clean, lifetime });
     return `${address}${clean}?${SIG_PARAM}=${sig}`;
   }
 
   /**
    * A GET or HEAD at a signed URL (AppEntry #atAddress checked the signature, the path and the expiry), while the file
-   * is open to the web. It reaches the app's fetch() with no user: the runtime's caller() says { roles: [], signed: true }.
-   * Headers as the open web's: the client's own, minus cookies and anything x-appos-*. An event stream it answers ends
-   * when the URL expires.
+   * is open to the web under the grant it was signed under. It reaches the app's fetch() with no user: the runtime's
+   * caller() says { roles: [], signed: true }. Headers as the open web's: the client's own, minus cookies and anything
+   * x-appos-*. An event stream it answers ends when the URL expires, or when the file is closed to the web.
    */
   async #signedRequest(request: Request, call: Call): Promise<Response> {
     const meta = this.#meta();
@@ -3315,7 +3325,8 @@ export class AppRunner extends DurableObject<Env> {
     if (!meta || meta.deleted !== undefined || typeof exp !== "number" || meta.app !== call.app || meta.className !== call.target.className || call.target.call !== undefined || !running?.backend?.classes.includes(meta.className)) {
       return signedOut();
     }
-    if (!(await this.#openWebGrant())) return signedOut();
+    const grant = await this.#openWebGrant();
+    if (!grant || grant.at !== call.signed?.grant) return signedOut();
     if (request.method !== "GET" && request.method !== "HEAD") return signedOut();
     const started = Date.now();
     const minute = Math.floor(started / 60_000);
@@ -3339,8 +3350,8 @@ export class AppRunner extends DurableObject<Env> {
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
     for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-    // An event stream ends when the URL does, as an agent's ends with its token.
-    return this.#track([], out, exp * 1000);
+    // An event stream ends when the URL does, as an agent's ends with its token, or when the file is closed.
+    return this.#track(["open-web"], out, exp * 1000);
   }
 
   /**
@@ -3393,7 +3404,8 @@ export class AppRunner extends DurableObject<Env> {
    * The owner's grant, which every way a plain URL reaches this LiveWorker needs (its address, its webhook URL, a URL it
    * signed): set through appOS's own prompt, cleared in App info or Files. A webhook URL made before URLs needed it
    * counts as allowed once: the grant is written then, and its owner sees it and closes it like any other. Closing
-   * deletes the URL's key, so a key with no grant is only ever one of those.
+   * (and Trash) deletes the URL's key, so a key with no grant is only ever one of those. A URL it signed names the
+   * grant's `at`, so it is good under that grant alone.
    */
   async #openWebGrant(): Promise<{ at: number; by: string } | undefined> {
     const grant = this.#kv.get<{ at: number; by: string }>("open-web");
@@ -3422,7 +3434,8 @@ export class AppRunner extends DurableObject<Env> {
    * The shell's _openweb { open }: appOS's prompt opened this file to the web, or App info or Files closed it. Only its
    * owner, and never with a CLI's token (an agent on the person's account doesn't open their file to the internet).
    * App frames never reach it: the shell's relay refuses it, as it does Delete (workers/dashboard/src/lib/backend.ts, shellOnly).
-   * Closing ends the webhook URL for good: opening again makes a new one.
+   * Closing ends the webhook URL and every URL the file signed for good (opening again makes a new grant and a new
+   * webhook URL), and the event streams the open web and signed URLs have open.
    */
   async #openWebCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
     if (request.method !== "POST") return fail("method", "POST.", 405);
@@ -3436,6 +3449,7 @@ export class AppRunner extends DurableObject<Env> {
     } else {
       this.#kv.delete("open-web");
       this.#kv.delete("hook");
+      this.#closeConnections("open-web");
     }
     await this.#store(meta.app).setOpenWeb(meta.className, meta.name, body.open).catch(() => {});
     log("open-web", { app: meta.app, class: meta.className, open: body.open });
@@ -3501,7 +3515,7 @@ export class AppRunner extends DurableObject<Env> {
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
     for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-    return this.#track([], out);
+    return this.#track(["open-web"], out);
   }
 
   // --- Agents: OAuth grants on this file (workers/cloud/agents.ts)
@@ -4066,10 +4080,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    *   - the address reaches a file now, and the path under it is one (canonicalPath: no empty or dot segments, none
    *     the platform's);
    *   - the signature, made with this deployment's key for its origin, that file's app and LiveWorker id, this path
-   *     in its one spelling and its expiry, verifies;
+   *     in its one spelling, the open-web grant it names and its expiry, verifies;
    *   - it hasn't expired, and expires within the longest lifetime.
-   * It reaches the file's runner with no user (Call.signed), which forwards it to the app's fetch() at the canonical
-   * path, without the signature.
+   * It reaches the file's runner with no user (Call.signed), which lets it in only under that same grant and forwards
+   * it to the app's fetch() at the canonical path, without the signature.
    */
   async #signed(request: Request, url: URL, pathname: string, origin: string): Promise<Response> {
     const nothing = () => nothingAtAddress(origin, pathname);
@@ -4087,7 +4101,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const sig = url.searchParams.get(SIG_PARAM)!;
     if (!origin || !path || !(await checkSig(await urlKey(this.ctx.exports), sig, { origin, app: hit.app, liveWorker: hit.id, path }))) return nothing();
     const target: InstanceTarget = { kind: "actor", className: ref.name, name: ref.key, path };
-    const call: Call = { app: hit.app, label: "", user: "", target, client: {}, signed: { exp: parseSig(sig)!.exp } };
+    const { exp, grant } = parseSig(sig)!;
+    const call: Call = { app: hit.app, label: "", user: "", target, client: {}, signed: { exp, grant } };
     const headers = forwardedHeaders(request);
     headers.set("x-appos-call", JSON.stringify(call));
     const res: Response = await toRunner(

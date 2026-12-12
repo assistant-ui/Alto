@@ -3,9 +3,10 @@
 // sign-in: for a program that can't sign in, such as `npm i '<signed URL of <address>/pkg.tgz>'`.
 // Pure: the HMAC, the rules and the headers an answer goes out with. The key is the deployment's own (KeyStore
 // urlSecret), and the signed message names the deployment's origin, the file (its app and LiveWorker id), the path
-// inside it and the expiry, so a signature fits that path of that file alone, at any address the file has.
+// inside it, the open-web grant it was signed under and the expiry, so a signature fits that path of that file alone,
+// at any address the file has, while that grant stands: closing the file to the web ends it for good.
 
-/** The query parameter: `appos-sig=<expiry, epoch seconds>.<HMAC-SHA256, base64url>`. */
+/** The query parameter: `appos-sig=<expiry, epoch seconds>.<the grant's at, epoch ms>.<HMAC-SHA256, base64url>`. */
 export const SIG_PARAM = "appos-sig";
 /** A URL's lifetime when the app names none, and the most it may ask for. */
 export const SIGNED_URL_DEFAULT_S = 15 * 60;
@@ -60,9 +61,9 @@ export function canonicalPath(path: unknown): string | undefined {
   return segments[0]!.startsWith("_") || clean.length > 512 ? undefined : clean;
 }
 
-/** What the signature covers: the deployment, the file, the path inside it and the expiry, under a name of its own. */
-const message = (origin: string, app: string, liveWorker: string, path: string, exp: number) =>
-  enc.encode(`appos-signed-url/v1\n${origin}\n${app}\n${liveWorker}\n${path}\n${exp}`);
+/** What the signature covers: the deployment, the file, the path inside it, the grant and the expiry, under a name of its own. */
+const message = (origin: string, app: string, liveWorker: string, path: string, grant: number, exp: number) =>
+  enc.encode(`appos-signed-url/v2\n${origin}\n${app}\n${liveWorker}\n${path}\n${grant}\n${exp}`);
 
 /** Where a signature is good: the deployment's origin, the file's app and LiveWorker id, and a canonical path. */
 export interface SignedTarget {
@@ -72,28 +73,32 @@ export interface SignedTarget {
   path: string;
 }
 
-/** The `appos-sig` value for one path of one file, good until `exp` (epoch seconds). */
-export async function signPath(key: CryptoKey, t: SignedTarget, exp: number): Promise<string> {
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, message(t.origin, t.app, t.liveWorker, t.path, exp) as BufferSource));
-  return `${exp}.${b64url(mac)}`;
+/**
+ * The `appos-sig` value for one path of one file, good until `exp` (epoch seconds) while the file's open-web grant is
+ * the one made at `grant` (its `at`, epoch ms): the runner refuses it under any other.
+ */
+export async function signPath(key: CryptoKey, t: SignedTarget, grant: number, exp: number): Promise<string> {
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, message(t.origin, t.app, t.liveWorker, t.path, grant, exp) as BufferSource));
+  return `${exp}.${grant}.${b64url(mac)}`;
 }
 
-/** The expiry a signature names, and its MAC, or undefined for a value that isn't one. */
-export function parseSig(value: string): { exp: number; mac: Uint8Array } | undefined {
-  const m = /^([1-9][0-9]{0,11})\.([A-Za-z0-9_-]{43})$/.exec(value);
-  const mac = m ? fromB64url(m[2]!) : undefined;
+/** The expiry and grant a signature names, and its MAC, or undefined for a value that isn't one. */
+export function parseSig(value: string): { exp: number; grant: number; mac: Uint8Array } | undefined {
+  const m = /^([1-9][0-9]{0,11})\.([1-9][0-9]{0,14})\.([A-Za-z0-9_-]{43})$/.exec(value);
+  const mac = m ? fromB64url(m[3]!) : undefined;
   // One spelling per MAC: unused low bits set in the last character are another spelling of the same bytes.
-  return m && mac?.length === 32 && b64url(mac) === m[2] ? { exp: Number(m[1]), mac } : undefined;
+  return m && mac?.length === 32 && b64url(mac) === m[3] ? { exp: Number(m[1]), grant: Number(m[2]), mac } : undefined;
 }
 
 /**
  * Whether `value` signs this path of this file now: well formed, not expired, not further off than the longest
- * lifetime (whatever was signed), and the HMAC verifies (WebCrypto's verify, which compares in constant time).
+ * lifetime (whatever was signed), and the HMAC verifies (WebCrypto's verify, which compares in constant time) over
+ * the grant it names. Whether that grant still stands is the file's runner's to check.
  */
 export async function checkSig(key: CryptoKey, value: string, t: SignedTarget, now = Date.now()): Promise<boolean> {
   const sig = parseSig(value);
   if (!sig || sig.exp * 1000 <= now || sig.exp * 1000 > now + (SIGNED_URL_MAX_S + SKEW_S) * 1000) return false;
-  return crypto.subtle.verify("HMAC", key, sig.mac as BufferSource, message(t.origin, t.app, t.liveWorker, t.path, sig.exp) as BufferSource);
+  return crypto.subtle.verify("HMAC", key, sig.mac as BufferSource, message(t.origin, t.app, t.liveWorker, t.path, sig.grant, sig.exp) as BufferSource);
 }
 
 /**
