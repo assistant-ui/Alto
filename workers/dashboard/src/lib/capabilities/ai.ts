@@ -16,7 +16,7 @@ import { loadAiSettings } from "./settings";
 import { loadAccount } from "../cloud";
 import { cloudModel } from "../ai-account";
 import { addLocalSpend, limitOf, localSpent } from "../ai-budget";
-import { costMicros, limitMicros, overLimitMessage, withCost } from "../ai-spend";
+import { callMeter, limitMicros, overLimitMessage, withCost } from "../ai-spend";
 // The same option rules as every @assistant-ui/appos-host shell.
 import { AiError, sanitizeAiOptions } from "../../../../../packages/appos-host/src/ai-call";
 
@@ -88,17 +88,38 @@ export interface AiHooks {
   onOverLimit?: () => void;
 }
 
-/** A model for this app's call, and how to meter it: the account's when signed in, else this device's key. */
-async function modelFor(did: string, hint: string | undefined): Promise<{ model: ShellModel; meter?: (part: Record<string, unknown>) => void }> {
+/** What each app's running calls hold against its limit, signed out (callMeter). */
+const holds = new Map<string, number>();
+
+/**
+ * A model for this app's call: the account's when signed in, else this device's key, with the call's end, which
+ * charges what it cost (`answered`: the provider may have billed it). Signed out, a call starts only while the app is
+ * under its limit, counting what its running calls hold.
+ */
+async function modelFor(
+  did: string,
+  hint: string | undefined,
+  meter: ReturnType<typeof callMeter>,
+): Promise<{ model: ShellModel; end?: (answered: boolean) => void }> {
   if ((await loadAccount()).status === "signed-in") return { model: cloudModel(did, hint) };
   const limit = await limitOf(did);
-  if ((await localSpent(did)) >= limitMicros(limit)) throw new CapabilityError("over-limit", overLimitMessage(limit));
   const model = await (await pickProvider()).model(hint);
   const id = model.modelId ?? DEFAULT_MODEL;
+  const spent = await localSpent(did);
+  // From the read to the hold, nothing awaits: two calls can't both pass on the same total.
+  if (spent + (holds.get(did) ?? 0) >= limitMicros(limit)) throw new CapabilityError("over-limit", overLimitMessage(limit));
+  const held = meter.held(id);
+  holds.set(did, (holds.get(did) ?? 0) + held);
+  let ended = false;
   return {
     model,
-    meter: (part) => {
-      if (part.type === "finish") void addLocalSpend(did, costMicros(id, part.usage as never));
+    end: (answered) => {
+      if (ended) return;
+      ended = true;
+      // The hold goes once the spend is written, so a call starting between sees one or the other.
+      const release = () => void holds.set(did, (holds.get(did) ?? 0) - held);
+      if (answered) void addLocalSpend(did, meter.cost(id)).then(release, release);
+      else release();
     },
   };
 }
@@ -124,18 +145,26 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
     try {
       if (!(await allowed())) throw new CapabilityError("denied", "AI is turned off for this app. Turn it on in appOS Settings.");
       const options = sanitizeAiOptions(msg.options);
-      const { model, meter } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined);
-      const { stream } = await model.doStream({ ...options, abortSignal: abort.signal });
-      const reader = stream.getReader();
-      // The model that answered (response-metadata), else the provider's or the app's, prices the call for the app.
-      let served = model.modelId ?? (typeof msg.model === "string" ? msg.model : undefined);
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        meter?.(value);
-        if (value.type === "response-metadata" && typeof value.modelId === "string") served = value.modelId;
-        const p = plainPart(withCost(value as { type: string }, served));
-        if (p) send({ part: p });
+      const meter = callMeter(options);
+      const { model, end } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined, meter);
+      // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
+      let answered = false;
+      try {
+        const { stream } = await model.doStream({ ...options, abortSignal: abort.signal });
+        answered = true;
+        const reader = stream.getReader();
+        // The model that answered (response-metadata), else the provider's or the app's, prices the call for the app.
+        let served = model.modelId ?? (typeof msg.model === "string" ? msg.model : undefined);
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          meter.part(value as { type: string });
+          if (value.type === "response-metadata" && typeof value.modelId === "string") served = value.modelId;
+          const p = plainPart(withCost(value as { type: string }, served));
+          if (p) send({ part: p });
+        }
+      } finally {
+        end?.(answered || abort.signal.aborted);
       }
       send({ done: true });
     } catch (err) {

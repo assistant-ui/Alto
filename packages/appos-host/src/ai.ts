@@ -2,7 +2,7 @@
 // apposModel() from appos-client/ai-sdk) exactly as inside appOS; each call
 // reaches the host as one AiService invocation.
 import { AiError, plainAiError, plainPart, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "./ai-call.ts";
-import { costMicros, formatLimit, limitMicros, utcDay, withCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
+import { callMeter, formatLimit, limitMicros, utcDay, withCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
 
 export type { AiStreamPart };
 
@@ -131,17 +131,21 @@ export function browserSpendStore(): SpendStore {
  * One app's daily AI spend limit in an embed, metered like appOS's signed-out
  * shell (workers/dashboard/src/lib/ai-budget.ts): each call's token usage times the model's list
  * price (workers/dashboard/src/lib/ai-spend.ts), per UTC day. A call starts only while the app
- * is under its limit.
+ * is under its limit, counting what the calls still running hold.
  */
 export interface AiBudget {
-  /** Throws AiError("over-limit") once the app spent its limit today. */
-  check(): void;
-  /** Meters one stream part (a finish part's usage); `model` prices it. */
-  meter(part: AiStreamPart, model: string | undefined): void;
+  /**
+   * Starts a call that holds `held` micro-dollars while it runs: throws AiError("over-limit") once the app spent its
+   * limit today. Returns the call's end, which charges what it cost.
+   */
+  start(held: number): (cost: number) => void;
 }
 
 /** What an embedded app sees over its limit. */
 export const embedOverLimitMessage = (limit: SpendLimit) => `This app reached its AI spend limit for today on this site (${formatLimit(limit)}).`;
+
+/** What each app's running calls hold, on this page. */
+const holds = new Map<string, number>();
 
 export function aiBudget(app: string, limit: () => SpendLimit, store: SpendStore): AiBudget {
   const read = (): { day: string; apps: Record<string, number> } => {
@@ -154,18 +158,20 @@ export function aiBudget(app: string, limit: () => SpendLimit, store: SpendStore
     return { day: utcDay(), apps: {} };
   };
   return {
-    check() {
+    start(held) {
       const l = limit();
-      if ((read().apps[app] ?? 0) >= limitMicros(l)) throw new AiError("over-limit", embedOverLimitMessage(l));
-    },
-    meter(part, model) {
-      if (part.type !== "finish") return;
-      // No model id: priced as the dearest model, so the limit never under-counts.
-      const micros = costMicros(model ?? "", part.usage as never);
-      if (!(micros > 0)) return;
-      const s = read();
-      s.apps[app] = (s.apps[app] ?? 0) + micros;
-      store.set(JSON.stringify(s));
+      if ((read().apps[app] ?? 0) + (holds.get(app) ?? 0) >= limitMicros(l)) throw new AiError("over-limit", embedOverLimitMessage(l));
+      holds.set(app, (holds.get(app) ?? 0) + held);
+      let ended = false;
+      return (cost) => {
+        if (ended) return;
+        ended = true;
+        holds.set(app, (holds.get(app) ?? 0) - held);
+        if (!(cost > 0)) return;
+        const s = read();
+        s.apps[app] = (s.apps[app] ?? 0) + cost;
+        store.set(JSON.stringify(s));
+      };
     },
   };
 }
@@ -198,17 +204,25 @@ export function serveAiPort(
     try {
       if (!service) throw new AiError("unavailable", "This site doesn't offer AI to its apps.");
       if (!(await allowed())) throw new AiError("denied", "AI is turned off for this app on this site.");
-      budget?.check();
       const options = sanitizeAiOptions(msg.options);
       const model = typeof msg.model === "string" ? msg.model : undefined;
-      // The model that answered (response-metadata), else the app's hint, prices the call.
+      // The model that answered (response-metadata), else the app's hint, prices the call; with neither, the dearest.
       let served = model;
-      for await (const part of parts(service({ options, model, signal: abort.signal }))) {
-        if (part.type === "response-metadata" && typeof part.modelId === "string") served = part.modelId;
-        budget?.meter(part, served);
-        if (abort.signal.aborted) break;
-        const p = plainPart(withCost(part, served));
-        if (p) send({ part: p });
+      const meter = callMeter(options);
+      const end = budget?.start(meter.held(model ?? ""));
+      // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
+      let answered = false;
+      try {
+        for await (const part of parts(service({ options, model, signal: abort.signal }))) {
+          answered = true;
+          if (part.type === "response-metadata" && typeof part.modelId === "string") served = part.modelId;
+          meter.part(part);
+          if (abort.signal.aborted) break;
+          const p = plainPart(withCost(part, served));
+          if (p) send({ part: p });
+        }
+      } finally {
+        end?.(answered || abort.signal.aborted ? meter.cost(served ?? "") : 0);
       }
       send({ done: true });
     } catch (err) {

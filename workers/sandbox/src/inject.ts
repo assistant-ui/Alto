@@ -16,7 +16,7 @@ import { checkAppPath, type appPath } from "./app-path";
  * Runs inside the app's page. Kept free of imports; it is stringified, with app-path.ts's appPath passed in as
  * `cleanPath` (its checkAppPath, as source, with the reserved prefix). The page runs in a frame only where appOS put it, before the app's own scripts:
  *   - a frame the boot page named (boot.ts markFrame) with this origin's token, kept in its sessionStorage, and the
- *     parent the boot page checked (frame-policy.ts);
+ *     parent the boot page checked (frame-policy.ts), which must be the one this origin recorded (`parent`);
  *   - or a frame the page this origin was opened for (`parent`, the boot page's record, store.ts readParent) opened
  *     right at the app's page (a shell's quick open, without the boot page): the browser names that page as the
  *     frame's parent in location.ancestorOrigins (Chromium, WebKit). Never document.referrer, which the page's
@@ -42,7 +42,9 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
   try {
     const token = sessionStorage.getItem("appos:frame-token");
     const named = /^appos-frame:(\S+) (\S+)$/.exec(window.name);
-    if (token && named && named[1] === token) target = named[2];
+    // The name says which parent the boot page checked; only the one this origin recorded counts. A page the frame was
+    // sent to can read the name and frame this origin's page under it, so the name alone never names the parent.
+    if (token && named && named[1] === token && parent && named[2] === parent) target = named[2];
   } catch {
     target = undefined;
   }
@@ -69,6 +71,13 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
     window.stop();
     document.documentElement.replaceChildren();
     throw new Error("appOS: this app's page runs only where appOS opened it.");
+  }
+
+  // The parent checked here, for the app's SDK (@assistant-ui/appos), which talks only to it.
+  try {
+    Object.defineProperty(window, "appos:parent", { value: target });
+  } catch {
+    // Defined already.
   }
 
   const post = (data: unknown) => {

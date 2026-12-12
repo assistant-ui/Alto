@@ -548,13 +548,26 @@ export function launch(
   };
   let timer = setTimeout(reveal, REVEAL_TIMEOUT_MS);
 
+  // Which document the frame holds, as far as the boot page's messages go. The boot page and the app share the origin
+  // and the window, so its messages are heard only while it is the frame's document: from the load after the shell sent
+  // the frame to it ("boot") until it says the app loaded ("app"). "starting": a boot is on its way (the old document
+  // is still there); "navigating": the frame is going to the boot page and hasn't loaded it. The boot page's
+  // appos:ready can come before its load, so one heard while navigating waits for it (`readyWaits`), and every
+  // answer the boot page gives comes after the load.
+  let doc: "app" | "starting" | "navigating" | "boot" = "app";
+  let readyWaits = false;
+
   const boot = () => {
     expectAppLoad = false;
+    doc = "starting";
+    readyWaits = false;
     path = "boot-cached";
     // With the salt in its fragment when the app runs on its salted origin (src/lib/origins.ts).
     void bootTarget(app).then(
       ({ url }) => {
-        if (!disposed) iframe.src = url;
+        if (disposed) return;
+        doc = "navigating";
+        iframe.src = url;
       },
       (error: unknown) => onError(error instanceof Error ? error.message : String(error)),
     );
@@ -568,7 +581,42 @@ export function launch(
   const onLoad = () => {
     // A new document: what the last one showed goes.
     embeds?.reset();
+    if (doc === "navigating") {
+      doc = "boot";
+      if (readyWaits) {
+        readyWaits = false;
+        void answerReady();
+      }
+    }
     if (expectAppLoad) reveal();
+  };
+  const post = (msg: unknown, transfer: Transferable[] = []) => iframe.contentWindow?.postMessage(msg, origin, transfer);
+  /** The boot page's appos:ready: what it should load. */
+  const answerReady = async () => {
+    // `ack`: this shell answers appos:loaded.
+    hash ??= await sha256Hex(app.bundle);
+    if (disposed || doc !== "boot") return;
+    if (app.remote) {
+      // An app from a URL: the boot page checks the origin is its URL's.
+      post({ type: "appos:remote", url: app.remote.url, start: app.remote.start, path: startPath, ack: true });
+    } else if (app.bundleUrl) {
+      // An app its host serves (src/lib/hosted.ts): the boot page reads its head by range, checks it like an install,
+      // and the service worker serves the rest. Pinned to its build (`hash`) unless it follows its URL.
+      path = "boot-range";
+      const pin = !app.followsUrl && app.bundleHash ? { hash: app.bundleHash } : {};
+      // What the shell read as it added the app: the sandbox starts from it rather than reading it again.
+      const seed = takeSeed(app.bundleHash);
+      post(
+        { type: "appos:load-range", url: app.bundleUrl, did: app.bundleId, ...pin, ...(seed && { seed }), path: startPath, ...(takeover ? { takeover: true } : {}), ack: true },
+        seed?.map((p) => p.bytes) ?? [],
+      );
+    } else if (takeover) {
+      path = "boot-transfer";
+      const bundle = app.bundle.slice(0);
+      post({ type: "appos:load", bundle, hash, path: startPath, takeover: true, ack: true }, [bundle]);
+    } else {
+      post({ type: "appos:open", hash, path: startPath, ack: true });
+    }
   };
   const onMessage = async (event: MessageEvent) => {
     if (event.origin !== origin || event.source !== iframe.contentWindow) {
@@ -585,35 +633,20 @@ export function launch(
       version?: unknown;
       build?: unknown;
     };
-    const post = (msg: unknown, transfer: Transferable[] = []) =>
-      iframe.contentWindow?.postMessage(msg, origin, transfer);
+    // The boot page's messages, from any other document (the app's own page, on the same origin and window): ignored.
+    // Its appos:ready may come before its load (it waits for it), and so may an error (an origin that can't run apps).
+    const BOOT: Record<string, (typeof doc)[]> = {
+      "appos:ready": ["navigating", "boot"],
+      "appos:error": ["navigating", "boot"],
+      "appos:need-bundle": ["boot"],
+      "appos:loaded": ["boot"],
+    };
+    if (typeof data?.type === "string" && Object.hasOwn(BOOT, data.type) && !BOOT[data.type].includes(doc)) return;
 
     switch (data?.type) {
       case "appos:ready":
-        // `ack`: this shell answers appos:loaded.
-        hash ??= await sha256Hex(app.bundle);
-        if (disposed) return;
-        if (app.remote) {
-          // An app from a URL: the boot page checks the origin is its URL's.
-          post({ type: "appos:remote", url: app.remote.url, start: app.remote.start, path: startPath, ack: true });
-        } else if (app.bundleUrl) {
-          // An app its host serves (src/lib/hosted.ts): the boot page reads its head by range, checks it like an install,
-          // and the service worker serves the rest. Pinned to its build (`hash`) unless it follows its URL.
-          path = "boot-range";
-          const pin = !app.followsUrl && app.bundleHash ? { hash: app.bundleHash } : {};
-          // What the shell read as it added the app: the sandbox starts from it rather than reading it again.
-          const seed = takeSeed(app.bundleHash);
-          post(
-            { type: "appos:load-range", url: app.bundleUrl, did: app.bundleId, ...pin, ...(seed && { seed }), path: startPath, ...(takeover ? { takeover: true } : {}), ack: true },
-            seed?.map((p) => p.bytes) ?? [],
-          );
-        } else if (takeover) {
-          path = "boot-transfer";
-          const bundle = app.bundle.slice(0);
-          post({ type: "appos:load", bundle, hash, path: startPath, takeover: true, ack: true }, [bundle]);
-        } else {
-          post({ type: "appos:open", hash, path: startPath, ack: true });
-        }
+        if (doc === "navigating") readyWaits = true;
+        else await answerReady();
         break;
       case "appos:need-bundle": {
         path = "boot-transfer";
@@ -623,7 +656,8 @@ export function launch(
         break;
       }
       case "appos:loaded":
-        // The boot page navigates to the app once it hears back.
+        // The boot page navigates to the app once it hears back: from here on the frame is the app's.
+        doc = "app";
         expectAppLoad = true;
         post({ type: "appos:loaded:reply" });
         if (data.identity) onIdentity?.(data.identity);
@@ -657,7 +691,8 @@ export function launch(
         break;
       case "appos:error": {
         let moved = false;
-        if (data.code === "gone") {
+        const code = typeof data.code === "string" ? data.code : undefined;
+        if (code === "gone") {
           // Off the boot page first: the relaunch on the new build sets the same URL, which wouldn't load it again.
           iframe.src = "about:blank";
           moved = await moveOn();
@@ -673,10 +708,11 @@ export function launch(
           boot();
           break;
         }
-        let problem = data.message ?? "Unknown error";
+        // Only text: whatever else a message carries never reaches the page as it is.
+        let problem = typeof data.message === "string" && data.message ? data.message : "Unknown error";
         // An app read from its URL that couldn't be read (no code: not a bad bundle) and that this device has no copy
         // of yet: say so plainly, offline above all.
-        if (app.bundleUrl && data.code === undefined) {
+        if (app.bundleUrl && code === undefined) {
           const host = new URL(app.bundleUrl).host;
           problem = navigator.onLine
             ? `${app.name} loads from ${host}, which didn't answer (${problem}). Try again in a moment.`
@@ -684,7 +720,7 @@ export function launch(
         }
         pushLog(app.id, { level: "error", text: problem, time: Date.now() });
         if (persist) void updateApp(app.id, { problem, sandbox: undefined });
-        onError(problem, data.code);
+        onError(problem, code);
         reveal();
         break;
       }
