@@ -1,4 +1,3 @@
-import { resetDb } from "./db";
 import { normalizePath, packFiles } from "./pack";
 import { createSigningKey, signWithKey } from "./signing";
 import { labelForId } from "./swbn/identity";
@@ -50,12 +49,6 @@ function db(): Promise<IDBDatabase> {
     dbPromise = req(open);
   }
   return dbPromise;
-}
-
-/** Test hook: forget the open connection (after swapping `indexedDB`). */
-export function resetDevDb() {
-  dbPromise = undefined;
-  resetDb();
 }
 
 async function store(mode: IDBTransactionMode) {

@@ -44,6 +44,7 @@ import { isHosted, readHosted, saveHosted } from "./hosted";
 import { BundleRangeError } from "./swbn/range";
 import type { VerifiedBundle } from "./swbn/verify";
 import { SANDBOX_FLAGS, sandboxOrigin } from "./sandbox";
+import { bootUrl, runsOn } from "./origins";
 import { isSigned, parseSignedBundle } from "./swbn/integrity";
 import { DEFAULT_CHANNEL, readManifest } from "./swbn/manifest";
 import { compareReleases, releaseLabel, type Release } from "./swbn/release";
@@ -184,18 +185,16 @@ async function withManifest(app: InstalledApp): Promise<InstalledApp> {
 }
 
 /**
- * appOS's old address, and the address its page moved to (AUI-602). Both Workers serve the same app folders, and an
- * App Store app's folder answers only a member's sign-in (dashboard/store.ts), which the page has on its own address
- * only. Riff, Indexical and Board builds name their feed on the old address in their signed manifests, so on the new
- * address the shell reads those files (the feed, and the builds it lists there) from itself, signed in (AUI-697).
- * The feed URL the app names is still the one checked and the one its builds resolve against; nothing else is
- * moved: other paths on the old address are public (uploaded builds by hash too), and go through the sandbox.
+ * appOS's two addresses (AUI-602, AUI-853): the page lived on app-os for a while and is back on appos, whose folders
+ * app-os mirrors. An App Store app's folder answers only a member's sign-in (dashboard/store.ts), which the page has on
+ * its own address only. Riff, Indexical and Board builds name their feed on appos in their signed manifests, Riff 0.0.7+
+ * and PR Summaries on app-os, so the shell reads those files (the feed, and the builds it lists there) from itself,
+ * signed in (AUI-697). The feed URL the app names is still the one checked and the one its builds resolve against;
+ * nothing else is moved: other paths are public (uploaded builds by hash too), and go through the sandbox.
  */
-const MOVED_ORIGINS: Readonly<Record<string, string>> = {
-  "https://appos.assistant-ui.workers.dev": "https://app-os.assistant-ui.workers.dev",
-};
+const APPOS_ORIGINS: readonly string[] = ["https://appos.assistant-ui.workers.dev", "https://app-os.assistant-ui.workers.dev"];
 
-/** Where this shell reads an update URL: an App Store app's file on the old address from its own (AUI-697). */
+/** Where this shell reads an update URL: an App Store app's file on appOS's other address from its own (AUI-697). */
 export function updateLocation(url: string): string {
   let u: URL;
   try {
@@ -203,15 +202,12 @@ export function updateLocation(url: string): string {
   } catch {
     return url;
   }
-  // Test hook (cloud e2e): the test dashboard stands in for app-os.
-  const movedTo = u.origin in MOVED_ORIGINS ? ((globalThis as { __apposMovedTo?: string }).__apposMovedTo ?? MOVED_ORIGINS[u.origin]) : undefined;
-  if (movedTo !== location.origin || !isStorePath(u.pathname)) return url;
+  if (u.origin === location.origin || !APPOS_ORIGINS.includes(u.origin) || !APPOS_ORIGINS.includes(location.origin) || !isStorePath(u.pathname)) return url;
   // Swapped as text: resolving "//apps/…" against the origin would read it as another host.
   return `${location.origin}${u.pathname}${u.search}`;
 }
 
-/** Exported for tests. */
-export async function proxyFetch(app: Pick<InstalledApp, "key">, type: "manifest" | "bundle", raw: string): Promise<Response> {
+async function proxyFetch(app: Pick<InstalledApp, "key">, type: "manifest" | "bundle", raw: string): Promise<Response> {
   // A feed on this dashboard's own origin needs no CORS proxy, and goes with
   // the sign-in: App Store apps' feeds are for signed-in members only
   // (dashboard/store.ts). Everything else goes through the app's sandbox.
@@ -255,7 +251,9 @@ interface Staged {
  */
 async function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Promise<Staged> {
   const verified = await verifySigned(new Uint8Array(bundle));
-  const origin = sandboxOrigin(app.key);
+  // The origin the app runs on now, with the salt it needs there (src/lib/origins.ts).
+  const origin = sandboxOrigin(runsOn(app));
+  const url = await bootUrl(app);
   return new Promise((resolve, reject) => {
     const iframe = document.createElement("iframe");
     iframe.setAttribute("sandbox", SANDBOX_FLAGS);
@@ -295,7 +293,7 @@ async function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Pr
       }
     };
     window.addEventListener("message", onMessage);
-    iframe.src = `${origin}/__appos/boot.html`;
+    iframe.src = url;
     document.body.append(iframe);
   });
 }
@@ -384,7 +382,7 @@ async function swapIn(app: InstalledApp, bundle: ArrayBuffer, staged: Staged) {
     {
       hash: staged.hash,
       sandbox: {
-        origin: sandboxOrigin(app.key),
+        origin: sandboxOrigin(runsOn(app)),
         hash: staged.hash,
         primaryPath: staged.primaryPath,
         identity: staged.identity,
@@ -568,10 +566,7 @@ export async function updateNow(id: string): Promise<CheckResult> {
 
 /** Checks every app that takes updates and is due, now and periodically. */
 export function startUpdateChecks(): () => void {
-  // Test hooks (e2e): turn the scan off, or make the interval short.
-  const hooks = globalThis as { __apposUpdateScan?: boolean; __apposUpdateIntervalMs?: number };
-  if (hooks.__apposUpdateScan === false) return () => {};
-  const interval = hooks.__apposUpdateIntervalMs ?? CHECK_INTERVAL_MS;
+  const interval = CHECK_INTERVAL_MS;
   let stopped = false;
   const scan = async () => {
     const apps = await listApps().catch(() => [] as AppSummary[]);

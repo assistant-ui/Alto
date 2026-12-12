@@ -3,7 +3,7 @@
 // The app serves that CLI (manifest appos.cli, cli/vite.config.ts), and the page shows the line that installs it.
 // Drawn with appos-ui, as nomOS and the Board are. Addresses: #/<owner>/<repo> and #/<owner>/<repo>/<trace id>.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { Button, CommandLine, PANEL } from "appos-ui";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";

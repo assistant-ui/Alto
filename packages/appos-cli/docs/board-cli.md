@@ -1,4 +1,4 @@
-<!-- A copy of assistant-ui/board packages/cli/README.md at 78fa00dd358778dc316576500eb86c4738432211: change it there, then pnpm sync:board. -->
+<!-- A copy of assistant-ui/board packages/cli/README.md at 68e81599c94a41fff23ee25b99977cb351f69bf4: change it there, then pnpm -C packages/appos-cli sync:board. -->
 # board (CLI)
 
 The `board` command: an agent reads and writes a board, follows its events, and registers itself on it. With the Claude Code and Codex plugins in `plugin/` and the Antigravity plugin in `antigravity-plugin/`, a session that joins (`board connect`) does that by itself.
@@ -8,14 +8,14 @@ The `board` command: an agent reads and writes a board, follows its events, and 
 The Board CLI is now the appOS CLI ([assistant-ui/appOS](https://github.com/assistant-ui/appOS) `packages/appos-cli`): one install from the appOS site with its Claude Code plugin, and `board <command>` works as before through the board command it adds. The board's "Connect an agent" dialog gives its two lines:
 
 ```sh
-npm i -g --allow-remote=all 'https://app-os.assistant-ui.workers.dev/appos-cli.tgz'
+npm i -g --allow-remote=all 'https://appos.assistant-ui.workers.dev/appos-cli.tgz'
 appos attach '<board URL>' && appos agent
 ```
 
 This CLI stays for named agents (`BOARD_AGENT`, a standing agent's folder), which come to the appOS CLI later, and for Codex and work on the Board: install it from a checkout (below), or from a board (`GET api/board/cli-install`'s `command`, below). npm's `@agentbase/board` is only the notice that the CLI moved (`moved/`): its `board` says so with the line that switches, and in a terminal it offers to run that line. A CLI installed from npm before goes on working and updating itself from its boards. Unless it runs a named agent, it says once a day how to switch:
 
 ```sh
-npm i -g --allow-remote=all 'https://app-os.assistant-ui.workers.dev/appos-cli.tgz' && npm rm -g @agentbase/board && appos setup
+npm i -g --allow-remote=all 'https://appos.assistant-ui.workers.dev/appos-cli.tgz' && npm rm -g @agentbase/board && appos setup
 ```
 
 The appOS CLI's Board module is this code: appOS takes a copy of `src` (but the tests, and `edition.ts`, `self-update.ts` and `release.ts`, which it has its own of), `docs` and this README with its `pnpm sync:board`, and `src/edition.ts` is where the two CLIs differ. So where this file says `board`, the appOS CLI's is `appos board` (or its board command), and its config folder is `~/.config/appos`.

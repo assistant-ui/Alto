@@ -1,4 +1,4 @@
-// appos-host: embed appOS apps in a website. The page is the app's shell:
+// @assistant-ui/appos: embed appOS apps in a website. The page is the app's shell:
 // it provides services (AI today) and sets default permissions; the app runs
 // unchanged, in appOS's sandbox, on its own origin.
 //

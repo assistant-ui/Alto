@@ -60,7 +60,7 @@ const MB = 1024 * 1024;
  * of empty ones made again for each of 40 deltas, 500k tiny objects) were refused within 1 s; the slowest kind, one
  * block of 16 MB of 3-byte matches made again for each of 60 deltas, in 1.9 s. Honest pushes of 11 MB of real
  * histories (27 of them, six repositories, 3.5k to 37k objects each) counted at most 1.0 GB and took at most 0.9 s.
- * (APPOS_PACK_MEMORY=pack:<file> in tests/cloud/codestorage-pack.spec.ts times a pack.)
+ * (APPOS_PACK_MEMORY=pack:<file> times a pack.)
  */
 export const PACK_BUDGET = 2048 * MB;
 

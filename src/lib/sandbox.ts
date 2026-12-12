@@ -30,13 +30,15 @@ import { appForLaunch, installVerifiedUpdate, updateNow } from "./updates";
 import { forwardPinch, pinchInPage, readInnerPinch } from "../canvas/pinch";
 import { askToConnectGithub, askToRaiseLimit, askToSetUpAi, grantsOf, isCapability, requestPermission } from "./permissions";
 import { pushPolicies } from "./ai-account";
-import { GithubError, githubCall, loadCloudGithub, pushGithubPolicy } from "./github-account";
+import { ConnectionError, connectionCall, connectionList, loadCloudGithub, pushGithubPolicy, removeConnection, requestConnection } from "./connections-account";
+import { connectionsOf } from "./swbn/manifest";
 import { serveAi } from "./capabilities/ai";
 import { serveVoice } from "./capabilities/voice";
 import { watchColorScheme } from "./color-scheme";
 import { forwardFramePinch } from "./frame-pinch";
 import { openExternal } from "./external-link";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
+import { bootUrl, placeApp, runsOn, salts } from "./origins";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
 import { BASE_FRAME_ALLOW, frameAllow } from "./swbn/manifest";
 
@@ -296,8 +298,9 @@ export function sandboxOrigin(key: string): string {
  * of the bundle), in a hidden boot page. For deleting an app's last local
  * live file. Resolves once the sandbox says it is done.
  */
-export function eraseOrigin(app: Pick<InstalledApp, "key" | "sandbox">): Promise<void> {
-  const origin = sandboxOrigin(app.key);
+export function eraseOrigin(app: Pick<InstalledApp, "key" | "runsOn" | "sandbox">): Promise<void> {
+  // The origin the app runs on now. Its id's own origin, which it ran on before it moved, keeps what it held then.
+  const origin = sandboxOrigin(runsOn(app));
   return new Promise((resolve, reject) => {
     const iframe = document.createElement("iframe");
     iframe.setAttribute("sandbox", SANDBOX_FLAGS);
@@ -326,7 +329,7 @@ export function eraseOrigin(app: Pick<InstalledApp, "key" | "sandbox">): Promise
 }
 
 /** Erases an app origin's data, and forgets what the sandbox held and what the shell kept for it, for live-files.ts. */
-export async function eraseAppData(app: Pick<InstalledApp, "id" | "key" | "sandbox">): Promise<void> {
+export async function eraseAppData(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "sandbox">): Promise<void> {
   await eraseOrigin(app);
   await forgetKept(app.id);
   await updateApp(app.id, { sandbox: undefined });
@@ -440,13 +443,30 @@ export function launch(
   { onError, onAppLoaded, onHide, onLocation, onIdentity, onAccess }: LaunchHandlers,
   { startPath, persist = true, takeover = false, liveFile, pinchToCanvas = false, embed }: LaunchOptions = {},
 ): () => void {
-  const origin = sandboxOrigin(app.key);
+  // Set once the app is placed (src/lib/origins.ts): an app opened for the first time since it got a salted origin
+  // moves there, with its data, first. Until then no message is the app's.
+  let origin = "";
   const start = takeOpenStart();
   let disposed = false;
   let expectAppLoad = false;
   let path: OpenPath = "boot-cached";
   let revealed = false;
   let hash = app.hash;
+  // The build this frame runs is gone from its host (its feed keeps only its newest builds): the app moves to the
+  // feed's newest whatever its update setting (an app set to ask or off kept a build that no longer exists, so there is
+  // nothing left to ask: its setting holds for the next update), with every check an update makes (updates.ts
+  // updateNow), and its frame relaunches there. One move per build: a build moved to that is gone too, or a feed with
+  // nothing newer, shows the error instead of booting again. True once it moved.
+  const moves = new Map<string | undefined, Promise<boolean>>();
+  const moveOn = () => {
+    const from = app.bundleHash;
+    let move = moves.get(from);
+    if (!move) {
+      move = isHosted(app) && !app.followsUrl ? updateNow(app.id).then(async (r) => r.status === "updated" && (await getApp(app.id))?.bundleHash !== from, () => false) : Promise.resolve(false);
+      moves.set(from, move);
+    }
+    return move;
+  };
   // Backend handle ports this frame opened, and the app record they use
   // (re-read after an update replaces the bundle).
   const backendPorts: (() => void)[] = [];
@@ -488,7 +508,13 @@ export function launch(
   const boot = () => {
     expectAppLoad = false;
     path = "boot-cached";
-    iframe.src = `${origin}/__appos/boot.html`;
+    // With the salt in its fragment when the app runs on its salted origin (src/lib/origins.ts).
+    void bootUrl(app).then(
+      (url) => {
+        if (!disposed) iframe.src = url;
+      },
+      (error: unknown) => onError(error instanceof Error ? error.message : String(error)),
+    );
   };
 
   // The pages of other apps this frame shows (src/lib/embeds.ts), from its first appos:embed; none for a shown page.
@@ -586,11 +612,34 @@ export function launch(
         if (persist) void updateApp(app.id, { sandbox: undefined });
         boot();
         break;
-      case "appos:error":
+      case "appos:error": {
+        let moved = false;
+        if (data.code === "gone") {
+          // Off the boot page first: the relaunch on the new build sets the same URL, which wouldn't load it again.
+          iframe.src = "about:blank";
+          moved = await moveOn();
+        }
+        if (disposed) break;
+        // Moved: no error, the frame stays on its loading state and boots the new build (a shell that relaunches on the
+        // change, like AppView, may get there first and dispose this).
+        const next = moved ? await getApp(app.id) : undefined;
+        if (disposed) break;
+        if (next) {
+          app = next;
+          hash = next.hash;
+          boot();
+          break;
+        }
         pushLog(app.id, { level: "error", text: data.message ?? "Unknown error", time: Date.now() });
         if (persist) void updateApp(app.id, { problem: data.message ?? "Unknown error", sandbox: undefined });
         onError(data.message ?? "Unknown error", data.code);
         reveal();
+        break;
+      }
+      case "appos:gone":
+        // From the app's page (inject.ts): a file of its build is gone. An app may say it falsely; it could already ask
+        // for its newest build (appos:check-update), which is all this does.
+        void moveOn();
         break;
       case "appos:log": {
         const entry = logFromMessage(data as Parameters<typeof logFromMessage>[0]);
@@ -680,39 +729,68 @@ export function launch(
         );
         break;
       }
-      case "appos:github": {
-        // The GitHub service (01-spec/09-github.md): { request } in, GitHub's { answer } or { error } out. The cloud
-        // makes the call with the person's token, under the scopes the app's signed manifest declares; the frame
-        // never sees the token. The permission prompt runs on the first call, and Connect GitHub when there is none.
-        const msg = event.data as { id?: unknown; request?: unknown };
-        const reply = (body: Record<string, unknown>) => post({ type: "appos:github:reply", id: typeof msg.id === "string" ? msg.id : "", ...body });
+      case "appos:github":
+      case "appos:connections": {
+        // Connections (01-spec/10-connections.md): the cloud makes each call with the person's token or key, under
+        // what the app's signed manifest declares; the frame never sees one. { op, ... } in, the answer or
+        // { error } out:
+        //   fetch { id, request }   the connection's { answer }. For "github" the permission prompt runs on the first
+        //                           call, and Connect GitHub when there is none.
+        //   list                    { connections }: what fetch takes now
+        //   add { url, label?, liveWorker? }   appOS's own dialog; { connection: { id } }, or "denied"
+        //   remove { id }           one this app added; { removed }
+        // "appos:github" { request } is fetch for "github", as apps built before connections send it.
+        const msg = event.data as { id?: unknown; op?: unknown; connection?: unknown; request?: unknown; url?: unknown; label?: unknown; liveWorker?: unknown };
+        const reply = (body: Record<string, unknown>) => post({ type: `${data.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
         const a = await currentApp();
-        if (a.remote || !a.github) {
-          reply({ error: "not-declared", message: "This app doesn't declare appos.github in its manifest, so appOS makes no GitHub calls for it." });
-          break;
-        }
-        const github = a.github;
+        const declared = a.remote ? undefined : connectionsOf(a);
+        const op = data.type === "appos:github" ? "fetch" : msg.op;
+        const id = data.type === "appos:github" ? "github" : msg.connection;
+        const github = op === "fetch" && id === "github";
         try {
-          if ((await loadAccount()).status !== "signed-in") throw new GithubError("not-connected", "Sign in to appOS and connect GitHub in Settings.");
-          // Nothing to allow until GitHub is connected: Connect GitHub first, the app's prompt after.
-          let gh = await loadCloudGithub();
-          if (!gh?.connected) gh = await loadCloudGithub(true);
-          if (gh && !gh.configured) throw new GithubError("not-configured", "GitHub isn't set up on this appOS yet.");
-          if (!gh?.connected) throw new GithubError("not-connected", "Connect GitHub in appOS Settings first.");
-          if (!(await requestPermission(a, "github"))) throw new GithubError("denied", "GitHub is turned off for this app. Turn it on in appOS Settings.");
-          let answer;
-          try {
-            answer = await githubCall(a.bundleId, github.scopes, msg.request);
-          } catch (e) {
-            // Allowed here, not yet in the account (it was offline): send the grant, then once more.
-            if (!(e instanceof GithubError && e.code === "ask")) throw e;
-            await pushGithubPolicy(a.bundleId, { allowed: true, scopes: github.scopes });
-            answer = await githubCall(a.bundleId, github.scopes, msg.request);
+          if (github ? !declared?.github : !declared) {
+            throw new ConnectionError("not-declared", github ? "This app doesn't declare appos.github in its manifest, so appOS makes no GitHub calls for it." : "This app doesn't declare appos.connections in its manifest, so appOS keeps no connections for it.");
           }
-          reply({ answer });
+          if ((await loadAccount()).status !== "signed-in") throw new ConnectionError("not-connected", github ? "Sign in to appOS and connect GitHub in Settings." : "Sign in to appOS first.");
+          if (op === "list") {
+            reply({ connections: await connectionList(a.bundleId, declared) });
+          } else if (op === "add") {
+            if (!declared!.custom) throw new ConnectionError("not-declared", "This app doesn't declare appos.connections.custom in its manifest.");
+            if (typeof msg.url !== "string") throw new ConnectionError("bad-request", "add({ url }): the server's https address.");
+            // For a file's LiveWorker to use it: the file this frame runs, or the one of this app's files the page names.
+            const liveWorker = typeof msg.liveWorker === "string" ? msg.liveWorker : liveFile?.actor;
+            const file = liveWorker ? (await loadOwnFiles(a)).find((o) => o.file.liveWorker === liveWorker) : undefined;
+            if (liveWorker && !file) throw new ConnectionError("no-file", "That isn't one of this app's files you can open.");
+            const added = await requestConnection(a, { url: msg.url, ...(typeof msg.label === "string" ? { label: msg.label } : {}), ...(liveWorker ? { liveWorker } : {}) }, file?.file.title || a.name);
+            if (!added) throw new ConnectionError("denied", "The connection wasn't added.");
+            reply({ connection: added });
+          } else if (op === "remove") {
+            reply({ removed: typeof msg.connection === "string" && (await removeConnection(msg.connection, a.bundleId)) });
+          } else if (op === "fetch" && typeof id === "string") {
+            if (github) {
+              // Nothing to allow until GitHub is connected: Connect GitHub first, the app's prompt after.
+              let gh = await loadCloudGithub();
+              if (!gh?.connected) gh = await loadCloudGithub(true);
+              if (gh && !gh.configured) throw new ConnectionError("not-configured", "GitHub isn't set up on this appOS yet.");
+              if (!gh?.connected) throw new ConnectionError("not-connected", "Connect GitHub in appOS Settings first.");
+              if (!(await requestPermission(a, "github"))) throw new ConnectionError("denied", "GitHub is turned off for this app. Turn it on in appOS Settings.");
+            }
+            let answer;
+            try {
+              answer = await connectionCall(a.bundleId, declared, id, msg.request);
+            } catch (e) {
+              // Allowed here, not yet in the account (it was offline): send the grant, then once more.
+              if (!(github && e instanceof ConnectionError && e.code === "ask")) throw e;
+              await pushGithubPolicy(a.bundleId, { allowed: true, scopes: declared!.github!.scopes });
+              answer = await connectionCall(a.bundleId, declared, id, msg.request);
+            }
+            reply({ answer });
+          } else {
+            throw new ConnectionError("bad-request", "Unknown connections request.");
+          }
         } catch (e) {
-          const err = e instanceof GithubError ? e : new GithubError("unavailable", e instanceof Error ? e.message : String(e));
-          if (err.code === "not-connected" || err.code === "reconnect") askToConnectGithub(a, (await loadAccount()).status !== "signed-in");
+          const err = e instanceof ConnectionError ? e : new ConnectionError("unavailable", e instanceof Error ? e.message : String(e));
+          if (github && (err.code === "not-connected" || err.code === "reconnect")) askToConnectGithub(a, (await loadAccount()).status !== "signed-in");
           reply({ error: err.code, message: err.message });
         }
         break;
@@ -728,7 +806,7 @@ export function launch(
         }
         const a = await currentApp();
         // GitHub only for an app whose signed manifest declares appos.github, signed in to appOS.
-        const noGithub = msg.cap === "github" && (!a.github || a.remote || (await loadAccount()).status !== "signed-in");
+        const noGithub = msg.cap === "github" && (!connectionsOf(a)?.github || a.remote || (await loadAccount()).status !== "signed-in");
         const state = noGithub
           ? "denied"
           : msg.request
@@ -853,28 +931,44 @@ export function launch(
   };
   window.addEventListener("message", onMessage);
   iframe.addEventListener("load", onLoad);
-  // Chrome's misrouted pinch over the frame goes to the app (src/lib/frame-pinch.ts).
-  // In the canvas layout the canvas takes pinches over windows itself.
-  const offPinch = forwardFramePinch(iframe, origin, () => pinchToCanvas);
   iframe.setAttribute("sandbox", SANDBOX_FLAGS);
+  let offPinch = () => {};
 
-  const known = app.sandbox;
-  if (
-    !takeover &&
-    // A bundle that follows its URL boots every time: its head is read fresh, so a newer version at the URL is picked up.
-    !app.followsUrl &&
-    known &&
-    known.origin === origin &&
-    known.hash === app.hash &&
-    isPrivateOrigin(origin, app.key)
-  ) {
-    path = "direct";
-    expectAppLoad = true;
-    // The service worker answers a page the bundle doesn't hold with its primary document, as the boot page's landing.
-    iframe.src = `${origin}${startPath ?? known.primaryPath}`;
-  } else {
-    boot();
-  }
+  const open = (placed: InstalledApp) => {
+    if (disposed) return;
+    app = placed;
+    origin = sandboxOrigin(runsOn(app));
+    // Chrome's misrouted pinch over the frame goes to the app (src/lib/frame-pinch.ts).
+    // In the canvas layout the canvas takes pinches over windows itself.
+    offPinch = forwardFramePinch(iframe, origin, () => pinchToCanvas);
+    const known = app.sandbox;
+    if (
+      !takeover &&
+      // A bundle that follows its URL boots every time: its head is read fresh, so a newer version at the URL is picked up.
+      !app.followsUrl &&
+      known &&
+      known.origin === origin &&
+      known.hash === app.hash &&
+      isPrivateOrigin(origin, runsOn(app))
+    ) {
+      path = "direct";
+      expectAppLoad = true;
+      // The service worker answers a page the bundle doesn't hold with its primary document, as the boot page's landing.
+      // No salt here: the service worker serves the app the boot page bound this origin to, and the app never sees it.
+      iframe.src = `${origin}${startPath ?? known.primaryPath}`;
+    } else {
+      boot();
+    }
+  };
+  // An app opened before placing (AppView places first, and tries again on each open): only one never tried here.
+  if (app.runsOn || !salts(app) || app.originMove) open(app);
+  else
+    void placeApp(app).then(open, (error: unknown) => {
+      if (disposed) return;
+      // Nothing moved: it opens where it was.
+      console.warn("[appos] could not place the app", error);
+      open(app);
+    });
 
   const unmark = markRunning(app.id);
   return () => {

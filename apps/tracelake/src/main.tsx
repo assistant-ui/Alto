@@ -7,7 +7,7 @@
 // Where the page is: / the sessions, /s/<machine>/<agent>/<session> one session. Real paths, so appOS's address bar
 // shows them and a reload or a copied link lands on the same session.
 import "./styles.css";
-import { appos, CloudError, type LiveWorker } from "appos-client";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { CommandLine, cn } from "appos-ui";
 import { ChevronLeft, Terminal } from "lucide-react";

@@ -15,7 +15,7 @@
 // Promoting a build means listing the same signed entry in another feed.
 import { isPublicHost } from "./identity.ts";
 import { DEFAULT_CHANNEL } from "./manifest.ts";
-import { compareReleases, compareVersions, parseBuild, parseVersion, releaseError, type Release } from "./release.ts";
+import { compareReleases, parseBuild, releaseError, type Release } from "./release.ts";
 
 export interface UpdateEntry {
   /** Display version; orders entries only when there is no build. */
@@ -130,11 +130,6 @@ export function parseUpdateManifest(json: unknown, base: string, devOrigins: rea
   return out;
 }
 
-/** -1, 0 or 1 for dot-versions; versions that don't parse count as 0. */
-export function compareVersionStrings(a: string, b: string): number {
-  return compareVersions(parseVersion(a) ?? [0], parseVersion(b) ?? [0]);
-}
-
 /**
  * The highest entry above `current`, if any, by build (release.ts has the
  * ordering, apps without builds included). Ties keep the first listed.
@@ -159,4 +154,3 @@ export function channelFeed(
 
 /** Per-app update setting. */
 export type UpdateMode = "auto" | "ask" | "off";
-export const UPDATE_MODES: UpdateMode[] = ["auto", "ask", "off"];

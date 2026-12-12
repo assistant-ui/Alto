@@ -203,8 +203,3 @@ export function forgetKeys(): Promise<void> {
   return run("readwrite", (s) => (s.clear(), () => {}), KEYS).catch(() => {});
 }
 
-/** Test hook: forget the open connection (after swapping `indexedDB`). */
-export function resetKept() {
-  opening = undefined;
-  turns.clear();
-}

@@ -1,0 +1,6 @@
+{
+  "extends": "../../../packages/appos-cli/tsconfig.json",
+  // It packs with appOS's own packer (src/lib/pack.ts), written for the root tsconfig's rules.
+  "compilerOptions": { "noUncheckedIndexedAccess": false, "noEmit": true, "rootDir": "../../..", "module": "preserve", "moduleResolution": "bundler" },
+  "include": ["mint.ts"]
+}

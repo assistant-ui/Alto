@@ -1,6 +1,5 @@
-import { APP_HOST_SUFFIXES } from "./config";
-import { frameParent } from "./frame-policy";
-import { appPath } from "./app-path";
+import { ALLOWED_PARENTS, RESERVED_PREFIX } from "./config";
+import { checkAppPath, type appPath } from "./app-path";
 
 // A small script the service worker puts at the top of every HTML document
 // it serves. It forwards the app's console output and errors to the appOS
@@ -12,28 +11,49 @@ import { appPath } from "./app-path";
 // color-scheme is the page's prefers-color-scheme (src/lib/color-scheme.ts).
 
 /**
- * Runs inside the app's page. Kept free of imports; it is stringified, with
- * frame-policy.ts's frameParent passed in as `policy` and app-path.ts's
- * appPath as `cleanPath`. Under another app (appOS → app A → app B)
- * the page stops before the app's own scripts run: B would be on appOS's
- * storage with A as its shell.
+ * Runs inside the app's page. Kept free of imports; it is stringified, with app-path.ts's appPath passed in as
+ * `cleanPath` (its checkAppPath, as source, with the reserved prefix). The page runs in a frame only where appOS put it, before the app's own scripts:
+ *   - a frame the boot page named (boot.ts markFrame) with this origin's token, kept in its sessionStorage, and the
+ *     parent the boot page checked (frame-policy.ts);
+ *   - or a frame an appOS shell, the top page, opened right at the app's page (the shell's quick open, without the
+ *     boot page): it is the referrer, and only the top page makes its own frames.
+ * Anything else (an app framing another app's page, on its own origin or on a copy made for another parent) stops,
+ * and says only appos:empty, so a shell that meant it boots the app the long way. It never reads the ancestors.
  */
-function apposAgent(parents: string[], suffixes: string[], policy: typeof frameParent, cleanPath: typeof appPath) {
+function apposAgent(shells: string[], cleanPath: typeof appPath) {
   if (window.parent === window) return;
-  let chain: string[] | undefined;
+  let target: string | undefined;
   try {
-    chain = location.ancestorOrigins ? Array.from(location.ancestorOrigins) : undefined;
+    const token = sessionStorage.getItem("appos:frame-token");
+    const named = /^appos-frame:(\S+) (\S+)$/.exec(window.name);
+    if (token && named && named[1] === token) target = named[2];
   } catch {
-    chain = undefined;
+    target = undefined;
   }
-  const parent = policy(chain, undefined, parents, suffixes);
-  if ("appAncestor" in parent && parent.appAncestor) {
+  if (!target && window.parent === window.top) {
+    try {
+      const from = new URL(document.referrer).origin;
+      if (shells.includes(from)) target = from;
+    } catch {
+      // No referrer.
+    }
+    // Name the frame as the boot page would, so the app's own links and reloads, whose referrer is the app, run too.
+    if (target) {
+      try {
+        let token = sessionStorage.getItem("appos:frame-token");
+        if (!token) sessionStorage.setItem("appos:frame-token", (token = crypto.randomUUID()));
+        window.name = `appos-frame:${token} ${target}`;
+      } catch {
+        // Storage blocked: this page still runs; the next one asks the shell to boot the long way.
+      }
+    }
+  }
+  if (!target) {
+    window.parent.postMessage({ type: "appos:empty" }, "*");
     window.stop();
     document.documentElement.replaceChildren();
-    throw new Error(`appOS: ${parent.refused}`);
+    throw new Error("appOS: this app's page runs only where appOS opened it.");
   }
-  if (!("trusted" in parent)) return;
-  const target = parent.origin;
 
   const post = (data: unknown) => {
     try {
@@ -127,6 +147,10 @@ function apposAgent(parents: string[], suffixes: string[], policy: typeof frameP
   }
   window.addEventListener("popstate", where);
   window.addEventListener("hashchange", where);
+  // The service worker found this build gone from its host (sw.ts tellingGone): the shell moves the app to its newest.
+  navigator.serviceWorker?.addEventListener("message", (e) => {
+    if ((e.data as { type?: unknown } | null)?.type === "appos:gone") post({ type: "appos:gone" });
+  });
 
   // The shell takes the app to a route after boot: { type: "appos:navigate",
   // path }, from any parent that may open the app (embedders too). A step in
@@ -228,8 +252,8 @@ function apposAgent(parents: string[], suffixes: string[], policy: typeof frameP
   for (const t of ["gesturestart", "gesturechange", "gestureend"]) window.addEventListener(t, onGesture, opts);
 }
 
-export function agentScript(parents: string[], suffixes: string[] = APP_HOST_SUFFIXES): string {
-  return `<script>(${apposAgent.toString()})(${JSON.stringify(parents)}, ${JSON.stringify(suffixes)}, ${frameParent.toString()}, ${appPath.toString()});</script>`;
+export function agentScript(shells: string[] = ALLOWED_PARENTS): string {
+  return `<script>(${apposAgent.toString()})(${JSON.stringify(shells)}, (raw) => (${checkAppPath.toString()})(raw, ${JSON.stringify(RESERVED_PREFIX)}));</script>`;
 }
 
 /** Puts `script` first in the document's head, or as early as it can. */

@@ -1,5 +1,5 @@
-// Switchboard's LiveWorker (appos.actors.Switchboard): one person's switchboard. Its connections, their keys and the
-// log live in the LiveWorker's own SQLite (store.ts), and one Statewire host per file (host.ts) serves both doors:
+// Switchboard's LiveWorker (appos.actors.Switchboard): one person's switchboard. Its connections and the log live in
+// the LiveWorker's own SQLite (store.ts), and one Statewire host per file (host.ts) serves both doors:
 //
 //   Through appOS, signed in (the page): /sw/stream and /sw/frames, the file's state over Statewire, and its commands
 //   Through appOS, signed in, for agents: the file's address + /mcp, the host's MCP server, which the manifest declares
@@ -7,12 +7,14 @@
 //     <connection>.<tool>. appOS's OAuth server signs agents in to it (docs/oauth.md).
 //
 // Who calls is the person the platform verified, with their role on the file (appos-statewire's checks); nobody gets
-// in without one. Its backend reaches connections through appOS's Gateway (appos.network "public": any public https
-// host, never a private one; cloud/egress.ts).
+// in without one. Its backend has no network of its own (appos.network "none"): it reaches each connection through
+// appOS (appos.connections, env.appos.connections), which holds the connection's key or sign-in and sends a request
+// only to the connection's own server.
 import { DurableObject } from "cloudflare:workers";
 import { fileEvents } from "appos-statewire/server";
 import { switchboardHost } from "./host";
 import { Store } from "./store";
+import type { Connections } from "./upstream";
 
 export class Switchboard extends DurableObject {
   #store = new Store((query, ...bindings) => this.ctx.storage.sql.exec(query, ...bindings).toArray());
@@ -22,7 +24,7 @@ export class Switchboard extends DurableObject {
 
   /** The file's Statewire host, built on its first request (env.appos is ready then). */
   #serve(request: Request): Promise<Response> {
-    this.#host ??= switchboardHost({ store: this.#store, events: this.#events }, this.env);
+    this.#host ??= switchboardHost({ store: this.#store, events: this.#events, connections: () => (this.env as { appos?: { connections?: Connections } }).appos?.connections }, this.env);
     return this.#host(request);
   }
 

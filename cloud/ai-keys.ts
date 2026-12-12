@@ -1,6 +1,6 @@
 // Users' AI keys at rest (cloud/ai-account.ts): AES-GCM with a key from the
 // APPOS_AI_KEYS_SECRET cloud secret, the user's id as associated data, so a
-// ciphertext opens only for its own user. No Workers imports: unit tests run it.
+// ciphertext opens only for its own user.
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));

@@ -103,7 +103,7 @@ export async function startHosts(): Promise<void> {
  */
 export async function addHost(raw: string): Promise<void> {
   const typed = parseHostInput(raw);
-  if (!typed) throw new Error("Type the host's address, like home.example.com (https; http only on localhost).");
+  if (!typed) throw new Error("Type the host's address, like home.example.com (https; http only on localhost or 127.0.0.1).");
   const signIn = await discoverHost(typed.origin);
   const { verifier, challenge, state } = await newAuthorization();
   sessionStorage.setItem(PENDING, JSON.stringify({ url: typed.origin, verifier, state, iss: signIn.iss }));

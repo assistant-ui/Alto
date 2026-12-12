@@ -30,11 +30,7 @@ export class FacetBudget {
   #calls = 0;
   #exhausted = false;
   #facet = 0;
-  readonly #restartAt: number;
-
-  constructor(restartAt: number = FACET_BUDGET.restartAt) {
-    this.#restartAt = restartAt;
-  }
+  readonly #restartAt: number = FACET_BUDGET.restartAt;
 
   /** Which facet is running: a call into the facet notes it when it starts, for failed(). */
   get facet(): number {

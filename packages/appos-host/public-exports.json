@@ -40,19 +40,6 @@
       "aiErrorResponse",
       "aiResponse",
       "readErrorReports"
-    ],
-    "./pack": [
-      "PackOptions",
-      "PackResult",
-      "pack"
-    ],
-    "./next": [
-      "default",
-      "writeApp"
-    ],
-    "./vite": [
-      "AppOSPluginOptions",
-      "appos"
     ]
   },
   "pending": {}

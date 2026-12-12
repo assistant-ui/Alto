@@ -74,11 +74,6 @@ function migrateToV5(d: IDBDatabase, tx: IDBTransaction, files: IDBObjectStore) 
   };
 }
 
-/** Test hook: forget the open connection (after swapping `indexedDB`). */
-export function resetDb() {
-  dbPromise = undefined;
-}
-
 export async function store(mode: IDBTransactionMode, name = APPS) {
   return (await db()).transaction(name, mode).objectStore(name);
 }

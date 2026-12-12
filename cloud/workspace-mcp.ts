@@ -58,8 +58,6 @@ export interface WorkspaceDeps {
   log?(event: string, fields: Record<string, unknown>): void;
 }
 
-export const META_TOOLS = ["list_files", "describe", "call"] as const;
-
 const INSTRUCTIONS =
   "Your appOS workspace: the files you attached to this agent, each an MCP server of its own, reached as you with your role in each. " +
   "A file's tools are named <file>.<tool>. list_files names the files; describe gives one file's tools and their schemas; call runs one of them by file and tool. " +

@@ -50,7 +50,7 @@ export class Notes extends DurableObject {
 ## Use it from the app
 
 ```js
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const { id } = await appos.liveWorkers.create("Notes"); // on the default host, the cloud unless the user picked another
 const notes = await appos.liveWorkers.open(id);
@@ -65,7 +65,7 @@ const link = await appos.share(id); // others join with it
 `fetch()` never reaches a LiveWorker, whatever URL it gets. A link, a message or another site can't be turned into a call to your app's private backend. LiveWorkers are reached through a handle:
 
 ```js
-import { backend } from "appos-client";
+import { backend } from "@assistant-ui/appos";
 
 const res = await backend.fetch(`/actor/${id}/list`); // the class's fetch()
 const ws = await backend.connect(`/actor/${id}/live`);

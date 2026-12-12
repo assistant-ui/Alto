@@ -9,6 +9,7 @@ import {
   type VerifiedSummary,
 } from "../lib/apps";
 import { launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
+import { placeApp, runsOn } from "../lib/origins";
 import { loadAccount, signIn, useAccount, type Account } from "../lib/cloud";
 import { closeTab, getTabs, openTab, returnStartPath, setTabInfo, takeStartPath, useTabInfo, useTabs } from "../lib/tabs";
 import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
@@ -178,7 +179,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
   useEffect(() => {
     let appId: string | undefined;
     const keep = (a: InstalledApp | undefined) =>
-      setApp((current) => (current && a && current.hash === a.hash ? current : (a ?? null)));
+      setApp((current) => (current && a && current.hash === a.hash && current.runsOn === a.runsOn ? current : (a ?? null)));
     // The frame opens on the newest build: an update that waited applies first, and the app's feed is checked
     // (briefly), so the frame doesn't relaunch with a newer build a few seconds in. Changes to the apps meanwhile
     // don't launch it; they're read once it opens.
@@ -191,7 +192,9 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
         appId = g.app;
         setLiveFile(g);
         void getApp(g.app).then((a) => a && setInstalled(a));
-        keep(await appForOpen(g.app));
+        // Placed first (src/lib/origins.ts): an app that moves to its salted origin opens there, and its tab says so.
+        const ready = await appForOpen(g.app);
+        keep(ready && (await placeApp(ready).catch(() => ready)));
         opened = true;
         if (changed) reread();
       })
@@ -261,7 +264,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
     if (!routed || !app || at.current === undefined) return;
     const wanted = appPathIn(location.pathname, location.search, location.hash);
     if (wanted === undefined) showInUrl(id, at.current, navigate);
-    else if (wanted !== at.current) frame.current?.contentWindow?.postMessage({ type: "appos:navigate", path: wanted }, sandboxOrigin(app.key));
+    else if (wanted !== at.current) frame.current?.contentWindow?.postMessage({ type: "appos:navigate", path: wanted }, sandboxOrigin(runsOn(app)));
   }, [routed, app, id, location.pathname, location.search, location.hash, navigate]);
 
   // What the header tab shows: name, icon, tooltip and test hooks. While the open waits for an update, the installed
@@ -270,7 +273,7 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
   const verified = identity ?? shown?.sandbox?.identity;
   useEffect(() => {
     if (!shown) return;
-    const origin = sandboxOrigin(shown.key);
+    const origin = sandboxOrigin(runsOn(shown));
     setTabInfo(id, {
       name: liveFile ? liveFileTitle(liveFile, shown) : shown.name,
       icon: shown.icon,

@@ -1,0 +1,9 @@
+{
+  "name": "frame",
+  "private": true,
+  "description": "Frame's page (src/), as a package only so its LiveWorker (backend/) can import the document model: aui-build builds backend/src alone, so a relative import out of it would not resolve.",
+  "type": "module",
+  "exports": {
+    "./model": "./src/model/index.ts"
+  }
+}

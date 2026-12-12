@@ -1,0 +1,241 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Icon, type IconName } from "./icons";
+
+export function IconButton({
+  icon,
+  label,
+  onClick,
+  pressed,
+  disabled,
+  className = "",
+}: {
+  icon: IconName;
+  label: string;
+  onClick: () => void;
+  pressed?: boolean;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex size-7 shrink-0 items-center justify-center rounded-md text-fg hover:bg-hover disabled:pointer-events-none disabled:opacity-35 aria-pressed:bg-mark aria-pressed:text-mark-foreground ${className}`}
+    >
+      <Icon name={icon} />
+    </button>
+  );
+}
+
+export function Section({ title, action, children }: { title: string; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <section className="border-b border-line px-3 py-2.5" aria-label={title}>
+      <div className="mb-1.5 flex h-7 items-center justify-between">
+        <h3 className="text-[11px] font-semibold text-fg">{title}</h3>
+        {action}
+      </div>
+      {children && <div className="flex flex-col gap-1.5">{children}</div>}
+    </section>
+  );
+}
+
+function format(value: number | "mixed", decimals: number): string {
+  if (value === "mixed") return "";
+  return String(Math.round(value * 10 ** decimals) / 10 ** decimals);
+}
+
+/**
+ * A compact number input. Enter or blur commits; arrow keys step (Shift = 10);
+ * dragging the label scrubs, previewing until release.
+ */
+export function NumberField({
+  label,
+  short,
+  value,
+  onCommit,
+  onPreview,
+  min,
+  max,
+  decimals = 2,
+  suffix,
+  disabled,
+}: {
+  label: string;
+  short: ReactNode;
+  value: number | "mixed";
+  onCommit: (value: number) => void;
+  onPreview?: (value: number) => void;
+  min?: number;
+  max?: number;
+  decimals?: number;
+  suffix?: string;
+  disabled?: boolean;
+}) {
+  // While focused the input holds a draft; otherwise it always shows the live value.
+  const [draft, setDraft] = useState<string | null>(null);
+  const clamp = (v: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v));
+  const commitDraft = () => {
+    const parsed = Number.parseFloat(draft ?? "");
+    setDraft(null);
+    if (Number.isFinite(parsed) && parsed !== value) onCommit(clamp(parsed));
+  };
+
+  const scrub = (e: React.PointerEvent<HTMLSpanElement>) => {
+    if (disabled || value === "mixed") return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const start = value;
+    let latest = start;
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const onMove = (ev: PointerEvent) => {
+      latest = clamp(Math.round(start + (ev.clientX - startX) * (ev.shiftKey ? 10 : 1)));
+      onPreview?.(latest);
+    };
+    const onUp = () => {
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
+      if (latest !== start) onCommit(latest);
+    };
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
+  };
+
+  return (
+    <label className="flex h-7 min-w-0 items-center rounded-md bg-field text-[11px] focus-within:outline-2 focus-within:outline-mark hover:outline hover:outline-line">
+      <span onPointerDown={scrub} className="flex h-full w-6 shrink-0 cursor-ew-resize items-center justify-center text-dim select-none" aria-hidden="true">
+        {short}
+      </span>
+      <input
+        aria-label={label}
+        disabled={disabled}
+        inputMode="decimal"
+        value={draft ?? format(value, decimals)}
+        placeholder={value === "mixed" ? "Mixed" : undefined}
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={(e) => {
+          setDraft(format(value, decimals));
+          e.currentTarget.select();
+        }}
+        onBlur={commitDraft}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            setDraft(format(value, decimals));
+            e.currentTarget.blur();
+          }
+          if ((e.key === "ArrowUp" || e.key === "ArrowDown") && value !== "mixed") {
+            e.preventDefault();
+            const next = clamp(value + (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1));
+            setDraft(format(next, decimals));
+            onCommit(next);
+          }
+        }}
+        className="h-full w-full min-w-0 bg-transparent pr-1.5 tabular-nums outline-none placeholder:text-dim"
+      />
+      {suffix && <span className="pr-2 text-dim">{suffix}</span>}
+    </label>
+  );
+}
+
+/** A native color picker whose live changes preview and whose final pick commits once. */
+export function ColorSwatch({ label, color, onPreview, onCommit }: { label: string; color: string; onPreview: (color: string) => void; onCommit: (color: string) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const handlers = useRef({ onPreview, onCommit });
+  handlers.current = { onPreview, onCommit };
+  useEffect(() => {
+    const input = ref.current;
+    if (!input) return;
+    const onInput = () => handlers.current.onPreview(input.value);
+    const onChange = () => handlers.current.onCommit(input.value);
+    input.addEventListener("input", onInput);
+    input.addEventListener("change", onChange);
+    return () => {
+      input.removeEventListener("input", onInput);
+      input.removeEventListener("change", onChange);
+    };
+  }, []);
+  return (
+    <input
+      ref={ref}
+      type="color"
+      aria-label={label}
+      defaultValue={color}
+      key={color}
+      className="size-5 shrink-0 cursor-pointer rounded-sm border border-line bg-transparent p-0 [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
+    />
+  );
+}
+
+/** Hex text input; commits a valid #rrggbb on Enter or blur. */
+export function HexField({ label, color, onCommit }: { label: string; color: string; onCommit: (color: string) => void }) {
+  const shown = color.replace("#", "").toUpperCase();
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    const hex = (draft ?? "").trim().replace(/^#/, "");
+    setDraft(null);
+    const full = /^[0-9a-f]{3}$/i.test(hex) ? hex.replace(/./g, "$&$&") : hex;
+    if (/^[0-9a-f]{6}$/i.test(full) && full.toLowerCase() !== shown.toLowerCase()) onCommit(`#${full.toLowerCase()}`);
+  };
+  return (
+    <input
+      aria-label={label}
+      value={draft ?? shown}
+      onFocus={(e) => {
+        setDraft(shown);
+        e.currentTarget.select();
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      className="h-7 w-full min-w-0 rounded-md bg-transparent px-1.5 font-mono text-[11px] uppercase outline-none hover:outline hover:outline-line focus-visible:outline-2 focus-visible:outline-mark"
+    />
+  );
+}
+
+export function SelectField<T extends string | number>({ label, value, options, onChange }: { label: string; value: T | "mixed"; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
+  return (
+    <select
+      aria-label={label}
+      value={value === "mixed" ? "" : String(value)}
+      onChange={(e) => {
+        const option = options.find((o) => String(o.value) === e.target.value);
+        if (option) onChange(option.value);
+      }}
+      className="h-7 w-full min-w-0 rounded-md bg-field px-1.5 text-[11px] text-fg outline-none hover:outline hover:outline-line focus-visible:outline-2 focus-visible:outline-mark"
+    >
+      {value === "mixed" && <option value="">Mixed</option>}
+      {options.map((o) => (
+        <option key={String(o.value)} value={String(o.value)}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** A row of mutually exclusive icon buttons. */
+export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T | "mixed"; options: { value: T; label: string; icon: IconName }[]; onChange: (value: T) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex h-7 rounded-md bg-field p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          aria-label={o.label}
+          title={o.label}
+          onClick={() => onChange(o.value)}
+          className="flex flex-1 items-center justify-center rounded-[5px] text-dim hover:text-fg aria-checked:bg-panel aria-checked:text-fg aria-checked:shadow-sm"
+        >
+          <Icon name={o.icon} />
+        </button>
+      ))}
+    </div>
+  );
+}

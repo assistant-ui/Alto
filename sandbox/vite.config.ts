@@ -25,7 +25,7 @@ export const sandboxServer = {
  */
 function sandboxApi(): Plugin {
   const devOrigins = devUpdateOrigins(process.env.VITE_APPOS_DEV_UPDATE_ORIGINS);
-  // Local test servers apps from a URL may come from (tests/e2e/remote.spec.ts).
+  // Local test servers apps from a URL may come from.
   const devRemoteOrigins = devUpdateOrigins(process.env.VITE_APPOS_DEV_REMOTE_ORIGINS ?? "");
   const middleware: Connect.NextHandleFunction = (req, res, next) => {
     const request = new Request(new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`), {

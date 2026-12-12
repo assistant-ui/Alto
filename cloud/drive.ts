@@ -8,7 +8,7 @@
 // name is refused (409 name-taken). A file in Trash holds no name; restoring it takes its name back, or the
 // next free one, in its folder, or at the top when its folder is gone.
 //
-// Pure over a Durable Object's SQL, so the unit tests run it on node:sqlite.
+// Pure over a Durable Object's SQL.
 
 export interface Sql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };

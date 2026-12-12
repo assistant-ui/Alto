@@ -372,6 +372,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       text(request, LIMITS.prompt, "A request");
       if (!request.trim()) reject("Say what to make.", "empty");
       if (!isPlace(on)) reject(`A run runs on ${Object.keys(PLACES).join(" or ")}.`, "bad-place");
+      if (target !== undefined) text(target, LIMITS.prompt, "A web address");
       const craft = cleanCraft({ ...(target?.trim() && { target: target.trim() }), mode }, on);
       const run = file.runs.addCraft(request, craft, on);
       show(run);

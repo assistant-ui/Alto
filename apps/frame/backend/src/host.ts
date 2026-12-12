@@ -1,0 +1,155 @@
+// Frame's Statewire host: one design, shared by everyone on the file, served by appos-statewire's statewireFile
+// (frameHost). The nodes live in the file's SQLite, a row each (Store); the state is what the page draws, read from
+// there when the host is built and kept in step by each command.
+//
+//   State     { nodes: { [id]: SceneNode }, presence: { [user]: { cursor, selection, at } } }
+//   Commands  apply(ops)                    owner, editor: one batch of the model's ops, run as the page runs it
+//             presence({ cursor, selection })   anyone on the file: where they point and what they selected
+//
+// The document model is the page's own (apps/frame/src/model, imported as "frame/model"): apply() runs a batch through
+// the same transact() as the page's commit, so the group fits and auto layout it derives match what the sender drew,
+// and checks it with the same schema and tree rules a saved file gets. A batch that fails any check is refused whole,
+// with nothing written.
+import { resource } from "@assistant-ui/tap";
+import { statewireFile, type AppOSClaims } from "appos-statewire/server";
+import { apply, emptyDoc, parseNode, parseOps, transact, treeError, type Op, type SceneNode, type Vec } from "frame/model";
+import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
+
+export type Presence = { cursor: Vec | null; selection: string[]; at: number };
+export type State = { nodes: Record<string, SceneNode>; presence: Record<string, Presence> };
+export type Commands = {
+  apply(ops: Op[]): { changed: number };
+  /** Answers the caller's user id, so the page can tell its own entry from the others. */
+  presence(p: { cursor: Vec | null; selection: string[] }): { user: string };
+};
+
+/**
+ * The most ops in one batch and the most nodes a file keeps: the page holds every node, and the cloud takes at most
+ * 1 MB in a request.
+ */
+export const MAX_OPS = 2000;
+export const MAX_NODES = 10_000;
+/** The most ids one person's selection shows to the others. */
+export const MAX_SELECTION = 1000;
+/** A presence entry nobody refreshed for this long goes at the next presence command (the page hides it sooner). */
+export const PRESENCE_TTL_MS = 60_000;
+
+/**
+ * Past this many changed nodes, a batch replaces the state's nodes in one op. Statewire's host copies the whole map for
+ * each op, so per-node writes cost the file's size times the batch's (2000 new nodes on a file of 8000 took 4 s, against
+ * 0.26 s replaced), while a small change replaced would send the whole design to everyone.
+ */
+const REPLACE_AT = 100;
+
+type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
+
+/** The file's nodes, a JSON row each in its SQLite, with a plain copy in memory that every batch starts from. */
+export class Store {
+  readonly #sql: Sql;
+  readonly #nodes: Record<string, SceneNode>;
+
+  constructor(sql: Sql) {
+    this.#sql = sql;
+    sql(`CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, json TEXT NOT NULL)`);
+    this.#nodes = Object.fromEntries(sql(`SELECT id, json FROM nodes`).map((r) => [String(r.id), JSON.parse(String(r.json)) as SceneNode]));
+  }
+
+  all(): Readonly<Record<string, SceneNode>> {
+    return this.#nodes;
+  }
+
+  /** Writes each changed node, or deletes it where it is null. */
+  write(changed: Readonly<Record<string, SceneNode | null>>) {
+    for (const [id, node] of Object.entries(changed)) {
+      if (node) {
+        this.#sql(`INSERT INTO nodes (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json`, id, JSON.stringify(node));
+        this.#nodes[id] = node;
+      } else {
+        this.#sql(`DELETE FROM nodes WHERE id = ?`, id);
+        delete this.#nodes[id];
+      }
+    }
+  }
+}
+
+const canWrite = (ctx: StatewireHost.Ctx) => {
+  const { roles } = ctx.caller.claims as AppOSClaims;
+  return roles.includes("owner") || roles.includes("editor");
+};
+
+const invalid = (message: string) => new StatewireReject(message, { code: "invalid" });
+
+/**
+ * Runs `ops` on `nodes` as the page's commit does and checks what it leaves: answers each node that changed, or null
+ * for one that went, or throws the reject.
+ */
+function checkedBatch(nodes: Readonly<Record<string, SceneNode>>, ops: unknown): Record<string, SceneNode | null> {
+  if (Array.isArray(ops) && ops.length > MAX_OPS) throw new StatewireReject(`A change is at most ${MAX_OPS} ops.`, { code: "too-many" });
+  const parsed = parseOps(ops);
+  if (!parsed.ok) throw invalid(`Not a valid change (${parsed.error}).`);
+  // The tree is checked before transact() too: its group fits and auto layout walk parents and children, which a
+  // node put inside itself would never let end.
+  const raw = treeError(apply({ ...emptyDoc(), nodes }, parsed.value).doc.nodes);
+  if (raw) throw invalid(`That change would break the layers (${raw}).`);
+  const after = transact({ ...emptyDoc(), nodes }, parsed.value).doc.nodes;
+  const changed: Record<string, SceneNode | null> = {};
+  for (const id of new Set([...Object.keys(nodes), ...Object.keys(after)])) {
+    const node = after[id];
+    if (node === nodes[id]) continue;
+    if (!node) {
+      changed[id] = null;
+      continue;
+    }
+    const checked = parseNode(node);
+    if (!checked.ok) throw invalid(`Not a valid change (node ${id}: ${checked.error}).`);
+    changed[id] = node;
+  }
+  if (Object.keys(after).length > MAX_NODES) throw new StatewireReject(`A design holds at most ${MAX_NODES} layers. Delete some first.`, { code: "full" });
+  const broken = treeError(after);
+  if (broken) throw invalid(`That change would break the layers (${broken}).`);
+  return changed;
+}
+
+const isPoint = (v: unknown): v is Vec => typeof v === "object" && v !== null && Number.isFinite((v as Vec).x) && Number.isFinite((v as Vec).y);
+
+const FrameHost = resource((nodes: Store) => {
+  const [state] = useStatewireState<State>(() => ({ nodes: { ...nodes.all() }, presence: {} }));
+
+  const commands = useStatewireCommands({
+    apply(ops: Op[]) {
+      if (!canWrite(this)) throw new StatewireReject("Only the file's owner and editors change the design.", { code: "forbidden" });
+      const changed = checkedBatch(nodes.all(), ops);
+      nodes.write(changed);
+      if (Object.keys(changed).length > REPLACE_AT) state.nodes = { ...nodes.all() };
+      else {
+        for (const [id, node] of Object.entries(changed)) {
+          if (node) state.nodes[id] = node;
+          else delete state.nodes[id];
+        }
+      }
+      return { changed: Object.keys(changed).length };
+    },
+    presence(p: { cursor: Vec | null; selection: string[] }) {
+      const valid =
+        typeof p === "object" &&
+        p !== null &&
+        (p.cursor === null || isPoint(p.cursor)) &&
+        Array.isArray(p.selection) &&
+        p.selection.length <= MAX_SELECTION &&
+        p.selection.every((id) => typeof id === "string" && id.length <= 200);
+      if (!valid) throw invalid("Send a cursor (or null) and the selected ids.");
+      const user = this.caller.auth!;
+      const now = Date.now();
+      for (const [id, entry] of Object.entries(state.presence)) if (now - entry.at > PRESENCE_TTL_MS) delete state.presence[id];
+      state.presence[user] = { cursor: p.cursor && { x: p.cursor.x, y: p.cursor.y }, selection: [...p.selection], at: now };
+      return { user };
+    },
+  });
+  return { state, commands };
+});
+
+/**
+ * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw.
+ * Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
+ */
+export const frameHost = (nodes: Store, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(nodes), env);
