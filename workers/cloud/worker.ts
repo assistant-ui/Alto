@@ -1660,8 +1660,11 @@ const REFUSALS: Record<string, (limit?: number | null) => Refusal> = {
   "over-limit": (limit) => ({ status: 429, type: "rate_limit_exceeded", code: "over-limit", message: overLimitMessage(limit ?? null) }),
 };
 
-/** One user's call for one app: their policy and key, its hold while it runs, and its spend after. */
-function aiBudget(exports: any, user: string, app: string): CallBudget {
+/**
+ * One user's call for one app: their policy and key, its hold while it runs, and its spend after. `waitUntil` is the
+ * request's: a call the client walked away from ends after its response is gone, and is still charged.
+ */
+function aiBudget(exports: any, user: string, app: string, waitUntil: (p: Promise<unknown>) => void): CallBudget {
   const account = exports.AiAccount.getByName(user);
   let hold = 0;
   return {
@@ -1672,7 +1675,9 @@ function aiBudget(exports: any, user: string, app: string): CallBudget {
       return r;
     },
     async end(micros) {
-      await account.end(app, hold, micros);
+      const ended: Promise<void> = account.end(app, hold, micros);
+      waitUntil(ended);
+      await ended;
     },
   };
 }
@@ -1690,7 +1695,7 @@ export class Gateway extends WorkerEntrypoint<Env> {
     const url = new URL(request.url);
     if (ai && isApposGatewayCall(request)) {
       if (!user) return gatewayError(424, "failed_dependency", "appOS's AI gateway serves signed-in users' calls only.");
-      const res = await gatewayResponse(request, aiBudget(this.ctx.exports, user, app));
+      const res = await gatewayResponse(request, aiBudget(this.ctx.exports, user, app, (p) => this.ctx.waitUntil(p)));
       log("ai", { app, status: res.status, model: request.headers.get("ai-language-model-id") });
       return res;
     }
@@ -5115,7 +5120,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
         }),
       });
     }
-    if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports);
+    if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports, (p) => this.ctx.waitUntil(p));
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });
@@ -5150,7 +5155,7 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
  * /ai/refused (an app server's call refused since a time), and POST
  * /ai/call, the shell's own model calls for an app.
  */
-async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
+async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any, waitUntil: (p: Promise<unknown>) => void): Promise<Response> {
   const account = exports.AiAccount.getByName(user);
   const body = async () => {
     const raw = await readRequestCapped(request, 4 * 1024 * 1024);
@@ -5195,7 +5200,7 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
       if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
       const res = await modelCall(
         { modelId: typeof model === "string" ? `anthropic/${model}` : null, streaming: true, options, signal: request.signal },
-        aiBudget(exports, user, app),
+        aiBudget(exports, user, app, waitUntil),
       );
       log("ai", { app, status: res.status, model, via: "shell" });
       return res;
