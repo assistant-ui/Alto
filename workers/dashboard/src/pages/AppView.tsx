@@ -24,6 +24,7 @@ import { frameAllowFor, grantsOf, onPermissionsChanged, type Grants } from "../l
 import { TerminalPane } from "../terminal/TerminalPane";
 import { appPathIn, appUrl, cleanAppPath } from "../lib/app-url";
 import { BrowserPane } from "../browser/BrowserPane";
+import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 
 /** The /apps/:id route: selects (or opens) that live file's tab. `id` is a
  * live file id; an app's first live file has the app's id, so links from before
@@ -125,7 +126,32 @@ function SideWindow({ id }: { id: string }) {
 /** One open tab's content: an app's frame, or a built-in terminal, browser, the App Store or an app's start page.
  * `windowed`: shown as a canvas window (src/canvas), always visible. `side`: shown
  * in the side window (src/lib/windows.ts), beside the active tab. */
-export function TabPane({ id, active, windowed, side }: { id: string; active: boolean; windowed?: boolean; side?: boolean }) {
+type PaneProps = { id: string; active: boolean; windowed?: boolean; side?: boolean };
+
+/** One tab's pane; one that fails to render says so in its place, and the rest of the shell runs on. */
+export function TabPane(props: PaneProps) {
+  const { id, active, windowed, side } = props;
+  return (
+    <ErrorBoundary
+      fallback={(error, reset) => (
+        <div className={`app-pane${active ? " active" : ""}${windowed ? " windowed" : ""}${side ? " side" : ""}`} data-app-id={id} inert={!active && !windowed}>
+          <div className="app-message" role="alert">
+            <h2>This tab stopped</h2>
+            <p>{errorText(error)}</p>
+            <button onClick={reset}>Open again</button>
+            <Link className="ghost" to="/" onClick={() => closeTab(id)}>
+              Close tab
+            </Link>
+          </div>
+        </div>
+      )}
+    >
+      <Pane {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function Pane({ id, active, windowed, side }: PaneProps) {
   return isTerminalId(id) ? (
     <TerminalPane id={id} active={active} windowed={windowed} side={side} />
   ) : isBrowserId(id) ? (
