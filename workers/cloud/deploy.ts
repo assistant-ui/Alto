@@ -5,8 +5,8 @@
 import { checkIdentity, labelForId, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
 import { parseSignedBundle, verifyOne } from "../dashboard/src/lib/swbn/integrity";
 import { parseKey } from "../dashboard/src/lib/swbn/keys";
-import { readBundleFile, readManifestFrom, type BackendInfo, type ConnectionsInfo, type GithubInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
-import { BundleRangeError, hex, RangeBundle, rangeManifestFiles, readHead, truncated, verifyHead, type RangeHead, type RangeSource } from "../dashboard/src/lib/swbn/range";
+import { manifestInfo, readBundleFile, type BackendInfo, type ConnectionsInfo, type GithubInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
+import { BundleRangeError, hex, RangeBundle, rangeManifest, readHead, truncated, verifyHead, type RangeHead, type RangeSource } from "../dashboard/src/lib/swbn/range";
 import { asRelease, compareReleases, parseVersion, type Release } from "../dashboard/src/lib/swbn/release";
 import { verifyBundle, verifyRangeHead, VerifyError, type VerifiedBundle } from "../dashboard/src/lib/swbn/verify";
 
@@ -160,8 +160,7 @@ export async function verifyDeployRange(
   const bundle = new RangeBundle(source, head);
   let verified;
   try {
-    const { primary, files } = await rangeManifestFiles(bundle);
-    verified = await verifyRangeHead(head, readManifestFrom((p) => files.get(p), primary), label, { fetcher });
+    verified = await verifyRangeHead(head, manifestInfo(await rangeManifest(bundle)), label, { fetcher });
   } catch (e) {
     const code = e instanceof VerifyError || e instanceof BundleRangeError ? e.code : ((e as { code?: string }).code ?? "verify");
     throw new DeployError(e instanceof Error ? e.message : String(e), code);

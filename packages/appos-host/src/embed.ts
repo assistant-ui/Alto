@@ -41,7 +41,7 @@ import { bundleUrlId, labelForId, labelForUrl, parseDid } from "../../../workers
 import { normalizeAppUrl } from "../../../workers/dashboard/src/lib/remote.ts";
 import { checkSalt, copyOf, eraseCopy, stageBundle, EmbedError, SANDBOX_FLAGS, type StageOptions } from "./copies.ts";
 import { isSigned, isWebBundle, parseSignedBundle, verifySignatures } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
-import { verifyHead, type KeptPart } from "../../../workers/dashboard/src/lib/swbn/range.ts";
+import { HEAD_READ, parseHead, verifyHead, type KeptPart } from "../../../workers/dashboard/src/lib/swbn/range.ts";
 import { checkUpdateUrl } from "../../../workers/dashboard/src/lib/swbn/updates.ts";
 import { readBundleAt, type BundleAt, type CachedBundleMeta } from "../../../workers/dashboard/src/lib/read-hosted.ts";
 import { readBundleMeta } from "../../../workers/dashboard/src/lib/bundle-meta.ts";
@@ -284,14 +284,28 @@ interface RangedBundle extends Omit<LoadedBundle, "bytes" | "hash"> {
   seed: KeptPart[];
 }
 
-const warmedOrigins = new Set<string>();
-function preconnectOrigin(origin: string) {
-  if (typeof document === "undefined" || !document.head || warmedOrigins.has(origin)) return;
-  warmedOrigins.add(origin);
-  const link = document.createElement("link");
-  link.rel = "preconnect";
-  link.href = origin;
-  document.head.append(link);
+/**
+ * A cold embed can start its boot page while the first range is still arriving. Peek at up to 64 KiB of that
+ * response without another request. A larger head or a failed check leaves everything to the normal read below.
+ */
+async function earlyDid(response: Response): Promise<string> {
+  const reader = response.clone().body!.getReader();
+  const prefix = new Uint8Array(HEAD_READ);
+  let size = 0;
+  try {
+    while (size < prefix.length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const bytes = value.subarray(0, prefix.length - size);
+      prefix.set(bytes, size);
+      size += bytes.length;
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  const head = parseHead(prefix.subarray(0, size));
+  await verifyHead(head);
+  return head.signed.webBundleId;
 }
 
 const EMBED_CACHE_PREFIX = "appos:embed:v1:";
@@ -348,10 +362,19 @@ async function openBundle(
     // The sandbox reads only https URLs on public hosts (workers/sandbox/src/range.ts): others go whole.
     const url = checkUpdateUrl(new URL(src, location.href).href);
     if (typeof url !== "string") {
-      const read = await readBundleAt(url.href, { onHead, cached }).catch(() => undefined);
+      let first = true;
+      const fetcher: typeof fetch = async (input, init) => {
+        const peek = first && !cached && onHead;
+        first = false;
+        const res = await fetch(input, { ...init, signal });
+        if (peek && res.status === 206 && res.body) void earlyDid(res).then(peek).catch(() => {});
+        return res;
+      };
+      const read = await readBundleAt(url.href, { fetcher, cached }).catch(() => undefined);
       if (read) {
+        const bundle = await ranged(read);
         writeEmbedCache(url.href, read);
-        return ranged(read);
+        return bundle;
       }
     }
   }
@@ -504,11 +527,13 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       iframe.src = boot;
     };
 
-    // On a repeat visit for a URL bundle, start booting the remembered sandbox origin in parallel with the 64 KB head check.
+    // Start only the boot page. Send nothing until the full read checks out and the origin and permissions match.
     let earlyBoot: { origin: string; did: string; permissions?: FramePermission[]; ready: boolean; stop: () => void } | undefined;
-    if (cached) {
-      const early = await copyOf(cached.did, options.sandbox, checkedSalt).catch(() => undefined);
-      if (destroyed) return;
+    let reading = true;
+    const startEarly = async (did: string, permissions?: FramePermission[]) => {
+      if (!reading || destroyed || !parseDid(did)) return;
+      const early = await copyOf(did, options.sandbox, checkedSalt).catch(() => undefined);
+      if (!reading || destroyed) return;
       if (early) {
         let ready = false;
         const onEarlyReady = (e: MessageEvent) => {
@@ -519,29 +544,23 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
         window.addEventListener("message", onEarlyReady);
         const stop = () => window.removeEventListener("message", onEarlyReady);
         cleanups.push(stop);
-        loadFrame(early.boot, cached.manifest.permissions);
+        loadFrame(early.boot, permissions);
         earlyBoot = {
           origin: early.origin,
-          did: cached.did,
-          permissions: cached.manifest.permissions,
+          did,
+          permissions,
           get ready() {
             return ready;
           },
           stop,
         };
       }
-    }
-
-    // Warm the app's sandbox origin (DNS + TLS) as soon as the head names its DID, overlapping with prefetch().
-    const warmForDid = (did: string) => {
-      if (!parseDid(did)) return;
-      void copyOf(did, options.sandbox, checkedSalt)
-        .then(({ origin }) => {
-          if (!destroyed) preconnectOrigin(origin);
-        })
-        .catch(() => {});
     };
-    let bundle = await openBundle(options.src, abort.signal, warmForDid, cached);
+    if (cached) await startEarly(cached.did, cached.manifest.permissions);
+    if (destroyed) return;
+    let bundle = await openBundle(options.src, abort.signal, startEarly, cached).finally(() => {
+      reading = false;
+    });
     if (destroyed) return;
     // Inside other pages, the app's asks go up as this page's own (askUp).
     // An app from a URL takes no salt: the sandbox's proxy checks its origin, and has none.

@@ -1,6 +1,6 @@
 import type { VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { parseRangeHeader } from "../../dashboard/src/lib/swbn/range";
-import { pathOfUrl, readWbn } from "../../dashboard/src/lib/swbn/wbn";
+import { readWbn } from "../../dashboard/src/lib/swbn/wbn";
 
 /** One HTTP response from an unsigned bundle, keyed by its URL path. */
 export interface StoredResponse {
@@ -60,11 +60,15 @@ export async function readRange(db: IDBDatabase): Promise<RangeMeta | undefined>
   return m && typeof m.url === "string" && m.block instanceof Uint8Array && m.identity ? m : undefined;
 }
 
-/** Makes this origin a range-loaded bundle: whatever it held goes; the highest release stays and rises. */
-export async function writeRange(db: IDBDatabase, meta: RangeMeta, highest: Highest): Promise<void> {
+/**
+ * Makes this origin a range-loaded bundle: whatever it held goes; the highest release stays and rises. `swbn`: the
+ * whole bundle, kept (under meta.bundleHash) for one signed without a file list, whose list comes from it (wholeHead).
+ */
+export async function writeRange(db: IDBDatabase, meta: RangeMeta, highest: Highest, swbn?: Uint8Array): Promise<void> {
   const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");
   tx.objectStore(RESPONSES).clear();
   tx.objectStore(BUNDLES).clear();
+  if (swbn) tx.objectStore(BUNDLES).put(swbn, meta.bundleHash);
   tx.objectStore(META).delete(META_KEY);
   tx.objectStore(META).delete(URL_BUNDLE_KEY);
   tx.objectStore(META).delete(REMOTE_KEY);
@@ -148,9 +152,6 @@ export async function writeRemote(db: IDBDatabase, remote: RemoteMeta): Promise<
   tx.objectStore(META).put(remote, REMOTE_KEY);
   return done(tx);
 }
-
-/** Maps a bundle URL (relative or absolute) to the path it is served at. */
-export const urlToPath = (url: string) => pathOfUrl(url);
 
 export function parseBundle(bytes: Uint8Array): ParsedBundle {
   const { primary, responses } = readWbn(bytes);
@@ -240,7 +241,7 @@ export async function sha512Hex(bytes: Uint8Array): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The stored unsigned .wbn for the current URL bundle. */
+/** The stored unsigned .wbn for the current URL bundle, or the .swbn of a signed one kept whole (writeRange). */
 export async function readSignedBundle(db: IDBDatabase, bundleHash: string): Promise<Uint8Array | undefined> {
   const value = await req(db.transaction(BUNDLES).objectStore(BUNDLES).get(bundleHash));
   return value instanceof Uint8Array ? value : undefined;
@@ -321,6 +322,19 @@ export async function writeIdentity(db: IDBDatabase, identity: VerifiedIdentity)
   const store = tx.objectStore(META);
   const range = (await req(store.get(RANGE_KEY))) as RangeMeta | undefined;
   if (range) store.put({ ...range, identity } satisfies RangeMeta, RANGE_KEY);
+  return done(tx);
+}
+
+/**
+ * Makes the stored signed bundle `hash` match no open (appos:open), so the next one asks the parent for the bundle
+ * again (appos:need-bundle): for one installed whole whose files went from Cache Storage. Its identity and the highest
+ * release stay, so the bundle sent again is checked against them.
+ */
+export async function forgetRangeHash(db: IDBDatabase, hash: string): Promise<void> {
+  const tx = db.transaction(META, "readwrite");
+  const store = tx.objectStore(META);
+  const range = (await req(store.get(RANGE_KEY))) as RangeMeta | undefined;
+  if (range?.hash === hash) store.put({ ...range, hash: "" } satisfies RangeMeta, RANGE_KEY);
   return done(tx);
 }
 

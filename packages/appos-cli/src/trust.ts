@@ -1,11 +1,13 @@
-// A copy of assistant-ui/board packages/cli/src/trust.ts at 68e81599c94a41fff23ee25b99977cb351f69bf4: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/trust.ts at c23673c6ba03666134c5d1a121e0fd4502e2ec76: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The keys of the owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if
- * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harnessd's (AUI-738):
- * `/etc/harnessd/paired-keys.json`, which only root writes (`sudo harnessd pair <code>`, `sudo harnessd unpair <code>`),
- * read here with the checks harnessd reads it with (root's file in root's folders, no link) and nowhere else from: no
- * board's word adds to it, and nothing this CLI or an agent runs can write it. `board pair <code>` only finds the key
- * on the boards and prints the command its owner runs.
+ * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harness-launcher's
+ * (AUI-869; harnessd's before it, AUI-738): `/etc/harness-launcher/paired-keys.json`, which only root writes (`sudo
+ * harness-launcher run pair <code>`, `sudo harness-launcher run unpair <code>`), read here with the checks it is read
+ * with there (root's file in root's folders, no link) and nowhere else from: no board's word adds to it, and nothing this
+ * CLI or an agent runs can write it. While that file isn't there, harnessd's (`/etc/harnessd/paired-keys.json`, the same
+ * format) is read the same way, for a machine still on harnessd or not paired anew yet; once it is, harnessd's counts for
+ * nothing. `board pair <code>` only finds the key on the boards and prints the command its owner runs.
  *
  * Before the owner's words reach the agent (the stream's events and what waits at its start, `board thread`, `board
  * session`, the Stop hook's outcomes), the CLI checks each message or answer the board says is a person's: signed
@@ -13,7 +15,7 @@
  * these files, its mode, the message it replies to and the step it quotes (an answer: the question it answers), at
  * about the time the board says (an event heard as it comes: within a day of this machine's clock), and never seen on
  * another message. Anything else is marked unverified, with why; so is a signature of the first format (`{ p, s }`).
- * The check is on once harnessd's list is there (even empty), or once a device was paired here before AUI-738 (the
+ * The check is on once a paired list is there (even empty), or once a device was paired here before AUI-738 (the
  * old `devices.json` says only that: none of its keys is trusted); before that, nothing is marked: a machine that never
  * paired has nothing to check against.
  *
@@ -33,18 +35,20 @@ import type { SessionMessage } from "./session.ts";
 import { WORDS_EVENT, askedOf, isLegacy, placeOf, samePlace, signedText, signedWordsOf, wordsAudience, type Signature } from "./signing.ts";
 import type { Check } from "./text.ts";
 
-/** harnessd's list of the keys paired on this machine: root's alone. */
-export const PAIRED_KEYS = "/etc/harnessd/paired-keys.json";
-/** A key harnessd paired: `name` is the device's, as its owner gave it. */
+/** harness-launcher's list of the keys paired on this machine: root's alone. */
+export const PAIRED_KEYS = "/etc/harness-launcher/paired-keys.json";
+/** harnessd's list, read only while harness-launcher's isn't there. */
+export const HARNESSD_PAIRED_KEYS = "/etc/harnessd/paired-keys.json";
+/** A key harness-launcher (or harnessd) paired: `name` is the device's, as its owner gave it. */
 export type PairedKey = StatewireSignature.PairedKey & { pairedAt?: string };
-/** What this machine checks against: harnessd's keys, or none, and whether it checks at all. */
-type Paired = { checking: boolean; keys: PairedKey[]; problem?: string };
+/** What this machine checks against: the paired keys, or none, whether it checks at all, and the file they came from. */
+type Paired = { checking: boolean; keys: PairedKey[]; problem?: string; file?: string };
 
 let pairedHere: PairedKey[] | null | undefined;
 /** The tests' own paired list, in their process (null: no list); nothing outside a process can set it. */
 export const setPairedKeys = (keys: PairedKey[] | null | undefined) => void (pairedHere = keys);
 
-/** Throws unless `dir` and every folder above it, links followed, are folders only root can write to (harnessd's checkRootOnly). */
+/** Throws unless `dir` and every folder above it, links followed, are folders only root can write to (harness-launcher's checkRootOnly). */
 function rootOnly(dir: string): void {
   for (let at = realpathSync(dir); ; at = dirname(at)) {
     const folder = lstatSync(at);
@@ -80,33 +84,39 @@ const pairedBefore = (): boolean => {
   const file = readJson<{ devices?: unknown; removed?: unknown }>(join(configDir(), "devices.json"), {});
   return (Array.isArray(file.devices) && file.devices.length > 0) || (Array.isArray(file.removed) && file.removed.length > 0);
 };
-/** harnessd's list as this machine has it. A list that isn't root's alone, or isn't a list, trusts no key (the check stays on). */
+/** The paired list as this machine has it. A list that isn't root's alone, or isn't a list, trusts no key (the check stays on). */
 function paired(): Paired {
   if (pairedHere !== undefined) return pairedHere === null ? { checking: pairedBefore(), keys: [] } : { checking: true, keys: pairedHere };
   return readPaired();
 }
-/** The list in `file` (harnessd's by default), read as harnessd reads it. */
-export function readPaired(file = PAIRED_KEYS): Paired {
+/**
+ * The list in the first of `files` that is there (harness-launcher's, else harnessd's), read as harness-launcher reads
+ * it: a later file counts only while every one before it is absent, never because one before it is broken.
+ */
+export function readPaired(...files: string[]): Paired {
+  const [file, ...rest] = files.length ? files : [PAIRED_KEYS, HARNESSD_PAIRED_KEYS];
   let text: string | undefined;
   try {
-    text = readRootFile(file);
+    text = readRootFile(file!);
   } catch (error) {
-    return { checking: true, keys: [], problem: error instanceof Error ? error.message : String(error) };
+    return { checking: true, keys: [], problem: error instanceof Error ? error.message : String(error), file };
   }
-  if (text === undefined) return { checking: pairedBefore(), keys: [] };
+  if (text === undefined) return rest.length ? readPaired(...rest) : { checking: pairedBefore(), keys: [] };
   try {
     const keys = (JSON.parse(text) as { keys?: unknown }).keys;
     if (!Array.isArray(keys) || !keys.every(isPairedKey)) throw new Error("not a list of paired keys");
-    return { checking: true, keys: keys.map((k) => ({ ...k, name: printable(k.name).replace(/\s+/g, " ").trim().slice(0, 60) || "a device" })) };
+    return { checking: true, keys: keys.map((k) => ({ ...k, name: printable(k.name).replace(/\s+/g, " ").trim().slice(0, 60) || "a device" })), file };
   } catch (error) {
-    return { checking: true, keys: [], problem: `${file}: ${error instanceof Error ? error.message : String(error)}` };
+    return { checking: true, keys: [], problem: `${file}: ${error instanceof Error ? error.message : String(error)}`, file };
   }
 }
-/** The keys harnessd paired on this machine. */
+/** The keys paired on this machine. */
 export const pairedKeys = (): PairedKey[] => paired().keys;
+/** The file the paired keys are read from (undefined: none is there, or the tests' own list). */
+export const pairedFile = (): string | undefined => paired().file;
 /** Whether this machine checks signatures (see above). */
 export const checking = (): boolean => paired().checking;
-/** Why harnessd's list trusts nothing here, when it is there but unreadable. */
+/** Why the paired list trusts nothing here, when it is there but unreadable. */
 export const pairedProblem = (): string | undefined => paired().problem;
 
 /** How far a signature's time may be from the time the board gives the words (clocks and queues apart). */
@@ -213,12 +223,12 @@ function keepFileHashes(hashes: [string, string][]): void {
 }
 
 export type Why = "unsigned" | "legacy" | "unknown" | "bad" | "changed" | "redacted" | "elsewhere" | "asked" | "stale" | "old" | "replayed" | "duplicate" | "unposted" | "reposted";
-/** A check's answer: signed by `device` (its name in harnessd's list), or why not. */
+/** A check's answer: signed by `device` (its name in the paired list), or why not. */
 export type Verdict = { ok: true; device: string } | { ok: false; why: Why };
 
 const WHY: Record<Why, string> = {
   unsigned: "not signed by a paired device",
-  legacy: "signed in the first format, which is no longer checked (its device signs anew once it is paired with harnessd)",
+  legacy: "signed in the first format, which is no longer checked (its device signs anew once it is paired with harness-launcher)",
   unknown: "signed by a device not paired here",
   bad: "its signature doesn't check out",
   changed: "changed since it was signed",

@@ -11,6 +11,7 @@ import { bundleHash, sha512Hex } from "./cloud";
 import { req, store } from "./db";
 import { isStorePath } from "../../store";
 import { DEV_REMOTE_ORIGINS } from "./remote-apps";
+import { prefetchDid } from "./swbn/did-fetch";
 import { labelForId, parseDid } from "./swbn/identity";
 import { checkUpdateUrl } from "./swbn/updates";
 import { innerBundle, isSigned, parseSignedBundle, verifySignatures } from "./swbn/integrity";
@@ -89,11 +90,12 @@ export type HostedRead = BundleAt;
  * all again (keys it pinned, rollback) before anything runs. Throws a BundleRangeError with code "no-list" for a
  * bundle signed without the list.
  */
-export async function readHosted(url: string): Promise<HostedRead> {
+export async function readHosted(url: string, didHint?: string): Promise<HostedRead> {
+  const fetcher = prefetchDid(didHint);
   const read = await readBundleAt(url);
   if (!parseDid(read.did)) throw new Error(`"${read.did}" is not a supported DID (did:key, did:web or did:plc).`);
   const label = await labelForId(read.did);
-  await verifyRangeHead(read.head, read.manifest, label);
+  await verifyRangeHead(read.head, read.manifest, label, { fetcher });
   keepSeed(read.hash, read.parts);
   return read;
 }
@@ -188,7 +190,7 @@ export async function installHosted(
 ): Promise<AppSummary | null> {
   let read: HostedRead;
   try {
-    read = await readHosted(url);
+    read = await readHosted(url, did);
   } catch (e) {
     if (e instanceof BundleRangeError && e.code === "no-list") return null;
     throw e;
@@ -211,7 +213,7 @@ export async function moveToCloudBuild(app: InstalledApp, hash: string): Promise
   const url = cloudBundleUrl(app.bundleId, hash);
   let read: HostedRead;
   try {
-    read = await readHosted(url);
+    read = await readHosted(url, app.bundleId);
   } catch (e) {
     if (e instanceof BundleRangeError && e.code === "no-list") return undefined;
     throw e;

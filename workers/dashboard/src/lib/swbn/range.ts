@@ -34,7 +34,7 @@
 // Node and the tests share this file.
 import { CborError, type CborValue } from "./cbor.ts";
 import { parseSignedBundle, verifySignatures, type SignedBundle } from "./integrity.ts";
-import { manifestPaths, readBootManifest, readBootManifestFrom, type BootManifestInfo } from "./boot-manifest.ts";
+import { findManifestAsync, readBootManifest, type ManifestJson } from "./boot-manifest.ts";
 import { releaseError } from "./release.ts";
 import { CHUNK_CUTOFF, CHUNK_SIZE, CHUNKS_PREFIX, chunkTable } from "./chunks.ts";
 import { pathOfUrl, readWbn, type WbnResponse } from "./wbn.ts";
@@ -358,6 +358,19 @@ export function parseHead(bytes: Uint8Array): RangeHead {
   return { signed, list, block: bytes.slice(0, signed.blockLength) };
 }
 
+/**
+ * The head of a whole .swbn in memory. One signed without a file list (before AUI-745) gets the list its .wbn would
+ * have been signed with: it carries the .wbn's SHA-512, which the signatures cover, so verifyHead proves it the same
+ * way. Only from the whole bundle: kept, it must be kept whole (the sandbox's stored .swbn).
+ */
+export async function wholeHead(swbn: Uint8Array): Promise<RangeHead> {
+  const signed = parseSignedBundle(swbn);
+  const list =
+    decodeFileList(signed.blockAttributes) ??
+    decodeFileList(new Map([[FILES_ATTRIBUTE, await buildFileList(swbn.subarray(signed.blockLength))]]))!;
+  return { signed, list, block: swbn.slice(0, signed.blockLength) };
+}
+
 /** Reads the head with as few reads as it takes: `initialRead` bytes (HEAD_READ by default), then more if the block is bigger. */
 export async function readHead(source: RangeSource, initialRead = HEAD_READ): Promise<RangeHead> {
   let want = Math.max(HEAD_READ, Math.min(initialRead, MAX_HEAD));
@@ -652,22 +665,11 @@ export async function primaryHtml(bundle: RangeBundle): Promise<string> {
   return e ? new TextDecoder().decode(await bundle.file(e)) : "";
 }
 
-/** Reads the primary document and any candidate manifest files from `bundle` into a map. */
-export async function rangeManifestFiles(bundle: RangeBundle): Promise<{ primary: string; files: Map<string, string> }> {
-  const { primary } = bundle.head.list;
-  const html = await primaryHtml(bundle);
-  const files = new Map<string, string>([[primary, html]]);
-  await Promise.all(
-    manifestPaths(html, primary).map(async (p) => {
-      const e = bundle.head.list.files.get(p);
-      if (e && e.status === 200) files.set(p, new TextDecoder().decode(await bundle.file(e)));
-    }),
-  );
-  return { primary, files };
-}
-
-/** Reads the boot-relevant manifest fields (did, version, build) directly from a range-loaded bundle's checked files. */
-export async function rangeBootManifest(bundle: RangeBundle): Promise<BootManifestInfo> {
-  const { primary, files } = await rangeManifestFiles(bundle);
-  return readBootManifestFrom((p) => files.get(p), primary);
+/** The bundle's manifest (findManifest), from its checked files. */
+export function rangeManifest(bundle: RangeBundle): Promise<ManifestJson | undefined> {
+  const read = async (path: string) => {
+    const e = bundle.head.list.files.get(path);
+    return e?.status === 200 ? new TextDecoder().decode(await bundle.file(e)) : undefined;
+  };
+  return findManifestAsync(read, bundle.head.list.primary);
 }
