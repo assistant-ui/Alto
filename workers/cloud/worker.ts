@@ -1743,9 +1743,9 @@ export class AppRunner extends DurableObject<Env> {
    * env.appos.connections' link to the person a request runs for: a random ticket per request into the facet, for a
    * build that declares appos.connections, kept here only while that request runs (and never past CALLER_TICKET_MS).
    * The facet names the ticket, never a user, so app code can't use a connection as anyone but the person it is
-   * serving now.
+   * serving now. `role` is the request's: an agent's is the capped one #handle sends as x-appos-roles.
    */
-  #callerTickets = new Map<string, { user: string; exp: number }>();
+  #callerTickets = new Map<string, { user: string; role: Role; exp: number }>();
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
   /** The running build's onUpgrade while it runs: every call into the facet waits for it (#upgraded). */
@@ -1954,7 +1954,7 @@ export class AppRunner extends DurableObject<Env> {
       if (!body || typeof body.method !== "string") return fail("bad-rpc", "Send { method, args }.", 400);
       try {
         await this.#changesFirst();
-        const ticket = this.#callerTicket(user);
+        const ticket = this.#callerTicket(user, roles[0]!);
         const result = await this.#withFacet((facet) =>
           facet.__apposRpc(body.method as string, Array.isArray(body.args) ? body.args : [], { user, roles, ...(via ? { via } : {}), ...(ticket ? { ticket } : {}) }),
         ).finally(() => ticket && this.#callerTickets.delete(ticket));
@@ -1983,7 +1983,7 @@ export class AppRunner extends DurableObject<Env> {
     // Only a personal host's sign-in names an agent (x-appos-agent); the cloud's never does.
     headers.delete("x-appos-agent");
     // env.appos.connections' ticket for this request (#callerTicket), for a build that declares appos.connections.
-    const ticket = this.#callerTicket(user);
+    const ticket = this.#callerTicket(user, roles[0]!);
     if (ticket) headers.set("x-appos-ticket", ticket);
     else headers.delete("x-appos-ticket");
     // An agent's git push (AppEntry #asAgent) streams in up to the limit the build declares for git
@@ -3074,14 +3074,14 @@ export class AppRunner extends DurableObject<Env> {
    * the owner closes the file; it is in the path because a webhook sender can't carry a fragment or a header of ours,
    * so it reaches request logs. It only says "deliver to this LiveWorker": onWebhook checks who sent it.
    */
-  /** A ticket for env.appos.connections in a request `user` makes, when the running build declares appos.connections. */
-  #callerTicket(user: string): string | undefined {
+  /** A ticket for env.appos.connections in a request `user` makes as `role`, when the running build declares appos.connections. */
+  #callerTicket(user: string, role: Role): string | undefined {
     const running = this.#running();
     if (!connectionsOf(running) && !(running && this.#isMint(running.did))) return undefined;
     const now = Date.now();
     for (const [t, v] of this.#callerTickets) if (v.exp < now) this.#callerTickets.delete(t);
     const ticket = toB64(crypto.getRandomValues(new Uint8Array(24)));
-    this.#callerTickets.set(ticket, { user, exp: now + CALLER_TICKET_MS });
+    this.#callerTickets.set(ticket, { user, role, exp: now + CALLER_TICKET_MS });
     return ticket;
   }
 
@@ -3190,8 +3190,9 @@ export class AppRunner extends DurableObject<Env> {
    *   A custom one is the one added for this file, for its owner and editors, while whoever added it is still the
    *   file's owner or an editor (#connectionsNow); otherwise "not-found". Answers { ok: { status, headers, body } }
    *   or { refused, message }.
-   *   A custom one is also only for a caller who is the file's owner or an editor now: appOS checks that itself, so
-   *   an app that forgets to can't let a viewer, or anyone else it serves, spend the adder's key.
+   *   A custom one is also only for a caller who is the file's owner or an editor now, and whose request is too (an
+   *   agent's is capped at its person's role when they consented): appOS checks that itself, so an app that forgets
+   *   to can't let a viewer, or anyone else it serves, spend the adder's key.
    * - list: the connections fetch would take now, for this caller.
    */
   async platformConnections(ticket: unknown, op: unknown, input: unknown): Promise<ConnectionResult | { list: ConnectionInfo[] } | { refused: RefusalCode; message: string }> {
@@ -3205,8 +3206,9 @@ export class AppRunner extends DurableObject<Env> {
     const liveWorker = this.#id(meta);
     const account = (user: string) => this.#connectionsAccount(user);
     // Read now, on every list and fetch: a connection whose adder no longer writes to the file isn't there, and none
-    // is there for a caller who doesn't write to it either.
-    const callerRole = this.#roleNow(held.user);
+    // is there for a caller who doesn't write to it either: the lower of the request's role and theirs now.
+    const roleNow = this.#roleNow(held.user);
+    const callerRole = roleNow && capRole(held.role, roleNow);
     const bound = callerRole === "owner" || callerRole === "editor" ? this.#connectionsNow(meta) : {};
     const i = (input ?? {}) as { id?: unknown; request?: unknown };
     if (op === "list") {
