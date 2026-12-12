@@ -627,17 +627,26 @@ function onWire(e: MessageEvent) {
   }
 }
 
-/** The port to the shell, set up on first use. */
+/** The port to the shell, set up on first use and pipelined so the first call doesn't wait on appos:backend:reply. */
 function bridge(): Promise<MessagePort> {
-  port ??= (async () => {
+  if (window.parent === window) return Promise.reject(new CloudError("no-shell", "Open this app from appOS."));
+  if (!port) {
     const channel = new MessageChannel();
     channel.port1.onmessage = onWire;
-    await ask("appos:backend", {}, 20_000, [channel.port2]);
-    return channel.port1;
-  })().catch((e) => {
-    port = undefined;
-    throw e;
-  });
+    const ready = Promise.resolve(channel.port1);
+    port = ready;
+    ask("appos:backend", {}, 20_000, [channel.port2]).catch((e: unknown) => {
+      if (port === ready) port = undefined;
+      channel.port1.close();
+      const err = e instanceof CloudError ? e : new CloudError("unavailable", e instanceof Error ? e.message : String(e));
+      for (const [id, p] of [...pending]) {
+        pending.delete(id);
+        if (p.fail) p.fail(err);
+        else p.stream?.error(err);
+        p.socket?._closed(1006, err.message, false);
+      }
+    });
+  }
   return port;
 }
 
@@ -958,7 +967,7 @@ const liveWorkers = {
   async grant(id: string, user: string, role: "editor" | "viewer"): Promise<void> {
     await liveWorkerJson(`${new LiveWorker(id).path}/_members`, { method: "POST", json: { user, role } });
   },
-  /** Owner only: takes `user`'s role in LiveWorker `id` away. */
+  /** Owner only: takes `user`'s role in LiveWorker `id` away. A share link doesn't let them back in; only grant() does. */
   async revoke(id: string, user: string): Promise<void> {
     await liveWorkerJson(`${new LiveWorker(id).path}/_members`, { method: "DELETE", json: { user } });
   },
@@ -1717,6 +1726,23 @@ export const appos = {
       return new Promise<never>(() => {});
     }
     return ask<never>("appos:restart", {}, 10_000);
+  },
+  /**
+   * Holds the app off the screen while it gets ready: appOS shows the app's frame once its page has painted, and, after
+   * a call to this, not before every hold is released (call what it returns once the app looks ready). Call it before
+   * the page first paints, as the app starts; a hold taken after appOS showed the app does nothing. A hold appOS hears
+   * no release for lasts a few seconds at most. Outside appOS, nothing.
+   */
+  delayShow(): () => void {
+    if (window.parent === window) return () => {};
+    const hold = `${Date.now()}-${++seq}`;
+    tell("appos:hold", { hold });
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      tell("appos:release", { hold });
+    };
   },
   /**
    * Opens a web page (https) as a new top-level page with no opener: sign-in pages, docs, anything outside the

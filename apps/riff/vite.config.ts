@@ -6,6 +6,8 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { startupAssets } from "../../packages/appos-client/src/startup.ts";
+import { reactRuntime } from "../../scripts/react-runtime.ts";
 
 const root = import.meta.dirname;
 
@@ -37,7 +39,7 @@ function manifest(): Plugin {
 export default defineConfig({
   root,
   base: "/",
-  plugins: [react(), tailwindcss(), manifest()],
+  plugins: [react(), reactRuntime(), tailwindcss(), manifest(), startupAssets(["src/App.tsx"])],
   resolve: {
     alias: {
       "@": path.resolve(root, "./src"),

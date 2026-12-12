@@ -1,5 +1,6 @@
 import { normalizePath, packFiles } from "./pack";
-import { createSigningKey, signWithKey } from "./signing";
+import { reactSource } from "./react-runtime";
+import { createSigningKey, signBuild } from "./signing";
 import { labelForId } from "./swbn/identity";
 
 /**
@@ -90,8 +91,9 @@ export async function templateFiles(name: string, template: Template): Promise<R
   const title = name.replace(/[<>&"]/g, "");
   if (template === "empty") return {};
   if (template === "react") {
-    // React itself, in the app's own files (scripts/react-template.ts): the signed bundle pins the code that runs.
-    const react = (await import("virtual:react-template")).default;
+    // The signed project stays self-contained, even after the dashboard upgrades React.
+    const react = { ...(await import("virtual:react-template")).default };
+    react["runtime.js"] ??= await reactSource();
     return {
       ...Object.fromEntries(Object.entries(react).map(([file, code]) => [`/react/${file}`, code])),
       "/index.html": `<!doctype html>
@@ -284,13 +286,16 @@ async function ensureKey(app: DevApp, which: "signingKey" | "releaseKey"): Promi
   return did;
 }
 
-/** Bundles and signs a dev app for the dev viewer. */
+/**
+ * Bundles and signs a dev app for the dev viewer. Each run is the next build of the preview key (signBuild): its copy
+ * refuses a second bundle under a build it ran, so saves can't share the manifest's.
+ */
 export async function bundleDevApp(app: DevApp): Promise<{ bundle: Uint8Array; did: string; key: string }> {
   const did = await ensureKey(app, "signingKey");
-  return { bundle: await signWithKey(packDevApp(app), did), did, key: await labelForId(did) };
+  return { bundle: await signBuild(packDevApp(app), did), did, key: await labelForId(did) };
 }
 
-/** Bundles and signs a dev app for the home screen, with its release key. */
+/** Bundles and signs a dev app for the home screen, with its release key: the next build of that key. */
 export async function promotionBundle(app: DevApp): Promise<Uint8Array> {
-  return signWithKey(packDevApp(app), await ensureKey(app, "releaseKey"));
+  return signBuild(packDevApp(app), await ensureKey(app, "releaseKey"));
 }

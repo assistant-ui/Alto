@@ -41,7 +41,7 @@ import {
   toMultikey,
   type PublicKey,
 } from "./keys.ts";
-import { browserDidFetch, DID_CORS_HEADER } from "./did-fetch.ts";
+import { browserDidFetch } from "./did-fetch.ts";
 import { asRelease, type Release } from "./release.ts";
 
 export type DidMethod = "key" | "web" | "plc";
@@ -147,14 +147,34 @@ export async function labelIn(id: string, parent?: string): Promise<string> {
 
 /**
  * The origin label of an app whose page brings a secret salt (appOS's per-install salt, src/lib/origins.ts; any site's
- * `salt`, @assistant-ui/appos-host): a hash of its id, the page's origin and the salt. Still bound to the page around
- * it, which the sandbox checks against the origin the browser reports; the salt only keeps the origin from naming the
- * app, or the page, to anyone without it. The JSON starts with "[\"appos:salted\"" and has four entries, so it never
- * equals a label of another kind.
+ * `salt`, @assistant-ui/appos-host): labelInKeyed with the app's key from that salt (copyKey). Still bound to the page
+ * around it, which the sandbox checks against the origin the browser reports; the salt only keeps the origin from naming
+ * the app, or the page, to anyone without it.
  */
 export async function labelInSalted(id: string, parent: string, salt: string): Promise<string> {
+  return labelInKeyed(id, parent, await copyKey(salt, id));
+}
+
+/**
+ * The key of one app's salted copies (AUI-874): HMAC-SHA-256 of the app's id, keyed by the page's salt, base64url (43
+ * characters, like a salt). The page sends the sandbox this, never the salt: the boot page checks the origin's label
+ * with it (labelInKeyed), and the app may read it there. It tells the app only how to compute its own label, which it
+ * knows; neither the salt nor another app's key follows from it.
+ */
+export async function copyKey(salt: string, id: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(salt), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`appos:copy-key\n${id}`)));
+  return btoa(String.fromCharCode(...mac)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/**
+ * The origin label of an app's salted copy, from its key (copyKey): a hash of its id, the page's origin and the key. The
+ * JSON starts with "[\"appos:keyed\"" and has four entries, so it never equals a label of another kind.
+ */
+export async function labelInKeyed(id: string, parent: string, key: string): Promise<string> {
   if (!id.startsWith("did:") && !/^https?:\/\//.test(id)) throw new Error(`Not an app id: ${id}`);
-  return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:salted", id, parent, salt])))).slice(0, COPY_LABEL_CHARS);
+  return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:keyed", id, parent, key])))).slice(0, COPY_LABEL_CHARS);
 }
 
 /**
@@ -310,14 +330,36 @@ export interface VerifiedIdentity {
   handle?: string;
 }
 
+/** Only an already verified copy may run while its publisher is unreachable. A did:key is self-contained. */
+export const OFFLINE_LIMIT_MS = 7 * 24 * 60 * 60 * 1000;
+export function canOpenCached(id: string, identity: VerifiedIdentity | undefined, now = Date.now()): boolean {
+  if (!identity || identity.id !== id) return false;
+  if (identity.method === "key") return id.startsWith("did:key:");
+  const age = now - identity.verifiedAt;
+  return identity.verifiedAt > 0 && age >= 0 && age < OFFLINE_LIMIT_MS;
+}
+
+/** What a device says when an app can't open without a live publisher (code "publisher-unavailable"). */
+export const PUBLISHER_REQUIRED = "Connect to the internet to verify this app with its publisher. Your app data is still here.";
+
+/**
+ * Why a bundle signed as `id` couldn't be checked (code "publisher-unavailable"), said to whoever checks it: the cloud,
+ * a developer, an install. A device opening an app shows PUBLISHER_REQUIRED for the code instead.
+ */
+export function publisherUnreachable(id: string): string {
+  const url = (parseDid(id) as { url?: string } | undefined)?.url;
+  return `Couldn't read ${url ? `${url}, the DID document of ${id},` : `the DID document of ${id}`} to check that its key signed this bundle.`;
+}
+
 /**
  * What a parent keeps for its copy of an app, and hands the boot page with every open, load and update
  * (workers/sandbox/src/boot.ts): the identity it last verified there (the keys it pinned, and when the DID was last
- * read) and the highest release that ran. The boot page answers with the next one, to keep. The app's own origin
- * can't keep these: the app writes everything stored there.
+ * read). The boot page answers with the next one, to keep. Which builds may run in the copy, the copy's own origin
+ * keeps (boot.ts checkRan): the page around it can't roll it back.
  */
 export interface Trust {
   identity?: VerifiedIdentity;
+  /** The build that last ran in the copy. It gates nothing now; boot pages still answer with it for pages that keep it, and it goes in a later release. */
   highest?: Release;
 }
 
@@ -351,6 +393,14 @@ export function asTrust(raw: unknown, now = Date.now()): Trust | undefined {
 
 export class IdentityError extends Error {
   code = "identity";
+}
+
+/** Missing publisher keys are different from a publisher confirming that the signer is no longer listed. */
+export class PublisherUnavailableError extends Error {
+  readonly code = "publisher-unavailable";
+  constructor(id: string) {
+    super(publisherUnreachable(id));
+  }
 }
 
 /** The signer is listed by the DID but not trusted from before: needs a takeover. */
@@ -400,11 +450,7 @@ export async function checkIdentity(
   let { keys, sources } = found;
   let offline = false;
   if (!found.reached) {
-    if (!prev) {
-      throw new IdentityError(
-        `Could not read ${did.method === "key" ? id : did.url} to check who may sign ${id}. It must be reachable and answer with ${DID_CORS_HEADER}, since the browser reads it directly; or you're offline.`,
-      );
-    }
+    if (!prev) throw new PublisherUnavailableError(id);
     ({ keys, sources } = prev);
     offline = true;
   }

@@ -1,8 +1,8 @@
 // Where the cloud's builds are public (AUI-868): the appos-bundles R2 bucket, on its custom domain. The cloud's AppStore
 // writes a build there once it has verified it; anyone reads it there, by range, with no Worker in the way.
 
-// auiusercontent.com is on the Public Suffix List, so each name under it is a site of its own, and R2 attaches a
-// hostname under one, not the bare name: cdn.auiusercontent.com is that site for the CDN's buckets.
+// *.auiusercontent.com is on the Public Suffix List, so apps.auiusercontent.com and cdn.auiusercontent.com are public
+// suffixes of their own, and each hostname under one is a site of its own: bundles.cdn.auiusercontent.com is the CDN's.
 export const BUNDLES_ORIGIN = "https://bundles.cdn.auiusercontent.com";
 
 /**

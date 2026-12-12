@@ -6,7 +6,11 @@
 // sandboxed, so it opens the page instead, synchronously in its message handler, where the tap that sent
 // the request still counts as a user gesture.
 
-/** The URL to open: https, or http on a loopback host. Anything else (javascript:, data:, blob:, file:) is refused. */
+/**
+ * The URL to open: https, or http on a loopback host. Anything else (javascript:, data:, blob:, file:) is refused, and
+ * so is the shell's own origin: an app sending the person to appOS's pages (an install link, say) would be appOS
+ * acting on the app's word.
+ */
 export function externalUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 8192) return undefined;
   let url: URL;
@@ -15,6 +19,7 @@ export function externalUrl(value: unknown): string | undefined {
   } catch {
     return undefined;
   }
+  if (url.origin === globalThis.location?.origin) return undefined;
   if (url.protocol === "https:") return url.href;
   if (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return url.href;
   return undefined;

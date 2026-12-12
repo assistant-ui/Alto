@@ -1,23 +1,25 @@
 // Apps their host serves (AUI-745): the App Store, the appOS cloud and personal hosts keep signed bundles and answer
-// range requests for them, so the shell opens an app there without downloading it. Its record keeps the bundle's URL,
-// hash and signed manifest, and no bytes; the app's sandbox reads each file by range and checks it against the
-// bundle's signed file list (src/lib/swbn/range.ts), caching what it checked, so the app opens offline once it has run.
+// GET and Range for them, so the shell opens an app there without keeping it whole. Its record keeps the bundle's URL,
+// hash and signed manifest. A queued update also keeps its startup ranges until activation. The sandbox reads the
+// gaps by range, and checks each file against the bundle's signed file list (src/lib/swbn/range.ts), caching what it
+// checked, so the app opens offline once it has run.
 //
 // What needs the whole bundle (a host that runs the app's LiveWorkers and lacks this build) gets it once, fetched from
 // the same URL and checked like an install (appBytes). A bundle signed before file lists existed can't be read by
 // range: it installs as before (installHosted answers null).
-import { listApps, notifyAppsChanged, type AppSource, type AppSummary, type InstalledApp } from "./apps";
+import { appWithBundleId, notifyAppsChanged, type AppSource, type AppSummary, type InstalledApp } from "./apps";
 import { bundleHash, sha512Hex } from "./cloud";
 import { req, store } from "./db";
 import { isStorePath } from "../../store";
 import { DEV_REMOTE_ORIGINS } from "./remote-apps";
 import { prefetchDid } from "./swbn/did-fetch";
-import { labelForId, parseDid } from "./swbn/identity";
+import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { checkUpdateUrl } from "./swbn/updates";
 import { innerBundle, isSigned, parseSignedBundle, verifySignatures } from "./swbn/integrity";
 import { readManifest, type ManifestInfo } from "./swbn/manifest";
 import { compareReleases, releaseLabel } from "./swbn/release";
-import { BundleRangeError, hex, sha256, type KeptPart } from "./swbn/range";
+import { BundleRangeError, hex, HttpRangeSource, KeptSource, RangeBundle, readHead, sha256, type KeptPart } from "./swbn/range";
+import { supplyReact } from "./react-runtime";
 import { readBundleAt, type BundleAt } from "./read-hosted";
 import { verifyRangeHead } from "./swbn/verify";
 import { bundleUrl } from "./bundle-url";
@@ -86,18 +88,33 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
 export type HostedRead = BundleAt;
 
 /**
- * Reads the signed bundle at `url` without downloading it (readBundleAt), then checks the head as its sandbox checks
+ * Reads the signed bundle at `url` without keeping it whole (readBundleAt: one streamed GET when cold, by range for
+ * the gaps), then checks the head as its sandbox checks
  * it (verifyRangeHead): every signature, appos.did, and a signer among the keys its DID lists. The sandbox checks it
  * all again (keys it pinned, rollback) before anything runs. Throws a BundleRangeError with code "no-list" for a
  * bundle signed without the list.
  */
-export async function readHosted(url: string, didHint?: string): Promise<HostedRead> {
+export async function readHosted(
+  url: string,
+  didHint?: string,
+  { trust, defer, stored }: { trust?: Trust; defer?: boolean; stored?: StoredRanges } = {},
+): Promise<HostedRead> {
   const fetcher = prefetchDid(didHint);
-  const read = await readBundleAt(url);
+  if (stored && !fitsSeed(stored)) throw new Error("Invalid update ranges.");
+  const parts = stored && await Promise.all(stored.map(async ({ start, bytes }) => ({
+    start, bytes: bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes,
+  })));
+  // An update host may be unreachable even when the device appears online. Keep the current version usable.
+  const signal = trust && !parts ? AbortSignal.timeout(15_000) : undefined;
+  const read = await readBundleAt(url, {
+    parts, verifyStartup: defer || !!stored,
+    supply: parts ? undefined : supplyReact,
+    fetcher: signal ? (input, init) => fetch(input, { ...init, signal }) : undefined,
+  });
   if (!parseDid(read.did)) throw new Error(`"${read.did}" is not a supported DID (did:key, did:web or did:plc).`);
   const label = await labelForId(read.did);
-  await verifyRangeHead(read.head, read.manifest, label, { fetcher });
-  keepSeed(read.hash, read.parts);
+  await verifyRangeHead(read.head, read.manifest, label, { fetcher, previous: trust?.identity });
+  if (!defer) keepSeed(read.hash, read.parts);
   return read;
 }
 
@@ -106,12 +123,52 @@ const SEED_BYTES = 8 * 1024 * 1024;
 const SEED_MS = 120_000;
 const seeds = new Map<string, { parts: KeptPart[]; at: number }>();
 
+export type StoredRanges = { start: number; bytes: Blob | Uint8Array }[];
+
+/** Only queue what can be handed to the sandbox in one message (boot.ts seedParts). */
+function fitsSeed(parts: StoredRanges) {
+  return parts.length > 0 && parts.length <= 256 &&
+    parts.reduce((n, { bytes }) => n + (bytes instanceof Blob ? bytes.size : bytes.length), 0) <= SEED_BYTES;
+}
+
+export function storeRanges(parts: KeptPart[]): StoredRanges | undefined {
+  if (!fitsSeed(parts)) return undefined;
+  return parts.map(({ start, bytes }) => ({ start, bytes: new Blob([bytes as Uint8Array<ArrayBuffer>]) }));
+}
+
 function keepSeed(hash: string, parts: KeptPart[]) {
-  if (parts.reduce((n, p) => n + p.bytes.length, 0) > SEED_BYTES) return;
+  if (!fitsSeed(parts)) return;
   for (const [k, v] of seeds) if (Date.now() - v.at > SEED_MS) seeds.delete(k);
   seeds.delete(hash);
   if (seeds.size >= 2) seeds.delete(seeds.keys().next().value!);
   seeds.set(hash, { parts, at: Date.now() });
+}
+
+export function hasSeed(hash: string | undefined): boolean {
+  const seed = hash ? seeds.get(hash) : undefined;
+  return !!seed && Date.now() - seed.at <= SEED_MS;
+}
+
+/**
+ * Streams a hosted bundle's head and small startup files in parallel with boot.html on a cold dashboard open.
+ * Unverified here: the sandbox checks signatures, identity, and every file digest itself before storing or serving.
+ */
+export async function prefetchColdSeed(url: string, signal?: AbortSignal): Promise<{ start: number; bytes: ArrayBuffer }[] | undefined> {
+  const http = new HttpRangeSource(url, signal ? (input, init) => fetch(input, { ...init, signal }) : undefined);
+  const source = new KeptSource(http);
+  try {
+    await http.start();
+    const head = await readHead(source);
+    await supplyReact(head, source);
+    await new RangeBundle(source, head).prefetch();
+    if (signal?.aborted) return undefined;
+    if (!fitsSeed(source.parts)) return undefined;
+    return source.parts.map((p) => ({ start: p.start, bytes: p.bytes.slice().buffer as ArrayBuffer }));
+  } catch {
+    return undefined;
+  } finally {
+    http.stop();
+  }
 }
 
 /**
@@ -130,9 +187,29 @@ export function takeSeed(hash: string | undefined): { start: number; bytes: Arra
  * The record of an app its host serves, made or moved to the build `read` names. Never to a release below the one here
  * (its sandbox refuses that too).
  */
-export async function saveHosted(read: HostedRead, source: AppSource, { followsUrl = false }: { followsUrl?: boolean } = {}): Promise<InstalledApp> {
-  const existing = (await listApps()).find((a) => a.bundleId === read.did);
-  const prev = existing ? ((await req((await store("readonly")).get(existing.id))) as InstalledApp | undefined) : undefined;
+export async function saveHosted(
+  read: HostedRead,
+  source: AppSource,
+  { followsUrl = false, updating }: { followsUrl?: boolean; updating?: InstalledApp } = {},
+): Promise<InstalledApp> {
+  const existing = updating ?? (await appWithBundleId(read.did));
+  const key = await labelForId(read.did);
+  const hash = `range:${hex(await sha256(read.head.block))}`;
+  // Re-read and commit in one transaction. A publisher check may have outlived a channel switch or uninstall.
+  let target: IDBObjectStore | undefined;
+  let prev: InstalledApp | undefined;
+  if (existing) {
+    target = await store("readwrite");
+    prev = await req(target.get(existing.id));
+    if (!prev) throw new Error("The app was removed during the install.");
+  }
+  if (updating && (
+    !prev || prev.hash !== updating.hash || prev.bundleId !== read.did ||
+    prev.updates?.pending?.hash !== updating.updates?.pending?.hash || prev.updates?.mode !== updating.updates?.mode ||
+    prev.updates?.customFeed !== updating.updates?.customFeed || prev.updates?.channel !== updating.updates?.channel
+  )) {
+    throw new Error("The app or its update settings changed during the update.");
+  }
   const m = read.manifest;
   const got = { version: m.version ?? "0", build: m.build };
   if (prev && compareReleases(got, { version: prev.version ?? "0", build: prev.build }) < 0) {
@@ -144,7 +221,13 @@ export async function saveHosted(read: HostedRead, source: AppSource, { followsU
     // loads this build by range, and keeps the app's data).
     bundle: new ArrayBuffer(0),
     pendingBundle: undefined,
-    key: await labelForId(read.did),
+    updates: prev?.updates || updating ? {
+      ...prev?.updates,
+      pending: undefined,
+      available: undefined,
+      ...(updating && { updated: { from: updating.version, fromBuild: updating.build, ...got, at: Date.now() }, lastError: undefined }),
+    } : undefined,
+    key,
     bundleId: read.did,
     name: read.name ?? new URL(read.url).pathname.split("/").pop()!.replace(/\.swbn$/i, ""),
     icon: read.icon,
@@ -152,7 +235,7 @@ export async function saveHosted(read: HostedRead, source: AppSource, { followsU
     bundleUrl: read.url,
     bundleHash: read.hash,
     // What the sandbox calls this build once it checked it (boot.ts loadRange): so a launch can go straight to it.
-    hash: `range:${hex(await sha256(read.head.block))}`,
+    hash,
     followsUrl: followsUrl || undefined,
     manifest: m,
     version: m.version,
@@ -172,7 +255,7 @@ export async function saveHosted(read: HostedRead, source: AppSource, { followsU
     ...(prev?.bundleHash !== read.hash && { sandbox: undefined, problem: undefined }),
   };
   if (!prev) Object.assign(app, await (await import("./origins")).newPlacement(app));
-  await req((await store("readwrite")).put(app));
+  await req((target ?? await store("readwrite")).put(app));
   notifyAppsChanged();
   return app;
 }
@@ -187,7 +270,7 @@ export async function installHosted(
   url: string,
   source: AppSource = { kind: "url", value: url },
   did?: string,
-  { followsUrl = false }: { followsUrl?: boolean } = {},
+  { followsUrl = false, expectedHash }: { followsUrl?: boolean; expectedHash?: string } = {},
 ): Promise<AppSummary | null> {
   let read: HostedRead;
   try {
@@ -197,6 +280,7 @@ export async function installHosted(
     throw e;
   }
   if (did && read.did !== did) throw new Error(`${url} isn't ${did}.`);
+  if (expectedHash && expectedHash !== read.hash) throw new Error("The bundle does not match the published hash.");
   const { bundle: _, ...summary } = await saveHosted(read, source, { followsUrl });
   return summary;
 }

@@ -6,7 +6,8 @@
 import { watchColorScheme, type ColorSchemePreference } from "./color-scheme.ts";
 import { openExternal } from "./external-link.ts";
 import { forwardFramePinch } from "./frame-pinch.ts";
-import { HEAD_READ, hex, HttpRangeSource, readHead, sha256, verifyHead, type RangeHead } from "./swbn/range.ts";
+import { hex, HttpRangeSource, KeptSource, readHead, sha256, verifyHead, type RangeHead } from "./swbn/range.ts";
+import { checkIdentity, IdentityError, labelForId, type Trust, type VerifiedIdentity } from "./swbn/identity.ts";
 
 /** The iframe's sandbox flags: shared by appOS app frames, hidden boot frames, and @assistant-ui/appos-host embeds. */
 export const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
@@ -25,10 +26,48 @@ export interface BootLoadedData {
 
 /**
  * The sandbox's verified quick-open URL (workers/sandbox/src/sw.ts quickOpen): opens `path` directly without boot.html
- * only if the sandbox's service worker serves `bundleHash`, else answers the empty page (appos:empty) so the host boots.
+ * only if the sandbox's service worker serves `bundleHash`, signed by one of `keys` (the keys the parent's own record
+ * says the app's DID lists: its origin's storage is the app's to write, so the parent's word is the one checked), else
+ * answers the empty page (appos:empty) so the host boots.
  */
-export function directOpenUrl(origin: string, bundleHash: string, path: string): string {
-  return `${origin}/__appos/open?bundle=${encodeURIComponent(bundleHash)}&path=${encodeURIComponent(path)}`;
+export function directOpenUrl(origin: string, bundleHash: string, path: string, keys: readonly string[] = []): string {
+  const key = keys.map((k) => `&key=${encodeURIComponent(k)}`).join("");
+  return `${origin}/__appos/open?bundle=${encodeURIComponent(bundleHash)}&path=${encodeURIComponent(path)}${key}`;
+}
+
+const warmedOrigins = new Set<string>();
+
+/**
+ * Warms a shared TLS/H2 connection to the sandbox's wildcard domain in the browser's subframe socket partition.
+ * Because `*.auiusercontent.com` is on the Public Suffix List, each `<label>.apps.auiusercontent.com` is its own site,
+ * cross-site to the host page: a top-level `<link rel="preconnect">` lands in the top-frame socket partition
+ * (`is_cross_site = false`) and misses iframe navigations (`is_cross_site = true`). Navigating a hidden subframe to
+ * `/__appos/warm` (workers/sandbox/api.ts: 204 No Content, so no document commits and no renderer process spawns)
+ * warms the exact H2 pool app frames coalesce onto.
+ */
+export function warmSandboxOrigin(keepOrigin: string): void {
+  if (typeof document === "undefined" || !keepOrigin.startsWith("https://") || warmedOrigins.has(keepOrigin)) return;
+  const root = document.body ?? document.documentElement;
+  if (!root) return;
+  warmedOrigins.add(keepOrigin);
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("sandbox", "allow-same-origin");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.referrerPolicy = "no-referrer";
+  iframe.tabIndex = -1;
+  iframe.hidden = true;
+  iframe.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
+  const cleanup = () => {
+    clearTimeout(timer);
+    iframe.removeEventListener("load", cleanup);
+    iframe.removeEventListener("error", cleanup);
+    iframe.remove();
+  };
+  const timer = setTimeout(cleanup, 5_000);
+  iframe.addEventListener("load", cleanup, { once: true });
+  iframe.addEventListener("error", cleanup, { once: true });
+  iframe.src = `${keepOrigin}/__appos/warm`;
+  root.append(iframe);
 }
 
 export interface BootErrorData {
@@ -68,6 +107,9 @@ export interface SandboxFrameOptions {
   onDocumentLoad?: () => void;
   /** Fired when the app's own document finishes loading (direct open or after appos:loaded). */
   onAppLoad?: () => void;
+  /** Counts an app-triggered shell action (appos:open-external): false refuses it as "rate-limited", with `rateLimited`. */
+  mayAct?: () => boolean;
+  rateLimited?: string;
   /** All app-level messages from this frame's origin (after boot messages and appos:open-external). */
   onMessage?: (type: string, data: Record<string, unknown>, event: MessageEvent, post: FramePost) => void;
 }
@@ -119,6 +161,22 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
 
   const applyAllow = (allow: string | undefined) => {
     if (allow !== undefined) iframe.allow = allow;
+  };
+
+  /**
+   * A new browsing context for what loads next, before it loads (AUI-888): the document there now (the app's) is
+   * gone at once, so it can't answer as the boot page, win the boot page's navigation, rewrite its own URL to look
+   * like it, or hold a takedown with beforeunload, and what it already posted comes from a window that is no longer
+   * the frame's. Set src while detached so the new frame goes straight to it without an intervening about:blank
+   * load. Reading contentDocument to distinguish those loads reports a cross-origin error in WebKit.
+   */
+  const renew = (src: string | null) => {
+    const parent = iframe.parentNode;
+    const next = iframe.nextSibling;
+    iframe.remove();
+    if (src === null) iframe.removeAttribute("src");
+    else iframe.src = src;
+    parent?.insertBefore(iframe, next);
   };
 
   const onLoad = () => {
@@ -194,8 +252,9 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
     if (type === "appos:open-external") {
       // Synchronous, so the tap that sent it still counts as a gesture (external-link.ts).
       const id = typeof data.id === "string" ? data.id : "";
-      if (openExternal(data.url)) post({ type: "appos:open-external:reply", id });
-      else post({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links can be opened." });
+      if (options.mayAct?.() === false) post({ type: "appos:open-external:reply", id, error: "rate-limited", message: options.rateLimited ?? "Too many requests at once." });
+      else if (openExternal(data.url)) post({ type: "appos:open-external:reply", id });
+      else post({ type: "appos:open-external:reply", id, error: "bad-request", message: "Only https links off appOS's own origin can be opened." });
       return;
     }
 
@@ -213,7 +272,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       if (disposed || next === origin) return;
       origin = next;
       offPinch();
-      offPinch = origin ? forwardFramePinch(iframe, origin, options.pinchBlocked) : () => {};
+      offPinch = origin ? forwardFramePinch(iframe, origin, () => options.pinchBlocked?.() ?? false) : () => {};
     },
     setColorScheme(next) {
       if (disposed || next === preference) return;
@@ -239,15 +298,14 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
       iframe.setAttribute("sandbox", SANDBOX_FLAGS);
       iframe.referrerPolicy = "no-referrer";
       applyAllow(opts?.allow);
-      iframe.src = bootUrl;
+      renew(bootUrl);
     },
     clear(src) {
       if (disposed) return;
       doc = "app";
       readyWaits = false;
       expectAppLoad = false;
-      if (src === null) iframe.removeAttribute("src");
-      else if (src !== undefined) iframe.src = src;
+      if (src !== undefined) renew(src);
     },
     post,
     dispose() {
@@ -351,7 +409,8 @@ export async function checkHostedHead(
   try {
     const baseFetch = options?.fetcher ?? fetch;
     const fetcher: typeof fetch = (input, init) => baseFetch(input, { ...init, signal: options?.signal ?? init?.signal });
-    const head = await readHead(new HttpRangeSource(url, fetcher), HEAD_READ);
+    const http = new HttpRangeSource(url, fetcher);
+    const head = await readHead(new KeptSource(http)).finally(() => http.stop());
     const did = head.signed.webBundleId;
     const hash = hex(head.list.wbn);
     const rangeHash = `range:${hex(await sha256(head.block))}`;
@@ -365,5 +424,82 @@ export async function checkHostedHead(
     return { status: "changed", head, did, hash, rangeHash };
   } catch {
     return { status: "offline" };
+  }
+}
+
+/** How long a read of an app's DID holds before an open reads it again (the service worker's RECHECK_MS too). */
+export const KEYS_RECHECK_MS = 10 * 60 * 1000;
+
+export type KeysCheck = { revoked: true; message: string } | { revoked: false; identity?: VerifiedIdentity };
+
+/**
+ * Refresh the parent's record alongside a cached open. Only a publisher that no longer lists a signer confirms
+ * revocation. An outage leaves the original timestamp in force. Boot and the service worker enforce its expiry.
+ */
+export async function checkKeys(trust: Trust | undefined): Promise<KeysCheck> {
+  const identity = trust?.identity;
+  if (!identity || identity.method === "key" || (typeof navigator !== "undefined" && !navigator.onLine)) return { revoked: false };
+  // A check time not yet come counts as never (asTrust clamps it the same way).
+  const age = Date.now() - identity.verifiedAt;
+  if (age >= 0 && age < KEYS_RECHECK_MS) return { revoked: false };
+  try {
+    const next = await checkIdentity(identity.id, identity.signers, await labelForId(identity.id), { previous: identity });
+    return { revoked: false, ...(next.offline ? {} : { identity: next }) };
+  } catch (error) {
+    return error instanceof IdentityError ? { revoked: true, message: error.message } : { revoked: false };
+  }
+}
+
+/** Keep checking while the frame is alive, including when a device comes back online. */
+export function watchKeys(trust: Trust | undefined, changed: (next: Trust, revoked: boolean) => void): () => void {
+  if (!trust?.identity || trust.identity.method === "key") return () => {};
+  let current = trust;
+  let stopped = false;
+  let checking = false;
+  const read = async () => {
+    if (stopped || checking) return;
+    checking = true;
+    const result = await checkKeys(current);
+    checking = false;
+    if (stopped || (!result.revoked && !result.identity)) return;
+    // Keep the pins. An open after a confirmed revocation must check with the publisher even if now offline.
+    current = { ...current, identity: result.revoked ? { ...current.identity!, verifiedAt: 0 } : result.identity };
+    if (result.revoked) stop();
+    changed(current, result.revoked);
+  };
+  const timer = setInterval(read, KEYS_RECHECK_MS);
+  const stop = () => {
+    stopped = true;
+    clearInterval(timer);
+    window.removeEventListener("online", read);
+  };
+  window.addEventListener("online", read);
+  void read();
+  return stop;
+}
+
+const sameKeys = (a: VerifiedIdentity, b: VerifiedIdentity) =>
+  a.id === b.id && [a.signers, a.keys, a.pinnedKeys].every((list, i) => {
+    const other = [b.signers, b.keys, b.pinnedKeys][i]!;
+    return list.length === other.length && list.every((k, j) => k === other[j]);
+  });
+
+/**
+ * The trust to keep from a boot page's answer (AUI-888). The boot page shares its origin with the app's code, which
+ * can answer in its place, so its identity goes in only as the parent's own read of the DID confirms it (checkIdentity
+ * against the keys the parent pinned, at the parent's clock); an answer for another DID, or one the parent can't
+ * confirm, keeps what the parent had. The same keys as kept confirm nothing new: the kept read (and its time) stays,
+ * and the parent's own checks (watchKeys) renew it. `takeover`: the person chose to accept the app's new keys.
+ */
+export async function confirmTrust(did: string, kept: Trust | undefined, answered: Trust | undefined, takeover: boolean): Promise<Trust | undefined> {
+  const said = answered?.identity;
+  const known = kept?.identity;
+  if (!answered || !said || said.id !== did) return kept;
+  if (known && !takeover && sameKeys(known, said)) return { ...answered, identity: known };
+  try {
+    const own = await checkIdentity(did, said.signers, await labelForId(did), { previous: known, takeover });
+    return own.offline ? kept : { ...answered, identity: own };
+  } catch {
+    return kept;
   }
 }

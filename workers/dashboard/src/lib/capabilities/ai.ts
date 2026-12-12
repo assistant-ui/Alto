@@ -86,6 +86,8 @@ export interface AiHooks {
   onNotConfigured?: () => void;
   /** Over the app's limit: the shell offers to raise it. */
   onOverLimit?: () => void;
+  /** Keeps the calling tab awake while a stream is running. */
+  hold?: () => () => void;
 }
 
 /**
@@ -125,8 +127,9 @@ async function modelFor(
  * { done } or { error }, out. { abort } from the app stops it. `allowed`
  * runs the permission check (and prompt) first.
  */
-export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigured, onOverLimit }: AiHooks): () => void {
+export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigured, onOverLimit, hold }: AiHooks): () => void {
   const abort = new AbortController();
+  let releaseHold: (() => void) | undefined;
   const send = (m: unknown) => {
     try {
       port.postMessage(m);
@@ -138,6 +141,7 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
     const msg = e.data as { op?: string; options?: unknown; model?: unknown };
     if (msg?.op === "abort") return abort.abort();
     if (msg?.op !== "stream") return;
+    const doneHold = (releaseHold = hold?.());
     try {
       if (!(await allowed())) throw new CapabilityError("denied", "AI is turned off for this app. Turn it on in appOS Settings.");
       const options = sanitizeAiOptions(msg.options);
@@ -170,11 +174,15 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
       if (error.code === "over-limit") onOverLimit?.();
       send({ error });
     } finally {
+      doneHold?.();
+      if (releaseHold === doneHold) releaseHold = undefined;
       port.close();
     }
   };
   port.start();
   return () => {
+    releaseHold?.();
+    releaseHold = undefined;
     abort.abort();
     port.close();
   };

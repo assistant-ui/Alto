@@ -12,6 +12,9 @@ export const RESERVED_PREFIX = "/__appos/";
 /** Answered with Clear-Site-Data, for a page of the same origin only (api.ts): erasing an origin whole (erase.ts). */
 export const CLEAR_PATH = `${RESERVED_PREFIX}clear`;
 
+/** Answered with 204 No Content (api.ts): warms the subframe H2 socket pool on appos-keep without committing a document. */
+export const WARM_PATH = `${RESERVED_PREFIX}warm`;
+
 // Hosts under which every app has its own origin, `<label>.<suffix>`. The
 // label names the app's identity; on any other host (such as a shared dev
 // port) the sandbox refuses to install apps.

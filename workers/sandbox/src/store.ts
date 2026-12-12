@@ -1,5 +1,6 @@
 import type { VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { parseRangeHeader } from "../../dashboard/src/lib/swbn/range";
+import { asRanBuilds, type RanBuilds } from "../../dashboard/src/lib/swbn/release";
 import { readWbn } from "../../dashboard/src/lib/swbn/wbn";
 
 /** One HTTP response from an unsigned bundle, keyed by its URL path. */
@@ -8,15 +9,6 @@ export interface StoredResponse {
   status: number;
   headers: Record<string, string>;
   body: Uint8Array;
-}
-
-/**
- * The highest release this origin has run, kept across updates (see
- * workers/dashboard/src/lib/swbn/release.ts). Stores from before builds have only a version.
- */
-export interface Highest {
-  version?: string;
-  build?: number;
 }
 
 export interface ParsedBundle {
@@ -31,6 +23,10 @@ const META = "meta";
 const BUNDLES = "bundles";
 /** Legacy key from before signed bundles unified onto RANGE_KEY; still cleared on write/erase. */
 const META_KEY = "current";
+/**
+ * The builds this copy ran (release.ts RanBuilds): its floor, and the highest build with its hash. Only goes up; erasing
+ * the origin takes it (boot.ts checkRan). A record from before, when this key held the highest release, reads as none.
+ */
 const HIGHEST_KEY = "highest";
 /** An app from a URL: { base } (workers/dashboard/src/lib/remote.ts). Never alongside a bundle. */
 const REMOTE_KEY = "remote";
@@ -60,11 +56,17 @@ export async function readRange(db: IDBDatabase): Promise<RangeMeta | undefined>
   return m && typeof m.url === "string" && m.block instanceof Uint8Array && m.identity ? m : undefined;
 }
 
+/** The builds this copy ran (HIGHEST_KEY), if it keeps any yet. */
+export async function readRan(db: IDBDatabase): Promise<RanBuilds | undefined> {
+  return asRanBuilds(await req(db.transaction(META).objectStore(META).get(HIGHEST_KEY)));
+}
+
 /**
- * Makes this origin a range-loaded bundle: whatever it held goes; the highest release stays and rises. `swbn`: the
+ * Makes this origin a range-loaded bundle: whatever it held goes. `swbn`: the
  * whole bundle, kept (under meta.bundleHash) for one signed without a file list, whose list comes from it (wholeHead).
+ * `ran`: the builds the copy ran, this one included (release.ts ranAfter), kept in the same write.
  */
-export async function writeRange(db: IDBDatabase, meta: RangeMeta, highest: Highest, swbn?: Uint8Array): Promise<void> {
+export async function writeRange(db: IDBDatabase, meta: RangeMeta, swbn?: Uint8Array, ran?: RanBuilds): Promise<void> {
   const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");
   tx.objectStore(RESPONSES).clear();
   tx.objectStore(BUNDLES).clear();
@@ -72,14 +74,8 @@ export async function writeRange(db: IDBDatabase, meta: RangeMeta, highest: High
   tx.objectStore(META).delete(META_KEY);
   tx.objectStore(META).delete(URL_BUNDLE_KEY);
   tx.objectStore(META).delete(REMOTE_KEY);
+  if (ran) tx.objectStore(META).put(ran, HIGHEST_KEY);
   tx.objectStore(META).put(meta, RANGE_KEY);
-  tx.objectStore(META).put(
-    {
-      ...(highest.version !== undefined ? { version: highest.version } : {}),
-      ...(highest.build !== undefined ? { build: highest.build } : {}),
-    } satisfies Highest,
-    HIGHEST_KEY,
-  );
   return done(tx);
 }
 
@@ -247,10 +243,6 @@ export async function readSignedBundle(db: IDBDatabase, bundleHash: string): Pro
   return value instanceof Uint8Array ? value : undefined;
 }
 
-export async function readHighest(db: IDBDatabase): Promise<Highest | undefined> {
-  return req(db.transaction(META).objectStore(META).get(HIGHEST_KEY));
-}
-
 /**
  * The origin of the page that opened the app here (frame-policy.ts), recorded by the boot page as it opens it. On an
  * origin labelIn(the app's id, parent), a changed record only makes the app's files unservable (sw.ts); on a salted one
@@ -273,7 +265,7 @@ export async function writeParent(db: IDBDatabase, parent: string): Promise<void
 
 /**
  * On a salted origin (labelInSalted, identity.ts), the app id the boot page checked this origin's label against with
- * the salt in its fragment. The salt itself is never kept on an app's origin, where the app could read it: the
+ * the app's key in its fragment. The salt itself never reaches an app's origin, where the app could read it: the
  * service worker serves the stored app only when its id is this one (sw.ts). An app that changes the record only
  * changes what its own origin serves.
  */
@@ -282,6 +274,42 @@ const BOUND_KEY = "bound";
 export async function readBound(db: IDBDatabase): Promise<string | undefined> {
   const id = await req(db.transaction(META).objectStore(META).get(BOUND_KEY));
   return typeof id === "string" && id ? id : undefined;
+}
+
+export interface OriginMeta {
+  range?: RangeMeta;
+  remote?: RemoteMeta;
+  urlBundle?: UrlBundleMeta;
+  parent?: string;
+  bound?: string;
+}
+
+/** Reads every origin-binding and bundle record in META in a single readonly transaction. */
+export function readOriginMeta(db: IDBDatabase): Promise<OriginMeta> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, "readonly");
+    const store = tx.objectStore(META);
+    const rangeReq = store.get(RANGE_KEY);
+    const remoteReq = store.get(REMOTE_KEY);
+    const urlReq = store.get(URL_BUNDLE_KEY);
+    const parentReq = store.get(PARENT_KEY);
+    const boundReq = store.get(BOUND_KEY);
+    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => {
+      const m = rangeReq.result as RangeMeta | undefined;
+      const r = remoteReq.result as RemoteMeta | undefined;
+      const u = urlReq.result as UrlBundleMeta | undefined;
+      const p = parentReq.result;
+      const b = boundReq.result;
+      resolve({
+        range: m && typeof m.url === "string" && m.block instanceof Uint8Array && m.identity ? m : undefined,
+        remote: r && typeof r.base === "string" && typeof r.start === "string" ? r : undefined,
+        urlBundle: u && typeof u.url === "string" && typeof u.bundleHash === "string" ? u : undefined,
+        parent: typeof p === "string" && p ? p : undefined,
+        bound: typeof b === "string" && b ? b : undefined,
+      });
+    };
+  });
 }
 
 export async function writeBound(db: IDBDatabase, id: string): Promise<void> {
@@ -310,19 +338,24 @@ export async function writeKeptSalt(db: IDBDatabase, owner: string, salt: string
   return done(tx);
 }
 
+/** A slow publisher's answer must not replace a newer read or apply to a different build. */
+function stillChecking(range: RangeMeta | undefined, checked: RangeMeta): range is RangeMeta {
+  return !!range && range.hash === checked.hash && range.bundleHash === checked.bundleHash && range.identity.verifiedAt === checked.identity.verifiedAt;
+}
+
 /** Updates the stored identity (after a re-check), keeping the stored range head. */
-export async function writeIdentity(db: IDBDatabase, identity: VerifiedIdentity): Promise<void> {
+export async function writeIdentity(db: IDBDatabase, checked: RangeMeta, identity: VerifiedIdentity): Promise<void> {
   const tx = db.transaction(META, "readwrite");
   const store = tx.objectStore(META);
   const range = (await req(store.get(RANGE_KEY))) as RangeMeta | undefined;
-  if (range) store.put({ ...range, identity } satisfies RangeMeta, RANGE_KEY);
+  if (stillChecking(range, checked)) store.put({ ...range, identity } satisfies RangeMeta, RANGE_KEY);
   return done(tx);
 }
 
 /**
  * Makes the stored signed bundle `hash` match no open (appos:open), so the next one asks the parent for the bundle
- * again (appos:need-bundle): for one installed whole whose files went from Cache Storage. Its identity and the highest
- * release stay, so the bundle sent again is checked against them.
+ * again (appos:need-bundle): for one installed whole whose files went from Cache Storage. The bundle sent again is
+ * checked against the parent's records (boot.ts `trust`).
  */
 export async function forgetRangeHash(db: IDBDatabase, hash: string): Promise<void> {
   const tx = db.transaction(META, "readwrite");
@@ -334,18 +367,19 @@ export async function forgetRangeHash(db: IDBDatabase, hash: string): Promise<vo
 
 /**
  * Forgets the stored bundle, e.g. when its DID stops listing the key. The
- * highest version seen stays, so an older bundle can't come back. (Erasing
- * takes the whole origin instead: erase.ts.)
+ * builds it ran stay (HIGHEST_KEY), so a lower one can't come back. (Erasing takes the whole origin instead: erase.ts.)
  */
-export async function clearBundle(db: IDBDatabase): Promise<void> {
+export async function clearBundle(db: IDBDatabase, checked?: RangeMeta): Promise<boolean> {
   const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");
+  if (checked && !stillChecking(await req(tx.objectStore(META).get(RANGE_KEY)), checked)) return false;
   tx.objectStore(RESPONSES).clear();
   tx.objectStore(META).delete(META_KEY);
   tx.objectStore(META).delete(REMOTE_KEY);
   tx.objectStore(META).delete(URL_BUNDLE_KEY);
   tx.objectStore(META).delete(RANGE_KEY);
   tx.objectStore(BUNDLES).clear();
-  return done(tx);
+  await done(tx);
+  return true;
 }
 
 /**

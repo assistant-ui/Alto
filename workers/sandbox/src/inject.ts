@@ -7,7 +7,8 @@ import { checkAppPath, type appPath } from "./app-path";
 // the shell to file (appos:error-report), reports the current path,
 // so a dev reload can come back to the same page, moves the page to a
 // route the shell names (appos:navigate), tells the shell of ⌘/Ctrl keys the
-// app didn't take (appos:key). Light or dark isn't its: the frame's CSS
+// app didn't take (appos:key), and says when the page first paints content
+// (appos:painted). Light or dark isn't its: the frame's CSS
 // color-scheme is the page's prefers-color-scheme (workers/dashboard/src/lib/color-scheme.ts).
 // A second one hands the app's companion origin its bundle
 // (companionResponder).
@@ -172,6 +173,55 @@ function apposAgent(parent: string | null, cleanPath: typeof appPath) {
   }
   window.addEventListener("popstate", where);
   window.addEventListener("hashchange", where);
+  // The page's first contentful paint: the shell shows the frame then rather than at its load, when a page that builds
+  // itself in script is still blank (workers/dashboard/src/lib/sandbox.ts launch).
+  const painted = () => post({ type: "appos:painted" });
+  if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("paint")) {
+    try {
+      const paints = new PerformanceObserver((list) => {
+        if (!list.getEntries().some((e) => e.name === "first-contentful-paint")) return;
+        paints.disconnect();
+        painted();
+      });
+      paints.observe({ type: "paint", buffered: true });
+    } catch {
+      // The shell has a timeout if observation fails.
+    }
+  } else if (typeof Element.prototype.checkVisibility === "function") {
+    // WebKit exposes paint timing on the top page but not in the app frame. After load, let visible text or a
+    // loaded image go through a rendering frame. Empty pages still get the shell's timeout and holds still apply.
+    window.addEventListener("load", () => {
+      let frame: number | undefined;
+      const schedule = () => { frame ??= requestAnimationFrame(check); };
+      const changes = new MutationObserver(schedule);
+      const stop = () => {
+        changes.disconnect();
+        document.removeEventListener("load", schedule, true);
+        clearTimeout(timeout);
+        if (frame !== undefined) cancelAnimationFrame(frame);
+      };
+      const check = () => {
+        frame = undefined;
+        if (!document.body) return;
+        const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+        for (let n = nodes.nextNode(); n; n = nodes.nextNode()) {
+          const el = n instanceof Text && /\S/.test(n.data) ? n.parentElement
+            : n instanceof HTMLImageElement && n.naturalWidth ? n : null;
+          if (!el?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width && r.height && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth) {
+            stop();
+            requestAnimationFrame(painted);
+            return;
+          }
+        }
+      };
+      const timeout = setTimeout(stop, 1500);
+      changes.observe(document, { subtree: true, childList: true, characterData: true, attributeFilter: ["class", "style", "hidden"] });
+      document.addEventListener("load", schedule, true);
+      schedule();
+    }, { once: true });
+  }
   // The service worker found this build gone from its host (sw.ts tellingGone): the shell moves the app to its newest.
   navigator.serviceWorker?.addEventListener("message", (e) => {
     if ((e.data as { type?: unknown } | null)?.type === "appos:gone") post({ type: "appos:gone" });

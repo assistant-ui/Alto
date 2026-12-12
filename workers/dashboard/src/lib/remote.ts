@@ -2,43 +2,13 @@
 // with a Web App Manifest. The app runs in the same sandbox as bundles, on
 // <label>.apps.auiusercontent.com with label = labelForUrl(its normalized
 // URL); its identity is that URL, shown as "Hosted by <host>". There is no
-// signature: the sandbox serves whatever that server serves now, through
-// its /__appos/remote proxy (workers/sandbox/api.ts), with the limits below.
+// signature: its sandbox origin's service worker serves whatever that server
+// serves now, read straight from it in the browser (AUI-889: no proxy), so the
+// server must send REMOTE_CORS_HEADER on every file, as must its manifest and icon.
 import { isPlatformHost, isPublicHost } from "./swbn/identity";
 
-/** Proxy limits (workers/sandbox/api.ts). */
-export const REMOTE_LIMITS = {
-  /** One response. */
-  maxBytes: 10 * 1024 * 1024,
-  /** The manifest, and the page it is linked from. */
-  manifestBytes: 256 * 1024,
-  /** The icon the dashboard shows. */
-  iconBytes: 512 * 1024,
-  timeoutMs: 20_000,
-  /** Redirects followed, on the app's own origin only. */
-  redirects: 5,
-  /** Proxy requests a minute from one client IP to one app server (both endpoints). */
-  perClientPerMinute: 120,
-  /** Proxy requests a minute to one app server, from everyone. */
-  perHostPerMinute: 600,
-} as const;
-
-/**
- * The content types the proxy serves (by MIME essence): what a web app's
- * frontend is made of. Anything else is refused (415), so the proxy can't
- * carry archives, media or other downloads.
- */
-export function isAppContentType(type: string): boolean {
-  const essence = type.split(";")[0].trim().toLowerCase();
-  return (
-    /^text\/(html|css|javascript|ecmascript)$/.test(essence) ||
-    /^application\/(javascript|x-javascript|ecmascript|json|manifest\+json|wasm|xhtml\+xml)$/.test(essence) ||
-    /^application\/[\w.-]+\+json$/.test(essence) ||
-    /^image\/[\w.+-]+$/.test(essence) ||
-    /^font\/[\w.+-]+$/.test(essence) ||
-    /^application\/(font-woff2?|x-font-[\w.-]+|vnd\.ms-fontobject)$/.test(essence)
-  );
-}
+/** The header an app's server must send for appOS to read it (AUI-889: no proxy). */
+export const REMOTE_CORS_HEADER = "Access-Control-Allow-Origin: *";
 
 /**
  * The identity of an app at `raw`: https on 443, a public host that isn't
@@ -80,7 +50,23 @@ export function hostedBy(base: string): string {
   }
 }
 
-/** True if `target` is on the app's own server (the proxy fetches nothing else). */
+/** True if `target` is on the app's own server (appOS reads nothing else for it). */
 export function onAppServer(base: string, target: URL): boolean {
   return new URL(base).origin === target.origin;
+}
+
+/**
+ * A GET of `url` on the app's server at `base`, in the browser: CORS, no cookies, no referrer, and not off that server
+ * (a redirect elsewhere is refused). appOS reads the app's manifest with it (remote-apps.ts), and the app's service
+ * worker each of its files (workers/sandbox/src/sw.ts). Rejects with a message that says what is wrong.
+ */
+export async function fetchOnAppServer(base: string, url: URL, accept?: string): Promise<Response> {
+  const res = await fetch(url.href, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer", ...(accept ? { headers: { accept } } : {}) }).catch(() => {
+    throw new Error(`Could not read ${url.href}. The app's server must send ${REMOTE_CORS_HEADER}, since the browser reads it directly; or you're offline.`);
+  });
+  if (!onAppServer(base, new URL(res.url || url.href))) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`${url.href} redirects off the app's server.`);
+  }
+  return res;
 }

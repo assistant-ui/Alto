@@ -9,6 +9,7 @@
 // app's first live file (`primary`) owns what the origin held before live files.
 import { listApps, removeApp, type AppSummary, type InstalledApp } from "./apps";
 import { LIVE_FILES, META, REMOVED_PREFIX, req, store } from "./db";
+import { tabMemo } from "./tab-memo";
 
 export interface LiveFile {
   id: string;
@@ -42,28 +43,22 @@ export interface LiveFile {
 }
 
 const HIDDEN = "home-hidden";
-const CHANGED = "appos:live-files-changed";
+const liveFilesMemo = tabMemo("live-files", async () => (await req((await store("readonly", LIVE_FILES)).getAll())) as LiveFile[]);
 
-export function notifyLiveFilesChanged() {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED));
-}
+const invalidateLiveFilesCache = liveFilesMemo.invalidate;
 
-/** Calls `fn` whenever live files or Home change. */
-export function onLiveFilesChanged(fn: () => void): () => void {
-  window.addEventListener(CHANGED, fn);
-  return () => window.removeEventListener(CHANGED, fn);
-}
+/** After live files or Home change: every shell tab's list reads afresh and onLiveFilesChanged runs. */
+export const notifyLiveFilesChanged = liveFilesMemo.notify;
 
-async function allLiveFiles(): Promise<LiveFile[]> {
-  return (await req((await store("readonly", LIVE_FILES)).getAll())) as LiveFile[];
-}
+/** Calls `fn` whenever live files or Home change, in any shell tab. */
+export const onLiveFilesChanged = liveFilesMemo.onChange;
+
+/** All live files on this device, memoized in memory until a live-file record changes in any tab. */
+export const listLiveFiles = liveFilesMemo.get;
 
 async function putLiveFile(g: LiveFile) {
   await req((await store("readwrite", LIVE_FILES)).put(g));
-}
-
-export function listLiveFiles(): Promise<LiveFile[]> {
-  return allLiveFiles();
+  invalidateLiveFilesCache();
 }
 
 export async function getLiveFile(id: string): Promise<LiveFile | undefined> {
@@ -129,6 +124,7 @@ export async function findOrCreateLiveFile(
     createdAt: Date.now(),
   };
   await req(files.put(liveFile));
+  invalidateLiveFilesCache();
   // Opened again (a share link, the picker): back on Home.
   if (liveFile.actor) await unhide(liveFile.actor);
   notifyLiveFilesChanged();
@@ -176,6 +172,7 @@ export async function deleteLiveFile(id: string, erase: Eraser): Promise<void> {
     throw new Error(`Couldn't delete ${app.name}'s data on this device: ${e instanceof Error ? e.message : String(e)}`);
   });
   await req((await store("readwrite", LIVE_FILES)).delete(id));
+  invalidateLiveFilesCache();
   if (g.kind === "local" && app && !last) await noteRemoved(g.app, g.id);
   notifyLiveFilesChanged();
 }

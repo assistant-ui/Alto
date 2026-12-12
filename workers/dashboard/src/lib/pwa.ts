@@ -1,7 +1,8 @@
 // appOS as an installed app: the dashboard's service worker (workers/dashboard/src/sw.js,
-// production builds only), its updates (applied at once), and the install affordances
-// (beforeinstallprompt on Chromium, a Share-sheet hint on iOS Safari).
+// production builds only), its updates (applied at once when nothing is in use, else when the page is next hidden),
+// and the install affordances (beforeinstallprompt on Chromium, a Share-sheet hint on iOS Safari).
 import { useSyncExternalStore } from "react";
+import { appsInUse } from "./tabs";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -33,6 +34,9 @@ let installEvent: BeforeInstallPromptEvent | null = null;
 
 /** Registers the service worker (production only) and listens for installs. */
 export function startPwa() {
+  for (const type of ["pointerdown", "keydown"]) {
+    window.addEventListener(type, () => (lastInput = Date.now()), { capture: true, passive: true });
+  }
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     installEvent = e as BeforeInstallPromptEvent;
@@ -43,31 +47,61 @@ export function startPwa() {
     set({ canInstall: false });
   });
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
-  void register();
+  // Wait for first paint before registering. The worker schedules the lazy downloads separately.
+  const schedule = () => {
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
+    if (idle) idle(() => void register(), { timeout: 2000 });
+    else setTimeout(() => void register(), 1000);
+  };
+  if (document.readyState === "complete") schedule();
+  else window.addEventListener("load", schedule, { once: true });
+}
+
+let registration: ServiceWorkerRegistration | undefined;
+let opening = false;
+
+/** Stop issuing optional downloads while a Store install uses the connection. */
+export function prioritizeApp(busy: boolean) {
+  if (!busy && !opening) return;
+  opening = busy;
+  const type = busy ? "APP_OPENING" : "APP_VISIBLE";
+  registration?.installing?.postMessage({ type });
+  registration?.active?.postMessage({ type });
 }
 
 async function register() {
   const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  registration = reg;
+  const fill = () => reg.active?.postMessage({ type: "CACHE_LAZY" });
+  void navigator.serviceWorker.ready.then(() => {
+    if (opening) prioritizeApp(true);
+    fill();
+  });
+  window.addEventListener("online", fill);
   // Only a worker that replaces a running one is an update; the first
   // install just takes over. "Running" is another worker: WebKit can report
   // a first install as "installed" after its clients.claim() already made it
   // the controller, and taking that for an update reloaded the page.
+  let watched: ServiceWorker | null = null;
   const watch = (sw: ServiceWorker | null) => {
-    if (!sw) return;
+    if (!sw || sw === watched) return;
+    watched = sw;
+    if (opening) sw.postMessage({ type: "APP_OPENING" });
     const check = () => {
       const running = navigator.serviceWorker.controller;
       if (sw.state === "installed" && running && running !== sw) {
         waiting = sw;
         set({ updateReady: true });
-        // Applied at once, as app updates are (updates.ts): a tab left open keeps no old appOS. Open apps come back
-        // (tabs are kept) and relaunch. "Update available · Reload" stays only if this doesn't take.
-        applyUpdate();
+        // A tab left open keeps no old appOS: the update applies at once when nothing is in use, else when the page is
+        // next hidden, with "Update available · Reload" meanwhile. Open apps come back (tabs are kept) and relaunch.
+        applyWhenQuiet();
       }
     };
     check();
     sw.addEventListener("statechange", check);
   };
   watch(reg.waiting);
+  watch(reg.installing);
   reg.addEventListener("updatefound", () => watch(reg.installing));
   // Check for a new deploy when appOS comes back to the front, and hourly.
   const update = () => void reg.update().catch(() => {});
@@ -77,10 +111,32 @@ async function register() {
   setInterval(update, 60 * 60 * 1000);
 }
 
+/** How long after a click or key press here a reload still counts as cutting into what the person is doing. */
+const INPUT_QUIET_MS = 5000;
+let lastInput = 0;
+let deferred = false;
+
+/**
+ * Applies the waiting version unless a reload would land on someone mid-action: an app open or opening, or a click or
+ * key press in the last few seconds. Then it waits for the page to be hidden (another tab, app or the screen off).
+ */
+function applyWhenQuiet() {
+  if (!opening && !appsInUse() && Date.now() - lastInput > INPUT_QUIET_MS) return applyUpdate();
+  if (deferred) return;
+  deferred = true;
+  const hidden = () => {
+    if (document.visibilityState !== "hidden") return;
+    document.removeEventListener("visibilitychange", hidden);
+    applyUpdate();
+  };
+  document.addEventListener("visibilitychange", hidden);
+}
+
 /** Activates the waiting version and reloads into it. */
 let applying = false;
 export function applyUpdate() {
-  if (!waiting) return location.reload();
+  // Another tab may have activated it already: this page then only needs the reload.
+  if (!waiting || navigator.serviceWorker.controller === waiting) return location.reload();
   if (!applying) navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
   applying = true;
   waiting.postMessage({ type: "SKIP_WAITING" });

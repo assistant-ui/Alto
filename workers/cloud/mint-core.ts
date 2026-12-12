@@ -101,7 +101,7 @@ export interface Stamped {
 
 /**
  * The bundle with its manifest restamped as this app's build `build`: appos.did, appos.build and appos.update set,
- * appos.channels dropped (Mint's feed is the app's one channel for now), version kept (0.0.<build> when it has none).
+ * appos.channels dropped (Mint's feed is the app's one channel for now), appos.minimumBuild dropped, version kept (0.0.<build> when it has none).
  * Every other file is copied as it is. Refuses a bundle without a manifest or an index page.
  */
 export function restamp(wbn: Uint8Array, stamp: { did: string; build: number; feed: string }): Stamped {
@@ -140,6 +140,8 @@ export function restamp(wbn: Uint8Array, stamp: { did: string; build: number; fe
   appos.build = stamp.build;
   appos.update = stamp.feed;
   delete appos.channels;
+  // The author's floor counts in the author's builds, not Mint's: Mint rolls back by restamping (promotion).
+  delete appos.minimumBuild;
   const version = typeof manifest.version === "string" && manifest.version.trim() ? manifest.version.trim().slice(0, 40) : `0.0.${stamp.build}`;
   const out = { ...manifest, version, appos };
   const body = new TextEncoder().encode(`${JSON.stringify(out, null, 2)}\n`);

@@ -217,8 +217,11 @@ function withCors(res: Response, cors: Record<string, string>) {
   return res;
 }
 
-/** The client a client_id names: appOS's own, its metadata document (fetched, or remembered), or a registration here. */
-async function clientOf(id: unknown, deps: OAuthDeps): Promise<ClientInfo> {
+/**
+ * The client a client_id names: appOS's own, its metadata document (fetched, or remembered), or a registration here.
+ * `person`: a signed-in person's page asks, which keeps a registration (OAuthClients.registered).
+ */
+async function clientOf(id: unknown, deps: OAuthDeps, person = false): Promise<ClientInfo> {
   if (typeof id !== "string" || !id) throw new OAuthError("invalid_client", "client_id is missing.");
   if (Object.hasOwn(APPOS_CLIENTS, id)) return APPOS_CLIENTS[id]!;
   const doc = clientDocUrl(id);
@@ -245,7 +248,7 @@ async function clientOf(id: unknown, deps: OAuthDeps): Promise<ClientInfo> {
     return info;
   }
   if (id.startsWith("dcr_")) {
-    const info: ClientInfo | null = await deps.exports.OAuthClients.getByName("dcr").registered(id);
+    const info: ClientInfo | null = await deps.exports.OAuthClients.getByName("dcr").registered(id, person);
     if (info) return info;
   }
   throw new OAuthError("invalid_client", "appOS doesn't know this client: its client_id is neither appOS's own, an https URL of its metadata document, nor one appOS registered.");
@@ -265,7 +268,7 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
   if (new Set(keys).size !== keys.length) return pageError("invalid_request", "This authorization request names a parameter twice.");
   let client: ClientInfo;
   try {
-    client = await clientOf(q.get("client_id"), deps);
+    client = await clientOf(q.get("client_id"), deps, true);
   } catch (e) {
     if (e instanceof OAuthError) return pageError(e.error, e.message);
     throw e;
@@ -407,7 +410,7 @@ async function deviceRequest(body: Record<string, unknown> | null, person: { sub
   if (!waiting) return pageError("invalid_code", "This code isn't waiting for anyone: it is mistyped, expired, or used. Start again where you got it.");
   let client: ClientInfo;
   try {
-    client = await clientOf(waiting.ask.client, deps);
+    client = await clientOf(waiting.ask.client, deps, true);
   } catch (e) {
     if (e instanceof OAuthError) return pageError(e.error, e.message);
     throw e;

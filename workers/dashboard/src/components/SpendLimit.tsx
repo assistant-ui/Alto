@@ -1,5 +1,6 @@
 // AI spend limits in the shell's UI: the picker (the permission prompt, App
 // info, Settings, the "reached its limit" notice) and today's spend.
+import { shownName } from "../lib/shown-name";
 import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./AppIcon";
 import { LIMIT_PRESETS, MAX_LIMIT, formatLimit, formatMicros, parseLimit, type SpendLimit } from "../lib/ai-spend";
@@ -113,7 +114,7 @@ export function AiSpendRow({ did, appName }: { did: string; appName: string }) {
           <LimitEditor
             did={did}
             value={spend.limit}
-            label={`${appName}'s AI spend limit`}
+            label={`${shownName(appName)}'s AI spend limit`}
             onDone={() => setEditing(false)}
           />
         </li>

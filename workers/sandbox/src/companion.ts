@@ -28,8 +28,7 @@ async function install(db: IDBDatabase, { kind, meta }: CompanionBundle, bytes: 
   if (kind === "range") {
     if (`range:${hex(await sha256(bytes))}` !== meta.hash) throw new Error("The app's bundle head doesn't check out.");
     await verifyStoredHead(bytes, await labelIn(meta.identity.id), meta.identity);
-    const { version, build } = meta;
-    await writeRange(db, { ...meta, block: bytes }, { version, build });
+    await writeRange(db, { ...meta, block: bytes });
     return;
   }
   if ((await sha512Hex(bytes)) !== meta.bundleHash) throw new Error("The app's bundle from a URL doesn't check out.");

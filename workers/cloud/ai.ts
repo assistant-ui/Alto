@@ -15,7 +15,8 @@
 // Embedding, image and the other model kinds answer not_found.
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { sanitizeAiOptions } from "../../packages/appos-host/src/ai-call";
-import { callMeter } from "../dashboard/src/lib/ai-spend";
+import { callMeter, costMicros, type AiUsage } from "../dashboard/src/lib/ai-spend";
+import { readRequestCapped } from "./bodies";
 
 /** The host @ai-sdk/gateway calls by default (https://ai-gateway.vercel.sh/v4/ai). */
 export const VERCEL_GATEWAY_HOST = "ai-gateway.vercel.sh";
@@ -69,10 +70,12 @@ export interface Refusal {
 
 export interface CallBudget {
   /**
-   * Runs once the request parses: the provider key to call with, or why not. The call holds `hold` micro-dollars of
-   * the app's limit until it settles, once, with what it cost (workers/dashboard/src/lib/ai-spend.ts callMeter).
+   * Runs once the request parses: the provider key to call with, the call holding `held` micro-dollars against the
+   * app's limit till it ends (callMeter's held), or why not.
    */
-  authorize(model: string, hold: number): Promise<{ apiKey: string; settle(micros: number): Promise<void> } | Refusal>;
+  authorize(model: string, held: number): Promise<{ apiKey: string } | Refusal>;
+  /** Once an authorized call ends, however it ends: what it cost in micro-dollars (workers/dashboard/src/lib/ai-spend.ts). */
+  end(micros: number): Promise<void>;
 }
 
 export type GatewayOptions = CallBudget;
@@ -87,10 +90,12 @@ export async function gatewayResponse(request: Request, opts: GatewayOptions): P
     return gatewayError(404, "not_found", `appOS's AI gateway serves language models only, not ${url.pathname}.`);
   }
   if (request.method !== "POST") return gatewayError(404, "not_found", "POST a language model call.");
-  if (Number(request.headers.get("content-length")) > MAX_BODY) return gatewayError(413, "invalid_request_error", "The AI request is over 4 MB.");
+  // Read only up to the cap, declared length or not.
+  const bytes = await readRequestCapped(request, MAX_BODY);
+  if (!bytes) return gatewayError(413, "invalid_request_error", "The AI request is over 4 MB.");
   let raw: unknown;
   try {
-    raw = JSON.parse(await request.text());
+    raw = JSON.parse(new TextDecoder().decode(bytes));
   } catch (e) {
     return gatewayError(400, "invalid_request_error", plain(e).message);
   }
@@ -107,7 +112,7 @@ export async function gatewayResponse(request: Request, opts: GatewayOptions): P
  */
 export async function modelCall(
   call: { modelId: string | null; streaming: boolean; options: unknown; signal?: AbortSignal },
-  { authorize }: GatewayOptions,
+  budget: GatewayOptions,
 ): Promise<Response> {
   let options: Record<string, unknown>;
   try {
@@ -119,55 +124,62 @@ export async function modelCall(
   const asked = Number(options.maxOutputTokens);
   options.maxOutputTokens = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS;
   const meter = callMeter(options);
-  const auth = await authorize(modelId, meter.held(modelId));
+  const auth = await budget.authorize(modelId, meter.held(modelId));
   if (!("apiKey" in auth)) return refusalResponse(auth);
-  // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
-  let answered = false;
-  let settled: Promise<void> | undefined;
-  const settle = () => (settled ??= auth.settle(answered || call.signal?.aborted ? meter.cost(modelId) : 0));
+  // Charged once, however the call ends: its usage, or for one stopped or cut off, what it sent and streamed (the
+  // provider bills those either way). Nothing for a call the provider refused before answering.
+  let ended = false;
+  const end = (micros: number) => {
+    if (ended) return;
+    ended = true;
+    return budget.end(micros).catch(() => {});
+  };
 
   const model = createAnthropic({ apiKey: auth.apiKey })(modelId);
   const opts = { ...options, abortSignal: call.signal } as Parameters<typeof model.doStream>[0];
   try {
     if (!call.streaming) {
       const { content, finishReason, usage, providerMetadata, warnings } = await model.doGenerate(opts);
-      answered = true;
-      meter.part({ type: "finish", usage });
-      await settle();
+      await end(costMicros(modelId, usage as AiUsage));
       return Response.json({ content, finishReason, usage, providerMetadata, warnings }, { headers: { "cache-control": "no-store" } });
     }
     const { stream } = await model.doStream(opts);
-    answered = true;
-    const reader = stream.getReader();
     const enc = new TextEncoder();
-    // The call settles however it ends: finished, failed, or cancelled by the client.
+    const reader = stream.getReader();
+    // Pulled by hand, not piped: a reader that goes away cancels this stream, and the call is still charged.
     const body = new ReadableStream<Uint8Array>({
       async pull(controller) {
-        try {
-          for (;;) {
-            const { done, value: part } = await reader.read();
-            if (done) {
-              await settle();
-              return controller.close();
-            }
-            meter.part(part);
-            if (part.type === "raw") continue;
-            const out = part.type === "error" ? { type: "error", error: plain(part.error).message } : part;
-            return controller.enqueue(enc.encode(`data: ${JSON.stringify(out)}\n\n`));
+        for (;;) {
+          let next: ReadableStreamReadResult<{ type: string; error?: unknown; usage?: unknown }>;
+          try {
+            next = await reader.read();
+          } catch (e) {
+            await end(meter.cost(modelId));
+            controller.error(e);
+            return;
           }
-        } catch (e) {
-          void settle();
-          controller.error(e);
+          if (next.done) {
+            await end(meter.cost(modelId));
+            controller.close();
+            return;
+          }
+          const part = next.value;
+          meter.part(part);
+          if (part.type === "raw") continue;
+          const out = part.type === "error" ? { type: "error", error: plain(part.error).message } : part;
+          controller.enqueue(enc.encode(`data: ${JSON.stringify(out)}\n\n`));
+          return;
         }
       },
-      cancel(reason) {
-        void settle();
-        return reader.cancel(reason);
+      async cancel(reason) {
+        await end(meter.cost(modelId));
+        await reader.cancel(reason).catch(() => {});
       },
     });
     return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
   } catch (e) {
-    void settle();
+    // Stopped after it went out: the provider may have billed it.
+    await end(call.signal?.aborted ? meter.cost(modelId) : 0);
     const { message, status } = plain(e);
     if (status === 401) return refusalResponse({ status: 403, type: "invalid_request_error", code: "bad-key", message: "Anthropic refused the AI key saved in appOS Settings." });
     if (status === 429) return gatewayError(429, "rate_limit_exceeded", message);

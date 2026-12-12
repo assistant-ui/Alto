@@ -1,0 +1,37 @@
+import type { Plugin, Rolldown } from "vite";
+
+/**
+ * The entry's static import graph, before Vite loses the distinction between startup and lazy chunks.
+ * Keep this build input out of the app's pages. The packer consumes it and writes a byte boundary.
+ * Extra entry points come from observing an app's first useful screen (e.g. Riff awaits a dynamic import).
+ */
+export function startupInput(bundle: Rolldown.OutputBundle, extra: string[] = []) {
+  const files = new Set<string>();
+  const visit = (name: string) => {
+    const chunk = bundle[name];
+    if (!chunk || chunk.type !== "chunk" || files.has(name)) return;
+    files.add(name);
+    for (const css of chunk.viteMetadata?.importedCss ?? []) files.add(css);
+    for (const dependency of chunk.imports) visit(dependency);
+  };
+  for (const chunk of Object.values(bundle)) {
+    if (chunk.type !== "chunk") continue;
+    const id = chunk.facadeModuleId?.replaceAll("\\", "/");
+    if ((chunk.isEntry && id?.endsWith("/index.html")) || extra.some((path) => id?.endsWith("/" + path))) visit(chunk.fileName);
+  }
+  if (!files.size) return;
+  // The default appOS UI face. Other scripts, weights and monospace load on demand.
+  for (const path of Object.keys(bundle)) if (/(^|\/)geist-latin-wght-normal-[^/]+\.woff2$/.test(path)) files.add(path);
+  return { type: "asset" as const, fileName: ".vite/appos-startup.json", source: JSON.stringify([...files].sort()) };
+}
+
+export function startupAssets(extra: string[] = []): Plugin {
+  return {
+    name: "appos-startup",
+    apply: "build",
+    generateBundle(_, bundle) {
+      const input = startupInput(bundle, extra);
+      if (input) this.emitFile(input);
+    },
+  };
+}

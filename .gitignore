@@ -18,3 +18,5 @@ apps/code/public/vscode/
 apps/code/linux-source/
 # The terminal's distro image, built by `node packages/appos-client/src/linux/image.ts apps/code/linux.json`.
 apps/code/public/linux/
+# A wrangler deploy --dry-run bundle of the cloud Worker (--outdir resolves beside its wrangler.jsonc).
+workers/cloud-out/
