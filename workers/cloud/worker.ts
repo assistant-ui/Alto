@@ -398,6 +398,20 @@ async function bodyBytes(request: Request): Promise<BodyInit | null | undefined>
   return (await readRequestCapped(request, LIMITS.requestBytes)) as BodyInit | undefined;
 }
 
+/**
+ * A JSON body, capped at LIMITS.requestBytes as it arrives (a chunked request declares no Content-Length for AppEntry to
+ * refuse): null when it is not JSON, undefined over the cap.
+ */
+async function jsonBody(request: Request): Promise<unknown> {
+  const bytes = await readRequestCapped(request, LIMITS.requestBytes).catch(() => new Uint8Array());
+  if (!bytes) return undefined;
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
 /** GETs a public https URL: no redirects, capped, timed out. */
 async function getPublic(env: Env, raw: string, max: number, timeoutMs: number): Promise<Uint8Array> {
   return (await getPublicWith(env, raw, max, timeoutMs)).bytes;
@@ -1312,7 +1326,7 @@ export class AppStore extends DurableObject<Env> {
         if (parts && !hash) return json(await this.beginParts(body!, Number(q.get("size")), did, publish ? "" : (q.get("by") ?? ""), proof));
         let record: Deployed;
         if (parts) {
-          const etags = (await request.json().catch(() => null)) as unknown;
+          const etags = (await jsonBody(request)) as unknown;
           if (!HASH.test(hash!) || !Array.isArray(etags) || etags.some((e) => typeof e !== "string")) return fail("bad-request", "Send the parts' etags, in order.", 400);
           record = await this.putParts(did, hash!, q.get("upload") ?? undefined, etags as string[], { frontendOnly: publish, list: publish, proven: () => proven(Number(q.get("size"))) });
         } else {
@@ -1971,12 +1985,13 @@ export class AppRunner extends DurableObject<Env> {
     if (target.call === "_create") {
       return json({ id: liveWorkerId({ host: "cloud", name: meta.className, key: meta.name }), name: meta.className, role: "owner" }, 201);
     }
-    // In Trash: only its owner reaches it, to restore it or delete it now.
+    // In Trash: only its owner reaches it, to restore it or delete it now, or to delete it again when the first
+    // _delete failed at AppStore or the Drive (#trashCall).
     const trashCall = target.call === "_delete" || target.call === "_restore" || target.call === "_purge";
     // A CLI (an agent on its person's device login) moves a file to Trash and back; deleting it for good is the
     // person's own act, in appOS (Simon, 2026-12-11: "deletions should go through after, say, 30 days in trash").
     if (target.call === "_purge" && call.via === "cli") return fail("shell-only", "Only appOS itself deletes a file for good. Trash keeps it 30 days, then deletes it.", 403);
-    if (meta.deleted !== undefined && !(isOwner && trashCall && target.call !== "_delete")) {
+    if (meta.deleted !== undefined && !(isOwner && trashCall)) {
       return fail("no-actor", "This file was deleted.", 404);
     }
     if (trashCall) return this.#trashCall(request, meta, target.call!, isOwner);
@@ -2041,7 +2056,8 @@ export class AppRunner extends DurableObject<Env> {
     const via = agent ? agent.via : call.via;
     if (request.method !== "GET" && request.method !== "HEAD") await this.#measure();
     if (target.call === "_rpc") {
-      const body = (await request.json().catch(() => null)) as { method?: unknown; args?: unknown } | null;
+      const body = (await jsonBody(request)) as { method?: unknown; args?: unknown } | null | undefined;
+      if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
       if (!body || typeof body.method !== "string") return fail("bad-rpc", "Send { method, args }.", 400);
       try {
         await this.#changesFirst();
@@ -2115,7 +2131,8 @@ export class AppRunner extends DurableObject<Env> {
       return tooBig(pushLimit!);
     }
     if (write) this.#noteChange();
-    // An agent's event stream ends when its token does (its WebSockets too).
+    // An agent's event stream ends when its token does. Its WebSockets stay open past the token, and close when the
+    // grant is revoked (#agentGone) or the person's access changes (#closeConnections).
     return this.#track(agent ? [user, `grant:${agent.id}`] : [user], res, agent && call.agent ? call.agent.exp * 1000 : undefined);
   }
 
@@ -2125,10 +2142,11 @@ export class AppRunner extends DurableObject<Env> {
     if (!isOwner) return fail("forbidden", "Only the file's owner can delete it.", 403);
     const store = this.#store(meta.app);
     if (call === "_delete") {
-      const body = (await request.json().catch(() => null)) as { title?: unknown } | null;
+      const body = (await jsonBody(request)) as { title?: unknown } | null;
       const title = typeof body?.title === "string" && body.title.trim() ? body.title.trim().slice(0, 200) : null;
-      const deleted = Date.now();
-      this.#kv.put("meta", { ...meta, deleted });
+      // Again on a file in Trash: the index calls again, for a first try that failed after the runner had it deleted.
+      const deleted = meta.deleted ?? Date.now();
+      if (meta.deleted === undefined) this.#kv.put("meta", { ...meta, deleted });
       // Trash closes it to the web, as closing does: restored, it is closed, its webhook URL and signed URLs gone.
       this.#kv.delete("open-web");
       this.#kv.delete("hook");
@@ -2481,7 +2499,7 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method !== "POST") return fail("method", "GET or POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the live file's owner can approve updates.", 403);
     if (!pending) return fail("none", "No update is waiting.", 404);
-    const body = (await request.json().catch(() => null)) as { approve?: unknown } | null;
+    const body = (await jsonBody(request)) as { approve?: unknown } | null;
     if (body?.approve === true) {
       const ok = await this.#upgradeTo(pending.hash, "approved");
       if (!ok) return fail("upgrade-refused", "That version can't run here: its keys or version don't follow from the running one.", 409);
@@ -2779,21 +2797,25 @@ export class AppRunner extends DurableObject<Env> {
     else if (!was || how.via) vias[user] = { via: how.via ?? "direct", by: how.by, at: Date.now() };
     this.#kv.put("grant-via", vias);
     if ((role !== null || was) && !this.#ever()[user]) this.#kv.put("ever", { ...this.#ever(), [user]: Date.now() });
+    const rev = this.#bump();
+    const type: AccessType = how.type ?? (role === null ? "revoked" : was ? "role" : "granted");
+    const changed = role !== was || type === "revoked" || type === "left";
+    // The runner's own steps first, so a failing index call below (a retry sends it again) leaves no way in open.
+    if (changed) {
+      // Out: the agents they let in go with them.
+      if (role === null) this.#agents().revokeUser(user);
+      // Out or a new role: their open connections end now, since each was let in under the old one. The page's next
+      // request, a stream's redial too, finds the new role (x-appos-role), and the shell tells the page (appos.onAccess).
+      if (was) await this.#closeConnections(user);
+      this.#queueAccess({ type, user, ...(role ? { role } : {}), ...(was ? { was } : {}), rev, at: Date.now() });
+    }
     await this.#store(meta.app).setGrant(meta.className, meta.name, user, role);
     // No longer an editor: the connections they added for the file come off it now (#connectionsNow checks again
     // on every use).
     if (role !== "editor") await this.#sweepConnections(meta);
     // So the file is in their files on every device from now on (ShellEntry GET /actors), opened or not.
     if (role !== null && !was) await this.ctx.exports.Inbox.getByName(user).noteApp(meta.app);
-    const rev = this.#bump();
-    const type: AccessType = how.type ?? (role === null ? "revoked" : was ? "role" : "granted");
-    if (role === was && type !== "revoked" && type !== "left") return;
-    // Out: the agents they let in go with them.
-    if (role === null) this.#agents().revokeUser(user);
-    // Out or a new role: their open connections end now, since each was let in under the old one. The page's next
-    // request, a stream's redial too, finds the new role (x-appos-role), and the shell tells the page (appos.onAccess).
-    if (was) this.#closeConnections(user);
-    await this.#access({ type, user, ...(role ? { role } : {}), ...(was ? { was } : {}), rev, at: Date.now() });
+    if (changed) await this.#deliverAccess();
   }
 
   async #membersCall(request: Request, meta: Meta, user: string, isOwner: boolean): Promise<Response> {
@@ -2811,7 +2833,7 @@ export class AppRunner extends DurableObject<Env> {
     };
     if (request.method === "GET") return json(view());
     if (request.method !== "POST" && request.method !== "DELETE") return fail("method", "GET, POST or DELETE.", 405);
-    const body = (await request.json().catch(() => null)) as { user?: unknown; role?: unknown } | null;
+    const body = (await jsonBody(request)) as { user?: unknown; role?: unknown } | null;
     // DELETE { user: <self> }: anyone but the owner leaves.
     if (request.method === "DELETE" && !isOwner && body?.user === user) {
       await this.#setRole(meta, user, null, { type: "left", by: user });
@@ -2829,7 +2851,11 @@ export class AppRunner extends DurableObject<Env> {
     }
     const who = (body!.user as string).trim();
     const role = next.grants[who] ?? null;
-    if (role === null && !(who in g.grants)) return json(view());
+    if (role === null && !(who in g.grants)) {
+      // Out already: the index call again, for a removal whose first try failed there (#setRole).
+      await this.#store(meta.app).setGrant(meta.className, meta.name, who, null);
+      return json(view());
+    }
     let rotated: { id: string; key: string; role: GrantRole } | undefined;
     if (role === null) {
       // The links they could rejoin by go with them: the one they came by, and the standing ones every member of their
@@ -2883,7 +2909,7 @@ export class AppRunner extends DurableObject<Env> {
       );
       return json({ links: out });
     }
-    const body = (await request.json().catch(() => null)) as { role?: unknown; rotate?: unknown; id?: unknown; expiresIn?: unknown} | null;
+    const body = (await jsonBody(request)) as { role?: unknown; rotate?: unknown; id?: unknown; expiresIn?: unknown} | null;
     if (request.method === "DELETE") {
       const id = typeof body?.id === "string" ? body.id : "";
       if (!links[id]) return fail("no-link", "No such link.", 404);
@@ -2943,7 +2969,7 @@ export class AppRunner extends DurableObject<Env> {
   async #join(request: Request, user: string, isMember: boolean): Promise<Response> {
     if (isMember) return json({ joined: true });
     if (request.method !== "POST") return fail("method", "POST { key }.", 405);
-    const body = (await request.json().catch(() => null)) as { key?: unknown } | null;
+    const body = (await jsonBody(request)) as { key?: unknown } | null;
     const given = typeof body?.key === "string" ? body.key : "";
     const link = await linkForKey(await this.#links(), given);
     const state = link && linkState(link, Date.now());
@@ -2971,16 +2997,15 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- Connections and access events
 
-  /** Each person's open streams (SSE answers from the app), to end when their access ends. */
+  /** Each person's open streams (SSE answers from the app), to end when their access ends; "web": the open web's and signed URLs'. */
   #streams = new Map<string, Set<() => void>>();
   /** Every open stream, a signed URL's and the open web's too, to end when the facet that answered it does (#cutStreams). */
   #open = new Set<() => void>();
 
   /**
    * An event stream answer, tracked under `keys` (its person; an agent's also under grant:<id>; the open web's and a
-   * signed URL's under open-web) so #closeConnections can end it, and ended at `until` (epoch ms: an agent's token's
-   * or a signed URL's expiry) when given
-   * (workers/cloud/streams.ts). Other answers pass as they are.
+   * signed URL's under web, which closing the file cuts) so it can be ended, and ended at `until` (epoch ms: an
+   * agent's token's or a signed URL's expiry) when given (workers/cloud/streams.ts). Other answers pass as they are.
    */
   #track(keys: string[], res: Response, until?: number): Response {
     let sets: (readonly [string, Set<() => void>])[] = [];
@@ -3003,15 +3028,25 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /** Ends `user`'s open streams here and asks the facet to close their WebSockets (tagged at accept). */
-  #closeConnections(user: string) {
+  async #closeConnections(user: string) {
     for (const cut of [...(this.#streams.get(user) ?? [])]) cut();
+    await this.#closeSockets((facet) => facet.__apposCloseUser(user));
   }
 
-  /** Queues an access event for the app's onAccess and delivers the queue. */
-  async #access(e: AccessEvent) {
+  /**
+   * Closes WebSockets in the facet (runtime.ts tags each with its person and grant), in a call of its own: never
+   * behind onAccess, which may throw. A file in Trash runs nothing: its facet ended with its sockets (#trashCall).
+   */
+  async #closeSockets(fn: (facet: FacetStub) => Promise<unknown>) {
+    const meta = this.#meta();
+    if (!meta || meta.deleted !== undefined || !this.#running()?.backend?.classes.includes(meta.className)) return;
+    await this.#withFacet(fn).catch((e) => log("socket-close-error", { app: meta.app, message: e instanceof Error ? e.message : String(e) }));
+  }
+
+  /** Queues an access event for the app's onAccess; #deliverAccess delivers it. */
+  #queueAccess(e: AccessEvent) {
     const queue = this.#kv.get<AccessEvent[]>("access-queue") ?? [];
     this.#kv.put("access-queue", [...queue, e].slice(-LIMITS.accessQueue));
-    await this.#deliverAccess();
   }
 
   /**
@@ -3024,11 +3059,12 @@ export class AppRunner extends DurableObject<Env> {
     const meta = this.#meta();
     const running = this.#running();
     if (!meta || !running?.backend?.classes.includes(meta.className)) return;
-    let sent = 0;
+    // By rev (each event has its own): another request may queue or deliver meanwhile, so positions shift.
+    const sent = new Set<number>();
     try {
       for (const e of queue) {
         await this.#withFacet((facet) => facet.__apposAccess(e));
-        sent++;
+        sent.add(e.rev);
       }
     } catch (err) {
       // The running build's onUpgrade failed: this request fails with it (and its access events wait).
@@ -3036,7 +3072,7 @@ export class AppRunner extends DurableObject<Env> {
       log("access-error", { app: meta.app, message: err instanceof Error ? err.message : String(err) });
     } finally {
       const now = this.#kv.get<AccessEvent[]>("access-queue") ?? [];
-      this.#kv.put("access-queue", now.slice(sent));
+      if (sent.size) this.#kv.put("access-queue", now.filter((e) => !sent.has(e.rev)));
     }
   }
 
@@ -3082,7 +3118,7 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the file's owner gives it room.", 403);
     if (call.via || call.agent) return fail("forbidden", "Only appOS's own prompt gives a file room.", 403);
-    const body = (await request.json().catch(() => null)) as { bytes?: unknown } | null;
+    const body = (await jsonBody(request)) as { bytes?: unknown } | null;
     const bytes = body?.bytes;
     if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) return fail("bad-request", "Send { bytes: <a whole number> }.", 400);
     if (!this.env.BLOBS) return fail("host-limit", "This host keeps no files for a LiveWorker.", 409);
@@ -3442,8 +3478,8 @@ export class AppRunner extends DurableObject<Env> {
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
     for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-    // An event stream ends when the URL does, as an agent's ends with its token, or when the file is closed.
-    return this.#track(["open-web"], out, exp * 1000);
+    // An event stream ends when the URL does, as an agent's ends with its token, or when the file is closed to the web.
+    return this.#track(["web"], out, exp * 1000);
   }
 
   /**
@@ -3533,7 +3569,7 @@ export class AppRunner extends DurableObject<Env> {
     if (request.method !== "POST") return fail("method", "POST.", 405);
     if (!isOwner) return fail("forbidden", "Only the file's owner opens it to the web.", 403);
     if (call.via || call.agent) return fail("forbidden", "Only appOS's own prompt opens a file to the web.", 403);
-    const body = (await request.json().catch(() => null)) as { open?: unknown } | null;
+    const body = (await jsonBody(request)) as { open?: unknown } | null;
     if (typeof body?.open !== "boolean") return fail("bad-request", "Send { open: true } or { open: false }.", 400);
     if (body.open) {
       if (!this.#running()?.openWeb) return fail("not-declared", "This app's build doesn't declare appos.openWeb.", 409);
@@ -3541,7 +3577,8 @@ export class AppRunner extends DurableObject<Env> {
     } else {
       this.#kv.delete("open-web");
       this.#kv.delete("hook");
-      this.#closeConnections("open-web");
+      // Its open-web and signed-URL event streams end with it.
+      for (const cut of [...(this.#streams.get("web") ?? [])]) cut();
     }
     await this.#store(meta.app).setOpenWeb(meta.className, meta.name, body.open).catch(() => {});
     log("open-web", { app: meta.app, class: meta.className, open: body.open });
@@ -3607,7 +3644,8 @@ export class AppRunner extends DurableObject<Env> {
     const out = new Response(res.body, res);
     out.headers.delete("set-cookie");
     for (const k of [...out.headers.keys()]) if (k.toLowerCase().startsWith("x-appos-")) out.headers.delete(k);
-    return this.#track(["open-web"], out);
+    // An event stream ends when the file is closed to the web (#openWebCall).
+    return this.#track(["web"], out);
   }
 
   // --- Agents: OAuth grants on this file (workers/cloud/agents.ts)
@@ -3683,7 +3721,7 @@ export class AppRunner extends DurableObject<Env> {
     const agents = this.#agents();
     if (request.method === "GET") return json({ agents: await this.#withoutDeadLinks(agents.list().filter((g) => isOwner || g.user === user)) });
     if (request.method !== "DELETE") return fail("method", "GET or DELETE.", 405);
-    const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
+    const body = (await jsonBody(request)) as { id?: unknown } | null;
     const g = typeof body?.id === "string" ? agents.get(body.id) : undefined;
     if (!g || (g.codeUsed === undefined && g.workspace === undefined)) return fail("no-agent", "No such agent.", 404);
     if (!isOwner && g.user !== user) return fail("forbidden", "Only the file's owner revokes someone else's agent.", 403);
@@ -3812,10 +3850,7 @@ export class AppRunner extends DurableObject<Env> {
   async #agentGone(g: AgentGrant) {
     log("agent-revoked", { app: this.#meta()?.app, via: g.via });
     for (const cut of [...(this.#streams.get(`grant:${g.id}`) ?? [])]) cut();
-    const meta = this.#meta();
-    if (meta && this.#running()?.backend?.classes.includes(meta.className)) {
-      await this.#withFacet((facet) => facet.__apposCloseGrant(g.id)).catch((e) => log("agent-close-error", { message: e instanceof Error ? e.message : String(e) }));
-    }
+    await this.#closeSockets((facet) => facet.__apposCloseGrant(g.id));
   }
 
   /** Notes a member's name and avatar from their token, when they changed. */
@@ -4583,7 +4618,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (request.method !== "POST") return fail("method", "POST it.", 405);
     try {
       if (path === "/cli/mint/call") {
-        const body = (await request.json().catch(() => null)) as { op?: unknown; input?: unknown } | null;
+        const body = (await jsonBody(request)) as { op?: unknown; input?: unknown } | null;
         if (!body || typeof body.op !== "string") return fail("bad-request", "Send { op, input }.", 400);
         return json(await mintCall(this.ctx.exports, user, body.op, body.input));
       }
@@ -4662,7 +4697,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   async #drive(request: Request, path: string, user: string): Promise<Response> {
     const drive = this.ctx.exports.Drive.getByName(user);
     if (path === "/drive" && request.method === "GET") return json(await drive.list());
-    const body = request.method === "POST" ? ((await request.json().catch(() => null)) as Record<string, unknown> | null) : null;
+    const body = request.method === "POST" ? ((await jsonBody(request)) as Record<string, unknown> | null) : null;
     if (path === "/drive" && request.method === "POST") {
       const op = driveOp(body);
       if (!op) return fail("bad-request", "Send { op: rename | move | mkdir | folder | rmdir, … }.", 400);
@@ -4703,7 +4738,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
       const origin = shellOrigins(this.env)[0] ?? "";
       return json({ ...(handle ? { address: `${origin}/${handle}`, mcp: `${origin}/${handle}/mcp` } : {}), agents: await ws.agents() });
     }
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = (await jsonBody(request)) as Record<string, unknown> | null;
     const str = (k: string) => (typeof body?.[k] === "string" ? (body[k] as string) : "");
     if (path === "/workspace/agents" && request.method === "DELETE") {
       return (await ws.revoke(str("id"))) ? json({ revoked: str("id") }) : fail("no-agent", "No such agent in your workspace.", 404);
@@ -4961,7 +4996,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (!user) return fail("signed-out", "Sign in with assistant-ui.", 401);
     if (path === "/error-reports" && request.method === "POST") return this.#errorReports(request);
     if (path === "/me/handle" && request.method === "PUT") {
-      const body = (await request.json().catch(() => null)) as { handle?: unknown } | null;
+      const body = (await jsonBody(request)) as { handle?: unknown } | null;
       const r: { handle?: string; error?: { code: string; message: string; status: number } } = await this.ctx.exports.Directory.getByName("all").set(user, body?.handle);
       return r.error ? fail(r.error.code, r.error.message, r.error.status) : json({ handle: r.handle });
     }
@@ -4994,7 +5029,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // device login (the dashboard worker sends it here only without an Origin);
     // its token says via: "cli", which AppEntry refuses from any browser.
     if ((path === "/token" || path === "/cli/token") && request.method === "POST") {
-      const body = (await request.json().catch(() => null)) as { app?: unknown; url?: unknown } | null;
+      const body = (await jsonBody(request)) as { app?: unknown; url?: unknown } | null;
       const cli = path === "/cli/token";
       // A CLI may name the app by a LiveWorker's CLI URL (…/api/cloud/cli/app/<DID>/actor/<id>), which carries the DID.
       const app = typeof body?.app === "string" ? body.app : cli && typeof body?.url === "string" ? (cliUrlApp(body.url) ?? "") : "";

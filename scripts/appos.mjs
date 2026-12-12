@@ -189,10 +189,7 @@ function nextAdapter(dir) {
   }
 }
 
-/**
- * The app folder the last build for appOS in `dir` named in its note (node_modules/.appos/<kind>.json: "next", the
- * Next adapter's; "vite", the appos() plugin's), and when it named it; undefined when there is none or the folder is gone.
- */
+/** The app folder the last Next build for appOS in `dir` named (node_modules/.appos/<kind>.json), if it is still there. */
 function noted(dir, kind) {
   const note = join(dir, `node_modules/.appos/${kind}.json`);
   try {
@@ -236,30 +233,35 @@ function build(dir) {
   if (config && existsSync(vite)) run(process.execPath, [vite, "build", "--config", config, "--logLevel", "warn"], dir);
 }
 
-/** Where a plain build writes the app: the usual folders. */
-const BUILT = ["dist", "build", "out"];
+/** Where a build writes the app but Next's (whose distDir varies, so its build names its folder): the appos() Vite plugin's stage, and the usual folders. */
+const BUILT = ["node_modules/.appos/dist", "dist", "build", "out"];
 
 /**
- * The built app in `dir`, or undefined, from the builds' notes: for a Next app, only the folder its last build for appOS
- * named; else the folder the appos() Vite plugin's last build named, unless a plain build wrote one of BUILT since (an
- * app that dropped the plugin); else the first of BUILT with an index.html. The one place a command finds a build
- * (appRoot, secrets).
+ * The built app in `dir`, or undefined: for a Next app, only the folder its last build for appOS named
+ * (node_modules/.appos/next.json); else, of BUILT's folders with an index.html, the one whose index.html is newest, the
+ * last build's (an app that dropped the appos() plugin, or took it up, leaves the other behind). The one place a command
+ * finds a build (appRoot, secrets).
  */
 function findBuilt(dir) {
   const pkgPath = join(dir, "package.json");
   const pkg = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, "utf8")) : undefined;
   if (isNext(dir, pkg)) return nextBuilt(dir);
-  const plain = BUILT.map((d) => join(dir, d)).find((d) => existsSync(join(d, "index.html")));
-  const vite = noted(dir, "vite");
-  return vite && (!plain || statSync(join(plain, "index.html")).mtimeMs <= vite.at) ? vite.path : plain;
+  const built = BUILT.map((d) => join(dir, d)).filter((d) => existsSync(join(d, "index.html")));
+  return built.map((d) => ({ d, at: statSync(join(d, "index.html")).mtimeMs })).sort((a, b) => b.at - a.at)[0]?.d;
+}
+
+/** Whether the page in `root` is unbuilt source: its index.html loads a script Vite would compile (/src/main.tsx). */
+function isSource(root) {
+  const html = readFileSync(join(root, "index.html"), "utf8");
+  return /<script\b[^>]*\bsrc\s*=\s*["']?[^"'\s>]+\.(?:tsx?|jsx|mts|cts)(?:[?#][^"'\s>]*)?["'\s>]/i.test(html);
 }
 
 /** The built app in `dir`: findBuilt's, else `dir` itself with an index.html. */
 function appRoot(dir) {
-  const built = findBuilt(dir);
-  if (built) return built;
-  if (existsSync(join(dir, "index.html"))) return dir;
-  die(`No index.html in ${dir} (or its ${BUILT.map((d) => `${d}/`).join(", ")}; a build for appOS names its folder in node_modules/.appos/next.json or vite.json).`);
+  const root = findBuilt(dir) ?? (existsSync(join(dir, "index.html")) ? dir : undefined);
+  if (root && isSource(root)) die(`${join(root, "index.html")} loads unbuilt source (a .ts, .tsx or .jsx script): build the app first, or name its build's folder.`);
+  if (root) return root;
+  die(`No index.html in ${dir} (or its ${BUILT.map((d) => `${d}/`).join(", ")}; a Next app's build for appOS names its folder in node_modules/.appos/next.json).`);
 }
 
 /** The web app manifest a built folder's index.html links, parsed, if it links one. */

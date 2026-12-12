@@ -9,10 +9,11 @@
 // - /assets/* (hashed, immutable): cache first.
 // - /__appos/* and other origins: never touched.
 //
-// Updates: a new build installs in the background, and the page posts
-// SKIP_WAITING at once and reloads into it (src/lib/pwa.ts), as app updates
-// apply at once. If that doesn't take, the page shows "Update available";
-// otherwise it takes over once every appOS window has closed.
+// Updates: a new build installs in the background. Then each page posts
+// SKIP_WAITING and reloads into it (src/lib/pwa.ts): at once when no app is open
+// or opening and nothing was just clicked, else when the page is next hidden,
+// showing "Update available" meanwhile. Otherwise it takes over once every
+// appOS window has closed.
 
 const VERSION = self.__APPOS_VERSION__;
 const PRECACHE = self.__APPOS_PRECACHE__;
@@ -45,8 +46,10 @@ async function fill(cache) {
   }
 }
 
+// The end of an upgrade's install is what makes each open tab reload into it (src/lib/pwa.ts), so only a first
+// install, which reloads nothing, gives the Store's first click its head start.
 self.addEventListener("install", (event) => {
-  defer(2500);
+  if (!self.registration.active) defer(2500);
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     // Hashed paths reuse the HTTP cache. Always refresh the page and public files.

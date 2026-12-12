@@ -1,5 +1,12 @@
 # @assistant-ui/appos
 
+## 0.0.21
+
+### The appos() Vite plugin writes no note again
+
+0.0.20's `node_modules/.appos/vite.json` is gone: the appos CLI finds a Vite app's build as the folder whose index.html
+is newest, which needs no note and works with every version of the plugin.
+
 ## 0.0.20
 
 ### The appos() Vite plugin names the app folder it wrote

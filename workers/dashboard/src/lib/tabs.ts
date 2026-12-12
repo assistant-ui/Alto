@@ -194,6 +194,11 @@ export function syncVisibleTabs(visible: Iterable<string>, openings: Iterable<st
   trimAwake(now);
 }
 
+/** Whether an app's frame is mounted (awake) or opening: a page reload now would cut into it (src/lib/pwa.ts). */
+export function appsInUse(): boolean {
+  return awake.size > 0 || openingPinned.size > 0;
+}
+
 /** Explicitly hibernates a background tab (no-op if currently visible or held by active work). */
 export function hibernateTab(id: string): boolean {
   if (!awake.has(id) || isProtected(id)) return false;

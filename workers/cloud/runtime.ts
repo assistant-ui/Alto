@@ -8,7 +8,7 @@ import { AGENT_NAME } from "./auth";
 
 // Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
 // older wrapper are not reused.
-export const RUNTIME_VERSION = "24";
+export const RUNTIME_VERSION = "25";
 export const COMPATIBILITY_DATE = "2026-12-01";
 
 /** Lifecycle and platform names a client may never call over _rpc. */
@@ -445,7 +445,7 @@ function wrap(Base, name) {
       const state = { platform: null, info: null };
       super(ctx, { ...env, appos: makeAppos(state) });
       Object.defineProperty(this, "__apposState", { value: state });
-      // Hibernatable WebSockets carry their person, so __apposAccess can close them when access ends.
+      // Hibernatable WebSockets carry their person, so __apposCloseUser can close them when access ends.
       try {
         const accept = ctx.acceptWebSocket?.bind(ctx);
         if (accept) {
@@ -461,21 +461,24 @@ function wrap(Base, name) {
       if (STORAGE_BYTES !== null && ctx.storage?.sql) capStorage(ctx.storage);
     }
     /**
-     * Someone's access changed ({ type: "granted" | "role" | "revoked" | "left", user, role?, was?, rev, at }).
-     * Their WebSockets close when they lost access or their role changed (4403), since each was let in under the old
-     * one; then the app's onAccess(event) runs, with no caller. Throwing keeps the event queued: the platform tries
-     * again before the next request.
+     * Someone's access changed ({ type: "granted" | "role" | "revoked" | "left", user, role?, was?, rev, at }): the
+     * app's onAccess(event) runs, with no caller. Throwing keeps the event queued: the platform tries again before the
+     * next request. Their WebSockets were closed already (__apposCloseUser), whatever onAccess does.
      */
     async __apposAccess(event) {
       attached(this);
-      const out = event.type !== "granted";
-      if (out && typeof this.ctx.getWebSockets === "function") {
-        for (const ws of this.ctx.getWebSockets("appos.user:" + event.user)) {
-          try { ws.close(4403, "access changed"); } catch {}
-        }
-      }
       if (typeof this.onAccess === "function") await als.run({ user: undefined, roles: [], access: true }, () => this.onAccess(event));
       return true;
+    }
+    /** Someone lost access or their role changed: the WebSockets they opened close (4403), each let in under the old one. */
+    __apposCloseUser(user) {
+      attached(this);
+      if (typeof user !== "string" || !user || typeof this.ctx.getWebSockets !== "function") return 0;
+      let n = 0;
+      for (const ws of this.ctx.getWebSockets("appos.user:" + user)) {
+        try { ws.close(4403, "access changed"); n++; } catch {}
+      }
+      return n;
     }
     /** An agent's grant was revoked: the WebSockets it opened close (4403). Its person's others stay. */
     __apposCloseGrant(grant) {
