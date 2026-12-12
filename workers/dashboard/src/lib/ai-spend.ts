@@ -79,56 +79,53 @@ export function costMicros(model: string, usage: AiUsage | undefined): number {
   return Math.ceil(fresh * p.input + read * p.cacheRead + write * p.cacheWrite + out * p.output);
 }
 
-/** The output tokens a call that doesn't say may return: the Anthropic provider asks for the model's most, 128K now. */
-const MAX_OUTPUT_TOKENS_UNSET = 128_000;
-
-/** Usage with both totals: a finished call's. A stream that closes early ends with a finish part without them. */
-function measured(usage: unknown): usage is AiUsage {
-  const total = (t: unknown) => typeof t === "number" || typeof (t as { total?: unknown } | null | undefined)?.total === "number";
-  const u = usage as AiUsage | undefined;
-  return !!u && total(u.inputTokens) && total(u.outputTokens);
-}
-
-export interface CallMeter {
-  /** Each stream part as it arrives (a generate result as its finish part). */
-  see(part: { type: string; kind?: unknown; usage?: unknown; providerMetadata?: unknown }): void;
-  /** The provider failed the call, and not because its caller cancelled it: if nothing streamed, nothing was used. */
-  providerFailed(): void;
-  /** What the call has cost so far, in micro-dollars, priced as `model`. */
-  cost(model: string): number;
-}
+/** Output tokens a running call is held for when it sets no maxOutputTokens. */
+const HELD_OUTPUT_TOKENS = 4096;
+/** Text as tokens, a token per 3 characters: more than most text has, so an estimate rarely under-counts. */
+const tokensIn = (chars: number) => Math.ceil(chars / 3);
+/** A token count, plain or as the AI SDK's { total }. */
+const total = (v: unknown) => (typeof v === "object" && v ? (v as { total?: unknown }).total : v);
+/** Usage with the provider's input and output counts. */
+const measured = (u: unknown): u is AiUsage =>
+  !!u && typeof u === "object" && typeof total((u as AiUsage).inputTokens) === "number" && typeof total((u as AiUsage).outputTokens) === "number";
 
 /**
- * Meters one call while it runs, so a call that ends early still counts. Until something is measured it counts its
- * bound: the request's size in bytes as input tokens at the cache-write rate (no token is shorter than a byte of
- * text) and its most output tokens. Anthropic reports the input as the message starts, before any output (the
- * provider's anthropic.message_start part), and the output only at the end, so a call that ends without a measured
- * finish counts its input and its most output: cancelling never costs less than finishing.
+ * One call's meter, for each path that meters calls. `held(model)` is what the call counts against the app's
+ * limit while it runs (its prompt and tools, and the output it may write), so calls started at once can't all start
+ * under the limit. `cost(model)` is what it spent: its finish part's usage, or, for a call stopped or cut off before
+ * that part, its prompt and what it streamed, counted from their characters (the provider bills those either way).
+ * A stream cut off upstream still ends with a finish part, without counts: that call is cut off too.
  */
-export function callMeter(options: Record<string, unknown>): CallMeter {
-  const asked = Number(options.maxOutputTokens);
-  const outputTokens = Number.isFinite(asked) && asked > 0 ? asked : MAX_OUTPUT_TOKENS_UNSET;
-  let usage: AiUsage | undefined = { inputTokens: { cacheWrite: new TextEncoder().encode(JSON.stringify(options)).length }, outputTokens };
-  let seen = false;
-  let finished = false;
+export function callMeter(options: { prompt?: unknown; tools?: unknown; maxOutputTokens?: unknown }) {
+  const input = tokensIn(JSON.stringify([options.prompt ?? null, options.tools ?? null]).length);
+  let output = 0;
+  let usage: AiUsage | undefined;
   return {
-    see(part) {
-      seen = true;
-      if (part.type === "finish" && measured(part.usage)) {
-        usage = part.usage;
-        finished = true;
-      } else if (!finished && part.type === "custom" && part.kind === "anthropic.message_start") {
-        const u = (part.providerMetadata as { anthropic?: { usage?: Record<string, unknown> } } | undefined)?.anthropic?.usage;
-        if (typeof u?.input_tokens === "number") {
-          const inputTokens = { noCache: u.input_tokens, cacheRead: n(u.cache_read_input_tokens), cacheWrite: n(u.cache_creation_input_tokens) };
-          usage = { inputTokens, outputTokens };
-        }
-      }
+    held: (model: string) => costMicros(model, { inputTokens: input, outputTokens: n(options.maxOutputTokens) || HELD_OUTPUT_TOKENS }),
+    part(part: { type: string; usage?: unknown; delta?: unknown }) {
+      if (part.type === "finish" && measured(part.usage)) usage = part.usage;
+      else if (typeof part.delta === "string") output += part.delta.length;
     },
-    providerFailed() {
-      if (!seen) usage = undefined;
-    },
-    cost: (model) => costMicros(model, usage),
+    cost: (model: string) => costMicros(model, usage ?? { inputTokens: input, outputTokens: tokensIn(output) }),
+  };
+}
+
+/** What each app's running calls hold against its limit, on this page (callMeter's held). */
+const holds = new Map<string, number>();
+
+/**
+ * Starts a call of `app` that holds `held` micro-dollars while it runs, if what the app spent today (`spent`) and what
+ * its running calls hold is still under `limit` (micro-dollars); else undefined. Returns the release, which runs once.
+ */
+export function holdSpend(app: string, spent: number, limit: number, held: number): (() => void) | undefined {
+  const running = holds.get(app) ?? 0;
+  if (spent + running >= limit) return undefined;
+  holds.set(app, running + held);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds.set(app, (holds.get(app) ?? 0) - held);
   };
 }
 

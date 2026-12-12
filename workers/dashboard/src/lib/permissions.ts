@@ -17,7 +17,7 @@ import { setLimit } from "./ai-budget";
 import type { SpendLimit } from "./ai-spend";
 import { BASE_FRAME_ALLOW, connectionsOf, frameAllow, type ConnectionsInfo, type FramePermission, type GithubInfo } from "./swbn/manifest";
 
-export type Capability = "ai" | "microphone" | "github" | "atproto" | "clipboard";
+export type Capability = "ai" | "microphone" | "github" | "atproto" | "clipboard" | "local-network";
 /** The capabilities that are a provider's connection (src/lib/connections-account.ts): the decision lives in the account. */
 export type ProviderCapability = "github" | "atproto";
 export type Grant = "granted" | "denied";
@@ -51,6 +51,12 @@ export const CAPABILITIES: Record<Capability, { label: string; ask: string; deta
     label: "Clipboard",
     ask: "wants to read your clipboard",
     detail: "It can read what you copied when you paste in it. It restarts to apply this.",
+  },
+  // For an app that declares local-network (appos.permissions), asked as it opens; see frameAllowFor.
+  "local-network": {
+    label: "Local network",
+    ask: "wants to reach devices on your local network",
+    detail: "It can connect to devices and servers on your network or tailnet, like a camera, a printer or a nomOS host. Your browser asks too, the first time.",
   },
 };
 

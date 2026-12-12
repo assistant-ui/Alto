@@ -35,6 +35,7 @@ import {
   sha256Hex,
   updateApp,
   verifySigned,
+  sandboxTrust,
   type AppSummary,
   type InstalledApp,
   type VerifiedSummary,
@@ -42,6 +43,7 @@ import {
 import { signedInFetch } from "./cloud";
 import { isHosted, readHosted, saveHosted, servedFrom } from "./hosted";
 import { BundleRangeError } from "./swbn/range";
+import { asTrust } from "./swbn/identity";
 import type { VerifiedBundle } from "./swbn/verify";
 import { SANDBOX_FLAGS } from "./sandbox";
 import { bootTarget } from "./origins";
@@ -245,6 +247,9 @@ interface Staged {
   build?: number;
   identity: VerifiedSummary;
   applied: boolean;
+  /** The build the origin now serves (a quick open asks for it), and what the shell keeps for it next. */
+  bundleHash?: string;
+  trust?: unknown;
   /** The shell's own install checks of the bundle (verifySigned), which the store takes as they are. */
   verified: VerifiedBundle;
   /** The origin that staged it: the app's, placed (src/lib/origins.ts bootTarget). */
@@ -286,7 +291,7 @@ async function stage(app: InstalledApp, bundle: ArrayBuffer, apply: boolean): Pr
       if (data?.type === "appos:ready") {
         const copy = bundle.slice(0);
         iframe.contentWindow?.postMessage(
-          { type: "appos:stage", bundle: copy, apply, current: releaseOf(app) },
+          { type: "appos:stage", bundle: copy, apply, current: releaseOf(app), trust: sandboxTrust(app) },
           origin,
           [copy],
         );
@@ -397,11 +402,13 @@ async function swapIn(app: InstalledApp, bundle: ArrayBuffer, staged: Staged) {
     app.id,
     {
       hash: staged.hash,
+      ...(asTrust(staged.trust) ? { trust: asTrust(staged.trust) } : {}),
       sandbox: {
         origin: staged.origin,
         hash: staged.hash,
         primaryPath: staged.primaryPath,
         identity: staged.identity,
+        ...(typeof staged.bundleHash === "string" ? { bundleHash: staged.bundleHash } : {}),
       },
       updates: {
         updated: {

@@ -119,21 +119,25 @@ export async function modelCall(
   const asked = Number(options.maxOutputTokens);
   options.maxOutputTokens = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS;
   const meter = callMeter(options);
-  const auth = await authorize(modelId, meter.cost(modelId));
+  const auth = await authorize(modelId, meter.held(modelId));
   if (!("apiKey" in auth)) return refusalResponse(auth);
+  // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
+  let answered = false;
   let settled: Promise<void> | undefined;
-  const settle = () => (settled ??= auth.settle(meter.cost(modelId)));
+  const settle = () => (settled ??= auth.settle(answered || call.signal?.aborted ? meter.cost(modelId) : 0));
 
   const model = createAnthropic({ apiKey: auth.apiKey })(modelId);
   const opts = { ...options, abortSignal: call.signal } as Parameters<typeof model.doStream>[0];
   try {
     if (!call.streaming) {
       const { content, finishReason, usage, providerMetadata, warnings } = await model.doGenerate(opts);
-      meter.see({ type: "finish", usage });
+      answered = true;
+      meter.part({ type: "finish", usage });
       await settle();
       return Response.json({ content, finishReason, usage, providerMetadata, warnings }, { headers: { "cache-control": "no-store" } });
     }
     const { stream } = await model.doStream(opts);
+    answered = true;
     const reader = stream.getReader();
     const enc = new TextEncoder();
     // The call settles however it ends: finished, failed, or cancelled by the client.
@@ -146,7 +150,7 @@ export async function modelCall(
               await settle();
               return controller.close();
             }
-            meter.see(part);
+            meter.part(part);
             if (part.type === "raw") continue;
             const out = part.type === "error" ? { type: "error", error: plain(part.error).message } : part;
             return controller.enqueue(enc.encode(`data: ${JSON.stringify(out)}\n\n`));
@@ -163,7 +167,6 @@ export async function modelCall(
     });
     return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
   } catch (e) {
-    if (!call.signal?.aborted) meter.providerFailed();
     void settle();
     const { message, status } = plain(e);
     if (status === 401) return refusalResponse({ status: 403, type: "invalid_request_error", code: "bad-key", message: "Anthropic refused the AI key saved in appOS Settings." });

@@ -51,9 +51,16 @@ export class AiError extends Error {
 }
 
 /**
- * The options a shell passes on to its model: only AI_OPTION_KEYS, and no
- * Anthropic options that change where requests go or what they cost beyond
- * the prompt (container, mcpServers). Throws AiError ("bad-request",
+ * The Anthropic options an app may set: how the model thinks, caches and answers. Nothing that changes where requests
+ * go, which model or tier serves them, or what they cost beyond the tokens a shell meters (speed, serviceTier,
+ * anthropicBeta, container, mcpServers, a fallback the app picks).
+ */
+const ANTHROPIC_OPTION_KEYS = ["thinking", "effort", "cacheControl", "sendReasoning", "structuredOutputMode", "disableParallelToolUse", "toolStreaming", "contextManagement"];
+
+/**
+ * The options a shell passes on to its model: only AI_OPTION_KEYS; tools the app runs itself (type "function"), never
+ * ones the provider runs, which are billed apart from tokens and reach the network; and providerOptions only for
+ * Anthropic, only ANTHROPIC_OPTION_KEYS and the provider's default fallbacks. Throws AiError ("bad-request",
  * "too-large").
  */
 export function sanitizeAiOptions(options: unknown): Record<string, unknown> {
@@ -63,10 +70,17 @@ export function sanitizeAiOptions(options: unknown): Record<string, unknown> {
   if (JSON.stringify(o).length > MAX_AI_REQUEST) throw new AiError("too-large", "The AI request is over 4 MB.");
   const out: Record<string, unknown> = {};
   for (const k of AI_OPTION_KEYS) if (o[k] !== undefined) out[k] = o[k];
-  const provider = out.providerOptions as Record<string, Record<string, unknown>> | undefined;
-  if (provider?.anthropic) {
-    const { container: _c, mcpServers: _m, ...rest } = provider.anthropic;
-    out.providerOptions = { ...provider, anthropic: rest };
+  if (out.tools !== undefined) {
+    if (!Array.isArray(out.tools)) throw new AiError("bad-request", "ai's tools are a list.");
+    out.tools = out.tools.filter((t) => (t as { type?: unknown } | null)?.type === "function");
+  }
+  const anthropic = (out.providerOptions as { anthropic?: unknown } | undefined)?.anthropic as Record<string, unknown> | undefined;
+  delete out.providerOptions;
+  if (anthropic && typeof anthropic === "object") {
+    const kept: Record<string, unknown> = {};
+    for (const k of ANTHROPIC_OPTION_KEYS) if (anthropic[k] !== undefined) kept[k] = anthropic[k];
+    if (anthropic.fallbacks === "default") kept.fallbacks = "default";
+    out.providerOptions = { anthropic: kept };
   }
   return out;
 }

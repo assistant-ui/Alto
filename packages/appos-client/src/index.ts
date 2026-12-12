@@ -58,6 +58,10 @@ export class CloudError extends Error {
 
 function parentOrigin(): string | undefined {
   if (window.parent === window) return undefined;
+  // In appOS's sandbox the page's agent (workers/sandbox/src/inject.ts) names the parent it checked: only that one, never
+  // whichever page frames this one now.
+  const checked = (window as unknown as Record<string, unknown>)["appos:parent"];
+  if (typeof checked === "string") return checked;
   try {
     const a = location.ancestorOrigins?.[0];
     if (a) return a;
@@ -69,6 +73,11 @@ function parentOrigin(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** Whether a message is the shell's: from this frame's parent, on the parent's origin as parentOrigin says it. */
+function fromShell(e: MessageEvent, origin = parentOrigin()): boolean {
+  return e.source === window.parent && (!origin || e.origin === origin);
 }
 
 let seq = 0;
@@ -88,7 +97,7 @@ function ask<T>(
       reject(new CloudError("timeout", `appOS did not answer ${type}.`));
     }, timeoutMs);
     const onMessage = (e: MessageEvent) => {
-      if (e.source !== window.parent || (origin && e.origin !== origin)) return;
+      if (!fromShell(e, origin)) return;
       const d = e.data as { type?: string; id?: string; error?: string; message?: string } | null;
       if (d?.type !== `${type}:reply` || d.id !== id) return;
       clearTimeout(timer);
@@ -324,7 +333,7 @@ function embed(slot: HTMLElement, app: string, path: string): { remove(): void }
   addEventListener("resize", later);
   const onSize = (e: MessageEvent) => {
     const d = e.data as { type?: unknown; id?: unknown; height?: unknown } | null;
-    if (e.source !== window.parent || d?.type !== "appos:embed-size" || d.id !== id || typeof d.height !== "number") return;
+    if (!fromShell(e) || d?.type !== "appos:embed-size" || d.id !== id || typeof d.height !== "number") return;
     slot.style.height = `${d.height}px`;
   };
   addEventListener("message", onSize);
@@ -362,7 +371,7 @@ function shownBy(first: EmbeddedSelection | null) {
   for (const fn of [...selectionListeners]) fn(shownSelection);
   addEventListener("message", (e: MessageEvent) => {
     const d = e.data as { type?: unknown; selection?: EmbeddedSelection | null } | null;
-    if (e.source !== window.parent || d?.type !== "appos:selection") return;
+    if (!fromShell(e) || d?.type !== "appos:selection") return;
     shownSelection = d.selection ?? null;
     for (const fn of [...selectionListeners]) fn(shownSelection);
   });
@@ -1007,7 +1016,7 @@ export interface AccessChange {
 function onAccess(fn: (change: AccessChange) => void): () => void {
   const origin = parentOrigin();
   const listener = (e: MessageEvent) => {
-    if (e.source !== window.parent || (origin && e.origin !== origin)) return;
+    if (!fromShell(e, origin)) return;
     const d = e.data as { type?: unknown; actor?: unknown; role?: unknown } | null;
     if (d?.type !== "appos:access" || typeof d.actor !== "string") return;
     fn({ actor: d.actor, role: d.role === "owner" || d.role === "editor" || d.role === "viewer" ? d.role : null });

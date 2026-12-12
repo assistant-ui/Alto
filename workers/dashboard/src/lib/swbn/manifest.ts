@@ -18,10 +18,11 @@
 // "appos.permissions" lists what the app's frame needs from the browser,
 // delegated when the frame is made (an iframe's allow is fixed then):
 // "local-network" lets it reach private addresses (Chrome's Local Network
-// Access), "clipboard-read" lets it read what the user copied (Paste in a
-// menu), once the app asked and the user allowed it in appOS (the
-// "clipboard" permission); the browser still asks the user on the first
-// such request.
+// Access), once the user allowed it in appOS as the app opened (the
+// "local-network" permission), "clipboard-read" lets it read what the user
+// copied (Paste in a menu), once the app asked and the user allowed it in
+// appOS (the "clipboard" permission); the browser still asks the user on the
+// first such request.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { bootManifestInfo, findManifest, findWbnManifest, type ManifestJson } from "./boot-manifest.ts";
 import { pathOfUrl, readWbn } from "./wbn.ts";
@@ -236,7 +237,7 @@ export const BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"] as const
  * Chrome keys a delegated permission on the top-level origin, so after one browser grant every frame whose allow
  * names it would use it silently, whichever app runs there.
  */
-export const ASKED_FRAME_PERMISSIONS = { "clipboard-read": "clipboard" } as const satisfies Partial<Record<FramePermission, string>>;
+export const ASKED_FRAME_PERMISSIONS = { "clipboard-read": "clipboard", "local-network": "local-network" } as const satisfies Partial<Record<FramePermission, string>>;
 export type AskedCapability = (typeof ASKED_FRAME_PERMISSIONS)[keyof typeof ASKED_FRAME_PERMISSIONS];
 
 /** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS), less what the user hasn't allowed. */

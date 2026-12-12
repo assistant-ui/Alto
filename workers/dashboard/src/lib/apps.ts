@@ -1,7 +1,7 @@
 import { readBundleMeta } from "./bundle-meta";
 import { META, req, store } from "./db";
 import { hasKey, signWithKey, signWithNewKey } from "./signing";
-import { labelForId, parseDid } from "./swbn/identity";
+import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
 import { manifestDid, type ConnectionsInfo, type FramePermission, type GithubInfo, type ManifestInfo } from "./swbn/manifest";
 import { compareReleases, releaseLabel } from "./swbn/release";
@@ -103,6 +103,21 @@ export interface InstalledApp {
   runsOn?: string;
   /** How its move to `runsOn` went: moved, or why it couldn't (src/lib/origins.ts). */
   originMove?: OriginMove;
+  /**
+   * What its sandbox origin checks it against, kept here, where the app can't write it (swbn/identity.ts Trust): the
+   * identity the sandbox last verified, with the keys pinned and when its DID was last read, and the highest release
+   * that ran. Sent with every boot (sandboxTrust); the boot page answers with the next. It outlives the origin's data.
+   */
+  trust?: Trust;
+}
+
+/**
+ * What the app's boot page checks it against (InstalledApp.trust). An app from before the shell kept one: no identity,
+ * so the sandbox reads and checks the bundle as on a first install (its keys pinned anew), and its installed release
+ * as the highest, so nothing older opens.
+ */
+export function sandboxTrust(app: Pick<InstalledApp, "trust" | "version" | "build">): Trust {
+  return app.trust ?? { highest: { version: app.version ?? "0", ...(app.build !== undefined ? { build: app.build } : {}) } };
 }
 
 /** True if the app's code isn't kept here: an app from a URL, or an app its host serves. */
@@ -149,6 +164,8 @@ export interface SandboxState {
   hash: string;
   primaryPath: string;
   identity?: VerifiedSummary;
+  /** The build the origin serves, as the boot page checked it: a quick open asks for this one only (sandbox.ts). */
+  bundleHash?: string;
 }
 
 /**
@@ -418,7 +435,7 @@ export async function replaceBundle(
   const app: InstalledApp = {
     ...existing,
     // Another id is another app, on another origin (placed below).
-    ...(ready.bundleId !== existing.bundleId ? { runsOn: undefined, originMove: undefined } : {}),
+    ...(ready.bundleId !== existing.bundleId ? { runsOn: undefined, originMove: undefined, trust: undefined } : {}),
     key: ready.label,
     bundleId: ready.bundleId,
     signedHere: ready.signedHere,
@@ -625,6 +642,7 @@ export async function updateApp(
       | "channels"
       | "pendingBundle"
       | "lastOpenedAt"
+      | "trust"
     >
   > & { updates?: Partial<UpdateState> },
   { notify = false }: { notify?: boolean } = {},

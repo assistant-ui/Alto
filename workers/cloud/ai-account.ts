@@ -30,7 +30,7 @@ interface StoredKey {
   at: number;
 }
 
-/** What a running call holds of its app's limit (micro-dollars, its most cost) until it settles. */
+/** What a running call holds of its app's limit (micro-dollars, ai-spend.ts callMeter's held) until it settles. */
 interface Hold {
   did: string;
   micros: number;

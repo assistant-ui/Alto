@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, RESERVED_PREFIX, companionApp, companionOrigin, originLabel } from "./config";
+import { CLEAR_PATH, COMPANION_PARAM, COMPANION_PATH, COMPANION_RELAY, RESERVED_PREFIX, companionApp, companionOrigin, originLabel } from "./config";
 import { agentScript, companionRelayScript, injectIntoHtml } from "./inject";
 import {
   bundleDigests,
@@ -29,6 +29,7 @@ import { labelIn } from "../../dashboard/src/lib/swbn/identity";
 import { findManifestAsync, findWbnManifest, type ManifestJson } from "../../dashboard/src/lib/swbn/boot-manifest";
 import { parseCompanion, parseServer } from "../../dashboard/src/lib/swbn/manifest";
 import { compile } from "../../../packages/appos-client/src/next/routes";
+import { appPath } from "./app-path";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -352,8 +353,8 @@ async function serveRange(bundle: RangeBundle, request: Request, url: URL): Prom
   if (!entry) return text(404, "Not found in bundle");
   const type = Object.entries(entry.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
   try {
-    if (entry.status === 200 && type.toLowerCase().startsWith("text/html")) {
-      return await serve({ path: entry.path, status: 200, headers: entry.headers, body: await bundle.file(entry) });
+    if (isDocument(type)) {
+      return await serve({ path: entry.path, status: entry.status, headers: entry.headers, body: await bundle.file(entry) });
     }
     // The first bytes it needs, read (or found in the cache) before the answer starts: a file that can't be read now
     // fails here, with a status and a reason, not as a broken stream.
@@ -397,25 +398,39 @@ async function serveRemote(app: RemoteMeta, request: Request, url: URL): Promise
   const type = proxied.headers.get("x-appos-type") ?? "application/octet-stream";
   const headers = { "content-type": type, "x-content-type-options": "nosniff" };
   if (NULL_BODY.has(status) || status < 200 || status > 599) return new Response(null, { status: status < 200 || status > 599 ? 502 : status, headers });
-  if (status === 200 && type.toLowerCase().startsWith("text/html")) {
-    return new Response(injectIntoHtml(await proxied.text(), await agent(await getDb())), { status, headers });
+  if (isDocument(type)) {
+    return new Response(withAgent(await proxied.text(), type, await agent(await getDb())), { status, headers });
   }
   return new Response(proxied.body, { status, headers });
 }
 
 /**
- * Serves a stored response. HTML documents get the log/location agent, or on a companion origin, which has no shell,
- * the relay that lets this worker ask the app for its pin again (inject.ts).
+ * A page that runs the app's scripts, whatever its status (an error page is a page): HTML, or XHTML. Each gets the
+ * agent first (inject.ts), which stops it outside the frame its boot page made. (SVG still gets none: frame-policy.md.)
+ */
+function isDocument(type: string | undefined): boolean {
+  return /^\s*(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(type ?? "");
+}
+
+/** `html` with `script` first in it; in XHTML, which is XML, its source kept out of the markup. */
+function withAgent(html: string, type: string, script: string): string {
+  const xml = /^\s*application\/xhtml\+xml/i.test(type);
+  return injectIntoHtml(html, xml ? script.replace(/^<script>/, "<script>//<![CDATA[\n").replace(/<\/script>$/, "\n//]]></script>") : script);
+}
+
+/**
+ * Serves a stored response. Pages (isDocument) get the log/location agent, or on a companion origin, which has no
+ * shell, the relay that lets this worker ask the app for its pin again (inject.ts).
  */
 async function serve(record: StoredResponse, range: string | null = null): Promise<Response> {
   const type = Object.entries(record.headers).find(
     ([k]) => k.toLowerCase() === "content-type",
   )?.[1];
-  if (!type?.toLowerCase().startsWith("text/html") || record.status !== 200) {
+  if (!type || !isDocument(type) || NULL_BODY.has(record.status)) {
     return toResponse(record, range);
   }
   // An external script: the page's own CSP may refuse inline ones, but takes its own origin's.
-  const html = injectIntoHtml(new TextDecoder().decode(record.body), APP_ORIGIN ? `<script src="${COMPANION_RELAY}"></script>` : await agent(await getDb()));
+  const html = withAgent(new TextDecoder().decode(record.body), type, APP_ORIGIN ? `<script src="${COMPANION_RELAY}"></script>` : await agent(await getDb()));
   const headers = Object.fromEntries(
     Object.entries(record.headers).filter(([k]) => k.toLowerCase() !== "content-length"),
   );
@@ -548,7 +563,9 @@ const BOOT_PAGE = `${RESERVED_PREFIX}boot.html`;
 const SW_PATH = `${RESERVED_PREFIX}sw.js`;
 const CLOUD_PREFIX = `${RESERVED_PREFIX}cloud/`;
 const FONTS_PREFIX = `${RESERVED_PREFIX}fonts/`;
+const OPEN_PATH = `${RESERVED_PREFIX}open`;
 const API_PATHS = new Set([
+  CLEAR_PATH,
   `${RESERVED_PREFIX}dns`,
   `${RESERVED_PREFIX}remote`,
   `${RESERVED_PREFIX}remote-manifest`,
@@ -626,6 +643,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(companionBundle(url));
     return;
   }
+  if (url.pathname === OPEN_PATH && request.mode === "navigate") {
+    event.respondWith(quickOpen(request, url));
+    return;
+  }
   if (url.pathname.startsWith(RESERVED_PREFIX)) {
     // The service worker script and the verification endpoints always go
     // to the network, never through the boot cache.
@@ -642,6 +663,33 @@ self.addEventListener("fetch", (event) => {
   const toServer = async () => (await forServer(url)) && !(await inBundle(url.pathname));
   event.respondWith(maybeServer ? toServer().then((yes) => (yes ? relayToPage(event) : serveApp(event, url))) : serveApp(event, url));
 });
+
+/**
+ * A parent's quick open (workers/dashboard/src/lib/sandbox.ts), with no boot page: OPEN_PATH?bundle=<the build the
+ * boot page last told it this origin serves>&path=<a page>. The page opens only if this origin serves that build, as
+ * its signed list says (or an unsigned bundle's bytes, or an app from a URL's address), never as a stored record says:
+ * the app writes those, and could keep the build it is running when the parent has moved on, or another app's. Else
+ * the server's "no app here" page answers, and the parent boots the app the long way, with its own records (boot.ts).
+ */
+async function quickOpen(request: Request, url: URL): Promise<Response> {
+  const path = appPath(url.searchParams.get("path"));
+  const want = url.searchParams.get("bundle");
+  try {
+    if (path && want && want === (await servedBuild(await getDb()))) return Response.redirect(new URL(path, self.location.origin).href, 302);
+  } catch {
+    // Unreadable: the long way.
+  }
+  return fetch(request);
+}
+
+/** The build this origin serves now (boot.ts's Loaded.bundleHash), checked as serveApp checks it before serving it. */
+async function servedBuild(database: IDBDatabase): Promise<string | undefined> {
+  const app = await remoteApp(database);
+  if (app) return `remote:${app.base}`;
+  const bundle = await rangeApp(database, true);
+  if (bundle) return hex(bundle.head.list.wbn);
+  return (await verifiedBundle(database))?.bundleHash;
+}
 
 /** An app file: the bundle's, or its remote server's. */
 function serveApp(event: FetchEvent, url: URL): Promise<Response> {

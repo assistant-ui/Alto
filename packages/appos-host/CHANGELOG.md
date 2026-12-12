@@ -1,5 +1,27 @@
 # @assistant-ui/appos-host
 
+## 0.0.18
+
+- An AI call is charged for the model that answered, as the service's `response-metadata` names it, and at the dearest
+  model's price when it names none: never at the app's hint (AUI-874). A service that wants its calls priced right
+  yields `response-metadata` with `modelId`, as `aiGateway` passes on from the AI SDK.
+
+## 0.0.17
+
+- A running AI call holds its spend against the app's limit at the dearest model's price: the site's service picks
+  the model, so an app's hint of a cheap one no longer lets more calls start at once (AUI-874).
+
+## 0.0.16
+
+### An app's AI spend and frame features stay within what the site gave it (AUI-874)
+
+- The spend limit counts every call: a call stopped before it finishes is charged for its prompt and what it streamed,
+  and calls running at once hold their prompt and output limit against it, so they can't all start under it.
+- AI calls pass on only tools the app runs itself (no provider-run tools) and Anthropic's thinking, effort, caching
+  and answer-shape options; other provider options are dropped.
+- `destroy()` puts the frame's `allow` back as the site set it, so an app shown next in the same frame (as
+  `<AppOSApp>` does when `src` changes) doesn't get the last app's features.
+
 ## 0.0.15
 
 ### A signed bundle at a URL opens faster (AUI-856)

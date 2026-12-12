@@ -42,6 +42,7 @@ import {
   type PublicKey,
 } from "./keys.ts";
 import { browserDidFetch, DID_CORS_HEADER } from "./did-fetch.ts";
+import { asRelease, type Release } from "./release.ts";
 
 export type DidMethod = "key" | "web" | "plc";
 
@@ -307,6 +308,45 @@ export interface VerifiedIdentity {
   offline?: boolean;
   /** did:plc: the handle the document claims, unverified. */
   handle?: string;
+}
+
+/**
+ * What a parent keeps for its copy of an app, and hands the boot page with every open, load and update
+ * (workers/sandbox/src/boot.ts): the identity it last verified there (the keys it pinned, and when the DID was last
+ * read) and the highest release that ran. The boot page answers with the next one, to keep. The app's own origin
+ * can't keep these: the app writes everything stored there.
+ */
+export interface Trust {
+  identity?: VerifiedIdentity;
+  highest?: Release;
+}
+
+const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
+
+/** A Trust from a message, or undefined when the parent sent none. A check time not yet come counts as never. */
+export function asTrust(raw: unknown, now = Date.now()): Trust | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { identity: i, highest } = raw as { identity?: Partial<VerifiedIdentity> | null; highest?: unknown };
+  const did = typeof i?.id === "string" ? parseDid(i.id) : undefined;
+  const identity: VerifiedIdentity | undefined =
+    i && did && did.method === i.method && strings(i.signers) && strings(i.keys) && strings(i.pinnedKeys) && strings(i.sources) && typeof i.verifiedAt === "number"
+      ? {
+          id: did.id,
+          method: did.method,
+          signers: i.signers,
+          keys: i.keys,
+          pinnedKeys: i.pinnedKeys,
+          keysChanged: i.keysChanged === true,
+          sources: i.sources,
+          verifiedAt: i.verifiedAt >= 0 && i.verifiedAt <= now ? i.verifiedAt : 0,
+          ...(i.offline === true ? { offline: true } : {}),
+          ...(typeof i.handle === "string" ? { handle: i.handle } : {}),
+        }
+      : undefined;
+  return {
+    ...(identity ? { identity } : {}),
+    ...(highest && typeof highest === "object" ? { highest: asRelease(highest as Release) } : {}),
+  };
 }
 
 export class IdentityError extends Error {

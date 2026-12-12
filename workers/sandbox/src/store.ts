@@ -290,12 +290,6 @@ export async function writeBound(db: IDBDatabase, id: string): Promise<void> {
   return done(tx);
 }
 
-/** The id of the app this origin holds: its bound id, its signed bundle's DID, or its URL (unsigned, or an app from a URL). */
-export async function storedId(db: IDBDatabase): Promise<string | undefined> {
-  const [bound, range, url, remote] = await Promise.all([readBound(db), readRange(db), readUrlBundle(db), readRemote(db)]);
-  return bound ?? range?.identity.id ?? url?.url ?? remote?.base;
-}
-
 /**
  * On the keep origin (KEEP_LABEL in config.ts): a salt for each page that keeps one there, by that page's origin, in
  * case it loses its own copy. Under the old key, with no page named: the one salt kept before salts had owners, which
@@ -340,7 +334,8 @@ export async function forgetRangeHash(db: IDBDatabase, hash: string): Promise<vo
 
 /**
  * Forgets the stored bundle, e.g. when its DID stops listing the key. The
- * highest version seen stays, so an older bundle can't come back.
+ * highest version seen stays, so an older bundle can't come back. (Erasing
+ * takes the whole origin instead: erase.ts.)
  */
 export async function clearBundle(db: IDBDatabase): Promise<void> {
   const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");

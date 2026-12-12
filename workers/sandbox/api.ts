@@ -17,6 +17,8 @@
 //   GET /__appos/remote-manifest?base=<app URL>
 //       Its name, start path and icon, for the page that hosts it (CORS), on
 //       labelIn(base, that page's origin).
+//   POST /__appos/clear
+//       Clear-Site-Data for the origin, to its own pages only (src/erase.ts): erasing an app, or its companion, whole.
 //   Both remote endpoints are rate limited per client IP and app server
 //   (RemoteLimiters, Workers Rate Limiting bindings in wrangler.jsonc).
 //   remote-manifest answers any page (AUI-856: no trusted shells) but only
@@ -24,7 +26,7 @@
 //   (overProxyLimit).
 import { labelIn } from "../dashboard/src/lib/swbn/identity.ts";
 import { REMOTE_LIMITS, isAppContentType, normalizeAppUrl, onAppServer } from "../dashboard/src/lib/remote.ts";
-import { RESERVED_PREFIX, originLabel } from "./src/config.ts";
+import { CLEAR_PATH, RESERVED_PREFIX, originLabel } from "./src/config.ts";
 import { readCapped } from "../dashboard/src/lib/swbn/did-fetch.ts";
 
 export const DNS_PATH = `${RESERVED_PREFIX}dns`;
@@ -421,6 +423,19 @@ async function cached(request: Request, make: () => Promise<Response>): Promise<
   return res;
 }
 
+/**
+ * Erases the asking page's origin whole, in the browser's storage partition it asks from: its storage, cookies, cache
+ * and service worker. Only for a page of that origin (Sec-Fetch-Site): another app's frame asking would otherwise
+ * erase this app's copy in the same page.
+ */
+function clearSite(request: Request): Response {
+  const own = request.headers.get("sec-fetch-site") === "same-origin";
+  return new Response(null, {
+    status: own ? 204 : 403,
+    headers: { "Cache-Control": "no-store", ...(own ? { "Clear-Site-Data": '"cache", "cookies", "storage"' } : {}) },
+  });
+}
+
 /** Answers the API paths; undefined for anything else. */
 export function handleApi(
   request: Request,
@@ -432,6 +447,7 @@ export function handleApi(
   }: { devRemoteOrigins?: readonly string[]; remoteLimiters?: RemoteLimiters; proxyLimiter?: RateLimiter } = {},
 ): Promise<Response> | undefined {
   const url = new URL(request.url);
+  if (url.pathname === CLEAR_PATH && request.method === "POST") return Promise.resolve(clearSite(request));
   if (request.method !== "GET") return undefined;
   if (url.pathname === DNS_PATH) return cached(request, () => resolveDns(url, fetcher));
   if (url.pathname === REMOTE_PATH) return fetchRemote(request, fetcher, devRemoteOrigins, remoteLimiters);

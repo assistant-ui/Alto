@@ -1,5 +1,12 @@
 # @assistant-ui/appos
 
+## 0.0.12
+
+### The SDK talks only to the parent appOS checked (AUI-874)
+
+In appOS's sandbox the SDK now sends to, and hears from, only the parent the sandbox checked for the page, never
+whichever page frames it. Outside appOS's sandbox nothing changes.
+
 ## 0.0.11
 
 ### `appos.restart()`, and `"clipboard"` as a permission the app asks for (AUI-856)

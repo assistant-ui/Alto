@@ -20,10 +20,11 @@ import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, updateLi
 import { isBrowserId, isBuiltinId, isStartId, isStoreId, isTerminalId } from "../terminal/bridge";
 import { StorePane } from "../store/StorePane";
 import { StartPane } from "../start/StartPane";
-import { frameAllowFor, grantsOf, onPermissionsChanged, type Grants } from "../lib/permissions";
+import { frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, type Grants } from "../lib/permissions";
 import { TerminalPane } from "../terminal/TerminalPane";
 import { appPathIn, appUrl, cleanAppPath } from "../lib/app-url";
 import { BrowserPane } from "../browser/BrowserPane";
+import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 
 /** The /apps/:id route: selects (or opens) that live file's tab. `id` is a
  * live file id; an app's first live file has the app's id, so links from before
@@ -125,7 +126,32 @@ function SideWindow({ id }: { id: string }) {
 /** One open tab's content: an app's frame, or a built-in terminal, browser, the App Store or an app's start page.
  * `windowed`: shown as a canvas window (src/canvas), always visible. `side`: shown
  * in the side window (src/lib/windows.ts), beside the active tab. */
-export function TabPane({ id, active, windowed, side }: { id: string; active: boolean; windowed?: boolean; side?: boolean }) {
+type PaneProps = { id: string; active: boolean; windowed?: boolean; side?: boolean };
+
+/** One tab's pane; one that fails to render says so in its place, and the rest of the shell runs on. */
+export function TabPane(props: PaneProps) {
+  const { id, active, windowed, side } = props;
+  return (
+    <ErrorBoundary
+      fallback={(error, reset) => (
+        <div className={`app-pane${active ? " active" : ""}${windowed ? " windowed" : ""}${side ? " side" : ""}`} data-app-id={id} inert={!active && !windowed}>
+          <div className="app-message" role="alert">
+            <h2>This tab stopped</h2>
+            <p>{errorText(error)}</p>
+            <button onClick={reset}>Open again</button>
+            <Link className="ghost" to="/" onClick={() => closeTab(id)}>
+              Close tab
+            </Link>
+          </div>
+        </div>
+      )}
+    >
+      <Pane {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function Pane({ id, active, windowed, side }: PaneProps) {
   return isTerminalId(id) ? (
     <TerminalPane id={id} active={active} windowed={windowed} side={side} />
   ) : isBrowserId(id) ? (
@@ -164,15 +190,19 @@ function AppPane({ id, active, windowed, side }: { id: string; active: boolean; 
   const restartAt = useRef<string | undefined>(undefined);
   const navigateNow = useRef(navigate);
   navigateNow.current = navigate;
-  // The mic and the clipboard go into the frame only once the app has the grant (frameAllowFor in
-  // src/lib/permissions.ts); appos.voice needs no delegation. The app asks for the clipboard when it needs it.
+  // The mic, the clipboard and the local network go into the frame only once the app has the grant (frameAllowFor in
+  // src/lib/permissions.ts); appos.voice needs no delegation. The app asks for the clipboard when it needs it; an app
+  // that declares the local network is asked about as it first opens, before it launches.
   // The frame launches once they're read: its allow counts only when it navigates.
   const [grants, setGrants] = useState<Grants>();
   const grantsRead = grants !== undefined;
   useEffect(() => {
     if (!app) return;
     const did = app.bundleId;
-    const load = () => void grantsOf(did).then(setGrants);
+    const load = () =>
+      void grantsOf(did)
+        .then(async (g) => (app.permissions?.includes("local-network") && !g["local-network"] && (await requestPermission(app, "local-network")) ? grantsOf(did) : g))
+        .then(setGrants);
     load();
     return onPermissionsChanged(load);
   }, [app]);
