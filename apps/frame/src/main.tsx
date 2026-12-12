@@ -2,7 +2,7 @@
 // works on a pure document model (model/) whose every change is a batch of ops with its inverse, so undo is a batch
 // and multiplayer can send the same batches.
 import "./styles.css";
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";

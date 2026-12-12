@@ -175,10 +175,11 @@ export function App({ storage, backup }: { storage: Storage; backup: (json: stri
       <div className="flex h-full items-center justify-center bg-canvas p-6">
         <div role="alert" className="w-full max-w-sm rounded-xl border border-line bg-panel p-5 shadow-sm">
           <h2 className="text-[13px] font-semibold">This document can't be opened</h2>
-          <p className="mt-1.5 text-[12px] text-dim">Its saved copy can't be read. Starting fresh keeps that copy aside.</p>
+          {/* No raw: the read itself failed, so the saved copy may be fine and starting fresh would overwrite it. */}
+          <p className="mt-1.5 text-[12px] text-dim">{status.raw ? "Its saved copy can't be read. Starting fresh keeps that copy aside." : "Its saved copy couldn't be loaded. Reload to try again."}</p>
           <div className="mt-4 flex gap-2">
-            <button type="button" onClick={() => void startFresh()} className="h-7 rounded-md bg-mark px-3 text-[12px] font-medium text-mark-foreground hover:brightness-110">
-              Start fresh
+            <button type="button" onClick={() => (status.raw ? void startFresh() : location.reload())} className="h-7 rounded-md bg-mark px-3 text-[12px] font-medium text-mark-foreground hover:brightness-110">
+              {status.raw ? "Start fresh" : "Reload"}
             </button>
             {status.raw && (
               <button type="button" onClick={() => download(new Blob([status.raw], { type: "application/json" }), "frame-damaged.json")} className="h-7 rounded-md border border-line px-3 text-[12px] hover:bg-hover">

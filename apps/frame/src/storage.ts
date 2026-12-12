@@ -1,6 +1,6 @@
 // One design = one appOS live file. Its document is one JSON record in this origin's IndexedDB, keyed by the live
 // file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does).
-import { appos } from "appos-client";
+import { appos } from "@assistant-ui/appos";
 
 const DB = "frame";
 const STORE = "docs";
