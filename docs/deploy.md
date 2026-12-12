@@ -5,9 +5,9 @@
 Every push to `main` deploys production right away
 (`.github/workflows/deploy.yml`; also runs from the Actions tab). One deploy
 at a time, never cancelled halfway; a newer push replaces an older one still
-waiting. `pnpm cloud:deploy` and `pnpm sandbox:deploy` side by
-side, the CLI's package, then `pnpm deploy:dashboard` (both dashboard Workers
-side by side).
+waiting. The CLI's package is packed and signed,
+then `pnpm cloud:deploy`, `pnpm sandbox:deploy` and `pnpm deploy:dashboard`
+(both dashboard Workers) run side by side.
 
 `pnpm cloud:deploy` and `pnpm sandbox:deploy` skip a Worker whose upload
 would be the same as the live version (`scripts/deploy-worker.mjs`): they

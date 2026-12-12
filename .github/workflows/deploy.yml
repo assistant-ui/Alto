@@ -37,14 +37,6 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           pnpm-version: ${{ env.PNPM_VERSION }}
-      # Side by side. The step fails if either does, once both have finished.
-      - name: Deploy cloud and sandbox (appos-cloud, appos-sandbox)
-        run: |
-          pnpm cloud:deploy & cloud=$!
-          pnpm sandbox:deploy & sandbox=$!
-          status=0
-          for p in "$cloud" "$sandbox"; do wait "$p" || status=1; done
-          exit "$status"
       - name: Pack the CLI (appos-cli)
         env:
           APPOS_CLI_BUILD: ${{ github.run_number }}
@@ -54,5 +46,23 @@ jobs:
         env:
           APPOS_CLI_RELEASE_KEY: ${{ secrets.APPOS_CLI_RELEASE_KEY }}
         run: node packages/appos-cli/scripts/site.mjs --sign public
-      - name: Deploy dashboard (appos, app-os)
-        run: pnpm deploy:dashboard
+      # Side by side: the dashboard needs only the signed CLI in public/. Each one's output is printed whole as it
+      # finishes, and the step fails if any does, once all have finished.
+      - name: Deploy cloud, sandbox and dashboard (appos-cloud, appos-sandbox, appos, app-os)
+        run: |
+          logs=$(mktemp -d)
+          declare -A part
+          for p in cloud:deploy sandbox:deploy deploy:dashboard; do
+            pnpm "$p" > "$logs/$p" 2>&1 & part[$!]=$p
+          done
+          status=0
+          while [ ${#part[@]} -gt 0 ]; do
+            code=0; wait -n -p done "${!part[@]}" || code=$?
+            p=${part[$done]}; unset "part[$done]"
+            if [ "$code" = 0 ]; then
+              echo "::group::pnpm $p: done at ${SECONDS}s"; cat "$logs/$p"; echo "::endgroup::"
+            else
+              status=1; echo "::error::pnpm $p failed (exit $code) at ${SECONDS}s"; cat "$logs/$p"
+            fi
+          done
+          exit "$status"
