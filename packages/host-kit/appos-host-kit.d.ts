@@ -35,6 +35,8 @@ export interface Deployed {
   bundleHash: string;
   version: string;
   build?: number;
+  /** appos.minimumBuild: no server below it runs once this build is stored. */
+  minimumBuild?: number;
   highest: Release | string;
   identity: VerifiedIdentity;
   /** appos.actors, if the app has LiveWorkers. */
@@ -42,8 +44,8 @@ export interface Deployed {
   /** appos.server, if the app has one. */
   server?: { main: string; routes: string[]; codeHash: string };
   update?: string;
-  /** appos.network: "none", the hosts listed, or "public" (any public host). */
-  network: "none" | "public" | string[];
+  /** appos.network: the hosts listed, or "public" (any public host). */
+  network: "public" | string[];
   /** appos.openWeb: its files' owners may open one to the open web, with this largest body. */
   openWeb?: OpenWebInfo;
   /** appos.mcp: each file serves MCP at its address + /mcp, the LiveWorker's onMcp. */

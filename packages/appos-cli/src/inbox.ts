@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/inbox.ts at c23673c6ba03666134c5d1a121e0fd4502e2ec76: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/inbox.ts at aa5bfb454d379ebe66a8223060b6eff14f273153: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A person's own Inbox (apps/board/src/actor/inbox.ts): one actor of class `Inbox` per person, in the Board app beside
  * their boards. What they write goes there first; their agent places each entry on a task of the attached board it

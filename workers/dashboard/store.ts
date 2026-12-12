@@ -5,7 +5,9 @@
 // to anyone else; the dashboard hides the store when the catalog does not load
 // (src/lib/catalog.ts). Those apps' builds are public by hash all the same
 // (https://bundles.cdn.auiusercontent.com/<did>/<hash>, the cloud's): their feeds list
-// them there, so they open by range like the others (AUI-745).
+// them there, so they open by range like the others (AUI-745). The hash is what opens a build, so only members are
+// told one: the feed and the catalog list them, and the cloud's newest build of such an app (/api/cloud/bundles/<DID>/latest)
+// names its hash to members alone (worker.ts storeOnlyLatest).
 import type { Session } from "aui-auth";
 
 /** The email domain whose accounts see the App Store. */

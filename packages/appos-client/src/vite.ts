@@ -22,6 +22,7 @@ import type { Plugin, ResolvedConfig } from "vite";
 import { manifestPath } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
 import { defaultManifest, linksManifest } from "./default-manifest.ts";
 import { pack } from "./pack.ts";
+import { startupInput } from "./startup.ts";
 
 /** Where the app's server goes in the bundle, as the Next.js adapter puts it. */
 const SERVER_MAIN = "_appos/server.js";
@@ -144,6 +145,8 @@ export function appos({ out, manifest: writeManifest = true, server }: AppOSPlug
       generated = undefined;
     },
     generateBundle(_options, bundle) {
+      const input = startupInput(bundle);
+      if (input) this.emitFile(input);
       if (generated && !("manifest.webmanifest" in bundle)) this.emitFile({ type: "asset", fileName: "manifest.webmanifest", source: generated });
     },
     writeBundle() {

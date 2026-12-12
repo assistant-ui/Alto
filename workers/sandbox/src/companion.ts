@@ -9,6 +9,7 @@ import { labelIn } from "../../dashboard/src/lib/swbn/identity";
 import { hex, sha256 } from "../../dashboard/src/lib/swbn/range";
 import { verifyStoredHead } from "../../dashboard/src/lib/swbn/verify";
 import { COMPANION_PARAM, RESERVED_PREFIX, companionOrigin } from "./config";
+import { eraseOrigin } from "./erase";
 import { type CompanionBundle, companionPin, openStore, parseBundle, readRange, readUrlBundle, sha512Hex, writeRange, writeUrlBundle } from "./store";
 
 interface Answer {
@@ -16,19 +17,6 @@ interface Answer {
   companion?: CompanionBundle;
   bundle?: ArrayBuffer;
   error?: string;
-}
-
-/** Everything this origin stores, its service worker included. */
-async function erase(): Promise<void> {
-  for (const db of (await indexedDB.databases?.()) ?? []) {
-    if (!db.name) continue;
-    await new Promise((resolve) => {
-      const del = indexedDB.deleteDatabase(db.name!);
-      del.onsuccess = del.onerror = del.onblocked = () => resolve(undefined);
-    });
-  }
-  for (const name of await caches.keys()) await caches.delete(name);
-  for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();
 }
 
 /**
@@ -40,8 +28,7 @@ async function install(db: IDBDatabase, { kind, meta }: CompanionBundle, bytes: 
   if (kind === "range") {
     if (`range:${hex(await sha256(bytes))}` !== meta.hash) throw new Error("The app's bundle head doesn't check out.");
     await verifyStoredHead(bytes, await labelIn(meta.identity.id), meta.identity);
-    const { version, build } = meta;
-    await writeRange(db, { ...meta, block: bytes }, { version, build });
+    await writeRange(db, { ...meta, block: bytes });
     return;
   }
   if ((await sha512Hex(bytes)) !== meta.bundleHash) throw new Error("The app's bundle from a URL doesn't check out.");
@@ -63,8 +50,11 @@ export async function startCompanion(app: string, say: (text: string) => void): 
   if (answer.type === "appos:companion-erase") {
     db.close();
     await registration.catch(() => {});
-    await erase();
-    window.parent.postMessage({ type: "appos:companion-erased" }, app);
+    const error = await eraseOrigin().then(
+      () => undefined,
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+    window.parent.postMessage({ type: "appos:companion-erased", ...(error ? { error } : {}) }, app);
     return;
   }
   try {
@@ -95,9 +85,10 @@ export async function startCompanion(app: string, say: (text: string) => void): 
 const ERASE_MS = 10_000;
 
 /**
- * On the app's boot page (boot.ts), erasing the app: its companion origin goes too. A hidden frame of it asks this page
- * for the app's bundle (startCompanion) and gets appos:companion-erase instead. Its pages open only in frames of the
- * app, so this page frames it; one that never answers (offline, blocked) is given up on after ERASE_MS.
+ * On the app's boot page (boot.ts), erasing the app: its companion origin goes too, whole (erase.ts). A hidden frame of
+ * it asks this page for the app's bundle (startCompanion) and gets appos:companion-erase instead. Its pages open only in
+ * frames of the app, so this page frames it; one that never answers (offline: its page comes from the network) is given
+ * up on after ERASE_MS, and one that answers it couldn't erase everything fails the erase.
  */
 export async function eraseCompanion(appOrigin: string): Promise<void> {
   const companion = companionOrigin(appOrigin);
@@ -105,20 +96,21 @@ export async function eraseCompanion(appOrigin: string): Promise<void> {
   const frame = document.createElement("iframe");
   frame.hidden = true;
   frame.src = `${companion}/`;
-  await new Promise<void>((resolve) => {
+  await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(done, ERASE_MS);
-    function done() {
+    function done(error?: unknown) {
       clearTimeout(timer);
       window.removeEventListener("message", onMessage);
-      resolve();
+      frame.remove();
+      if (typeof error === "string") reject(new Error(`The app's companion origin: ${error}`));
+      else resolve();
     }
     function onMessage(e: MessageEvent) {
       if (e.source !== frame.contentWindow || e.origin !== companion) return;
       if (e.data?.type === "appos:companion-hello") frame.contentWindow!.postMessage({ type: "appos:companion-erase" }, companion);
-      else if (e.data?.type === "appos:companion-erased") done();
+      else if (e.data?.type === "appos:companion-erased") done(e.data.error);
     }
     window.addEventListener("message", onMessage);
     document.body.append(frame);
   });
-  frame.remove();
 }

@@ -22,8 +22,9 @@ jobs:
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
+    # The Cloudflare token is only the deploy step's (below): no step that runs build code (Vite, its plugins, the CLI's
+    # pack) holds it.
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER_SEND_METRICS: "false"
       # Each Worker version's message is the commit it was built from (package.json's deploy scripts), so nomOS's prod
@@ -45,13 +46,14 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           pnpm-version: ${{ env.PNPM_VERSION }}
       # Side by side: the CLI packs into a folder of its own, the dashboard builds into workers/dashboard/dist/ (the CLI
-      # goes in after it is signed). Either one failing fails the step.
-      - name: Pack the CLI (appos-cli) and build the dashboard
+      # goes in after it is signed), then the sandbox. Any one failing fails the step.
+      - name: Pack the CLI (appos-cli) and build the dashboard and sandbox
         env:
           APPOS_CLI_BUILD: ${{ github.run_number }}
         run: |
           node packages/appos-cli/scripts/site.mjs "$RUNNER_TEMP/cli" & pack=$!
           build=0; pnpm dashboard:build || build=$?
+          [ "$build" = 0 ] && { pnpm sandbox:build || build=$?; }
           wait $pack && [ "$build" = 0 ]
       # Its own step: the only one with the release key, and it runs no installed package.
       - name: Sign the CLI
@@ -63,11 +65,14 @@ jobs:
       # a failed one leaves the live dashboard as it was (scripts/deploy-dashboard.mjs). Each part's output prints
       # whole as it finishes; the step fails if any part does.
       - name: Deploy cloud, sandbox and dashboard (appos-cloud, appos-sandbox, appos)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           logs=$(mktemp -d)
           declare -A part
           pnpm cloud:deploy > "$logs/cloud" 2>&1 & part[$!]=cloud
-          pnpm sandbox:deploy > "$logs/sandbox" 2>&1 & part[$!]=sandbox
+          # Built in the step above, without the token: only its upload here.
+          pnpm sandbox:upload > "$logs/sandbox" 2>&1 & part[$!]=sandbox
           pnpm dashboard:upload "$logs/versions" --cli "$RUNNER_TEMP/cli" > "$logs/dashboard-upload" 2>&1 & part[$!]=dashboard-upload
           status=0
           while [ ${#part[@]} -gt 0 ]; do

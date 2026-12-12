@@ -125,6 +125,18 @@ export class Blobs {
     return this.room();
   }
 
+  /** Each key's writes, one at a time: a replace, an append or a delete that overlapped another left parts no row counts. */
+  #queues = new Map<string, Promise<unknown>>();
+  #serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.#queues.get(key) ?? Promise.resolve()).then(fn);
+    const tail = run.catch(() => {});
+    this.#queues.set(key, tail);
+    void tail.then(() => {
+      if (this.#queues.get(key) === tail) this.#queues.delete(key);
+    });
+    return run;
+  }
+
   #row(key: string): BlobInfo | null {
     const r = this.#exec(`SELECT key, size, type, parts, at FROM blobs WHERE key = ?`, key)[0];
     return r ? { key: r.key as string, size: r.size as number, type: r.type as string, parts: r.parts as number, at: r.at as number } : null;
@@ -138,6 +150,10 @@ export class Blobs {
     if (typeof key !== "string" || !BLOB_KEY.test(key)) throw new BlobError("bad-key", "A blob's key is 1 to 128 letters, digits, dots, dashes or underscores.");
     if (!(bytes instanceof Uint8Array)) throw new BlobError("bad-part", "blobs.put(key, bytes): bytes is a Uint8Array or an ArrayBuffer.");
     if (bytes.byteLength > BLOB_LIMITS.partBytes) throw new BlobError("too-big", "One put is at most 1 MB; append the rest in further parts.");
+    return this.#serial(key, () => this.#put(key, bytes, options));
+  }
+
+  async #put(key: string, bytes: Uint8Array, options: { type?: unknown; append?: unknown }): Promise<BlobInfo> {
     const existing = this.#row(key);
     const append = options.append === true;
     if (append && !existing) throw new BlobError("no-blob", "Nothing to append to: write the first part without append.");
@@ -155,7 +171,7 @@ export class Blobs {
     await this.#objects.put(`${key}/${part}`, bytes);
     if (existing && !append && existing.parts > 1) await this.#objects.delete(Array.from({ length: existing.parts - 1 }, (_, i) => `${key}/${i + 1}`));
     const at = base?.at ?? this.#now();
-    // The row as it is now (another put may have changed it while the bytes went), so the totals move by what changes.
+    // The row as it is now (clear() may have run while the bytes went), so the totals move by what changes.
     const was = this.#row(key);
     this.#addToTotals(size - (was?.size ?? 0), was ? 0 : 1);
     this.#exec(`INSERT INTO blobs (key, size, type, parts, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO UPDATE SET size = excluded.size, type = excluded.type, parts = excluded.parts, at = excluded.at`, key, size, type, part + 1, at);
@@ -176,6 +192,10 @@ export class Blobs {
 
   async delete(key: unknown): Promise<boolean> {
     if (typeof key !== "string") return false;
+    return this.#serial(key, () => this.#delete(key));
+  }
+
+  async #delete(key: string): Promise<boolean> {
     const info = this.#row(key);
     if (!info) return false;
     this.#exec(`DELETE FROM blobs WHERE key = ?`, key);

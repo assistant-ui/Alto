@@ -10,7 +10,7 @@ import {
   type SubjectsFile,
 } from "@shared/protocol.ts";
 import { subjectsFromFile } from "@shared/timeline.ts";
-import { runReorganize, Updater } from "./agent.ts";
+import type { Updater } from "./agent.ts";
 import { findPointById, sessionMap } from "./points.ts";
 import { LINK_WINDOW_SECONDS, linkFresh, repairLinks, stampEntry } from "./links.ts";
 import { emptyFile, migrate, parse, type Stamp, serialize, unescapeQuotesIn } from "./subjects-file.ts";
@@ -111,15 +111,13 @@ export class Session {
   private limited = false;
   /** While limited, the limit is looked up again at most once a minute. */
   private recheckAt = 0;
-  private readonly updater: Updater;
+  private updater?: Updater;
 
   constructor(
     private readonly state: SessionState,
     private readonly scheduler: Scheduler,
     private readonly budget?: Budget,
-  ) {
-    this.updater = new Updater(this);
-  }
+  ) {}
 
   get subjectsText() {
     return this.state.subjectsText;
@@ -194,7 +192,7 @@ export class Session {
     const before = this.state.subjectsText;
     const data = parse(serialize(file));
     this.setSubjects(serialize(data), data);
-    this.updater.acknowledge(before, this.state.subjectsText);
+    this.updater?.acknowledge(before, this.state.subjectsText);
   }
 
   appendReasoning(runId: string, delta: string) {
@@ -290,7 +288,8 @@ export class Session {
     this.lastReorganizeAt = Date.now();
     const runId = this.createRun(instruction ? `Command: ${instruction}` : `Reorganize: ${reason}`, id);
     this.patchRun(runId, { status: "running" });
-    const done = runReorganize(this, runId, reason, instruction)
+    const done = import("./agent.ts")
+      .then(({ runReorganize }) => runReorganize(this, runId, reason, instruction))
       .then(
         () => this.patchRun(runId, { status: "done", endedAt: Date.now() }),
         (error) => {
@@ -415,6 +414,11 @@ export class Session {
 
     this.patchRun(runId, { status: "running" });
     try {
+      // Reading a session needs no model. Keep one conversation after the first update.
+      if (!this.updater) {
+        const { Updater } = await import("./agent.ts");
+        this.updater = new Updater(this);
+      }
       await this.updater.run(runId, pending, partial, earlier);
       this.patchRun(runId, { status: "done", endedAt: Date.now() });
     } catch (error) {

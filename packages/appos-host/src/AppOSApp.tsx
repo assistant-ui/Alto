@@ -20,6 +20,8 @@ export interface AppOSAppProps extends Omit<EmbedOptions, "src"> {
 }
 
 const LABELS: Record<Capability, string> = { ai: "use AI", clipboard: "read your clipboard" };
+/** How long Allow waits after the question shows, so a click meant for the app can't land on it. */
+const ALLOW_DELAY_MS = 600;
 
 /**
  * An appOS app in a sandboxed frame, with this page as its shell. `services`
@@ -28,19 +30,27 @@ const LABELS: Record<Capability, string> = { ai: "use AI", clipboard: "read your
  * question over the frame. `colorScheme` ("light", "dark", default
  * "system") is the app's light or dark; pass the site's theme to have the
  * app follow it. Changing services, permissions, colorScheme or callbacks
- * doesn't reload the app; changing `src`, `sandbox` or `salt` does (an app from a URL, `src={{ remote }}`, by its URL).
+ * doesn't reload the app. Changing `src`, `did`, `sandbox` or `salt` does.
  */
 /** What `src` names, for the frame's effect: an app from a URL by its URL and start path. */
 const srcKey = (src: EmbedOptions["src"]) =>
   typeof src === "object" && src !== null && "remote" in src ? `remote:${String(src.remote)} ${src.start ?? ""}` : src;
 
-export function AppOSApp({ src, sandbox, salt, className, style, title, ...live }: AppOSAppProps) {
+export function AppOSApp({ src, did, sandbox, salt, className, style, title, ...live }: AppOSAppProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const embed = useRef<Embed | null>(null);
   const [app, setApp] = useState<EmbeddedApp>();
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<EmbedError>();
   const [prompt, setPrompt] = useState<{ request: PermissionRequest; answer: (yes: boolean) => void }>();
+  // Armed for one prompt: a prompt that replaces another starts its own delay, from its first render.
+  const [armedFor, setArmedFor] = useState<typeof prompt>();
+  const armed = !!prompt && armedFor === prompt;
+  useEffect(() => {
+    if (!prompt) return;
+    const t = setTimeout(() => setArmedFor(prompt), ALLOW_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [prompt]);
 
   const liveOptions = {
     ...live,
@@ -58,7 +68,14 @@ export function AppOSApp({ src, sandbox, salt, className, style, title, ...live 
     },
     onPermissionRequest:
       live.onPermissionRequest ??
-      ((request: PermissionRequest) => new Promise<boolean>((answer) => setPrompt({ request, answer }))),
+      // One question shows at a time: one it replaces is answered no, so the app's earlier ask settles.
+      ((request: PermissionRequest) =>
+        new Promise<boolean>((answer) =>
+          setPrompt((prev) => {
+            prev?.answer(false);
+            return { request, answer };
+          }),
+        )),
   };
   const latest = useRef(liveOptions);
   latest.current = liveOptions;
@@ -73,7 +90,7 @@ export function AppOSApp({ src, sandbox, salt, className, style, title, ...live 
     setApp(undefined);
     setLoaded(false);
     setError(undefined);
-    const e = embedApp(iframe, { ...latest.current, src, sandbox, salt });
+    const e = embedApp(iframe, { ...latest.current, src, did, sandbox, salt });
     embed.current = e;
     return () => {
       e.destroy();
@@ -84,7 +101,7 @@ export function AppOSApp({ src, sandbox, salt, className, style, title, ...live 
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- an app from a URL by its URL and start, not the object
-  }, [srcKey(src), sandbox, salt]);
+  }, [srcKey(src), did, sandbox, salt]);
 
   const answer = (yes: boolean) => {
     prompt?.answer(yes);
@@ -124,7 +141,7 @@ export function AppOSApp({ src, sandbox, salt, className, style, title, ...live 
               <button type="button" onClick={() => answer(false)}>
                 Don't allow
               </button>
-              <button type="button" onClick={() => answer(true)}>
+              <button type="button" disabled={!armed} onClick={() => armed && answer(true)}>
                 Allow
               </button>
             </div>

@@ -4,7 +4,7 @@
 // where Craft Anything looks for it (dist/, build/ or out/, or app/ itself); argv[1] is JSON then, { craft: <the
 // app's name> }, and a site without a web app manifest gets one by that name. A copy of it gets the manifest's
 // identity cleared (no appos.did, update or channels: the app is signed as the did:key of a key made here, for this run
-// alone) and must say appos.network "none". Then appOS's own CLI makes the key and signs the bundle, and the key goes
+// alone) and must list no appos.network. Then appOS's own CLI makes the key and signs the bundle, and the key goes
 // with the container. It prints one JSON line, { name, did, bundle } (the bundle base64), or exits 1 with why on
 // stderr.
 import { execFileSync } from "node:child_process";
@@ -41,11 +41,12 @@ try {
   fail(`The manifest isn't JSON: ${e.message}`);
 }
 const appos = { ...(manifest.appos ?? {}) };
-if (appos.network !== undefined && appos.network !== "none") fail(`The manifest asks for appos.network ${JSON.stringify(appos.network)}; Bakeoff signs only apps with "network": "none".`);
+// An older manifest's "none" lists no host, as no appos.network does.
+if (appos.network !== undefined && appos.network !== "none") fail(`The manifest asks for appos.network ${JSON.stringify(appos.network)}; Bakeoff signs only apps whose backend lists no host (no appos.network).`);
 delete appos.did;
 delete appos.update;
 delete appos.channels;
-appos.network = "none";
+delete appos.network;
 manifest.appos = appos;
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 

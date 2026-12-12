@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { AppIcon } from "../components/AppIcon";
-import { AppInfo, ago } from "../components/AppInfo";
 import {
+  ago,
   AppGrid,
   BuiltinSheet,
   ConfirmDialog,
@@ -28,6 +28,7 @@ import {
   listAllLiveWorkers,
   newFile,
   openApp,
+  findOpen,
   openHomeFile,
   purgeFile,
   restoreFile,
@@ -38,7 +39,8 @@ import {
   type TrashFile,
 } from "../lib/files";
 import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppWithFiles, separateWorkspace, type LiveFile } from "../lib/live-files";
-import { OPEN_SHARE, eraseAppData, markOpenStart } from "../lib/sandbox";
+import { OPEN_SHARE, eraseAppData } from "../lib/sandbox";
+import { hover, openWhenReady, press, unhover, unpress } from "../lib/opening";
 import { CLOUD } from "../lib/live-workers/model";
 import { releaseLabel } from "../lib/swbn/release";
 import { useTabs } from "../lib/tabs";
@@ -84,6 +86,8 @@ function builtinApps(): Builtin[] {
  * kept as Recent files.
  */
 export const HOME_VIEW: "apps" | "files" = "apps";
+const AppInfo = lazy(() => import("../components/AppInfo").then((m) => ({ default: m.AppInfo })));
+
 /** The view Home was left on: until a reload, Home comes back to it. */
 let lastView: "apps" | "files" = HOME_VIEW;
 
@@ -93,6 +97,25 @@ let lastView: "apps" | "files" = HOME_VIEW;
  * (src/lib/files.ts). `query` filters both by name (the canvas launcher's
  * search, src/canvas/Launcher.tsx).
  */
+/** What an install link asks before it installs: the bundle's name and the host it comes from (its publisher). */
+function installQuestion(url: string): string {
+  let href: URL;
+  try {
+    href = new URL(url, location.href);
+  } catch {
+    return `Install the app at ${url}?`;
+  }
+  const file = href.pathname.replace(/\/+$/, "").split("/").pop() ?? "";
+  let name = file;
+  try {
+    name = decodeURIComponent(file);
+  } catch {
+    /* left encoded */
+  }
+  name = name.replace(/\.s?wbn$/i, "") || "this app";
+  return `Install ${name} from ${href.host}?\n\nA link asked appOS to install it. Install apps only from publishers you trust.`;
+}
+
 export function Dashboard({ query = "" }: { query?: string } = {}) {
   const [view, setViewState] = useState<"apps" | "files">(lastView);
   const setView = (v: "apps" | "files") => {
@@ -133,6 +156,26 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
     onPointerCancel: () => window.clearTimeout(timer.current),
     onPointerMove: (e: React.PointerEvent) => {
       if (e.pointerType === "touch" && (Math.abs(e.movementX) > 4 || Math.abs(e.movementY) > 4)) window.clearTimeout(timer.current);
+    },
+  });
+  /** A file row's press or hover intent starts its file's frame (src/lib/opening.ts), with the long press's handlers. */
+  const pressToOpen = (f: HomeFile, handlers: ReturnType<typeof longPress>) => ({
+    ...handlers,
+    onPointerMove: (e: React.PointerEvent) => {
+      handlers.onPointerMove(e);
+      if (e.pointerType === "mouse" && e.buttons === 0 && f.liveFile) hover(f.key, () => f.liveFile?.id);
+    },
+    onPointerLeave: (e: React.PointerEvent) => {
+      if (e.pointerType === "mouse" && e.buttons === 0) unhover(f.key);
+    },
+    onPointerDown: (e: React.PointerEvent) => {
+      handlers.onPointerDown(e);
+      if (e.button === 0 && f.liveFile) press(f.key, async () => f.liveFile?.id);
+    },
+    onPointerCancel: () => {
+      handlers.onPointerCancel();
+      unhover(f.key);
+      unpress(f.key);
     },
   });
   const builtins = builtinApps();
@@ -194,10 +237,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
   );
 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
-  const go = (liveFileId: string) => {
-    markOpenStart();
-    navigate(`/apps/${liveFileId}`);
-  };
+  const go = (liveFileId: string) => openWhenReady(liveFileId, () => navigate(`/apps/${liveFileId}`));
 
   /** An app opened without a file: a file-based app's open tab or start page; any other's home file, else its last-used file, or a new one. */
   const launch = (appId: string) => openApp(appId).then(go, fail);
@@ -209,7 +249,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
     return () => window.removeEventListener(OPEN_URL, show);
   }, []);
 
-  // /?install=<url> gets an app and opens it (install links; the App Store uses the same path).
+  // /?install=<url> gets an app and opens it (install links), once the person says so: any page can link here.
   const installUrl = params.get("install");
   const handled = useRef(new Set<string>());
   useEffect(() => {
@@ -217,6 +257,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
     setParams({}, { replace: true });
     if (handled.current.has(installUrl)) return;
     handled.current.add(installUrl);
+    if (!confirm(installQuestion(installUrl))) return;
     installFromUrl(installUrl).then(
       (app) => void openApp(app.id).then(go, fail),
       (e: Error) => setError(`Could not install ${installUrl}: ${e.message}`),
@@ -349,6 +390,10 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
         appKey: a.key,
         update: a.updates?.available && releaseLabel(a.updates.available),
         open: () => void launch(a.id),
+        press: () => press(a.id, () => findOpen(a.id)),
+        unpress: () => unpress(a.id),
+        hover: () => hover(a.id, () => findOpen(a.id)),
+        unhover: () => unhover(a.id),
         menu: (x, y) => setMenu({ label: a.name, x, y, items: appMenuItems(a) }),
       }),
     ),
@@ -446,7 +491,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
                     void confirmDelete(f);
                   }
                 }}
-                {...longPress((x, y) => fileMenu(f, x, y))}
+                {...pressToOpen(f, longPress((x, y) => fileMenu(f, x, y)))}
               >
                 <AppIcon name={f.app.name} icon={f.app.icon} appKey={f.app.key} />
                 <span className="file-row-text">
@@ -482,21 +527,23 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
 
       {menu && <Menu {...menu} onClose={closeMenu} />}
       {infoApp && (
-        <AppInfo
-          app={infoApp}
-          onClose={() => setSheet(null)}
-          files={{
-            files: files.filter((f) => f.app.id === infoApp.id),
-            onOpen: (f) => {
-              setSheet(null);
-              void openHomeFile(f).then(go, fail);
-            },
-            onNew: () => {
-              setSheet(null);
-              void makeNew(infoApp.id).catch(fail);
-            },
-          }}
-        />
+        <Suspense fallback={null}>
+          <AppInfo
+            app={infoApp}
+            onClose={() => setSheet(null)}
+            files={{
+              files: files.filter((f) => f.app.id === infoApp.id),
+              onOpen: (f) => {
+                setSheet(null);
+                void openHomeFile(f).then(go, fail);
+              },
+              onNew: () => {
+                setSheet(null);
+                void makeNew(infoApp.id).catch(fail);
+              },
+            }}
+          />
+        </Suspense>
       )}
       {sheet?.kind === "builtin" &&
         (() => {

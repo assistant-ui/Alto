@@ -11,7 +11,7 @@ agent that signs in at the file's address plus `/mcp` (appOS's OAuth) sees every
   changes and removes connections; owner and editors call tools; viewers read. `switchboard.connect { name, url }`
   lets the owner's agent add a connection, which waits until the owner connects it on the page.
 - **Connections** (`upstream.ts`): every kind answers `tools()` and `call()`. v1 has remote MCP servers, reached with
-  `env.appos.connections.fetch` (`appos.connections: { custom: true }`, `appos.network: "none"`): appOS adds the key or
+  `env.appos.connections.fetch` (`appos.connections: { custom: true }`, no `appos.network`): appOS adds the key or
   sign-in, sends it to that server alone, and follows no redirect. A runner, for tools the cloud can't reach, is the
   next kind behind the same two calls.
 - **A file from before** kept keys in its own SQLite. Opening it with this build deletes them (`store.ts` drops the

@@ -80,3 +80,15 @@ export function feedPath(did: string): string | undefined {
 export function uploadsFeed(uploads: Upload[], did: string) {
   return { versions: uploads.map((u) => ({ version: u.version, build: u.build, src: bundleUrl(did, u.hash), hash: u.hash })) };
 }
+
+/** Only the member-gated catalog may advertise these URLs. External feeds still resolve on Open. */
+export async function storeCatalog(read: (dids: string[]) => Promise<Record<string, Upload>>) {
+  const dids = catalog.apps.filter((a) => !/^[a-z]+:/i.test(a.feed)).map((a) => a.id);
+  const heads = await read(dids);
+  return {
+    apps: catalog.apps.map((app) => {
+      const head = heads[app.id];
+      return head && dids.includes(app.id) ? { ...app, latest: { ...head, src: bundleUrl(app.id, head.hash) } } : app;
+    }),
+  };
+}

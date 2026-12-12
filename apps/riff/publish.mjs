@@ -18,6 +18,9 @@
 //                                    tailnet :10061) serves at
 //                                    https://mac-mini.taile68139.ts.net:10061/riff/updates.json.
 //   pnpm app publish riff --watch    republishes a dev build on every change in apps/riff
+//   pnpm app publish riff --release --if-changed
+//                                    a release only when the build differs from the App Store's newest, and
+//                                    --release --check only says whether it does (scripts/app-publish.mjs has both)
 //
 // Every build gets the next build number above the App Store's and the local feed's, version 0.0.<build>.
 // Signed with ~/.config/appos/keys/riff.pem (its did:key is the app's DID,
@@ -26,7 +29,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, watch } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { releasedBuild, upload } from "../../scripts/app-store.mjs";
+import { changedSinceNewest, releasedBuild, upload } from "../../scripts/app-store.mjs";
 
 const repo = resolve(import.meta.dirname, "../..");
 const app = join(repo, "apps/riff");
@@ -43,6 +46,11 @@ const flag = (name) => {
 const release = args.includes("--release");
 if (release && (args.includes("--watch") || flag("--out"))) {
   console.error("app publish riff: --watch and --out are for dev builds");
+  process.exit(1);
+}
+const compare = args.includes("--if-changed") || args.includes("--check");
+if (compare && !release) {
+  console.error("app publish riff: --if-changed and --check are for --release");
   process.exit(1);
 }
 const key = resolve(flag("--key") ?? join(homedir(), ".config/appos/keys/riff.pem"));
@@ -63,9 +71,8 @@ async function highestBuild() {
   return max;
 }
 
-async function publishOnce() {
-  const build = (await highestBuild()) + 1;
-  const version = `0.0.${build}`;
+/** Builds Riff into its dist/ as `version` and `build`. */
+function buildAs(version, build) {
   const env = {
     ...process.env,
     INIT_CWD: repo,
@@ -76,6 +83,16 @@ async function publishOnce() {
   };
   const node = (a) => execFileSync(process.execPath, a, { cwd: repo, env, stdio: ["ignore", "inherit", "inherit"] });
   node([join(app, "node_modules/vite/bin/vite.js"), "build", "--config", join(app, "vite.config.ts"), "--logLevel", "warn"]);
+  return node;
+}
+
+async function publishOnce() {
+  if (compare && (!(await changedSinceNewest(DID, app, "Riff", buildAs)) || args.includes("--check"))) {
+    return rmSync(out, { recursive: true, force: true });
+  }
+  const build = (await highestBuild()) + 1;
+  const version = `0.0.${build}`;
+  const node = buildAs(version, build);
   node([join(repo, "scripts/appos.mjs"), "publish", app, "--key", key, "--out", out, "--feed", "updates.json", "--no-build", ...(release ? [] : ["--keep", "2"])]);
   const file = join(out, `riff-${version}-${build}.swbn`);
   if (release) {

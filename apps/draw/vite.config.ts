@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { build, defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { startupAssets } from "../../packages/appos-client/src/startup.ts";
 
 const root = import.meta.dirname;
 // APPOS_DRAW_OUT: another folder than dist/, for a test's own build.
@@ -38,6 +39,6 @@ function backend(): Plugin {
 export default defineConfig({
   root,
   base: "/",
-  plugins: [react(), backend()],
+  plugins: [react(), backend(), startupAssets()],
   build: { outDir, emptyOutDir: true },
 });

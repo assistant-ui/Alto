@@ -43,17 +43,46 @@ export function startPwa() {
     set({ canInstall: false });
   });
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
-  void register();
+  // Wait for first paint before registering. The worker schedules the lazy downloads separately.
+  const schedule = () => {
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
+    if (idle) idle(() => void register(), { timeout: 2000 });
+    else setTimeout(() => void register(), 1000);
+  };
+  if (document.readyState === "complete") schedule();
+  else window.addEventListener("load", schedule, { once: true });
+}
+
+let registration: ServiceWorkerRegistration | undefined;
+let opening = false;
+
+/** Stop issuing optional downloads while a Store install uses the connection. */
+export function prioritizeApp(busy: boolean) {
+  if (!busy && !opening) return;
+  opening = busy;
+  const type = busy ? "APP_OPENING" : "APP_VISIBLE";
+  registration?.installing?.postMessage({ type });
+  registration?.active?.postMessage({ type });
 }
 
 async function register() {
   const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  registration = reg;
+  const fill = () => reg.active?.postMessage({ type: "CACHE_LAZY" });
+  void navigator.serviceWorker.ready.then(() => {
+    if (opening) prioritizeApp(true);
+    fill();
+  });
+  window.addEventListener("online", fill);
   // Only a worker that replaces a running one is an update; the first
   // install just takes over. "Running" is another worker: WebKit can report
   // a first install as "installed" after its clients.claim() already made it
   // the controller, and taking that for an update reloaded the page.
+  let watched: ServiceWorker | null = null;
   const watch = (sw: ServiceWorker | null) => {
-    if (!sw) return;
+    if (!sw || sw === watched) return;
+    watched = sw;
+    if (opening) sw.postMessage({ type: "APP_OPENING" });
     const check = () => {
       const running = navigator.serviceWorker.controller;
       if (sw.state === "installed" && running && running !== sw) {
@@ -68,6 +97,7 @@ async function register() {
     sw.addEventListener("statechange", check);
   };
   watch(reg.waiting);
+  watch(reg.installing);
   reg.addEventListener("updatefound", () => watch(reg.installing));
   // Check for a new deploy when appOS comes back to the front, and hourly.
   const update = () => void reg.update().catch(() => {});
