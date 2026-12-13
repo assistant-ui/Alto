@@ -225,8 +225,13 @@ export function signOut() {
   form.action = "/api/auth/logout";
   form.hidden = true;
   document.body.append(form);
-  form.submit();
+  // This device's notifications end with the sign-in (src/lib/push.ts), while the account can still drop them: at most
+  // SIGN_OUT_PUSH_MS, then the logout goes on regardless. One that didn't end in time ends as the next page starts
+  // signed out (startPush), and the account drops it when its next push answers 410.
+  const pushEnded = import("./push").then((m) => m.endPushForSignOut()).catch(() => {});
+  void Promise.race([pushEnded, new Promise((r) => setTimeout(r, SIGN_OUT_PUSH_MS))]).then(() => form.submit());
 }
+const SIGN_OUT_PUSH_MS = 1_500;
 
 // --- Bundles
 
@@ -539,9 +544,18 @@ export async function endFileAgent(a: Pick<FileAgent, "app" | "lw" | "id">): Pro
   await cloudJson("/oauth/agents", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: a.app, lw: a.lw, id: a.id }) });
 }
 
-export async function notifications(): Promise<{ app: string; title: string; body?: string; at: number }[]> {
-  return (await cloudJson<{ notifications: { app: string; title: string; body?: string; at: number }[] }>("/notifications"))
-    .notifications;
+/** A notice an app sent the person (workers/cloud/worker.ts Notice): `file` and `tag`, for one from a LiveWorker's notify(). */
+export interface Notice {
+  app: string;
+  title: string;
+  body?: string;
+  file?: string;
+  tag?: string;
+  at: number;
+}
+
+export async function notifications(): Promise<Notice[]> {
+  return (await cloudJson<{ notifications: Notice[] }>("/notifications")).notifications;
 }
 
 /** A file someone shared with this person that waits on their answer (workers/cloud/worker.ts Invite). */

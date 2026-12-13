@@ -30,6 +30,7 @@ import {
   type SharedConnection,
 } from "../lib/connections-account";
 import { stopVoice } from "../lib/capabilities/voice";
+import { DEVICE_PUSH_TEXT, devicePushError, turnOffPush, turnOnPush, useDevicePush } from "../lib/push";
 
 /**
  * /settings/connections: where a custom connection's own server sends the sign-in window back (appOS's Add connection
@@ -114,6 +115,7 @@ export function Settings() {
         handle
       />
       <ConnectionsSection />
+      <NotificationsSection />
       <AppPermissions />
     </div>
   );
@@ -410,6 +412,54 @@ function KeyField({
         </p>
       )}
     </form>
+  );
+}
+
+/**
+ * Notifications (src/lib/push.ts): this device's part, turned on here or from an app's prompt. Which apps may send them
+ * is each app's grant, under App permissions; the account holds both.
+ */
+function NotificationsSection() {
+  const account = useAccount();
+  const device = useDevicePush();
+  const [busy, setBusy] = useState(false);
+  // Why it last failed, here or from an app's prompt.
+  const [error, setError] = useState<string | undefined>(devicePushError);
+  useEffect(() => setError(devicePushError()), [device]);
+  // Called in the click itself: the browser asks only then.
+  const act = (fn: () => Promise<void>) => {
+    setBusy(true);
+    fn().then(
+      () => setError(undefined),
+      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+    ).finally(() => setBusy(false));
+  };
+  return (
+    <section aria-labelledby="notifications">
+      <h2 id="notifications">Notifications</h2>
+      <p className="settings-hint">
+        Apps you allow send their notices to each device where notifications are on, even with appOS closed, under the app's name. Every notice also stays in appOS Home.
+      </p>
+      {account.status !== "signed-in" ? (
+        <p className="settings-hint">Sign in to appOS to get notifications.</p>
+      ) : (
+        <div className="settings-row">
+          <span>
+            This device <span className="settings-hint">{device ? DEVICE_PUSH_TEXT[device] : "Checking…"}</span>
+          </span>
+          {(device === "off" || device === "on") && (
+            <button type="button" className={device === "on" ? "ghost" : undefined} disabled={busy} onClick={() => act(device === "on" ? turnOffPush : turnOnPush)}>
+              {device === "on" ? "Turn off" : "Turn on"}
+            </button>
+          )}
+        </div>
+      )}
+      {error && (
+        <p className="settings-hint" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

@@ -24,6 +24,10 @@
 // copied (Paste in a menu), once the app asked and the user allowed it in
 // appOS (the "clipboard" permission); the browser still asks the user on the
 // first such request.
+// "appos.notifications": true says the app's LiveWorkers notify people
+// (env.appos.notify): appOS asks to push its notices as the app opens
+// (the "notifications" permission, src/lib/push.ts). Without it the notices
+// still reach the person's Inbox, and nothing is pushed.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { bootManifestInfo, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
 
@@ -72,6 +76,8 @@ export interface ManifestInfo extends BootManifestInfo {
   placement?: "server";
   /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
   permissions?: FramePermission[];
+  /** appos.notifications: true when the app's LiveWorkers notify people, so appOS asks to push their notices. */
+  notifications?: true;
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
   embeddable?: string[];
   /**
@@ -379,6 +385,7 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
   if (appos?.multiple === true) out.multiple = true;
   if (typeof appos?.extension === "string" && EXTENSION_RE.test(appos.extension)) out.extension = appos.extension;
   if (appos?.placement === "server") out.placement = "server";
+  if (appos?.notifications === true) out.notifications = true;
   if (appos) {
     const permissions = parsePermissions(appos.permissions);
     if (permissions) out.permissions = permissions;

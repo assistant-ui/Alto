@@ -22,6 +22,7 @@ import { gb } from "../../../cloud/blobs";
 import { DEFAULT_LIMIT, type SpendLimit } from "../lib/ai-spend";
 import { LimitNoticeBar, LimitPicker } from "./SpendLimit";
 import { useArmed } from "./useArmed";
+import { DEVICE_PUSH_TEXT, turnOnPush, useDevicePush } from "../lib/push";
 
 /**
  * The shell's own permission prompt: "Riff wants to use your microphone". One
@@ -210,9 +211,14 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
   // AI: the app's daily spend limit, $5/day unless the user picks another.
   const [limit, setLimit] = useState<SpendLimit | undefined>(DEFAULT_LIMIT);
   const ai = prompt.cap === "ai";
+  // Notifications: this device's part (src/lib/push.ts). Allow turns it on too where it's off, in the click itself, so
+  // the browser asks next; why it couldn't shows in Settings.
+  const notifications = prompt.cap === "notifications";
+  const device = useDevicePush();
   const answer = (grant: "granted" | "denied" | undefined) => {
     if (answered.current) return;
     answered.current = true;
+    if (notifications && grant === "granted" && device === "off") void turnOnPush().catch(() => {});
     answerPrompt(prompt.id, grant, ai && grant === "granted" ? limit : undefined);
   };
   return (
@@ -233,6 +239,9 @@ function PromptDialog({ prompt }: { prompt: Prompt }) {
         {prompt.cap === "github" && prompt.scopes?.includes("write") ? GITHUB_WRITE_DETAIL : prompt.cap === "atproto" && prompt.scopes ? atprotoDetail(prompt.scopes) : cap.detail}
       </p>
       {ai && <LimitPicker value={DEFAULT_LIMIT} onChange={setLimit} />}
+      {notifications && device && device !== "on" && (
+        <p className="notice">{device === "off" ? "Allow also turns notifications on for this device; your browser asks next." : DEVICE_PUSH_TEXT[device]}</p>
+      )}
       <p className="notice">You can change this in Settings.</p>
       <div className="app-info-actions permission-actions">
         <button type="button" className="ghost" autoFocus onClick={() => answer("denied")}>

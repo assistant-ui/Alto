@@ -343,6 +343,14 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   useEffect(() => {
     if (inSight && bundleDid) forgetAiNotNow(bundleDid);
   }, [inSight, bundleDid]);
+  // An app whose LiveWorkers notify people (appos.notifications) is asked, as it opens, whether their notices may reach
+  // the person's devices (src/lib/push.ts). It opens meanwhile; a decision, or a dismissal in this page, asks no more.
+  const notifies = app?.notifications === true;
+  useEffect(() => {
+    if (inSight && notifies && app) void requestPermission(app, "notifications");
+    // Per signer and each time it comes into view: requestPermission asks only while there's no answer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inSight, notifies, bundleDid]);
   useEffect(() => {
     if (!app || !bundleDid) return;
     let cancelled = false;

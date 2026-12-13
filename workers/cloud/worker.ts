@@ -108,6 +108,7 @@ import { loggedAlarm } from "./alarm-error";
 import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, configVersion, isUnattached } from "./runtime";
 import { Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
+import { MAX_DEVICES, parseDevice, parsePushPolicy, pushEndpoint, pushPayload, sendPush, vapidKey, type PushDevice, type PushPolicy, type PushSummary } from "./push";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { invocationLine, logText, routeOf, type TracedInvocation } from "./invocation-log";
 import { FACET_RESTARTED, FACET_UPGRADED, RUNNER_RESET, isRestart, resetAnswer, toRunner } from "./runner-reset";
@@ -202,6 +203,11 @@ export interface Env {
   OAUTH_RETENTION?: string;
   /** Mint: the Mint app's DID, the one app whose LiveWorkers may call env.appos.host.call("mint", …). */
   MINT_APP?: string;
+  /**
+   * Secret: appOS's VAPID key, a P-256 private key as a JWK, which signs every web push (workers/cloud/push.ts).
+   * `node scripts/vapid-key.mjs` makes one. Unset: notices stay in the Inbox and nothing is pushed.
+   */
+  APPOS_VAPID_KEY?: string;
 }
 
 /** The little of R2 the blob store and the bundles sent in parts use. */
@@ -1312,14 +1318,21 @@ export class AppStore extends DurableObject<Env> {
   }
 }
 
-// --- Inbox: notifications for one user (Web Push is a follow-up)
+// --- Inbox: notifications for one user, pushed to their devices for the apps they allowed (workers/cloud/push.ts)
 
 export interface Notice {
   app: string;
   title: string;
   body?: string;
+  /** The file an app's notify() came from: its LiveWorker's id. A click on its push opens it. */
+  file?: string;
+  /** The app's tag for it: a newer notice of the same app, file and tag replaces it, and clearNotification() removes it. */
+  tag?: string;
   at: number;
 }
+
+/** A notice's tag, as notify() and clearNotification() take it: 1 to 64 printable ASCII characters. */
+const NOTICE_TAG = /^[\x20-\x7e]{1,64}$/;
 
 /**
  * A share waiting on its person (#membersCall): the file, who shared it, as what, and until when. It gives no access
@@ -1355,12 +1368,78 @@ export class Inbox extends DurableObject<Env> {
     const now = Date.now();
     return (this.ctx.storage.kv.get<Invite[]>("invites") ?? []).filter((x) => x.expiresAt > now);
   }
-  add(n: Notice) {
-    const list = [n, ...(this.ctx.storage.kv.get<Notice[]>("list") ?? [])].slice(0, 100);
-    this.ctx.storage.kv.put("list", list);
+  /**
+   * Keeps a notice, in place of one with the same app, file and tag. `push` (an app's notify()): also sends it to the
+   * person's devices, if they allowed the app notifications. The Inbox keeps it either way.
+   */
+  add(n: Notice, push = false) {
+    const rest = this.list().filter((x) => n.tag === undefined || !(x.app === n.app && x.file === n.file && x.tag === n.tag));
+    this.ctx.storage.kv.put("list", [n, ...rest].slice(0, 100));
+    const policy = push && n.file !== undefined ? this.#pushApps()[n.app] : undefined;
+    if (policy?.allowed && policy.name) this.ctx.waitUntil(this.#push({ ...n, file: n.file! }, policy.name));
   }
   list(): Notice[] {
     return this.ctx.storage.kv.get<Notice[]>("list") ?? [];
+  }
+  /**
+   * clearNotification(): takes out the notices of that app, file and tag. Nothing is pushed for it (a push that shows
+   * nothing gets Safari to end the subscription): the shell closes a device's notifications whose notice is gone when it
+   * opens there (workers/dashboard/src/lib/push.ts). True when there was one.
+   */
+  clear(app: string, file: string, tag: string): boolean {
+    const all = this.list();
+    const rest = all.filter((x) => !(x.app === app && x.file === file && x.tag === tag));
+    if (rest.length !== all.length) this.ctx.storage.kv.put("list", rest);
+    return rest.length !== all.length;
+  }
+
+  // Web push (workers/cloud/push.ts): each app's notifications grant, and the devices the person turned notifications on for.
+  #pushApps(): Record<string, PushPolicy> {
+    return this.ctx.storage.kv.get<Record<string, PushPolicy>>("push-apps") ?? {};
+  }
+  #devices(): PushDevice[] {
+    return this.ctx.storage.kv.get<PushDevice[]>("push-devices") ?? [];
+  }
+  pushApps(): Record<string, PushPolicy> {
+    return this.#pushApps();
+  }
+  /** Sets (or with null, forgets: ask again) each app's notifications grant. */
+  setPushApps(patch: Record<string, PushPolicy | null>) {
+    const all = this.#pushApps();
+    for (const [did, p] of Object.entries(patch)) {
+      if (p) all[did] = p;
+      else delete all[did];
+    }
+    this.ctx.storage.kv.put("push-apps", all);
+  }
+  /** A device turned on, in place of its subscription before; past MAX_DEVICES the oldest goes. */
+  addDevice(d: PushDevice) {
+    this.ctx.storage.kv.put("push-devices", [d, ...this.#devices().filter((x) => x.endpoint !== d.endpoint)].slice(0, MAX_DEVICES));
+  }
+  /** A device turned off, or signed out of; or one its push service says is gone. */
+  removeDevices(endpoints: string[]) {
+    const all = this.#devices();
+    const rest = all.filter((x) => !endpoints.includes(x.endpoint));
+    if (rest.length !== all.length) this.ctx.storage.kv.put("push-devices", rest);
+  }
+  async #push(n: Notice & { file: string }, name: string) {
+    const devices = this.#devices();
+    if (!devices.length) return;
+    let key;
+    try {
+      key = await vapidKey(this.env.APPOS_VAPID_KEY);
+    } catch (e) {
+      log("push-error", { app: n.app, message: e instanceof Error ? e.message : String(e) });
+      return;
+    }
+    if (!key) return;
+    const payload = pushPayload(n, name);
+    const contact = this.env.APPOS_SHELL_ORIGINS.split(/\s+/)[0]!;
+    const sent = await Promise.allSettled(devices.map((d) => sendPush(d, payload, key, contact)));
+    const gone = devices.filter((_, i) => sent[i]!.status === "fulfilled" && (sent[i] as PromiseFulfilledResult<{ gone: boolean }>).value.gone).map((d) => d.endpoint);
+    if (gone.length) this.removeDevices(gone);
+    const statuses = sent.map((r) => (r.status === "fulfilled" ? r.value.status : 0));
+    log("push", { app: n.app, devices: devices.length, sent: statuses.filter((s) => s >= 200 && s < 300).length, gone: gone.length, ...(statuses.some((s) => s < 200 || (s >= 300 && s !== 404 && s !== 410)) ? { statuses } : {}) });
   }
   /** The apps the user has LiveWorkers of here (ShellEntry GET /actors reads them): noted when they list or make one. */
   noteApp(did: string) {
@@ -1760,6 +1839,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   }
   notify(message: unknown) {
     return this.#runner().platformNotify(message);
+  }
+  clearNotification(message: unknown) {
+    return this.#runner().platformClearNotification(message);
   }
   members() {
     return this.#runner().platformMembers();
@@ -3399,22 +3481,51 @@ export class AppRunner extends DurableObject<Env> {
     return this.#schedules.cancel(id);
   }
 
+  /** Whom a notice is for: `user`, else the owner. Refused for anyone who is neither the owner nor a member. */
+  #recipient(user: unknown, call: string): string {
+    const meta = this.#meta()!;
+    const who = typeof user === "string" ? user : meta.owner;
+    if (who !== meta.owner && !Object.hasOwn(this.#grants().grants, who)) throw new Error(`${call}(): that user is not in this live file.`);
+    return who;
+  }
+
+  /**
+   * env.appos.notify({ title, body?, user?, tag? }): a notice in the person's Inbox, from this file, pushed to their
+   * devices if they allowed the app notifications (Inbox.add). A notice with the same tag from this file replaces it.
+   */
   async platformNotify(message: unknown): Promise<boolean> {
     this.#budget.charge();
     const meta = this.#meta()!;
-    const m = (typeof message === "string" ? { title: message } : message) as { title?: unknown; body?: unknown; user?: unknown } | null;
-    if (!m || typeof m.title !== "string" || !m.title.trim()) throw new Error("notify({ title, body?, user? })");
-    const user = typeof m.user === "string" ? m.user : meta.owner;
-    if (user !== meta.owner && !Object.hasOwn(this.#grants().grants, user)) throw new Error("notify(): that user is not in this live file.");
+    const m = (typeof message === "string" ? { title: message } : message) as { title?: unknown; body?: unknown; user?: unknown; tag?: unknown } | null;
+    if (!m || typeof m.title !== "string" || !m.title.trim()) throw new Error("notify({ title, body?, user?, tag? })");
+    if (m.tag !== undefined && (typeof m.tag !== "string" || !NOTICE_TAG.test(m.tag))) throw new Error("notify(): a tag is 1 to 64 printable ASCII characters.");
+    const user = this.#recipient(m.user, "notify");
     if (this.#over("notify-rate", 3600_000, LIMITS.notifyPerHour)) throw new Error(`notify(): at most ${LIMITS.notifyPerHour} an hour.`);
-    await this.ctx.exports.Inbox.getByName(user).add({
-      app: meta.app,
-      title: m.title.slice(0, 200),
-      ...(typeof m.body === "string" ? { body: m.body.slice(0, 1000) } : {}),
-      at: Date.now(),
-    } satisfies Notice);
+    await this.ctx.exports.Inbox.getByName(user).add(
+      {
+        app: meta.app,
+        title: m.title.slice(0, 200),
+        ...(typeof m.body === "string" ? { body: m.body.slice(0, 1000) } : {}),
+        file: this.#id(meta),
+        ...(typeof m.tag === "string" ? { tag: m.tag } : {}),
+        at: Date.now(),
+      } satisfies Notice,
+      true,
+    );
     log("notify", { app: meta.app });
     return true;
+  }
+
+  /** env.appos.clearNotification({ tag, user? }): takes this file's notices with that tag out of the person's Inbox (Inbox.clear). */
+  async platformClearNotification(message: unknown): Promise<boolean> {
+    this.#budget.charge();
+    const meta = this.#meta()!;
+    const m = message as { tag?: unknown; user?: unknown } | null;
+    if (typeof m?.tag !== "string" || !NOTICE_TAG.test(m.tag)) throw new Error("clearNotification({ tag, user? }): a tag is 1 to 64 printable ASCII characters.");
+    const user = this.#recipient(m.user, "clearNotification");
+    const cleared: boolean = await this.ctx.exports.Inbox.getByName(user).clear(meta.app, this.#id(meta), m.tag);
+    log("notify-clear", { app: meta.app, cleared });
+    return cleared;
   }
 
   platformMembers() {
@@ -4941,6 +5052,50 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
   }
 
   /**
+   * Web push (workers/cloud/push.ts), for the shell (workers/dashboard/src/lib/push.ts): GET /push, the key it subscribes
+   * with and each app's notifications grant; PUT /push/apps { [did]: { allowed, name } | null }, from its grant outbox;
+   * PUT /push/devices, a device's subscription as PushSubscription.toJSON() gives it; DELETE /push/devices { endpoint },
+   * a device turned off or signed out of.
+   */
+  async #pushRoute(request: Request, path: string, user: string): Promise<Response> {
+    const inbox = this.ctx.exports.Inbox.getByName(user);
+    if (path === "/push" && request.method === "GET") {
+      // A bad key is the cloud's to fix: the grants still read, and the shell offers no device.
+      const key = await vapidKey(this.env.APPOS_VAPID_KEY)?.catch((e: unknown) => {
+        log("push-error", { message: e instanceof Error ? e.message : String(e) });
+        return undefined;
+      });
+      return json({ key: key?.publicKey ?? null, apps: await inbox.pushApps() } satisfies PushSummary);
+    }
+    if (path === "/push/apps" && request.method === "PUT") {
+      const body = (await jsonBody(request)) as Record<string, unknown> | null;
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("bad-request", "Send { [did]: { allowed, name } | null }.", 400);
+      const patch: Record<string, PushPolicy | null> = {};
+      for (const [did, v] of Object.entries(body)) {
+        const policy = parsePushPolicy(v);
+        if (!parseDid(did) || policy === undefined) return fail("bad-request", `Send { allowed, name } or null for each app; ${did} has neither.`, 400);
+        patch[did] = policy;
+      }
+      await inbox.setPushApps(patch);
+      return json({ ok: true });
+    }
+    if (path === "/push/devices" && request.method === "PUT") {
+      const device = parseDevice(await jsonBody(request), Date.now());
+      if (!device) return fail("bad-request", "Send this device's push subscription ({ endpoint, keys: { p256dh, auth } }) from a browser's push service.", 400);
+      await inbox.addDevice(device);
+      log("push-device", { added: true });
+      return json({ ok: true });
+    }
+    if (path === "/push/devices" && request.method === "DELETE") {
+      const endpoint = pushEndpoint(((await jsonBody(request)) as { endpoint?: unknown } | null)?.endpoint);
+      if (!endpoint) return fail("bad-request", "Send { endpoint }: the device's push subscription.", 400);
+      await inbox.removeDevices([endpoint]);
+      return json({ ok: true });
+    }
+    return fail("not-found", "Not found", 404);
+  }
+
+  /**
    * The person's file tree (workers/cloud/drive.ts). GET /drive: their folders and files' names. POST /drive { op, … }:
    * rename, move, mkdir, folder (rename or move one), rmdir.
    */
@@ -5320,6 +5475,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (as !== null && as !== user) return fail("other-user", "Someone else is signed in here now. This change waits for its own account.", 409);
     if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports, (p) => this.ctx.waitUntil(p));
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
+    if (path === "/push" || path.startsWith("/push/")) return this.#pushRoute(request, path, user);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });
     }

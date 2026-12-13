@@ -57,6 +57,8 @@ export interface InstalledApp {
   home?: true;
   /** The signed manifest's appos.permissions: what its frame is delegated (swbn/manifest.ts). */
   permissions?: FramePermission[];
+  /** The signed manifest's appos.notifications: appOS asks to push its notices (src/lib/push.ts). */
+  notifications?: true;
   /** The signed manifest's appos.network: what its backend may fetch, shown in App info (workers/cloud/egress.ts). */
   network?: "public" | string[];
   /** The signed manifest's appos.embeddable: its pages other apps may show inside theirs (src/lib/embeds.ts). */
@@ -574,7 +576,7 @@ export async function getApp(id: string): Promise<InstalledApp | undefined> {
 /** What an app record keeps of its build's manifest: every install and update writes these together. */
 export function manifestFields(m: ManifestInfo): Pick<
   InstalledApp,
-  "version" | "build" | "updateUrl" | "channels" | "home" | "multiple" | "extension" | "placement" | "permissions" | "network" | "embeddable" | "connections"
+  "version" | "build" | "updateUrl" | "channels" | "home" | "multiple" | "extension" | "placement" | "permissions" | "notifications" | "network" | "embeddable" | "connections"
 > {
   return {
     version: m.version,
@@ -586,6 +588,7 @@ export function manifestFields(m: ManifestInfo): Pick<
     extension: m.extension,
     placement: m.placement,
     permissions: m.permissions,
+    notifications: m.notifications,
     network: m.network,
     embeddable: m.embeddable,
     connections: m.connections,

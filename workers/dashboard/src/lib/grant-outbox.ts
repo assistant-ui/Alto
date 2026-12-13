@@ -1,5 +1,5 @@
-// Signed in, the account is the one copy of each app's AI grant and limit and its GitHub and Atmosphere grants
-// (src/lib/permissions.ts inAccount). Every change to one is an op in this outbox, kept on the device and tagged with
+// Signed in, the account is the one copy of each app's AI grant and limit, its GitHub and Atmosphere grants and its
+// notifications grant (src/lib/permissions.ts inAccount). Every change to one is an op in this outbox, kept on the device and tagged with
 // the account it was made under, and sent in order until the account takes it. What the shell reads is the account's
 // answer with that account's waiting ops on top, so a change holds from the moment it's made: a Reset made while an
 // earlier upload waits replaces that upload, a limit set before the grant reaches the account goes after it, and No
@@ -11,14 +11,16 @@ import { loadAccount } from "./cloud";
 import type { SpendLimit } from "./ai-spend";
 import type { AppPolicy } from "./ai-spend";
 import type { ConnectionPolicy } from "../../../cloud/connections";
+import type { PushPolicy } from "../../../cloud/push";
 
-export type AccountCap = "ai" | "github" | "atproto";
+export type AccountCap = "ai" | "github" | "atproto" | "notifications";
+type Policy = AppPolicy | ConnectionPolicy | PushPolicy;
 
 export type Op = { id: string; account: string; did: string; cap: AccountCap; error?: string } & (
-  | /** The decision, whole: a yes or no with its limit (AI) or scopes (a provider's). */ { kind: "set"; policy: AppPolicy | ConnectionPolicy }
+  | /** The decision, whole: a yes or no with its limit (AI), scopes (a provider's) or name (notifications). */ { kind: "set"; policy: Policy }
   | /** Forget it: the app asks again. */ { kind: "reset" }
   | /** AI's new daily limit, onto whatever the account then holds. */ { kind: "limit"; limit: SpendLimit }
-  | /** A grant made signed out on this device: taken only where the account has none for the app. */ { kind: "upload"; policy: AppPolicy | ConnectionPolicy }
+  | /** A grant made signed out on this device: taken only where the account has none for the app. */ { kind: "upload"; policy: Policy }
 );
 type NewOp = Op extends infer O ? (O extends Op ? Omit<O, "id" | "account" | "error"> : never) : never;
 
@@ -27,6 +29,7 @@ const KEY = "grant-outbox";
 export interface AccountView {
   ai: Record<string, AppPolicy>;
   providers: Record<"github" | "atproto", Record<string, ConnectionPolicy>>;
+  notifications: Record<string, PushPolicy>;
 }
 
 async function read(): Promise<Op[]> {
@@ -50,7 +53,7 @@ const tell = (did: string, cap: AccountCap) => listeners.forEach((fn) => fn(did,
 const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("appos-grant-outbox") : undefined;
 /** Here and in every other tab: the list changed, read it again. */
 /** What the account took for an op, if it wrote anything: every tab's kept answer takes it before the op goes. */
-type Taken = { policy: AppPolicy | ConnectionPolicy | null } | undefined;
+type Taken = { policy: Policy | null } | undefined;
 const changed = (did: string, cap: AccountCap, added = false, taken?: Taken) => {
   tell(did, cap);
   channel?.postMessage({ did, cap, added, taken });
@@ -58,6 +61,7 @@ const changed = (did: string, cap: AccountCap, added = false, taken?: Taken) => 
 const take = async (did: string, cap: AccountCap, taken: Taken) => {
   if (!taken) return;
   if (cap === "ai") (await import("./ai-account")).takeAiPolicy(did, taken.policy as AppPolicy | null);
+  else if (cap === "notifications") (await import("./push")).takePushPolicy(did, taken.policy as PushPolicy | null);
   else (await import("./connections-account")).takePolicy(cap, did, taken.policy as ConnectionPolicy | null);
 };
 channel?.addEventListener("message", async (e: MessageEvent<{ did: string; cap: AccountCap; added: boolean; taken?: Taken }>) => {
@@ -94,7 +98,7 @@ export async function pendingOf(did: string): Promise<Partial<Record<AccountCap,
 }
 
 const apply = (view: AccountView, op: Op) => {
-  const into = (op.cap === "ai" ? view.ai : view.providers[op.cap]) as Record<string, AppPolicy | ConnectionPolicy>;
+  const into = (op.cap === "ai" ? view.ai : op.cap === "notifications" ? view.notifications : view.providers[op.cap]) as Record<string, Policy>;
   if (op.kind === "set") into[op.did] = op.policy;
   else if (op.kind === "reset") delete into[op.did];
   else if (op.kind === "upload") into[op.did] ??= op.policy;
@@ -105,10 +109,10 @@ const apply = (view: AccountView, op: Op) => {
 export async function accountView(force = false): Promise<AccountView | undefined> {
   const account = await loadAccount();
   if (account.status !== "signed-in") return undefined;
-  const [{ loadCloudAi }, { loadCloudConnections }] = await Promise.all([import("./ai-account"), import("./connections-account")]);
-  const [ai, conns] = await Promise.all([loadCloudAi(force), loadCloudConnections(force)]);
-  if (!ai || !conns) return undefined;
-  const view: AccountView = { ai: {}, providers: { github: {}, atproto: {} } };
+  const [{ loadCloudAi }, { loadCloudConnections }, { loadCloudPush }] = await Promise.all([import("./ai-account"), import("./connections-account"), import("./push")]);
+  const [ai, conns, push] = await Promise.all([loadCloudAi(force), loadCloudConnections(force), loadCloudPush(force)]);
+  if (!ai || !conns || !push) return undefined;
+  const view: AccountView = { ai: {}, providers: { github: {}, atproto: {} }, notifications: { ...push.apps } };
   for (const [did, a] of Object.entries(ai.apps)) if (a.policy) view.ai[did] = a.policy;
   for (const cap of ["github", "atproto"] as const) Object.assign(view.providers[cap], conns.providers[cap]?.apps ?? {});
   for (const op of await read()) if (op.account === account.user.id) apply(view, op);
@@ -117,15 +121,31 @@ export async function accountView(force = false): Promise<AccountView | undefine
 
 /** Sends one op; resolves, with what the account took, once it has it (or it no longer applies). Throws its refusal. */
 async function send(op: Op): Promise<Taken> {
-  const [{ loadCloudAi, putAiPolicy }, { loadCloudConnections, pushPolicy }] = await Promise.all([import("./ai-account"), import("./connections-account")]);
-  const put = async (policy: AppPolicy | ConnectionPolicy | null): Promise<Taken> => {
-    await (op.cap === "ai" ? putAiPolicy(op.did, policy as AppPolicy | null, op.account) : pushPolicy(op.cap, op.did, policy as ConnectionPolicy | null, op.account));
+  const [{ loadCloudAi, putAiPolicy }, { loadCloudConnections, pushPolicy }, { loadCloudPush, putPushPolicy }] = await Promise.all([
+    import("./ai-account"),
+    import("./connections-account"),
+    import("./push"),
+  ]);
+  const put = async (policy: Policy | null): Promise<Taken> => {
+    if (op.cap === "ai") await putAiPolicy(op.did, policy as AppPolicy | null, op.account);
+    else if (op.cap === "notifications") await putPushPolicy(op.did, policy as PushPolicy | null, op.account);
+    else await pushPolicy(op.cap, op.did, policy as ConnectionPolicy | null, op.account);
     return { policy };
   };
-  const held = async () => {
-    const summary = op.cap === "ai" ? await loadCloudAi(true) : await loadCloudConnections(true);
-    if (!summary) throw new Error("Couldn't reach your account.");
-    return op.cap === "ai" ? (summary as Awaited<ReturnType<typeof loadCloudAi>>)!.apps[op.did]?.policy : (summary as Awaited<ReturnType<typeof loadCloudConnections>>)!.providers[op.cap]?.apps[op.did];
+  const held = async (): Promise<Policy | undefined> => {
+    if (op.cap === "ai") {
+      const ai = await loadCloudAi(true);
+      if (!ai) throw new Error("Couldn't reach your account.");
+      return ai.apps[op.did]?.policy ?? undefined;
+    }
+    if (op.cap === "notifications") {
+      const push = await loadCloudPush(true);
+      if (!push) throw new Error("Couldn't reach your account.");
+      return push.apps[op.did];
+    }
+    const conns = await loadCloudConnections(true);
+    if (!conns) throw new Error("Couldn't reach your account.");
+    return conns.providers[op.cap]?.apps[op.did];
   };
   if (op.kind === "set") return put(op.policy);
   if (op.kind === "reset") return put(null);

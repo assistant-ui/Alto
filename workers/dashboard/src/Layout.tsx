@@ -102,6 +102,16 @@ export function Layout() {
       window.removeEventListener(OPEN_SHARE, share);
     };
   }, [navigate]);
+  // A click on a pushed notice while appOS is open (src/sw.js): the file it came from opens here.
+  useEffect(() => {
+    const sw = navigator.serviceWorker;
+    if (!sw) return;
+    const open = (e: MessageEvent<{ type?: unknown; path?: unknown }>) => {
+      if (e.data?.type === "appos:open" && typeof e.data.path === "string" && /^\/a\/[^/]+\/[^/]+$/.test(e.data.path)) navigate(e.data.path);
+    };
+    sw.addEventListener("message", open);
+    return () => sw.removeEventListener("message", open);
+  }, [navigate]);
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
   const prompting = useSyncExternalStore(subscribePrompts, hasActivePrompt, hasActivePrompt);

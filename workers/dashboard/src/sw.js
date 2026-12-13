@@ -8,6 +8,8 @@
 // - Navigations: network first, the precached index.html when offline.
 // - /assets/* (hashed, immutable): cache first.
 // - /__appos/* and other origins: never touched.
+// - Pushes: the notices apps send (src/lib/push.ts, workers/cloud/push.ts), shown under the app's name; a click opens
+//   the file the notice came from.
 //
 // Updates: a new build installs in the background and waits until every
 // open page agrees (src/lib/pwa.ts, a shared Web Lock): at once where no app is
@@ -128,6 +130,52 @@ self.addEventListener("fetch", (event) => {
       const res = hashed ? await fetch(request) : await fetch(request, { cache: "reload" });
       if (res.status === 200) await cache.put(precached ? url.pathname : request, res.clone());
       return res;
+    })(),
+  );
+});
+
+// A push is a notice an app sent (workers/cloud/push.ts PushPayload). Every push shows one, since Safari ends a
+// subscription whose pushes show nothing: the app's name as the title, so no app passes as appOS or as another app,
+// and its text under it. The tag the cloud made (the app's, after the app and the file) replaces only that app's
+// notification; the shell closes it once the app clears its notice (src/lib/push.ts).
+self.addEventListener("push", (event) => {
+  let p = null;
+  try {
+    p = event.data?.json() ?? null;
+  } catch {
+    // Not a notice: still shown, as appOS's.
+  }
+  const text = (v) => (typeof v === "string" && v.trim() ? v : undefined);
+  const lines = [text(p?.title), text(p?.body)].filter(Boolean);
+  const notice = p?.notice && typeof p.notice.app === "string" && typeof p.notice.file === "string" ? p.notice : null;
+  event.waitUntil(
+    self.registration.showNotification(text(p?.name) ?? "appOS", {
+      body: lines.length ? lines.join("\n") : "Open appOS to see it.",
+      icon: "/icons/icon-192.png",
+      ...(notice && text(p.tag) ? { tag: p.tag } : {}),
+      ...(typeof p?.at === "number" ? { timestamp: p.at } : {}),
+      data: notice ? { app: notice.app, file: notice.file, ...(typeof notice.tag === "string" ? { tag: notice.tag } : {}) } : null,
+    }),
+  );
+});
+
+// A click opens the file the notice came from (/a/<app DID>/<LiveWorker id>, as a share link without a key opens it):
+// in an appOS window that's open, else in a new one. The app gives no URL.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const d = event.notification.data;
+  const path = d && typeof d.app === "string" && typeof d.file === "string" ? `/a/${encodeURIComponent(d.app)}/${encodeURIComponent(d.file)}` : "/";
+  event.waitUntil(
+    (async () => {
+      const open = await self.clients.matchAll({ type: "window" });
+      const client = open.find((c) => c.focused) ?? open[0];
+      if (client) {
+        // Told first: the file opens even where the window can't be brought forward.
+        client.postMessage({ type: "appos:open", path });
+        await client.focus();
+        return;
+      }
+      await self.clients.openWindow(path);
     })(),
   );
 });

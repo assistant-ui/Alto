@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { notifications } from "../lib/cloud";
 import { useAccounts } from "../lib/accounts";
+import { listApps, type AppSummary } from "../lib/apps";
+import { allGrants, requestPermission } from "../lib/permissions";
+import { shownName } from "../lib/shown-name";
 import { Avatar } from "./Avatar";
 import { isIosSafari, isStandalone, promptInstall, usePwa } from "../lib/pwa";
 import { PRODUCT_NAME, PRODUCT_VERSION } from "../name";
@@ -138,7 +141,7 @@ export function HomeMenu({ anchor, onDone }: { anchor: HTMLElement | null; onDon
           </small>
         </span>
       </button>
-      {cloud.status === "signed-in" && <Notifications />}
+      {cloud.status === "signed-in" && <Notifications onDone={onDone} />}
       {installable &&
         item(`Install ${PRODUCT_NAME}`, () =>
           canInstall ? void promptInstall() : window.dispatchEvent(new Event(SHOW_IOS_HINT)),
@@ -153,12 +156,21 @@ export function HomeMenu({ anchor, onDone }: { anchor: HTMLElement | null; onDon
   );
 }
 
-/** The cloud's notifications to the person: what apps sent them (appos.notify()). */
-function Notifications() {
+/**
+ * The cloud's notifications to the person: what apps sent them (appos.notify()). An app that may push them
+ * (appos.notifications) and was never asked is asked from its newest notice here (src/lib/push.ts).
+ */
+function Notifications({ onDone }: { onDone: () => void }) {
   const [notes, setNotes] = useState<Notice[] | null>(null);
+  const [unasked, setUnasked] = useState<AppSummary[]>([]);
   useEffect(() => {
     void notifications().then(setNotes, () => setNotes([]));
+    void Promise.all([listApps(), allGrants()]).then(
+      ([apps, grants]) => setUnasked(apps.filter((a) => a.notifications && !grants[a.bundleId]?.notifications)),
+      () => {},
+    );
   }, []);
+  const asked = new Set<string>();
   return (
     <div className="home-account">
       <p className="account-label">Notifications</p>
@@ -168,12 +180,27 @@ function Notifications() {
         <p className="account-empty">None yet.</p>
       ) : (
         <ul className="account-notes">
-          {notes.slice(0, 8).map((n) => (
-            <li key={`${n.at}-${n.title}`}>
-              <strong>{n.title}</strong>
-              {n.body && <span>{n.body}</span>}
-            </li>
-          ))}
+          {notes.slice(0, 8).map((n) => {
+            const app = asked.has(n.app) ? undefined : unasked.find((a) => a.bundleId === n.app);
+            if (app) asked.add(n.app);
+            return (
+              <li key={`${n.at}-${n.title}`}>
+                <strong>{n.title}</strong>
+                {n.body && <span>{n.body}</span>}
+                {app && (
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      onDone();
+                      void requestPermission(app, "notifications");
+                    }}
+                  >
+                    Allow notifications from {shownName(app.name)}…
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       <hr />

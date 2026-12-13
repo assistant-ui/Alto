@@ -379,7 +379,7 @@ function makeAppos(state) {
     return state.platform;
   };
   // In a backend's constructor: every env.appos call that answers with a promise (schedule, cancelSchedule, notify,
-  // members, webhookUrl, signUrl, profiles, people) waits there until the platform attaches, which the host does
+  // clearNotification, members, webhookUrl, signUrl, profiles, people) waits there until the platform attaches, which the host does
   // before its first call into the backend (worker.ts #withFacet), and then goes on as anywhere. The rest (identity,
   // instance, caller, blobs, connections, github, host) throw until then. So a constructor may start such a call, as
   // Harvest arms its schedule, but must not hold the object for it: awaited inside ctx.blockConcurrencyWhile, it never
@@ -477,9 +477,23 @@ function makeAppos(state) {
     cancelSchedule(id) {
       return later((p) => p.cancelSchedule(id));
     },
-    /** Stores a notification for a user of this instance (the owner by default). */
+    /**
+     * notify({ title, body?, user?, tag? }): a notice for a user of this instance (the owner by default), in their appOS
+     * Inbox, and pushed to their devices if they allowed the app notifications. appOS shows the app's name as its title
+     * and opens this file when it's clicked. A newer notice with the same tag replaces it.
+     */
     notify(message) {
       return later((p) => p.notify(message));
+    },
+    /**
+     * clearNotification({ tag, user? }): takes this instance's notices with that tag out of the user's Inbox (the owner
+     * by default), once it's answered elsewhere; appOS closes the notification on each device as it next opens there.
+     * Resolves true when there was one.
+     */
+    clearNotification(message) {
+      return later((p) =>
+        typeof p.clearNotification === "function" ? p.clearNotification(message) : apply(REJECT, PROMISE, [new ERROR("clearNotification(): this host keeps no notifications to clear.")]),
+      );
     },
     /** The LiveWorker's owner and members. */
     members() {

@@ -1066,11 +1066,13 @@ export function launch(
         const noClipboard = msg.cap === "clipboard" && (!a.permissions?.includes("clipboard-read") || !onRestart);
         // The local network only for an app whose manifest declares it, also asked about as it opens (AppView).
         const noNetwork = msg.cap === "local-network" && (!a.permissions?.includes("local-network") || !onRestart);
-        const releaseHold = msg.request ? hold?.() : undefined;
+        // Notifications are appOS's to ask about (as the app opens, or from Home: src/lib/push.ts): a frame reads the grant, and asking only reads it too.
+        const ask = msg.request && msg.cap !== "notifications";
+        const releaseHold = ask ? hold?.() : undefined;
         try {
           const state = noProvider || noClipboard || noNetwork
             ? "denied"
-            : msg.request
+            : ask
               ? (await requestPermission(a, msg.cap)) ? "granted" : "denied"
               : ((await grantsOf(a.bundleId))[msg.cap] ?? "prompt");
           reply({ state });
