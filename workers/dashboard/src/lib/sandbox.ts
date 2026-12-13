@@ -61,6 +61,8 @@ export const OPEN_LIVE_FILE = "appos:open-live-file";
 export const OPEN_SETTINGS = "appos:open-settings";
 /** Asks the shell to show a file's Share sheet: detail { appId, LiveWorker } (Layout listens). */
 export const OPEN_SHARE = "appos:open-share";
+/** Asks the shell to show a cloud file's History sheet: detail { appId, liveWorker, title } (Layout listens). */
+export const OPEN_HISTORY = "appos:open-history";
 
 /**
  * Requests that act on the shell where the person sees it: a tab, a dialog, a prompt, a page or a sign-in. An app gets
@@ -255,11 +257,12 @@ async function cloudRequest(
       return {};
     }
     case "appos:files-do": {
-      // The Files app only: rename, move, delete, share and Trash, and its hosts' folders (src/lib/files-app.ts).
+      // The Files app only: rename, move, delete, share, history and Trash, and its hosts' folders (src/lib/files-app.ts).
       if (!mayListFiles(did)) throw new CloudError("forbidden", "Only the Files app changes other apps' files.");
       return filesChange(did, msg, {
         erase: eraseAppData,
         share: (appId, liveWorker, title) => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId, liveWorker, title } })),
+        history: (appId, liveWorker, title) => window.dispatchEvent(new CustomEvent(OPEN_HISTORY, { detail: { appId, liveWorker, title } })),
         open: (id) => window.dispatchEvent(new CustomEvent(OPEN_LIVE_FILE, { detail: id })),
       });
     }

@@ -1054,6 +1054,54 @@ input.sharing-manual {
   }
 }
 
+/* The History sheet (src/components/HistorySheet.tsx): the Share sheet's look, with saved moments for people. */
+.app-info form.history-pick {
+  display: flex;
+  align-items: center;
+  justify-content: stretch;
+  gap: 8px;
+}
+
+.history-pick .sharing-field input {
+  min-width: 0;
+  padding-right: 7px;
+  color: var(--fg);
+  font: inherit;
+}
+
+.history-ask-title.history-ask-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.history-problem {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+
+.sharing-quiet.error {
+  color: var(--danger);
+}
+
+/* Nothing to say: the status takes no room, so an error gets the whole line, and stays for screen readers. */
+.history-sheet .sharing-status:empty {
+  position: absolute;
+}
+
+/* A phone: what happened goes above the buttons, which keep their width. */
+@media (max-width: 480px) {
+  .app-info.history-sheet form.sharing-foot {
+    flex-wrap: wrap;
+  }
+
+  .history-sheet .sharing-status {
+    flex-basis: 100%;
+  }
+}
+
 .app-info-actions button:first-child {
   margin-right: auto;
 }

@@ -54,6 +54,8 @@ interface FilesOps {
   erase: Eraser;
   /** Opens the shell's Share sheet on a cloud file of an app on this device. */
   share(appId: string, liveWorker: string, title: string): void;
+  /** Opens the shell's History sheet on a cloud file of an app on this device. */
+  history(appId: string, liveWorker: string, title: string): void;
   /** Opens a live file in its app's tab. */
   open(liveFile: string): void;
 }
@@ -66,7 +68,7 @@ function owned(f: HomeFile, what: string): string {
 }
 
 /**
- * appos.files.rename / move / delete / share / trash / restore / purge, and folders (mkdir, folder, rmdir), for the
+ * appos.files.rename / move / delete / share / history / trash / restore / purge, and folders (mkdir, folder, rmdir), for the
  * Files app only. A file is named by the key appos.files.all() gave it. Throws a CloudError the app shows.
  */
 export async function filesChange(self: string, msg: Record<string, unknown>, ops: FilesOps): Promise<Record<string, unknown>> {
@@ -150,6 +152,11 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     case "share": {
       if (f.host !== CLOUD || !f.liveWorker || f.workspace || f.install) throw new CloudError("unsupported", "Only files in the appOS cloud are shared with people yet.");
       ops.share(f.app.id, f.liveWorker, f.title);
+      return {};
+    }
+    case "history": {
+      if (f.host !== CLOUD || !f.liveWorker || f.workspace || f.install) throw new CloudError("unsupported", "Only files in the appOS cloud keep version history yet.");
+      ops.history(f.app.id, f.liveWorker, f.title);
       return {};
     }
   }

@@ -314,11 +314,12 @@ export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[
 
 /**
  * Home's own calls on a LiveWorker (Delete, Restore, Delete now), its Trash, opening it to the web (appOS's
- * prompt, App info, Files; src/lib/open-web.ts) and giving it room (src/lib/storage.ts): never an app frame's.
+ * prompt, App info, Files; src/lib/open-web.ts), giving it room (src/lib/storage.ts) and its version history (the
+ * History sheet): never an app frame's.
  */
 export type ShellCall = "_delete" | "_restore" | "_purge";
 const shellOnly = (path: string, method: string) =>
-  /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage|links|invite|join)(?:[/?]|$)/.test(path) ||
+  /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage|links|invite|join|history)(?:[/?]|$)/.test(path) ||
   // Who is on a file the app may read, and the owner's app may take someone off it (liveWorkers.revoke): only adding
   // someone or changing a role is the Share sheet's.
   (/^\/actor\/[^/?]+\/_members(?:[/?]|$)/.test(path) && method !== "GET" && method !== "DELETE");
@@ -381,11 +382,20 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
   dropLiveWorkersCache(app.did);
 }
 
-/** The shell's Share sheet: a file's people, links and info, as its host answers them. Throws the host's refusal. */
-export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | "_members" | "_links" | "_people" | "_openweb" | "_agents" | "_storage" | "_join", method = "GET", body?: unknown): Promise<T> {
+/**
+ * The shell's Share and History sheets: a file's people, links, info and history, as its host answers them. Throws
+ * the host's refusal.
+ */
+export async function shareCall<T>(
+  app: BackendApp,
+  id: string,
+  call: "_info" | "_members" | "_links" | "_people" | "_openweb" | "_agents" | "_storage" | "_join" | "_history",
+  method = "GET",
+  body?: unknown,
+): Promise<T> {
   if (method !== "GET") dropWarmedInfo(id);
   const res = await actorCall(app, id, call, method, body);
-  // Closing to the web, members, links, room: the person's own change, so the file list is read again.
+  // Closing to the web, members, links, room, a restore: the person's own change, so the file list is read again.
   if (res.ok && method !== "GET") dropLiveWorkersCache(app.did);
   const out = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
   if (!res.ok || !out) throw refusal(res, out);

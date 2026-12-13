@@ -201,10 +201,11 @@ export interface IndexedFolder {
 
 /**
  * appos.files.all(): every host (this device first), every file and the hosts' folders. A host with `folders`
- * keeps folders and names; one with `trash` moves a deleted file to Trash.
+ * keeps folders and names; one with `trash` moves a deleted file to Trash; one with `history` keeps a file's
+ * version history (appos.files.history).
  */
 export interface FileIndex {
-  hosts: { id: string; label: string; folders?: true; trash?: true }[];
+  hosts: { id: string; label: string; folders?: true; trash?: true; history?: true }[];
   files: IndexedFile[];
   folders: IndexedFolder[];
 }
@@ -1632,6 +1633,13 @@ export const appos = {
     /** The Files app only: opens the shell's Share sheet on a file (its people, roles and links). */
     async share(key: string): Promise<void> {
       await ask("appos:files-do", { op: "share", key }, 60_000);
+    },
+    /**
+     * The Files app only: opens the shell's History sheet on a file whose host has `history`, where its owner
+     * restores it to a moment in the last 30 days. Another host's file rejects with CloudError "unsupported".
+     */
+    async history(key: string): Promise<void> {
+      await ask("appos:files-do", { op: "history", key }, 60_000);
     },
     /** The Files app only: the files in Trash, newest first. */
     async trash(): Promise<TrashedFile[]> {

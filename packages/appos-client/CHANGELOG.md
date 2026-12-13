@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `appos.files.history(key)` (the Files app only) opens appOS's History sheet on a file, where its owner restores
+  the file's data to a moment in the last 30 days, then can undo it. `appos.files.all()` marks a host that keeps
+  history with `history: true`; today that's the appOS cloud, for files made since it started keeping it. Nothing
+  changes in an app's code: a restore rewinds the LiveWorker's whole storage (SQL and KV), ends its running instance
+  and closes its sockets, so pages reconnect and read the data as it was. Blobs (`env.appos.blobs`) and schedules stay
+  as they are. Restored to before an update, the LiveWorker's `onUpgrade` runs again on that data.
 - `appos.files.delete(key, { expect })` (the Files app only): `expect` is what the caller showed the person, `"trash"`,
   `"delete"` or `"remove"`. When the shell would now do something else (the file's app was installed in another tab
   while the menu was open, say), it does nothing and rejects with CloudError `"changed"`, whose `details.kind` is what

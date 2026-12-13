@@ -1,6 +1,6 @@
 // Files (appos-examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
 // file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app.
-// The owner renames, moves, shares and deletes a file; Delete moves it to its host's Trash where it has one.
+// The owner renames, moves, shares, restores and deletes a file; Delete moves it to its host's Trash where it has one.
 // It reads only what appos.files.*() gives, which the shell gives this app alone, and never a file's data.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
@@ -194,6 +194,7 @@ function fileItems(f: IndexedFile): Item[] {
     ...(owner || (f.host === "device" && !f.workspace) ? [{ label: "Rename…", run: () => void renameFile(f) }] : []),
     ...(owner && index.folders.some((x) => x.host === f.host) ? [{ label: "Move to…", run: () => void moveFile(f) }] : []),
     ...(f.host === "cloud" && !f.install && !f.workspace ? [{ label: "Share…", run: () => void appos.files.share(f.key).catch((e: Error) => say(e.message)) }] : []),
+    ...(hostOf(f.host)?.history && !f.install && !f.workspace ? [{ label: "History…", run: () => void appos.files.history(f.key).catch((e: Error) => say(e.message)) }] : []),
     ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
     ...(f.openWeb ? [{ label: "Close to the web", run: () => void run(() => appos.files.closeOpenWeb(f.key), `Couldn't close ${f.title}`) }] : []),
     {

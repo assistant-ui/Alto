@@ -406,7 +406,7 @@ export function fileIndex(files: HomeFile[], savedHosts: string[], folders: Host
   const ids = [DEVICE, CLOUD, ...savedHosts];
   for (const f of files) if (!ids.includes(f.host)) ids.push(f.host);
   return {
-    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const } : {}) })),
+    hosts: ids.map((id) => ({ id, label: hostLabel(id), ...(id === CLOUD ? { folders: true as const, trash: true as const, history: true as const } : {}) })),
     folders: folders.map((f) => ({ id: f.id, host: f.host, name: f.name, parent: f.parent })),
     files: files.map((f) => ({
       key: f.key,

@@ -8,7 +8,7 @@ import { PwaPrompts } from "./components/PwaPrompts";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
-import { OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
+import { OPEN_HISTORY, OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
 import { currentLimitNotice, currentPrompt, currentSetupNotice, onPrompts } from "./lib/permissions";
 import { currentOwnerPrompt, onOwnerPrompts } from "./lib/owner-prompts";
 import { currentInstallPrompt, onInstallPrompts } from "./lib/app-install";
@@ -21,6 +21,7 @@ import { abandon, abandonOpenings, cancelPreload, hover, openWhenReady, preload,
 
 const FilePicker = lazy(() => import("./components/FilePicker").then((m) => ({ default: m.FilePicker })));
 const ShareSheet = lazy(() => import("./components/ShareSheet").then((m) => ({ default: m.ShareSheet })));
+const HistorySheet = lazy(() => import("./components/HistorySheet").then((m) => ({ default: m.HistorySheet })));
 const PermissionPrompts = lazy(() => import("./components/PermissionPrompts").then((m) => ({ default: m.PermissionPrompts })));
 const VoiceNotice = lazy(() => import("./components/VoiceNotice").then((m) => ({ default: m.VoiceNotice })));
 const AgentBridge = lazy(() => import("./components/AgentBridge").then((m) => ({ default: m.AgentBridge })));
@@ -100,13 +101,18 @@ export function Layout() {
     // Home's or the Files app's "Share…" (with the file's title), or an app's appos.share(id).
     const share = (e: Event) => setShare((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
     window.addEventListener(OPEN_SHARE, share);
+    // Home's or the Files app's "History…".
+    const history = (e: Event) => setHistory((e as CustomEvent<{ appId: string; liveWorker: string; title?: string }>).detail);
+    window.addEventListener(OPEN_HISTORY, history);
     return () => {
       window.removeEventListener(OPEN_LIVE_FILE, open);
       window.removeEventListener(OPEN_SETTINGS, settings);
       window.removeEventListener(OPEN_SHARE, share);
+      window.removeEventListener(OPEN_HISTORY, history);
     };
   }, [navigate]);
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
+  const [history, setHistory] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
   const prompting = useSyncExternalStore(subscribePrompts, hasActivePrompt, hasActivePrompt);
   const [voiceShown, setVoiceShown] = useState(false);
@@ -155,6 +161,11 @@ export function Layout() {
       {share && (
         <Suspense fallback={null}>
           <ShareSheet key={share.liveWorker} appId={share.appId} liveWorker={share.liveWorker} title={share.title} onClose={() => setShare(null)} />
+        </Suspense>
+      )}
+      {history && (
+        <Suspense fallback={null}>
+          <HistorySheet key={history.liveWorker} appId={history.appId} liveWorker={history.liveWorker} title={history.title} onClose={() => setHistory(null)} />
         </Suspense>
       )}
     </div>

@@ -40,7 +40,7 @@ import {
   type TrashFile,
 } from "../lib/files";
 import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, separateWorkspace, type LiveFile } from "../lib/live-files";
-import { OPEN_SHARE, eraseAppData } from "../lib/sandbox";
+import { OPEN_HISTORY, OPEN_SHARE, eraseAppData } from "../lib/sandbox";
 import { hover, openWhenReady, press, unhover, unpress } from "../lib/opening";
 import { CLOUD, TRASH_DAYS } from "../lib/live-workers/model";
 import { releaseLabel } from "../lib/swbn/release";
@@ -276,9 +276,12 @@ export function Dashboard() {
       items: [
         ...(f.install ? [] : [{ label: "App info", run: () => setSheet({ kind: "info", appId: f.app.id }) }]),
         ...(f.workspace && f.liveFile ? [{ label: "Separate", run: () => void runSeparate(f) }] : []),
-        // A file in the cloud: the shell's Share sheet, the same for every app.
+        // A file in the cloud: the shell's Share and History sheets, the same for every app.
         ...(f.liveWorker && f.host === CLOUD && !f.workspace && !f.install
-          ? [{ label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, liveWorker: f.liveWorker, title: f.title } })) }]
+          ? [
+              { label: "Share…", run: () => window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: f.app.id, liveWorker: f.liveWorker, title: f.title } })) },
+              { label: "History…", run: () => window.dispatchEvent(new CustomEvent(OPEN_HISTORY, { detail: { appId: f.app.id, liveWorker: f.liveWorker, title: f.title } })) },
+            ]
           : []),
         { separator: !f.install, label: remove ? "Remove from Home" : "Delete…", danger: !remove, run: () => void confirmDelete(f) },
       ],
