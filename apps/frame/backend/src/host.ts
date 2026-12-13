@@ -28,12 +28,12 @@ export type Commands = {
  * The most ops in one batch and the most nodes a file keeps: the page holds every node, and the cloud takes at most
  * 1 MB in a request.
  */
-export const MAX_OPS = 2000;
-export const MAX_NODES = 10_000;
+const MAX_OPS = 2000;
+const MAX_NODES = 10_000;
 /** The most ids one person's selection shows to the others. */
-export const MAX_SELECTION = 1000;
+const MAX_SELECTION = 1000;
 /** A presence entry nobody refreshed for this long goes at the next presence command (the page hides it sooner). */
-export const PRESENCE_TTL_MS = 60_000;
+const PRESENCE_TTL_MS = 60_000;
 
 /**
  * Past this many changed nodes, a batch replaces the state's nodes in one op. Statewire's host copies the whole map for

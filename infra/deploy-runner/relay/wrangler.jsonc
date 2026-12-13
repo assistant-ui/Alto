@@ -1,0 +1,16 @@
+// appos-deploy-hook: GitHub's push webhook, relayed to the deploy runner (worker.ts). Not part of Deploy; by hand:
+//   pnpm exec wrangler deploy -c infra/deploy-runner/relay/wrangler.jsonc
+// It holds no secret. RUNNER_KEY_SHA256 is the SHA-256 (hex) of the runner's key, the HMAC-SHA256 of
+// "appos-deploy-runner" under the webhook's secret (runner.mjs): a hash, safe to publish.
+{
+  "name": "appos-deploy-hook",
+  "main": "worker.ts",
+  "compatibility_date": "2026-10-01",
+  "account_id": "5c52327048f352f85fb041947c406ab4",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": { "RUNNER_KEY_SHA256": "6f391ee94a28a7e228bdba8415ecb7197498685cd4b8d2bda728f3a95347bb7d" },
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Relay"] }]
+}

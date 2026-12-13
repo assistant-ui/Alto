@@ -24,7 +24,7 @@ export interface WorkbenchApi {
 }
 
 /** What a window's options depend on. */
-export interface OptionContext {
+interface OptionContext {
   readonly vscode: WorkbenchApi;
   readonly db: IDBDatabase;
   /** The workspace folder the window opens; none for the runner's Extension Development Host. */
@@ -35,7 +35,7 @@ export interface OptionContext {
   readonly takeRun: () => string | undefined;
 }
 
-export type Options = Record<string, unknown>;
+type Options = Record<string, unknown>;
 export type OptionModule = (context: OptionContext) => Options;
 
 const isPlain = (value: unknown): value is Options =>

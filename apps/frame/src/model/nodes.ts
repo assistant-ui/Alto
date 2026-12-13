@@ -1,7 +1,7 @@
 import { newId } from "./id";
 import type { Doc, FrameNode, NodeType, SceneNode, Viewport } from "./types";
 
-export const DEFAULT_VIEWPORT: Viewport = { x: 0, y: 0, zoom: 1 };
+const DEFAULT_VIEWPORT: Viewport = { x: 0, y: 0, zoom: 1 };
 
 export function emptyDoc(): Doc {
   return { version: 1, nodes: {}, viewport: { ...DEFAULT_VIEWPORT } };

@@ -14,8 +14,8 @@ export interface Rect {
   h: number;
 }
 
-export const MIN_ZOOM = 0.1;
-export const MAX_ZOOM = 2.5;
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 2.5;
 /** Below this zoom, frames never take pointer input (the canvas pans). */
 export const INTERACTIVE_ZOOM = 0.5;
 

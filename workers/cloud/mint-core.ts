@@ -18,7 +18,7 @@ import { toMultikey } from "../dashboard/src/lib/swbn/keys";
 import { manifestPath } from "../dashboard/src/lib/swbn/manifest";
 
 /** A store's or an app's name: what its DID and its URLs carry. */
-export const SLUG = /^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$/;
+const SLUG = /^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$/;
 /** A deployment's id: d_ and 20 base32 characters (100 random bits). */
 export const DEPLOYMENT_ID = /^d_[a-z2-7]{20}$/;
 /** The biggest build Mint takes: the cloud's bundle cap, less room for the integrity block. */
@@ -90,7 +90,7 @@ export function newDeploymentId(): string {
 const pathOf = (url: string) => new URL(url, "https://bundle.invalid/").pathname;
 
 /** What restamp read from the author's manifest. */
-export interface Stamped {
+interface Stamped {
   wbn: Uint8Array;
   name: string;
   version: string;

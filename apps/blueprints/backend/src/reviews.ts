@@ -18,9 +18,9 @@
 // misses. A review is kept as filed; the owner's answers and misses are its own rows.
 import { Refusal, type Store } from "./store";
 
-export const VERDICTS = ["fine", "problem", "exception"] as const;
-export type Verdict = (typeof VERDICTS)[number];
-export const STATES = ["open", "merged", "closed", "landed"] as const;
+const VERDICTS = ["fine", "problem", "exception"] as const;
+type Verdict = (typeof VERDICTS)[number];
+const STATES = ["open", "merged", "closed", "landed"] as const;
 
 export interface Evidence {
   /** A file from the repo's root, and a line in it: the page links it into the diff (changed) or the file at head. */
@@ -55,7 +55,7 @@ export interface Hunch {
   evidence: Evidence[];
 }
 
-export interface Subject {
+interface Subject {
   kind: "pr" | "commits";
   /** owner/name on GitHub. */
   repo: string;
@@ -168,13 +168,13 @@ export interface Trust {
 }
 
 /** Technical caps, so a runaway agent can't fill the file. A good review is far shorter. */
-export const MAX_HUNCHES = 20;
-export const MAX_EVIDENCE = 12;
-export const MAX_MISSES = 20;
-export const MAX_ANSWER_NOTE = 300;
+const MAX_HUNCHES = 20;
+const MAX_EVIDENCE = 12;
+const MAX_MISSES = 20;
+const MAX_ANSWER_NOTE = 300;
 const MAX_BODY = 100_000;
 /** How many of a principle's reviews its trust counts. */
-export const TRUST_WINDOW = 10;
+const TRUST_WINDOW = 10;
 const LIST_LIMIT = 200;
 
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
@@ -221,7 +221,7 @@ export const principleKey = (p: string) => oneLine(p).replace(/[.:;]+$/, "").toL
 /** A hunch's principle when no line of the philosophy covers it. */
 export const UNWRITTEN = "not in the philosophy";
 /** Trust's row for unwritten hunches and misses that name no principle (filed before restsOn). */
-export const UNNAMED = "unnamed";
+const UNNAMED = "unnamed";
 
 /**
  * The principle a name quotes: the one it is, or else the one it opens (its opening words, ending at a word's end,
@@ -353,7 +353,7 @@ function hunchesOf(v: unknown, principles: string[], blueprint: string): Hunch[]
  * The principles a philosophy names, as hunches quote them: each list item up to its first period or colon ("It works"
  * from "It works: the goal gets done first.").
  */
-export function principlesOf(text: string): string[] {
+function principlesOf(text: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(/^\s*(?:[-*+]|\d{1,3}[.)])\s+(.+)$/gm)) {
     const first = m[1]!.replace(/[`*_]/g, "").split(/(?<=[.!?:])\s/)[0]!.trim().replace(/[.:]$/, "");

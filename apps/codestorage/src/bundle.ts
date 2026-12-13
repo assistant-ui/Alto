@@ -3,7 +3,7 @@
 // reads one. Versions 2 and 3, SHA-1 only, complete bundles only (no
 // prerequisite commits from another repository).
 
-export interface Bundle {
+interface Bundle {
   /** [oid, ref name], in the bundle's order. */
   refs: [string, string][];
   pack: Uint8Array;

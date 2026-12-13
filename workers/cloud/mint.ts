@@ -30,11 +30,12 @@ import {
   type Promotion,
 } from "./mint-core";
 
-export interface MintEnv {
-  /** Where Mint's public files live, and the host its DIDs name: https://appos.assistant-ui.workers.dev. */
+interface MintEnv {
+  /**
+   * Where Mint's public files live, the host its DIDs name, and appOS's page that opens a build from its link
+   * (mintOrigin: https://appos.assistant-ui.workers.dev unless set).
+   */
   MINT_ORIGIN?: string;
-  /** appOS's page, which opens a build from its link: https://appos.assistant-ui.workers.dev. */
-  MINT_PAGE_ORIGIN?: string;
   /** The bucket the cloud's builds are served from (workers/dashboard/src/lib/bundle-url.ts). */
   BUNDLES?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
 }
@@ -45,7 +46,7 @@ interface AppStoreStub {
 }
 
 /** An app as Mint lists it. */
-export interface MintApp {
+interface MintApp {
   slug: string;
   name: string;
   description?: string;
@@ -56,7 +57,7 @@ export interface MintApp {
   deployments: number;
 }
 
-export interface Links {
+interface Links {
   /** The signed build, public by hash. */
   bundle: string;
   /** Opens this build in appOS. */
@@ -94,9 +95,9 @@ async function unwrap<T>(a: Promise<Answer<T>>): Promise<T> {
   return r.ok;
 }
 
-function origins(env: MintEnv) {
-  const origin = env.MINT_ORIGIN ?? "https://appos.assistant-ui.workers.dev";
-  return { origin, page: env.MINT_PAGE_ORIGIN ?? origin };
+/** Mint's origin: its public files, its DIDs' host and the page its links open. */
+export function mintOrigin(env: MintEnv): string {
+  return new URL(env.MINT_ORIGIN ?? "https://appos.assistant-ui.workers.dev").origin;
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
@@ -206,7 +207,7 @@ export class MintStore extends DurableObject<MintEnv> {
     const i = (input ?? {}) as Record<string, unknown>;
     switch (op) {
       case "store":
-        return { slug: store.slug, created: store.created, catalog: catalogUrl(origins(this.env).origin, store.slug) };
+        return { slug: store.slug, created: store.created, catalog: catalogUrl(mintOrigin(this.env), store.slug) };
       case "apps":
         return { apps: this.#apps() };
       case "app": {
@@ -239,7 +240,7 @@ export class MintStore extends DurableObject<MintEnv> {
     const store = this.#store(user);
     const slug = checkSlug("app", appSlug);
     const text = typeof note === "string" ? note.replace(/\s+/g, " ").trim().slice(0, MAX_NOTE) : "";
-    const { origin } = origins(this.env);
+    const origin = mintOrigin(this.env);
     const urls = mintUrls(origin, store.slug, slug);
     const sql = this.ctx.storage.sql;
     // The build number is taken before anything awaits, so two deploys at once never share one.
@@ -261,7 +262,7 @@ export class MintStore extends DurableObject<MintEnv> {
   async publicFile(app: string | null, file: string): Promise<unknown | null> {
     const s = this.ctx.storage.kv.get<{ slug: string }>("store");
     if (!s) return null;
-    const { origin } = origins(this.env);
+    const origin = mintOrigin(this.env);
     if (file === "catalog.json") {
       const apps = this.#apps().filter((a) => a.production);
       return {
@@ -311,7 +312,7 @@ export class MintStore extends DurableObject<MintEnv> {
   /** An older deployment's contents as a new, higher build: what a rollback promotes. */
   async #restampAs(user: string, target: Deployment): Promise<Deployment> {
     const s = this.#store();
-    const { origin } = origins(this.env);
+    const origin = mintOrigin(this.env);
     const urls = mintUrls(origin, s.slug, target.app);
     const row = this.#appRow(target.app)!;
     const build = row.next_build;
@@ -374,9 +375,9 @@ export class MintStore extends DurableObject<MintEnv> {
   }
 
   #links(app: string, hash: string): Links {
-    const { origin, page } = origins(this.env);
+    const origin = mintOrigin(this.env);
     const bundle = bundleUrl(mintUrls(origin, this.#store().slug, app).did, hash);
-    return { bundle, open: openLink(page, bundle) };
+    return { bundle, open: openLink(origin, bundle) };
   }
 
   #appRow(slug: string): AppRow | undefined {
@@ -390,7 +391,7 @@ export class MintStore extends DurableObject<MintEnv> {
   }
 
   #listed(row: AppRow): MintApp {
-    const { origin } = origins(this.env);
+    const origin = mintOrigin(this.env);
     const urls = mintUrls(origin, this.#store().slug, row.slug);
     const current = this.#promotions(row.slug)[0];
     const d = current && this.#deployment(current.deployment);

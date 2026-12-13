@@ -47,7 +47,7 @@ export async function standIn(did: string, key: string): Promise<string> {
 }
 
 /** A folder's path from its host's top ("Work/Plans"), "" at the top or for a folder it doesn't know. */
-export function folderPath(folders: readonly HostFolder[], id: string | undefined, host = CLOUD): string {
+function folderPath(folders: readonly HostFolder[], id: string | undefined, host = CLOUD): string {
   const byId = new Map(folders.filter((f) => f.host === host).map((f) => [f.id, f]));
   const names: string[] = [];
   for (let at = id, n = 0; at && n < 64; n++) {

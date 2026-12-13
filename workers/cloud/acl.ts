@@ -10,7 +10,7 @@
 // rotated.
 import type { GrantRole } from "../dashboard/src/lib/live-workers/model";
 
-export const LINK_TTL_MS = 7 * 86400_000;
+const LINK_TTL_MS = 7 * 86400_000;
 export const LIMITS_ACL = {
   /** Links not revoked and not expired, per LiveWorker. */
   liveLinks: 20,
@@ -47,7 +47,7 @@ export interface AccessEvent {
   at: number;
 }
 
-export type LinkState = "live" | "revoked" | "expired";
+type LinkState = "live" | "revoked" | "expired";
 
 export function linkState(l: Link, now: number): LinkState {
   if (l.revokedAt !== undefined) return "revoked";

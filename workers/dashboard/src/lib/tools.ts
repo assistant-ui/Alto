@@ -1,32 +1,23 @@
 import { installBundle, installFromUrl, listApps, replaceBundle, sourceLabel } from "./apps";
 import { createLiveFile, liveFilesOf } from "./live-files";
-import {
-  promotionBundle,
-  createDevApp,
-  deleteFile,
-  getDevApp,
-  listDevApps,
-  listFiles,
-  readFile,
-  updateDevApp,
-  writeFile,
-  type Template,
-} from "./dev-apps";
+import type { Template } from "./dev-apps";
 import { getLogs } from "./logs";
 import { TOOL_DEFS, type ToolDef } from "./tool-defs";
 
+const devApps = () => import("./dev-apps");
+
 /** What the tools need from the page around them. */
-export interface ToolHost {
+interface ToolHost {
   /** Client-side navigation within appOS, e.g. "/dev/<id>". */
   navigate: (path: string) => void;
   /** Ids of apps currently running in this tab (for log hints). */
   runningApps?: () => string[];
 }
 
-export type ToolArgs = Record<string, unknown>;
+type ToolArgs = Record<string, unknown>;
 export type ToolImpl = (args: ToolArgs) => Promise<unknown>;
 
-export class ToolError extends Error {}
+class ToolError extends Error {}
 
 function str(args: ToolArgs, key: string): string {
   const v = args[key];
@@ -46,6 +37,7 @@ const isDev = (id: string) => id.startsWith("dev-");
 export function createTools(host: ToolHost): Record<string, ToolImpl> {
   return {
     async list_apps() {
+      const { listDevApps } = await devApps();
       const [apps, dev] = await Promise.all([listApps(), listDevApps()]);
       return {
         installed: apps.map((a) => ({
@@ -69,6 +61,7 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
       if (!["html", "react", "empty"].includes(template)) {
         throw new ToolError('template must be "html", "react" or "empty"');
       }
+      const { createDevApp } = await devApps();
       const app = await createDevApp(str(args, "name"), template);
       return {
         id: app.id,
@@ -79,20 +72,24 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
     },
 
     async write_file(args) {
+      const { writeFile } = await devApps();
       const result = await writeFile(str(args, "appId"), str(args, "path"), String(args.content ?? ""));
       return { ok: true, ...result };
     },
 
     async read_file(args) {
+      const { readFile } = await devApps();
       const path = str(args, "path");
       return { path, content: await readFile(str(args, "appId"), path) };
     },
 
     async list_files(args) {
+      const { listFiles } = await devApps();
       return { files: await listFiles(str(args, "appId")) };
     },
 
     async delete_file(args) {
+      const { deleteFile } = await devApps();
       await deleteFile(str(args, "appId"), str(args, "path"));
       return { ok: true };
     },
@@ -100,6 +97,7 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
     async open_app(args) {
       const id = str(args, "appId");
       if (isDev(id)) {
+        const { getDevApp } = await devApps();
         if (!(await getDevApp(id))) throw new ToolError(`No dev app with id ${id}`);
         host.navigate(`/dev/${id}`);
       } else {
@@ -126,6 +124,7 @@ export function createTools(host: ToolHost): Record<string, ToolImpl> {
     },
 
     async promote_dev_app(args) {
+      const { getDevApp, promotionBundle, updateDevApp } = await devApps();
       const id = str(args, "appId");
       const dev = await getDevApp(id);
       if (!dev) throw new ToolError(`No dev app with id ${id}`);

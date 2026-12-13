@@ -49,7 +49,6 @@ export const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 /** How an agent reaches a file, as the app sees it in x-appos-via. */
 export const VIAS = ["mcp", "cli", "git"] as const;
 export type Via = (typeof VIAS)[number];
-export const isVia = (v: unknown): v is Via => typeof v === "string" && (VIAS as readonly string[]).includes(v);
 
 /** RFC 8414 metadata for the issuer `origin`. */
 export function serverMetadata(origin: string) {
@@ -84,7 +83,7 @@ export function resourceMetadataUrl(resource: string): string {
 
 // --- The resource: a URL at or under a file's address
 
-export interface ResourcePath {
+interface ResourcePath {
   /** The address's handle. */
   handle: string;
   /** Its decoded segments after the handle: the file's folders and name, then anything under the file. */
@@ -145,11 +144,27 @@ export function underResource(granted: readonly string[], request: readonly stri
   return granted.every((s, i) => s.toLowerCase() === request[i]!.toLowerCase());
 }
 
-/** A git resource (…/<name>.git or under it) is reached as git; anything else as what its client says. */
-export function viaFor(resource: ResourcePath, declared: unknown): Via {
-  if (isVia(declared)) return declared;
-  return resource.segments.some((s) => s.toLowerCase().endsWith(".git")) ? "git" : "mcp";
+/**
+ * How `client` says it reaches files: only appOS's own clients (APPOS_CLIENTS) say. Another client's appos_via counts
+ * for nothing, a record stored before clientFrom dropped it too: a stranger's client can't pose as appOS's CLI or git.
+ */
+export function clientVia(client: ClientInfo): Via | undefined {
+  return Object.hasOwn(APPOS_CLIENTS, client.client_id) ? APPOS_CLIENTS[client.client_id]!.appos_via : undefined;
 }
+
+/**
+ * How the client `clientId` reaches the resource with these path segments, as the app sees it: what one of appOS's own
+ * clients says, else a git resource (…/<name>.git or under it) as git and anything else as mcp. The one rule, for the
+ * consent routes (viaFor) and for a stored grant as it is read (agents.ts).
+ */
+export function grantVia(clientId: string, segments: readonly string[]): Via {
+  const own = Object.hasOwn(APPOS_CLIENTS, clientId) ? APPOS_CLIENTS[clientId]!.appos_via : undefined;
+  if (own) return own;
+  return segments.some((s) => s.toLowerCase().endsWith(".git")) ? "git" : "mcp";
+}
+
+/** How `client` reaches `resource`, as the app sees it (grantVia). */
+export const viaFor = (resource: ResourcePath, client: ClientInfo): Via => grantVia(client.client_id, resource.segments);
 
 // --- Roles
 
@@ -180,7 +195,7 @@ export interface ClientInfo {
    * when it runs, so a loopback redirect URI matches at any port (RFC 8252 §7.3). A web client's match exactly.
    */
   native: boolean;
-  /** appOS's extension: how this client reaches files ("mcp" when absent). */
+  /** How this client reaches files ("mcp" when absent): appOS's own clients only (viaFor). */
   appos_via?: Via;
 }
 
@@ -271,7 +286,7 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export const isLoopback = (u: URL) => u.protocol === "http:" && LOOPBACK.has(u.hostname);
 
 /** A redirect URI a client may register: https, or http on a loopback host; no fragment, no credentials. */
-export function checkRedirectUri(raw: unknown): string | undefined {
+function checkRedirectUri(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.length > 2048) return undefined;
   let u: URL;
   try {
@@ -364,7 +379,6 @@ export function clientFrom(meta: unknown, kind: "cimd" | "dcr", id: string): Cli
     grant_types: grants.filter((g) => g === "authorization_code" || g === "refresh_token"),
     kind,
     native,
-    ...(isVia(m.appos_via) ? { appos_via: m.appos_via } : {}),
   };
 }
 

@@ -9,7 +9,7 @@ import { DurableObject } from "cloudflare:workers";
 import { OAUTH, newUserCode, type ClientInfo } from "./oauth";
 
 /** What a CLI asked for with the device grant, as the page shows it and the grant is made of it. */
-export interface DeviceAsk {
+interface DeviceAsk {
   client: string;
   /** The resource it named: a file's address or a URL under it (not yet looked up: only the person may). */
   resource: string;
@@ -18,7 +18,7 @@ export interface DeviceAsk {
 }
 
 /** The file grant the person made of a device authorization (AppRunner's), for the token endpoint to redeem. */
-export interface DeviceMade {
+interface DeviceMade {
   app: string;
   lw: string;
   grant: string;

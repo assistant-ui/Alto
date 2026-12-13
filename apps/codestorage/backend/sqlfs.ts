@@ -17,6 +17,8 @@
 // object and lists the packs), and asking SQLite each time made every call
 // cost as much as the repository has files.
 
+import { checkNewRef } from "../src/refs";
+
 /** The slice of a Durable Object's SQLite this needs. */
 export interface Sql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
@@ -126,6 +128,7 @@ export class SqlFs {
     const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
     const index = this.index;
     if (index.files.has(path)) this.sql.exec(`DELETE FROM git_parts WHERE path = ?`, path);
+    else checkNewRef(path, { isFile: (p) => index.files.has(p), hasFilesUnder: (p) => index.dirs.has(p) });
     let idx = 0;
     // Each part a view of `bytes`, not a copy: SQLite takes its bytes as the statement runs.
     for (let at = 0; at < bytes.byteLength || idx === 0; at += PART, idx++) {

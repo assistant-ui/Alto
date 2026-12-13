@@ -12,7 +12,7 @@ export const emptyFile = (): SubjectsFile => ({ subjects: [], timeline: [] });
  * Drops backslashes models sometimes leave in front of quotes, escaping them twice ("Song similar to \"Boo Hoo\""):
  * the text is never JSON inside JSON, so a backslash before a quote is never meant.
  */
-export const unescapeQuotes = (text: string) => text.replace(/\\+(["'])/g, "$1");
+const unescapeQuotes = (text: string) => text.replace(/\\+(["'])/g, "$1");
 
 /** The same, for every string in a value: a tool call's input, or a stored file. */
 export function unescapeQuotesIn<T>(value: T): T {

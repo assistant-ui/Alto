@@ -102,7 +102,7 @@ function AccountRow({ account: a, isDefault }: { account: ShellAccount; isDefaul
 }
 
 /** What a host login may do, in words: its actions (AGENT_SCOPES), or the one app an app login is for. */
-export function loginReach(l: Pick<HostLogin, "app" | "scopes">): string {
+function loginReach(l: Pick<HostLogin, "app" | "scopes">): string {
   if (l.scopes?.length) return l.scopes.map((s) => (AGENT_SCOPES as Record<string, string>)[s] ?? s).join("; ");
   return l.app ? `Its app ${l.app.split(":").pop()}` : "Nothing";
 }

@@ -9,8 +9,8 @@
 /** The query parameter: `appos-sig=<expiry, epoch seconds>.<the grant's at, epoch ms>.<HMAC-SHA256, base64url>`. */
 export const SIG_PARAM = "appos-sig";
 /** A URL's lifetime when the app names none, and the most it may ask for. */
-export const SIGNED_URL_DEFAULT_S = 15 * 60;
-export const SIGNED_URL_MAX_S = 60 * 60;
+const SIGNED_URL_DEFAULT_S = 15 * 60;
+const SIGNED_URL_MAX_S = 60 * 60;
 /** How far a signature's expiry may be past the longest lifetime when it is checked: clocks differ a little. */
 const SKEW_S = 60;
 
@@ -66,7 +66,7 @@ const message = (origin: string, app: string, liveWorker: string, path: string, 
   enc.encode(`appos-signed-url/v2\n${origin}\n${app}\n${liveWorker}\n${path}\n${grant}\n${exp}`);
 
 /** Where a signature is good: the deployment's origin, the file's app and LiveWorker id, and a canonical path. */
-export interface SignedTarget {
+interface SignedTarget {
   origin: string;
   app: string;
   liveWorker: string;

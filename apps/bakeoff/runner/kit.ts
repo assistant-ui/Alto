@@ -32,7 +32,7 @@ const KIT_FILES = import.meta.glob(
   { base: "../../../", query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
 /** Each kit file at its path in the kit. */
-export function kitFiles(): Record<string, string> {
+function kitFiles(): Record<string, string> {
   const moves: [RegExp, string][] = [
     [/^\.\/apps\/bakeoff\/runner\/kit\//, ""],
     [/^\.\/apps\/baseline\//, "examples/baseline/"],

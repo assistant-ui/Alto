@@ -21,18 +21,26 @@ terminal through the real bridge, checks the shell answers, and quits.
 
 ## Releases and updates
 
-`pnpm -C apps/desktop release` builds the next build number (the feed's + 1),
-ad-hoc signs it, zips it, and writes `appOS-Desktop-0.0.1-b<N>.zip`,
-`appOS-Desktop.zip` (latest, for first installs) and `latest.json` into
-`~/.appos/desktop-dl`, which the Mac mini serves at
+`pnpm -C apps/desktop release` builds the next build number (the highest feed's + 1),
+ad-hoc signs it, zips it, and writes `appOS-Desktop-0.0.1-b<N>.zip` and
+`latest.unsigned.json` into `~/.appos/desktop-dl`; signing it (below) writes
+`latest.json` and `appOS-Desktop.zip` (latest, for first installs) there.
+The Mac mini serves that folder at
 `https://mac-mini.taile68139.ts.net:10063/`. Flags: `--out=<dir>`,
 `--build=<n>`, `--notes=<text>`, `--install=<path.app>`. The About panel
 shows "0.0.1 (build N)". `pnpm -C apps/desktop icon` rebuilds
 `build/icon.icns` from `build/icon.svg`.
 
+The feed is signed, in a step of its own: `release` builds with no key in its
+environment and writes `latest.unsigned.json`; then `nomos secret run
+APPOS_DESKTOP_RELEASE_KEY -- node apps/desktop/sign-feed.cjs` signs it into
+`latest.json` with the Ed25519 key whose public half `release-key.cjs` pins.
+Only that script sees the key. A build installs only a feed one of
+its pinned keys signed, so the feed's host can't name another zip or hash.
+
 The packaged app checks `latest.json` (`{version, build, url, sha256,
-notes}`) on launch, every 30 minutes, and from "Check for Updates…" in the
-app menu. A newer build is downloaded, checked against its sha256, unzipped
+notes, signature}`) on launch, every 30 minutes, and from "Check for Updates…" in the
+app menu. A signed, newer build is downloaded, checked against its sha256, unzipped
 and un-quarantined; then "Restart Now" swaps the running .app for it and
 relaunches, and "Later" swaps it on quit (a detached `/bin/sh` script waits
 for the app to exit). There is no Developer ID, so no Squirrel. Failures are

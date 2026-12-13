@@ -1,8 +1,10 @@
 // Auto-update without Squirrel (which needs a Developer ID signature we
 // don't have). The feed is a latest.json next to the zip:
-//   { "version": "0.0.1", "build": 12, "url": "appOS-Desktop-0.0.1-b12.zip", "sha256": "…", "notes": "…" }
-// `url` may be relative to the feed. When the feed's build is newer than
-// ours: download the zip, check its sha256, unzip it, strip quarantine, and
+//   { "version": "0.0.1", "build": 12, "url": "appOS-Desktop-0.0.1-b12.zip", "sha256": "…", "notes": "…", "signature": "…" }
+// `url` may be relative to the feed. Only a feed signed by a key this build
+// pins (release-key.cjs) is read, so whoever serves it can't name another
+// zip or hash. When the feed's build is newer than ours: download the zip,
+// check its sha256, unzip it, strip quarantine, and
 // ask to restart. A detached shell script waits for us to quit, swaps the
 // .app bundle we run from for the new one, and (if asked) relaunches it.
 // "Later" swaps on the next quit. Network errors are logged, never shown,
@@ -13,14 +15,16 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { verifyFeed } = require("./release-key.cjs");
 
 const DEFAULT_FEED = "https://mac-mini.taile68139.ts.net:10063/latest.json";
 const INTERVAL_MS = 30 * 60 * 1000;
 
-/** A validated feed, or throws. `url` comes back absolute. */
+/** A validated feed, signed by a pinned release key, or throws. `url` comes back absolute. */
 function parseFeed(text, feedUrl) {
-  const raw = typeof text === "string" ? JSON.parse(text) : text;
+  const raw = JSON.parse(text);
   if (!raw || typeof raw !== "object") throw new Error("feed is not an object");
+  if (!verifyFeed(raw)) throw new Error("feed: not signed by a release key this build trusts");
   const { version, build, url, sha256, notes } = raw;
   if (typeof version !== "string" || !version) throw new Error("feed: bad version");
   if (!Number.isInteger(build) || build < 1) throw new Error("feed: bad build");
@@ -207,4 +211,4 @@ function startUpdater(opts) {
   return { check };
 }
 
-module.exports = { DEFAULT_FEED, parseFeed, isNewer, compareVersions, bundleOf, startUpdater };
+module.exports = { DEFAULT_FEED, startUpdater };

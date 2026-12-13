@@ -16,12 +16,12 @@ export interface WbnResponse {
   length: number;
 }
 
-export interface WbnExchange extends WbnResponse {
+interface WbnExchange extends WbnResponse {
   /** Zero-copy view of the response payload inside the .wbn buffer. */
   body: Uint8Array;
 }
 
-export interface WbnReader {
+interface WbnReader {
   primary?: string;
   responses: WbnExchange[];
   byPath: Map<string, WbnExchange>;

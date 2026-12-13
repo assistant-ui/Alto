@@ -7,8 +7,8 @@ import { loadReview, loadReviews, type ReviewData, type ReviewsData } from "./re
 
 export type Listed = Omit<Blueprint, "text"> & { waiting: number; back: number; reads: number; summary: string };
 export type Summary = Omit<Proposal, "text"> & { title: string; removal?: true; rule?: string };
-export type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string };
-export type Page = {
+type View = { proposal: Proposal; notes: Note[]; conflict: boolean; diff: string; seen: number; since?: string };
+type Page = {
   blueprint: (Omit<Blueprint, "text" | "garden"> & { text?: undefined }) | null;
   id: string;
   version?: number;
@@ -23,7 +23,7 @@ export type Page = {
 
 // Routing.
 
-export type Route =
+type Route =
   | { name: "list" }
   | { name: "blueprint"; id: string; focus?: number }
   | { name: "history"; id: string }
@@ -50,7 +50,7 @@ export function routeOf(loc: Location): Route {
 /** The review bar's open field: a comment, or a rejection's reason. */
 export type Asking = { kind: "comment" | "reject"; text: string };
 /** A constraint you're writing: a new one, or one you change (its id). */
-export type Rule = { id?: number; text: string };
+type Rule = { id?: number; text: string };
 /**
  * A blueprint, the change in front, what waits for you (everywhere, in order), and what's open on screen: the review
  * bar's field, a constraint you're writing, an action on its way (its button shows it, nothing spins), what that

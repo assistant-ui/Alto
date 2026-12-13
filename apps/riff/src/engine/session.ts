@@ -38,10 +38,10 @@ const keepLast = (list: unknown[], max: number) => {
  * Wakes the session later; backed by a Durable Object alarm, so a wake-up survives the object being evicted.
  * `waitUntil` keeps the object alive for background work that no request or alarm is waiting on.
  */
-export type Scheduler = { setAlarm(scheduledTime: number): unknown; waitUntil?(promise: Promise<unknown>): void };
+type Scheduler = { setAlarm(scheduledTime: number): unknown; waitUntil?(promise: Promise<unknown>): void };
 
 /** The owner's daily model spend (see usage-limits.ts). */
-export type Budget = {
+type Budget = {
   /** Null while the owner may run more model calls today, else why not. */
   check(): Promise<string | null>;
   charge(call: ModelCall): void;

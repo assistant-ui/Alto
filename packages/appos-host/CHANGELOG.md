@@ -1,5 +1,19 @@
 # @assistant-ui/appos-host
 
+## 0.0.34
+
+- An AI call that Anthropic's server-side fallback served is priced attempt by attempt, each at its own model, and
+  reported at the model that answered: a fallback that took over mid-answer was priced as the model that declined,
+  and the declined attempts Anthropic bills were left out.
+- Cache reads are priced at each model's own rate: Fable 5.2 and Mythos 5.2 $0.20/MTok, Fable 5.1 and Mythos 5.1
+  $0.25, Opus 5.5 $0.20, Sonnet 5.5 $0.10 (each was priced 2 to 4 times too high). Opus 4 and 4.1 are priced at
+  $15/$75 (they were priced at $5/$25).
+
+## 0.0.33
+
+- An AI call's finish part carries the cost its limit is charged (providerMetadata.appos.costUsd): a call cut off
+  upstream reported $0 though it was charged.
+
 ## 0.0.32
 
 - The built-in permission dialog shows the app's name as appOS's own questions do: on one line, at most 40

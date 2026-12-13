@@ -1,10 +1,10 @@
 // pnpm -C apps/desktop release: build the app with the next build number, ad-hoc
-// sign it, zip it, and publish it to the update feed directory:
+// sign it, zip it, and stage it in the update feed directory:
 //   <out>/appOS-Desktop-<version>-b<build>.zip   this build
-//   <out>/appOS-Desktop.zip                      the latest (first installs)
-//   <out>/latest.json                            the feed (written last)
+//   <out>/latest.unsigned.json                   the feed, unsigned (written last): sign-feed.cjs signs it into
+//                                                latest.json, the one the updater reads, in a step of its own
 // Flags: --out=<dir> (default ~/.appos/desktop-dl, or APPOS_DESKTOP_DL),
-// --build=<n> (default: the feed's build + 1), --notes=<text>,
+// --build=<n> (default: the highest build of latest.json and an unsigned one staged, + 1), --notes=<text>,
 // --install=<path.app> (also copy the built app there).
 const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
@@ -17,16 +17,23 @@ const out = path.resolve(arg("out") ?? process.env.APPOS_DESKTOP_DL ?? path.join
 const pkg = require("./package.json");
 const version = pkg.version;
 
+// An unsigned feed staged and never signed counts too, so a build number is never handed out twice.
 function feedBuild() {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(out, "latest.json"), "utf8")).build | 0;
-  } catch {
-    return 0;
-  }
+  const of = (file) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(out, file), "utf8")).build | 0;
+    } catch {
+      return 0;
+    }
+  };
+  return Math.max(of("latest.json"), of("latest.unsigned.json"));
 }
 const build = arg("build") ? Number(arg("build")) : feedBuild() + 1;
 if (!Number.isInteger(build) || build < 1) throw new Error(`bad build ${build}`);
 const notes = arg("notes") ?? `appOS Desktop ${version} (build ${build})`;
+// The build never holds the release key: electron-builder and every command here inherit this environment.
+// sign-feed.cjs signs the feed afterwards, alone with the key.
+if (process.env.APPOS_DESKTOP_RELEASE_KEY) throw new Error("Build without APPOS_DESKTOP_RELEASE_KEY: only sign-feed.cjs reads the key.");
 
 const sh = (cmd, args) => execFileSync(cmd, args, { cwd: __dirname, stdio: "inherit" });
 
@@ -53,9 +60,9 @@ const put = (src, dest) => {
   fs.renameSync(`${dest}.tmp`, dest);
 };
 put(zip, path.join(out, name));
-put(zip, path.join(out, "appOS-Desktop.zip"));
-fs.writeFileSync(path.join(tmp, "latest.json"), `${JSON.stringify({ version, build, url: name, sha256, notes }, null, 2)}\n`);
-put(path.join(tmp, "latest.json"), path.join(out, "latest.json"));
+const feed = { version, build, url: name, sha256, notes };
+fs.writeFileSync(path.join(tmp, "latest.unsigned.json"), `${JSON.stringify(feed, null, 2)}\n`);
+put(path.join(tmp, "latest.unsigned.json"), path.join(out, "latest.unsigned.json"));
 // Keep the last three versioned zips.
 const old = fs
   .readdirSync(out)
@@ -69,4 +76,4 @@ if (install) {
   sh("ditto", [app, install]);
   console.log(`installed ${install}`);
 }
-console.log(`published ${name} (sha256 ${sha256})`);
+console.log(`built ${name} (sha256 ${sha256}); now sign the feed: nomos secret run APPOS_DESKTOP_RELEASE_KEY -- node apps/desktop/sign-feed.cjs`);

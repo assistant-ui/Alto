@@ -8,12 +8,12 @@
 // What an app's own code answers early is the app's: its body is left as the app left it.
 
 /** The most of a refused body read and dropped: the Workers runtime's own request limit. */
-export const DRAIN_BYTES = 100 * 1024 * 1024;
+const DRAIN_BYTES = 100 * 1024 * 1024;
 /** The longest a refused body may take to come in full. */
-export const DRAIN_MS = 10_000;
+const DRAIN_MS = 10_000;
 
 /** Reads `reader` to its end and drops what it reads; cancels it once `seen` passes DRAIN_BYTES, or at DRAIN_MS. */
-export async function drainReader(reader: ReadableStreamDefaultReader<Uint8Array>, seen = 0): Promise<void> {
+async function drainReader(reader: ReadableStreamDefaultReader<Uint8Array>, seen = 0): Promise<void> {
   const deadline = Date.now() + DRAIN_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -35,7 +35,7 @@ export async function drainReader(reader: ReadableStreamDefaultReader<Uint8Array
 }
 
 /** A request's body nothing took (it was answered before its body was looked at), read to its end first. */
-export async function drainRequest(request: Request): Promise<void> {
+async function drainRequest(request: Request): Promise<void> {
   let reader: ReadableStreamDefaultReader<Uint8Array>;
   try {
     const body = request.body;

@@ -6,7 +6,7 @@ import { readWbn } from "./swbn/wbn.ts";
 // Packs a set of files into a Web Bundle. Shared by the browser (dev apps,
 // promote) and the dev relay.
 
-export const MIME: Record<string, string> = {
+const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -37,13 +37,13 @@ export const MIME: Record<string, string> = {
   ".rsc": "text/x-component",
 };
 
-export function mimeFor(path: string): string {
+function mimeFor(path: string): string {
   const dot = path.lastIndexOf(".");
   const ext = dot > path.lastIndexOf("/") ? path.slice(dot).toLowerCase() : "";
   return MIME[ext] ?? "application/octet-stream";
 }
 
-export interface PackFile {
+interface PackFile {
   /** URL path inside the bundle, e.g. "/index.html". */
   path: string;
   body: Uint8Array | string;

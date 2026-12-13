@@ -19,7 +19,7 @@
 // A resource is a file's address (or a URL under it), or a person's workspace, <handle> or <handle>/mcp
 // (workers/cloud/workspace.ts): its grants live in that person's Workspace rather than on a file's runner, and its tokens are
 // workspace tokens (WORKSPACE_TOKEN_TYPE). Only the workspace's own person may allow an agent there.
-import { liveWorkerId, parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
+import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import {
   APPOS_CLIENTS,
   DEVICE_GRANT,
@@ -43,6 +43,7 @@ import {
   redirectWith,
   resourceMetadata,
   serverMetadata,
+  clientVia,
   viaFor,
   type ClientInfo,
   type ClientKind,
@@ -64,7 +65,7 @@ import {
   type VerifyingKey,
 } from "./token";
 
-export interface OAuthDeps {
+interface OAuthDeps {
   /** The issuer: the dashboard's origin (the first shell origin). */
   origin: string;
   exports: any;
@@ -154,7 +155,7 @@ export async function oauthRoute(request: Request, path: string, deps: OAuthDeps
     }
     const ip = ipKey(request.headers.get("x-appos-client-ip") ?? "unknown");
     if (!(await exports.OAuthClients.getByName("dcr").register(info, ip))) return oauthError("too_many_requests", "Too many registrations from here; try again in an hour.", 429);
-    deps.log("oauth-register", { via: info.appos_via ?? null });
+    deps.log("oauth-register", {});
     return ok(
       {
         client_id: info.client_id,
@@ -166,7 +167,6 @@ export async function oauthRoute(request: Request, path: string, deps: OAuthDeps
         token_endpoint_auth_method: "none",
         ...(info.client_uri ? { client_uri: info.client_uri } : {}),
         ...(info.logo_uri ? { logo_uri: info.logo_uri } : {}),
-        ...(info.appos_via ? { appos_via: info.appos_via } : {}),
       },
       201,
       cors,
@@ -294,7 +294,7 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
   const found = await fileFor(resource, person.sub, exports);
   if (!found) return back("invalid_target", `Nothing at ${resource.url} is shared with you.`);
   const { hit, role } = found;
-  const via = viaFor(resource, client.appos_via);
+  const via = viaFor(resource, client);
   const { signing } = await deps.keys();
   const { token: request } = await signPlatformJwt(
     signing,
@@ -368,14 +368,11 @@ async function deviceAuthorization(request: Request, deps: OAuthDeps): Promise<R
   const { origin, exports } = deps;
   const f = await form(request);
   if (!f) return oauthError("invalid_request", "Send a form (application/x-www-form-urlencoded), each parameter once.");
-  let client: ClientInfo;
-  try {
-    client = await clientOf(f.get("client_id"), deps);
-  } catch (e) {
-    if (e instanceof OAuthError) return oauthError(e.error, e.message, e.error === "invalid_client" ? 401 : 400);
-    throw e;
-  }
-  if (!takesDeviceGrant(client)) return oauthError("unauthorized_client", "This client doesn't use the device grant.");
+  // Only appOS's own clients can take the device grant (a registered or URL client never does), so the lookup goes no
+  // further: no fetch of a client's document, no row, for a request that would be refused anyway.
+  const id = f.get("client_id") ?? "";
+  const client: ClientInfo | undefined = Object.hasOwn(APPOS_CLIENTS, id) ? APPOS_CLIENTS[id] : undefined;
+  if (!client || !takesDeviceGrant(client)) return oauthError("unauthorized_client", "This client doesn't use the device grant.");
   const resource = parseResource(f.get("resource"), origin);
   if (!resource) return oauthError("invalid_target", "Name the file as resource: its address on appOS (https://…/<handle>/<folders>/<name>), or a URL under it.");
   const deviceCode = `dc.${newSecret()}`;
@@ -419,7 +416,7 @@ async function deviceRequest(body: Record<string, unknown> | null, person: { sub
   const found = resource && (await fileFor(resource, person.sub, exports));
   if (!resource || !found) return pageError("invalid_target", `Nothing at ${waiting.ask.resource} is shared with you.`);
   const { hit, role } = found;
-  const via = viaFor(resource, client.appos_via);
+  const via = viaFor(resource, client);
   const { signing } = await deps.keys();
   const { token: request } = await signPlatformJwt(
     signing,
@@ -491,8 +488,8 @@ async function authorizeWorkspace(
   const { client, person } = r;
   const owner: string | null = await deps.exports.Directory.getByName("all").userOf(resource.handle);
   if (owner !== person.sub) return r.back("invalid_target", `Nothing at ${resource.url} is shared with you.`);
-  if (client.appos_via === "git") return r.back("invalid_target", "git reaches one repository, not a workspace.");
-  const via: Via = client.appos_via ?? "mcp";
+  const via: Via = clientVia(client) ?? "mcp";
+  if (via === "git") return r.back("invalid_target", "git reaches one repository, not a workspace.");
   const { signing } = await deps.keys();
   const { token: request } = await signPlatformJwt(
     signing,
@@ -761,4 +758,3 @@ async function revoke(request: Request, deps: OAuthDeps): Promise<Response> {
   return new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
 }
 
-export { liveWorkerId };

@@ -21,9 +21,9 @@ import { converters, emptySummary, modelsOf, usageOf, type FileSummary } from "a
 import { decompress } from "fzstd";
 
 /** The most raw bytes one frame may hold: the CLI's frames are at most 8 MB, so a frame's summary fits in one call. */
-export const MAX_FRAME_RAW = 16 * 1024 * 1024;
+const MAX_FRAME_RAW = 16 * 1024 * 1024;
 /** A path in an agent's store: what a converter knows a session's files by. */
-export const MAX_PATH = 512;
+const MAX_PATH = 512;
 /** The raw bytes the row keeps of a file's end. */
 const TAIL = 4096;
 /** The longest unfinished line kept between frames; a longer one (an image) is left out of the summary. */
@@ -64,7 +64,7 @@ export interface Session {
 }
 
 /** A file as the CLI asks after it: how much is held, and a hash of its last raw bytes. */
-export interface Held {
+interface Held {
   agent: string;
   path: string;
   size: number;
@@ -101,7 +101,7 @@ const concat = (a: Uint8Array, b: Uint8Array) => {
 };
 
 /** The content size a zstd frame's header declares, or undefined (not a frame, or one that doesn't say). */
-export function frameSize(frame: Uint8Array): number | undefined {
+function frameSize(frame: Uint8Array): number | undefined {
   if (frame.length < 6 || frame[0] !== 0x28 || frame[1] !== 0xb5 || frame[2] !== 0x2f || frame[3] !== 0xfd) return undefined;
   const fhd = frame[4]!;
   const fcsFlag = fhd >> 6;
@@ -168,7 +168,8 @@ export class Store {
    * Answers the raw size held after it. Refuses (Refusal) a frame at the wrong offset with what is held, a path no
    * converter knows, and a frame that isn't one or holds too much.
    */
-  async append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array, now = Date.now()): Promise<{ size: number }> {
+  async append(blobs: Blobs, input: { machine: unknown; agent: unknown; path: unknown; offset: unknown }, frame: Uint8Array): Promise<{ size: number }> {
+    const now = Date.now();
     const { machine, agent, path } = input;
     const offset = Number(input.offset);
     if (typeof machine !== "string" || !MACHINE.test(machine)) throw new Refusal("bad-machine", "A machine is 1 to 64 letters, digits, dots, dashes or underscores.", 400);

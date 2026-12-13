@@ -4,7 +4,6 @@
 // keeps its origin and its data.
 import { KEYS, req, store } from "./db";
 import { didKeyFor } from "./swbn/identity";
-import { ownBuild, withBuild } from "./pack";
 import { signBundle, webCryptoSigner, type Signer } from "./swbn/integrity";
 import { MAX_BUILD } from "./swbn/release";
 
@@ -22,7 +21,7 @@ interface StoredKey {
  * an OperationError (3 of 400 in a probe), so an unsigned app dropped there sometimes didn't install: "The operation
  * failed for an operation-specific reason". Nothing holds a key that wasn't made, so another try is as good.
  */
-export async function newEd25519Pair(
+async function newEd25519Pair(
   generate = () => crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]),
 ): Promise<CryptoKeyPair> {
   for (let tries = 1; ; tries++) {
@@ -44,7 +43,7 @@ export async function createSigningKey(): Promise<string> {
   return did;
 }
 
-export async function getSigner(did: string): Promise<Signer | undefined> {
+async function getSigner(did: string): Promise<Signer | undefined> {
   const record = (await req((await store("readonly", KEYS)).get(did))) as StoredKey | undefined;
   return record && webCryptoSigner(record.privateKey, record.publicRaw);
 }
@@ -55,7 +54,7 @@ export async function hasKey(did: string): Promise<boolean> {
 }
 
 /** Signs a .wbn (or re-signs a .swbn's contents) as the key's did:key. */
-export async function signWithKey(bytes: Uint8Array, did: string): Promise<Uint8Array> {
+async function signWithKey(bytes: Uint8Array, did: string): Promise<Uint8Array> {
   const signer = await getSigner(did);
   if (!signer) throw new Error("The signing key for this app is not on this device.");
   return signBundle(bytes, did, [signer]);
@@ -87,6 +86,7 @@ async function nextBuild(did: string, own: number | undefined): Promise<number> 
  * this can't rewrite (no manifest, or not packed by appOS's packer) is signed as it is.
  */
 export async function signBuild(bytes: Uint8Array, did: string): Promise<Uint8Array> {
+  const { ownBuild, withBuild } = await import("./pack");
   if (!withBuild(bytes, 1)) return signWithKey(bytes, did);
   return signWithKey(withBuild(bytes, await nextBuild(did, ownBuild(bytes)))!, did);
 }

@@ -15,22 +15,22 @@
 // Embedding, image and the other model kinds answer not_found.
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { sanitizeAiOptions } from "../../packages/appos-host/src/ai-call";
-import { callMeter, costMicros, type AiUsage } from "../dashboard/src/lib/ai-spend";
+import { callMeter } from "../dashboard/src/lib/ai-spend";
 import { readRequestCapped } from "./bodies";
 
 /** The host @ai-sdk/gateway calls by default (https://ai-gateway.vercel.sh/v4/ai). */
-export const VERCEL_GATEWAY_HOST = "ai-gateway.vercel.sh";
+const VERCEL_GATEWAY_HOST = "ai-gateway.vercel.sh";
 /**
  * The AI_GATEWAY_API_KEY appOS gives an app's server. It names no account:
  * the gateway binding already knows the app, so it is not a secret.
  */
 export const APPOS_GATEWAY_KEY = "appos";
-export const DEFAULT_MODEL = "claude-haiku-5-5";
-export const MAX_OUTPUT_TOKENS = 4096;
+const DEFAULT_MODEL = "claude-haiku-5-5";
+const MAX_OUTPUT_TOKENS = 4096;
 const MAX_BODY = 4 * 1024 * 1024;
 
 /** "anthropic/claude-…" picks that Claude model (dots as dashes); any other id is a hint for the default. */
-export function modelFor(id: string | null): string {
+function modelFor(id: string | null): string {
   const m = /^anthropic\/(claude-[a-z0-9.-]{1,60})$/.exec(id ?? "");
   return m ? m[1].replace(/\./g, "-") : DEFAULT_MODEL;
 }
@@ -73,18 +73,16 @@ export interface CallBudget {
    * Runs once the request parses: the provider key to call with, the call holding `held` micro-dollars against the
    * app's limit till it ends (callMeter's held), or why not.
    */
-  authorize(model: string, held: number): Promise<{ apiKey: string } | Refusal>;
+  authorize(held: number): Promise<{ apiKey: string } | Refusal>;
   /** Once an authorized call ends, however it ends: what it cost in micro-dollars (workers/dashboard/src/lib/ai-spend.ts). */
   end(micros: number): Promise<void>;
 }
 
-export type GatewayOptions = CallBudget;
-
-export const refusalResponse = (r: Refusal) =>
+const refusalResponse = (r: Refusal) =>
   Response.json({ error: { message: r.message, type: r.type, code: r.code } }, { status: r.status, headers: { "cache-control": "no-store" } });
 
 /** Answers one request to the gateway protocol. */
-export async function gatewayResponse(request: Request, opts: GatewayOptions): Promise<Response> {
+export async function gatewayResponse(request: Request, opts: CallBudget): Promise<Response> {
   const url = new URL(request.url);
   if (!/^\/v\d+\/ai\/language-model$/.test(url.pathname)) {
     return gatewayError(404, "not_found", `appOS's AI gateway serves language models only, not ${url.pathname}.`);
@@ -112,7 +110,7 @@ export async function gatewayResponse(request: Request, opts: GatewayOptions): P
  */
 export async function modelCall(
   call: { modelId: string | null; streaming: boolean; options: unknown; signal?: AbortSignal },
-  budget: GatewayOptions,
+  budget: CallBudget,
 ): Promise<Response> {
   let options: Record<string, unknown>;
   try {
@@ -124,7 +122,7 @@ export async function modelCall(
   const asked = Number(options.maxOutputTokens);
   options.maxOutputTokens = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS;
   const meter = callMeter(options);
-  const auth = await budget.authorize(modelId, meter.held(modelId));
+  const auth = await budget.authorize(meter.held(modelId));
   if (!("apiKey" in auth)) return refusalResponse(auth);
   // Charged once, however the call ends: its usage, or for one stopped or cut off, what it sent and streamed (the
   // provider bills those either way). Nothing for a call the provider refused before answering.
@@ -139,8 +137,12 @@ export async function modelCall(
   const opts = { ...options, abortSignal: call.signal } as Parameters<typeof model.doStream>[0];
   try {
     if (!call.streaming) {
-      const { content, finishReason, usage, providerMetadata, warnings } = await model.doGenerate(opts);
-      await end(costMicros(modelId, usage as AiUsage));
+      const { content, finishReason, usage, providerMetadata, warnings, response } = await model.doGenerate(opts);
+      // Priced by the meter as a stream is: at the model that answered, a fallback's attempt by attempt.
+      if (response?.modelId) meter.part({ type: "response-metadata", modelId: response.modelId });
+      for (const part of content) if (part.type === "custom") meter.part(part);
+      meter.part({ type: "finish", usage, providerMetadata });
+      await end(meter.cost(modelId));
       return Response.json({ content, finishReason, usage, providerMetadata, warnings }, { headers: { "cache-control": "no-store" } });
     }
     const { stream } = await model.doStream(opts);

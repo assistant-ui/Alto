@@ -171,7 +171,7 @@ export async function removeConnection(id: string, app?: string): Promise<boolea
 // --- Adding a custom connection: appOS's own dialog (ConnectionDialog in src/components/PermissionPrompts.tsx).
 
 /** What a custom connection is added for: the app, and the file whose LiveWorker is to use it, if one. */
-export interface AddTarget {
+interface AddTarget {
   app: string;
   liveWorker?: string;
   url: string;

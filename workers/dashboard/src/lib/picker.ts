@@ -86,7 +86,7 @@ export function classesOf(app: InstalledApp): string[] {
 }
 
 /** Throws unless `kind` is one of the app's LiveWorker classes (none given: fine). */
-export function checkKind(app: InstalledApp, kind: string | undefined) {
+function checkKind(app: InstalledApp, kind: string | undefined) {
   if (kind !== undefined && !classesOf(app).includes(kind)) throw new CloudError("bad-request", `${app.name} has no kind of file named ${kind}.`);
 }
 
@@ -116,7 +116,7 @@ export async function pickTitles(app: InstalledApp, ids: string[], got: (id: str
  * app's files on every host (`files`). So a home app's home file can be on the host the user picks in New, and Home
  * and Apps find it there once the default host has none.
  */
-export function marksHome(app: Pick<InstalledApp, "home">, classes: readonly string[], cls: string, host: string, files: readonly LiveWorkerEntry[]): boolean {
+function marksHome(app: Pick<InstalledApp, "home">, classes: readonly string[], cls: string, host: string, files: readonly LiveWorkerEntry[]): boolean {
   return !!app.home && cls === classes[0] && !files.some((f) => f.home && parseLiveWorkerId(f.id)?.host === host);
 }
 
@@ -201,7 +201,7 @@ export async function createAnyFile(at: { host: string; folder: string }): Promi
 }
 
 /** The name typed in New as the file's title on this device, so the app sees it (appos.liveFile()); none when it is the app's own. */
-export const titled = (app: Pick<InstalledApp, "name">, name?: string): { title?: string } => (name && name !== app.name ? { title: name } : {});
+const titled = (app: Pick<InstalledApp, "name">, name?: string): { title?: string } => (name && name !== app.name ? { title: name } : {});
 
 /**
  * The New dialog for `app` (appos.files.create(), appos.newLiveFile()): the file the user made there, now a file on
@@ -233,7 +233,7 @@ export async function pickFiles(app: InstalledApp, { multiple = false, kind }: {
 }
 
 /** A workspace: a file on this device naming several LiveWorkers of the app; the same set reuses the one there is. */
-export async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorkers: string[]): Promise<LiveFile> {
+async function saveWorkspace(app: Pick<InstalledApp, "id" | "bundleId" | "name">, liveWorkers: string[]): Promise<LiveFile> {
   const key = [...liveWorkers].sort().join(" ");
   const had = (await liveFilesOf(app.id)).find((g) => g.actors && [...g.actors].sort().join(" ") === key);
   return had ?? createLiveFile(app, { kind: "cloud", actors: liveWorkers, from: "new", title: `${app.name} workspace` });

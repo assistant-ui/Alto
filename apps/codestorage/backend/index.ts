@@ -27,7 +27,7 @@
 import "../src/buffer";
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { canWrite } from "appos-statewire/server";
-import { leanCommit, MovedError, OBJECT_MAX, OID, Repo as GitRepo, type Author, type Changes } from "../src/git";
+import { leanCommit, MovedError, OBJECT_MAX, OID, RefClash, Repo as GitRepo, type Author, type Changes } from "../src/git";
 import { unframeFiles } from "../src/batch";
 import { sqlAnswers } from "./answers";
 import { BadGzip, BodyTooLarge, BodyTooSlow, GIT_PUSH_MAX, NoPlaceForBody, perSecond, readBody, readHead, type Deadline } from "./body";
@@ -286,6 +286,7 @@ export class Repo extends DurableObject<Env> {
         return await this.#api(request, url, path.slice(4), caller as Caller & { user: string });
       } catch (e) {
         if (e instanceof MovedError) return error(409, "moved", e.message);
+        if (e instanceof RefClash) return error(409, "ref-clash", e.message);
         if (e instanceof BodyTooLarge || e instanceof TooBigToRead) return error(413, "too-big", e.message);
         if (e instanceof ReadTooMuch) return error(413, "too-much", e.message);
         if (e instanceof NoTurn) return busy();

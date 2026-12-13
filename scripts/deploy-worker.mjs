@@ -11,6 +11,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
+import { readJsonc } from "./jsonc.mjs";
 
 const configPath = process.argv[2];
 if (!configPath) throw new Error("usage: deploy-worker.mjs <wrangler config>");
@@ -27,36 +28,13 @@ const wranglerAsync = (args) =>
       .on("exit", (code) => (code === 0 ? done() : process.exit(code ?? 1))),
   );
 
-/**
- * The config's top level, read as JSONC (comments, trailing commas) without importing wrangler, which costs seconds
- * on a cold runner. Only name, account_id and assets.directory are read; the deploy itself is still wrangler's.
- */
-function readJsonc(text) {
-  let out = "";
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '"') {
-      const start = i;
-      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
-      out += text.slice(start, i + 1);
-    } else if (c === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
-      out += "\n";
-    } else if (c === "/" && text[i + 1] === "*") {
-      i = text.indexOf("*/", i + 2) + 1;
-      if (i === 0) throw new Error(`${configPath}: an unclosed /* comment`);
-    } else out += c;
-  }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
-}
-
 const files = (dir) =>
   readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => join(e.parentPath, e.name))
     .sort();
 
-const rawConfig = readJsonc(readFileSync(configPath, "utf8"));
+const rawConfig = readJsonc(readFileSync(configPath, "utf8"), configPath);
 const hash = createHash("sha256");
 const add = (label, data) => hash.update(`${label}\0${data.length}\0`).update(data);
 add("wrangler", createRequire(import.meta.url)("wrangler/package.json").version);

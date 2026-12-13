@@ -48,7 +48,7 @@ export class PackError extends Error {}
 export type ObjectType = "commit" | "tree" | "blob" | "tag";
 
 /** An object's type and bytes. */
-export type Base = { type: ObjectType; bytes: Uint8Array };
+type Base = { type: ObjectType; bytes: Uint8Array };
 
 const MB = 1024 * 1024;
 
@@ -61,7 +61,7 @@ const MB = 1024 * 1024;
  * histories (27 of them, six repositories, 3.5k to 37k objects each) counted at most 1.0 GB and took at most 0.9 s.
  * (APPOS_PACK_MEMORY=pack:<file> times a pack.)
  */
-export const PACK_BUDGET = 2048 * MB;
+const PACK_BUDGET = 2048 * MB;
 
 /**
  * What one object costs besides its bytes, counted each time it is taken in, made or looked for. In workerd a pack of
@@ -89,7 +89,7 @@ export const BLOCK_COST = 4 * 1024;
  * The deepest a chain of deltas may be: git's own (pack.depth), which pack-objects keeps to even for deltas it reuses,
  * so git never sends deeper. Reading an object at the end of a chain makes each object up it.
  */
-export const DEPTH_MAX = 50;
+const DEPTH_MAX = 50;
 
 /** What a byte costs to deflate (fflate: about 90 MB/s of random data): a fetch's pack, made of objects (backend/fetch.ts). */
 export const DEFLATE_COST = 32;
@@ -434,7 +434,7 @@ function applyDelta(delta: Uint8Array, base: Uint8Array, max: number, buffer: (s
 }
 
 /** A stored pack entry's header: its kind (a whole object's type 1–4, OFS_DELTA or REF_DELTA), the size it gives, an ofs-delta's distance back to its base, a ref-delta's base id (at `ref`), and where its zlib data starts. */
-export interface EntryHead {
+interface EntryHead {
   kind: number;
   size: number;
   back: number;

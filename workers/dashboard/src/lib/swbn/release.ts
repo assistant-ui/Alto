@@ -27,7 +27,7 @@ export interface Release {
 /** Largest build number accepted (fits every store and header). */
 export const MAX_BUILD = 2 ** 31 - 1;
 /** Longest display version accepted. */
-export const MAX_VERSION_LENGTH = 64;
+const MAX_VERSION_LENGTH = 64;
 
 /** "1.2.3" -> [1, 2, 3]. Undefined if it is not 1–4 dot-separated integers. */
 export function parseVersion(v: string): number[] | undefined {
@@ -36,7 +36,7 @@ export function parseVersion(v: string): number[] | undefined {
 }
 
 /** Compares versions; missing parts are 0 ("1" == "1.0"). */
-export function compareVersions(a: number[], b: number[]): number {
+function compareVersions(a: number[], b: number[]): number {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const d = (a[i] ?? 0) - (b[i] ?? 0);
     if (d) return Math.sign(d);

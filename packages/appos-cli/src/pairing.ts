@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/pairing.ts at aa5bfb454d379ebe66a8223060b6eff14f273153: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/pairing.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Pairing the owner's devices with this machine (AUI-465, AUI-738): `board pair <code>`, `board attach <url> --pair
  * <code>`, `board devices [remove <code>]`. A device's page registers its public key on the board (`device.register`)
@@ -66,6 +66,14 @@ export type Found = { code: string; key: string; name: string; at?: string; boar
  * and root would run what they put there.
  */
 export type RootCommand = { run: string } | { why: string };
+
+let ownerHere = 0;
+/**
+ * The tests' own uid, counted as root's for the files a printed command runs (`owner` below), in their process (as
+ * setPairedKeys): the CLI's commands end to end print the line for a harness-launcher a test made. Nothing outside a
+ * process can set it; everywhere else only root's files count.
+ */
+export const setRootOwner = (uid: number) => void (ownerHere = uid);
 
 /** A word as a shell reads it back: bare when it is plain, else single-quoted. */
 const shellWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
@@ -149,20 +157,20 @@ function asRoot(name: string, args: readonly string[], env: NodeJS.ProcessEnv, o
 export const commandText = (c: RootCommand) => ("run" in c ? `  ${c.run}` : c.why);
 
 /** The command that pairs a device on this machine: harness-launcher's, with sudo. */
-export const pairCommand = (d: Pick<Found, "code" | "key" | "name">, env: NodeJS.ProcessEnv = process.env, owner = 0) =>
+export const pairCommand = (d: Pick<Found, "code" | "key" | "name">, env: NodeJS.ProcessEnv = process.env, owner = ownerHere) =>
   asRoot("harness-launcher", ["run", "pair", d.code, "--key", d.key, "--name", d.name], env, owner);
 /**
  * The command that unpairs one, from the list it is paired in (`file`, the one this machine trusts): harness-launcher's
  * own, or for harnessd's list, harnessd's own unpair where harnessd is installed, else root's node taking the key out of
  * that file (the file stays, so the check stays on).
  */
-export function unpairCommand(code: string, file = pairedFile(), env: NodeJS.ProcessEnv = process.env, owner = 0): RootCommand {
+export function unpairCommand(code: string, file = pairedFile(), env: NodeJS.ProcessEnv = process.env, owner = ownerHere): RootCommand {
   if (file !== HARNESSD_PAIRED_KEYS) return asRoot("harness-launcher", ["run", "unpair", code], env, owner);
   if (onPath("harnessd", env.PATH)) return asRoot("harnessd", ["unpair", code], env, owner);
   return takeOutCommand(code, file, env, owner);
 }
 /** Root's node taking the key with `code` out of the list in `file`, harnessd's format (and harness-launcher's). */
-export function takeOutCommand(code: string, file: string, env: NodeJS.ProcessEnv = process.env, owner = 0): RootCommand {
+export function takeOutCommand(code: string, file: string, env: NodeJS.ProcessEnv = process.env, owner = ownerHere): RootCommand {
   const found = nodeOf(env.PATH, owner);
   const node = rootOnly(found ? [found] : "node isn't on your PATH here", owner);
   if (typeof node === "string") return { why: `This CLI prints no command that unpairs ${code} (kid ${code.replace(/-/g, "")}, in ${file}): ${node}. Install node owned by root in folders only root can write to (not under your home or Homebrew's), then run this again and it prints the command.` };

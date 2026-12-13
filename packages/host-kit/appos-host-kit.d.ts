@@ -395,7 +395,7 @@ export declare const RELAY_LIMITS: { readonly bodyBytes: number; readonly waitin
 export declare function relayClient(options: { cloud: string; token: () => Promise<string | null>; fetch?: typeof fetch }): {
   /** A new relay: `url` is what env.appos.webhookUrl() answers. */
   register(): Promise<{ id: string; url: string; pull: string }>;
-  once(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, waitS?: number): Promise<number>;
+  once(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, waitS?: number, signal?: AbortSignal): Promise<number>;
   run(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, signal?: AbortSignal): Promise<void>;
   remove(relay: { id: string }): Promise<void>;
 };

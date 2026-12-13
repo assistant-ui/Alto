@@ -36,8 +36,8 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
     if (!token) throw new Error("The host isn't signed in to the cloud.");
     return doFetch(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${token}` } });
   };
-  const once = async (relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, waitS: number = RELAY_LIMITS.waitS): Promise<number> => {
-    const res = await call(`${relay.pull}?wait=${waitS}`);
+  const once = async (relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, waitS: number = RELAY_LIMITS.waitS, signal?: AbortSignal): Promise<number> => {
+    const res = await call(`${relay.pull}?wait=${waitS}`, { signal });
     if (!res.ok) throw new Error(`The relay answered ${res.status}.`);
     const { deliveries } = (await res.json()) as { deliveries: { seq: number; at: number; headers: [string, string][]; body: string }[] };
     let handled = 0;
@@ -50,7 +50,9 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
       }
     } finally {
       if (upTo !== undefined) {
-        await call(relay.pull.replace(/\/pull$/, "/ack"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ upTo }) });
+        const ack = await call(relay.pull.replace(/\/pull$/, "/ack"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ upTo }) });
+        // Not acknowledged: they come again (at least once), and the next round backs off.
+        if (!ack.ok) throw new Error(`The relay refused the acknowledgement (${ack.status}).`);
       }
     }
     return handled;
@@ -64,15 +66,24 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
     },
     /** One round: waits for deliveries, hands each over in order, acknowledges what was handled. Returns how many. */
     once,
-    /** Pulls until `signal` aborts, backing off after an error. */
+    /** Pulls until `signal` aborts (the pull in flight and a backoff end with it), backing off after an error. */
     async run(relay: { pull: string }, onDelivery: (d: RelayDelivery) => Promise<unknown>, signal?: AbortSignal): Promise<void> {
       let wait = 1000;
       while (!signal?.aborted) {
         try {
-          await once(relay, onDelivery);
+          await once(relay, onDelivery, RELAY_LIMITS.waitS, signal);
           wait = 1000;
         } catch {
-          await new Promise((r) => setTimeout(r, wait));
+          if (signal?.aborted) return;
+          await new Promise<void>((r) => {
+            const done = () => {
+              clearTimeout(timer);
+              signal?.removeEventListener("abort", done);
+              r();
+            };
+            const timer = setTimeout(done, wait);
+            signal?.addEventListener("abort", done);
+          });
           wait = Math.min(wait * 2, 60_000);
         }
       }

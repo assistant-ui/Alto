@@ -4,37 +4,42 @@
 // with it. No imports, so the cloud worker and the page share it as is.
 
 /** US dollars per million tokens. */
-export interface ModelPrice {
+interface ModelPrice {
   input: number;
   output: number;
   cacheRead: number;
   cacheWrite: number;
 }
 
-const price = (input: number, output: number): ModelPrice => ({
+const price = (input: number, output: number, cacheRead = input / 10): ModelPrice => ({
   input,
   output,
-  // Anthropic's cache rates: reads at a tenth of input, 5-minute writes at 1.25x.
-  cacheRead: input / 10,
+  // Anthropic's cache rates: reads at a tenth of input unless the model's own rate is given (0.025x on Fable and
+  // Mythos 5.1 and 5.2, 0.05x on Opus and Sonnet 5.5), 5-minute writes at 1.25x.
+  cacheRead,
   cacheWrite: input * 1.25,
 });
 
 /**
- * Anthropic's list prices (platform.claude.com pricing, November 2026). A
+ * Anthropic's list prices (platform.claude.com/docs/en/about-claude/pricing, read December 13, 2026). A
  * model id matches the longest key it starts with, so dated or suffixed ids
  * price as their family. Haiku 5.5 prompts over 100K tokens cost 5x; calls
  * here are capped well below that in practice, so it is not modeled.
  */
 export const AI_PRICES: Record<string, ModelPrice> = {
-  "claude-fable-5-2": price(8, 40),
-  "claude-fable-5-1": price(10, 50),
+  "claude-fable-5-2": price(8, 40, 0.2),
+  "claude-fable-5-1": price(10, 50, 0.25),
   "claude-fable-5": price(10, 50),
-  "claude-mythos-5-2": price(8, 40),
-  "claude-mythos-5-1": price(10, 50),
-  "claude-opus-5-5": price(4, 20),
+  "claude-mythos-5-2": price(8, 40, 0.2),
+  "claude-mythos-5-1": price(10, 50, 0.25),
+  "claude-mythos-5": price(10, 50),
+  "claude-opus-5-5": price(4, 20, 0.2),
   "claude-opus-5": price(5, 25),
   "claude-opus-4": price(5, 25),
-  "claude-sonnet-5-5": price(2, 10),
+  // Opus 4 and 4.1 (claude-opus-4-20250514, claude-opus-4-1-…): $15 / $75, not the later 4.x's $5 / $25.
+  "claude-opus-4-1": price(15, 75),
+  "claude-opus-4-2025": price(15, 75),
+  "claude-sonnet-5-5": price(2, 10, 0.1),
   "claude-sonnet-5": price(2, 10),
   "claude-sonnet-4-6": price(3, 15),
   "claude-sonnet-4": price(3, 15),
@@ -43,9 +48,9 @@ export const AI_PRICES: Record<string, ModelPrice> = {
 };
 
 /** A model the table doesn't know costs as much as the dearest one, so a limit never under-counts. */
-export const UNKNOWN_MODEL_PRICE: ModelPrice = price(10, 50);
+const UNKNOWN_MODEL_PRICE: ModelPrice = price(10, 50);
 
-export function priceOf(model: string): ModelPrice {
+function priceOf(model: string): ModelPrice {
   let best: string | undefined;
   for (const k of Object.keys(AI_PRICES)) if (model.startsWith(k) && (!best || k.length > best.length)) best = k;
   return best ? AI_PRICES[best] : UNKNOWN_MODEL_PRICE;
@@ -94,20 +99,67 @@ const measured = (u: unknown): u is AiUsage =>
  * limit while it runs (its prompt and tools, and the output it may write), so calls started at once can't all start
  * under the limit. `cost(model)` is what it spent: its finish part's usage, or, for a call stopped or cut off before
  * that part, its prompt and what it streamed, counted from their characters (the provider bills those either way).
- * A stream cut off upstream still ends with a finish part, without counts: that call is cut off too.
+ * A stream cut off upstream still ends with a finish part, without counts: that call is cut off too. It is priced at
+ * the model that answered once the stream named one, else at `model`, the one called: so what a limit is charged and
+ * what the app is told (withCost) are one number. The model that answered is response-metadata's modelId, unless
+ * Anthropic's server-side fallback took over (its `anthropic.fallback` part's to.model): a decline mid-answer has
+ * already named the model that declined. A finish served by a fallback lists each attempt
+ * (providerMetadata.anthropic.iterations), and is priced attempt by attempt, each at its own model: every attempt
+ * that reports usage (the fallback's, and each declined or failed one before it), which Anthropic bills though the
+ * top-level usage leaves the earlier ones out.
  */
 export function callMeter(options: { prompt?: unknown; tools?: unknown; maxOutputTokens?: unknown }) {
   const input = tokensIn(JSON.stringify([options.prompt ?? null, options.tools ?? null]).length);
   let output = 0;
   let usage: AiUsage | undefined;
+  let answeredBy: string | undefined;
+  let fallbackTo: string | undefined;
+  let attempts: Attempt[] | undefined;
   return {
     held: (model: string) => costMicros(model, { inputTokens: input, outputTokens: n(options.maxOutputTokens) || HELD_OUTPUT_TOKENS }),
-    part(part: { type: string; usage?: unknown; delta?: unknown }) {
-      if (part.type === "finish" && measured(part.usage)) usage = part.usage;
-      else if (typeof part.delta === "string") output += part.delta.length;
+    part(part: { type: string; usage?: unknown; delta?: unknown; modelId?: unknown; kind?: unknown; providerMetadata?: unknown }) {
+      if (part.type === "response-metadata" && typeof part.modelId === "string" && part.modelId) answeredBy = part.modelId;
+      else if (part.type === "custom" && part.kind === "anthropic.fallback") fallbackTo = anthropicOf(part.providerMetadata)?.to?.model ?? fallbackTo;
+      else if (part.type === "finish") {
+        if (measured(part.usage)) usage = part.usage;
+        attempts = fallbackAttempts(part.providerMetadata) ?? attempts;
+      } else if (typeof part.delta === "string") output += part.delta.length;
     },
-    cost: (model: string) => costMicros(model, usage ?? { inputTokens: input, outputTokens: tokensIn(output) }),
+    cost(model: string) {
+      const answered = fallbackTo ?? answeredBy ?? model;
+      if (attempts) return attempts.reduce((sum, a) => sum + costMicros(a.model ?? (a.type === "fallback_message" ? answered : answeredBy ?? model), a.usage), 0);
+      return costMicros(answered, usage ?? { inputTokens: input, outputTokens: tokensIn(output) });
+    },
+    /** The model that answered, once the stream named one. */
+    answeredBy: () => fallbackTo ?? answeredBy,
   };
+}
+
+/** One attempt of a call Anthropic's server-side fallback served: its model when named, and what it used. */
+type Attempt = { type: string; model?: string; usage: AiUsage };
+
+const anthropicOf = (meta: unknown) =>
+  (meta && typeof meta === "object" ? (meta as { anthropic?: unknown }).anthropic : undefined) as { to?: { model?: string }; iterations?: unknown } | undefined;
+
+/**
+ * The attempts a finish part's providerMetadata.anthropic.iterations lists, when a fallback served it (a
+ * "fallback_message" among them): each one that reports any tokens. Else undefined.
+ */
+function fallbackAttempts(meta: unknown): Attempt[] | undefined {
+  const list = anthropicOf(meta)?.iterations;
+  if (!Array.isArray(list) || !list.some((i) => i && (i as { type?: unknown }).type === "fallback_message")) return undefined;
+  const out: Attempt[] = [];
+  for (const raw of list) {
+    const i = raw as { type?: unknown; model?: unknown; inputTokens?: unknown; outputTokens?: unknown; cacheReadInputTokens?: unknown; cacheCreationInputTokens?: unknown };
+    const type = String(i?.type);
+    if (!(n(i.inputTokens) + n(i.outputTokens) + n(i.cacheReadInputTokens) + n(i.cacheCreationInputTokens) > 0)) continue;
+    out.push({
+      type,
+      ...(typeof i.model === "string" && i.model ? { model: i.model } : {}),
+      usage: { inputTokens: { noCache: n(i.inputTokens), cacheRead: n(i.cacheReadInputTokens), cacheWrite: n(i.cacheCreationInputTokens) }, outputTokens: n(i.outputTokens) } as AiUsage,
+    });
+  }
+  return out;
 }
 
 /** What each app's running calls hold against its limit, on this page (callMeter's held). */
@@ -149,7 +201,7 @@ export function parseLimit(v: unknown): SpendLimit | undefined {
 export const limitMicros = (limit: SpendLimit) => (limit === null ? Infinity : Math.round(limit * 1_000_000));
 
 /** "$5", "$2.50", "$0.004". */
-export function formatUsd(dollars: number): string {
+function formatUsd(dollars: number): string {
   if (dollars === 0) return "$0";
   if (dollars < 0.01) return `$${dollars.toFixed(3)}`;
   return Number.isInteger(dollars) ? `$${dollars}` : `$${dollars.toFixed(2)}`;
@@ -174,12 +226,15 @@ export const NO_KEY_MESSAGE = "Add your AI key in appOS Settings.";
 
 /**
  * A finish part with what the call cost, for the app (appos.LanguageModel's usage): providerMetadata.appos =
- * { model, costUsd }, priced as the shell meters it. `model` is the one that answered, else the app's hint; with
- * neither it is priced as the dearest. Other parts as they are.
+ * { model, costUsd }, the call's meter's cost, so the app is told what its limit is charged (a call cut off upstream
+ * too, whose finish part has no counts). Run meter.part(part) first. `called` is the model called, else the app's hint,
+ * which prices it until the stream names the one that answered; with neither it is priced as the dearest. Other parts
+ * as they are.
  */
-export function withCost<P extends { type: string; usage?: unknown; providerMetadata?: unknown }>(part: P, model: string | undefined): P {
+export function withCost<P extends { type: string; providerMetadata?: unknown }>(part: P, meter: ReturnType<typeof callMeter>, called: string | undefined): P {
   if (part.type !== "finish") return part;
+  const model = meter.answeredBy() ?? called;
   const meta = (part.providerMetadata && typeof part.providerMetadata === "object" ? part.providerMetadata : {}) as Record<string, unknown>;
-  const appos = { ...(model ? { model } : {}), costUsd: costMicros(model ?? "", part.usage as AiUsage | undefined) / 1e6 };
+  const appos = { ...(model ? { model } : {}), costUsd: meter.cost(model ?? "") / 1e6 };
   return { ...part, providerMetadata: { ...meta, appos } };
 }

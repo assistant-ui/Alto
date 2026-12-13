@@ -15,7 +15,7 @@ function attrs(values: Record<string, string | number | undefined>): string {
 }
 
 /** SVG transform for a node within its parent: x/y, then rotation around the center. */
-export function nodeTransform(node: SceneNode): string | undefined {
+function nodeTransform(node: SceneNode): string | undefined {
   const parts: string[] = [];
   if (node.x || node.y) parts.push(`translate(${round(node.x)} ${round(node.y)})`);
   if (node.rotation) parts.push(`rotate(${round(node.rotation)} ${round(node.width / 2)} ${round(node.height / 2)})`);
@@ -23,14 +23,14 @@ export function nodeTransform(node: SceneNode): string | undefined {
 }
 
 /** The text-anchor and x offset for a text node's alignment. */
-export function textAnchor(node: TextNode): { anchor: "start" | "middle" | "end"; x: number } {
+function textAnchor(node: TextNode): { anchor: "start" | "middle" | "end"; x: number } {
   if (node.align === "center") return { anchor: "middle", x: node.width / 2 };
   if (node.align === "right") return { anchor: "end", x: node.width };
   return { anchor: "start", x: 0 };
 }
 
 /** Paint layers bottom to top: each fill once, then each stroke once (no fill). */
-export function paintLayers(node: SceneNode): { fill: string; fillOpacity?: number; stroke?: string; strokeOpacity?: number; strokeWidth?: number }[] {
+function paintLayers(node: SceneNode): { fill: string; fillOpacity?: number; stroke?: string; strokeOpacity?: number; strokeWidth?: number }[] {
   if (!("fills" in node)) return [];
   const fills = node.fills.map((f: Fill) => ({ fill: f.color, fillOpacity: f.opacity }));
   const strokes = node.strokes.map((s: Stroke) => ({ fill: "none", stroke: s.color, strokeOpacity: s.opacity, strokeWidth: s.width }));
@@ -104,7 +104,7 @@ export function sceneSvg(doc: Doc, exclude: ReadonlySet<string> = new Set()): st
 }
 
 /** World bounds of the nodes, padded by half their widest stroke. */
-export function exportBounds(doc: Doc, ids: readonly string[]): Rect | undefined {
+function exportBounds(doc: Doc, ids: readonly string[]): Rect | undefined {
   return unionRects(
     topLevelIds(doc, ids).map((id) => {
       const node = doc.nodes[id] as SceneNode;

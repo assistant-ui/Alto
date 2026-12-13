@@ -11,7 +11,7 @@ const PART = 900 * 1024;
 /** Upload requests in flight at once. */
 const UPLOADS_AT_ONCE = 4;
 
-export interface Refs {
+interface Refs {
   head: string;
   branches: Record<string, string>;
   name: string | null;

@@ -1,4 +1,5 @@
-# Every push to main deploys.
+# Every push to main deploys: the deploy runner (infra/deploy-runner) within seconds, from a warm machine, and this
+# workflow as its fallback, deploying a push only when the runner hasn't within a minute (or when run by hand).
 name: Deploy
 
 on:
@@ -6,6 +7,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read-only everywhere: the redeploy job alone (below) may start a run, and it runs no code of the repo's.
 permissions:
   contents: read
 
@@ -22,6 +24,8 @@ jobs:
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
+    outputs:
+      redeploy: ${{ steps.deploy.outputs.redeploy }}
     # The Cloudflare token is only the deploy step's (below): no step that runs build code (Vite, its plugins, the CLI's
     # pack) holds it.
     env:
@@ -41,51 +45,88 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth 1 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
-      - uses: ./.github/actions/setup
+      # The deploy runner puts each push live in seconds: wait up to 45 s for the live dashboard's version to be this
+      # commit (each version's message is the commit it was built from), and stop when it is, or when main has moved
+      # on (the newer push's run deploys; deploying this one after the runner put that one live would roll it back).
+      # Only curl and git here, no installed package, so the token's step runs no build code.
+      - name: Leave it to the deploy runner
+        id: defer
+        env:
+          TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then echo deploy=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/appos"
+          cf() { curl -fsS -m 10 -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/$1"; }
+          live() {
+            v=$(cf deployments | jq -r '.result.deployments[0].versions | if length == 1 then .[0].version_id else empty end') &&
+              [ -n "$v" ] && cf "versions/$v" | jq -r '.result.annotations["workers/message"] // empty'
+          }
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          main() { git -c http.extraheader="AUTHORIZATION: basic $auth" ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1; }
+          for i in $(seq 15); do
+            if [ "$(live || true)" = "$GITHUB_SHA" ]; then
+              echo "The deploy runner put $GITHUB_SHA live: nothing to do here."; echo deploy=false >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            head=$(main || true)
+            if [ -n "$head" ] && [ "$head" != "$GITHUB_SHA" ]; then
+              echo "main is $head now: its run deploys."; echo deploy=false >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            sleep 3
+          done
+          echo "::warning::The deploy runner hasn't put $GITHUB_SHA live in 45 s: deploying it from here."
+          { echo deploy=true; echo missed=true; } >> "$GITHUB_OUTPUT"
+      - if: steps.defer.outputs.deploy == 'true'
+        uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
           pnpm-version: ${{ env.PNPM_VERSION }}
-      # Side by side: the CLI packs into a folder of its own, the dashboard builds into workers/dashboard/dist/ (the CLI
-      # goes in after it is signed), then the sandbox. Any one failing fails the step.
+      # The deploy's three steps are scripts/deploy.mjs's, the deploy runner's too, so the two can't drift: build (no
+      # secret), sign (the release key alone, no installed package) and deploy (the Cloudflare token). It deploys
+      # newest-wins: a newer commit already live stops it (deploy.mjs says how).
       - name: Pack the CLI (appos-cli) and build the dashboard and sandbox
-        env:
-          APPOS_CLI_BUILD: ${{ github.run_number }}
-        run: |
-          node packages/appos-cli/scripts/site.mjs "$RUNNER_TEMP/cli" & pack=$!
-          build=0; pnpm dashboard:build || build=$?
-          [ "$build" = 0 ] && { pnpm sandbox:build || build=$?; }
-          wait $pack && [ "$build" = 0 ]
-      # Its own step: the only one with the release key, and it runs no installed package.
+        if: steps.defer.outputs.deploy == 'true'
+        run: node scripts/deploy.mjs build "$RUNNER_TEMP/deploy"
       - name: Sign the CLI
+        if: steps.defer.outputs.deploy == 'true'
         env:
           APPOS_CLI_RELEASE_KEY: ${{ secrets.APPOS_CLI_RELEASE_KEY }}
-        run: node packages/appos-cli/scripts/site.mjs --sign "$RUNNER_TEMP/cli"
-      # Side by side: the dashboard needs only the signed CLI, which upload copies into its dist/. Its Worker is
-      # uploaded as a new version meanwhile but goes live only once cloud and sandbox have deployed, since it calls them:
-      # a failed one leaves the live dashboard as it was (scripts/deploy-dashboard.mjs). Each part's output prints
-      # whole as it finishes; the step fails if any part does.
+        run: node scripts/deploy.mjs sign "$RUNNER_TEMP/deploy"
+      # deploy.mjs looks at main's head (GitHub's API, this job's read-only token) and the live dashboard before
+      # deploying and right before the promote (its header says how); its exit 3 is the redeploy job's (below).
       - name: Deploy cloud, sandbox and dashboard (appos-cloud, appos-sandbox, appos)
+        id: deploy
+        if: steps.defer.outputs.deploy == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APPOS_DEPLOY_MAIN_URL: ${{ github.api_url }}/repos/${{ github.repository }}/commits/main
+          APPOS_DEPLOY_MAIN_TOKEN: ${{ github.token }}
         run: |
-          logs=$(mktemp -d)
-          declare -A part
-          pnpm cloud:deploy > "$logs/cloud" 2>&1 & part[$!]=cloud
-          # Built in the step above, without the token: only its upload here.
-          pnpm sandbox:upload > "$logs/sandbox" 2>&1 & part[$!]=sandbox
-          pnpm dashboard:upload "$logs/versions" --cli "$RUNNER_TEMP/cli" > "$logs/dashboard-upload" 2>&1 & part[$!]=dashboard-upload
-          status=0
-          while [ ${#part[@]} -gt 0 ]; do
-            code=0; wait -n -p done "${!part[@]}" || code=$?
-            p=${part[$done]}; unset "part[$done]"
-            if [ "$code" = 0 ]; then
-              echo "::group::$p: done at ${SECONDS}s"; cat "$logs/$p"; echo "::endgroup::"
-            else
-              status=1; echo "::error::$p failed (exit $code) at ${SECONDS}s"; cat "$logs/$p"
-            fi
-          done
-          if [ "$status" != 0 ]; then
-            echo "::error::The dashboard's new versions stay unpromoted: the live dashboard is unchanged."
-            exit 1
-          fi
-          pnpm dashboard:promote "$logs/versions"
+          code=0; node scripts/deploy.mjs deploy "$RUNNER_TEMP/deploy" || code=$?
+          if [ "$code" = 3 ]; then echo redeploy=true >> "$GITHUB_OUTPUT"; fi
+          exit "$code"
+      # The runner missed this push (down, failing or slow): this run deployed it, and fails here so it shows as red CI
+      # on main, which reaches nom.
+      - name: Say the deploy runner missed it
+        if: steps.defer.outputs.missed == 'true'
+        run: |
+          echo "::error::The deploy runner (infra/deploy-runner) didn't put $GITHUB_SHA live within 45 s; this workflow deployed it instead. Check the runner: curl -s localhost:47870 on the Mac mini, ~/.appos-deploy-runner/logs/runner.log."
+          exit 1
+
+  # Exit 3 from the deploy: after this commit's cloud or sandbox deployed, a newer commit was live or on main, so
+  # either may now be older than the dashboard beside it, and main deploys again (a dispatched run deploys whatever
+  # main is). A job of its own, the only one that may start a run: no checkout,
+  # no install, no build, nothing of the repo's runs here.
+  redeploy:
+    needs: deploy
+    if: failure() && needs.deploy.outputs.redeploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Deploy main again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main

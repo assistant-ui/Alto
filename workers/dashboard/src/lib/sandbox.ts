@@ -36,7 +36,7 @@ import { ConnectionError, connectionCall, connectionList, loadCloudProvider, pol
 import { connectionsOf } from "./swbn/manifest";
 import { serveAi } from "./capabilities/ai";
 import { identitySummary } from "./swbn/verify";
-import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, hiddenBootFrame, SANDBOX_FLAGS, warmSandboxOrigin, type BootErrorData, type BootLoadedData, type SandboxFrameOptions } from "./sandbox-frame";
+import { checkHostedHead, watchKeys, createSandboxFrame, confirmTrust, directOpenUrl, hiddenBootFrame, warmSandboxOrigin, type BootErrorData, type BootLoadedData, type SandboxFrameOptions } from "./sandbox-frame";
 import type { StoreBoot } from "./store-boot";
 import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
 import { bootTarget, KEEP_LABEL, runsOn } from "./origins";
@@ -320,8 +320,6 @@ async function cloudRequest(app: InstalledApp, liveFile: LiveFile | undefined, m
   throw new CloudError("unknown", "Unknown request.");
 }
 
-/** `allow-downloads`: an app hands the person a file (a link with `download`), e.g. a file kept in its blob storage. */
-export { SANDBOX_FLAGS };
 
 /**
  * The origin an app runs on. Production uses `<key>.<sandbox-domain>`: set
@@ -375,7 +373,7 @@ async function stopFrames(appId: string): Promise<void> {
  * live file. Its frames open in this page stop first, so a running app can't
  * write its data back after the erase. Resolves once the sandbox says it is done.
  */
-export async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">): Promise<void> {
+async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "remote" | "bundleId">): Promise<void> {
   await stopFrames(app.id);
   // The origin the app runs on now, with the salt it was opened with: the sandbox erases only this appOS's copy of the
   // app it names (workers/sandbox/src/boot.ts).
@@ -397,7 +395,7 @@ function isPrivateOrigin(origin: string, key: string) {
 }
 
 /** How an open reached the app. */
-export type OpenPath =
+type OpenPath =
   | "direct" // iframe pointed straight at the app; no boot page
   | "boot-cached" // boot page, bundle already in the sandbox
   | "boot-transfer" // boot page, bundle sent over postMessage
@@ -408,7 +406,7 @@ export interface OpenTiming {
   path: OpenPath;
 }
 
-export interface LaunchHandlers {
+interface LaunchHandlers {
   /** `code` "keys-changed": relaunch with `takeover` if the user agrees. */
   onError: (message: string, code?: string) => void;
   /** The app's own document has loaded; safe to show the frame. */

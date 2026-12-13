@@ -8,7 +8,7 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 /** The most bound parameters a Durable Object's SQLite takes in one statement. */
 export const DO_MAX_BINDINGS = 100;
 
-export interface DurableSql {
+interface DurableSql {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[]; rowsRead: number; rowsWritten: number };
 }
 

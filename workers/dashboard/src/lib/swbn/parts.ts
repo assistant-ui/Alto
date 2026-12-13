@@ -4,7 +4,7 @@
 import { HEAD_READ, MAX_HEAD } from "./range.ts";
 
 /** One request to the store's parts route, with this query: answers its JSON, or throws an error with the answer's `code`. */
-export type PartsSend = (method: "POST" | "PUT", query: string, body: Uint8Array | string) => Promise<any>;
+type PartsSend = (method: "POST" | "PUT", query: string, body: Uint8Array | string) => Promise<any>;
 
 /**
  * What the publisher signs to upload into the App Store, where no sign-in stands behind it: the app, the bundle's size

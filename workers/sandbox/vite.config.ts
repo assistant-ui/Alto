@@ -9,7 +9,7 @@ import { handleApi } from "./api.ts";
 // gives each app its own origin locally.
 const root = import.meta.dirname;
 
-export const sandboxServer = {
+const sandboxServer = {
   host: "0.0.0.0",
   port: 10032,
   strictPort: true,

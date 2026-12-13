@@ -23,7 +23,7 @@ import { childrenOf, isAncestor, isContainer, keysAt, keysBetween, subtree, topL
 import type { Doc, Op, Rect, SceneNode, Vec } from "./types";
 
 /** Ids sorted in document order: depth first, bottom to top within each parent. */
-export function sortByOrder(doc: Doc, ids: readonly string[]): string[] {
+function sortByOrder(doc: Doc, ids: readonly string[]): string[] {
   const order = new Map<string, number>();
   const walk = (parentId: string | null) => {
     for (const child of childrenOf(doc, parentId)) {
@@ -41,7 +41,7 @@ function nodeWorldMatrixIn(doc: Doc, parentId: string | null): Matrix {
 }
 
 /** x, y and rotation that keep `node` where it is on screen once its parent is `parentId`. */
-export function placementIn(doc: Doc, node: SceneNode, parentId: string | null, world: Matrix = worldMatrix(doc, node)) {
+function placementIn(doc: Doc, node: SceneNode, parentId: string | null, world: Matrix = worldMatrix(doc, node)) {
   const local = multiply(invert(nodeWorldMatrixIn(doc, parentId)), world);
   const center = transformPoint(local, { x: node.width / 2, y: node.height / 2 });
   return { ...positionForCenter(node, center), rotation: normalizeAngle(matrixRotation(local)) };
@@ -216,7 +216,7 @@ export function distributeOps(doc: Doc, ids: readonly string[], axis: "horizonta
 }
 
 /** Sets a node's box in its parent's coordinates, scaling path points and group contents to match. */
-export function setBoxOps(doc: Doc, node: SceneNode, box: Rect): Op[] {
+function setBoxOps(doc: Doc, node: SceneNode, box: Rect): Op[] {
   const sx = node.width ? box.width / node.width : 1;
   const sy = node.height ? box.height / node.height : 1;
   const props: Extract<Op, { type: "set" }> = { type: "set", id: node.id, props: { x: box.x, y: box.y, width: box.width, height: box.height } };

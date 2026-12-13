@@ -18,7 +18,7 @@ import { MAX_ICON_BYTES, iconDataUrl } from "./bundle-meta";
 import { readCapped } from "./swbn/did-fetch";
 
 /** A URL whose path ends in .swbn: a signed bundle to read by ranges, not a server. */
-export function isBundleUrl(raw: string): boolean {
+function isBundleUrl(raw: string): boolean {
   try {
     return /\.swbn$/i.test(new URL(raw.trim().includes("://") ? raw.trim() : `https://${raw.trim()}`).pathname);
   } catch {
@@ -32,7 +32,7 @@ export function isBundleUrl(raw: string): boolean {
  * for an install, before anything runs. It follows the URL: each launch reads what the URL serves now. Returns the
  * live file.
  */
-export async function openBundleUrl(raw: string): Promise<LiveFile> {
+async function openBundleUrl(raw: string): Promise<LiveFile> {
   const url = checkUpdateUrl(raw.trim(), DEV_REMOTE_ORIGINS);
   if (typeof url === "string") throw new Error(`Can't open ${raw}: ${url}.`);
   const read = await readHosted(url.href);

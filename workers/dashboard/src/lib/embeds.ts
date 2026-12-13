@@ -22,7 +22,7 @@
 // didn't show is reported.
 
 /** What is selected in an app, as it hands it over (appos.setSelection). */
-export type Selection = {
+type Selection = {
   /** Where the text is: the file's address, or the app's own link to the document in it. */
   address: string;
   /** The first and last line of it there, counting from 1. */
@@ -30,7 +30,7 @@ export type Selection = {
   text: string;
 };
 /** A selection as a shown page gets it: with the app it is in. */
-export type EmbeddedSelection = Selection & { app: { did: string; name: string } };
+type EmbeddedSelection = Selection & { app: { did: string; name: string } };
 
 /** What launch() needs to run a frame as a shown page: who shows it, the selection there, and its height going back. */
 export type EmbedOf = {
@@ -39,18 +39,18 @@ export type EmbedOf = {
   onSize(height: number): void;
 };
 
-export type Rect = { x: number; y: number; width: number; height: number };
+type Rect = { x: number; y: number; width: number; height: number };
 
 /** How many pages one frame shows at once. */
 const MAX_EMBEDS = 4;
 /** The most of a selection's text that goes, and the longest address. */
-export const MAX_SELECTION = 20_000;
+const MAX_SELECTION = 20_000;
 const MAX_ADDRESS = 2048;
 /** A coordinate or size past this is no layout. */
 const MAX_PX = 100_000;
 
 /** A selection as an app sent it, checked; null for nothing selected or anything malformed. */
-export function readSelection(v: unknown): Selection | null {
+function readSelection(v: unknown): Selection | null {
   if (!v || typeof v !== "object") return null;
   const s = v as Record<string, unknown>;
   if (typeof s.address !== "string" || !s.address || s.address.length > MAX_ADDRESS || /[\u0000-\u001f\u007f]/.test(s.address)) return null;
@@ -64,7 +64,7 @@ export function readSelection(v: unknown): Selection | null {
 }
 
 /** A slot's box as an app sent it, checked. */
-export function readRect(v: unknown): Rect | null {
+function readRect(v: unknown): Rect | null {
   if (!v || typeof v !== "object") return null;
   const r = v as Record<string, unknown>;
   const at = (n: unknown) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= MAX_PX;
@@ -76,7 +76,7 @@ export function readRect(v: unknown): Rect | null {
  * `path` (with a query, maybe) as the URL reads it, when its page is one the app lists in appos.embeddable; else
  * undefined. What is checked is what is shown: the frame gets this, never `path` as the app spelled it.
  */
-export function embeddable(app: { embeddable?: string[] }, path: string): string | undefined {
+function embeddable(app: { embeddable?: string[] }, path: string): string | undefined {
   if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\") || path.length > 2048) return undefined;
   let url: URL;
   try {

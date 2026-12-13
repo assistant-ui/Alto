@@ -11,8 +11,9 @@ const price = (input: number, output: number, cacheRead = input / 10): Price => 
   cacheWrite: input * 1.25,
 });
 
-/** Anthropic first-party API rates, longest id first so a prefix match finds the most specific model. */
+/** Anthropic first-party API rates (platform.claude.com/docs/en/about-claude/pricing, read December 13, 2026), longest id first so a prefix match finds the most specific model. */
 const PRICES: [prefix: string, standard: Price, longContext?: { above: number; price: Price }][] = [
+  ["claude-fable-5-2", price(8, 40, 0.2)],
   ["claude-fable-5-1", price(10, 50, 0.25)],
   ["claude-fable-5", price(10, 50)],
   ["claude-opus-5-5", price(4, 20, 0.2)],
@@ -20,7 +21,7 @@ const PRICES: [prefix: string, standard: Price, longContext?: { above: number; p
   ["claude-opus-4-8", price(5, 25)],
   ["claude-opus-4-7", price(5, 25)],
   ["claude-opus-4-6", price(5, 25)],
-  ["claude-sonnet-5-5", price(2, 10, 0.2)],
+  ["claude-sonnet-5-5", price(2, 10, 0.1)],
   ["claude-sonnet-5", price(2, 10)],
   ["claude-sonnet-4-6", price(3, 15)],
   // Haiku 5.5 charges more once a prompt passes 100K tokens.

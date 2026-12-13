@@ -28,35 +28,35 @@
 //                 replies (pending again) or withdraws it.
 import { merge3 } from "./diff";
 
-export const KINDS = ["philosophy", "spec"] as const;
-export type Kind = (typeof KINDS)[number];
+const KINDS = ["philosophy", "spec"] as const;
+type Kind = (typeof KINDS)[number];
 /** What a change is to: a blueprint's text (the blueprint's kind), or its constraints list. */
-export type Of = Kind | "constraint";
+type Of = Kind | "constraint";
 export const STATUSES = ["pending", "returned", "applied", "acknowledged", "rejected", "withdrawn"] as const;
 export type Status = (typeof STATUSES)[number];
 
 /** Technical caps, so a runaway agent can't fill the file. A blueprint is meant to be short; this is far past that. */
-export const MAX_TEXT = 100_000;
-export const MAX_REASON = 200;
-export const MAX_NOTE = 4_000;
-export const MAX_BY = 60;
-export const MAX_BLUEPRINTS = 500;
+const MAX_TEXT = 100_000;
+const MAX_REASON = 200;
+const MAX_NOTE = 4_000;
+const MAX_BY = 60;
+const MAX_BLUEPRINTS = 500;
 /** A constraint is one rule in a line. */
-export const MAX_RULE = 500;
-export const MAX_CONSTRAINTS = 50;
+const MAX_RULE = 500;
+const MAX_CONSTRAINTS = 50;
 /** Open proposals (pending or returned) per blueprint. */
-export const MAX_OPEN = 20;
+const MAX_OPEN = 20;
 const MAX_GARDEN = 16_000;
 const MAX_REPOS = 10;
 const MAX_PATHS = 50;
 /** Change feed rows kept (a host reads them within minutes). */
 const KEEP_CHANGES = 2_000;
 /** How far back a blueprint's reads count. */
-export const READS_DAYS = 7;
+const READS_DAYS = 7;
 const DAY = 86_400_000;
 export const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
-export interface Source {
+interface Source {
   /** owner/name on GitHub. */
   repo: string;
   /** Paths in it: folders or files. */
@@ -73,7 +73,7 @@ export interface Constraint {
 }
 
 /** What the gardener keeps about its last look at a blueprint (its own words; the store only keeps them). */
-export type Garden = Record<string, unknown>;
+type Garden = Record<string, unknown>;
 
 export interface Blueprint {
   id: string;
@@ -176,7 +176,7 @@ const refuse = (status: number, code: string, message: string): never => {
 };
 
 /** A text as kept: one newline style, no trailing space at line ends, one final newline. */
-export const tidy = (text: string) =>
+const tidy = (text: string) =>
   `${text
     .replace(/\r\n?/g, "\n")
     .split("\n")
@@ -192,7 +192,7 @@ export const titleOf = (text: string): string | undefined => /^#[ \t]+(.+?)[ \t#
 const CONSTRAINT_LINE = /^[ \t]*(?:[-*+][ \t]+)?Constraint:[ \t]+(.*)$/gm;
 
 /** A blueprint's id from its title: lowercase words and dashes. */
-export const idOf = (title: string) =>
+const idOf = (title: string) =>
   title
     .toLowerCase()
     .normalize("NFKD")
@@ -934,7 +934,7 @@ export class Store {
 export const seenOf = (notes: Note[]) => Math.max(0, ...notes.filter((n) => n.who === "owner").map((n) => n.revision));
 
 /** What the list shows under each blueprint, on one line: its Goal, else the first paragraph after the title. */
-export function summaryOf(text: string): string {
+function summaryOf(text: string): string {
   const goal = /^Goal:[ \t]+(.+)$/m.exec(text)?.[1];
   if (goal) return clip(oneLine(goal.replace(/[`*_]/g, "")));
   for (const block of text.split(/\n\s*\n/)) {

@@ -18,12 +18,12 @@ import { CborError, encodeCbor, readCbor, type CborItem, type CborValue } from "
 import { formatKey, type KeyType, type PublicKey } from "./keys.ts";
 import { buildFileList, FILES_ATTRIBUTE } from "./range.ts";
 
-export const MAGIC = Uint8Array.from([0xf0, 0x9f, 0x96, 0x8b, 0xf0, 0x9f, 0x93, 0xa6]);
+const MAGIC = Uint8Array.from([0xf0, 0x9f, 0x96, 0x8b, 0xf0, 0x9f, 0x93, 0xa6]);
 /**
  * "2b\0\0", what Chrome and wbn-sign 0.3.x write and read. (The explainer's
  * text says "2\0\0\0"; implementations use 2b.) The only version accepted.
  */
-export const VERSION = Uint8Array.from([0x32, 0x62, 0x00, 0x00]);
+const VERSION = Uint8Array.from([0x32, 0x62, 0x00, 0x00]);
 
 const KEY_ATTRIBUTE: Record<KeyType, string> = {
   ed25519: "ed25519PublicKey",
@@ -34,7 +34,7 @@ const MAX_SIGNATURES = 8;
 /** Web Bundle magic: CBOR array header then "🌐📦" as a byte string. */
 const WBN_MAGIC = Uint8Array.from([0xf0, 0x9f, 0x8c, 0x90, 0xf0, 0x9f, 0x93, 0xa6]);
 
-export interface BundleSignature {
+interface BundleSignature {
   key: PublicKey;
   signature: Uint8Array;
   /** The signature's attributes map, as raw CBOR. */
@@ -149,7 +149,7 @@ function u64(n: number): Uint8Array {
 }
 
 /** The bytes a signature covers. */
-export function dataToBeSigned(
+function dataToBeSigned(
   bundleHash: Uint8Array,
   stripped: Uint8Array,
   attributes: Uint8Array,
@@ -199,7 +199,7 @@ function bigToBytes(n: bigint, len: number): Uint8Array {
 }
 
 /** Decompresses a 33-byte P-256 point to the 65-byte uncompressed form. */
-export function decompressP256(raw: Uint8Array): Uint8Array {
+function decompressP256(raw: Uint8Array): Uint8Array {
   const x = bytesToBig(raw.subarray(1));
   if (x >= P) throw new Error("bad P-256 key");
   const rhs = (((x * x * x - 3n * x + B) % P) + P) % P;
@@ -214,7 +214,7 @@ export function decompressP256(raw: Uint8Array): Uint8Array {
 }
 
 /** DER ECDSA-Sig-Value to raw r||s (64 bytes). Raw input passes through. */
-export function derToRaw(sig: Uint8Array): Uint8Array {
+function derToRaw(sig: Uint8Array): Uint8Array {
   try {
     return parseDer(sig);
   } catch (e) {

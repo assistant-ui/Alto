@@ -11,7 +11,7 @@ export interface StoredResponse {
   body: Uint8Array;
 }
 
-export interface ParsedBundle {
+interface ParsedBundle {
   primaryPath: string;
   records: StoredResponse[];
 }
@@ -56,9 +56,14 @@ export async function readRange(db: IDBDatabase): Promise<RangeMeta | undefined>
   return m && typeof m.url === "string" && m.block instanceof Uint8Array && m.identity ? m : undefined;
 }
 
-/** The builds this copy ran (HIGHEST_KEY), if it keeps any yet. */
-export async function readRan(db: IDBDatabase): Promise<RanBuilds | undefined> {
-  return asRanBuilds(await req(db.transaction(META).objectStore(META).get(HIGHEST_KEY)));
+export interface OriginBinding {
+  parent?: string;
+  bound?: string;
+}
+
+function putBinding(metaStore: IDBObjectStore, binding?: OriginBinding) {
+  if (binding?.parent) metaStore.put(binding.parent, PARENT_KEY);
+  if (binding?.bound) metaStore.put(binding.bound, BOUND_KEY);
 }
 
 /**
@@ -66,20 +71,28 @@ export async function readRan(db: IDBDatabase): Promise<RanBuilds | undefined> {
  * whole bundle, kept (under meta.bundleHash) for one signed without a file list, whose list comes from it (wholeHead).
  * `ran`: the builds the copy ran, this one included (release.ts ranAfter), kept in the same write.
  */
-export async function writeRange(db: IDBDatabase, meta: RangeMeta, swbn?: Uint8Array, ran?: RanBuilds): Promise<void> {
+export async function writeRange(
+  db: IDBDatabase,
+  meta: RangeMeta,
+  swbn?: Uint8Array,
+  ran?: RanBuilds,
+  binding?: OriginBinding,
+): Promise<void> {
   const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");
   tx.objectStore(RESPONSES).clear();
   tx.objectStore(BUNDLES).clear();
   if (swbn) tx.objectStore(BUNDLES).put(swbn, meta.bundleHash);
-  tx.objectStore(META).delete(META_KEY);
-  tx.objectStore(META).delete(URL_BUNDLE_KEY);
-  tx.objectStore(META).delete(REMOTE_KEY);
-  if (ran) tx.objectStore(META).put(ran, HIGHEST_KEY);
-  tx.objectStore(META).put(meta, RANGE_KEY);
+  const metaStore = tx.objectStore(META);
+  metaStore.delete(META_KEY);
+  metaStore.delete(URL_BUNDLE_KEY);
+  metaStore.delete(REMOTE_KEY);
+  if (ran) metaStore.put(ran, HIGHEST_KEY);
+  metaStore.put(meta, RANGE_KEY);
+  putBinding(metaStore, binding);
   return done(tx);
 }
 
-export interface UrlBundleMeta {
+interface UrlBundleMeta {
   /** The bundle's URL (bundleUrlId); this origin's label is its hash. */
   url: string;
   /** SHA-256 of the .wbn (the parent's cache key). */
@@ -95,17 +108,25 @@ export async function readUrlBundle(db: IDBDatabase): Promise<UrlBundleMeta | un
 }
 
 /** Replaces whatever this origin holds with an unsigned bundle from a URL. */
-export async function writeUrlBundle(db: IDBDatabase, parsed: ParsedBundle, meta: UrlBundleMeta, wbn: Uint8Array): Promise<void> {
+export async function writeUrlBundle(
+  db: IDBDatabase,
+  parsed: ParsedBundle,
+  meta: UrlBundleMeta,
+  wbn: Uint8Array,
+  binding?: OriginBinding,
+): Promise<void> {
   const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");
   const responses = tx.objectStore(RESPONSES);
   responses.clear();
   for (const record of parsed.records) responses.put(record);
   tx.objectStore(BUNDLES).clear();
   tx.objectStore(BUNDLES).put(wbn, meta.bundleHash);
-  tx.objectStore(META).delete(META_KEY);
-  tx.objectStore(META).delete(REMOTE_KEY);
-  tx.objectStore(META).delete(RANGE_KEY);
-  tx.objectStore(META).put(meta, URL_BUNDLE_KEY);
+  const metaStore = tx.objectStore(META);
+  metaStore.delete(META_KEY);
+  metaStore.delete(REMOTE_KEY);
+  metaStore.delete(RANGE_KEY);
+  metaStore.put(meta, URL_BUNDLE_KEY);
+  putBinding(metaStore, binding);
   return done(tx);
 }
 
@@ -138,14 +159,16 @@ export async function readRemote(db: IDBDatabase): Promise<RemoteMeta | undefine
 }
 
 /** Makes this origin an app from a URL. Bundle records are dropped. */
-export async function writeRemote(db: IDBDatabase, remote: RemoteMeta): Promise<void> {
+export async function writeRemote(db: IDBDatabase, remote: RemoteMeta, binding?: OriginBinding): Promise<void> {
   const tx = db.transaction([RESPONSES, META, BUNDLES], "readwrite");
   tx.objectStore(RESPONSES).clear();
   tx.objectStore(BUNDLES).clear();
-  tx.objectStore(META).delete(META_KEY);
-  tx.objectStore(META).delete(URL_BUNDLE_KEY);
-  tx.objectStore(META).delete(RANGE_KEY);
-  tx.objectStore(META).put(remote, REMOTE_KEY);
+  const metaStore = tx.objectStore(META);
+  metaStore.delete(META_KEY);
+  metaStore.delete(URL_BUNDLE_KEY);
+  metaStore.delete(RANGE_KEY);
+  metaStore.put(remote, REMOTE_KEY);
+  putBinding(metaStore, binding);
   return done(tx);
 }
 
@@ -168,7 +191,7 @@ export function parseBundle(bytes: Uint8Array): ParsedBundle {
  * What a response must be to be served: its status, its headers and the
  * SHA-256 of its body. Equal only for the same response.
  */
-export async function recordDigest(record: Pick<StoredResponse, "status" | "headers" | "body">): Promise<string> {
+async function recordDigest(record: Pick<StoredResponse, "status" | "headers" | "body">): Promise<string> {
   const headers = Object.entries(record.headers).map(([k, v]) => [k.toLowerCase(), v]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return `${record.status} ${JSON.stringify(headers)} ${await sha256Hex(record.body)}`;
 }
@@ -246,22 +269,11 @@ export async function readSignedBundle(db: IDBDatabase, bundleHash: string): Pro
 /**
  * The origin of the page that opened the app here (frame-policy.ts), recorded by the boot page as it opens it. On an
  * origin labelIn(the app's id, parent), a changed record only makes the app's files unservable (sw.ts); on a salted one
- * the service worker serves the app the boot page bound it to (readBound), and the record only says which page may open
+ * the service worker serves the app the boot page bound it to (BOUND_KEY), and the record only says which page may open
  * the app's pages directly (inject.ts). The app learns nothing from it: every message its parent sends carries the same
  * origin. Kept under its old name, from when only nested origins had one.
  */
 const PARENT_KEY = "nested";
-
-export async function readParent(db: IDBDatabase): Promise<string | undefined> {
-  const parent = await req(db.transaction(META).objectStore(META).get(PARENT_KEY));
-  return typeof parent === "string" && parent ? parent : undefined;
-}
-
-export async function writeParent(db: IDBDatabase, parent: string): Promise<void> {
-  const tx = db.transaction(META, "readwrite");
-  tx.objectStore(META).put(parent, PARENT_KEY);
-  return done(tx);
-}
 
 /**
  * On a salted origin (labelInSalted, identity.ts), the app id the boot page checked this origin's label against with
@@ -271,17 +283,13 @@ export async function writeParent(db: IDBDatabase, parent: string): Promise<void
  */
 const BOUND_KEY = "bound";
 
-export async function readBound(db: IDBDatabase): Promise<string | undefined> {
-  const id = await req(db.transaction(META).objectStore(META).get(BOUND_KEY));
-  return typeof id === "string" && id ? id : undefined;
-}
-
 export interface OriginMeta {
   range?: RangeMeta;
   remote?: RemoteMeta;
   urlBundle?: UrlBundleMeta;
   parent?: string;
   bound?: string;
+  ran?: RanBuilds;
 }
 
 /** Reads every origin-binding and bundle record in META in a single readonly transaction. */
@@ -294,6 +302,7 @@ export function readOriginMeta(db: IDBDatabase): Promise<OriginMeta> {
     const urlReq = store.get(URL_BUNDLE_KEY);
     const parentReq = store.get(PARENT_KEY);
     const boundReq = store.get(BOUND_KEY);
+    const ranReq = store.get(HIGHEST_KEY);
     tx.onerror = () => reject(tx.error);
     tx.oncomplete = () => {
       const m = rangeReq.result as RangeMeta | undefined;
@@ -307,14 +316,17 @@ export function readOriginMeta(db: IDBDatabase): Promise<OriginMeta> {
         urlBundle: u && typeof u.url === "string" && typeof u.bundleHash === "string" ? u : undefined,
         parent: typeof p === "string" && p ? p : undefined,
         bound: typeof b === "string" && b ? b : undefined,
+        ran: asRanBuilds(ranReq.result),
       });
     };
   });
 }
 
-export async function writeBound(db: IDBDatabase, id: string): Promise<void> {
+/** Writes `parent` and/or `bound` in a single META readwrite transaction. */
+export async function writeBinding(db: IDBDatabase, binding: OriginBinding): Promise<void> {
+  if (!binding.parent && !binding.bound) return;
   const tx = db.transaction(META, "readwrite");
-  tx.objectStore(META).put(id, BOUND_KEY);
+  putBinding(tx.objectStore(META), binding);
   return done(tx);
 }
 

@@ -24,7 +24,7 @@ export type StickyColor = "yellow" | "pink" | "blue" | "green";
 export const STICKY_COLORS: StickyColor[] = ["yellow", "pink", "blue", "green"];
 
 export type Tool = "select" | "text" | "sticky" | "pen" | "rect" | "arrow" | "eraser";
-export type Background = "plain" | "whiteboard" | "paper" | "desk";
+type Background = "plain" | "whiteboard" | "paper" | "desk";
 export const BACKGROUNDS: { id: Background; label: string }[] = [
   { id: "plain", label: "Soft" },
   { id: "whiteboard", label: "Whiteboard" },
@@ -32,7 +32,7 @@ export const BACKGROUNDS: { id: Background; label: string }[] = [
   { id: "desk", label: "Desk" },
 ];
 
-export interface NotesState {
+interface NotesState {
   notes: Note[];
   background: Background;
   tool: Tool;
@@ -155,7 +155,7 @@ export const setEditing = (editing?: string) => set({ editing, selected: editing
 export const setBackground = (background: Background) => set({ background }, true);
 
 /** Flushes the debounced write now (tests, page hide). */
-export function flushNotes() {
+function flushNotes() {
   if (timer === undefined) return;
   clearTimeout(timer);
   write();

@@ -15,13 +15,13 @@ export interface Guide {
   to: number;
 }
 
-export interface SnapResult {
+interface SnapResult {
   dx: number;
   dy: number;
   guides: Guide[];
 }
 
-export interface SnapAnchors {
+interface SnapAnchors {
   x: readonly Anchor[];
   y: readonly Anchor[];
 }

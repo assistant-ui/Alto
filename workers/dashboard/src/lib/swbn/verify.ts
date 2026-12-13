@@ -88,7 +88,7 @@ async function checkOrigin(signed: SignedBundle, manifest: BootManifestInfo, lab
   }
 }
 
-export interface VerifyOptions {
+interface VerifyOptions {
   previous?: VerifiedIdentity;
   /** The highest release this origin ran (a bare string: a version, as older stores kept it). */
   highest?: Release | string;
@@ -166,7 +166,7 @@ export async function verifyStored(
 }
 
 /** A bundle loaded from its URL by range reads (range.ts), checked like an install. */
-export interface VerifiedRange<M extends BootManifestInfo = BootManifestInfo> extends Omit<VerifiedBundle, "inner" | "manifest"> {
+interface VerifiedRange<M extends BootManifestInfo = BootManifestInfo> extends Omit<VerifiedBundle, "inner" | "manifest"> {
   head: RangeHead;
   manifest: M;
 }

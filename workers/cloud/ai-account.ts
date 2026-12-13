@@ -10,7 +10,7 @@ import { DurableObject } from "cloudflare:workers";
 import { keyHint, keysKey, openKey, sealKey } from "./ai-keys";
 import { DEFAULT_LIMIT, limitMicros, parseLimit, utcDay, type SpendLimit } from "../dashboard/src/lib/ai-spend";
 
-export interface AiKeyEnv {
+interface AiKeyEnv {
   /** Secret: 32 random bytes, base64. Without it no key can be saved or used. */
   APPOS_AI_KEYS_SECRET?: string;
 }
@@ -21,7 +21,10 @@ export interface AppPolicy {
   limit: SpendLimit;
 }
 
-export type AiRefusal = "ask" | "denied" | "no-key" | "over-limit";
+/** The longest a call's hold counts without its end(): past any call the gateway serves. */
+const HOLD_MS = 30 * 60_000;
+
+type AiRefusal = "ask" | "denied" | "no-key" | "over-limit";
 
 interface StoredKey {
   iv: string;
@@ -30,7 +33,7 @@ interface StoredKey {
   at: number;
 }
 
-export interface AiSummary {
+interface AiSummary {
   key: { saved: boolean; hint?: string };
   /** Per app DID: the policy (null: never asked) and today's spend in micro-dollars. */
   apps: Record<string, { policy: AppPolicy | null; spent: number }>;
@@ -84,12 +87,26 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     return s?.day === utcDay() ? s.apps : {};
   }
 
-  /** What each app's running calls hold against its limit (callMeter's held), till they end. */
-  #holds = new Map<string, number>();
+  /**
+   * What each app's running calls hold against its limit (callMeter's held), till they end, or at most HOLD_MS: a call
+   * whose end() never came (its Worker died mid-stream, the end() call failed) stops counting then.
+   */
+  #holds = new Map<string, { held: number; until: number }[]>();
+
+  /** What `did`'s running calls hold now, the lapsed ones dropped. */
+  #held(did: string): number {
+    const now = Date.now();
+    const live = (this.#holds.get(did) ?? []).filter((h) => h.until > now);
+    if (live.length) this.#holds.set(did, live);
+    else this.#holds.delete(did);
+    return live.reduce((n, h) => n + h.held, 0);
+  }
 
   /** An authorized call ended: its hold goes, and what it cost (micro-dollars) is added to the app's spend today. */
   end(did: string, held: number, micros: number) {
-    this.#holds.set(did, Math.max(0, (this.#holds.get(did) ?? 0) - held));
+    const holds = this.#holds.get(did) ?? [];
+    const i = holds.findIndex((h) => h.held === (held > 0 ? held : 0));
+    if (i >= 0) holds.splice(i, 1);
     if (!(micros > 0)) return;
     const apps = this.#spend();
     apps[did] = (apps[did] ?? 0) + micros;
@@ -112,9 +129,9 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     if (!policy.allowed) return refuse("denied");
     const stored = this.ctx.storage.kv.get<StoredKey>("key");
     if (!stored) return refuse("no-key");
-    if ((this.#spend()[did] ?? 0) + (this.#holds.get(did) ?? 0) >= limitMicros(policy.limit)) return refuse("over-limit", policy.limit);
+    if ((this.#spend()[did] ?? 0) + this.#held(did) >= limitMicros(policy.limit)) return refuse("over-limit", policy.limit);
     // Held before anything awaits, so a call let in next counts it.
-    this.#holds.set(did, (this.#holds.get(did) ?? 0) + (held > 0 ? held : 0));
+    this.#holds.set(did, [...(this.#holds.get(did) ?? []), { held: held > 0 ? held : 0, until: Date.now() + HOLD_MS }]);
     try {
       return { apiKey: await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#user(), stored) };
     } catch (e) {

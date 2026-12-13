@@ -637,7 +637,7 @@ function within(url: string, prefix: string): boolean {
 }
 
 /** An http(s) URL, resolved against `base`; undefined for anything else. */
-export function webUrl(raw: unknown, base: string): string | undefined {
+function webUrl(raw: unknown, base: string): string | undefined {
   if (typeof raw !== "string") return undefined;
   try {
     const u = new URL(raw, base);

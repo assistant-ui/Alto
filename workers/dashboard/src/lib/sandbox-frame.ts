@@ -9,10 +9,13 @@ import { forwardFramePinch } from "./frame-pinch.ts";
 import { hex, HttpRangeSource, KeptSource, readHead, sha256, verifyHead, type RangeHead } from "./swbn/range.ts";
 import { checkIdentity, IdentityError, labelForId, type Trust, type VerifiedIdentity } from "./swbn/identity.ts";
 
-/** The iframe's sandbox flags: shared by appOS app frames, hidden boot frames, and @assistant-ui/appos-host embeds. */
+/**
+ * The iframe's sandbox flags: shared by appOS app frames, hidden boot frames, and @assistant-ui/appos-host embeds.
+ * `allow-downloads`: an app hands the person a file (a link with `download`), e.g. a file kept in its blob storage.
+ */
 export const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
 
-export type FramePost = (msg: unknown, transfer?: Transferable[]) => void;
+type FramePost = (msg: unknown, transfer?: Transferable[]) => void;
 
 export interface BootLoadedData {
   hash?: string;
@@ -320,7 +323,7 @@ export function createSandboxFrame(iframe: HTMLIFrameElement, options: SandboxFr
   };
 }
 
-export interface HiddenBootOptions {
+interface HiddenBootOptions {
   timeoutMs?: number;
   onOther?: (data: Record<string, unknown>) => void;
   makeError?: (code: string, message: string) => Error;
@@ -391,7 +394,7 @@ export function hiddenBootFrame(
   return { done, cancel };
 }
 
-export type HostedHeadCheck =
+type HostedHeadCheck =
   | { status: "same" | "offline" }
   | { status: "changed"; head: RangeHead; did: string; hash: string; rangeHash: string };
 

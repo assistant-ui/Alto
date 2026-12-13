@@ -35,10 +35,10 @@ export const EFFORTS: Record<Agent, { levels: readonly string[]; default: string
 };
 
 /** How long a runner's word on the agents it runs holds: past it, a runner not heard from is taken as gone. */
-export const RUNNER_TTL_MS = 24 * 60 * 60_000;
+const RUNNER_TTL_MS = 24 * 60 * 60_000;
 export const isEffort = (agent: Agent, effort: unknown): effort is string => typeof effort === "string" && EFFORTS[agent].levels.includes(effort);
 
-export type Status = "queued" | "running" | "done" | "failed";
+type Status = "queued" | "running" | "done" | "failed";
 
 /**
  * What a run does: build, an agent on a prompt in an empty repository; convert, an agent that makes another run's
@@ -49,7 +49,7 @@ export type Kind = "build" | "convert" | "craft";
 export const KINDS_OF_RUN: readonly Kind[] = ["build", "convert", "craft"];
 
 /** The app a convert or craft run made: its name, its DID (a did:key of its own) and its bundle's size. Its bundle is the blob appKey(run). */
-export interface App {
+interface App {
   name: string;
   did: string;
   size: number;
@@ -260,7 +260,8 @@ export class Store {
   }
 
   /** The agents the runners heard from in the last RUNNER_TTL_MS run, in AGENTS' order. */
-  agents(now = Date.now()): Agent[] {
+  agents(): Agent[] {
+    const now = Date.now();
     const said = new Set(this.#sql(`SELECT agents FROM runners WHERE seen > ?`, now - RUNNER_TTL_MS).flatMap((r) => JSON.parse(String(r.agents)) as string[]));
     return (Object.keys(AGENTS) as Agent[]).filter((a) => said.has(a));
   }
@@ -276,13 +277,15 @@ export class Store {
   }
 
   /** A queued run; with `from`, a convert run of that run. */
-  add(prompt: string, agent: Agent, model: string, effort: string, from?: number, now = Date.now()): Run {
+  add(prompt: string, agent: Agent, model: string, effort: string, from?: number): Run {
+    const now = Date.now();
     const [r] = this.#sql(`INSERT INTO runs (prompt, agent, model, effort, status, created, source) VALUES (?, ?, ?, ?, 'queued', ?, ?) RETURNING *`, prompt, agent, model, effort, now, from ?? null);
     return runOf(r!);
   }
 
   /** A queued craft run: Craft Anything on the request, with its job, to run on `on`. Its builder is Claude Code. */
-  addCraft(prompt: string, craft: Craft, on: Place, now = Date.now()): Run {
+  addCraft(prompt: string, craft: Craft, on: Place): Run {
+    const now = Date.now();
     const [r] = this.#sql(`INSERT INTO runs (prompt, agent, status, created, craft, place) VALUES (?, 'claude-code', 'queued', ?, ?, ?) RETURNING *`, prompt, now, JSON.stringify(craft), on === "local" ? null : on);
     return runOf(r!);
   }
@@ -319,7 +322,8 @@ export class Store {
    * The oldest queued run for one of `agents`, of one of `kinds`, to run on `on`, now running on `runner`; first, the
    * runs `runner` left running fail. The runner's agents are kept as what it runs (agents()).
    */
-  claim(runner: string, agents: readonly Agent[], kinds: readonly Kind[] = ["build"], on: Place = "local", now = Date.now()): { run?: Run; abandoned: Run[] } {
+  claim(runner: string, agents: readonly Agent[], kinds: readonly Kind[] = ["build"], on: Place = "local"): { run?: Run; abandoned: Run[] } {
+    const now = Date.now();
     this.#sql(`INSERT OR REPLACE INTO runners (name, agents, seen) VALUES (?, ?, ?)`, runner, JSON.stringify(agents), now);
     const abandoned = this.#sql(`UPDATE runs SET status = 'failed', finished = ?, error = 'The runner stopped during this run.' WHERE status = 'running' AND runner = ? RETURNING *`, now, runner).map(runOf);
     if (!agents.length) return { abandoned };
@@ -381,7 +385,8 @@ export class Store {
     return Number(this.#sql(`SELECT count(*) AS n FROM log WHERE run = ?`, id)[0]!.n);
   }
 
-  log(id: number, entries: readonly Omit<Entry, "at">[], now = Date.now()): Entry[] {
+  log(id: number, entries: readonly Omit<Entry, "at">[]): Entry[] {
+    const now = Date.now();
     return this.append(
       id,
       entries.map((e) => ({ ...e, at: now })),
@@ -461,7 +466,8 @@ export class Store {
     }
   }
 
-  finish(id: number, status: "done" | "failed", commits: readonly Commit[], error: string | undefined, now = Date.now()): Run {
+  finish(id: number, status: "done" | "failed", commits: readonly Commit[], error: string | undefined): Run {
+    const now = Date.now();
     const [r] = this.#sql(
       `UPDATE runs SET status = ?, finished = ?, error = ?, commits = ?,
         files = (SELECT count(*) FROM files WHERE run = ?), lines = (SELECT coalesce(sum(lines), 0) FROM files WHERE run = ?)

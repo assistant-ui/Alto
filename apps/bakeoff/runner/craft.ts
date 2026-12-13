@@ -30,9 +30,9 @@ import pkg from "./package.json" with { type: "json" };
 import { IMAGE, RUNS, Refused, cut, ensureImage, output, readBuilt, redactor, say, script, sendFiles, signApp, sleep, withFirewall, type Bakeoff, type Built, type Sent } from "./runner.ts";
 
 /** How often the runner looks at Craft Anything. */
-export const POLL_MS = 3_000;
+const POLL_MS = 3_000;
 /** How long a craft run may take before it's stopped. */
-export const TIMEOUT_MS = 60 * 60_000;
+const TIMEOUT_MS = 60 * 60_000;
 /** How long one call to Craft Anything may take: rebuild_start waits for its approval and makes the project. */
 const CALL_MS = 5 * 60_000;
 /**
@@ -46,7 +46,7 @@ const FLUSH_MS = 2_000;
 const OUT_MAX = 500;
 
 /** rebuild_status's answer, as far as the runner reads it. */
-export interface Status {
+interface Status {
   status: string;
   status_label: string;
   note?: string | null;
@@ -63,7 +63,7 @@ interface Request {
   allow_text?: boolean;
 }
 /** project_show's answer, as far as the runner reads it. */
-export interface Shown {
+interface Shown {
   name?: string;
   status: string;
   status_label: string;
@@ -80,7 +80,7 @@ const LINE = /^\d\d:\d\d:\d\d (\S+) +(.*)$/;
  * Craft Anything's activity, a batch of lines at a time, as the run's output: a step it starts is a tool call (start),
  * its end a result with the same call (done, or FAIL with error), what the builder said is text, and the rest notes.
  */
-export function activityParser(): (lines: readonly string[]) => Sent[] {
+function activityParser(): (lines: readonly string[]) => Sent[] {
   const open: { text: string; call: string }[] = [];
   let calls = 0;
   return (lines) =>
@@ -109,7 +109,7 @@ export function activityParser(): (lines: readonly string[]) => Sent[] {
 }
 
 /** A check picture's name on the run, from its path in the project (checks/round-1/screenshot-1440.png). */
-export const imageName = (path: string): string | undefined => {
+const imageName = (path: string): string | undefined => {
   const name = path.replace(/^checks\//, "").replaceAll("/", "-");
   return IMAGE_NAME.test(name) ? name : undefined;
 };
@@ -124,7 +124,7 @@ const STATUS_STEP: Record<string, Step> = { inspecting: "study", building: "buil
  * sent so far. The step is its status's (rebuild_status, read after project_show, is the newer), or while it waits or
  * has stopped, the last its conversation reached.
  */
-export function reportOf(status: Status, shown: Shown, images: ReadonlyMap<string, string>): Report {
+function reportOf(status: Status, shown: Shown, images: ReadonlyMap<string, string>): Report {
   let step: Step | undefined = STATUS_STEP[status.status];
   for (const item of step ? [] : shown.conversation.items) {
     const said = (item as { Step?: { step?: unknown } } | null)?.Step?.step;
@@ -161,7 +161,7 @@ export function reportOf(status: Status, shown: Shown, images: ReadonlyMap<strin
  * Whether Craft Anything is done: undefined while it runs (or waits on a card), done once it's Ready and stopped, and
  * failed with why once it stopped otherwise (its last error in the conversation, or its note).
  */
-export function outcome(status: Status, shown: Shown): { failed?: string } | undefined {
+function outcome(status: Status, shown: Shown): { failed?: string } | undefined {
   if (status.running) return undefined;
   if (status.status === "ready") return {};
   let error: string | undefined;
@@ -174,7 +174,7 @@ export function outcome(status: Status, shown: Shown): { failed?: string } | und
 }
 
 /** Where a craft run's Craft Anything runs, and how the runner reaches what it made. */
-export interface Sandbox {
+interface Sandbox {
   /** Craft Anything's MCP server, on stdio. */
   server: StdioServerParameters;
   /** The run's folder as Craft Anything sees it. */
@@ -189,7 +189,7 @@ export interface Sandbox {
 }
 
 /** The sandbox on this machine: Craft Anything in a container of the run's own (the image's craft-anything-cli). */
-export function dockerSandbox(run: Run, dir: string, token: string): Sandbox {
+function dockerSandbox(run: Run, dir: string, token: string): Sandbox {
   ensureImage();
   const name = `bakeoff-${run.id}-${process.pid}`;
   const app = join(dir, "project", "app");
@@ -229,15 +229,8 @@ async function sendImage(file: Pick<Bakeoff, "call">, id: number, name: string, 
   }
 }
 
-/** How a craft run runs: its sandbox (by the run's folder), how often the runner looks, and how long it may take. */
-export interface CraftOptions {
-  open?: (dir: string) => Sandbox;
-  pollMs?: number;
-  timeoutMs?: number;
-}
-
 /** Runs one claimed craft run to its end, reporting as it goes. */
-export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: string, { open = (dir) => dockerSandbox(run, dir, token), pollMs = POLL_MS, timeoutMs = TIMEOUT_MS }: CraftOptions = {}): Promise<void> {
+export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: string): Promise<void> {
   const craft = run.craft!;
   const redact = redactor({ CLAUDE_CODE_OAUTH_TOKEN: token });
   const dir = join(RUNS, `run-${run.id}-${run.started ?? Date.now()}`);
@@ -250,7 +243,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
   let failed: string | undefined;
   let commits: Commit[] = [];
   try {
-    sandbox = open(dir);
+    sandbox = dockerSandbox(run, dir, token);
     const box = sandbox;
     const project = `${box.work}/project`;
     say(`Run ${run.id}: started (Craft Anything, ${MODES[craft.mode]}).`);
@@ -271,13 +264,13 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
 
     const parse = activityParser();
     const images = new Map<string, string>();
-    const deadline = Date.now() + timeoutMs;
+    const deadline = Date.now() + TIMEOUT_MS;
     let seen = 0;
     let missed = 0;
     let shown: Shown | undefined;
     /** Answers that didn't reach Craft Anything yet. */
     let retry: (Answer & { id: string })[] = [];
-    for (;; await sleep(pollMs)) {
+    for (;; await sleep(POLL_MS)) {
       let status: Status;
       let activity: { lines: string[]; total_lines_read: number };
       try {
@@ -287,7 +280,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
         missed = 0;
       } catch (e) {
         if (++missed >= MISSED_LOOKS) throw e;
-        say(`Run ${run.id}: a look at Craft Anything failed, again in ${pollMs} ms: ${e instanceof Error ? e.message : String(e)}`);
+        say(`Run ${run.id}: a look at Craft Anything failed, again in ${POLL_MS} ms: ${e instanceof Error ? e.message : String(e)}`);
         continue;
       }
       if (activity.total_lines_read < seen) seen = 0;
@@ -343,7 +336,7 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
         break;
       }
       if (Date.now() > deadline) {
-        failed = `Stopped after ${Math.round(timeoutMs / 60_000)} minutes.`;
+        failed = `Stopped after ${Math.round(TIMEOUT_MS / 60_000)} minutes.`;
         await call("rebuild_stop", { project }).catch(() => {});
         break;
       }

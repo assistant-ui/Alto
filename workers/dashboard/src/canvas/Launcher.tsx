@@ -29,7 +29,7 @@ export function openLauncher() {
   emit();
 }
 
-export function closeLauncher() {
+function closeLauncher() {
   if (!open) return;
   open = false;
   // The pick's tab is placed right after; anything later goes the usual way.
@@ -54,7 +54,7 @@ export function takePlacement(): { at?: Point; draw: boolean } | undefined {
   return p && p.until > Date.now() ? p : undefined;
 }
 
-export const useLauncherOpen = () =>
+const useLauncherOpen = () =>
   useSyncExternalStore(
     (fn) => {
       listeners.add(fn);

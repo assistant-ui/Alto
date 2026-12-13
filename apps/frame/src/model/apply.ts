@@ -1,6 +1,6 @@
 import type { Doc, NodeProps, Op, SceneNode } from "./types";
 
-export interface ApplyResult {
+interface ApplyResult {
   doc: Doc;
   /** Ops that undo this batch, in the order they must run. */
   inverse: Op[];

@@ -191,7 +191,7 @@ vendor; the workbench serves the model from the page
 each call with appos-client's `aiCall`, so nothing of appOS's AI reaches the
 extension host. Calls spend the person's AI, so the workbench asks before
 each extension's first request ("The extension 'X' wants to use the language
-models provided by appOS") and remembers the answer. Every extension shares
+models provided by appOS") and remembers an Allow; after a refusal it asks again on the next request. Every extension shares
 the extension host's realm, so the workbench knows which extension asks only
 by the id the extension host claims, as in desktop VS Code. In appOS the
 shell's provider answers; embedded, the site's `services.ai`. Its errors

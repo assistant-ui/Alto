@@ -71,7 +71,7 @@ const SegmentSchema = z.object({
 export type Segment = z.infer<typeof SegmentSchema>;
 
 /** One upload from the browser: newly finalized segments, plus the in-progress text that replaces the previous one. */
-export const SegmentUploadSchema = z.object({
+const SegmentUploadSchema = z.object({
   segments: z.array(SegmentSchema).max(200),
   /** Omitted: leave the stored partial alone. null: nothing is in progress. */
   partial: SegmentSchema.nullable().optional(),

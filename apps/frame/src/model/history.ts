@@ -2,7 +2,7 @@ import { apply } from "./apply";
 import type { Doc, Op } from "./types";
 
 /** Most undo steps kept. */
-export const HISTORY_LIMIT = 200;
+const HISTORY_LIMIT = 200;
 
 /** Both stacks hold inverse op batches; the last entry runs next. */
 export interface History {
@@ -18,7 +18,7 @@ export function record(history: History, inverse: Op[]): History {
   return { undo: [...history.undo, inverse].slice(-HISTORY_LIMIT), redo: [] };
 }
 
-export interface Step {
+interface Step {
   doc: Doc;
   history: History;
   /** The ops that ran, for sending to peers. */

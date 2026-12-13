@@ -1,8 +1,10 @@
-// Users' AI keys at rest (workers/cloud/ai-account.ts): AES-GCM with a key from the
-// APPOS_AI_KEYS_SECRET cloud secret, the user's id as associated data, so a
-// ciphertext opens only for its own user.
+// Every per-user credential at rest: users' AI keys (workers/cloud/ai-account.ts) and their connections' tokens,
+// provider states and custom connections' keys and sign-ins (workers/cloud/connections-account.ts). AES-GCM with a
+// key from the APPOS_AI_KEYS_SECRET cloud secret (named for its first use), bound by associated data to its owner
+// (the user's id, or a string such as "custom:<id>:<user>"), so a ciphertext opens only where it was sealed.
 
-const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+import { b64 } from "./b64";
+
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 // Kept as the key once imported, never as a promise another request awaits (workers/cloud/worker.ts platformKeys, AUI-706).

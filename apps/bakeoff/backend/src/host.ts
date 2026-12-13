@@ -89,7 +89,7 @@ export interface Blobs {
 }
 
 /** The file as the host reads and writes it. Bakeoff (index.ts) gives it. */
-export interface BakeoffFile {
+interface BakeoffFile {
   runs: Store;
   events: FileEvents;
   /** Where convert runs' bundles go; undefined on a host without blob storage. */

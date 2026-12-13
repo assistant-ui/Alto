@@ -160,7 +160,7 @@ export interface VerifiedSummary {
   signers: string[];
 }
 
-export interface SandboxState {
+interface SandboxState {
   origin: string;
   hash: string;
   primaryPath: string;
@@ -188,14 +188,14 @@ export function sourceLabel(app: Pick<InstalledApp, "name" | "source">): string 
   return source?.value || app.name;
 }
 
-export type Provenance = "created" | "imported";
+type Provenance = "created" | "imported";
 
 /** Pushes and dev apps are made here; files and URLs come from elsewhere. */
 function provenanceFor(source: AppSource | undefined): Provenance {
   return source?.kind === "push" || source?.kind === "dev" ? "created" : "imported";
 }
 
-export interface PublisherInfo {
+interface PublisherInfo {
   text: string;
   verified: boolean;
   /** Imported unsigned: signed on this device only so it can run. */
@@ -390,7 +390,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
  * feed into appos.channels: an app installed from a feed that is now the
  * "dev" channel stays on "dev". Undefined when nothing changes.
  */
-export function followChannel(
+function followChannel(
   existing: Pick<InstalledApp, "updateUrl" | "updates">,
   manifest: { update?: string; channels?: Record<string, string> },
 ): Pick<UpdateState, "channel"> | undefined {
@@ -626,7 +626,7 @@ export const listApps = appsMemo.get;
  * Orders apps by the saved home screen order. Apps missing from it, such as
  * new installs, go at the end by install time.
  */
-export function sortApps<T extends Pick<AppSummary, "id" | "addedAt">>(
+function sortApps<T extends Pick<AppSummary, "id" | "addedAt">>(
   apps: T[],
   order: string[],
 ): T[] {
@@ -641,7 +641,7 @@ export function sortApps<T extends Pick<AppSummary, "id" | "addedAt">>(
 const ORDER_KEY = "home-order";
 
 /** App ids in home screen order, as last saved. */
-export async function getAppOrder(): Promise<string[]> {
+async function getAppOrder(): Promise<string[]> {
   const ids = await req((await store("readonly", META)).get(ORDER_KEY));
   return Array.isArray(ids) ? ids : [];
 }

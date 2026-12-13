@@ -192,7 +192,7 @@ export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[
  * prompt, App info, Files; src/lib/open-web.ts) and giving it room (src/lib/storage.ts): never an app frame's.
  */
 export type ShellCall = "_delete" | "_restore" | "_purge";
-export const shellOnly = (path: string) => /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage)(?:[/?]|$)/.test(path);
+const shellOnly = (path: string) => /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage)(?:[/?]|$)/.test(path);
 
 /** A shell call on one LiveWorker, on the host its id names. Throws the host's refusal, as a CloudError. */
 export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCall, body?: unknown): Promise<void> {
@@ -296,7 +296,7 @@ async function aiRefusedSince(did: string, since: string): Promise<string | null
  * now, or not a member. `liveWorker`: the LiveWorker the call went to. Other refusals say nothing of it. `role`: their
  * role in it now, on an answer that says it (the cloud's x-appos-role; a WebSocket's opening can't).
  */
-export type Access = { state: "ok" | "signed-out" | "unreachable" | "not-member"; liveWorker?: string; role?: Role };
+type Access = { state: "ok" | "signed-out" | "unreachable" | "not-member"; liveWorker?: string; role?: Role };
 
 const liveWorkerOf = (path: string) => {
   const m = /^\/actor\/([^/?]+)/.exec(path);
@@ -332,6 +332,11 @@ export function serveBackend(
 ): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
+  // Sockets the app closed while they were still being dialled, and whether the frame went: one that opens after
+  // either is closed at once (doSocket's awaits cross tasks).
+  const dialling = new Set<number>();
+  const closedEarly = new Set<number>();
+  let ended = false;
   const send = (m: unknown, transfer: Transferable[] = []) => port.postMessage(m, transfer);
 
   async function doFetch(m: Extract<Message, { op: "fetch" }>) {
@@ -391,6 +396,7 @@ export function serveBackend(
   async function doSocket(m: Extract<Message, { op: "ws" }>) {
     const url = backendUrl(m.path);
     const path = url ? pathOf(url) : "";
+    dialling.add(m.id);
     try {
       if (!url) throw new CloudError("bad-path", "Not a backend path.");
       const liveWorker = /^\/actor\/([^/?]+)/.exec(path);
@@ -411,6 +417,10 @@ export function serveBackend(
       const own = (Array.isArray(m.protocols) ? m.protocols : []).filter(
         (p) => typeof p === "string" && /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/.test(p) && !p.startsWith("appos"),
       );
+      if (ended || closedEarly.delete(m.id)) {
+        if (!ended) send({ op: "ws-close", id: m.id, code: 1000, reason: "", clean: true });
+        return;
+      }
       const ws = new WebSocket(url, ["appos", `appos.bearer.${bearer}`, ...own]);
       ws.binaryType = "arraybuffer";
       sockets.set(m.id, ws);
@@ -429,6 +439,9 @@ export function serveBackend(
       const liveWorker = liveWorkerOf(path);
       if (code === "signed-out" || code === "unreachable") onAccess?.({ state: code, ...(liveWorker && { liveWorker }) });
       send({ op: "error", id: m.id, code: code ?? "network", message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      dialling.delete(m.id);
+      closedEarly.delete(m.id);
     }
   }
 
@@ -452,6 +465,7 @@ export function serveBackend(
         break;
       }
       case "ws-close":
+        if (dialling.has(m.id) && !sockets.has(m.id)) closedEarly.add(m.id);
         try {
           sockets.get(m.id)?.close(typeof m.code === "number" ? m.code : undefined, typeof m.reason === "string" ? m.reason : undefined);
         } catch {
@@ -462,6 +476,7 @@ export function serveBackend(
   };
   port.start();
   return () => {
+    ended = true;
     for (const a of aborts.values()) a.abort();
     for (const ws of sockets.values()) ws.close();
     aborts.clear();

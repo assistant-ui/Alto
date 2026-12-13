@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/trust.ts at aa5bfb454d379ebe66a8223060b6eff14f273153: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/trust.ts at 67686c274f99a336fc61e2ccf7203eded88e58e4: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The keys of the owner's devices this machine trusts, and the check of their signatures (AUI-465; the owner: "even if
  * the backend gets hacked, I don't want someone to be able to send messages as me"). The list is harness-launcher's
@@ -23,8 +23,8 @@
  * and anything a board command prints (`board show` and the rest are the board's text): the owner's words count as
  * theirs only as this CLI hands them over.
  */
-import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { verify as verifySignature, type StatewireSignature } from "@statewire/signature";
 import { boards, configDir, readJson, writeJson } from "./config.ts";
@@ -128,25 +128,51 @@ const DELIVERED_KEPT_MS = 3 * 24 * 3600_000;
 const FILES_KEPT = 2000;
 
 const fileName = (key: string) => createHash("sha256").update(key).digest("base64url");
+/** How long a keep half made by another process (its file there, its value not yet) is waited for (AUI-899). */
+const HALF_KEPT_WAIT_MS = 2000;
 /**
- * Keeps `value` under `key` in `dir` once: one file per key, made with O_EXCL, so of two processes (the stream, a hook,
- * board thread) only one keeps it, and the check and the keep are one step. Answers the value kept before, or
- * undefined when this call kept it. A store it can't write answers "?" (counted as kept before: fail closed).
+ * Keeps `value` under `key` in `dir` once: one file per key, so of two processes (the stream, a hook, board thread, the
+ * streams of every agent on this machine, which hear the owner's words at once) only one keeps it, and the check and
+ * the keep are one step. The value is written whole to a file of this process's own, then linked in under the key's
+ * name: link() makes the name or fails when it is there, so no process ever reads a kept file before its value is in
+ * it (AUI-899: with the name made first and the value written after, a stream that read the file between the two read
+ * nothing, not this message's id, and marked a fresh message a replay). Answers the value kept before, or undefined
+ * when this call kept it. A store it can't write answers "?" (counted as kept before: fail closed).
  */
 function keepOnce(dir: string, key: string, value: string): string | undefined {
   const name = fileName(key);
   const path = join(configDir(), dir, name.slice(0, 2), name);
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    writeFileSync(path, value, { flag: "wx", mode: 0o600 });
-    return undefined;
+    const own = `${path}.${process.pid}.${randomBytes(6).toString("hex")}`;
+    writeFileSync(own, value, { flag: "wx", mode: 0o600 });
+    try {
+      linkSync(own, path);
+      return undefined;
+    } finally {
+      rmSync(own, { force: true });
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") return "?";
+    return keptAt(path);
+  }
+}
+/**
+ * The value kept at `path`. An empty file is another process's keep half made (a CLI from before AUI-899, still running,
+ * makes the name first and writes the value after): waited for, up to HALF_KEPT_WAIT_MS, then "?" (fail closed).
+ */
+function keptAt(path: string): string {
+  const until = performance.now() + HALF_KEPT_WAIT_MS;
+  for (;;) {
+    let kept: string;
     try {
-      return readFileSync(path, "utf8");
+      kept = readFileSync(path, "utf8");
     } catch {
       return "?";
     }
+    if (kept !== "") return kept;
+    if (performance.now() >= until) return "?";
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   }
 }
 
@@ -200,12 +226,7 @@ const postedHash = (p: Posted) =>
 function postedAs(board: string, id: string): string | undefined {
   const name = fileName(`${board}|${id}`);
   const path = join(configDir(), "posted", name.slice(0, 2), name);
-  if (!existsSync(path)) return undefined;
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return "?";
-  }
+  return existsSync(path) ? keptAt(path) : undefined;
 }
 
 const filesFile = () => join(configDir(), "signed-files.json");

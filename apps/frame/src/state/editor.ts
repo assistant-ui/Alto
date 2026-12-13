@@ -21,14 +21,14 @@ export const VIEW_ONLY = "You can view this design. Only its owner and editors c
 
 export type Tool = "move" | "frame" | "rect" | "ellipse" | "line" | "pen" | "text" | "hand";
 
-export interface TextEdit {
+interface TextEdit {
   node: TextNode;
   /** Not in the document yet: committing creates it, an empty commit drops it. */
   isNew: boolean;
 }
 
 /** A path being drawn with the pen, in world coordinates. */
-export interface PenState {
+interface PenState {
   points: PathPoint[];
   parentId: string | null;
   /** Pointer position, for the segment preview. */
@@ -63,7 +63,7 @@ export interface EditorState {
 type Listener = () => void;
 
 /** Where a shared file's editor sends each batch that changed its document (sync.ts). */
-export type Send = (ops: readonly Op[]) => void;
+type Send = (ops: readonly Op[]) => void;
 
 /**
  * Editor state outside React. Every document change of its own goes through `commit` or a history step, and each

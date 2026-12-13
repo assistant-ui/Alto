@@ -30,11 +30,10 @@
 import { bootManifestInfo, findWbnManifest, type ManifestJson } from "./boot-manifest.ts";
 import { pathOfUrl, readWbn } from "./wbn.ts";
 
-export { compareVersions, parseVersion } from "./release.ts";
-export { manifestPath, manifestPaths, type BootManifestInfo } from "./boot-manifest.ts";
+export { manifestPath, manifestPaths } from "./boot-manifest.ts";
 
 /** appos.actors: { Name: { main } }, the app's LiveWorkers (01-spec/08-live-workers.md). */
-export type LiveWorkersInfo = Record<string, { main: string }>;
+type LiveWorkersInfo = Record<string, { main: string }>;
 
 /** The code a host runs for this app's LiveWorkers: their one module and its classes. */
 export interface BackendInfo {
@@ -134,18 +133,18 @@ export interface ManifestInfo {
 }
 
 /** What appos.permissions may list, and the iframe allow feature each delegates. */
-export const FRAME_PERMISSIONS = { "local-network": "local-network-access", "clipboard-read": "clipboard-read" } as const;
+const FRAME_PERMISSIONS = { "local-network": "local-network-access", "clipboard-read": "clipboard-read" } as const;
 export type FramePermission = keyof typeof FRAME_PERMISSIONS;
 
 /** appos.permissions: the known names, once each; anything else is ignored (a newer appOS may know it). */
-export function parsePermissions(v: unknown): FramePermission[] | undefined {
+function parsePermissions(v: unknown): FramePermission[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out = [...new Set(v.filter((p): p is FramePermission => typeof p === "string" && Object.hasOwn(FRAME_PERMISSIONS, p)))];
   return out.length ? out : undefined;
 }
 
 /** What appos.github may ask for: "read" (GET, HEAD and GraphQL queries) and "write" (every other call). */
-export const GITHUB_SCOPES = ["read", "write"] as const;
+const GITHUB_SCOPES = ["read", "write"] as const;
 export type GithubScope = (typeof GITHUB_SCOPES)[number];
 export interface GithubInfo {
   scopes: GithubScope[];
@@ -165,7 +164,7 @@ export function parseGithub(v: unknown): GithubInfo | undefined {
   return { scopes: known.has("write") ? ["read", "write"] : ["read"] };
 }
 
-export interface AtprotoInfo {
+interface AtprotoInfo {
   /** "repo:<collection>" each: the kinds of records the app may publish in the person's own repo. */
   scopes: string[];
 }
@@ -219,17 +218,17 @@ export function connectionsOf(kept: { connections?: ConnectionsInfo; github?: Gi
 const EMBEDDABLE_PATH = /^\/(?!\/|\\|__appos\/)[^?#\s]{0,255}$/;
 
 /** appos.embeddable: the paths it lists, once each, at most 16; anything else is ignored. */
-export function parseEmbeddable(v: unknown): string[] | undefined {
+function parseEmbeddable(v: unknown): string[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out = [...new Set(v.filter((p): p is string => typeof p === "string" && EMBEDDABLE_PATH.test(p)))].slice(0, 16);
   return out.length ? out : undefined;
 }
 
 /** The longest app description kept from a manifest; the rest is cut. */
-export const DESCRIPTION_MAX = 300;
+const DESCRIPTION_MAX = 300;
 
 /** appos.extension: 1 to 16 lowercase letters or digits, no dot. */
-export const EXTENSION_RE = /^[a-z0-9]{1,16}$/;
+const EXTENSION_RE = /^[a-z0-9]{1,16}$/;
 
 /**
  * What every app's frame gets: copying (share links and the like) and keeping the screen on while it's in front (a
@@ -242,8 +241,8 @@ export const BASE_FRAME_ALLOW = ["clipboard-write", "screen-wake-lock"] as const
  * Chrome keys a delegated permission on the top-level origin, so after one browser grant every frame whose allow
  * names it would use it silently, whichever app runs there.
  */
-export const ASKED_FRAME_PERMISSIONS = { "clipboard-read": "clipboard", "local-network": "local-network" } as const satisfies Partial<Record<FramePermission, string>>;
-export type AskedCapability = (typeof ASKED_FRAME_PERMISSIONS)[keyof typeof ASKED_FRAME_PERMISSIONS];
+const ASKED_FRAME_PERMISSIONS = { "clipboard-read": "clipboard", "local-network": "local-network" } as const satisfies Partial<Record<FramePermission, string>>;
+type AskedCapability = (typeof ASKED_FRAME_PERMISSIONS)[keyof typeof ASKED_FRAME_PERMISSIONS];
 
 /** The allow features for an app's frame: what it declared (FRAME_PERMISSIONS), less what the user hasn't allowed. */
 export function frameAllow(permissions: readonly FramePermission[] | undefined, allowed: (cap: AskedCapability) => boolean): string[] {
@@ -255,8 +254,8 @@ export function frameAllow(permissions: readonly FramePermission[] | undefined, 
 const MODULE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.m?js$/;
 const CLASS_NAME = /^[A-Z][A-Za-z0-9_]{0,63}$/;
 const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
-export const MAX_BACKEND_CLASSES = 16;
-export const MAX_NETWORK_HOSTS = 32;
+const MAX_BACKEND_CLASSES = 16;
+const MAX_NETWORK_HOSTS = 32;
 
 const cleanMain = (m: unknown) => {
   const main = typeof m === "string" ? m.replace(/^\/+/, "") : undefined;
@@ -267,7 +266,7 @@ const cleanMain = (m: unknown) => {
  * appos.actors: { Name: { main } }. v1 runs one bundled module per app, so
  * every LiveWorker names the same main. Returns the normalized LiveWorkers or an error.
  */
-export function parseLiveWorkers(v: unknown): { actors: LiveWorkersInfo; main: string } | { error: string } {
+function parseLiveWorkers(v: unknown): { actors: LiveWorkersInfo; main: string } | { error: string } {
   if (!v || typeof v !== "object" || Array.isArray(v)) return { error: 'appos.actors must be { "Name": { "main": "worker.js" } }.' };
   const entries = Object.entries(v as Record<string, unknown>);
   if (entries.length === 0 || entries.length > MAX_BACKEND_CLASSES) {
@@ -286,7 +285,7 @@ export function parseLiveWorkers(v: unknown): { actors: LiveWorkersInfo; main: s
   return { actors: liveWorkers, main: main! };
 }
 
-export const MAX_SERVER_ROUTES = 256;
+const MAX_SERVER_ROUTES = 256;
 const ROUTE = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%\[\]\/-]{0,255}$/;
 
 /** appos.server: { main, routes }. Returns it normalized, or an error. */
@@ -305,12 +304,12 @@ export function parseServer(v: unknown): ServerInfo | { error: string } {
 export interface OpenWebInfo {
   maxBody: number;
 }
-export const OPEN_WEB_DEFAULT_BODY = 1024 * 1024;
+const OPEN_WEB_DEFAULT_BODY = 1024 * 1024;
 /** The most the platform streams to a LiveWorker in one request from the open web (the Workers runtime's own cap). */
-export const OPEN_WEB_MAX_BODY = 100 * 1024 * 1024;
+const OPEN_WEB_MAX_BODY = 100 * 1024 * 1024;
 
 /** appos.openWeb: true, {} or { maxBody: <bytes> }, the body capped at OPEN_WEB_MAX_BODY. */
-export function parseOpenWeb(v: unknown): OpenWebInfo | { error: string } {
+function parseOpenWeb(v: unknown): OpenWebInfo | { error: string } {
   if (v === true) return { maxBody: OPEN_WEB_DEFAULT_BODY };
   if (!v || typeof v !== "object" || Array.isArray(v)) return { error: 'appos.openWeb must be { "maxBody": <bytes> }.' };
   const max = (v as { maxBody?: unknown }).maxBody;
@@ -322,7 +321,7 @@ export function parseOpenWeb(v: unknown): OpenWebInfo | { error: string } {
 type BackendFields = "backend" | "backendError" | "network" | "actors" | "server" | "openWeb" | "mcp" | "storage";
 
 /** Validates appos.actors, appos.server, appos.network, appos.openWeb, appos.mcp and appos.storage; never throws. */
-export function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, BackendFields> {
+function parseBackend(appos: Record<string, unknown>): Pick<ManifestInfo, BackendFields> {
   const out: Pick<ManifestInfo, BackendFields> = {};
   const net = appos.network;
   if (net === "public") out.network = "public";
@@ -383,13 +382,13 @@ export function parseCompanion(v: unknown): string[] | undefined {
 export const CHANNEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** The channel appos.update is. */
 export const DEFAULT_CHANNEL = "stable";
-export const MAX_CHANNELS = 8;
+const MAX_CHANNELS = 8;
 
 /**
  * appos.channels: { name: feed URL }. Malformed entries, and "stable" (that
  * is appos.update), are dropped; the URLs are checked when used.
  */
-export function parseChannels(v: unknown): Record<string, string> | undefined {
+function parseChannels(v: unknown): Record<string, string> | undefined {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
   const out: Record<string, string> = {};
   for (const [name, url] of Object.entries(v as Record<string, unknown>)) {

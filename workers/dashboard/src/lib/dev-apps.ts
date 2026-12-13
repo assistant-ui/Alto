@@ -65,7 +65,7 @@ channel?.addEventListener("message", (e: MessageEvent) =>
   events.dispatchEvent(new CustomEvent("change", { detail: e.data })),
 );
 
-export interface DevChange {
+interface DevChange {
   id: string;
   /** The file that changed, if one did. */
   path?: string;
@@ -87,7 +87,7 @@ function summarize({ files, ...rest }: DevApp): DevAppSummary {
   return { ...rest, fileCount: Object.keys(files).length };
 }
 
-export async function templateFiles(name: string, template: Template): Promise<Record<string, string>> {
+async function templateFiles(name: string, template: Template): Promise<Record<string, string>> {
   const title = name.replace(/[<>&"]/g, "");
   if (template === "empty") return {};
   if (template === "react") {
@@ -266,7 +266,7 @@ export async function removeDevApp(id: string) {
 }
 
 /** Packs a dev app's files into an unsigned .wbn. */
-export function packDevApp(app: DevApp): Uint8Array {
+function packDevApp(app: DevApp): Uint8Array {
   return packFiles(Object.entries(app.files).map(([path, body]) => ({ path, body })));
 }
 

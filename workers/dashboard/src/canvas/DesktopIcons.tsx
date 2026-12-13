@@ -11,7 +11,7 @@ import { isImageFile } from "./images";
 // main only ever uses it as a terminal's cwd or to reveal it in Finder.
 // Kept in localStorage (appos:canvas-icons), like the layout.
 
-export interface DesktopIcon {
+interface DesktopIcon {
   id: string;
   path: string;
   name: string;
@@ -22,7 +22,7 @@ export interface DesktopIcon {
 }
 
 const KEY = "appos:canvas-icons";
-export const ICON_W = 96;
+const ICON_W = 96;
 const ICON_H = 92;
 
 function load(): DesktopIcon[] {
@@ -66,7 +66,7 @@ function set(next: DesktopIcon[], now = false) {
 
 if (typeof window !== "undefined") window.addEventListener("pagehide", () => timer !== undefined && flush());
 
-export function useIcons(): DesktopIcon[] {
+function useIcons(): DesktopIcon[] {
   return useSyncExternalStore(
     (fn) => {
       listeners.add(fn);
@@ -79,15 +79,15 @@ export function useIcons(): DesktopIcon[] {
 
 const randomId = () => `icon-${Math.random().toString(16).slice(2, 10)}`;
 
-export function addIcon(icon: Omit<DesktopIcon, "id">) {
+function addIcon(icon: Omit<DesktopIcon, "id">) {
   set([...icons, { ...icon, id: randomId() }], true);
 }
 
-export function moveIcon(id: string, x: number, y: number) {
+function moveIcon(id: string, x: number, y: number) {
   set(icons.map((i) => (i.id === id ? { ...i, x, y } : i)));
 }
 
-export function removeIcon(id: string) {
+function removeIcon(id: string) {
   set(
     icons.filter((i) => i.id !== id),
     true,

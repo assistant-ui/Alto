@@ -259,7 +259,7 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
 
   for (const step of steps) {
     log(`> ${step.command}`);
-    const plugins = [aiSdkShim(workspace.root), ...(step.tailwind ? [tailwind(`${workspace.root}/${step.tailwind}`, files, classes)] : [])];
+    const plugins = [aiSdkShim(workspace.root), ...(step.tailwind ? [tailwind(`${workspace.root}/${step.tailwind.replace(/^\.\//, "")}`, files, classes)] : [])];
     let result: esbuild.BuildResult<{ write: false }>;
     try {
       result = await esbuild.build({ ...step.options, absWorkingDir: workspace.root, write: false, logLevel: "silent", plugins });

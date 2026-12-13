@@ -412,7 +412,7 @@ export function startText(p: { x: number; y: number }, zoom: number) {
 }
 
 /** A new Post-it centred on world point `p`, open for typing. */
-export function startSticky(p: { x: number; y: number }, zoom: number) {
+function startSticky(p: { x: number; y: number }, zoom: number) {
   const side = Math.round(clamp(STICKY_SCREEN / zoom, 60, 2000));
   const size = Math.round(clamp(STICKY_TEXT_SCREEN / zoom, 6, 220) * 10) / 10;
   const note: Note = {
@@ -443,7 +443,7 @@ type Drag =
   | { kind: "resize"; id: string; handle: string; note: Note; box: Rect; moved: boolean }
   | { kind: "erase"; last: { x: number; y: number }; erased: boolean };
 
-export interface NoteInputDeps {
+interface NoteInputDeps {
   viewport: () => HTMLElement | null;
   camera: () => Camera;
   /** The windows' rects (title bar included), for frames. */
@@ -663,7 +663,7 @@ const IMAGE_GAP_SCREEN = 20;
  * Image notes from files, laid out at world point `at`: one centred on it,
  * several in a neat grid around it (rows of equal height). One undo step.
  */
-export async function placeImages(files: File[], at: { x: number; y: number }, zoom: number) {
+async function placeImages(files: File[], at: { x: number; y: number }, zoom: number) {
   const read = await Promise.all(
     files.map(async (f) => {
       try {
@@ -760,7 +760,7 @@ export function useImageInput(hidden: boolean, viewport: () => HTMLElement | nul
 // --- Keys
 
 /** The keyboard is in something that types: an editor, a field, a window. */
-export function typingSomewhere(): boolean {
+function typingSomewhere(): boolean {
   const a = document.activeElement as HTMLElement | null;
   if (!a) return false;
   return !!a.closest(".canvas-window") || a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);

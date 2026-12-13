@@ -491,7 +491,8 @@ export function showSheet(opts: {
   sheetHost = host;
 }
 
-let appName = document.title || "this app";
+// Read as the module loads, so guarded: a Next.js client component that imports it is evaluated on the server too.
+let appName = (typeof document !== "undefined" && document.title) || "this app";
 
 /** The LiveWorker a backend path belongs to ("/actor/<id>"), if any. */
 const liveWorkerPathOf = (path: string) => /^\/actor\/[^/?#]+/.exec(path)?.[0];
@@ -802,6 +803,7 @@ async function errorOf(res: Response): Promise<CloudError | undefined> {
 
 /** A file link's data (/a/<did>/<name>#d=<data>), as the shell passes it: base64url text. */
 function launchDataOnce(): string | undefined {
+  if (typeof location === "undefined") return undefined;
   const m = /^#appos-data=([A-Za-z0-9_-]+)$/.exec(location.hash);
   if (!m) return undefined;
   history.replaceState(history.state, "", location.pathname + location.search);
@@ -810,6 +812,7 @@ function launchDataOnce(): string | undefined {
 
 /** The LiveWorker a share link opened this app on, and the link's key, as the shell passes them. */
 function launchLinkOnce(): { actor: string; key: string } | undefined {
+  if (typeof location === "undefined") return undefined;
   const m = /^#appos-actor=([^&]+)&k=([A-Za-z0-9_-]+)$/.exec(location.hash);
   if (!m) return undefined;
   history.replaceState(history.state, "", location.pathname + location.search);
@@ -1238,29 +1241,52 @@ export type StreamPart = { type: string; [k: string]: unknown };
  */
 export function aiCall(options: Record<string, unknown>, model?: string, signal?: AbortSignal): ReadableStream<StreamPart> {
   const port = shellPort("appos:ai");
-  const abort = () => {
+  let ended = false;
+  const stop = () => {
+    if (ended) return;
+    ended = true;
+    signal?.removeEventListener("abort", onAbort);
     postPlain(port, { op: "abort" });
     port.close();
   };
-  signal?.addEventListener("abort", abort, { once: true });
+  let onAbort = () => {};
   return new ReadableStream<StreamPart>({
     start(controller) {
+      // An abort ends the stream with the signal's reason, so a reader that doesn't cancel itself isn't left waiting.
+      onAbort = () => {
+        if (ended) return;
+        stop();
+        controller.error(signal?.reason);
+      };
+      if (signal?.aborted) {
+        ended = true;
+        port.close();
+        controller.error(signal.reason);
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const finish = () => {
+        ended = true;
+        signal?.removeEventListener("abort", onAbort);
+        port.close();
+      };
       port.onmessage = (e: MessageEvent) => {
+        if (ended) return;
         const d = e.data as { part?: StreamPart; done?: boolean; error?: { code?: string; message?: string } };
         if (d.part) {
           const p = d.part;
           controller.enqueue(p.type === "error" ? { type: "error", error: capError(p.error as { code?: string; message?: string }) } : p);
         } else if (d.done) {
+          finish();
           controller.close();
-          port.close();
         } else if (d.error) {
+          finish();
           controller.error(capError(d.error));
-          port.close();
         }
       };
       postPlain(port, { op: "stream", model, options });
     },
-    cancel: abort,
+    cancel: stop,
   });
 }
 

@@ -207,8 +207,41 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
     };
   }, []);
 
-  // Every host's LiveWorkers: again when apps, hosts or the sign-in change.
+  const needsLiveWorkersNow =
+    view === "files" || Boolean(query.trim()) || sheet?.kind === "info" || sheet?.kind === "trash";
+  const [idleReady, setIdleReady] = useState(needsLiveWorkersNow);
   useEffect(() => {
+    if (idleReady) return;
+    if (needsLiveWorkersNow) {
+      setIdleReady(true);
+      return;
+    }
+    if (!apps) return;
+    const ric = (
+      window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      }
+    ).requestIdleCallback;
+    let idleId: number | undefined;
+    const timer = window.setTimeout(() => {
+      if (ric) idleId = ric(() => setIdleReady(true), { timeout: 1000 });
+      else setIdleReady(true);
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== undefined) {
+        (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(idleId);
+      }
+    };
+  }, [idleReady, needsLiveWorkersNow, apps]);
+
+  const liveWorkersActive = idleReady || needsLiveWorkersNow;
+
+  // Every host's LiveWorkers: after the local Apps grid paints (or immediately when files, trash, search or App info show),
+  // and again when apps, hosts or the sign-in change.
+  useEffect(() => {
+    if (!liveWorkersActive) return;
     let run = 0;
     const refresh = () => {
       const mine = ++run;
@@ -228,7 +261,7 @@ export function Dashboard({ query = "" }: { query?: string } = {}) {
       offApps();
       offHosts();
     };
-  }, [account, relist]);
+  }, [account, relist, liveWorkersActive]);
 
   const trashed = useMemo(() => trashFiles([...(apps?.values() ?? [])], trash), [apps, trash]);
   const files = useMemo(

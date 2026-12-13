@@ -77,7 +77,7 @@ export interface Who {
   via: string;
 }
 
-export function whoOf(headers: Headers): Who | undefined {
+function whoOf(headers: Headers): Who | undefined {
   const user = headers.get("x-appos-user");
   if (!user) return undefined;
   const roles = (headers.get("x-appos-roles") ?? "").split(",").map((r) => r.trim()).filter(Boolean);

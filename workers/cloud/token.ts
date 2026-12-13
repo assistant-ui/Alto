@@ -17,8 +17,8 @@
 import { toBase64Url, fromBase64 } from "../dashboard/src/lib/swbn/keys";
 
 export const TOKEN_ISSUER = "appos-cloud";
-export const TOKEN_TYPE = "appos-app+jwt";
-export const TOKEN_SCOPE = "instances";
+const TOKEN_TYPE = "appos-app+jwt";
+const TOKEN_SCOPE = "instances";
 export const TOKEN_LIFETIME_S = 60 * 60;
 /** Clock skew allowed on iat/exp. */
 const SKEW_S = 60;
@@ -177,7 +177,7 @@ export const FILE_TOKEN_TYPE = "appos-file+jwt";
 /** An authorization request the consent page holds while its person decides (workers/cloud/oauth.ts). */
 export const AUTHZ_REQUEST_TYPE = "appos-authz+jwt";
 
-export interface FileTokenClaims {
+interface FileTokenClaims {
   /** The issuer: the dashboard's origin. */
   iss: string;
   sub: string;
@@ -272,7 +272,7 @@ export async function verifyFileToken(token: string, keys: VerifyingKey[], maxLi
  */
 export const WORKSPACE_TOKEN_TYPE = "appos-workspace+jwt";
 
-export interface WorkspaceTokenClaims {
+interface WorkspaceTokenClaims {
   /** The issuer: the dashboard's origin. */
   iss: string;
   /** The person, whose workspace it is. */

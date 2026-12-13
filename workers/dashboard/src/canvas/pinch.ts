@@ -18,7 +18,7 @@ export interface CanvasPinch {
 }
 
 /** What a frame or view sends: the same, in its own CSS pixels. */
-export interface InnerPinch {
+interface InnerPinch {
   x: number;
   y: number;
   deltaY?: number;

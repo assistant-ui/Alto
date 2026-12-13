@@ -74,7 +74,7 @@ export async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const B58_INDEX = new Map([...B58].map((c, i) => [c, BigInt(i)]));
 
-export function base58btc(bytes: Uint8Array): string {
+function base58btc(bytes: Uint8Array): string {
   let n = bytes.reduce((acc, b) => (acc << 8n) | BigInt(b), 0n);
   let out = "";
   while (n > 0n) {
@@ -88,7 +88,7 @@ export function base58btc(bytes: Uint8Array): string {
   return out;
 }
 
-export function fromBase58btc(text: string): Uint8Array | undefined {
+function fromBase58btc(text: string): Uint8Array | undefined {
   if (text.length === 0 || text.length > 200) return undefined;
   let n = 0n;
   for (const c of text) {

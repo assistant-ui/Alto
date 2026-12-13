@@ -1,8 +1,10 @@
 // appOS as an installed app: the dashboard's service worker (workers/dashboard/src/sw.js,
-// production builds only), its updates (applied at once when nothing is in use, else when the page is next hidden),
+// production builds only), its updates (applied once every tab agrees: at once when nothing is in use or running,
+// else when the page is hidden and its work done),
 // and the install affordances (beforeinstallprompt on Chromium, a Share-sheet hint on iOS Safari).
 import { useSyncExternalStore } from "react";
 import { appsInUse } from "./tabs";
+import { onActivity, workInFlight } from "./work";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -35,7 +37,7 @@ let installEvent: BeforeInstallPromptEvent | null = null;
 /** Registers the service worker (production only) and listens for installs. */
 export function startPwa() {
   for (const type of ["pointerdown", "keydown"]) {
-    window.addEventListener(type, () => (lastInput = Date.now()), { capture: true, passive: true });
+    window.addEventListener(type, () => ((lastInput = Date.now()), withdraw()), { capture: true, passive: true });
   }
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
@@ -47,6 +49,7 @@ export function startPwa() {
     set({ canInstall: false });
   });
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+  holdShell();
   // Wait for first paint before registering. The worker schedules the lazy downloads separately.
   const schedule = () => {
     const idle = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
@@ -64,6 +67,7 @@ let opening = false;
 export function prioritizeApp(busy: boolean) {
   if (!busy && !opening) return;
   opening = busy;
+  if (busy) withdraw();
   const type = busy ? "APP_OPENING" : "APP_VISIBLE";
   registration?.installing?.postMessage({ type });
   registration?.active?.postMessage({ type });
@@ -78,28 +82,37 @@ async function register() {
     fill();
   });
   window.addEventListener("online", fill);
-  // Only a worker that replaces a running one is an update; the first
-  // install just takes over. "Running" is another worker: WebKit can report
-  // a first install as "installed" after its clients.claim() already made it
-  // the controller, and taking that for an update reloaded the page.
+  // A worker is an update only if this page doesn't already run its version (runsThisPage): not the first install,
+  // nor a deploy this page was loaded after (a hard reload, or any load: navigations are network-first).
   let watched: ServiceWorker | null = null;
   const watch = (sw: ServiceWorker | null) => {
     if (!sw || sw === watched) return;
     watched = sw;
     if (opening) sw.postMessage({ type: "APP_OPENING" });
-    const check = () => {
-      const running = navigator.serviceWorker.controller;
-      if (sw.state === "installed" && running && running !== sw) {
-        waiting = sw;
-        set({ updateReady: true });
-        // A tab left open keeps no old appOS: the update applies at once when nothing is in use, else when the page is
-        // next hidden, with "Update available · Reload" meanwhile. Open apps come back (tabs are kept) and relaunch.
-        applyWhenQuiet();
-      }
+    // A newer version on its way: this page holds it back again until it agrees, even if it let a version go before.
+    if (sw.state === "installing") {
+      withdraw();
+      holdShell();
+    }
+    const check = async () => {
+      if (sw.state !== "installed" || sw === navigator.serviceWorker.controller) return;
+      const runs = await runsThisPage(sw);
+      // A late answer about a worker a newer one has since replaced decides nothing.
+      if (sw !== watched || sw.state !== "installed") return;
+      if (runs) return current(sw);
+      pending(sw);
+      // A tab left open keeps no old appOS: the update applies at once when nothing is in use, else when the page is
+      // next hidden, with "Update available · Reload" meanwhile. Open apps come back (tabs are kept) and relaunch.
+      applyWhenQuiet();
     };
-    check();
-    sw.addEventListener("statechange", check);
+    void check();
+    sw.addEventListener("statechange", () => void check());
   };
+  // A worker taking over this page (controllerchange): claimed() decides by what the page runs.
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    const sw = navigator.serviceWorker.controller;
+    if (sw) void claimed(sw);
+  });
   watch(reg.waiting);
   watch(reg.installing);
   reg.addEventListener("updatefound", () => watch(reg.installing));
@@ -114,32 +127,205 @@ async function register() {
 /** How long after a click or key press here a reload still counts as cutting into what the person is doing. */
 const INPUT_QUIET_MS = 5000;
 let lastInput = 0;
-let deferred = false;
+let watchingVisibility = false;
+
+/** A reload now would land on someone mid-action: an app open or opening, or a click or key press just now. */
+const inUse = () => opening || appsInUse() || Date.now() - lastInput < INPUT_QUIET_MS;
+/** A reload now would cut off work still running: an app's AI call, voice or dialog, or a bundle upload (work.ts). */
+const working = workInFlight;
 
 /**
- * Applies the waiting version unless a reload would land on someone mid-action: an app open or opening, or a click or
- * key press in the last few seconds. Then it waits for the page to be hidden (another tab, app or the screen off).
+ * Agrees to the waiting version at once when nothing is in use or running, and else each time the page is hidden
+ * (another tab, app or the screen off) once its work has finished. Coming back to the page or any input takes the
+ * agreement back while other tabs still hold the update.
  */
 function applyWhenQuiet() {
-  if (!opening && !appsInUse() && Date.now() - lastInput > INPUT_QUIET_MS) return applyUpdate();
-  if (deferred) return;
-  deferred = true;
-  const hidden = () => {
-    if (document.visibilityState !== "hidden") return;
-    document.removeEventListener("visibilitychange", hidden);
-    applyUpdate();
-  };
-  document.addEventListener("visibilitychange", hidden);
+  if (asked || (!inUse() && !working())) agree();
+  // Already hidden: no visibilitychange comes to wait on.
+  else if (document.visibilityState === "hidden") whenIdle();
+  watchQuiet();
 }
 
-/** Activates the waiting version and reloads into it. */
-let applying = false;
+function watchQuiet() {
+  if (watchingVisibility) return;
+  watchingVisibility = true;
+  document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? withdraw() : whenIdle()));
+  // Activity after this tab agreed (an app frame waking or opening, work starting: work.ts) takes the agreement back;
+  // hidden, it agrees again once its work is done.
+  onActivity(() => {
+    withdraw();
+    whenIdle();
+  });
+}
+
+/** The new version's worker controls this page now: from here on, nothing needs the lock and every move is a reload. */
+let moved = false;
+
+/**
+ * The new version took over this page. A tab that agrees now (decided from its state at this moment) reloads into it.
+ * One in use, whether it activated the update, took its agreement back, or never saw the update arrive, stays as it
+ * is with "Update available · Reload", and reloads on Reload or once it is hidden and its work done (agree).
+ */
+async function claimed(sw: ServiceWorker) {
+  const reload = (agreed || activating) && !inUseNow();
+  activating = false;
+  agreed = false;
+  clearTimeout(retry);
+  releaseActivation();
+  // Already its version (the first install, or a page loaded after the deploy): nothing to move to.
+  if (await runsThisPage(sw)) return pending(null);
+  moved = true;
+  if (reload) return location.reload();
+  pending(sw);
+  watchQuiet();
+  if (document.visibilityState === "hidden") whenIdle();
+}
+
+function whenIdle() {
+  if (!waiting || document.visibilityState !== "hidden") return;
+  if (working()) return void setTimeout(whenIdle, 1000);
+  agree();
+}
+
+// The new version's worker deletes the old version's caches as it activates, and a tab still running the old version
+// loads its lazy files from them. So a tab holds "appos-shell" shared while it runs and hasn't agreed, and the update
+// activates only when no tab holds it. An agreeing tab never queues for the lock, where a tab taking its agreement
+// back would wait behind it: it only takes it whole if no one holds it now (ifAvailable), checks it still agrees, and
+// then posts SKIP_WAITING; else it tries again in a second. Each agreeing tab then reloads into the new version.
+// Without Web Locks, a tab agrees for itself alone.
+const SHELL_LOCK = "appos-shell";
+let shellHeld = false;
+let releaseShell = () => {};
+/** Resolves once this tab's shared hold has gone. */
+let shellGone: Promise<unknown> = Promise.resolve();
+function holdShell() {
+  if (shellHeld || !navigator.locks) return;
+  shellHeld = true;
+  const held = new Promise<void>((resolve) => (releaseShell = resolve));
+  shellGone = navigator.locks.request(SHELL_LOCK, { mode: "shared" }, () => held);
+}
+
+let agreed = false;
+let activating = false;
+let retry: ReturnType<typeof setTimeout> | undefined;
+
+function agree() {
+  if (moved) return location.reload();
+  if (!waiting || agreed || activating) return;
+  agreed = true;
+  if (!navigator.locks) return void ((activating = true), activate());
+  shellHeld = false;
+  releaseShell();
+  void shellGone.then(tryActivate);
+}
+
+function tryActivate() {
+  clearTimeout(retry);
+  if (!agreed || activating) return;
+  void navigator.locks.request(SHELL_LOCK, { ifAvailable: true }, (lock) => {
+    if (!lock) {
+      if (agreed) retry = setTimeout(tryActivate, 1000);
+      return;
+    }
+    if (!agreed) return;
+    // Decided from the state now: an app that woke with no event to say so takes the agreement back here.
+    if (inUseNow()) return void withdraw();
+    activating = true;
+    activate();
+    // Held until the new version takes over this page (claimed).
+    return new Promise<void>((resolve) => (releaseActivation = resolve));
+  });
+}
+let releaseActivation = () => {};
+
+/** Reload on the banner, for the pending version: asked for here, so this tab's own use doesn't hold it back. */
+let asked = false;
+let askedAt = 0;
+/** How long Reload waits for its update to activate before reloading anyway, into the newest page from the network. */
+const RELOAD_WAIT_MS = 1000;
+/** Still agreeing at the moment of activation: hidden, or visible and quiet; with no work in flight either way. */
+const inUseNow = () => !asked && (working() || (document.visibilityState === "visible" && inUse()));
+
+/** Takes the agreement back, unless the update is already activating: this tab holds "appos-shell" again. */
+function withdraw() {
+  if (!agreed || activating || asked) return;
+  agreed = false;
+  clearTimeout(retry);
+  holdShell();
+}
+
+/**
+ * Whether `sw` runs this page's version: every built file the page has loaded (index.html's links, and the lazy chunks
+ * and styles added since) is one of its build's (sw.js RUNS_ON). A worker that doesn't answer counts as another
+ * version.
+ */
+function runsThisPage(sw: ServiceWorker): Promise<boolean> {
+  const paths = [...document.querySelectorAll<HTMLScriptElement | HTMLLinkElement>("script[src], link[href]")]
+    .map((el) => new URL(el instanceof HTMLScriptElement ? el.src : el.href, location.href))
+    .filter((url) => url.origin === location.origin && url.pathname.startsWith("/assets/"))
+    .map((url) => url.pathname);
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    const timer = setTimeout(() => resolve(false), 3000);
+    port1.onmessage = (e) => {
+      clearTimeout(timer);
+      resolve(e.data === true);
+    };
+    sw.postMessage({ type: "RUNS_ON", paths }, [port2]);
+  });
+}
+
+/**
+ * This page already runs `sw`'s version: it holds nothing back, shows no update, and starts that version if no tab
+ * holds it back (claimed() then finds nothing to move to).
+ */
+function current(sw: ServiceWorker) {
+  pending(null);
+  shellHeld = false;
+  releaseShell();
+  void shellGone.then(() =>
+    navigator.locks?.request(SHELL_LOCK, { ifAvailable: true }, (lock) => {
+      if (!lock) return;
+      sw.postMessage({ type: "SKIP_WAITING" });
+      return new Promise<void>((resolve) => (releaseActivation = resolve));
+    }),
+  );
+}
+
+/**
+ * The version this page would move to, and the banner with it: set together, always here. A change of version drops
+ * any agreement or activation aimed at the one before (a worker a newer one replaced, or none now) and lets its lock
+ * go; for a new version, this page holds it back again until it agrees.
+ */
+function pending(sw: ServiceWorker | null) {
+  if (sw !== waiting) {
+    agreed = false;
+    activating = false;
+    // A Reload clicked in the last second means "update me": it carries over to this newer version. One clicked
+    // before that was for the old version only.
+    asked = Date.now() - askedAt < RELOAD_WAIT_MS;
+    clearTimeout(retry);
+    releaseActivation();
+    if (sw) holdShell();
+  }
+  waiting = sw;
+  set({ updateReady: !!sw });
+}
+
+function activate() {
+  waiting?.postMessage({ type: "SKIP_WAITING" });
+}
+
+/**
+ * "Update available · Reload": this tab agrees, and if another tab still runs the old version and keeps the new one
+ * waiting, this one reloads anyway, into the newest page from the network, still under the old worker.
+ */
 export function applyUpdate() {
-  // Another tab may have activated it already: this page then only needs the reload.
-  if (!waiting || navigator.serviceWorker.controller === waiting) return location.reload();
-  if (!applying) navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
-  applying = true;
-  waiting.postMessage({ type: "SKIP_WAITING" });
+  if (!waiting) return location.reload();
+  asked = true;
+  askedAt = Date.now();
+  agree();
+  setTimeout(() => activating || location.reload(), RELOAD_WAIT_MS);
 }
 
 /** Shows Chromium's install dialog. */

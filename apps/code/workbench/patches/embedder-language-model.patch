@@ -218,7 +218,7 @@ index 00000000..f2e6a70e
 +/**
 + * The embedder's language model (`languageModelProvider` in the workbench's options), registered on this main thread
 + * once its vendor's extension point is read. The extension host shares one realm among all extensions, so the
-+ * workbench asks here, on the main thread, before each extension's first request, and remembers the answer.
++ * workbench asks here, on the main thread, before each extension's first request, and remembers an Allow (a refusal asks again next time).
 + */
 +class EmbedderLanguageModelContribution extends Disposable implements IWorkbenchContribution {
 +
@@ -279,7 +279,7 @@ index 00000000..f2e6a70e
 +		};
 +	}
 +
-+	/** Asks once whether `from` may use the embedder's models; refuses with NoPermissions when the person says no. */
++	/** Asks whether `from` may use the embedder's models, once allowed for good; refuses with NoPermissions on a no, and asks again next time. */
 +	private async checkAccess(embedder: IEmbedderLanguageModelProvider, from: ExtensionIdentifier): Promise<void> {
 +		const key = `embedderLanguageModel.access.${embedder.vendor}`;
 +		const allowed: string[] = JSON.parse(this.storageService.get(key, StorageScope.APPLICATION, '[]'));

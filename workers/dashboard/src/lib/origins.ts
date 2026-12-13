@@ -164,7 +164,7 @@ async function keepSalt(value: string): Promise<string | undefined> {
  * Opens `label`'s boot page in a hidden frame, sends what `start` posts once it is ready, and resolves with the first
  * message whose type is in `until` (an appos:error rejects).
  */
-export function bootFrame(
+function bootFrame(
   label: string,
   start: (post: (msg: unknown, transfer?: Transferable[]) => void) => void,
   until: string[],

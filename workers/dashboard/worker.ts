@@ -22,6 +22,7 @@ import { isProgramFile, refusal } from "./members-only";
 import { parseMintPath } from "../cloud/mint-core";
 import { appFileAt, feedPath, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
 import { bundleUrl } from "./src/lib/bundle-url";
+import { cachedResponse, type CachedAsset } from "./src/lib/cached-asset";
 import { readWbn } from "./src/lib/swbn/wbn";
 import { leaving } from "../cloud/bodies";
 import { withoutCookies } from "../cloud/cookies";
@@ -93,6 +94,9 @@ function authFor(env: Env) {
   return auth;
 }
 
+/** Whether an access token verifies for this sign-in (renewal.ts trusts its expiry only then). */
+const verifyFor = (env: Env) => async (token: string) => (await authFor(env).verifier.verify(token)) !== null;
+
 /** The accounts issuer, once sign-in is set up (the CSP lets Sign out's form go there). */
 function issuerOf(env: Env): string | undefined {
   if (!signInReady(env)) return undefined;
@@ -113,7 +117,7 @@ type Ctx = { waitUntil(promise: Promise<unknown>): void };
  * settles. waitUntil keeps this request alive until its part is done, so a load it started always finishes.
  */
 function sessionOf(request: Request, env: Env, ctx: Ctx) {
-  const resolving = renewOnce(withoutBody(request), renewals(env), names(request, env), (r) => authFor(env).resolve(r), (r) => r.setCookies).then(({ result, setCookies }) => ({ ...result, setCookies }));
+  const resolving = renewOnce(withoutBody(request), renewals(env), names(request, env), verifyFor(env), (r) => authFor(env).resolve(r), (r) => r.setCookies).then(({ result, setCookies }) => ({ ...result, setCookies }));
   ctx.waitUntil(resolving.catch(() => {}));
   return resolving;
 }
@@ -137,7 +141,7 @@ function renewals(env: Env): RenewalStore {
 
 /** aui-auth's own routes (/api/auth/*), with renewals handled as for every other request. */
 async function authRoute(request: Request, env: Env, ctx: Ctx): Promise<Response | null> {
-  const handling = renewOnce(request, renewals(env), names(request, env), (r) => authFor(env).handle(r), (res) => res?.headers.getSetCookie() ?? []);
+  const handling = renewOnce(request, renewals(env), names(request, env), verifyFor(env), (r) => authFor(env).handle(r), (res) => res?.headers.getSetCookie() ?? []);
   ctx.waitUntil(handling.catch(() => {}));
   const { result: res, setCookies } = await handling;
   if (!res) return null;
@@ -217,6 +221,52 @@ function withCookies(res: Response, cookies: string[]): Response {
   return out;
 }
 
+interface CachedShellHtml extends CachedAsset {
+  linkHeader?: string;
+}
+
+// Settled shell index.html per isolate, skipping env.ASSETS.fetch() on warm SPA navigations (each deploy starts fresh isolates).
+let cachedShell: CachedShellHtml | undefined;
+
+function extractShellLinks(html: string): string | undefined {
+  const links: string[] = [];
+  const seen = new Set<string>();
+  for (const m of html.matchAll(/\b(?:href|src)="(\/assets\/[^"]+\.(?:css|js))"/g)) {
+    const asset = m[1]!;
+    if (seen.has(asset)) continue;
+    seen.add(asset);
+    links.push(
+      asset.endsWith(".css")
+        ? `<${asset}>; rel=preload; as=style; crossorigin`
+        : `<${asset}>; rel=modulepreload; crossorigin`,
+    );
+  }
+  return links.length ? links.join(", ") : undefined;
+}
+
+async function loadShellHtml(env: Env, url: string): Promise<CachedShellHtml | undefined> {
+  if (cachedShell) return cachedShell;
+  try {
+    const r = await env.ASSETS.fetch(new Request(new URL("/", url)));
+    if (!r.ok || !(r.headers.get("Content-Type") ?? "").startsWith("text/html")) return undefined;
+    const body = await r.arrayBuffer();
+    const html = new TextDecoder().decode(body);
+    const linkHeader = extractShellLinks(html);
+    cachedShell = {
+      body,
+      contentType: r.headers.get("Content-Type") ?? "text/html; charset=utf-8",
+      etag: r.headers.get("ETag") ?? undefined,
+      linkHeader,
+      headers: linkHeader ? { Link: linkHeader } : undefined,
+    };
+    return cachedShell;
+  } catch {
+    return undefined;
+  }
+}
+
+const KNOWN_SPA_ROUTE = /^\/(?:a|f|dev|settings|accounts|share|oauth)(?:\/|$)/;
+
 /**
  * An app's files under /apps/ from the App Store's uploads (workers/dashboard/store-uploads.ts): its feed, its stable bundle
  * (the newest build), each build's own file name, and its CLI from the newest build. Every other path is a static
@@ -224,6 +274,11 @@ function withCookies(res: Response, cookies: string[]): Response {
  */
 async function appFile(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url);
+  const clean = new URL(normalize(pathname), "https://appos.local").pathname;
+  if ((request.method === "GET" || request.method === "HEAD") && (clean === "/" || KNOWN_SPA_ROUTE.test(clean))) {
+    const shell = await loadShellHtml(env, request.url);
+    if (shell) return cachedResponse(shell, request);
+  }
   const file = request.method === "GET" ? appFileAt(pathname) : undefined;
   if (!file || (file.own && !(await isAsset(env, `/apps/${file.own}/did.json`, request.url)))) return env.ASSETS.fetch(request);
   if (!env.CLOUD?.storeFeed) return NOT_FOUND();
@@ -781,6 +836,10 @@ async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
     // No other site's window keeps a handle on the shell's; the popups it opens itself (a connection's sign-in) keep theirs.
     h.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
     h.set("Cache-Control", "no-cache");
+    if ((out.status === 200 || out.status === 304) && !h.has("Link")) {
+      const linkHeader = (cachedShell ?? (await loadShellHtml(env, request.url)))?.linkHeader;
+      if (linkHeader) h.set("Link", linkHeader);
+    }
   } else if (pathname === "/sw.js" || pathname === "/manifest.webmanifest") {
     // The PWA's service worker and manifest: always checked for updates.
     h.set("Cache-Control", "no-cache");

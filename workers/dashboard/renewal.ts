@@ -1,6 +1,6 @@
 // A browser's sign-in renews here, in the Worker: the access token and the refresh token are host-only, HttpOnly
-// cookies (aui-auth), and a request whose access token is due spends the refresh token at accounts and answers with
-// new cookies. accounts rotates the refresh token on every use; a spent one that comes back after its 60-second
+// cookies (aui-auth), and a request whose access token is due or doesn't verify spends the refresh token at accounts
+// and answers with new cookies. accounts rotates the refresh token on every use; a spent one that comes back after its 60-second
 // grace counts as theft and ends that browser's sign-in (the token's whole chain; the person's other sign-ins stay).
 // A browser can send a spent one: a request that took its cookies before a renewal answered and went out after it (a
 // tab that slept), or an answer whose cookies never reached the jar (LIFE-3042: 95 s later, from a Board tab).
@@ -13,7 +13,7 @@
 //   gets it in a cookie;
 // - the newer token was used too (the request is stale): the request goes on without a refresh token and leaves the
 //   browser's cookies alone, so the newer ones it holds stay.
-// A request whose access token is fresh renews nothing and never reads the record. Tabs renewing at once present the
+// A request whose access token is fresh (not due, and it verifies) renews nothing and never reads the record. Tabs renewing at once present the
 // same token: accounts answers the second with the first's answer inside its grace, and both are written down alike.
 
 import { REFRESH_MARGIN_MS, type TokenCookieNames } from "aui-auth";
@@ -34,7 +34,7 @@ export type TokenNames = TokenCookieNames;
 const isTokenName = (name: string, names: TokenNames) => name === names.accessToken || name === names.refreshToken;
 const REFRESH_COOKIE_SECONDS = 14 * 24 * 60 * 60;
 
-export type Prepared = {
+type Prepared = {
   /** The request to resolve the session from (its cookies may be replaced). */
   request: Request;
   /** The refresh token a renewal on `request` would spend: write down what it is exchanged for. */
@@ -65,7 +65,7 @@ function tokenCookies(header: string | null, names: TokenNames) {
   return { at, rt };
 }
 
-/** When an access token expires (read, not verified: it only decides whether a renewal is coming). */
+/** When an access token says it expires, read unverified: by itself it never makes a token fresh (fresh() verifies it too). */
 function expiresAt(jwt: string): number | undefined {
   try {
     const payload = jwt.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/");
@@ -99,7 +99,7 @@ const b64 = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uin
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** The record's name for a refresh token: a hash, so the record never holds the token. */
-export async function renewalId(refreshToken: string): Promise<string> {
+async function renewalId(refreshToken: string): Promise<string> {
   return hex(await crypto.subtle.digest("SHA-256", bytes(`appos-renewal-id:${refreshToken}`)));
 }
 
@@ -139,22 +139,36 @@ function setRefreshToken(setCookies: string[], names: TokenNames): string | unde
 }
 
 /** Whether a Set-Cookie is one of the sign-in's token cookies. */
-export function isTokenCookie(setCookie: string, names: TokenNames): boolean {
+function isTokenCookie(setCookie: string, names: TokenNames): boolean {
   const pair = setCookie.split(";")[0]!;
   return isTokenName(pair.slice(0, pair.indexOf("=")).trim(), names);
 }
 
+/** Whether an access token verifies (aui-auth's verifier): its signature, issuer and audience. */
+export type Verify = (accessToken: string) => Promise<boolean>;
+
 /**
- * Readies a request for aui-auth: unchanged unless it would renew with a refresh token this Worker already
- * exchanged. `now` is the clock the access token's expiry is read against.
+ * Whether a request's access token is fresh: not due by its expiry, and it verifies. aui-auth renews whenever it
+ * doesn't verify, whatever `exp` says (a key accounts no longer lists, another audience), so an unverified expiry
+ * would let a renewal spend the refresh token unrecorded.
  */
-export async function prepare(request: Request, store: RenewalStore, names: TokenNames, now = Date.now()): Promise<Prepared> {
+async function fresh(at: { value: string } | undefined, verify: Verify, now: number): Promise<boolean> {
+  const exp = at ? expiresAt(at.value) : undefined;
+  if (exp === undefined || exp - now <= REFRESH_MARGIN_MS) return false;
+  return verify(at!.value).catch(() => false);
+}
+
+/**
+ * Readies a request for aui-auth: unchanged unless it would renew (`due`: renewalDue's answer, decided once per
+ * request) with a refresh token this Worker already exchanged.
+ */
+async function prepare(request: Request, store: RenewalStore, names: TokenNames, due: string | undefined): Promise<Prepared> {
+  const now = Date.now();
   const header = request.headers.get("cookie");
   const { at, rt } = tokenCookies(header, names);
   const plain: Prepared = { request, setCookies: [], stale: false };
-  if (!rt) return plain;
+  if (!rt || !due) return plain;
   const exp = at ? expiresAt(at.value) : undefined;
-  if (exp !== undefined && exp - now > REFRESH_MARGIN_MS) return plain;
   const record = await store.get(await renewalId(rt.value)).catch(() => null);
   const opened = record ? await open(rt.value, record) : undefined;
   if (!opened) return { ...plain, spends: rt.value };
@@ -176,7 +190,7 @@ export async function prepare(request: Request, store: RenewalStore, names: Toke
 }
 
 /** Writes down what a renewal exchanged `spent` for, from the cookies its answer sets. */
-export async function record(store: RenewalStore, spent: string | undefined, setCookies: string[], names: TokenNames): Promise<void> {
+async function record(store: RenewalStore, spent: string | undefined, setCookies: string[], names: TokenNames): Promise<void> {
   if (!spent) return;
   const next = setRefreshToken(setCookies, names);
   if (!next || next === spent) return;
@@ -184,17 +198,17 @@ export async function record(store: RenewalStore, spent: string | undefined, set
 }
 
 /** The Set-Cookies to send: the prepared ones first, then the session's own (a later one for a name wins). */
-export function answerCookies(prepared: Prepared, setCookies: string[], names: TokenNames): string[] {
+function answerCookies(prepared: Prepared, setCookies: string[], names: TokenNames): string[] {
   if (prepared.stale) return setCookies.filter((c) => !isTokenCookie(c, names));
   return [...prepared.setCookies, ...setCookies];
 }
 
-/** The refresh token a request would renew with now (its access token is missing or due), else undefined. */
-export function renewalDue(request: Request, names: TokenNames, now = Date.now()): string | undefined {
+/** The refresh token a request would renew with now (its access token is missing, due or doesn't verify), else undefined. */
+async function renewalDue(request: Request, names: TokenNames, verify: Verify): Promise<string | undefined> {
+  const now = Date.now();
   const { at, rt } = tokenCookies(request.headers.get("cookie"), names);
   if (!rt) return undefined;
-  const exp = at ? expiresAt(at.value) : undefined;
-  return exp !== undefined && exp - now > REFRESH_MARGIN_MS ? undefined : rt.value;
+  return (await fresh(at, verify, now)) ? undefined : rt.value;
 }
 
 /** The token cookies a Set-Cookie list hands the browser, as `name=value` pairs. */
@@ -221,11 +235,11 @@ export async function renewOnce<T>(
   request: Request,
   store: RenewalStore,
   names: TokenNames,
+  verify: Verify,
   run: (request: Request) => Promise<T>,
   setCookiesOf: (result: T) => string[],
-  now = () => Date.now(),
 ): Promise<{ result: T; setCookies: string[] }> {
-  const due = renewalDue(request, names, now());
+  const due = await renewalDue(request, names, verify);
   const running = due ? underway.get(due) : undefined;
   if (running) {
     const set = await running.catch(() => [] as string[]);
@@ -241,7 +255,7 @@ export async function renewOnce<T>(
   let finish: ((set: string[]) => void) | undefined;
   if (due && !underway.has(due)) underway.set(due, new Promise<string[]>((done) => (finish = done)));
   try {
-    const prepared = await prepare(request, store, names, now());
+    const prepared = await prepare(request, store, names, due);
     const result = await run(prepared.request);
     const set = setCookiesOf(result);
     await record(store, prepared.spends, set, names).catch((e) => console.error("renewal-record", e instanceof Error ? e.message : String(e)));

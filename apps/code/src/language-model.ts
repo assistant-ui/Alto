@@ -34,9 +34,10 @@ const MODEL = {
   name: "appOS",
   family: "appos",
   version: "1",
-  // The shell's provider picks the model; these are what its default (a Claude model) takes.
+  // The shell's provider picks the model; these are what its default (a Claude model) takes, and the most the cloud lets
+  // a call write (workers/cloud/ai.ts MAX_OUTPUT_TOKENS).
   maxInputTokens: 200_000,
-  maxOutputTokens: 8_192,
+  maxOutputTokens: 4_096,
   toolCalling: true,
 };
 

@@ -7,7 +7,7 @@
 import type { Sql } from "./drive";
 import { HANDLE_RE, HandleError, RESERVED, cleanHandle } from "../dashboard/src/lib/handles";
 
-export { HANDLE_RE, HandleError, cleanHandle, handleFrom } from "../dashboard/src/lib/handles";
+export { HandleError, cleanHandle, handleFrom } from "../dashboard/src/lib/handles";
 
 export class Directory {
   constructor(private readonly sql: Sql) {

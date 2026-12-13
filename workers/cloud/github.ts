@@ -10,8 +10,8 @@
 import { parseGithub, type GithubScope } from "../dashboard/src/lib/swbn/manifest";
 import { MAX_ANSWER, MAX_REQUEST_BODY, Refusal, withCredential, clientSession, type Bases, type ClientSpec, type OAuthApp, type Provider, type RefusalCode, type Tokens } from "./connections";
 
-export const GITHUB_API = "https://api.github.com";
-export const GITHUB_WEB = "https://github.com";
+const GITHUB_API = "https://api.github.com";
+const GITHUB_WEB = "https://github.com";
 /** Where its token may go, and nowhere else. */
 const HOSTS = [new URL(GITHUB_API).hostname];
 
@@ -19,7 +19,7 @@ const HOSTS = [new URL(GITHUB_API).hostname];
 const BASES: Bases = { api: GITHUB_API, web: GITHUB_WEB };
 
 /** An app's call as it sends it. */
-export interface GithubRequest {
+interface GithubRequest {
   method?: string;
   /** "/repos/o/r/pulls/1?per_page=100", or the same as a full https://api.github.com URL (GitHub's Link headers). */
   path: string;
@@ -28,7 +28,7 @@ export interface GithubRequest {
 }
 
 /** The words each refusal goes out with: what the person or the app can do about it. */
-export const REFUSAL_MESSAGES: Record<RefusalCode, string> = {
+const REFUSAL_MESSAGES: Record<RefusalCode, string> = {
   "bad-request": "That isn't a GitHub API request appOS sends.",
   "not-configured": "GitHub isn't set up on this appOS yet.",
   "not-connected": "Connect GitHub in appOS Settings first.",
@@ -44,7 +44,7 @@ export const REFUSAL_MESSAGES: Record<RefusalCode, string> = {
   host: "GitHub's token goes only to api.github.com.",
 };
 
-export const refusal = (code: RefusalCode, message = REFUSAL_MESSAGES[code]) => new Refusal(code, message);
+const refusal = (code: RefusalCode, message = REFUSAL_MESSAGES[code]) => new Refusal(code, message);
 
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 /** A path and query as GitHub's REST API spells them: no scheme, no host, no dot segments, no control characters. */
@@ -78,7 +78,7 @@ const ANSWER_HEADERS = [
  * a comment ends at \r as well as \n, and a block string holds \""" (AUI-888). Where readers of the spec could differ
  * (a block string with a backslash before a quote, a string escape beyond the spec's few), it counts as a write.
  */
-export function isGraphqlWrite(body: string | null | undefined): boolean {
+function isGraphqlWrite(body: string | null | undefined): boolean {
   let query: unknown;
   try {
     query = (JSON.parse(body ?? "") as { query?: unknown }).query;
@@ -168,7 +168,7 @@ export function isGraphqlWrite(body: string | null | undefined): boolean {
 }
 
 /** The request as appOS sends it, if `scopes` allow it; else a refusal. */
-export function checkRequest(req: unknown, scopes: readonly GithubScope[]): { method: string; path: string; headers: Record<string, string>; body: string | null } {
+function checkRequest(req: unknown, scopes: readonly GithubScope[]): { method: string; path: string; headers: Record<string, string>; body: string | null } {
   const r = req as GithubRequest | null;
   if (!r || typeof r !== "object" || typeof r.path !== "string") throw refusal("bad-request", "Send { method, path, headers?, body? }.");
   const method = (typeof r.method === "string" ? r.method : "GET").toUpperCase();
@@ -178,7 +178,14 @@ export function checkRequest(req: unknown, scopes: readonly GithubScope[]): { me
   if (path.length > 2048 || !PATH.test(path)) throw refusal("bad-request", "path is a GitHub API path, like /repos/owner/repo.");
   const bare = path.split("?")[0]!;
   if (bare.includes("//") || /(^|\/)\.\.?(\/|$)/.test(bare) || /%2e|%2f|%5c/i.test(bare)) throw refusal("bad-request", "path is a GitHub API path, like /repos/owner/repo.");
-  if (BLOCKED.some((re) => re.test(bare))) throw refusal("bad-request", `appOS doesn't send ${bare} for apps.`);
+  // GitHub decodes a percent-encoded letter (/user/%65mails is /user/emails): the blocks read the path as it does.
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(bare);
+  } catch {
+    throw refusal("bad-request", "path is a GitHub API path, like /repos/owner/repo.");
+  }
+  if (BLOCKED.some((re) => re.test(decoded))) throw refusal("bad-request", `appOS doesn't send ${decoded} for apps.`);
   const body = r.body === undefined || r.body === null ? null : r.body;
   if (body !== null && typeof body !== "string") throw refusal("bad-request", "body is a string (JSON for GitHub's API).");
   if (body !== null && new TextEncoder().encode(body).length > MAX_REQUEST_BODY) throw refusal("bad-request", "The request body is over 1 MB.");
@@ -195,7 +202,7 @@ export function checkRequest(req: unknown, scopes: readonly GithubScope[]): { me
 }
 
 /** The headers a call goes out with: the app's few, then appOS's. The token joins them in withCredential alone. */
-export function outgoingHeaders(app: Record<string, string>): Headers {
+function outgoingHeaders(app: Record<string, string>): Headers {
   const h = new Headers(app);
   if (!h.has("accept")) h.set("accept", "application/vnd.github+json");
   if (!h.has("x-github-api-version")) h.set("x-github-api-version", "2022-11-28");
@@ -206,7 +213,7 @@ export function outgoingHeaders(app: Record<string, string>): Headers {
 // --- OAuth: the user's sign-in to appOS's GitHub App (user-to-server tokens)
 
 /** GitHub's authorize page for this sign-in. */
-export function authorizeUrl(app: Pick<OAuthApp, "clientId" | "bases">, redirectUri: string, state: string): string {
+function authorizeUrl(app: Pick<OAuthApp, "clientId" | "bases">, redirectUri: string, state: string): string {
   const u = new URL(`${app.bases.web}/login/oauth/authorize`);
   u.searchParams.set("client_id", app.clientId);
   u.searchParams.set("redirect_uri", redirectUri);
@@ -216,7 +223,7 @@ export function authorizeUrl(app: Pick<OAuthApp, "clientId" | "bases">, redirect
 }
 
 /** A token answer from GitHub's access_token endpoint, as tokens; throws on its error. */
-export function tokensOf(body: unknown, now = Date.now()): Tokens {
+function tokensOf(body: unknown, now = Date.now()): Tokens {
   const b = body as { access_token?: unknown; expires_in?: unknown; refresh_token?: unknown; refresh_token_expires_in?: unknown; error?: unknown; error_description?: unknown } | null;
   if (!b || typeof b.access_token !== "string" || !b.access_token) {
     const why = typeof b?.error_description === "string" ? b.error_description : typeof b?.error === "string" ? b.error : "no token";
@@ -246,13 +253,13 @@ async function tokenCall(app: OAuthApp, form: Record<string, string>): Promise<T
 }
 
 /** Trades the code GitHub sent the browser back with for the user's tokens. */
-export const exchangeCode = (app: OAuthApp, code: string, redirectUri: string) => tokenCall(app, { code, redirect_uri: redirectUri });
+const exchangeCode = (app: OAuthApp, code: string, redirectUri: string) => tokenCall(app, { code, redirect_uri: redirectUri });
 
 /** New tokens for ones near their end (GitHub rotates the refresh token too). */
-export const refreshTokens = (app: OAuthApp, refresh: string) => tokenCall(app, { grant_type: "refresh_token", refresh_token: refresh });
+const refreshTokens = (app: OAuthApp, refresh: string) => tokenCall(app, { grant_type: "refresh_token", refresh_token: refresh });
 
 /** Ends the user's authorization of appOS's App at GitHub: every token it gave appOS stops working. Best effort. */
-export async function revokeGrant(app: OAuthApp, access: string): Promise<boolean> {
+async function revokeGrant(app: OAuthApp, access: string): Promise<boolean> {
   const f = app.fetch ?? fetch;
   try {
     const res = await f(`${app.bases.api}/applications/${encodeURIComponent(app.clientId)}/grant`, {
@@ -272,7 +279,7 @@ export async function revokeGrant(app: OAuthApp, access: string): Promise<boolea
 }
 
 /** Who the token signs in as: their login, id and avatar (never an email). */
-export async function whoIs(app: Pick<OAuthApp, "bases" | "fetch">, access: string): Promise<{ login: string; id: number; avatar?: string }> {
+async function whoIs(app: Pick<OAuthApp, "bases" | "fetch">, access: string): Promise<{ login: string; id: number; avatar?: string }> {
   const f = app.fetch ?? fetch;
   const headers = withCredential(new URL(`${GITHUB_API}/user`), HOSTS, outgoingHeaders({}), access);
   const res = await f(`${app.bases.api}/user`, { headers }).catch(() => undefined);
@@ -283,7 +290,7 @@ export async function whoIs(app: Pick<OAuthApp, "bases" | "fetch">, access: stri
 }
 
 /** The GitHub App this cloud signs in to (its client id and secret are Worker secrets), or undefined while it has none. */
-export function githubApp(env: { GITHUB_CLIENT_ID?: unknown; GITHUB_CLIENT_SECRET?: unknown }, f?: typeof fetch): OAuthApp | undefined {
+function githubApp(env: { GITHUB_CLIENT_ID?: unknown; GITHUB_CLIENT_SECRET?: unknown }, f?: typeof fetch): OAuthApp | undefined {
   if (typeof env.GITHUB_CLIENT_ID !== "string" || !env.GITHUB_CLIENT_ID || typeof env.GITHUB_CLIENT_SECRET !== "string" || !env.GITHUB_CLIENT_SECRET) return undefined;
   return { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET, bases: BASES, ...(f ? { fetch: f } : {}) };
 }

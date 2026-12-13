@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { isBuiltinId } from "../terminal/bridge";
+import { noteActivity, startWork } from "./work";
 
 // Open app tabs, in the order they were opened. Kept in localStorage so the
 // tabs (and the in-app page each was on) come back after a reload. Because
@@ -8,11 +9,11 @@ import { isBuiltinId } from "../terminal/bridge";
 // mounted ("awake"); the rest hibernate with zero iframe or process cost and
 // wake behind the current view when selected.
 
-export const MAX_TABS = 16;
+const MAX_TABS = 16;
 /** Maximum mounted sandboxed app frames kept alive at once (excluding extra visible/held panes). */
-export const MAX_AWAKE_APPS = 3;
+const MAX_AWAKE_APPS = 3;
 /** Background idle time after which an unpinned, unheld app frame hibernates. */
-export const IDLE_HIBERNATE_MS = 10 * 60 * 1000;
+const IDLE_HIBERNATE_MS = 10 * 60 * 1000;
 
 const KEY = "appos:tabs";
 
@@ -169,6 +170,7 @@ function trimAwake(now = Date.now()) {
 
 function wakeInternal(id: string, now = Date.now()) {
   if (isBuiltinId(id)) return;
+  if (!awake.has(id)) noteActivity();
   awake.add(id);
   trimAwake(now);
 }
@@ -187,9 +189,12 @@ export function syncVisibleTabs(visible: Iterable<string>, openings: Iterable<st
   visiblePinned = nextVisible;
   openingPinned = new Set(openings);
   if (left.length) touchUsed(left, now);
+  const before = awake.size;
   for (const id of nextVisible) {
     if (state.ids.includes(id) && !isBuiltinId(id)) awake.add(id);
   }
+  // An app's frame waking or opening, by a click or not (Back or Forward, a restore, a file opened with appOS).
+  if (awake.size > before || openingPinned.size) noteActivity();
   if (nextVisible.size) touchUsed(nextVisible, now);
   trimAwake(now);
 }
@@ -215,10 +220,12 @@ export function hibernateTab(id: string): boolean {
 export function holdAwake(id: string): () => void {
   if (!id || isBuiltinId(id)) return () => {};
   awakeHolds.set(id, (awakeHolds.get(id) ?? 0) + 1);
+  const endWork = startWork();
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    endWork();
     const next = (awakeHolds.get(id) ?? 1) - 1;
     if (next <= 0) awakeHolds.delete(id);
     else awakeHolds.set(id, next);

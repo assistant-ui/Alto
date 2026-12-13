@@ -21,7 +21,7 @@ export const FACET_BUDGET = {
 } as const;
 
 /** The runtime's error for a subrequest over the cap. */
-export function isSubrequestLimit(e: unknown): boolean {
+function isSubrequestLimit(e: unknown): boolean {
   const message = e instanceof Error ? e.message : String(e);
   return message.includes("Too many subrequests");
 }

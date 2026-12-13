@@ -74,7 +74,7 @@ import { DiffRows, LineCounts } from "appos-ui/diff";
 import { openAtFirst } from "appos-ui/diff-counts";
 import { fileDiff } from "./file-diff";
 import type { RepoFs } from "./fs";
-import { cleanPath, DEFAULT_BRANCH, isSubmodule, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
+import { cleanPath, DEFAULT_BRANCH, isSubmodule, RefClash, Repo, type Activity, type Author, type Commit, type Entry, type FileChange, type LanguageBytes } from "./git";
 import { highlight } from "appos-ui/highlight";
 import { filesFromPick, filesFromZip, nameFrom } from "./importer";
 import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
@@ -1789,8 +1789,9 @@ async function branchesView(): Promise<ReactNode> {
                 branch = name;
                 moveTo(head);
                 await render();
-              } catch {
-                say(`"${name}" can't be a branch name, or it exists.`);
+              } catch (e) {
+                // The store's reason (this page's, or the server's answer) when it gives one.
+                say(e instanceof RefClash || e instanceof CloudError ? e.message : `"${name}" can't be a branch name, or it exists.`);
               }
             }}
           >

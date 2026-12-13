@@ -26,14 +26,14 @@ import {
   updateStatus,
 } from "../lib/updates";
 
-export function formatSize(bytes: number) {
+function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** A file's line under its name: where it is stored, its size when known, and when it was last opened. */
-export function fileMeta(f: Pick<HomeFile, "host" | "role" | "liveFile" | "workspace" | "size" | "at">): string {
+function fileMeta(f: Pick<HomeFile, "host" | "role" | "liveFile" | "workspace" | "size" | "at">): string {
   return [fileLocation(f), f.size !== undefined && formatSize(f.size), f.at !== undefined && ago(f.at)].filter(Boolean).join(" · ");
 }
 
@@ -90,13 +90,13 @@ function StorageRow({ app, file, bytes }: { app: AppSummary; file: HomeFile; byt
 }
 
 /** App info's Files: what Home's file list was, per app (decision 26). */
-export interface AppFilesProps {
+interface AppFilesProps {
   files: HomeFile[];
   onOpen: (f: HomeFile) => void;
   onNew: () => void;
 }
 
-export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () => void; files?: AppFilesProps }) {
+export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () => void; files: AppFilesProps }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -168,7 +168,7 @@ export function AppInfo({ app, onClose, files }: { app: AppSummary; onClose: () 
           </code>
         </dd>
       </dl>
-      {files && <AppFiles app={app} {...files} />}
+      <AppFiles app={app} {...files} />
       {takesUpdates(app) && <AppUpdates app={app} />}
       <AppPermissions did={app.bundleId} name={app.name} declared={app.permissions} network={app.network} />
       <form method="dialog" className="app-info-actions">
@@ -247,7 +247,7 @@ function AppPermissions({ did, name, declared, network }: { did: string; name: s
 }
 
 /** appos.network as App info says it: what the app's backend may reach in the cloud (workers/cloud/egress.ts). */
-export function networkDetail(network: "public" | string[]): string {
+function networkDetail(network: "public" | string[]): string {
   return network === "public"
     ? "Declared by the app. Its backend can reach any public website over https, never a private network or appOS itself."
     : `Declared by the app. Its backend can reach ${network.join(", ")} over https.`;

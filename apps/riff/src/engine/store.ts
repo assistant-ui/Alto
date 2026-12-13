@@ -133,7 +133,7 @@ async function openRecording(id: string): Promise<Recording> {
 }
 
 /** This frame's file: its live file id in appOS, or "dev" when Riff runs on its own (pnpm dev). */
-export async function currentFileId(): Promise<string> {
+async function currentFileId(): Promise<string> {
   try {
     return (await appos.liveFile())?.id ?? "primary";
   } catch {

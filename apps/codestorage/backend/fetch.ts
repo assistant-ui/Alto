@@ -242,7 +242,7 @@ function eachEntry(tree: Uint8Array, oids: Oids, fn: (i: number, isTree: boolean
 }
 
 /** A plan for a fetch: the objects to send (SEND) and those at the edge of the client's history (EDGE), numbered in `oids`. */
-export interface Plan {
+interface Plan {
   oids: Oids;
   /** How many are to be sent. */
   count: number;

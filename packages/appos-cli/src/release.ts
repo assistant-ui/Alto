@@ -5,8 +5,8 @@
  * workflow's "Sign the CLI" step, with the APPOS_CLI_RELEASE_KEY secret), and a CLI installs only a package one of the
  * keys below signed.
  *   - What is signed: one line of JSON, `["appos-cli-release/1", name, version, stamp, build, sha256]`: the package's
- *     name, version and build stamp (null when it has none), the release's build number (the Deploy run that made it:
- *     one per release, counting up) and the SHA-256 of the .tgz's exact bytes. Ed25519.
+ *     name, version and build stamp (null when it has none), the release's build number (its commit's time, as the deploy
+ *     runner or Deploy workflow that made it sets it: one per release, counting up) and the SHA-256 of the .tgz's exact bytes. Ed25519.
  *   - A new key: add it here, ship a CLI with both, then sign with the new one. A key is dropped only once no CLI that
  *     still needs it is out.
  */

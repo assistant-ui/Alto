@@ -6,7 +6,7 @@ import type { Pty } from "unkernel";
 import type { Protocol } from "./store-bridge";
 
 /** A shell on its own pty. */
-export type Shell = Pick<Pty, "output" | "write" | "resize" | "close" | "ended">;
+type Shell = Pick<Pty, "output" | "write" | "resize" | "close" | "ended">;
 /** Starts a shell `cols` by `rows`, telling the person what takes a while through `status`. */
 export type Spawn = (size: { cols: number; rows: number }, status: (text: string) => void) => Promise<Shell>;
 

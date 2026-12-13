@@ -17,7 +17,7 @@ type OpenProposal = { id: number; blueprint: string; reason: string; by: string;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** A change's short name: board#684, life-hub@9d4b912, life-hub@9d4b912..f6a17b4. */
-export function shortRef(ref: string): string {
+function shortRef(ref: string): string {
   const m = /^[^/]+\/([^#@]+)([#@])(.+)$/.exec(ref);
   if (!m) return ref;
   const tail = m[2] === "@" ? m[3]!.split("..").map((s) => s.slice(0, 7)).join("..") : m[3];

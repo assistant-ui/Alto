@@ -13,7 +13,7 @@ export type OutlineBlock = {
   points: readonly { key: string; text: string; sub?: boolean; state?: "done" | "discarded"; at?: number }[];
 };
 
-export type OutlinePoint = { text: string; sub: boolean; state?: "done" | "discarded" };
+type OutlinePoint = { text: string; sub: boolean; state?: "done" | "discarded" };
 export type OutlineSection = {
   id: string;
   title: string;
@@ -25,7 +25,7 @@ export type OutlineSection = {
   children: OutlineSection[];
 };
 
-export type OutlineOptions = {
+type OutlineOptions = {
   /** Keep ideas that were dropped (struck through). Off by default: the people on the call want what stands. */
   includeDropped?: boolean;
   /** Only these top-level subjects (with the subjects under them). */
@@ -90,7 +90,7 @@ export function imageFilename(title: string) {
 }
 
 /** "42 min", "1 h 5 min"; empty for a session with nothing recorded. */
-export function formatLength(seconds: number) {
+function formatLength(seconds: number) {
   if (!(seconds > 0)) return "";
   const minutes = Math.max(1, Math.round(seconds / 60));
   if (minutes < 60) return `${minutes} min`;
@@ -103,7 +103,7 @@ export type FontWeight = 400 | 500 | 600 | 700;
 /** The width of `text` set at `size` px in `weight`. */
 export type Measure = (text: string, size: number, weight: FontWeight) => number;
 
-export type DrawOp =
+type DrawOp =
   | { kind: "text"; x: number; y: number; text: string; size: number; weight: FontWeight; color: string; align?: "left" | "right"; strike?: boolean }
   | { kind: "dot"; x: number; y: number; r: number; color: string; hollow?: boolean }
   | { kind: "check"; x: number; y: number; size: number; color: string }
@@ -143,7 +143,7 @@ export const TALL_IMAGE = 8000;
 const dateFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 
 /** Splits text into lines no wider than `width`, breaking inside a word only when the word alone is too wide. */
-export function wrap(text: string, width: number, size: number, weight: FontWeight, measure: Measure): string[] {
+function wrap(text: string, width: number, size: number, weight: FontWeight, measure: Measure): string[] {
   const lines: string[] = [];
   let line = "";
   for (const word of text.split(/\s+/).filter(Boolean)) {

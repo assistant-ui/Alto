@@ -125,7 +125,7 @@ export interface Made {
 }
 
 /** Where an object's entry is: its pack's id, where it starts and how long it is; its type, depth and delta's base. */
-export interface Row {
+interface Row {
   oid: string;
   pack: number;
   at: number;

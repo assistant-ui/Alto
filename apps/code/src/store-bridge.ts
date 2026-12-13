@@ -42,8 +42,9 @@ export function serveStore(port: MessagePort, db: IDBDatabase, root: string): vo
     let reply: StoreReply;
     try {
       if (!Object.hasOwn(CALLS, call)) throw new Error(`There's no store call ${call}.`);
-      const outside = args.slice(0, PATHS[call]).find((path) => !inFolder(path, root));
-      if (outside !== undefined || args.length < PATHS[call]) throw new StoreError("NoPermissions", String(outside));
+      // findIndex, not find: an undefined path argument is outside too.
+      const outside = args.slice(0, PATHS[call]).findIndex((path) => !inFolder(path, root));
+      if (outside !== -1 || args.length < PATHS[call]) throw new StoreError("NoPermissions", String(args[outside]));
       const run = CALLS[call] as (db: IDBDatabase, ...args: unknown[]) => Promise<unknown>;
       reply = { type: "store", id, result: await run(db, ...args) };
     } catch (error) {

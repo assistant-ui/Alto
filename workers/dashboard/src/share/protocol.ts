@@ -22,9 +22,9 @@ export const KEY_PROTOCOL = "appos.share-key.";
 
 export const MAX_GUESTS = 20;
 /** Guests only send cursors, names and small edits. */
-export const GUEST_MESSAGE_BYTES = 32 * 1024;
+const GUEST_MESSAGE_BYTES = 32 * 1024;
 /** The owner sends window previews (JPEG data URLs). */
-export const OWNER_MESSAGE_BYTES = 4 * 1024 * 1024;
+const OWNER_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 /** Cursor colours, in join order. */
 export const COLORS = ["#e5484d", "#0090ff", "#30a46c", "#f76b15", "#8e4ec6", "#d6409f", "#12a594", "#ffb224"];

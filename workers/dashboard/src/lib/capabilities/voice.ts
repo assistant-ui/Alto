@@ -16,7 +16,7 @@
 import { CapabilityError } from "./errors";
 import { loadAiSettings, type VoiceChoice } from "./settings";
 
-export type VoiceEvent =
+type VoiceEvent =
   | { event: "listening"; provider: string; onDevice: boolean; downloading?: boolean }
   | { event: "level"; level: number }
   | { event: "partial"; text: string; start: number }
@@ -24,13 +24,13 @@ export type VoiceEvent =
   | { event: "error"; code: string; message: string }
   | { event: "end" };
 
-export interface VoiceOptions {
+interface VoiceOptions {
   language: string;
   keyterms: string[];
 }
 
 /** What a provider gets: the mic stream, the clock, and where to send events. */
-export interface VoiceContext {
+interface VoiceContext {
   stream: MediaStream;
   /** The shell's mic track. A recognizer that can take one listens to it rather than opening a second capture. */
   track: MediaStreamTrack;
@@ -41,7 +41,7 @@ export interface VoiceContext {
   fail: (code: string, message: string) => void;
 }
 
-export interface VoiceProvider {
+interface VoiceProvider {
   id: VoiceChoice;
   label: string;
   /** Null when it can run here, else why not. */
@@ -51,7 +51,7 @@ export interface VoiceProvider {
 }
 
 /** Where the user picks and sets up transcription; every message that needs them there names it. */
-export const VOICE_SETTINGS = "appOS Settings → AI & voice";
+const VOICE_SETTINGS = "appOS Settings → AI & voice";
 
 // --- On this device: Web Speech
 
@@ -77,12 +77,12 @@ const speechCtor = () =>
 const isElectron = () => /Electron\//.test(navigator.userAgent);
 
 /** How long the browser gets to say whether a language runs on the device. Past it, its online service serves. */
-export const AVAILABLE_TIMEOUT_MS = 1500;
+const AVAILABLE_TIMEOUT_MS = 1500;
 /** How long a recognizer gets to start listening before the session ends with an error. */
-export const START_TIMEOUT_MS = 5000;
+const START_TIMEOUT_MS = 5000;
 /** A recognizer that ends this soon after starting, having heard nothing, QUICK_ENDS times in a row, isn't working. */
-export const QUICK_END_MS = 1000;
-export const QUICK_ENDS = 3;
+const QUICK_END_MS = 1000;
+const QUICK_ENDS = 3;
 
 function within<T>(p: Promise<T>, ms: number, otherwise: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -377,7 +377,7 @@ export function currentVoiceNotice(): string | undefined {
   return notice;
 }
 
-export function showVoiceNotice(message: string) {
+function showVoiceNotice(message: string) {
   if (closed.has(message)) return;
   notice = message;
   if (typeof window !== "undefined") window.dispatchEvent(new Event("appos:voice-notice"));
@@ -397,7 +397,7 @@ export function onVoiceNotice(fn: () => void): () => void {
 }
 
 /** The shell's mic, opened for one session. */
-export interface Mic {
+interface Mic {
   stream: MediaStream;
   audio: AudioContext;
   /** The input level now, 0 to 1. */
@@ -445,7 +445,7 @@ async function openMic(): Promise<Mic> {
 }
 
 /** What serveVoice runs on; tests pass their own. */
-export interface VoiceDeps {
+interface VoiceDeps {
   providers: VoiceProvider[];
   /** The user's pick in Settings → AI & voice. */
   choice(): Promise<VoiceChoice>;

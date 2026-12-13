@@ -19,7 +19,7 @@ export type State = { sessions: Session[]; stored: number; blobs: number };
 export type Commands = Record<string, never>;
 
 /** The file as the host reads it. Tracelake (index.ts) gives it. */
-export interface TracelakeFile {
+interface TracelakeFile {
   store: Store;
 }
 

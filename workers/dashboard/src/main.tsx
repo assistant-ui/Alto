@@ -2,7 +2,6 @@ import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { Layout } from "./Layout";
-import { Dashboard } from "./pages/Dashboard";
 import { AppRoute } from "./pages/AppView";
 import { startUpdateChecks } from "./lib/updates";
 import { startPwa } from "./lib/pwa";
@@ -15,6 +14,7 @@ import { watchShellErrors } from "./lib/error-filing";
 import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import "./styles.css";
 
+const Dashboard = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.Dashboard })));
 const PathOpen = lazy(() => import("./pages/PathOpen").then((m) => ({ default: m.PathOpen })));
 const FileOpen = lazy(() => import("./pages/FileOpen").then((m) => ({ default: m.FileOpen })));
 const Dev = lazy(() => import("./pages/Dev").then((m) => ({ default: m.Dev })));
@@ -26,15 +26,9 @@ const ShareViewer = lazy(() => import("./share/Viewer").then((m) => ({ default: 
 const Authorize = lazy(() => import("./pages/Authorize").then((m) => ({ default: m.Authorize })));
 
 watchShellErrors();
-startUpdateChecks();
-startPwa();
 pinViewport();
+startPwa();
 warmSandbox();
-void startHosts();
-// Signed in: this device's AI key and each app's AI grant and limit reach the account.
-void loadAccount().then((a) => {
-  if (a.status === "signed-in") void syncAi();
-});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -81,3 +75,12 @@ createRoot(document.getElementById("root")!).render(
     </ErrorBoundary>
   </StrictMode>,
 );
+
+requestAnimationFrame(() => {
+  startUpdateChecks();
+  void startHosts();
+  // Signed in: this device's AI key and each app's AI grant and limit reach the account.
+  void loadAccount().then((a) => {
+    if (a.status === "signed-in") void syncAi();
+  });
+});

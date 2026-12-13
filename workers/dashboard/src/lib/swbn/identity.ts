@@ -44,9 +44,9 @@ import {
 import { browserDidFetch } from "./did-fetch.ts";
 import { asRelease, type Release } from "./release.ts";
 
-export type DidMethod = "key" | "web" | "plc";
+type DidMethod = "key" | "web" | "plc";
 
-export type AppIdentity =
+type AppIdentity =
   | { method: "key"; id: string; key: PublicKey }
   | { method: "web"; id: string; host: string; path: string[]; url: string }
   | { method: "plc"; id: string; url: string };
@@ -58,7 +58,7 @@ const SPECIAL_HOST = /(^|\.)(localhost|local|internal|intranet|lan|home|corp|hom
 const PLC = /^did:plc:[a-z2-7]{24}$/;
 
 /** True for a public hostname: 2+ lowercase DNS labels, not an IP. */
-export function isPublicHostname(host: string): boolean {
+function isPublicHostname(host: string): boolean {
   if (host.length > 253) return false;
   const labels = host.split(".");
   return (
@@ -108,7 +108,7 @@ export function parseDid(id: unknown): AppIdentity | undefined {
 }
 
 /** Characters of base32 in an app's own label (labelForId, labelForUrl): all 256 bits of SHA-256. */
-export const LABEL_CHARS = 52;
+const LABEL_CHARS = 52;
 /**
  * Characters of base32 in the label of a page's copy of an app (labelIn with a parent, labelInSalted): the first 128
  * bits of SHA-256 (AUI-856). Shorter than an own label, so the two kinds never meet.
@@ -215,7 +215,7 @@ export function isPlatformHost(host: string): boolean {
  * elsewhere (authentication, other documents) don't count. Other key types,
  * such as the secp256k1 atproto key of most did:plc accounts, are skipped.
  */
-export function keysFromDidDocument(doc: unknown, did: string): string[] {
+function keysFromDidDocument(doc: unknown, did: string): string[] {
   type Method = { id?: unknown; controller?: unknown; publicKeyMultibase?: unknown; publicKeyJwk?: unknown };
   const d = doc as { id?: unknown; verificationMethod?: unknown; assertionMethod?: unknown } | null;
   if (!d || typeof d !== "object" || d.id !== did || !Array.isArray(d.assertionMethod)) return [];
@@ -257,7 +257,7 @@ export function updateFeedsFromDidDocument(doc: unknown, did: string): string[] 
   return [...new Set(out)].slice(0, 4);
 }
 
-export interface PublisherKeys {
+interface PublisherKeys {
   keys: string[];
   /** Where the keys came from, e.g. the did.json URL. */
   sources: string[];
@@ -266,7 +266,7 @@ export interface PublisherKeys {
 }
 
 /** Answers "which keys may sign for this DID right now?" for one method. */
-export interface KeyResolver {
+interface KeyResolver {
   resolveAllowedKeys(
     identity: AppIdentity,
     fetcher?: (url: string) => Promise<Response>,
@@ -278,7 +278,7 @@ export interface KeyResolver {
  * in the browser (did-fetch.ts browserDidFetch), so no server of appOS's learns which app runs; the cloud passes its
  * own.
  */
-export const didDocumentResolver: KeyResolver = {
+const didDocumentResolver: KeyResolver = {
   async resolveAllowedKeys(identity, fetcher = browserDidFetch) {
     const source = identity.method === "key" ? identity.id : identity.url;
     try {
@@ -295,7 +295,7 @@ export const didDocumentResolver: KeyResolver = {
 };
 
 /** did:key needs no network: the DID is the key. */
-export const didKeyResolver: KeyResolver = {
+const didKeyResolver: KeyResolver = {
   async resolveAllowedKeys(identity) {
     if (identity.method !== "key") return { keys: [], sources: [], reached: true };
     return { keys: [formatKey(identity.key)], sources: [], reached: true };
@@ -331,7 +331,7 @@ export interface VerifiedIdentity {
 }
 
 /** Only an already verified copy may run while its publisher is unreachable. A did:key is self-contained. */
-export const OFFLINE_LIMIT_MS = 7 * 24 * 60 * 60 * 1000;
+const OFFLINE_LIMIT_MS = 7 * 24 * 60 * 60 * 1000;
 export function canOpenCached(id: string, identity: VerifiedIdentity | undefined, now = Date.now()): boolean {
   if (!identity || identity.id !== id) return false;
   if (identity.method === "key") return id.startsWith("did:key:");

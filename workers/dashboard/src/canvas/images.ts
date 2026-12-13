@@ -11,7 +11,7 @@ const MAX_EDGE = 2048;
 /** Images already small enough (and this light) are kept as they are (GIFs keep moving). */
 const KEEP_BYTES = 1_000_000;
 
-export const IMAGE_TYPES = /^image\/(png|jpe?g|gif|webp|svg\+xml)$/;
+const IMAGE_TYPES = /^image\/(png|jpe?g|gif|webp|svg\+xml)$/;
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp|svg)$/i;
 export const isImageFile = (f: File) => IMAGE_TYPES.test(f.type) || (!f.type && IMAGE_NAME.test(f.name));
 

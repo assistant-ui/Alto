@@ -1,7 +1,7 @@
 import { findManifestAt } from "./swbn/boot-manifest.ts";
 import { pathOfUrl, readWbn, type WbnResponse } from "./swbn/wbn.ts";
 
-export interface BundleMeta {
+interface BundleMeta {
   /** Manifest name, else the primary document's <title>. */
   name?: string;
   /** The app icon as a data: URL. */

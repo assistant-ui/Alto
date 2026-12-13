@@ -4,6 +4,7 @@
 // index.html, the "no app here" page, which tells appOS to boot the app.
 // Once the service worker is installed it answers app paths itself.
 import { handleApi } from "./api";
+import { cachedResponse, type CachedAsset } from "../dashboard/src/lib/cached-asset";
 import { EMBEDDER_SOURCES, RESERVED_PREFIX, companionApp, companionOrigin } from "./src/config";
 
 interface Env {
@@ -48,12 +49,6 @@ export function pageCsp(origin: string, scriptHash?: string, boot = false): stri
   ].join("; ");
 }
 
-interface CachedAsset {
-  body: ArrayBuffer;
-  contentType: string;
-  etag?: string;
-}
-
 // Only settled values live across requests: a promise made in one request can't settle in another (the runtime
 // fails it), so a request that finds nothing reads for itself, and concurrent cold requests may each read.
 const cachedAssets = new Map<string, CachedAsset>();
@@ -77,15 +72,6 @@ async function loadCachedAsset(env: Env, pathname: string, url: string): Promise
   } catch {
     return undefined;
   }
-}
-
-/** A cached asset answered as env.ASSETS would: 304 when If-None-Match matches its ETag. */
-function cachedResponse(asset: CachedAsset, request: Request): Response {
-  const headers = new Headers({ "Content-Type": asset.contentType });
-  if (asset.etag) headers.set("ETag", asset.etag);
-  if (asset.etag && request.headers.get("If-None-Match") === asset.etag) return new Response(null, { status: 304, headers });
-  headers.set("Content-Length", String(asset.body.byteLength));
-  return new Response(request.method === "HEAD" ? null : asset.body, { status: 200, headers });
 }
 
 let bootHash: string | undefined;

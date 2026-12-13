@@ -42,8 +42,6 @@ import { releaseError } from "./release.ts";
 import { CHUNK_CUTOFF, CHUNK_SIZE, CHUNKS_PREFIX, STARTUP_MARKER, chunkTable } from "./chunks.ts";
 import { pathOfUrl, readWbn, type WbnResponse } from "./wbn.ts";
 
-export { CHUNK_CUTOFF, CHUNK_SIZE, CHUNKS_PREFIX, chunkTable } from "./chunks.ts";
-export { pathOfUrl, type WbnResponse } from "./wbn.ts";
 
 export const FILES_ATTRIBUTE = "apposFiles";
 /** The first read of a bundle: enough for the integrity block of most apps. */
@@ -52,7 +50,7 @@ export const HEAD_READ = 64 * 1024;
 export const MAX_HEAD = 16 * 1024 * 1024;
 const MAX_FILES = 100_000;
 
-export interface FileTable {
+interface FileTable {
   offset: number;
   length: number;
   sha256: Uint8Array;
@@ -68,7 +66,7 @@ export interface FileEntry {
   table?: FileTable;
 }
 
-export interface FileList {
+interface FileList {
   /** SHA-512 of the .wbn. */
   wbn: Uint8Array;
   version: string;
@@ -101,7 +99,7 @@ export function hex(bytes: Uint8Array): string {
 // --- Where each response sits in a .wbn (version b2)
 
 /** Every response of a b2 .wbn with its payload's position, and the primary path. */
-export function wbnResponses(wbn: Uint8Array): { primary?: string; responses: WbnResponse[] } {
+function wbnResponses(wbn: Uint8Array): { primary?: string; responses: WbnResponse[] } {
   try {
     const { primary, responses } = readWbn(wbn);
     return { primary, responses };
@@ -153,7 +151,7 @@ export async function buildFileList(wbn: Uint8Array): Promise<Map<string, CborVa
 const uint = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
 /** The list from an integrity block's attributes, checked for shape. Undefined if it has none. */
-export function decodeFileList(attributes: Map<CborValue, CborValue>): FileList | undefined {
+function decodeFileList(attributes: Map<CborValue, CborValue>): FileList | undefined {
   const raw = attributes.get(FILES_ATTRIBUTE);
   if (raw === undefined) return undefined;
   const bad = (why: string): never => {
@@ -487,13 +485,13 @@ export interface ByteCache {
 }
 
 /** A chunked file's checked table, and its chunk `index`, checked against it. */
-export interface CheckedChunk {
+interface CheckedChunk {
   table: Uint8Array;
   index: number;
   bytes: Uint8Array;
 }
 
-export interface ByteRange {
+interface ByteRange {
   start: number;
   /** Exclusive. */
   end: number;
@@ -525,15 +523,63 @@ export const bundleKey = (head: RangeHead): string => hex(head.list.wbn).slice(0
 const READ_AHEAD = 4;
 
 /** What a first open reads in one go (prefetch): the app's small files, up to this many bytes. */
-export const PREFETCH_BYTES = 4 * 1024 * 1024;
+const PREFETCH_BYTES = 4 * 1024 * 1024;
 /** Files closer than this in the bundle are read in one range, gap and all. */
 const PREFETCH_GAP = 64 * 1024;
+/** Untrusted seed parts handed over a postMessage boundary (appos:load-range, appos:warm-range): capped at 16 MiB. */
+export const MAX_SEED = 16 * 1024 * 1024;
+
+/** Sanitizes untrusted `{ start, bytes }` parts received over postMessage into bounded KeptPart slices. */
+export function seedParts(raw: unknown): KeptPart[] {
+  if (!Array.isArray(raw)) return [];
+  const parts: KeptPart[] = [];
+  let total = 0;
+  for (const p of raw.slice(0, 256) as { start?: unknown; bytes?: unknown }[]) {
+    if (!Number.isSafeInteger(p?.start) || (p.start as number) < 0) continue;
+    const bytes =
+      p.bytes instanceof Uint8Array
+        ? p.bytes
+        : p.bytes instanceof ArrayBuffer
+          ? new Uint8Array(p.bytes)
+          : undefined;
+    if (!bytes) continue;
+    total += bytes.byteLength;
+    if (total > MAX_SEED) break;
+    parts.push({ start: p.start as number, bytes });
+  }
+  return parts;
+}
+
+export type WaitUntil = (promise: Promise<unknown>) => void;
+
+/**
+ * A response body outlives its fetch event: once respondWith settles, a waitUntil from a later read throws (and failed
+ * that read, AUI-900). So a stream takes one waitUntil as it is made, while the event is live, and hands its reads a
+ * `keep` that adds to it and never throws; it lets go when the body ends or is cancelled, after the writes it kept.
+ */
+function bodyLifetime(waitUntil: WaitUntil): { keep: WaitUntil; release: () => void } {
+  const kept: Promise<unknown>[] = [];
+  let release!: () => void;
+  const ended = new Promise<void>((resolve) => (release = resolve));
+  waitUntil(
+    ended.then(async () => {
+      for (let n = 0; n < kept.length; ) {
+        const batch = kept.slice(n);
+        n = kept.length;
+        await Promise.allSettled(batch);
+      }
+    }),
+  );
+  return { keep: (p) => void kept.push(p), release };
+}
 
 /** A verified bundle at a URL: each file read on demand and checked before use. */
 export class RangeBundle {
   /** Checked bytes of prefetched and recently served small files, by offset (bounded by PREFETCH_BYTES). */
   #memo = new Map<number, Uint8Array>();
   #memoBytes = 0;
+  /** Concurrent reads of the same file, table, or chunk share one check and source read. */
+  #inflight = new Map<string, Promise<Uint8Array>>();
 
   #remember(offset: number, bytes: Uint8Array) {
     if (this.#memo.has(offset) || bytes.byteLength > PREFETCH_BYTES) return;
@@ -563,11 +609,13 @@ export class RangeBundle {
    * other read and kept (in the cache, and here) for the reads that follow.
    * So a first open costs about one round trip, not one per file.
    */
-  async prefetch({ want, maxBytes = PREFETCH_BYTES, required }: {
+  async prefetch({ want, maxBytes = PREFETCH_BYTES, required, skipCachePut }: {
     want?: (e: FileEntry) => boolean;
     maxBytes?: number;
     /** A queued update must be usable before it replaces the installed build. */
     required?: boolean;
+    /** Keep verified files in `#memo` without awaiting Cache Storage writes (when handing spans to the service worker). */
+    skipCachePut?: boolean;
   } = {}): Promise<void> {
     const { startupEnd } = this.head.list;
     want ??= (e) => !e.table && (startupEnd === undefined || e.offset + e.length <= startupEnd);
@@ -620,7 +668,7 @@ export class RangeBundle {
               return;
             }
             this.#remember(e.offset, body);
-            await this.cache?.put(`${this.key}/f/${e.offset}`, body).catch(() => {});
+            if (!skipCachePut) await this.cache?.put(`${this.key}/f/${e.offset}`, body).catch(() => {});
           }),
         );
       }),
@@ -648,38 +696,51 @@ export class RangeBundle {
     return undefined;
   }
 
-  async #checked(key: string, start: number, end: number, hash: Uint8Array, what: string): Promise<Uint8Array> {
-    const cached = await this.cache?.get(key).catch(() => undefined);
-    if (cached && equal(await sha256(cached), hash)) return cached;
-    const base = this.#base();
-    const bytes = await this.source.read(base + start, base + end);
-    if (bytes.length !== end - start || !equal(await sha256(bytes), hash)) {
-      throw new BundleRangeError(`${what} does not match the bundle's signed file list. The bundle at its URL may have changed or been tampered with.`, "mismatch");
-    }
-    await this.cache?.put(key, bytes).catch(() => {});
-    return bytes;
+  #checked(key: string, start: number, end: number, hash: Uint8Array, what: string, waitUntil?: WaitUntil): Promise<Uint8Array> {
+    const existing = this.#inflight.get(key);
+    if (existing) return existing;
+    let run: Promise<Uint8Array> | undefined;
+    run = (async () => {
+      const cached = await this.cache?.get(key).catch(() => undefined);
+      if (cached && equal(await sha256(cached), hash)) return cached;
+      const base = this.#base();
+      const bytes = await this.source.read(base + start, base + end);
+      if (bytes.length !== end - start || !equal(await sha256(bytes), hash)) {
+        throw new BundleRangeError(`${what} does not match the bundle's signed file list. The bundle at its URL may have changed or been tampered with.`, "mismatch");
+      }
+      if (this.cache) {
+        const write = this.cache.put(key, bytes).catch(() => {});
+        if (waitUntil) waitUntil(write);
+        else await write;
+      }
+      return bytes;
+    })().finally(() => {
+      if (this.#inflight.get(key) === run) this.#inflight.delete(key);
+    });
+    this.#inflight.set(key, run);
+    return run;
   }
 
   /** A whole file, checked against its hash. */
-  async file(entry: FileEntry): Promise<Uint8Array> {
+  async file(entry: FileEntry, waitUntil?: WaitUntil): Promise<Uint8Array> {
     const memo = this.#memo.get(entry.offset);
     if (memo) return memo;
-    const bytes = await this.#checked(`${this.key}/f/${entry.offset}`, entry.offset, entry.offset + entry.length, entry.sha256, entry.path);
+    const bytes = await this.#checked(`${this.key}/f/${entry.offset}`, entry.offset, entry.offset + entry.length, entry.sha256, entry.path, waitUntil);
     this.#remember(entry.offset, bytes);
     return bytes;
   }
 
   /** A big file's chunk hashes, from its checked table. */
-  async table(entry: FileEntry): Promise<Uint8Array> {
+  async table(entry: FileEntry, waitUntil?: WaitUntil): Promise<Uint8Array> {
     const t = entry.table!;
-    return this.#checked(`${this.key}/t/${t.offset}`, t.offset, t.offset + t.length, t.sha256, `The chunk table of ${entry.path}`);
+    return this.#checked(`${this.key}/t/${t.offset}`, t.offset, t.offset + t.length, t.sha256, `The chunk table of ${entry.path}`, waitUntil);
   }
 
   /** Chunk `i` of a big file, checked against its table. */
-  chunk(entry: FileEntry, table: Uint8Array, i: number): Promise<Uint8Array> {
+  chunk(entry: FileEntry, table: Uint8Array, i: number, waitUntil?: WaitUntil): Promise<Uint8Array> {
     const start = entry.offset + i * CHUNK_SIZE;
     const end = Math.min(entry.offset + entry.length, start + CHUNK_SIZE);
-    return this.#checked(`${this.key}/c/${entry.offset}/${i}`, start, end, table.subarray(i * 32, i * 32 + 32), `${entry.path} (chunk ${i})`);
+    return this.#checked(`${this.key}/c/${entry.offset}/${i}`, start, end, table.subarray(i * 32, i * 32 + 32), `${entry.path} (chunk ${i})`, waitUntil);
   }
 
   /**
@@ -688,13 +749,28 @@ export class RangeBundle {
    * any other file is read whole and checked first. A mismatch errors the
    * stream.
    */
-  stream(entry: FileEntry, { start, end }: ByteRange = { start: 0, end: entry.length }, checked?: CheckedChunk): ReadableStream<Uint8Array> {
+  stream(entry: FileEntry, { start, end }: ByteRange = { start: 0, end: entry.length }, checked?: CheckedChunk, waitUntil?: WaitUntil): ReadableStream<Uint8Array> {
+    const life = waitUntil && bodyLifetime(waitUntil);
+    const keep = life?.keep;
+    const until = async (c: ReadableStreamDefaultController<Uint8Array>, pull: () => Promise<boolean>) => {
+      try {
+        if (await pull()) {
+          c.close();
+          life?.release();
+        }
+      } catch (error) {
+        life?.release();
+        throw error;
+      }
+    };
     if (!entry.table) {
       return new ReadableStream({
-        pull: async (c) => {
-          c.enqueue((await this.file(entry)).slice(start, end));
-          c.close();
-        },
+        pull: (c) =>
+          until(c, async () => {
+            c.enqueue((await this.file(entry, keep)).slice(start, end));
+            return true;
+          }),
+        cancel: () => life?.release(),
       });
     }
     let table = checked?.table;
@@ -707,7 +783,7 @@ export class RangeBundle {
     const read = (t: Uint8Array) => {
       for (let j = i; j <= Math.min(last, i + READ_AHEAD); j++) {
         if (ahead.has(j)) continue;
-        const bytes = this.chunk(entry, t, j);
+        const bytes = this.chunk(entry, t, j, keep);
         bytes.catch(() => {});
         ahead.set(j, bytes);
       }
@@ -716,18 +792,55 @@ export class RangeBundle {
       return next;
     };
     return new ReadableStream({
-      pull: async (c) => {
-        if (end <= start || i > last) {
-          c.close();
+      pull: (c) =>
+        until(c, async () => {
+          if (end <= start || i > last) return true;
+          table ??= await this.table(entry, keep);
+          const bytes = await read(table);
+          const from = i * CHUNK_SIZE;
+          c.enqueue(bytes.slice(Math.max(0, start - from), Math.min(bytes.length, end - from)));
+          return ++i > last;
+        }),
+      cancel: () => life?.release(),
+    });
+  }
+
+  /**
+   * Verifies startup files held in `parts` straight into `#memo` so immediate navigations and subresources hit memory,
+   * and returns the background write that persists those checked files to `this.cache`.
+   */
+  async warmFromParts(parts: KeptPart[]): Promise<() => Promise<void>> {
+    if (!parts.length) return async () => {};
+    const kept = new KeptSource(undefined, parts);
+    const { startupEnd } = this.head.list;
+    const base = this.#base();
+    const seen = new Set<number>();
+    const toWrite: [number, Uint8Array][] = [];
+    const entries = [...this.head.list.files.values()].filter((e) => {
+      if (e.table || (startupEnd !== undefined && e.offset + e.length > startupEnd) || seen.has(e.offset) || this.#memo.has(e.offset)) return false;
+      seen.add(e.offset);
+      return true;
+    });
+    await Promise.all(
+      entries.map(async (e) => {
+        if (e.length === 0) {
+          const empty = new Uint8Array(0);
+          if (equal(await sha256(empty), e.sha256)) {
+            this.#remember(e.offset, empty);
+            toWrite.push([e.offset, empty]);
+          }
           return;
         }
-        table ??= await this.table(entry);
-        const bytes = await read(table);
-        const from = i * CHUNK_SIZE;
-        c.enqueue(bytes.slice(Math.max(0, start - from), Math.min(bytes.length, end - from)));
-        if (++i > last) c.close();
-      },
-    });
+        const body = await kept.read(base + e.offset, base + e.offset + e.length).catch(() => undefined);
+        if (!body || body.length !== e.length || !equal(await sha256(body), e.sha256)) return;
+        this.#remember(e.offset, body);
+        toWrite.push([e.offset, body]);
+      }),
+    );
+    return async () => {
+      if (!this.cache || !toWrite.length) return;
+      await Promise.all(toWrite.map(([offset, bytes]) => this.cache!.put(`${this.key}/f/${offset}`, bytes).catch(() => {})));
+    };
   }
 
   /** Restore checked startup files when an approved key change cleared the cache they came from. */
@@ -783,7 +896,7 @@ export class RangeBundle {
    * (the whole file, already checked) or, for a chunked file, `checked` (its table and the chunk the answer starts in)
    * to skip reading them again.
    */
-  respond(entry: FileEntry, rangeHeader: string | null, preloaded?: Uint8Array, checked?: CheckedChunk): Response {
+  respond(entry: FileEntry, rangeHeader: string | null, preloaded?: Uint8Array, checked?: CheckedChunk, waitUntil?: WaitUntil): Response {
     const headers = new Headers(entry.headers);
     headers.set("accept-ranges", "bytes");
     if (NULL_BODY.has(entry.status)) return new Response(null, { status: entry.status, headers });
@@ -796,22 +909,33 @@ export class RangeBundle {
       headers.set("content-range", `bytes ${range.start}-${range.end - 1}/${entry.length}`);
       headers.set("content-length", String(range.end - range.start));
       return new Response(
-        preloaded ? (preloaded.subarray(range.start, range.end) as BodyInit) : this.stream(entry, range, checked),
+        preloaded ? (preloaded.subarray(range.start, range.end) as BodyInit) : this.stream(entry, range, checked, waitUntil),
         { status: 206, headers },
       );
     }
     headers.set("content-length", String(entry.length));
-    return new Response(preloaded ? (preloaded as BodyInit) : this.stream(entry, undefined, checked), { status: entry.status, headers });
+    return new Response(preloaded ? (preloaded as BodyInit) : this.stream(entry, undefined, checked, waitUntil), { status: entry.status, headers });
   }
 }
 
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
 
-/** The bundle's manifest (findManifest), from its checked files. */
+const manifests = new WeakMap<RangeBundle, Promise<ManifestJson | undefined>>();
+
+/** The bundle's manifest (findManifest), from its checked files, memoized per RangeBundle instance. */
 export function rangeManifest(bundle: RangeBundle): Promise<ManifestJson | undefined> {
-  const read = async (path: string) => {
-    const e = bundle.head.list.files.get(path);
-    return e?.status === 200 ? new TextDecoder().decode(await bundle.file(e)) : undefined;
-  };
-  return findManifestAsync(read, bundle.head.list.primary);
+  let cached = manifests.get(bundle);
+  if (!cached) {
+    const read = async (path: string) => {
+      const e = bundle.head.list.files.get(path);
+      return e?.status === 200 ? new TextDecoder().decode(await bundle.file(e)) : undefined;
+    };
+    const promise = findManifestAsync(read, bundle.head.list.primary).catch((error) => {
+      if (manifests.get(bundle) === promise) manifests.delete(bundle);
+      throw error;
+    });
+    cached = promise;
+    manifests.set(bundle, cached);
+  }
+  return cached;
 }

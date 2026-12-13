@@ -88,8 +88,8 @@ export function useSheet(onClose: () => void) {
 }
 
 /** How long ago, tersely: "now", "5m", "3h", "2d", or a date. */
-export function ago(t: number, now = Date.now()): string {
-  const s = Math.max(0, (now - t) / 1000);
+export function ago(t: number): string {
+  const s = Math.max(0, (Date.now() - t) / 1000);
   if (s < 60) return "now";
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
@@ -121,12 +121,12 @@ export interface AppsItem {
  * Home's apps (decision 26): every app here, the built-ins and the App
  * Store. Opening one goes into it, or to its start page for a file-based app (src/lib/files.ts, openApp).
  */
-export function AppGrid({ items, label = "Apps", className = "" }: { items: AppsItem[]; label?: string; className?: string }) {
+export function AppGrid({ items, className = "" }: { items: AppsItem[]; className?: string }) {
   // A long press on a phone opens an app's menu, like a right-click; the click that ends it opens nothing.
   const pressed = useRef(false);
   const timer = useRef<number | undefined>(undefined);
   return (
-    <ul className={`app-grid ${className}`.trim()} aria-label={label}>
+    <ul className={`app-grid ${className}`.trim()} aria-label="Apps">
       {items.map((a) => (
         <li key={a.key} data-id={a.key}>
           <button

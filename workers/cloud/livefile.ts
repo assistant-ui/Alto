@@ -47,7 +47,7 @@ interface Meta {
 }
 
 /** Set by the dashboard worker from CF-Connecting-IP (anything the client sent is dropped). */
-export const CLIENT_IP_HEADER = "x-appos-client-ip";
+const CLIENT_IP_HEADER = "x-appos-client-ip";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers } });

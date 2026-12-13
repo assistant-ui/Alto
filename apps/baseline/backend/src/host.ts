@@ -21,7 +21,7 @@ import { useEffect } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
 
-export type Note = { id: number; text: string; at: number };
+type Note = { id: number; text: string; at: number };
 export type State = { notes: Note[] };
 export type Commands = {
   add(text: string): { id: number };
@@ -29,8 +29,8 @@ export type Commands = {
 };
 
 /** The longest note, in characters, and the most notes a file keeps: the page holds them all. */
-export const MAX_CHARS = 2000;
-export const MAX_NOTES = 500;
+const MAX_CHARS = 2000;
+const MAX_NOTES = 500;
 
 type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
@@ -58,7 +58,7 @@ export class Store {
 }
 
 /** The file as the host reads and writes it. Baseline (index.ts) gives it. */
-export interface BaselineFile {
+interface BaselineFile {
   notes: Store;
   /** The file's events (appos-statewire's fileEvents): every change raises its own through it. */
   events: FileEvents;

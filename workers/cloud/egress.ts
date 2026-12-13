@@ -16,9 +16,9 @@
 export type Network = "public" | readonly string[];
 
 /** The addresses a name resolves to (A and AAAA). Throws when it can't tell. */
-export type Resolve = (host: string) => Promise<string[]>;
+type Resolve = (host: string) => Promise<string[]>;
 
-export type EgressVerdict = { ok: true } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
+type EgressVerdict = { ok: true } | { ok: false; status: number; reason: "not-listed" | "not-https" | "platform" | "private-address" | "unresolved"; message: string };
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -105,7 +105,7 @@ function v6Blocked(g: number[]): boolean {
 }
 
 /** True for an address that isn't on the public internet (or isn't an address at all). */
-export function isPrivateAddress(addr: string): boolean {
+function isPrivateAddress(addr: string): boolean {
   const n = v4(addr);
   if (n !== undefined) return v4Blocked(n);
   const g = v6(addr);
@@ -113,7 +113,7 @@ export function isPrivateAddress(addr: string): boolean {
 }
 
 /** True for a literal IPv4 or IPv6 address (URL hostnames keep IPv6 in brackets). */
-export const isIpLiteral = (host: string) => v4(host) !== undefined || v6(host) !== undefined;
+const isIpLiteral = (host: string) => v4(host) !== undefined || v6(host) !== undefined;
 
 /**
  * Whether app code may send this request. `host` checks come first and need no network; the resolver runs only for

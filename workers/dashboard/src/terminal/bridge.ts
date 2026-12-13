@@ -13,7 +13,7 @@
 // - Terminals are built-in shell UI (src/terminal/TerminalPane.tsx), not an
 //   app bundle, so no third-party code ever holds a pty.
 
-export interface TerminalOpen {
+interface TerminalOpen {
   /** Output so far, when reattaching to a running terminal (reload, layout switch). */
   replay: string;
   /** True when this call started a new shell. */
@@ -25,7 +25,7 @@ export interface TerminalOpen {
 }
 
 /** A file or folder dropped on the canvas, as main reports it. */
-export interface DroppedPath {
+interface DroppedPath {
   path: string;
   name: string;
   dir: boolean;
@@ -54,7 +54,7 @@ export interface BrowserState {
 }
 
 /** Where a Browser pane is on the shell page (CSS px), and the canvas zoom. */
-export interface BrowserPlace {
+interface BrowserPlace {
   visible: boolean;
   x?: number;
   y?: number;
@@ -145,11 +145,11 @@ export function desktop(): DesktopBridge | undefined {
   return typeof window === "undefined" ? undefined : window.apposDesktop;
 }
 
-export const TERMINAL_PREFIX = "terminal-";
+const TERMINAL_PREFIX = "terminal-";
 
 export const isTerminalId = (id: string) => id.startsWith(TERMINAL_PREFIX);
 
-export const BROWSER_PREFIX = "browser-";
+const BROWSER_PREFIX = "browser-";
 
 export const isBrowserId = (id: string) => id.startsWith(BROWSER_PREFIX);
 

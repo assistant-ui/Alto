@@ -19,7 +19,7 @@ const bridgeError = (error: unknown): BridgeError =>
   error instanceof CloudError ? { code: error.code, message: error.message } : { code: "error", message: error instanceof Error ? error.message : String(error) };
 
 /** Answers the requests that come in on `port` with appOS AI calls (shellCall), until the port closes. */
-export function serveAppOSBridge(port: MessagePort): void {
+export function serveAppOSBridge(port: MessagePort): () => void {
   const calls = new Map<number, AbortController>();
   const reply = (message: BridgeReply) => port.postMessage(message);
   port.onmessage = async ({ data }: MessageEvent<BridgeRequest>) => {
@@ -36,13 +36,18 @@ export function serveAppOSBridge(port: MessagePort): void {
       calls.delete(data.id);
     }
   };
+  // Stops serving: every call still running is aborted, so nobody's AI is spent for a frame that went away.
+  return () => {
+    for (const c of calls.values()) c.abort();
+    calls.clear();
+    port.close();
+  };
 }
 
-/** A new port to appOS's AI, served by this page, for a workbench it starts in a frame. */
-export function createAppOSBridgePort(): MessagePort {
+/** A new port to appOS's AI, served by this page, for a workbench it starts in a frame, and how to stop serving it. */
+export function createAppOSBridgePort(): { port: MessagePort; stop: () => void } {
   const { port1, port2 } = new MessageChannel();
-  serveAppOSBridge(port1);
-  return port2;
+  return { port: port2, stop: serveAppOSBridge(port1) };
 }
 
 /** appOS's AI over a port the page around this frame serves (serveAppOSBridge). */

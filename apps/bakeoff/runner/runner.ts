@@ -86,7 +86,7 @@ const BATCH_BYTES = 700 * 1024;
  */
 const WAIT_MS = 2 * 60_000;
 export const IMAGE = `bakeoff-agent:${createHash("sha256").update(dockerfile).digest("hex").slice(0, 12)}`;
-export const HOME = process.env.BAKEOFF_HOME || join(homedir(), ".bakeoff");
+const HOME = process.env.BAKEOFF_HOME || join(homedir(), ".bakeoff");
 export const RUNS = join(HOME, "runs");
 /** The shell a run's container starts with: its firewall, then its own script. */
 export const withFirewall = (script: string) => `${firewall}\n${script}`;
@@ -177,7 +177,7 @@ export type Sent = Omit<Entry, "at">;
  * split in halves until each refused entry is alone, so one entry it won't take doesn't lose the rest. Answers how
  * many it refused and the file's reason; any other failure throws, with the entries not yet sent.
  */
-export async function sendLog(file: Pick<Bakeoff, "call">, id: number, entries: Sent[], model?: string): Promise<{ refused: number; why?: string }> {
+async function sendLog(file: Pick<Bakeoff, "call">, id: number, entries: Sent[], model?: string): Promise<{ refused: number; why?: string }> {
   try {
     await file.call("log", { id, entries, ...(model && { model }) });
     return { refused: 0 };
@@ -196,11 +196,11 @@ export const redactor =
   (secrets: Record<string, string>) =>
   (text: string): string =>
     Object.entries(secrets).reduce((t, [name, secret]) => (secret.length >= 8 ? t.replaceAll(secret, `[${name}]`) : t), text);
-export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const cut = (text: string, max: number) => ([...text].length <= max ? text : `${[...text].slice(0, max - 1).join("")}…`);
 
 /** One stream-json line of Claude Code as the output's entries. */
-export function entriesOf(line: string): Omit<Entry, "at">[] {
+function entriesOf(line: string): Omit<Entry, "at">[] {
   let event: any;
   try {
     event = JSON.parse(line);
@@ -242,10 +242,10 @@ function toolText(name: string, input: Record<string, unknown>): string {
 }
 
 /** What one line of an agent's stream-json says: the output's entries, the model it runs on, and why it failed. */
-export type Parsed = { entries: Omit<Entry, "at">[]; model?: string; failed?: string };
+type Parsed = { entries: Omit<Entry, "at">[]; model?: string; failed?: string };
 
 /** Claude Code's stream-json, a line at a time. */
-export const claudeParser = () => (line: string): Parsed => {
+const claudeParser = () => (line: string): Parsed => {
   const parsed: Parsed = { entries: entriesOf(line) };
   try {
     const event = JSON.parse(line);
@@ -266,7 +266,7 @@ const ENDED = new Set(["DONE", "ERROR", "FAILED", "CANCELED", "CANCELLED"]);
  * result. What it says is one text entry once its step ends; a tool call is a tool entry, then a result with the same
  * call (`step-<index>`).
  */
-export function antigravityParser(): (line: string) => Parsed {
+function antigravityParser(): (line: string) => Parsed {
   const said = new Map<number, string>();
   const called = new Set<number>();
   return (line) => {
@@ -323,7 +323,7 @@ export function antigravityParser(): (line: string) => Parsed {
 const AGY_ITEM = ["-s", "gemini", "-a", "antigravity"];
 
 /** Whether this machine has Antigravity's sign-in for a run to use (read nothing of it). */
-export const hasAntigravity = (): boolean => {
+const hasAntigravity = (): boolean => {
   if (process.platform !== "darwin") return false;
   try {
     execFileSync("security", ["find-generic-password", ...AGY_ITEM], { stdio: "ignore", timeout: 10_000 });
@@ -345,7 +345,7 @@ function antigravityToken(): string {
 }
 
 /** The secrets inside agy's token (its tokens' strings), each to redact on its own, and the whole. */
-export function antigravitySecrets(token: string): Record<string, string> {
+function antigravitySecrets(token: string): Record<string, string> {
   const secrets: Record<string, string> = { ANTIGRAVITY_SIGN_IN: token };
   const walk = (value: unknown, at: string) => {
     if (typeof value === "string" && value.length >= 16 && /token|secret/i.test(at)) secrets[`ANTIGRAVITY_${at.toUpperCase()}`] = value;
@@ -367,7 +367,7 @@ function docker(args: string[], input?: string): string {
  * docker, without holding up the process while it runs: its stdout. A failure says what the container printed last,
  * not the command (which holds this machine's paths and the script's source).
  */
-export function dockerAsync(args: string[], input: string): Promise<string> {
+function dockerAsync(args: string[], input: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile("docker", args, { encoding: "utf8", maxBuffer: 1 << 30 }, (error, stdout, stderr) =>
       error ? reject(new Error(stderr.trim().split("\n").slice(-3).join(" ") || `docker exited with ${error.code ?? error.signal}.`)) : resolve(stdout),
@@ -377,7 +377,7 @@ export function dockerAsync(args: string[], input: string): Promise<string> {
 }
 
 /** What is new of a trace file (collect.mjs): the text of its bytes from..to, or hash "binary" for a file left out. */
-export interface TraceRead {
+interface TraceRead {
   path: string;
   from: number;
   to: number;
@@ -385,7 +385,7 @@ export interface TraceRead {
   text?: string;
 }
 /** Of each trace file, what the run's file holds: the bytes read, their hash ("" for a log), and its characters there. */
-export type Traced = Record<string, [number, string, number]>;
+type Traced = Record<string, [number, string, number]>;
 
 /** The files a run's folder holds (collect.mjs): what changed since `tree`, and the new tree; and what is new of the trace. */
 export interface Built {
@@ -412,7 +412,7 @@ export const readBuilt = (dir: string, traceDir: string, tree: Built["tree"], tr
  * batches under the request cap, and keeps `traced` in step with what the file holds: a file's bytes count as sent
  * only once all of its parts are. A part the file already has (a resend) it skips.
  */
-export async function sendTrace(file: Pick<Bakeoff, "call">, id: number, reads: TraceRead[], traced: Traced, redact: (text: string) => string): Promise<void> {
+async function sendTrace(file: Pick<Bakeoff, "call">, id: number, reads: TraceRead[], traced: Traced, redact: (text: string) => string): Promise<void> {
   const parts: TracePart[] = [];
   /** After which part each read is all sent: then its file's bytes count. */
   const ends = new Map<number, () => void>();
@@ -494,7 +494,7 @@ export async function sendFiles(file: Pick<Bakeoff, "call">, id: number, files: 
 }
 
 /** Sends `items` in batches of whole items under BATCH_BYTES. */
-export async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Promise<unknown>): Promise<void> {
+async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Promise<unknown>): Promise<void> {
   let batch: T[] = [];
   let bytes = 0;
   for (const item of items) {
@@ -516,7 +516,7 @@ export async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Pr
  * run's source is there before it. Queued and running runs stay behind. How a file's runs move to a file on another
  * host (`bakeoff-runner copy`).
  */
-export async function copyRuns(from: Pick<Bakeoff, "call">, to: Pick<Bakeoff, "call">, appOf: (id: number) => Promise<Uint8Array>, tell: (line: string) => void = () => {}): Promise<{ copied: number[]; left: number[] }> {
+async function copyRuns(from: Pick<Bakeoff, "call">, to: Pick<Bakeoff, "call">, appOf: (id: number) => Promise<Uint8Array>, tell: (line: string) => void = () => {}): Promise<{ copied: number[]; left: number[] }> {
   const { runs } = await from.call<{ runs: Run[] }>("list", {});
   const have = new Set((await to.call<{ runs: Run[] }>("list", {})).runs.map((r) => r.id));
   const copied: number[] = [];
@@ -556,7 +556,7 @@ export function ensureImage() {
 }
 
 /** Runs one claimed run to its end, reporting as it goes. */
-export async function runOne(file: Bakeoff, run: Run, token: string): Promise<void> {
+async function runOne(file: Bakeoff, run: Run, token: string): Promise<void> {
   const antigravity = run.agent === "antigravity";
   /**
    * Antigravity's sign-in, for this run only: read from the keychain into a file in a folder of its own (only this
@@ -747,7 +747,7 @@ export async function signApp(file: Pick<Bakeoff, "call">, id: number, dir: stri
 }
 
 /** Takes queued runs for good: claims one, runs it, and when none waits, waits for `queued`. */
-export async function serve(file: Bakeoff, runner: string, token: string, agents: readonly string[] = ["claude-code"]): Promise<never> {
+async function serve(file: Bakeoff, runner: string, token: string, agents: readonly string[]): Promise<never> {
   let cursor: string | undefined;
   for (;;) {
     try {
@@ -769,7 +769,7 @@ export async function serve(file: Bakeoff, runner: string, token: string, agents
 /** A Bakeoff file by its CLI URL, signed in as the appOS CLI is on this machine. */
 const fileAt = (link: string) => new Bakeoff(() => connect({ url: link, command: "bakeoff", endpoint: `${link}/mcp` }, { name: "bakeoff-runner", version: pkg.version }));
 
-if (import.meta.main && process.argv[2] === "copy") {
+if (process.argv[2] === "copy") {
   // bakeoff-runner copy <from file's CLI URL> <to file's CLI URL>: the runs of one file into another, for good.
   const [, from, to] = process.argv.slice(2);
   if (!from || !to || !URL.canParse(from) || !URL.canParse(to)) {
@@ -784,7 +784,7 @@ if (import.meta.main && process.argv[2] === "copy") {
   const { copied, left } = await copyRuns(fileAt(from), fileAt(to), appOf, say);
   say(`Copied ${plural(copied.length, "run")}${left.length ? `; left ${left.join(", ")}, not ended` : ""}.`);
   process.exit(0);
-} else if (import.meta.main) {
+} else {
   const [link] = process.argv.slice(2);
   const token = process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "";
   if (!link || !URL.canParse(link)) {

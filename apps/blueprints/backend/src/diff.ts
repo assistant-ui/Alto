@@ -3,7 +3,7 @@
 import { createPatch, diffArrays, OMIT_HEADERS } from "diff";
 
 /** A text's lines (a last empty line after the final newline doesn't count). */
-export const linesOf = (text: string): string[] => {
+const linesOf = (text: string): string[] => {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
   return lines;

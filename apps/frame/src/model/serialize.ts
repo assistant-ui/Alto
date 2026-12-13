@@ -83,7 +83,7 @@ const clipboardSchema = z.object({
   nodes: z.array(nodeSchema),
 });
 
-export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
+type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
 function isValidIndex(key: string): boolean {
   try {

@@ -7,14 +7,14 @@ import { desktop } from "../terminal/bridge";
 // the web shows tabs, even when a desktop run saved "canvas" here. Kept per
 // browser profile.
 
-export type LayoutMode = "tabs" | "canvas";
+type LayoutMode = "tabs" | "canvas";
 const KEY = "appos:layout";
 
 /** The desktop shell's View menu, when there is one. */
 const viewMenu = () => desktop()?.view;
 
 /** Whether this build has the canvas at all (appOS Desktop). */
-export const canvasAvailable = () => !!desktop();
+const canvasAvailable = () => !!desktop();
 
 /**
  * Desktop builds from before the View menu switch from appOS's menu instead

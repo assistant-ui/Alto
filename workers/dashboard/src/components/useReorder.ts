@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { flushSync } from "react-dom";
 
 /** How long a touch must hold still to pick an icon up. */
-export const LIFT_MS = 400;
+const LIFT_MS = 400;
 const MOUSE_SLOP = 4;
 const TOUCH_SLOP = 10;
 /** Time for a dropped icon to glide into its slot. Matches the CSS. */
@@ -12,7 +12,7 @@ const SLIDE_MS = 200;
 /** With drop-into: how long the icon waits in a new slot before the others slide. */
 const SHIFT_MS = 150;
 /** How long the icon must rest over another icon's middle to drop into it. */
-export const INTO_MS = 550;
+const INTO_MS = 550;
 /** The middle of an icon, as a fraction of its cell on each side of the centre. */
 const MIDDLE = 0.15;
 
@@ -68,7 +68,7 @@ interface Gesture {
   out?: boolean;
 }
 
-export interface ReorderOptions<T> {
+interface ReorderOptions<T> {
   items: T[];
   getId: (item: T) => string;
   /** A touch held still long enough: the icon is up, show its menu. */

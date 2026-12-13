@@ -63,7 +63,7 @@ const routeOf = (v: unknown): string | undefined => {
  * A page's report as the shell files it: a plain object with a string `code` (lower-cased, anything outside
  * [a-z0-9/_-] made "-"), its `message`'s first line and `route`'s path, clipped. Other fields stay in the page's log.
  */
-export function cleanReport(raw: unknown): Omit<ErrorReport, "count"> | undefined {
+function cleanReport(raw: unknown): Omit<ErrorReport, "count"> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   if (typeof r.code !== "string") return undefined;
@@ -107,7 +107,7 @@ export function readErrorReports(body: unknown): ErrorReport[] | undefined {
 /** A new report's wait before it goes, with any others that came meanwhile. */
 export const FIRST_MS = 5_000;
 /** Repeats of a report sent already go as a count, at most this often. */
-export const REPEAT_MS = 60_000;
+const REPEAT_MS = 60_000;
 /** Distinct reports one tab files; past it, new ones aren't. */
 export const MAX_KEPT = 500;
 

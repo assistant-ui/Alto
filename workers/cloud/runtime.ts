@@ -6,10 +6,9 @@
 // handed to anyone else).
 import { AGENT_NAME } from "./auth";
 
-// Bumping RUNTIME_VERSION changes every loader id, so warm isolates with an
-// older wrapper are not reused.
-export const RUNTIME_VERSION = "26";
 export const COMPATIBILITY_DATE = "2026-12-01";
+/** The compatibility flags an app backend runs with: appos.js imports node:async_hooks (AsyncLocalStorage). */
+export const COMPATIBILITY_FLAGS: readonly string[] = ["nodejs_als"];
 
 /** Lifecycle and platform names a client may never call over _rpc. */
 export const RESERVED_METHODS = [
@@ -100,6 +99,46 @@ function sizeReader(sql) {
 }
 
 /**
+ * A cursor read to its end: its rows, column names and counts, as a cursor over them (next, the iterator, toArray,
+ * one, raw, columnNames, rowsRead, rowsWritten).
+ */
+function readCursor(cursor) {
+  const columnNames = cursor.columnNames;
+  const raw = cursor.raw().toArray();
+  const rowsRead = cursor.rowsRead;
+  const rowsWritten = cursor.rowsWritten;
+  const rows = [];
+  for (let i = 0; i < raw.length; i++) {
+    const row = {};
+    for (let j = 0; j < columnNames.length; j++) row[columnNames[j]] = raw[i][j];
+    rows[i] = row;
+  }
+  const over = (list) => {
+    let at = 0;
+    const it = {
+      next: () => (at < list.length ? { done: false, value: list[at++] } : { done: true, value: undefined }),
+      [Symbol.iterator]: () => it,
+      toArray: () => {
+        const rest = [];
+        while (at < list.length) rest[rest.length] = list[at++];
+        return rest;
+      },
+      columnNames,
+      rowsRead,
+      rowsWritten,
+    };
+    return it;
+  };
+  const cursor2 = over(rows);
+  cursor2.raw = () => over(raw);
+  cursor2.one = () => {
+    if (rows.length !== 1) throw new ERROR(rows.length ? "Expected exactly one result from SQL query, but got multiple results." : "Expected exactly one result from SQL query, but got no results.");
+    return rows[0];
+  };
+  return cursor2;
+}
+
+/**
  * The ctx the app's class gets: ctx with storage as a sealed, capped stand-in (seal), so the app never holds the real
  * storage, and so can't write around the quota. ctx.facets is left out: a facet's own facets would be storage of their
  * own, outside it.
@@ -113,15 +152,18 @@ function sealCtx(ctx) {
   };
   const transactionSync = storage.transactionSync;
   const transaction = storage.transaction;
+  const exec = sql.exec;
   // One call: as it is under the quota, else in a transaction the check can roll back. The KV API's async methods
-  // answer the refusal as a rejection.
+  // answer the refusal as a rejection. An exec's cursor is read to its end inside it (a write with RETURNING runs as
+  // its rows are read, and a cursor still open keeps the transaction from ending), and answered as one over its rows.
   const capped = (async) => (fn, real) => (...args) => {
     if (size() <= STORAGE_BYTES) return apply(fn, real, args);
     try {
       return apply(transactionSync, storage, [
         () => {
           const before = size();
-          const out = apply(fn, real, args);
+          let out = apply(fn, real, args);
+          if (fn === exec) out = readCursor(out);
           check(before);
           return out;
         },
@@ -690,6 +732,39 @@ export const PROMISE = Promise;
 export const REJECT = Promise.reject;
 export const ERROR = Error;
 `;
+
+/**
+ * The platform's runtime, as a version: a hash of everything backendModules ships but the app (appos.js and
+ * appos-prims.js, and what it fills them with that is the same on every call) and the compatibility date. A host names
+ * its builds by it; the cloud's loader ids hash their whole config instead (configVersion).
+ */
+export const RUNTIME_VERSION = versionOf([RUNTIME, PRIMS, JSON.stringify(RESERVED_METHODS), String(AGENT_NAME), FACET_UNATTACHED, COMPATIBILITY_DATE]);
+
+/**
+ * A Worker Loader config as a version, for its loader id: every field but the bindings (env, globalOutbound, tails),
+ * so any change to the modules, the generated exports, the quota, the compatibility date or flags or the limits starts
+ * new isolates, and a warm one built from an older config is never reused. Nobody has to remember a bump.
+ */
+export function configVersion(config: Record<string, unknown>): string {
+  const { env: _e, globalOutbound: _g, tails: _t, ...rest } = config;
+  return versionOf([JSON.stringify(rest)]);
+}
+
+/** FNV-1a, twice over (two offsets), as 16 hex digits: synchronous, so the version is a plain constant. */
+function versionOf(parts: string[]): string {
+  let a = 0x811c9dc5;
+  let b = 0x050c5d1f;
+  for (const part of parts) {
+    for (let i = 0; i < part.length; i++) {
+      const c = part.charCodeAt(i);
+      a = Math.imul(a ^ c, 0x01000193) >>> 0;
+      b = Math.imul(b ^ c, 0x01000193) >>> 0;
+    }
+    a = Math.imul(a ^ 0xff, 0x01000193) >>> 0;
+    b = Math.imul(b ^ 0xfe, 0x01000193) >>> 0;
+  }
+  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
+}
 
 /**
  * The modules for one verified backend. `attachFirst`: the host attaches the facet (__apposAttach) before every call

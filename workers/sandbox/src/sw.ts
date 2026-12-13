@@ -23,7 +23,8 @@ import {
 } from "./store";
 import { verifyStoredHead } from "../../dashboard/src/lib/swbn/verify";
 import { formatKey } from "../../dashboard/src/lib/swbn/keys";
-import { BundleRangeError, bundleKey, CHUNK_SIZE, hex, HttpRangeSource, KeptSource, parseHead, parseRangeHeader, RangeBundle, rangeManifest, sha256, type FileEntry, type RangeSource } from "../../dashboard/src/lib/swbn/range";
+import { CHUNK_SIZE } from "../../dashboard/src/lib/swbn/chunks";
+import { BundleRangeError, bundleKey, hex, HttpRangeSource, KeptSource, parseHead, parseRangeHeader, RangeBundle, rangeManifest, seedParts, sha256, type FileEntry, type RangeSource, type WaitUntil } from "../../dashboard/src/lib/swbn/range";
 import { bundleUrl, cacheStorageBytes, pruneRangeCaches } from "./range";
 import { canOpenCached, checkIdentity, IdentityError, labelIn } from "../../dashboard/src/lib/swbn/identity";
 import { fetchOnAppServer } from "../../dashboard/src/lib/remote";
@@ -401,14 +402,20 @@ async function rangeApp(
 }
 
 /** Serves a file of a range-loaded bundle. HTML documents are checked whole, then get the log/location agent. */
-async function serveRange(bundle: RangeBundle, request: Request, url: URL, parent: string | null): Promise<Response> {
+async function serveRange(
+  bundle: RangeBundle,
+  request: Request,
+  url: URL,
+  parent: string | null,
+  waitUntil?: WaitUntil,
+): Promise<Response> {
   const navigate = request.mode === "navigate";
   const entry: FileEntry | undefined = bundle.find(url.pathname, navigate);
   if (!entry) return text(404, "Not found in bundle");
   const type = Object.entries(entry.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
   try {
     if (isDocument(type)) {
-      return await serve({ path: entry.path, status: entry.status, headers: entry.headers, body: await bundle.file(entry) }, null, parent);
+      return await serve({ path: entry.path, status: entry.status, headers: entry.headers, body: await bundle.file(entry, waitUntil) }, null, parent);
     }
     // The first bytes it needs, read (or found in the cache) before the answer starts: a file that can't be read now
     // fails here, with a status and a reason, not as a broken stream.
@@ -418,12 +425,12 @@ async function serveRange(bundle: RangeBundle, request: Request, url: URL, paren
     if (entry.table) {
       if (entry.length === 0) return bundle.respond(entry, rangeHeader);
       // The table and the first chunk go into the answer as checked here: each is read and hashed once.
-      const table = await bundle.table(entry);
+      const table = await bundle.table(entry, waitUntil);
       const index = Math.floor(start / CHUNK_SIZE);
-      return bundle.respond(entry, rangeHeader, undefined, { table, index, bytes: await bundle.chunk(entry, table, index) });
+      return bundle.respond(entry, rangeHeader, undefined, { table, index, bytes: await bundle.chunk(entry, table, index, waitUntil) }, waitUntil);
     }
-    const bytes = entry.length > 0 ? await bundle.file(entry) : new Uint8Array(0);
-    return bundle.respond(entry, rangeHeader, bytes);
+    const bytes = entry.length > 0 ? await bundle.file(entry, waitUntil) : new Uint8Array(0);
+    return bundle.respond(entry, rangeHeader, bytes, undefined, waitUntil);
   } catch (error) {
     // A page whose files went from the cache (localOnlySource): the server's "no app here" page, so appOS boots it the
     // long way and sends the bundle again.
@@ -507,26 +514,47 @@ function text(status: number, body: string) {
 const AI_GATEWAY_HOST = "ai-gateway.vercel.sh";
 
 let serverRoutes: { hash: string; match: ((path: string) => unknown)[] } | undefined;
+let pendingRoutes: { hash: string; promise: Promise<((path: string) => unknown)[]> } | undefined;
 /** The verified bundle's appos.server routes, as matchers ([] without a server). */
 async function routesOf(database: IDBDatabase): Promise<((path: string) => unknown)[]> {
   const meta = await servedMeta(database, false);
   const bundle = await rangeApp(database, false, meta);
   if (bundle && ranged) {
-    if (serverRoutes?.hash === ranged.hash) return serverRoutes.match;
-    const match = serverMatchers(await rangeManifest(bundle));
-    serverRoutes = { hash: ranged.hash, match };
-    return match;
+    const hash = ranged.hash;
+    if (serverRoutes?.hash === hash) return serverRoutes.match;
+    if (pendingRoutes?.hash === hash) return pendingRoutes.promise;
+    const promise = rangeManifest(bundle)
+      .then((m) => {
+        const match = serverMatchers(m);
+        serverRoutes = { hash, match };
+        return match;
+      })
+      .finally(() => {
+        if (pendingRoutes?.promise === promise) pendingRoutes = undefined;
+      });
+    pendingRoutes = { hash, promise };
+    return promise;
   }
   const verified = await verifiedBundle(database, meta);
   if (!verified) return [];
-  if (serverRoutes?.hash === verified.bundleHash) return serverRoutes.match;
+  const hash = verified.bundleHash;
+  if (serverRoutes?.hash === hash) return serverRoutes.match;
+  if (pendingRoutes?.hash === hash) return pendingRoutes.promise;
   const read = async (path: string) => {
     const record = await verifiedLookup(database, meta, path, false);
     return record && record !== "tampered" ? new TextDecoder().decode(record.body) : undefined;
   };
-  const match = serverMatchers(await findManifestAsync(read, verified.primaryPath));
-  serverRoutes = { hash: verified.bundleHash, match };
-  return match;
+  const promise = findManifestAsync(read, verified.primaryPath)
+    .then((m) => {
+      const match = serverMatchers(m);
+      serverRoutes = { hash, match };
+      return match;
+    })
+    .finally(() => {
+      if (pendingRoutes?.promise === promise) pendingRoutes = undefined;
+    });
+  pendingRoutes = { hash, promise };
+  return promise;
 }
 
 /** appos.server's routes, as matchers ([] without a server). */
@@ -717,8 +745,11 @@ self.addEventListener("fetch", (event) => {
   }
 
   // A GET goes to the app's server only when the app has server routes and the bundle has no file at its path.
-  // Checking forServer() first caches an empty route list in memory, avoiding per-asset IDB lookups.
-  const toServer = async () => (await forServer(url)) && !(await inBundle(url.pathname));
+  // Static bundle files always win over server routes, so an in-memory range bundle match bypasses routesOf() immediately.
+  const toServer = async () => {
+    if (served && ranged?.bundle?.find(url.pathname, false)) return false;
+    return (await forServer(url)) && !(await inBundle(url.pathname));
+  };
   event.respondWith(maybeServer ? toServer().then((yes) => (yes ? relayToPage(event) : serveApp(event, url))) : serveApp(event, url));
 });
 
@@ -792,8 +823,16 @@ function serveApp(event: FetchEvent, url: URL): Promise<Response> {
       // A companion origin's storage is open to the code it runs: it serves only the bundle the app sent (verifiedBundle).
       const app = APP_ORIGIN ? undefined : await remoteApp(meta);
       if (app) return await serveRemote(app, event.request, url, parent);
-      const bundle = APP_ORIGIN ? (await verifiedBundle(database, meta))?.range : await rangeApp(database, navigate, meta, (p) => event.waitUntil(p));
-      if (bundle) return await serveRange(bundle, event.request, url, parent);
+      // Keeping the worker alive must never fail a read: past the event's end waitUntil throws (a stream's body takes its
+      // own while the event is live, RangeBundle.stream), and the work runs on regardless.
+      const waitUntil: WaitUntil = (p) => {
+        try {
+          event.waitUntil(p);
+        } catch {}
+      };
+      const bundle = APP_ORIGIN ? (await verifiedBundle(database, meta))?.range : await rangeApp(database, navigate, meta, waitUntil);
+      if (navigate && !APP_ORIGIN) waitUntil(routesOf(database).catch(() => {}));
+      if (bundle) return await serveRange(bundle, event.request, url, parent, waitUntil);
       // A companion's navigation is a page of the bundle by its own path, never the app's page in its place.
       const range = navigate ? null : event.request.headers.get("range");
       const record = await verifiedLookup(database, meta, url.pathname, navigate && !APP_ORIGIN, range !== null);
@@ -899,7 +938,37 @@ async function keepCompanionPages(): Promise<void> {
 const allowed = new Map<string, string>();
 
 self.addEventListener("message", (event) => {
-  const data = event.data as { type?: unknown; nonce?: unknown; bundleHash?: unknown } | null;
+  const data = event.data as { type?: unknown; nonce?: unknown; bundleHash?: unknown; hash?: unknown; parts?: unknown } | null;
+  if (!APP_ORIGIN && data?.type === "appos:warm-range" && typeof data.hash === "string") {
+    if (!(event.source && "type" in event.source && event.source.type === "window")) return;
+    const hash = data.hash;
+    const parts = seedParts(data.parts);
+    const port = event.ports[0];
+    event.waitUntil(
+      (async () => {
+        try {
+          const database = await getDb();
+          const meta = await servedMeta(database, true);
+          if (meta.range?.hash !== hash) {
+            port?.postMessage(false);
+            return;
+          }
+          const bundle = await rangeApp(database, false, meta);
+          if (!bundle || ranged?.hash !== hash) {
+            port?.postMessage(false);
+            return;
+          }
+          const persist = await bundle.warmFromParts(parts);
+          void routesOf(database).catch(() => {});
+          port?.postMessage(true);
+          await persist();
+        } catch {
+          port?.postMessage(false);
+        }
+      })(),
+    );
+    return;
+  }
   if (!APP_ORIGIN || data?.type !== "appos:companion-allow" || typeof data.nonce !== "string" || typeof data.bundleHash !== "string" || !PIN.test(data.bundleHash)) return;
   if (!(event.source && "type" in event.source && event.source.type === "window")) return;
   allowed.set(data.nonce, data.bundleHash);

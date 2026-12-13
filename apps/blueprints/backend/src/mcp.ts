@@ -41,7 +41,7 @@ import { tool } from "toolport";
 import { Refusal, STATUSES, byOf, type Change, type Proposal, type Status, type Store } from "./store";
 
 /** The file as the MCP server reads and writes it. Blueprints (index.ts) gives it. */
-export interface BlueprintsFile {
+interface BlueprintsFile {
   store: Store;
   /** The file's events, `proposed` and `decided` (appos-statewire's fileEvents): index.ts raises one for each change. */
   events: FileEvents;

@@ -65,7 +65,7 @@ export function answerInstallPrompt(id: number, install: boolean) {
  * What a bundle says it is, and what it would do to the app installed with its DID, read before anything is installed.
  * Throws CloudError for anything that isn't a bundle signed by a key its DID lists.
  */
-export async function describeBundle(bytes: unknown): Promise<Omit<InstallPrompt, "id" | "appName" | "icon" | "appKey" | "answer">> {
+async function describeBundle(bytes: unknown): Promise<Omit<InstallPrompt, "id" | "appName" | "icon" | "appKey" | "answer">> {
   if (!(bytes instanceof ArrayBuffer)) throw new CloudError("bad-request", "install(bundle) takes the bundle's bytes (an ArrayBuffer).");
   if (bytes.byteLength > MAX_INSTALL_BYTES) throw new CloudError("too-big", "Bundles are at most 32 MB.");
   const input = new Uint8Array(bytes);

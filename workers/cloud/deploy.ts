@@ -11,7 +11,7 @@ import { asRelease, compareReleases, parseVersion, type Release } from "../dashb
 import { verifyBundle, verifyRangeHead, VerifyError, type VerifiedBundle } from "../dashboard/src/lib/swbn/verify";
 
 /** A backend module is one bundled ES module; this is its cap. */
-export const MAX_BACKEND_BYTES = 4 * 1024 * 1024;
+const MAX_BACKEND_BYTES = 4 * 1024 * 1024;
 /** The cap on a signed bundle sent whole, in one request, and checked in memory (same as updates). */
 export const MAX_BUNDLE_BYTES = 32 * 1024 * 1024;
 /**
@@ -144,7 +144,7 @@ export async function verifyDeploy(
 }
 
 /** A big file's SHA-512 from byte `from` on, read as a stream: how a store hashes a bundle it never holds whole. */
-export type HashFrom = (from: number) => Promise<Uint8Array>;
+type HashFrom = (from: number) => Promise<Uint8Array>;
 
 /**
  * verifyDeploy for a bundle a store holds but never reads whole (one sent in parts): the same checks, by ranges. Its
@@ -176,7 +176,7 @@ export async function verifyDeployRange(
 }
 
 /** A bundle's head read by ranges, with the DID it is signed as and that DID's label. Signatures are not checked here. */
-export async function deployHead(source: RangeSource): Promise<{ head: RangeHead; did: string; label: string }> {
+async function deployHead(source: RangeSource): Promise<{ head: RangeHead; did: string; label: string }> {
   let head: RangeHead;
   try {
     head = await readHead(source);

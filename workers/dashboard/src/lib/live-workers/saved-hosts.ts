@@ -52,8 +52,8 @@ export interface SavedHosts {
 }
 
 /** This shell as an OAuth client: its metadata document's URL, and where hosts send the user back. */
-export const clientId = () => `${location.origin}/oauth-client.json`;
-export const redirectUri = () => `${location.origin}/accounts`;
+const clientId = () => `${location.origin}/oauth-client.json`;
+const redirectUri = () => `${location.origin}/accounts`;
 
 export async function loadHosts(): Promise<SavedHosts> {
   let saved: Partial<SavedHosts> | undefined;

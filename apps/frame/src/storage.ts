@@ -6,7 +6,7 @@ import { appos } from "@assistant-ui/appos";
 const DB = "frame";
 const STORE = "docs";
 
-export interface DocRecord {
+interface DocRecord {
   id: string;
   json: string;
   updatedAt: number;

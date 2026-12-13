@@ -38,7 +38,7 @@ export class Refusal extends Error {
 }
 
 /** An app's call as it sends it: a full https URL on the connection's host. */
-export interface ConnectionRequest {
+interface ConnectionRequest {
   method?: string;
   url: string;
   headers?: Record<string, string>;
@@ -77,7 +77,7 @@ export const MAX_ANSWER = 8 * 1024 * 1024;
 /** How long a sign-in started in appOS may take. */
 export const CONNECT_TTL_MS = 10 * 60_000;
 /** A token this close to its end is refreshed before a call. */
-export const REFRESH_EARLY_MS = 5 * 60_000;
+const REFRESH_EARLY_MS = 5 * 60_000;
 /** How long appOS waits for a custom connection's whole answer. */
 export const CUSTOM_ANSWER_MS = 120_000;
 /** The most custom connections one person keeps, and the most one file uses. */
@@ -150,7 +150,7 @@ export function parseCustomUrl(value: unknown): URL | undefined {
  * Where a custom connection's key may go: its address's host, under the folder of its address's path (address
  * https://h/team/mcp: https://h/team/…). A key for one tenant's path on a shared host never reaches another's.
  */
-export function underAddress(url: URL, address: string): boolean {
+function underAddress(url: URL, address: string): boolean {
   const base = parseCustomUrl(address);
   if (!base || url.hostname !== base.hostname) return false;
   // Encoded dots and slashes a server might decode into another folder.
@@ -251,7 +251,7 @@ export interface OAuthApp {
 }
 
 /** What the provider's Worker secrets are read from. */
-export type ProviderEnv = Record<string, unknown>;
+type ProviderEnv = Record<string, unknown>;
 
 /** Who a sign-in is, as the account keeps it for Settings and for each call's check. */
 export interface Who {

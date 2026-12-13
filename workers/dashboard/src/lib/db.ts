@@ -7,7 +7,7 @@
 //       "grains-removed:<app>" keys become "live-files-removed:<app>" and "actor-hosts" becomes "hosts"
 // Apps from v1/v2 hold unsigned bundles; apps.ts signs them on first read.
 
-export const DB_NAME = "appos";
+const DB_NAME = "appos";
 export const APPS = "apps";
 export const META = "meta";
 export const KEYS = "keys";

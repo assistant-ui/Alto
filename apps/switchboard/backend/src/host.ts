@@ -33,7 +33,7 @@ import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool, toolResult } from "toolport";
 import { LOG_DETAIL_CHARS, LOG_SHOWN, MAX_CONNECTIONS, parseConnectionUrl, slugFor, type Connection, type LogEntry, type Store } from "./store";
 import type { FetchLike } from "@modelcontextprotocol/client";
-import { connectionFetch, mcpUpstream, NOT_CONNECTED, UpstreamError, type CallToolResult, type Connections, type Tool, type Upstream } from "./upstream";
+import { connectionFetch, mcpUpstream, NOT_CONNECTED, UpstreamError, type CallToolResult, type Connections, type Upstream } from "./upstream";
 
 /** A connection on the page: its tools by name only (their schemas are the agents'). */
 export type ShownConnection = Omit<Connection, "tools"> & { tools: { name: string; title?: string; description?: string }[] };
@@ -48,9 +48,9 @@ export type Commands = {
 };
 
 /** Switchboard's own tools go under this name, which no connection takes. */
-export const RESERVED = "switchboard";
+const RESERVED = "switchboard";
 /** The longest name Switchboard takes. */
-export const MAX_NAME_CHARS = 60;
+const MAX_NAME_CHARS = 60;
 /** The longest appOS connection id Switchboard takes. */
 const MAX_ID_CHARS = 200;
 /** MCP's tool names: 1 to 128 of these. */
@@ -82,7 +82,7 @@ const shown = (c: Connection): ShownConnection => ({
 });
 
 /** The tool's name through Switchboard, or undefined when MCP's 128 characters can't hold it. */
-export const toolName = (slug: string, name: string) => (TOOL_NAME.test(`${slug}.${name}`) ? `${slug}.${name}` : undefined);
+const toolName = (slug: string, name: string) => (TOOL_NAME.test(`${slug}.${name}`) ? `${slug}.${name}` : undefined);
 
 const detailOf = (args: unknown, error?: string) => {
   const json = JSON.stringify(args ?? {}) ?? "{}";
@@ -308,4 +308,3 @@ function passThrough(result: CallToolResult) {
  */
 export const switchboardHost = (file: SwitchboardFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => SwitchboardHost(file), env);
 
-export type { Tool };

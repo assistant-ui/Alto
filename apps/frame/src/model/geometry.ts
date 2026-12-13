@@ -117,7 +117,7 @@ export function boxCorners(width: number, height: number): Vec[] {
 }
 
 /** Axis-aligned bounds of a node's box after `m`. */
-export function transformedBounds(m: Matrix, node: SceneNode): Rect {
+function transformedBounds(m: Matrix, node: SceneNode): Rect {
   return boundsOfPoints(boxCorners(node.width, node.height).map((p) => transformPoint(m, p)));
 }
 
@@ -146,7 +146,7 @@ function cubic(a: number, b: number, c: number, d: number, t: number): number {
 }
 
 /** Path segments as cubic control points (straight segments get handles on their ends). */
-export function pathSegments(points: readonly PathPoint[], closed: boolean): [Vec, Vec, Vec, Vec][] {
+function pathSegments(points: readonly PathPoint[], closed: boolean): [Vec, Vec, Vec, Vec][] {
   const segments: [Vec, Vec, Vec, Vec][] = [];
   const count = closed ? points.length : points.length - 1;
   for (let i = 0; i < count; i++) {

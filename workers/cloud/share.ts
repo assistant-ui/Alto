@@ -37,7 +37,7 @@ interface Meta {
 }
 
 /** Set by ShellEntry only (the room has no other caller). */
-export const SHARE_USER_HEADER = "x-appos-share-user";
+const SHARE_USER_HEADER = "x-appos-share-user";
 
 const text = (body: string, status: number) =>
   new Response(JSON.stringify({ error: body }), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });

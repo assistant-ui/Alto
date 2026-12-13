@@ -58,15 +58,15 @@ export interface HarvestFile {
 }
 
 /** A page of `list` holds whole items while its JSON fits in this, which an agent reads into its context. An item longer than that comes alone and cut (`size` says how long it is). */
-export const LIST_CHARS = 80_000;
+const LIST_CHARS = 80_000;
 /** The longest card key a post keeps (the CLI's --card: AUI-420). */
-export const CARD_CHARS = 100;
+const CARD_CHARS = 100;
 
 const SINCE = /^(\d+)([mhdw])$/;
 const UNIT = { m: 60e3, h: 3600e3, d: 86400e3, w: 604800e3 } as const;
 
 /** `since` as list takes it (the CLI's --since): 30m, 2h, 3d, 1w, or a date or time Date.parse reads. Undefined when it is neither. */
-export function sinceOf(when: string, now = Date.now()): number | undefined {
+function sinceOf(when: string, now = Date.now()): number | undefined {
   const rel = SINCE.exec(when.trim());
   if (rel) return now - Number(rel[1]) * UNIT[rel[2] as keyof typeof UNIT];
   const at = Date.parse(when);
@@ -74,7 +74,7 @@ export function sinceOf(when: string, now = Date.now()): number | undefined {
 }
 
 /** `until` as mark takes it (the CLI's --until): 30m, 2h, 3d, 1w from now, or a date or time Date.parse reads. */
-export function untilOf(when: string, now = Date.now()): number | undefined {
+function untilOf(when: string, now = Date.now()): number | undefined {
   const rel = SINCE.exec(when.trim());
   return rel ? now + Number(rel[1]) * UNIT[rel[2] as keyof typeof UNIT] : sinceOf(when, now);
 }

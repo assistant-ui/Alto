@@ -15,4 +15,4 @@ function startUrl({ argv, env, packaged }) {
   return new URL(argValue(argv, "--url") ?? env.APPOS_URL ?? (packaged ? DEMO_URL : DEV_URL));
 }
 
-module.exports = { DEMO_URL, DEV_URL, startUrl };
+module.exports = { DEMO_URL, startUrl };

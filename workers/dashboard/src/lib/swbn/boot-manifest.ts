@@ -63,7 +63,7 @@ export function findManifestAt(read: (path: string) => string | undefined, prima
 }
 
 /** findManifestAt's manifest. */
-export function findManifest(read: (path: string) => string | undefined, primary: string): ManifestJson | undefined {
+function findManifest(read: (path: string) => string | undefined, primary: string): ManifestJson | undefined {
   return findManifestAt(read, primary)?.manifest;
 }
 

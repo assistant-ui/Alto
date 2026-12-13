@@ -1,7 +1,7 @@
 /** How near the top or bottom of a scroller, in pixels, a drag starts scrolling it. */
-export const EDGE_ZONE = 48;
+const EDGE_ZONE = 48;
 /** The fastest a drag scrolls, in pixels per frame, reached at the edge itself and beyond it. */
-export const EDGE_MAX_SPEED = 24;
+const EDGE_MAX_SPEED = 24;
 
 /**
  * How far to scroll a scroller spanning `top` to `bottom` on screen this frame, while a drag holds the pointer at `y`:

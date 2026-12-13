@@ -1,7 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { useReorder } from "./components/useReorder";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { AgentBridge } from "./components/AgentBridge";
 import { AppIcon } from "./components/AppIcon";
 import { DropToInstall } from "./components/DropToInstall";
 import { PwaPrompts } from "./components/PwaPrompts";
@@ -25,6 +24,7 @@ const FilePicker = lazy(() => import("./components/FilePicker").then((m) => ({ d
 const ShareSheet = lazy(() => import("./components/ShareSheet").then((m) => ({ default: m.ShareSheet })));
 const PermissionPrompts = lazy(() => import("./components/PermissionPrompts").then((m) => ({ default: m.PermissionPrompts })));
 const VoiceNotice = lazy(() => import("./components/VoiceNotice").then((m) => ({ default: m.VoiceNotice })));
+const AgentBridge = lazy(() => import("./components/AgentBridge").then((m) => ({ default: m.AgentBridge })));
 
 const hasActivePrompt = () =>
   Boolean(
@@ -114,7 +114,9 @@ export function Layout() {
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
   const prompting = useSyncExternalStore(subscribePrompts, hasActivePrompt, hasActivePrompt);
   const [voiceShown, setVoiceShown] = useState(false);
+  const [bridgeReady, setBridgeReady] = useState(false);
   useEffect(() => {
+    setBridgeReady(true);
     const show = () => setVoiceShown(true);
     window.addEventListener("appos:voice-notice", show, { once: true });
     return () => window.removeEventListener("appos:voice-notice", show);
@@ -131,14 +133,20 @@ export function Layout() {
       {canvas ? (
         <main className={`main${onCanvas ? " in-app on-canvas" : ""}`}>
           {/* On "/" the canvas shows Home itself. */}
-          {location.pathname !== "/" && <Outlet />}
+          {location.pathname !== "/" && (
+            <Suspense fallback={null}>
+              <Outlet />
+            </Suspense>
+          )}
           <Suspense fallback={null}>
             <Canvas hidden={!onCanvas} />
           </Suspense>
         </main>
       ) : (
         <main className={`main${inApp ? " in-app" : ""}`}>
-          <Outlet />
+          <Suspense fallback={null}>
+            <Outlet />
+          </Suspense>
           <AppHost side={side} />
         </main>
       )}
@@ -159,7 +167,11 @@ export function Layout() {
           <FilePicker />
         </Suspense>
       )}
-      <AgentBridge />
+      {bridgeReady && (
+        <Suspense fallback={null}>
+          <AgentBridge />
+        </Suspense>
+      )}
       {share && (
         <Suspense fallback={null}>
           <ShareSheet key={share.liveWorker} appId={share.appId} liveWorker={share.liveWorker} title={share.title} onClose={() => setShare(null)} />

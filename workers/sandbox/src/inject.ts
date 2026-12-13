@@ -18,7 +18,7 @@ import { checkAppPath, type appPath } from "./app-path";
  * `cleanPath` (its checkAppPath, as source, with the reserved prefix). The page runs in a frame only where appOS put it, before the app's own scripts:
  *   - a frame the boot page named (boot.ts markFrame) with this origin's token, kept in its sessionStorage, and the
  *     parent the boot page checked (frame-policy.ts), which must be the one this origin recorded (`parent`);
- *   - or a frame the page this origin was opened for (`parent`, the boot page's record, store.ts readParent) opened
+ *   - or a frame the page this origin was opened for (`parent`, the boot page's record, store.ts readOriginMeta) opened
  *     right at the app's page (a shell's quick open, without the boot page): the browser names that page as the
  *     frame's parent in location.ancestorOrigins (Chromium, WebKit). Never document.referrer, which the page's
  *     referrer policy empties (shells frame apps with no-referrer). Firefox has no ancestorOrigins: there a quick open

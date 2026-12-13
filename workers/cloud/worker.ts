@@ -33,6 +33,7 @@ import {
   KeysChangedError,
   isPublicHost,
   labelForId,
+  labelForUrl,
   parseDid,
   updateFeedsFromDidDocument,
 } from "../dashboard/src/lib/swbn/identity";
@@ -55,6 +56,7 @@ import {
   storedDeployed,
   type DeployResult,
 } from "./deploy";
+import { normalizeAppUrl } from "../dashboard/src/lib/remote";
 import { MAX_HEAD } from "../dashboard/src/lib/swbn/range";
 import { BUNDLES_ORIGIN, bundleObject, bundleUrl } from "../dashboard/src/lib/bundle-url";
 import { partsProof, PROOF_MS, removalProof } from "../dashboard/src/lib/swbn/parts";
@@ -96,7 +98,7 @@ import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, makeLin
 import { FileQuota, LiveFile, liveFileRoute } from "./livefile";
 import { HookRelay, relayRoute } from "./relay";
 import { SignInRenewals } from "./renewals";
-import { COMPATIBILITY_DATE, RUNTIME_VERSION, backendModules, isUnattached } from "./runtime";
+import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, configVersion, isUnattached } from "./runtime";
 import { SCHEDULE_LIMITS, Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
@@ -106,7 +108,7 @@ import { cappedStream, leaving, readRequestCapped } from "./bodies";
 import { BLOB_LIMITS, BlobError, Blobs, type BlobObjects, type BlobRoom } from "./blobs";
 import { APPOS_GATEWAY_KEY, gatewayError, gatewayResponse, isApposGatewayCall, modelCall, type CallBudget, type Refusal } from "./ai";
 import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
-import { MintStore, mintCall, mintDeploy, mintPublic } from "./mint";
+import { MintStore, mintCall, mintDeploy, mintOrigin, mintPublic } from "./mint";
 import { MAX_DEPLOY_BYTES, MintError, parseMintPath } from "./mint-core";
 import { isAiKey } from "./ai-keys";
 import { ConnectionsAccount, parseConnectionPolicy, type ConnectionPolicy, type ConnectionsSummary, type CustomInput, type CustomSummary } from "./connections-account";
@@ -114,12 +116,12 @@ import { CUSTOM_ID, CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, t
 import { providerOf } from "./providers";
 import { connectionsOf, parseConnections } from "../dashboard/src/lib/swbn/manifest";
 import { NO_KEY_MESSAGE, overLimitMessage } from "../dashboard/src/lib/ai-spend";
-import { SecretsError, verifySecrets } from "./secrets";
+import { MAX_UPLOAD_BYTES, SECRETS_TOO_BIG, SecretsError, verifySecrets } from "./secrets";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { DriveError, ROOT, Tree, baseName, type Assignment, type DriveFile, type Folder, type Unnamed } from "./drive";
 import { Directory as HandleDirectory, HandleError, cleanHandle } from "./handles";
 import { addressPath, parseGitAddress } from "../dashboard/src/lib/address";
-import { MAX_REPORTS, MAX_REPORTS_BYTES, SHELL_APP, isReportApp, readErrorReports } from "../dashboard/src/lib/error-reports";
+import { MAX_REPORTS, MAX_REPORTS_BYTES, SHELL_APP, isReportApp, readErrorReports, urlAppReportId } from "../dashboard/src/lib/error-reports";
 import { Unreachable, WorkspaceFiles, parseWorkspaceResource, workspaceCovers, workspacePath, type Attachment } from "./workspace";
 // The MCP SDK comes in with the workspace's first request (#asWorkspace), not with every isolate's start.
 import type { ReadBudget, WorkspaceFile } from "./workspace-mcp";
@@ -183,8 +185,6 @@ export interface Env {
   STORE_FILES?: { fetch(request: Request): Promise<Response> };
   /** Mint (workers/cloud/mint.ts): where its public files live and the host its apps' DIDs name. */
   MINT_ORIGIN?: string;
-  /** Mint: appOS's page, which a deployment's link opens. */
-  MINT_PAGE_ORIGIN?: string;
   /** Mint: the Mint app's DID, the one app whose LiveWorkers may call env.appos.host.call("mint", …). */
   MINT_APP?: string;
 }
@@ -349,7 +349,7 @@ function log(event: string, fields: Record<string, unknown>) {
  */
 function didFetcher(env: Env, exports?: any) {
   const pf = (url: string, init?: RequestInit) => fetch(url, init);
-  const origin = env.MINT_ORIGIN ? new URL(env.MINT_ORIGIN).origin : undefined;
+  const origin = mintOrigin(env);
   const fetcher: typeof pf = async (url, init) => {
     const u = new URL(url);
     const m = exports && u.origin === origin ? parseMintPath(u.pathname) : undefined;
@@ -1459,7 +1459,7 @@ export class Drive extends DurableObject<Env> {
   }
 }
 
-export type DriveOp =
+type DriveOp =
   | { op: "rename"; app: string; id: string; name: unknown; auto?: boolean }
   | { op: "move"; app: string; id: string; folder: string }
   | { op: "mkdir"; name: unknown; parent: string }
@@ -1501,7 +1501,7 @@ export class Directory extends DurableObject<Env> {
 // --- Workspace: one person's workspace MCP server (workspace.ts)
 
 /** A workspace agent as the person's own pages list it: the grant (no secrets) and the files attached to it. */
-export type WorkspaceAgent = ReturnType<AgentGrants["list"]>[number] & { files: Attachment[] };
+type WorkspaceAgent = ReturnType<AgentGrants["list"]>[number] & { files: Attachment[] };
 
 /**
  * One person's workspace: the agents they let in at <handle>/mcp (workers/cloud/agents.ts grants, kept as a file keeps its
@@ -1668,7 +1668,7 @@ function aiBudget(exports: any, user: string, app: string, waitUntil: (p: Promis
   const account = exports.AiAccount.getByName(user);
   let hold = 0;
   return {
-    async authorize(_model, held) {
+    async authorize(held) {
       const r: { apiKey: string } | { refused: string; limit?: number | null } = await account.begin(app, held);
       if (!("apiKey" in r)) return REFUSALS[r.refused](r.limit);
       hold = held;
@@ -1836,7 +1836,22 @@ interface Pending {
 }
 
 export class AppRunner extends DurableObject<Env> {
-  #facetHash?: string;
+  /**
+   * The build the facet was started on (its runtime config's version and the app's bundle hash), kept in storage too
+   * (under its old key, "facet-hash"): a facet can outlive this instance of its supervisor, across a deploy for one, and
+   * one that did must still be ended as "upgraded".
+   */
+  #facetBuildMemo?: string | null;
+  get #facetBuild(): string | undefined {
+    if (this.#facetBuildMemo === undefined) this.#facetBuildMemo = this.#kv.get<string>("facet-hash") ?? null;
+    return this.#facetBuildMemo ?? undefined;
+  }
+  set #facetBuild(build: string | undefined) {
+    if (build === this.#facetBuild) return;
+    this.#facetBuildMemo = build ?? null;
+    if (build) this.#kv.put("facet-hash", build);
+    else this.#kv.delete("facet-hash");
+  }
   #attached = false;
   #writes = 0;
   #feedChecked = new Map<string, number>();
@@ -1849,7 +1864,8 @@ export class AppRunner extends DurableObject<Env> {
   #budget: FacetBudget;
   /**
    * env.appos.connections' link to the person a request runs for: a random ticket per request into the facet, for a
-   * build that declares appos.connections, kept here only while that request runs (and never past CALLER_TICKET_MS).
+   * build that declares appos.connections, kept here only until the facet answers (its headers; never past
+   * CALLER_TICKET_MS): what a streamed body or a WebSocket's later messages do runs with no caller (no-caller).
    * The facet names the ticket, never a user, so app code can't use a connection as anyone but the person it is
    * serving now. `role` is the request's: an agent's is the capped one #handle sends as x-appos-roles.
    */
@@ -2220,7 +2236,7 @@ export class AppRunner extends DurableObject<Env> {
 
   #stopFacet() {
     this.#endFacet("deleted");
-    this.#facetHash = undefined;
+    this.#facetBuild = undefined;
   }
 
   /** Ends the running facet, and the streams it answered (#cutStreams). */
@@ -2532,32 +2548,39 @@ export class AppRunner extends DurableObject<Env> {
   async #facet(): Promise<FacetStub> {
     const running = this.#running()!;
     const meta = this.#meta()!;
-    if (this.#facetHash && this.#facetHash !== running.bundleHash) {
+    const config = (code: string) => ({
+      compatibilityDate: COMPATIBILITY_DATE,
+      compatibilityFlags: [...COMPATIBILITY_FLAGS],
+      mainModule: "appos.js",
+      modules: backendModules(code, running.backend?.classes ?? [], { attachFirst: true, storageBytes: LIMITS.storageBytes }),
+      limits: { cpuMs: LIMITS.cpuMs, subRequests: FACET_BUDGET.subRequests },
+    });
+    // The build a facet runs is its runtime's config and the app's bundle: a facet that outlived a deploy of another
+    // runtime (its loaded modules, appos-prims.js among them) is ended like one of an older bundle. It is the loader id
+    // too: the whole config is in it (the app's code as its bundle's hash), so a warm isolate loaded from any other one,
+    // another wrapper, quota or cap, is not reused.
+    const build = `${configVersion(config(""))}:${running.bundleHash}`;
+    if (this.#facetBuild && this.#facetBuild !== build) {
       this.#endFacet("upgraded");
     } else if (this.#attached && this.#budget.restartDue(this.#busy)) {
       // Near or over its subrequest cap: a new facet, which ends the streams the old one was charging.
       log("facet-restarted", { app: meta.app, calls: this.#budget.calls });
       this.#endFacet("The LiveWorker restarted; try again.");
     }
-    this.#facetHash = running.bundleHash;
+    this.#facetBuild = build;
     const facet = this.ctx.facets.get("app", async () => {
       // The runtime starts the facet: on its own too (its isolate evicted, an abort), under a supervisor that attached
       // the one before. This one has nothing attached yet.
       this.#attached = false;
-      // The cap is in the id: a warm isolate loaded with another cap is not reused.
-      const worker = this.env.LOADER.get(`appos:${RUNTIME_VERSION}:${FACET_BUDGET.subRequests}:${running.bundleHash}`, async () => {
+      const worker = this.env.LOADER.get(`appos:${build}`, async () => {
         const stored: { record: Deployed; code: string } | null = await this.#store(running.did).code(running.bundleHash);
         if (!stored || (await sha256Hex(new TextEncoder().encode(stored.code))) !== running.codeHash) {
           throw new Error("The stored backend does not match its verified hash.");
         }
         return {
-          compatibilityDate: COMPATIBILITY_DATE,
-          compatibilityFlags: ["nodejs_als"],
-          mainModule: "appos.js",
-          modules: backendModules(stored.code, running.backend?.classes ?? [], { attachFirst: true, storageBytes: LIMITS.storageBytes }),
+          ...config(stored.code),
           env: {},
           globalOutbound: this.ctx.exports.Gateway({ props: { allow: running.network, app: running.did } }),
-          limits: { cpuMs: LIMITS.cpuMs, subRequests: FACET_BUDGET.subRequests },
           tails: [this.ctx.exports.Tail({ props: { app: running.did } })],
         };
       });
@@ -2654,7 +2677,7 @@ export class AppRunner extends DurableObject<Env> {
    */
   #noteChange() {
     // Only the facet running now, never one this would start or restart (#facet): the answer may still be streaming.
-    if (!this.#attached || this.#facetHash !== this.#running()?.bundleHash || this.#budget.restartDue(this.#busy)) return;
+    if (!this.#attached || !this.#facetBuild?.endsWith(`:${this.#running()?.bundleHash}`) || this.#budget.restartDue(this.#busy)) return;
     void (async () => {
       const n: unknown = await this.#withFacet((facet) => facet.__apposWrites());
       if (typeof n !== "number" || n === this.#changes) return;
@@ -4037,6 +4060,12 @@ function platformIssuers(env: Env): ReadonlySet<string> {
   return new Set([TOKEN_ISSUER, ...shellOrigins(env), ...(env.AUI_ISSUER ? [env.AUI_ISSUER] : [])].map((i) => i.replace(/\/+$/, "")));
 }
 
+/** A path segment's DID, or undefined when it isn't one (a broken escape included: a 400, not a throw). */
+function didIn(segment: string): string | undefined {
+  const did = safeDecode(segment);
+  return parseDid(did) ? did : undefined;
+}
+
 function safeDecode(s: string): string {
   try {
     return decodeURIComponent(s);
@@ -4503,15 +4532,15 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const secrets: { rev: number; values: Record<string, string> } = await store.secrets();
     // One Worker per user too: its AI gateway serves that user's calls with their key.
     const userTag = (await sha256Hex(new TextEncoder().encode(claims.sub))).slice(0, 32);
-    const worker = this.env.LOADER.get(`appos-server:${RUNTIME_VERSION}:${hash}:${secrets.rev}:${userTag}`, async () => ({
-      compatibilityDate: COMPATIBILITY_DATE,
-      mainModule: "server.js",
+    // The config but the code (its bundle's hash) and the bindings (the secrets' rev, the user) is in the id.
+    const config = { compatibilityDate: COMPATIBILITY_DATE, mainModule: "server.js", limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests } };
+    const worker = this.env.LOADER.get(`appos-server:${configVersion(config)}:${hash}:${secrets.rev}:${userTag}`, async () => ({
+      ...config,
       modules: { "server.js": { js: code } },
       env: { AI_GATEWAY_API_KEY: APPOS_GATEWAY_KEY, ...secrets.values },
       globalOutbound: this.ctx.exports.Gateway({
         props: { allow: record.network, app: record.did, ai: true, user: claims.sub },
       }),
-      limits: { cpuMs: LIMITS.cpuMs, subRequests: LIMITS.subRequests },
       tails: [this.ctx.exports.Tail({ props: { app: record.did } })],
     }));
     const headers = forwardedHeaders(request);
@@ -4814,15 +4843,16 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     if (latest && request.method === "GET") {
       // The newest build anyone ran with this cloud. Public, but the dashboard keeps the hash of a store-only app's for
       // members (workers/dashboard/worker.ts storeOnlyLatest): the hash is what opens a build.
-      const did = decodeURIComponent(latest[1]);
-      if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
+      const did = didIn(latest[1]);
+      if (!did) return fail("bad-did", "Not a supported DID.", 400);
       const r: Deployed | null = await this.ctx.exports.AppStore.getByName(did).latest();
       return r
         ? json({ version: r.version, build: r.build, hash: r.bundleHash, did: r.did })
         : fail("not-found", "The cloud has no build of this app.", 404);
     }
     // Mint's public files (workers/cloud/mint.ts): its apps' DID documents and feeds, and each store's catalog. Public like
-    // bundles by hash: the sandbox resolves the DIDs, appOS reads the feeds, the App Store reads catalogs.
+    // bundles by hash: the sandbox resolves the DIDs, appOS reads the feeds; a store's catalog is
+    // there for whoever is given its link (Mint's page and CLI print it), and nothing in appOS reads it.
     const mintFile = request.method === "GET" || request.method === "HEAD" ? parseMintPath(path) : undefined;
     if (mintFile) {
       const doc = await mintPublic(this.ctx.exports, mintFile.store, mintFile.app, mintFile.file);
@@ -4835,8 +4865,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // /bundles/<DID>/parts from a signed-in person, /store/<DID>/parts into the App Store, on the signature alone.
     const parts = /^\/(bundles|store)\/([^/]+)\/parts$/.exec(path);
     if (parts && (request.method === "POST" || request.method === "PUT")) {
-      const did = decodeURIComponent(parts[2]);
-      if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
+      const did = didIn(parts[2]);
+      if (!did) return fail("bad-did", "Not a supported DID.", 400);
       const by = parts[1] === "bundles" ? await this.#user(request) : "";
       if (by === undefined) return fail("signed-out", "Sign in to upload app backends.", 401);
       const q = url.searchParams;
@@ -4864,8 +4894,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     const m =/^\/bundles\/([^/]+)(?:\/([0-9a-f]{128}))?(\/info)?$/.exec(path);
     if (m) {
-      const did = decodeURIComponent(m[1]);
-      if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
+      const did = didIn(m[1]);
+      if (!did) return fail("bad-did", "Not a supported DID.", 400);
       const store = this.ctx.exports.AppStore.getByName(did);
       // Read-only and public, for every app, members-only store apps' too: the hash is the capability. Anyone with a
       // share link, or a feed that lists the build, fetches it.
@@ -4894,8 +4924,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // An App Store upload, from the dashboard: the publisher's signature over this upload is the credential.
     const upload = /^\/store\/([^/]+)$/.exec(path);
     if (upload && request.method === "POST") {
-      const did = decodeURIComponent(upload[1]);
-      if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
+      const did = didIn(upload[1]);
+      if (!did) return fail("bad-did", "Not a supported DID.", 400);
       const to = new URL("https://store/publish");
       for (const name of ["at", "sig"]) if (url.searchParams.has(name)) to.searchParams.set(name, url.searchParams.get(name)!);
       to.searchParams.set("did", did);
@@ -4909,8 +4939,8 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     }
     // An app out of the App Store (AppStore.remove): its publisher's signature is the credential.
     if (upload && request.method === "DELETE") {
-      const did = decodeURIComponent(upload[1]);
-      if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
+      const did = didIn(upload[1]);
+      if (!did) return fail("bad-did", "Not a supported DID.", 400);
       const q = url.searchParams;
       let signature: Uint8Array;
       try {
@@ -4924,10 +4954,10 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     // An app server's secrets: the publisher's signature is the credential (workers/cloud/secrets.ts).
     const sec = /^\/secrets\/([^/]+)$/.exec(path);
     if (sec && request.method === "POST") {
-      const did = decodeURIComponent(sec[1]);
-      if (!parseDid(did)) return fail("bad-did", "Not a supported DID.", 400);
-      const raw = await readRequestCapped(request, 256 * 1024);
-      if (!raw) return fail("too-big", "Secrets are capped at 64 KB.", 413);
+      const did = didIn(sec[1]);
+      if (!did) return fail("bad-did", "Not a supported DID.", 400);
+      const raw = await readRequestCapped(request, MAX_UPLOAD_BYTES);
+      if (!raw) return fail("too-big", SECRETS_TOO_BIG, 413);
       try {
         const { secrets, iat } = await verifySecrets(JSON.parse(new TextDecoder().decode(raw)), did, { fetcher: didFetcher(this.env) });
         const rev: number | null = await this.ctx.exports.AppStore.getByName(did).setSecrets(secrets, iat);
@@ -5146,25 +5176,42 @@ function driveOp(body: Record<string, unknown> | null): DriveOp | undefined {
   return undefined;
 }
 
+class BodyTooBig extends Error {}
+
+/** A JSON object body of at most `max` bytes: throws BodyTooBig past it, SyntaxError for anything not an object. */
+async function objectBody(request: Request, max: number): Promise<Record<string, unknown>> {
+  const raw = await readRequestCapped(request, max);
+  if (!raw) throw new BodyTooBig();
+  const v: unknown = JSON.parse(new TextDecoder().decode(raw));
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new SyntaxError("Not a JSON object.");
+  return v as Record<string, unknown>;
+}
+
+/**
+ * Whether `app` names an app the shell's AI serves: by its DID, or, an app opened from a URL (decision 17), by its
+ * normalized URL, the identity its grant and limit are kept under on the device too. Such an app has no cloud backend,
+ * so only the shell's own calls name it.
+ */
+function aiApp(app: string): boolean {
+  return !!parseDid(app) || normalizeAppUrl(app) === app;
+}
+
 /**
  * Settings' AI (the user's own): GET /ai (key saved?, each app's policy and
- * spend today), PUT|DELETE /ai/key, PUT /ai/apps (policies by DID), GET
+ * spend today), PUT|DELETE /ai/key, PUT /ai/apps (policies by app), GET
  * /ai/refused (an app server's call refused since a time), and POST
  * /ai/call, the shell's own model calls for an app.
  */
 async function aiRoute(request: Request, path: string, user: string, env: Env, exports: any, waitUntil: (p: Promise<unknown>) => void): Promise<Response> {
   const account = exports.AiAccount.getByName(user);
-  const body = async () => {
-    const raw = await readRequestCapped(request, 4 * 1024 * 1024);
-    if (!raw) throw new SyntaxError("too big");
-    return JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
-  };
+  const body = () => objectBody(request, 4 * 1024 * 1024);
   try {
     if (path === "/ai" && request.method === "GET") return json(await account.summary());
     if (path === "/ai/refused" && request.method === "GET") {
       const url = new URL(request.url);
       const app = url.searchParams.get("app") ?? "";
       const since = Number(url.searchParams.get("since"));
+      // Only an app server's calls are refused here, and an app from a URL has none (aiApp).
       if (!parseDid(app) || !Number.isFinite(since)) return fail("bad-request", "Name the app and a time.", 400);
       return json({ refused: await account.refusedSince(app, since) });
     }
@@ -5185,7 +5232,7 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
       const patch: Record<string, AppPolicy | null> = {};
       for (const [did, v] of Object.entries(raw)) {
         const p = parsePolicy(v);
-        if (!parseDid(did) || p === undefined) return fail("bad-policy", `Not a policy for ${did.slice(0, 80)}.`, 400);
+        if (!aiApp(did) || p === undefined) return fail("bad-policy", `Not a policy for ${did.slice(0, 80)}.`, 400);
         patch[did] = p;
       }
       if (Object.keys(patch).length > LIMITS.appsPerUser) return fail("bad-policy", "Too many apps at once.", 400);
@@ -5194,16 +5241,18 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
     }
     if (path === "/ai/call" && request.method === "POST") {
       const { app, model, options } = await body();
-      if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
+      if (typeof app !== "string" || !aiApp(app)) return fail("bad-did", "Name the app by its DID, or its URL for an app from a URL.", 400);
       const res = await modelCall(
         { modelId: typeof model === "string" ? `anthropic/${model}` : null, streaming: true, options, signal: request.signal },
         aiBudget(exports, user, app, waitUntil),
       );
-      log("ai", { app, status: res.status, model, via: "shell" });
+      // An app from a URL by its origin and label, as error reports name it: never the URL's path.
+      log("ai", { app: parseDid(app) ? app : urlAppReportId(app, await labelForUrl(app)), status: res.status, model, via: "shell" });
       return res;
     }
   } catch (e) {
-    if (e instanceof SyntaxError) return fail("bad-request", "Send JSON, under 4 MB.", 400);
+    if (e instanceof BodyTooBig) return fail("too-big", "Send JSON, under 4 MB.", 413);
+    if (e instanceof SyntaxError) return fail("bad-request", "Send a JSON object.", 400);
     throw e;
   }
   return fail("not-found", "Not found", 404);
@@ -5243,11 +5292,7 @@ const REFUSAL_STATUS: Record<RefusalCode, number> = {
  */
 async function connectionsRoute(request: Request, path: string, user: string, env: Env, exports: any): Promise<Response> {
   const account = exports.GithubAccount.getByName(user);
-  const body = async () => {
-    const raw = await readRequestCapped(request, 2 * 1024 * 1024);
-    if (!raw) throw new SyntaxError("too big");
-    return JSON.parse(new TextDecoder().decode(raw)) as Record<string, unknown>;
-  };
+  const body = () => objectBody(request, 2 * 1024 * 1024);
   const refused = (r: { refused: RefusalCode; message: string }) => fail(r.refused, r.message, REFUSAL_STATUS[r.refused] ?? 403);
   // A provider's sign-in and a custom server's both send the browser back to the page that asked: one of the shell's
   // own origins (the dashboard forwards the request at its own URL, and only writes from that origin).
@@ -5378,7 +5423,8 @@ async function connectionsRoute(request: Request, path: string, user: string, en
       return json({ ok: true });
     }
   } catch (e) {
-    if (e instanceof SyntaxError) return fail("bad-request", "Send JSON, under 2 MB.", 400);
+    if (e instanceof BodyTooBig) return fail("too-big", "Send JSON, under 2 MB.", 413);
+    if (e instanceof SyntaxError) return fail("bad-request", "Send a JSON object.", 400);
     throw e;
   }
   return fail("not-found", "Not found", 404);

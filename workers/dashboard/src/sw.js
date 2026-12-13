@@ -9,16 +9,16 @@
 // - /assets/* (hashed, immutable): cache first.
 // - /__appos/* and other origins: never touched.
 //
-// Updates: a new build installs in the background. Then each page posts
-// SKIP_WAITING and reloads into it (src/lib/pwa.ts): at once when no app is open
-// or opening and nothing was just clicked, else when the page is next hidden,
-// showing "Update available" meanwhile. Otherwise it takes over once every
-// appOS window has closed.
+// Updates: a new build installs in the background and waits until every
+// open page agrees (src/lib/pwa.ts, a shared Web Lock): at once where no app is
+// open or opening and nothing was just clicked, else once the page is hidden
+// and its work done, showing "Update available" meanwhile. Then one posts
+// SKIP_WAITING and each reloads into it, so activate deletes caches no tab
+// still runs on. Otherwise it takes over once every appOS window has closed.
 
 const VERSION = self.__APPOS_VERSION__;
 const PRECACHE = self.__APPOS_PRECACHE__;
 const LAZY = self.__APPOS_LAZY__;
-const RUNTIME = self.__APPOS_RUNTIME__;
 const CACHE = `appos-shell-${VERSION}`;
 // "/" rather than "/index.html": Workers static assets redirect the latter.
 const INDEX = "/";
@@ -47,8 +47,8 @@ async function fill(cache) {
   }
 }
 
-// The end of an upgrade's install is what makes each open tab reload into it (src/lib/pwa.ts), so only a first
-// install, which reloads nothing, gives the Store's first click its head start.
+// The end of an upgrade's install is what lets each open tab move to it (src/lib/pwa.ts), so only a first install,
+// which reloads nothing, gives the Store's first click its head start.
 self.addEventListener("install", (event) => {
   if (!self.registration.active) defer(2500);
   event.waitUntil((async () => {
@@ -56,7 +56,6 @@ self.addEventListener("install", (event) => {
     // Hashed paths reuse the HTTP cache. Always refresh the page and public files.
     await cache.addAll(PRECACHE.map((url) => new Request(url, {
       cache: url.startsWith("/assets/") ? "default" : "reload",
-      integrity: url === RUNTIME?.path ? RUNTIME.integrity : "",
       priority: "low",
     })));
     if (self.registration.active) await fill(cache);
@@ -77,7 +76,11 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") self.skipWaiting();
-  if (event.data?.type === "VERSION") event.ports[0]?.postMessage(VERSION);
+  // A page asks whether it runs this version: every built file it has loaded is one of this build's (src/lib/pwa.ts).
+  if (event.data?.type === "RUNS_ON") {
+    const built = new Set([...PRECACHE, ...LAZY]);
+    event.ports[0]?.postMessage(Array.isArray(event.data.paths) && event.data.paths.every((p) => built.has(p)));
+  }
   if (event.data?.type === "APP_OPENING") defer(10000);
   if (event.data?.type === "APP_VISIBLE") proceed();
   if (event.data?.type === "CACHE_LAZY") {
@@ -86,13 +89,6 @@ self.addEventListener("message", (event) => {
     event.waitUntil(filling.catch(() => {}));
   }
 });
-
-// A damaged local copy is a cache miss for app installs. Repair it on the
-// dashboard's next load too, before it can break the shell's own module graph.
-async function intact(response) {
-  const hash = await crypto.subtle.digest("SHA-256", await response.clone().arrayBuffer());
-  return "sha256-" + btoa(String.fromCharCode(...new Uint8Array(hash))) === RUNTIME.integrity;
-}
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
@@ -125,12 +121,8 @@ self.addEventListener("fetch", (event) => {
       // ignoreVary: servers may send Vary: Origin (vite preview does), and module scripts carry an
       // Origin header the precache requests did not.
       const hit = await cache.match(request, { ignoreSearch: precached, ignoreVary: true });
-      const runtime = url.pathname === RUNTIME?.path;
-      if (hit && (!runtime || await intact(hit).catch(() => false))) return hit;
-      // The HTTP cache can still hold an intact copy when offline.
-      const res = runtime
-        ? await fetch(request, { integrity: RUNTIME.integrity, cache: "force-cache" })
-        : await fetch(request);
+      if (hit) return hit;
+      const res = await fetch(request);
       if (res.ok && url.pathname.startsWith("/assets/")) await cache.put(precached ? url.pathname : request, res.clone());
       return res;
     })(),

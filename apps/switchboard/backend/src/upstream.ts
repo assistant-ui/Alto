@@ -20,11 +20,11 @@ export interface Upstream {
 }
 
 /** How long one call to a connection may take. */
-export const CALL_MS = 120_000;
+const CALL_MS = 120_000;
 /** How long listing a connection's tools may take. */
-export const LIST_MS = 30_000;
+const LIST_MS = 30_000;
 /** The most tools Switchboard keeps from one connection. */
-export const MAX_TOOLS = 500;
+const MAX_TOOLS = 500;
 
 /** A connection's failure, in words the page and the agent show. */
 export class UpstreamError extends Error {

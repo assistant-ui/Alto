@@ -23,7 +23,7 @@ import { sha512Hex } from "./swbn/verify";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
 import { rememberStoreCheck, type StoreCheck } from "./updates";
 
-export const CATALOG_URL = "/apps/catalog.json";
+const CATALOG_URL = "/apps/catalog.json";
 
 export interface CatalogApp {
   /** The app's DID: what an installed copy's bundleId must equal. */
@@ -149,7 +149,7 @@ export async function storeApp(c: CatalogApp): Promise<AppSummary> {
 let access: { key: string; open: Promise<boolean> } | undefined;
 
 /** Whether this person may open the App Store: the catalog loads. Checked once per sign-in state. */
-export function storeAccess(key: string): Promise<boolean> {
+function storeAccess(key: string): Promise<boolean> {
   if (access?.key !== key) {
     const open = fetch(new URL(CATALOG_URL, location.href), { method: "HEAD", cache: "no-cache", credentials: "same-origin" }).then(
       (res) => res.ok,

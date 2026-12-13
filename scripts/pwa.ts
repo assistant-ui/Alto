@@ -39,11 +39,6 @@ export function serviceWorker(bundle: OutputBundle, publicDir: string): string {
     const path = "/" + f;
     (path.startsWith("/assets/") && !html.includes(path) ? lazy : precache).push(path);
   }
-  const path = precache.find((url) => url.startsWith("/assets/appos-react-"));
-  const runtime = path ? {
-    path,
-    integrity: "sha256-" + createHash("sha256").update(bundle[path.slice(1)].source!).digest("base64"),
-  } : null;
   // Changes whenever anything precached does: the hashed names, index.html
   // (its asset links), the public files' contents and the worker itself.
   const source = readFileSync(SW_SOURCE, "utf8");
@@ -52,7 +47,6 @@ export function serviceWorker(bundle: OutputBundle, publicDir: string): string {
   const version = hash.digest("hex").slice(0, 12);
   return source
     .replace("self.__APPOS_VERSION__", JSON.stringify(version))
-    .replace("self.__APPOS_RUNTIME__", JSON.stringify(runtime))
     .replace("self.__APPOS_PRECACHE__", JSON.stringify(precache))
     .replace("self.__APPOS_LAZY__", JSON.stringify(lazy));
 }

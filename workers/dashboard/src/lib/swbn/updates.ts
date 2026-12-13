@@ -58,13 +58,13 @@ export function devUpdateOrigins(value: string | undefined): string[] {
 }
 
 /** Most entries an update manifest may list. */
-export const MAX_ENTRIES = 1000;
+const MAX_ENTRIES = 1000;
 /** Size caps the fetch proxy enforces. */
 export const MANIFEST_MAX_BYTES = 256 * 1024;
 export const BUNDLE_MAX_BYTES = 32 * 1024 * 1024;
 
 /** The header an update feed's or bundle's host must send for a browser to read it (AUI-856: no proxy). */
-export const UPDATE_CORS_HEADER = "Access-Control-Allow-Origin: *";
+const UPDATE_CORS_HEADER = "Access-Control-Allow-Origin: *";
 
 const PUBLISHED = {
   manifest: { max: MANIFEST_MAX_BYTES, timeout: 10_000, label: "256 KB" },

@@ -27,13 +27,13 @@ interface ModelContext {
   clearContext?: () => void;
 }
 
-export function findModelContext(): ModelContext | undefined {
+function findModelContext(): ModelContext | undefined {
   const doc = (globalThis.document as unknown as { modelContext?: ModelContext }) ?? undefined;
   const nav = (globalThis.navigator as unknown as { modelContext?: ModelContext }) ?? undefined;
   return doc?.modelContext ?? nav?.modelContext;
 }
 
-export type WebMcpMode = "registerTool" | "provideContext" | "none";
+type WebMcpMode = "registerTool" | "provideContext" | "none";
 
 /** Registers `tools`; returns how, and a function that removes them. */
 export function registerWebMcpTools(

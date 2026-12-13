@@ -1,7 +1,7 @@
 import { DEFAULT_SPEAKER_NAME, type Segment, speakerLabel } from "@shared/protocol.ts";
 
 /** Seconds as m:ss, or h:mm:ss past an hour. */
-export const clock = (seconds: number) => {
+const clock = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds));
   const mm = String(Math.floor(s / 60) % 60);
   const ss = String(s % 60).padStart(2, "0");

@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { useSidebar } from "@/components/ui/sidebar";
 
 /** Whether a sidebar was open last time; each one remembers that in its own cookie. */
-export function cookieSaysOpen(name: string, fallback: boolean) {
+function cookieSaysOpen(name: string, fallback: boolean) {
   const entry = document.cookie.split("; ").find((c) => c.startsWith(`${name}=`));
   return entry ? entry.endsWith("=true") : fallback;
 }

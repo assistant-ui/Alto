@@ -195,14 +195,20 @@ export async function separateWorkspace(id: string, erase: Eraser): Promise<stri
 
 /** Removes an app (Apps → Remove): its files on this device, their data and its code. LiveWorkers stay on their hosts. */
 export async function removeAppWithFiles(appId: string, erase: Eraser): Promise<void> {
-  for (const g of await liveFilesOf(appId)) await deleteLiveFile(g.id, erase);
   const app = (await listApps()).find((a) => a.id === appId);
+  // Its data first, once: if that fails, nothing is gone. Then its files' rows, and the note of removed files that
+  // only the app itself would have read.
   if (app) {
     await erase(app).catch((e: unknown) => {
       throw new Error(`Couldn't delete ${app.name}'s data on this device, so it wasn't removed: ${e instanceof Error ? e.message : String(e)}`);
     });
-    await removeApp(appId);
   }
+  const ids = (await liveFilesOf(appId)).map((g) => g.id);
+  const files = await store("readwrite", LIVE_FILES);
+  await Promise.all(ids.map((id) => req(files.delete(id))));
+  invalidateLiveFilesCache();
+  await req((await store("readwrite", META)).delete(REMOVED_PREFIX + appId));
+  if (app) await removeApp(appId);
   notifyLiveFilesChanged();
 }
 

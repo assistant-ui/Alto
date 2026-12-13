@@ -405,9 +405,8 @@ export class LanguageModel extends EventTarget {
       let text = "";
       let finish: StreamPart | undefined;
       let model: string | undefined;
+      // An abort ends the stream (aiCall errors it with the signal's reason).
       const reader = shell!.call({ ...call, prompt: messages }, s.model, signal).getReader();
-      const cancel = () => void reader.cancel().catch(() => {});
-      signal.addEventListener("abort", cancel, { once: true });
       try {
         for (;;) {
           const { done, value: p } = await reader.read();
@@ -429,8 +428,9 @@ export class LanguageModel extends EventTarget {
           else if (p.type === "finish") finish = p;
           else if (p.type === "error") throw p.error;
         }
-      } finally {
-        signal.removeEventListener("abort", cancel);
+      } catch (e) {
+        if (signal.aborted) throw abortError(signal.reason);
+        throw e;
       }
       if (signal.aborted) throw abortError(signal.reason);
       const used = usageOf(finish, model);

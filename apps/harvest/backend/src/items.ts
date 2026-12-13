@@ -14,21 +14,21 @@ export const STATES = ["new", "in-progress", "snoozed", "park", "kill", "fixed",
 export type State = (typeof STATES)[number];
 
 /** What a client may say about where an item came from. Anything else in a post is dropped. */
-export const FROM_KEYS = ["run", "card", "repo", "cwd", "commit"] as const;
+const FROM_KEYS = ["run", "card", "repo", "cwd", "commit"] as const;
 export type From = Partial<Record<(typeof FROM_KEYS)[number], string>>;
 
 /** An item in progress that nobody marks again for this long goes back to New. */
 export const IN_PROGRESS_MS = 60 * 60_000;
 /** The furthest a snooze reaches (a schedule's own limit is a year). */
-export const MAX_SNOOZE_MS = 365 * 86_400_000;
+const MAX_SNOOZE_MS = 365 * 86_400_000;
 
 /** A technical cap, so a runaway command can't fill the file. */
 export const MAX_BYTES = 1024 * 1024;
 /** How much of each item's text a list carries; get() has all of it. */
 export const PREVIEW_CHARS = 4000;
 /** An agent's note on its mark, and its links (a PR, a card): short, so a list's answer has room for text. */
-export const NOTE_CHARS = 500;
-export const MAX_LINKS = 3;
+const NOTE_CHARS = 500;
+const MAX_LINKS = 3;
 const LINK_CHARS = 200;
 const MAX_FROM_CHARS = 1000;
 const PAGE = 100;
@@ -98,7 +98,7 @@ export interface Listed {
 }
 
 /** An item as the `marked` event carries it: as listed, and the status it had before (keep: an item kept before Keep went away, in build 11, back in New). */
-export type Marked = Listed & { from: State | "keep" };
+type Marked = Listed & { from: State | "keep" };
 
 /** A change as the MCP server's events tell it: `posted` a new item, `marked` a status change. */
 export type Told = { event: "posted"; item: Listed } | { event: "marked"; item: Marked };
@@ -118,7 +118,7 @@ export interface Query {
 }
 
 /** A SQL call as a Durable Object's `ctx.storage.sql.exec(...).toArray()` makes it. */
-export type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
+type Sql = (query: string, ...bindings: unknown[]) => Record<string, unknown>[];
 
 export const isState = (v: unknown): v is State => typeof v === "string" && (STATES as readonly string[]).includes(v);
 

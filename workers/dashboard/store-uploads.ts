@@ -29,7 +29,7 @@ const OWN_APP = /^did:web:appos\.assistant-ui\.workers\.dev:apps:([a-z0-9][a-z0-
  * What a path in an app's folder is: its feed, its stable bundle, one build's file (`<name>-<version>-<build>.swbn`),
  * or a CLI. `own` names the folder of an app found by OWN_APP alone: it is one only if its did.json is there.
  */
-export type AppFile = ({ kind: "feed" | "bundle" } | { kind: "build"; build: number } | { kind: "cli"; file: string }) & { did: string; own?: string };
+type AppFile = ({ kind: "feed" | "bundle" } | { kind: "build"; build: number } | { kind: "cli"; file: string }) & { did: string; own?: string };
 
 const files = new Map<string, { did: string; kind: "feed" | "bundle" }>();
 const dirs = new Map<string, string>();

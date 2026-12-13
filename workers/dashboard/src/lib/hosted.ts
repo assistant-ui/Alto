@@ -85,7 +85,7 @@ export function appBytes(app: Pick<InstalledApp, "bundleId" | "bundleUrl" | "bun
 }
 
 /** What the shell reads of a bundle at a URL before it makes the app's record (src/lib/read-hosted.ts). */
-export type HostedRead = BundleAt;
+type HostedRead = BundleAt;
 
 /**
  * Reads the signed bundle at `url` without keeping it whole (readBundleAt: one streamed GET when cold, by range for

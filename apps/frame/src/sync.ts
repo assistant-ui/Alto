@@ -52,7 +52,7 @@ export function peers(presence: Readonly<Record<string, Presence>>, seen: Seen, 
 const COLORS = ["#ce2c31", "#cc4e00", "#18794e", "#0d74ce", "#6550b9", "#c2298a", "#107d98", "#a35829"];
 
 /** A person's color, the same on every page and every visit. */
-export function colorOf(user: string): string {
+function colorOf(user: string): string {
   let hash = 0;
   for (let i = 0; i < user.length; i++) hash = (hash * 31 + user.charCodeAt(i)) | 0;
   return COLORS[Math.abs(hash) % COLORS.length]!;

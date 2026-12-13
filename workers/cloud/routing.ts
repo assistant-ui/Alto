@@ -33,7 +33,7 @@ export const APP_PROTOCOL = "appos";
 /** One LiveWorker: a Durable Object per class and key. */
 export type InstanceTarget = { kind: "actor"; className: string; name: string; call?: string; path: string };
 
-export type Target =
+type Target =
   | { kind: "whoami" }
   | { kind: "actors" }
   | { kind: "trash" }

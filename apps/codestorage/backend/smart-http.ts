@@ -9,7 +9,8 @@
 // compare-and-swap, all in one SQLite transaction, so a push that raced
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
-import { GITDIR, OID, ZERO_OID, type Repo } from "../src/git";
+import { GITDIR, OID, RefClash, ZERO_OID, type Repo } from "../src/git";
+import { validRef } from "../src/refs";
 import { objectsToSend, packOf, TooManyObjects } from "./fetch";
 import { PackIntake } from "./intake";
 import { ReadTooMuch, type PackObjects } from "./objects";
@@ -41,7 +42,7 @@ export const FLUSH = enc.encode("0000");
 export const DELIM = enc.encode("0001");
 
 /** A data line's `text` is its bytes decoded (its newline off) when first asked for: a line nobody reads costs no string. */
-export type Line = { kind: "data"; readonly text: string; bytes: Uint8Array } | { kind: "flush" } | { kind: "delim" };
+type Line = { kind: "data"; readonly text: string; bytes: Uint8Array } | { kind: "flush" } | { kind: "delim" };
 
 /**
  * The most pkt-lines read of one fetch, flushes, delimiters and empty lines among them: each is an object while it's
@@ -102,7 +103,7 @@ export function readLines(bytes: Uint8Array, at = 0, most = PKT_LINES_MAX): { li
   return { lines, end: at };
 }
 
-export interface Command {
+interface Command {
   old: string;
   new: string;
   ref: string;
@@ -229,14 +230,7 @@ export function sideband(data: Uint8Array, band = 1): Uint8Array[] {
 
 export class GitError extends Error {}
 
-/** git check-ref-format, for the refs a push may write: refs/heads/* and refs/tags/*. */
-export function validRef(ref: string): boolean {
-  if (!/^refs\/(heads|tags)\/./.test(ref) || ref.length > 255) return false;
-  if (/[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\/|\/\.|\.lock(\/|$)|^\/|\/$|\.$/.test(ref)) return false;
-  return ref !== "@";
-}
-
-export interface Server {
+interface Server {
   repo: Repo<SqlFs>;
   fs: SqlFs;
   /** Where the repository's packed objects are (the repo reads them from it too). */
@@ -438,29 +432,18 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
 
 // --- Push
 
-/** A ref as stored: its loose file, else packed-refs. */
+/** A ref as stored: its file (nothing here writes packed-refs, and isomorphic-git only edits one that exists). */
 function readRef(fs: SqlFs, ref: string): string | undefined {
   const loose = fs.readSync(`${GITDIR}/${ref}`);
-  if (loose) return dec.decode(loose).trim();
-  const packed = fs.readSync(`${GITDIR}/packed-refs`);
-  if (!packed) return undefined;
-  for (const line of dec.decode(packed).split("\n")) {
-    const [oid, name] = line.split(" ");
-    if (name === ref && OID.test(oid)) return oid;
-  }
-  return undefined;
+  return loose ? dec.decode(loose).trim() : undefined;
 }
 
+/** An atomic push met a ref it can't store: its transaction rolls back. */
+class AtomicRefused extends Error {}
+
 function writeRef(fs: SqlFs, ref: string, oid: string | null) {
-  if (oid) return fs.writeSync(`${GITDIR}/${ref}`, `${oid}\n`);
-  fs.deleteSync(`${GITDIR}/${ref}`);
-  const packed = fs.readSync(`${GITDIR}/packed-refs`);
-  if (packed) {
-    const lines = dec.decode(packed).split("\n");
-    // A ref's packed line, and the peeled ^ line under an annotated tag.
-    const kept = lines.filter((l, i) => l.split(" ")[1] !== ref && !(l.startsWith("^") && lines[i - 1]?.split(" ")[1] === ref));
-    fs.writeSync(`${GITDIR}/packed-refs`, kept.join("\n"));
-  }
+  if (oid) fs.writeSync(`${GITDIR}/${ref}`, `${oid}\n`);
+  else fs.deleteSync(`${GITDIR}/${ref}`);
 }
 
 /** POST git-receive-pack: the commands, the pack (stored as it came), and the report. */
@@ -496,22 +479,38 @@ export async function receivePack(s: Server, body: PushBody): Promise<Response> 
     }
   }
   const atomic = caps.includes("atomic");
-  s.transaction(() => {
-    // Compare and swap: each ref must still be what the client saw.
-    for (const c of commands) {
-      if (results.has(c.ref)) continue;
-      if ((readRef(s.fs, c.ref) ?? ZERO_OID) !== c.old) results.set(c.ref, "stale info: the ref moved since you fetched");
-    }
-    if (atomic && commands.some((c) => results.has(c.ref))) {
-      for (const c of commands) if (!results.has(c.ref)) results.set(c.ref, "atomic push failed");
-      return;
-    }
-    for (const c of commands) {
-      if (results.has(c.ref)) continue;
-      writeRef(s.fs, c.ref, c.new === ZERO_OID ? null : c.new);
-      results.set(c.ref, "ok");
-    }
-  });
+  try {
+    s.transaction(() => {
+      // Compare and swap: each ref must still be what the client saw.
+      for (const c of commands) {
+        if (results.has(c.ref)) continue;
+        if ((readRef(s.fs, c.ref) ?? ZERO_OID) !== c.old) results.set(c.ref, "stale info: the ref moved since you fetched");
+      }
+      if (atomic && commands.some((c) => results.has(c.ref))) {
+        for (const c of commands) if (!results.has(c.ref)) results.set(c.ref, "atomic push failed");
+        return;
+      }
+      // Deletes first, then the rest: each new ref is checked, as it's written, against the whole set of refs as this
+      // push leaves it (the store refuses one above or below another: refs.ts). An atomic push that meets one keeps
+      // none of its writes.
+      for (const c of [...commands].sort((x, y) => Number(y.new === ZERO_OID) - Number(x.new === ZERO_OID))) {
+        if (results.has(c.ref)) continue;
+        try {
+          writeRef(s.fs, c.ref, c.new === ZERO_OID ? null : c.new);
+        } catch (e) {
+          if (!(e instanceof RefClash)) throw e;
+          results.set(c.ref, "conflicts with a ref above or below it");
+          if (atomic) throw new AtomicRefused();
+          continue;
+        }
+        results.set(c.ref, "ok");
+      }
+    });
+  } catch (e) {
+    if (!(e instanceof AtomicRefused)) throw e;
+    // Rolled back: every write this push made is gone.
+    for (const c of commands) if (results.get(c.ref) === "ok" || !results.has(c.ref)) results.set(c.ref, "atomic push failed");
+  }
   await keepHeadBorn(s);
   // What the refs reach brought up to date in this push's turn, charged to it: its new commits walked down to the set,
   // or (a ref deleted or moved back) the set found again. Cut short, the next question goes on with it in a turn.

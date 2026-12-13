@@ -23,13 +23,13 @@ import {
 import type { Editor } from "./editor";
 
 /** Offset for Cmd+D copies, in world units. */
-export const DUPLICATE_OFFSET = 10;
+const DUPLICATE_OFFSET = 10;
 export const NUDGE = 1;
 export const NUDGE_SHIFT = 10;
 /** Screen padding around content for zoom to fit / selection. */
 const FIT_PADDING = 64;
 /** Fitting never zooms in past this, so a lone small shape doesn't fill the screen. */
-export const FIT_MAX_ZOOM = 4;
+const FIT_MAX_ZOOM = 4;
 
 export function selectionBounds(doc: Doc, ids: readonly string[]): Rect | undefined {
   return unionRects(ids.flatMap((id) => (doc.nodes[id] ? [worldBounds(doc, doc.nodes[id] as SceneNode)] : [])));

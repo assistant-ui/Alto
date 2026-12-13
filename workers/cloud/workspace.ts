@@ -39,7 +39,7 @@ export const WORKSPACE_SECRET_APP = "workspace";
 
 // --- The resource and the paths
 
-export interface WorkspaceResource {
+interface WorkspaceResource {
   handle: string;
   /** The MCP server alone (<origin>/<handle>/mcp); otherwise the workspace (<origin>/<handle>), which covers /agent too. */
   mcp: boolean;

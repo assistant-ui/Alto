@@ -68,7 +68,7 @@ export function LimitPicker({ value, onChange, label = "Spend limit" }: { value:
  * The app's limit and what it spent today: from the account when signed in
  * (its key serves both paths there), else this device's meter.
  */
-export function useAiSpend(did: string): { limit: SpendLimit; spent: number } | undefined {
+function useAiSpend(did: string): { limit: SpendLimit; spent: number } | undefined {
   const account = useAccount();
   const [state, setState] = useState<{ limit: SpendLimit; spent: number }>();
   useEffect(() => {

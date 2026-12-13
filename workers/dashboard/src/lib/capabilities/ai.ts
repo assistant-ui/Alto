@@ -92,7 +92,8 @@ export interface AiHooks {
 
 /**
  * A model for this app's call: the account's when signed in, else this device's key, with the call's end, which
- * charges what it cost (`answered`: the provider may have billed it). Signed out, a call starts only while the app is
+ * charges what it cost (`answered`: the provider may have billed it): the meter's cost, at the model that answered
+ * (a fallback's too) once the stream named one, as the app is told (withCost). Signed out, a call starts only while the app is
  * under its limit, counting what its running calls hold.
  */
 async function modelFor(
@@ -149,18 +150,18 @@ export function serveAi(port: MessagePort, did: string, { allowed, onNotConfigur
       const { model, end } = await modelFor(did, typeof msg.model === "string" ? msg.model : undefined, meter);
       // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
       let answered = false;
+      // The model called, else the app's: what prices the call for the app until the stream names the one that
+      // answered (callMeter).
+      const called = model.modelId ?? (typeof msg.model === "string" ? msg.model : undefined);
       try {
         const { stream } = await model.doStream({ ...options, abortSignal: abort.signal });
         answered = true;
         const reader = stream.getReader();
-        // The model that answered (response-metadata), else the provider's or the app's, prices the call for the app.
-        let served = model.modelId ?? (typeof msg.model === "string" ? msg.model : undefined);
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
           meter.part(value as { type: string });
-          if (value.type === "response-metadata" && typeof value.modelId === "string") served = value.modelId;
-          const p = plainPart(withCost(value as { type: string }, served));
+          const p = plainPart(withCost(value as { type: string }, meter, called));
           if (p) send({ part: p });
         }
       } finally {

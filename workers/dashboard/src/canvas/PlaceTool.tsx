@@ -13,7 +13,7 @@ import type { Camera, Rect } from "./geometry";
 // Escape or a right-click cancels. The camera never moves.
 
 /** The smallest drawn window (world units, title bar included). */
-export const MIN_PLACE = { w: 240, h: 160 };
+const MIN_PLACE = { w: 240, h: 160 };
 
 interface Label {
   name: string;

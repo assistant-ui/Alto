@@ -63,14 +63,14 @@ const DEV_ORIGINS = import.meta.env.DEV
   ? devUpdateOrigins(import.meta.env.VITE_APPOS_DEV_UPDATE_ORIGINS as string | undefined)
   : [];
 
-export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** How often the scheduler looks for apps that are due a check. */
 const SCAN_MS = 15 * 60 * 1000;
 /** The first scan waits this long after appOS loads. */
 const FIRST_SCAN_MS = 5000;
 const STAGE_TIMEOUT_MS = 90_000;
 
-export type CheckResult =
+type CheckResult =
   | { status: "skipped" }
   | { status: "none" }
   | { status: "available"; version: string; build?: number }
@@ -624,7 +624,7 @@ function applyPending(id: string, action: "prepare" | "launch" | "explicit" = "e
 }
 
 /** An app's own asks for its newest build answer from memory this soon after a check. */
-export const UPDATE_NOW_MIN_MS = 15_000;
+const UPDATE_NOW_MIN_MS = 15_000;
 const askedAt = new Map<string, number>();
 
 /**
@@ -676,7 +676,7 @@ export function startUpdateChecks(): () => void {
 }
 
 /** A recent feed read also covers a second pane or a quick reopen. */
-export const OPEN_FRESH_MS = UPDATE_NOW_MIN_MS;
+const OPEN_FRESH_MS = UPDATE_NOW_MIN_MS;
 
 /** Launch the installed build without waiting for the feed. A concurrent check only queues a future update. */
 export async function appForOpen(id: string, preloaded?: InstalledApp): Promise<InstalledApp | undefined> {

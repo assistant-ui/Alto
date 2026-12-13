@@ -17,7 +17,7 @@ export interface Sql {
 /** The top of the tree. */
 export const ROOT = "";
 
-export const DRIVE_LIMITS = {
+const DRIVE_LIMITS = {
   folders: 1000,
   name: 120,
 };
@@ -54,7 +54,7 @@ export class DriveError extends Error {
 }
 
 /** A name as a person may give it: one line, no "/", at most 120 characters. Throws DriveError bad-name. */
-export function cleanName(raw: unknown): string {
+function cleanName(raw: unknown): string {
   const name = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
   if (!name) throw new DriveError("Give it a name.", "bad-name");
   if (name.length > DRIVE_LIMITS.name) throw new DriveError(`Names are at most ${DRIVE_LIMITS.name} characters.`, "bad-name");
@@ -76,7 +76,7 @@ export function baseName(raw: unknown, fallback = "Untitled"): string {
 const key = (name: string) => name.toLowerCase();
 
 /** The first of "base", "base (2)", "base (3)", … that `taken` (lowercased names) doesn't hold. "Plan (2)" counts on from "Plan". */
-export function freeName(base: string, taken: ReadonlySet<string>): string {
+function freeName(base: string, taken: ReadonlySet<string>): string {
   if (!taken.has(key(base))) return base;
   const stem = base.replace(/ \(\d+\)$/, "") || base;
   for (let n = 2; ; n++) {

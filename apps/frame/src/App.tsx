@@ -14,7 +14,7 @@ import { HistoryButtons, Toolbar, type Sheet } from "./ui/Toolbar";
 import { useMediaQuery } from "./ui/useMediaQuery";
 
 /** Quiet time after the last change before saving. */
-export const SAVE_DEBOUNCE_MS = 500;
+const SAVE_DEBOUNCE_MS = 500;
 
 type Status = { kind: "loading" } | { kind: "ready"; editor: Editor } | { kind: "error"; raw: string };
 

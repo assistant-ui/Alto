@@ -14,9 +14,9 @@
 //   DELETE /cli/relay/<id>                (the owner)                   → 204
 import { DurableObject, type DurableObjectState } from "cloudflare:workers";
 import { RELAY_LIMITS } from "./relay-client";
+import { b64 } from "./b64";
 import { readRequestCapped } from "./bodies";
 
-export { RELAY_LIMITS };
 
 /** Headers of the sender that reach the LiveWorker: its own, never credentials or anything the platform sets. */
 const DROPPED = /^(authorization|cookie|host|content-length|connection|cf-.*|x-appos-.*|x-forwarded-.*|x-real-ip)$/i;
@@ -24,11 +24,6 @@ const DROPPED = /^(authorization|cookie|host|content-length|connection|cf-.*|x-a
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const fail = (error: string, message: string, status: number) => json({ error, message }, status);
 
-function b64(bytes: Uint8Array) {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
 function equal(a: string, b: string) {
   if (a.length !== b.length) return false;
   let d = 0;
@@ -37,7 +32,7 @@ function equal(a: string, b: string) {
 }
 const rand = (n: number) => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(n)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-export const RELAY_ID = /^[A-Za-z0-9_-]{16,32}$/;
+const RELAY_ID = /^[A-Za-z0-9_-]{16,32}$/;
 
 /** One relay: its owner, its key, and the deliveries waiting for the owner's host. */
 export class HookRelay extends DurableObject {
@@ -101,6 +96,8 @@ export class HookRelay extends DurableObject {
         const timer = setTimeout(done, Math.min(waitS, RELAY_LIMITS.waitS) * 1000);
         this.#waiters.add(done);
       });
+      // Removed while it waited (remove() wakes it): its rows are gone with it.
+      if (!this.#owned(user)) return { status: 404 };
       found = read();
     }
     return { status: 200, deliveries: found };
@@ -116,6 +113,8 @@ export class HookRelay extends DurableObject {
   async remove(user: string): Promise<{ status: number }> {
     if (!this.#owned(user)) return { status: 404 };
     await this.ctx.storage.deleteAll();
+    // A pull waiting here answers 404 now, not later on a table that is gone.
+    for (const wake of this.#waiters) wake();
     return { status: 204 };
   }
 }

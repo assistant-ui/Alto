@@ -13,27 +13,24 @@ import {
   clearBundle,
   openStore,
   parseBundle,
-  readBound,
   readKeptSalt,
-  readParent,
-  readRan,
-  readRange,
+  readOriginMeta,
   readSignedBundle,
-  readUrlBundle,
   sha256Hex,
   sha512Hex,
-  writeBound,
+  writeBinding,
   writeUrlBundle,
   writeIdentity,
   writeKeptSalt,
-  writeParent,
   writeRange,
   writeRemote,
+  type OriginBinding,
+  type OriginMeta,
   type RangeMeta,
 } from "./store";
 import { asRelease, ranAfter, ranRefuses, type RanBuilds, type Release } from "../../dashboard/src/lib/swbn/release";
 import { identitySummary, verifyRangeHead, verifyStoredHead, VerifyError } from "../../dashboard/src/lib/swbn/verify";
-import { bundleKey, FILES_ATTRIBUTE, hex, HttpRangeSource, KeptSource, RangeBundle, rangeManifest, readHead, sha256, wholeHead, BundleRangeError, type KeptPart, type RangeHead } from "../../dashboard/src/lib/swbn/range";
+import { bundleKey, FILES_ATTRIBUTE, hex, HttpRangeSource, KeptSource, RangeBundle, rangeManifest, readHead, seedParts, sha256, wholeHead, BundleRangeError, type KeptPart, type RangeHead } from "../../dashboard/src/lib/swbn/range";
 import { bootManifestInfo } from "../../dashboard/src/lib/swbn/boot-manifest";
 import { bundleUrl, cacheStorageBytes } from "./range";
 
@@ -176,6 +173,50 @@ interface Loaded {
   trust?: Trust;
 }
 
+interface WarmHandoff {
+  bundle: RangeBundle;
+  parts: KeptPart[];
+  /** True when Cache Storage already holds the prefetched files (e.g. after a takeover reset). */
+  persisted?: boolean;
+}
+
+function bindingDelta(origin: string, known?: OriginBinding): OriginBinding {
+  return {
+    ...(known?.parent !== origin ? { parent: origin } : {}),
+    ...(key && boundId && known?.bound !== boundId ? { bound: boundId } : {}),
+  };
+}
+
+function appliedBinding(origin: string, known?: OriginBinding): OriginBinding {
+  return {
+    parent: origin,
+    bound: key && boundId ? boundId : known?.bound,
+  };
+}
+
+async function warmServiceWorker(reg: ServiceWorkerRegistration, hash: string, warm: WarmHandoff): Promise<void> {
+  const sw = reg.active;
+  if (sw && warm.parts.length > 0) {
+    const ok = await new Promise<boolean>((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      const timer = setTimeout(() => {
+        port1.close();
+        resolve(false);
+      }, 1500);
+      port1.onmessage = (e) => {
+        clearTimeout(timer);
+        port1.close();
+        resolve(e.data === true);
+      };
+      sw.postMessage({ type: "appos:warm-range", hash, parts: warm.parts }, [port2]);
+    });
+    if (ok) return;
+  }
+  if (!warm.persisted) {
+    await warm.bundle.storePrefetched(cacheStorageBytes(warm.bundle.key));
+  }
+}
+
 /**
  * Says appos:loaded, then goes to the app (`path`, else its primary document).
  * With `ack`, only once the parent has taken the message: one that reaches a
@@ -183,21 +224,22 @@ interface Loaded {
  * drops it, so the frame would stay hidden and the launch would lose its
  * identity. A parent that doesn't ask for it gets no wait.
  */
-async function navigate(origin: string, loaded: Loaded, path: string | undefined, ack: boolean, known?: { parent?: string; bound?: string }) {
-  const needParent = known?.parent !== origin;
-  const needBound = !!(key && boundId && known?.bound !== boundId);
-  if (needParent || needBound) {
-    // The service worker serves this origin's files only for this parent (sw.ts), and its pages stop under others
-    // (inject.ts). It has no key: on a salted origin it serves the app this page checked (writeBound).
-    const db = await openStore();
-    await (needParent ? writeParent(db, origin) : Promise.resolve())
-      .then(() => (needBound ? writeBound(db, boundId!) : undefined))
-      .finally(() => db.close());
-  }
-  await workerReady();
-  // The parent treats the next iframe load event as the app's, so this
-  // page's own load event must already be behind us.
-  await pageLoaded;
+async function navigate(
+  origin: string,
+  loaded: Loaded,
+  path: string | undefined,
+  ack: boolean,
+  known?: OriginBinding,
+  warm?: WarmHandoff,
+) {
+  const delta = bindingDelta(origin, known);
+  const writeMeta =
+    delta.parent || delta.bound
+      ? // The service worker serves this origin's files only for this parent (sw.ts), and its pages stop under others
+        // (inject.ts). It has no key: on a salted origin it serves the app this page checked (writeBinding).
+        openStore().then((db) => writeBinding(db, delta).finally(() => db.close()))
+      : Promise.resolve();
+  const [, reg] = await Promise.all([writeMeta, workerReady(), pageLoaded]);
   const taken = ack
     ? new Promise<void>((r) => {
         loadedTaken = r;
@@ -205,7 +247,7 @@ async function navigate(origin: string, loaded: Loaded, path: string | undefined
       })
     : undefined;
   reply(origin, { type: "appos:loaded", ...loaded });
-  await taken;
+  await Promise.all([taken, warm ? warmServiceWorker(reg, loaded.hash, warm) : undefined]);
   markFrame(origin);
   location.replace(path ?? loaded.primaryPath);
 }
@@ -327,10 +369,9 @@ function records(trust: Trust | undefined): { previous?: VerifiedIdentity } {
  * old one, still can't put a lower build in, nor another bundle under a build number that ran. Erasing the copy (or a
  * takeover, which erases it) takes the floor with it, as it takes the data the floor protects.
  */
-async function ranHere(db: IDBDatabase): Promise<RanBuilds | undefined> {
-  const ran = await readRan(db);
-  if (ran) return ran;
-  const stored = await readRange(db);
+function ranFromMeta(meta: Pick<OriginMeta, "ran" | "range">): RanBuilds | undefined {
+  if (meta.ran) return meta.ran;
+  const stored = meta.range;
   return stored ? ranAfter(undefined, { version: stored.version, ...(stored.build !== undefined ? { build: stored.build } : {}) }, stored.bundleHash) : undefined;
 }
 
@@ -385,31 +426,16 @@ async function verifyWholeSigned(
  * Loads the signed bundle at `raw` by range reads (appos:load-range). Returns
  * what appos:loaded says.
  */
-/** The shell's seed (appos:load-range): at most this much, as parts { start, bytes }. */
-const MAX_SEED = 16 * 1024 * 1024;
-
-function seedParts(raw: unknown): KeptPart[] {
-  if (!Array.isArray(raw)) return [];
-  const parts: KeptPart[] = [];
-  let total = 0;
-  for (const p of raw.slice(0, 256) as { start?: unknown; bytes?: unknown }[]) {
-    if (!Number.isSafeInteger(p?.start) || (p.start as number) < 0 || !(p.bytes instanceof ArrayBuffer)) continue;
-    total += p.bytes.byteLength;
-    if (total > MAX_SEED) break;
-    parts.push({ start: p.start as number, bytes: new Uint8Array(p.bytes) });
-  }
-  return parts;
-}
-
 async function loadRange(
   raw: unknown,
   takeover: boolean,
-  pinned?: string,
-  seed?: unknown,
-  didHint?: unknown,
-  trust?: Trust,
-  forceRecheck = false,
-): Promise<{ loaded: Loaded; known: { parent?: string; bound?: string } }> {
+  pinned: string | undefined,
+  seed: unknown,
+  didHint: unknown,
+  trust: Trust | undefined,
+  forceRecheck: boolean,
+  origin: string,
+): Promise<{ loaded: Loaded; known: OriginBinding; warm?: WarmHandoff }> {
   const url = bundleUrl(raw, DEV_REMOTE_ORIGINS);
   // `pinned`: the build the shell's record names (a host's bundle by hash, a feed's build). Another is refused.
   const pin = typeof pinned === "string" && /^[0-9a-f]{128}$/.test(pinned) ? pinned : undefined;
@@ -438,9 +464,10 @@ async function loadRange(
     throw error;
   });
   try {
-    const [stored, savedParent, savedBound, ranBefore] = await Promise.all([readRange(db), readParent(db), readBound(db), ranHere(db)]);
-    let ran = ranBefore;
-    let known: { parent?: string; bound?: string } = { parent: savedParent, bound: savedBound };
+    const meta = await readOriginMeta(db);
+    const stored = meta.range;
+    let ran = ranFromMeta(meta);
+    let known: OriginBinding = { parent: meta.parent, bound: meta.bound };
     // What this origin holds from the same URL, if `previous` (the parent's, when it sent its own) signs it.
     const kept = stored?.url === url && previous ? stored : undefined;
     const reopen = async (why?: unknown) => {
@@ -491,12 +518,13 @@ async function loadRange(
     // On a missing or wrong hint, resolve the actual publisher alongside the file reads.
     const fetcher = head.signed.webBundleId === hint ? hinted : prefetchDid(head.signed.webBundleId);
     const bundle = new RangeBundle(source, head, cacheStorageBytes(bundleKey(head)));
-    // The app's small files in one go, checked and cached: the page then loads them from the cache, as from an install.
-    await bundle.prefetch();
+    // Verify the app's startup files in memory; the active service worker warms its own memo and writes Cache Storage in the background.
+    await bundle.prefetch({ skipCachePut: true });
     const manifest = bootManifestInfo(await rangeManifest(bundle));
     http.stop();
     const options = { previous, fetcher };
     let verified;
+    let persisted = false;
     try {
       verified = await verifyRangeHead(head, manifest, expectedLabel, options);
     } catch (error) {
@@ -506,7 +534,8 @@ async function loadRange(
       db.close();
       await eraseAppData();
       await bundle.storePrefetched(cacheStorageBytes(bundle.key));
-      // The records the service worker serves by went with it: navigate() writes them again. So did the builds it ran.
+      persisted = true;
+      // The records the service worker serves by went with it: writeRange writes them again. So did the builds it ran.
       known = {};
       ran = undefined;
       db = await openStore();
@@ -528,9 +557,14 @@ async function loadRange(
       },
       undefined,
       ranAfter(ran, release, verified.bundleHash, verified.manifest.minimumBuild),
+      bindingDelta(origin, known),
     );
     const loaded = { hash, primaryPath, cached: false, identity: identitySummary(verified.identity), ...release, bundleHash: verified.bundleHash };
-    return { loaded: { ...loaded, ...(trust ? { trust: nextTrust(verified.identity, release) } : {}) }, known };
+    return {
+      loaded: { ...loaded, ...(trust ? { trust: nextTrust(verified.identity, release) } : {}) },
+      known: appliedBinding(origin, known),
+      warm: { bundle, parts: source.parts, persisted },
+    };
   } finally {
     http.stop();
     db.close();
@@ -631,6 +665,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
   if (data?.type === "appos:remote") {
     // An app from a URL: this origin's label must be the hash of its URL.
     busy = true;
+    workerReady().catch(() => {});
     try {
       const { url, start } = data as { url?: unknown; start?: unknown };
       const base = normalizeAppUrl(url, DEV_REMOTE_ORIGINS);
@@ -640,9 +675,15 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
       if (!ok) throw new Error(`${location.host} is not the origin of ${String(url)} for ${origin}.`);
       const startPath = appPath(start) ?? new URL(base).pathname;
       const db = await openStore();
-      await writeRemote(db, { base, start: startPath });
+      await writeRemote(db, { base, start: startPath }, bindingDelta(event.origin));
       db.close();
-      await navigate(event.origin, { hash: `remote:${base}`, primaryPath: startPath, cached: false, bundleHash: `remote:${base}` }, path, ack);
+      await navigate(
+        event.origin,
+        { hash: `remote:${base}`, primaryPath: startPath, cached: false, bundleHash: `remote:${base}` },
+        path,
+        ack,
+        appliedBinding(event.origin),
+      );
     } catch (error) {
       fail(event.origin, error);
     }
@@ -652,7 +693,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
   if (data?.type === "appos:load-range") {
     busy = true;
     try {
-      const { loaded, known } = await loadRange(
+      const { loaded, known, warm } = await loadRange(
         (data as { url?: unknown }).url,
         data.takeover === true,
         (data as { hash?: unknown }).hash as string | undefined,
@@ -660,8 +701,9 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
         (data as { did?: unknown }).did,
         trust,
         forceRecheck,
+        event.origin,
       );
-      await navigate(event.origin, loaded, path, ack, known);
+      await navigate(event.origin, loaded, path, ack, known, warm);
     } catch (error) {
       fail(event.origin, error);
     }
@@ -670,10 +712,13 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
 
   if (data?.type === "appos:open" && typeof data.hash === "string") {
     busy = true;
+    workerReady().catch(() => {});
     try {
       const db = await openStore();
-      const [stored, savedParent, savedBound, ran] = await Promise.all([readRange(db), readParent(db), readBound(db), ranHere(db)]);
-      const known = { parent: savedParent, bound: savedBound };
+      const meta = await readOriginMeta(db);
+      const stored = meta.range;
+      const ran = ranFromMeta(meta);
+      const known: OriginBinding = { parent: meta.parent, bound: meta.bound };
       const { previous } = records(trust);
       // Checked again from storage: signatures, label, identity, and its build against those that ran (checkRan). One
       // that doesn't open (its keys changed, a lower build) is asked for whole, and checked as an install, which says
@@ -691,7 +736,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
         const loaded = { hash: stored.hash, primaryPath: head.list.primary, cached: true, identity: identitySummary(identity), bundleHash: hex(head.list.wbn) };
         await navigate(event.origin, { ...loaded, ...(trust ? { trust: nextTrust(identity, release) } : {}) }, path, ack, known);
       } else {
-        const unsigned = await readUrlBundle(db);
+        const unsigned = meta.urlBundle;
         db.close();
         if (unsigned?.hash === data.hash) {
           await urlBundleAllowed(unsigned.url, event.origin);
@@ -722,7 +767,11 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
       // The release it must be newer than: the parent's (whether it is an update is the parent's to ask; whether it may
       // run here is checkRan's).
       const current: Release | undefined = data.current === undefined ? undefined : asRelease(data.current as Release | string);
-      const [{ head, bundle, verified, swbn }, ran] = await Promise.all([verifyWholeSigned(bytes, { previous, newerThan: current }), ranHere(db)]);
+      const [{ head, bundle, verified, swbn }, originMeta] = await Promise.all([
+        verifyWholeSigned(bytes, { previous, newerThan: current }),
+        readOriginMeta(db),
+      ]);
+      const ran = ranFromMeta(originMeta);
       const release = { version: verified.version, ...(verified.build !== undefined ? { build: verified.build } : {}) };
       checkRan(ran, release, verified.bundleHash);
       if (data.apply === true) {
@@ -781,9 +830,15 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
       say("Installing…");
       const parsed = parseBundle(bytes);
       const [hash, bundleHash, db] = await Promise.all([sha256Hex(bytes), sha512Hex(bytes), openStore()]);
-      await writeUrlBundle(db, parsed, { url, hash, bundleHash, primaryPath: parsed.primaryPath }, bytes);
+      await writeUrlBundle(db, parsed, { url, hash, bundleHash, primaryPath: parsed.primaryPath }, bytes, bindingDelta(event.origin));
       db.close();
-      await navigate(event.origin, { hash, primaryPath: parsed.primaryPath, cached: false, identity: { id: url, method: "url" }, bundleHash }, path, ack);
+      await navigate(
+        event.origin,
+        { hash, primaryPath: parsed.primaryPath, cached: false, identity: { id: url, method: "url" }, bundleHash },
+        path,
+        ack,
+        appliedBinding(event.origin),
+      );
     } catch (error) {
       fail(event.origin, error);
     }
@@ -803,9 +858,10 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
     const takeover = data.takeover === true;
     const [hash, opened] = await Promise.all([sha256Hex(bytes), openStore()]);
     db = opened;
-    const [stored, savedParent, savedBound, ranBefore] = await Promise.all([readRange(db), readParent(db), readBound(db), ranHere(db)]);
-    let ran = ranBefore;
-    let known: { parent?: string; bound?: string } = { parent: savedParent, bound: savedBound };
+    const originMeta = await readOriginMeta(db);
+    const stored = originMeta.range;
+    let ran = ranFromMeta(originMeta);
+    let known: OriginBinding = { parent: originMeta.parent, bound: originMeta.bound };
     const { previous } = records(trust);
     // Verified every time, even when the bytes match what is stored: the
     // DID's keys may have changed. A takeover only applies when the keys
@@ -842,6 +898,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
       },
       res.swbn,
       ranAfter(ran, release, res.verified.bundleHash, res.verified.manifest.minimumBuild),
+      bindingDelta(event.origin, known),
     );
     db.close();
     const loaded = {
@@ -852,7 +909,7 @@ async function handle(origin: string, message: unknown, ports: MessagePort[]) {
       bundleHash: res.verified.bundleHash,
       ...(trust ? { trust: nextTrust(res.verified.identity, release) } : {}),
     };
-    await navigate(event.origin, loaded, path, ack, known);
+    await navigate(event.origin, loaded, path, ack, appliedBinding(event.origin, known));
   } catch (error) {
     // A keys-changed reply can be retried in this very frame. Its first connection must not block the reset.
     db?.close();

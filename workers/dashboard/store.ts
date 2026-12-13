@@ -11,14 +11,14 @@
 import type { Session } from "aui-auth";
 
 /** The email domain whose accounts see the App Store. */
-export const STORE_EMAIL_DOMAIN = "assistant-ui.com";
+const STORE_EMAIL_DOMAIN = "assistant-ui.com";
 
 /**
  * App folders under /apps/ that only the App Store lists. Draw is not here:
  * its install links and update feed predate the store, and everyone's
  * installed copies update from them.
  */
-export const STORE_ONLY_DIRS = new Set(["riff", "indexical", "board", "prsummary"]);
+const STORE_ONLY_DIRS = new Set(["riff", "indexical", "board", "prsummary"]);
 
 /** The path as the static assets would resolve it: decoded, no repeated slashes, any case. */
 export function normalize(pathname: string) {

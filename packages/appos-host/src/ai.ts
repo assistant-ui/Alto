@@ -203,9 +203,8 @@ export function serveAiPort(
       if (!(await allowed())) throw new AiError("denied", "AI is turned off for this app on this site.");
       const options = sanitizeAiOptions(msg.options);
       const model = typeof msg.model === "string" ? msg.model : undefined;
-      // The model that answered (response-metadata) prices the call; without one, the dearest. Never the app's hint:
-      // the site's service picks the model.
-      let served: string | undefined;
+      // The model that answered (response-metadata, callMeter) prices the call; without one, the dearest. Never the
+      // app's hint: the site's service picks the model.
       const meter = callMeter(options);
       // The site's service picks the model, and the hint may name a cheap one: the hold is priced as the dearest.
       const end = budget?.start(meter.held(""));
@@ -214,14 +213,13 @@ export function serveAiPort(
       try {
         for await (const part of parts(service({ options, model, signal: abort.signal }))) {
           answered = true;
-          if (part.type === "response-metadata" && typeof part.modelId === "string") served = part.modelId;
           meter.part(part);
           if (abort.signal.aborted) break;
-          const p = plainPart(withCost(part, served));
+          const p = plainPart(withCost(part, meter, undefined));
           if (p) send({ part: p });
         }
       } finally {
-        end?.(answered || abort.signal.aborted ? meter.cost(served ?? "") : 0);
+        end?.(answered || abort.signal.aborted ? meter.cost("") : 0);
       }
       send({ done: true });
     } catch (err) {

@@ -10,7 +10,7 @@ import { appManifest } from "./hosted";
 import { askOwner } from "./owner-prompts";
 
 /** A file's room for blobs, as its host answers it in `_info`: what it may keep now, and the most the host gives one. */
-export interface StorageRoom {
+interface StorageRoom {
   bytes: number;
   most: number;
 }
@@ -18,7 +18,7 @@ export interface StorageRoom {
 const pending = new Map<string, Promise<{ allowed: boolean; bytes: number }>>();
 
 /** Whether the app's manifest declares appos.storage (it may ask; declaring gives nothing). */
-export function declaresStorage(app: Pick<InstalledApp, "bundle" | "manifest">): boolean {
+function declaresStorage(app: Pick<InstalledApp, "bundle" | "manifest">): boolean {
   try {
     return appManifest(app).storage === true;
   } catch {

@@ -22,7 +22,7 @@ export interface RepoMeta {
   movedTo?: string;
 }
 
-export interface Draft {
+interface Draft {
   id: string;
   changes: [string, Uint8Array | null][];
   message: string;

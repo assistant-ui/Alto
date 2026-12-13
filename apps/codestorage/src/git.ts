@@ -16,12 +16,13 @@ import { indexPack, OBJECT_COST, type ObjectType, type PackEntries } from "./pac
 export type { ObjectType };
 
 /** The file system a repository lives in: isomorphic-git's promise fs, and flush() to save what changed. */
-export interface GitFs {
+interface GitFs {
   promises: RepoFs["promises"];
   flush(): Promise<void>;
 }
 
-export const GITDIR = "/git";
+import { GITDIR, RefClash, validRef } from "./refs";
+export { GITDIR, RefClash } from "./refs";
 export const DEFAULT_BRANCH = "main";
 
 export interface Author {
@@ -30,7 +31,7 @@ export interface Author {
 }
 
 /** A blob the repository holds already (uploaded before a commit on the server). */
-export interface BlobRef {
+interface BlobRef {
   oid: string;
 }
 
@@ -739,6 +740,8 @@ export class Repo<F extends GitFs = GitFs> {
   }
 
   async createBranch(name: string, from: string) {
+    // Branches under this name (name/x): isomorphic-git would call it taken; the reason is the clash.
+    if (await this.fs.promises.stat(`${GITDIR}/refs/heads/${name}`).then((s) => s.isDirectory(), () => false)) throw new RefClash(`refs/heads/${name}`);
     await git.branch({ fs: this.fs, gitdir: GITDIR, ref: name, object: from });
     await this.fs.flush();
   }
@@ -865,10 +868,24 @@ export class Repo<F extends GitFs = GitFs> {
     if ((await this.branches()).length) throw new Error("Bundles go into a new, empty repository.");
     const branches = refs.filter(([, r]) => r.startsWith("refs/heads/")).map(([oid, r]) => [oid, r.slice(11)] as const);
     if (!branches.length) throw new Error("This bundle has no branches.");
-    await store();
-    for (const [oid, ref] of refs) {
-      if (ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/")) await git.writeRef({ fs: this.fs, gitdir: GITDIR, ref, value: oid, force: true });
+    // Every ref checked before any is written, so a bad bundle leaves no refs (a ref git refuses, one above or below
+    // another, or one naming an object its pack lacks): only its pack, which nothing reaches.
+    const kept = refs.filter(([, r]) => r.startsWith("refs/heads/") || r.startsWith("refs/tags/"));
+    for (const [, ref] of kept) if (!validRef(ref)) throw new Error(`The bundle names a ref git refuses: ${ref}.`);
+    // A ref above another is one of its folders: each ref's folders looked up in the set of names (not a sort: a-b
+    // sorts between a and a/b).
+    const names = new Set(kept.map(([, r]) => r));
+    for (const name of names) {
+      const parts = name.split("/");
+      for (let i = 3; i < parts.length; i++) if (names.has(parts.slice(0, i).join("/"))) throw new RefClash(name);
     }
+    await store();
+    for (const [oid, ref] of kept) {
+      const type = await this.typeOf(oid);
+      if (!type) throw new Error(`The bundle's ${ref} names ${oid.slice(0, 7)}, which its pack lacks.`);
+      if (ref.startsWith("refs/heads/") && type !== "commit") throw new Error(`The bundle's branch ${ref.slice(11)} names a ${type}, not a commit.`);
+    }
+    for (const [oid, ref] of kept) await git.writeRef({ fs: this.fs, gitdir: GITDIR, ref, value: oid, force: true });
     const head = refs.find(([, r]) => r === "HEAD")?.[0];
     const pick =
       branches.find(([oid, b]) => oid === head && (b === "main" || b === "master")) ??

@@ -1,7 +1,7 @@
 import type { PointEntry, PointState, Segment, SessionState, SubjectEntry } from "@shared/protocol.ts";
 
 /** A point as an outside agent sees it: what it says, what became of it, and when it was said. */
-export type MapPoint = {
+type MapPoint = {
   /** Stays the same while the point keeps its wording; see pointIds. */
   id: string;
   text: string;
@@ -15,7 +15,7 @@ export type MapPoint = {
 };
 
 /** A subject with its points in the order they were made. */
-export type MapSubject = Pick<SubjectEntry, "id" | "title" | "summary" | "status" | "parentId"> & { points: MapPoint[] };
+type MapSubject = Pick<SubjectEntry, "id" | "title" | "summary" | "status" | "parentId"> & { points: MapPoint[] };
 
 /** FNV-1a over the text, as 8 hex characters: short enough to pass around, and points are only a few hundred at most. */
 function hash(text: string) {

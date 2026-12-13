@@ -49,7 +49,7 @@ import { PROVIDERS, providerOf } from "./providers";
 import { isPlatformHost, isPublicHost } from "../dashboard/src/lib/swbn/identity";
 import type { ConnectionsInfo } from "../dashboard/src/lib/swbn/manifest";
 
-export interface ConnectionsEnv {
+interface ConnectionsEnv {
   APPOS_AI_KEYS_SECRET?: string;
   APPOS_ENV?: string;
   /** Each provider's own: its OAuth client's id and secret (Worker secrets). */
@@ -62,7 +62,7 @@ export interface ConnectionPolicy {
   scopes: string[];
 }
 
-export interface ProviderSummary {
+interface ProviderSummary {
   /** appOS can sign people in there: it has its OAuth client, or the provider needs none. */
   configured: boolean;
   /** Who the user is connected as; null when not connected. */
@@ -101,7 +101,7 @@ export interface ConnectionUse {
  * A custom connection someone else added for a file of this person's: the file's owner sees it in Settings and can
  * take it off the file. The credential is the other person's, in their account.
  */
-export interface SharedSummary {
+interface SharedSummary {
   id: string;
   label: string;
   url: string;
@@ -129,7 +129,7 @@ export interface ConnectionsSummary {
 }
 
 /** What one call of an app's carries besides the request. */
-export interface Caller {
+interface Caller {
   app: string;
   /** What the app's signed manifest declares (appos.connections). */
   declared: ConnectionsInfo | undefined;
@@ -652,7 +652,13 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     // A sign-in's token the server no longer takes: one refresh, then the person signs in again.
     if (res.status === 401 && row.auth === "oauth") {
       await res.body?.cancel().catch(() => {});
-      res = await send(await this.#customAccess(row, true));
+      // Read again: another call may have refreshed meanwhile, spending the refresh token this row holds. Then its new
+      // token is tried as it is; only a row still the same is refreshed.
+      const now = this.#custom()[id];
+      if (!now) throw customRefusal("not-found");
+      // By value: each read parses a new object. A seal takes a fresh iv, so iv and ct change with every refresh.
+      const same = now.secret?.iv === row.secret?.iv && now.secret?.ct === row.secret?.ct;
+      res = await send(await this.#customAccess(now, same));
       if (res.status === 401) {
         await res.body?.cancel().catch(() => {});
         throw customRefusal("reconnect");

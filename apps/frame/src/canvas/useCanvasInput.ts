@@ -55,10 +55,10 @@ const DRAG_THRESHOLD_PX = 3;
 const PEN_CLOSE_PX = 8;
 const DOUBLE_CLICK_MS = 400;
 /** Shift snaps rotation to 15° steps and lines and pen segments to 45°. */
-export const ROTATE_STEP = 15;
-export const ANGLE_STEP = 45;
+const ROTATE_STEP = 15;
+const ANGLE_STEP = 45;
 /** Size of a shape made by clicking without dragging. */
-export const CLICK_SIZE = 100;
+const CLICK_SIZE = 100;
 /** Zoom per wheel pixel with Ctrl/Cmd held or a trackpad pinch. */
 const WHEEL_ZOOM_SPEED = 0.01;
 

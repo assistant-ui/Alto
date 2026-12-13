@@ -12,13 +12,17 @@
 import { checkIdentity, labelForId } from "../dashboard/src/lib/swbn/identity";
 import { formatKey, fromBase64 } from "../dashboard/src/lib/swbn/keys";
 
-export const SECRETS_TYPE = "appos-secrets";
-export const MAX_SECRETS = 64;
-export const MAX_SECRET_BYTES = 8 * 1024;
-export const MAX_SECRETS_BYTES = 64 * 1024;
+const SECRETS_TYPE = "appos-secrets";
+const MAX_SECRETS = 64;
+const MAX_SECRET_BYTES = 8 * 1024;
+/** The signed payload's cap: what an upload may hold. */
+const MAX_SECRETS_BYTES = 128 * 1024;
+/** The upload's cap as it arrives: the payload base64url-encoded, its key and signature, and the JSON around them. */
+export const MAX_UPLOAD_BYTES = Math.ceil(MAX_SECRETS_BYTES / 3) * 4 + 4096;
+export const SECRETS_TOO_BIG = `Secrets are capped at ${MAX_SECRETS_BYTES >> 10} KB.`;
 /** How far iat may be from the cloud's clock. */
 const SKEW_MS = 5 * 60 * 1000;
-export const SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+const SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
 
 export class SecretsError extends Error {
   constructor(
@@ -45,7 +49,8 @@ export async function verifySecrets(
   } catch {
     throw new SecretsError("payload, sig and key are base64url.");
   }
-  if (raw.length !== 32 || sig.length !== 64 || payload.length > MAX_SECRETS_BYTES * 2) throw new SecretsError("Not an Ed25519 signature.");
+  if (payload.length > MAX_SECRETS_BYTES) throw new SecretsError(SECRETS_TOO_BIG, 413);
+  if (raw.length !== 32 || sig.length !== 64) throw new SecretsError("Not an Ed25519 signature.");
   const key = await crypto.subtle.importKey("raw", raw as BufferSource, { name: "Ed25519" }, false, ["verify"]);
   if (!(await crypto.subtle.verify({ name: "Ed25519" }, key, sig as BufferSource, payload as BufferSource))) {
     throw new SecretsError("Bad signature.", 401);
