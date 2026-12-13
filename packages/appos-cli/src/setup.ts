@@ -20,7 +20,8 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { onPath } from "./proc.ts";
 import { configDir, readJson, writeJson } from "./config.ts";
 import { CLI_DIR } from "./update.ts";
 
@@ -69,21 +70,6 @@ const PLUGIN_ID = "appos@appos";
 const setupFile = () => join(configDir(), "setup.json");
 /** Whether setup ran here (setup.json: a marker). */
 export const setupDone = (): boolean => readJson<object | undefined>(setupFile(), undefined) !== undefined;
-
-const executable = (file: string) => {
-  try {
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** A command on the PATH, or undefined. */
-function onPath(name: string): string | undefined {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) if (dir && executable(join(dir, name))) return join(dir, name);
-  return undefined;
-}
 
 /** The shim's text: runs `appos board …`, and says so when appos is gone (npm doesn't remove a file it didn't install). */
 const SHIM = `#!/bin/sh

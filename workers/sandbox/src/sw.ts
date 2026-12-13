@@ -22,9 +22,9 @@ import {
 import { verifyStoredHead } from "../../dashboard/src/lib/swbn/verify";
 import { formatKey } from "../../dashboard/src/lib/swbn/keys";
 import { CHUNK_SIZE } from "../../dashboard/src/lib/swbn/chunks";
-import { BundleRangeError, bundleKey, HttpRangeSource, KeptSource, NULL_BODY, parseHead, parseRangeHeader, RangeBundle, rangeHash, rangeManifest, seedParts, type FileEntry, type RangeSource, type WaitUntil } from "../../dashboard/src/lib/swbn/range";
+import { BundleRangeError, HttpRangeSource, KeptSource, NULL_BODY, parseHead, parseRangeHeader, RangeBundle, rangeHash, rangeManifest, seedParts, type FileEntry, type RangeSource, type WaitUntil } from "../../dashboard/src/lib/swbn/range";
 import { hex, sha256Hex, sha512Hex } from "../../dashboard/src/lib/swbn/digest";
-import { cacheStorageBytes, checkedBundleUrl, pruneRangeCaches } from "./range";
+import { bundleBatch, cachedScript, cacheStorageBytes, checkedBundleUrl, isScript, keepOnly, migrateRangeCache } from "./range";
 import { canOpenCached, checkIdentity, IdentityError, KEYS_RECHECK_MS, labelIn } from "../../dashboard/src/lib/swbn/identity";
 import { fetchOnAppServer } from "../../dashboard/src/lib/remote";
 import { findManifestAsync, findWbnManifest, type ManifestJson } from "../../dashboard/src/lib/swbn/boot-manifest";
@@ -141,7 +141,10 @@ async function verifiedBundle(database: IDBDatabase, meta: OriginMeta): Promise<
           const range = meta.range;
           if (!range || (await rangeHash(range.block)) !== hash) throw new Error("The stored bundle head isn't the one the app sent.");
           const head = parseHead(range.block);
-          const bundle = new RangeBundle(sourceFor(checkedBundleUrl(range.url), range.hash), head, cacheStorageBytes(bundleKey(head)));
+          await migrateRangeCache(head).catch(() => {});
+          const url = checkedBundleUrl(range.url);
+          const bundle = new RangeBundle(sourceFor(url, range.hash), head, cacheStorageBytes(), bundleBatch(url));
+          void keepOnly(head).catch(() => {});
           return { bundleHash: hash, primaryPath: range.primaryPath, digests: new Map(), companion: await rangeCompanionPages(bundle), range: bundle };
         }
       : async () => {
@@ -374,9 +377,11 @@ async function rangeApp(
       : swbn
         ? new KeptSource(undefined, [{ start: 0, bytes: swbn }])
         : localOnlySource(meta.hash);
-    const bundle = new RangeBundle(source, head, cacheStorageBytes(bundleKey(head)));
+    // Before it is served: a build installed whole has its files only in the cache (localOnlySource).
+    await migrateRangeCache(head).catch(() => {});
+    const bundle = new RangeBundle(source, head, cacheStorageBytes(), meta.url ? bundleBatch(checkedBundleUrl(meta.url)) : undefined);
     ranged = { hash: meta.hash, bundle };
-    void pruneRangeCaches(bundle.key).catch(() => {});
+    void keepOnly(head).catch(() => {});
     if (navigate && waitUntil) maybeRecheck(meta, waitUntil);
   } catch (error) {
     console.error("[appos] stored range head failed verification", error);
@@ -413,6 +418,12 @@ async function serveRange(
       const table = await bundle.table(entry, waitUntil);
       const index = Math.floor(start / CHUNK_SIZE);
       return bundle.respond(entry, rangeHeader, undefined, { table, index, bytes: await bundle.chunk(entry, table, index, waitUntil) }, waitUntil);
+    }
+    // A script the boot page put in as this origin's own response (range.ts primeScripts): that entry, its bytes checked,
+    // so the browser's compiled code for it is used again.
+    if (!rangeHeader && isScript(entry)) {
+      const hit = await cachedScript(request.url, entry).catch(() => undefined);
+      if (hit) return hit;
     }
     const bytes = entry.length > 0 ? await bundle.file(entry, waitUntil) : new Uint8Array(0);
     return bundle.respond(entry, rangeHeader, bytes, undefined, waitUntil);
@@ -925,7 +936,8 @@ self.addEventListener("message", (event) => {
             port?.postMessage(false);
             return;
           }
-          const bundle = await rangeApp(database, false, meta);
+          // A new build the boot page just stored: read again, so the scripts it puts in are this build's (primeScripts).
+          const bundle = await rangeApp(database, ranged?.hash !== hash, meta);
           if (!bundle || ranged?.hash !== hash) {
             port?.postMessage(false);
             return;

@@ -7,8 +7,8 @@
 // What needs the whole bundle (a host that runs the app's LiveWorkers and lacks this build) gets it once, fetched from
 // the same URL and checked like an install (appBytes). A bundle signed without a file list is refused: it is signed
 // again (appos resign).
-import { appWithBundleId, listApps, manifestFields, sandboxTrust, notifyAppsChanged, updateApp, type AppSource, type AppSummary, type InstalledApp } from "./apps";
-import { bundleHash } from "./swbn/verify";
+import { appWithBundleId, fetchBundle, installBundle, listApps, manifestFields, sandboxTrust, notifyAppsChanged, updateApp, type AppSource, type AppSummary, type InstalledApp } from "./apps";
+import { bundleHash, verifyRangeHead } from "./swbn/verify";
 import { sha512Hex } from "./swbn/digest";
 import { req, store } from "./db";
 import { isStorePath } from "../../store";
@@ -22,7 +22,6 @@ import { compareReleases, releaseLabel } from "./swbn/release";
 import { HttpRangeSource, KeptSource, RangeBundle, rangeHash, readHead, type KeptPart } from "./swbn/range";
 import { supplyReact } from "./react-runtime";
 import { readBundleAt, readIcon, type BundleAt } from "./read-hosted";
-import { verifyRangeHead } from "./swbn/verify";
 
 /**
  * Whether an app's sandbox can read a bundle at `url` itself: https on a public host (or a dev server's), and not in
@@ -305,6 +304,12 @@ export async function saveHosted(
   return app;
 }
 
+/** A build got from `url` is the app `did` names and the build `hash` names, when they are given: else the one error. */
+function mustBe(url: string, want: { did?: string; hash?: string }, got: { did: string; hash: string | undefined }): void {
+  if (want.did && got.did !== want.did) throw new Error(`${url} isn't ${want.did}.`);
+  if (want.hash && want.hash !== got.hash) throw new Error("The bundle does not match the published hash.");
+}
+
 /**
  * Adds the app whose signed bundle is at `url` as an app its host serves, without downloading it, or moves the one
  * here to that build: an app installed here from its bundle too, whose stored copy then goes (its data stays, on the
@@ -319,8 +324,7 @@ export async function installHosted(
   const picker = did && expectedHash && !followsUrl ? new AbortController() : undefined;
   try {
     const read = await readHosted(url, did, { picker: picker?.signal });
-    if (did && read.did !== did) throw new Error(`${url} isn't ${did}.`);
-    if (expectedHash && expectedHash !== read.hash) throw new Error("The bundle does not match the published hash.");
+    mustBe(url, { did, hash: expectedHash }, read);
     const { bundle: _, ...summary } = await saveHosted(read, source, { followsUrl });
     if (picker) finishPicker(summary, read, picker);
     return summary;
@@ -328,6 +332,30 @@ export async function installHosted(
     picker?.abort();
     throw e;
   }
+}
+
+/**
+ * The one way an app is got from a URL: read by range where its host serves apps (installHosted), so nothing is
+ * downloaded; else downloaded whole (`download`, fetchBundle by default) and installed. Either way it must be the app
+ * `did` names and the build `hash` names, when they are given (mustBe). `fallBack`: a range
+ * read that fails is downloaded whole instead (else its error is the answer).
+ */
+export async function installFrom(
+  url: string,
+  options: { did?: string; hash?: string; source?: AppSource; followsUrl?: boolean; fallBack?: boolean; download?: () => Promise<ArrayBuffer> } = {},
+): Promise<AppSummary> {
+  const { did, hash, source = { kind: "url", value: url }, followsUrl, fallBack = false, download = () => fetchBundle(url) } = options;
+  if (servedFrom(url)) {
+    const hosted = installHosted(url, source, did, { followsUrl, expectedHash: hash });
+    const got = await (fallBack ? hosted.catch(() => null) : hosted);
+    if (got) return got;
+  }
+  const bytes = await download();
+  if (did || hash) {
+    const signed = isSigned(new Uint8Array(bytes));
+    mustBe(url, { did, hash }, { did: signed ? parseSignedBundle(new Uint8Array(bytes)).webBundleId : "", hash: signed && hash ? await bundleHash(bytes) : undefined });
+  }
+  return installBundle(bytes, source);
 }
 
 /** Hosted builds confirmed to have no icon. A failed download is retried on the next start. */

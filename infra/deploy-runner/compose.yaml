@@ -1,8 +1,9 @@
 # appOS's deploy runner (README.md). From the repo's root:
 #   docker compose -f infra/deploy-runner/compose.yaml up -d --build
 # The secrets are files in the appos-deploy-runner-secrets volume, root's alone (install.sh fills it; a folder from
-# the Mac can't be: OrbStack lets every user in the container read a bind mount). Its logs land in
-# ~/.appos-deploy-runner/logs, where nomOS's error sources read a failed deploy's line.
+# the Mac can't be: OrbStack lets every user in the container read a bind mount). Its logs are the
+# appos-deploy-runner-logs volume, for the same reason: on a bind mount builder could write them. The logs service
+# (mirror-logs.mjs) copies them to ~/.appos-deploy-runner/logs, where nomOS's error sources read a failed deploy's line.
 name: appos-deploy-runner
 services:
   runner:
@@ -19,11 +20,24 @@ services:
     volumes:
       # A volume, not a folder on the Mac: node_modules on a bind mount is many times slower.
       - data:/data
-      - ${HOME}/.appos-deploy-runner/logs:/logs
+      - logs:/logs
       - secrets:/run/secrets:ro
       # The Mac's appOS clone, read-only: a commit pushed from this Mac (pre-push hook) is fetched from it.
       - ${APPOS_GIT:-${HOME}/code/appos/.git}:/host/appos.git:ro
+  logs:
+    image: appos-deploy-runner
+    container_name: appos-deploy-logs
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    command: ["node", "/app/mirror-logs.mjs"]
+    depends_on: [runner]
+    volumes:
+      - logs:/src:ro
+      - ${HOME}/.appos-deploy-runner/logs:/logs
 volumes:
+  logs:
+    name: appos-deploy-runner-logs
   data:
     name: appos-deploy-runner-data
   secrets:

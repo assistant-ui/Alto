@@ -25,6 +25,7 @@ declare module "cloudflare:workers" {
     [method: string]: any;
   }
   export interface DurableObjectState {
+    id: { toString(): string };
     storage: DurableObjectStorage;
     exports: any;
     facets: {

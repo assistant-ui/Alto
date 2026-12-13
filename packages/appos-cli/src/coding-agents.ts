@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/coding-agents.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/coding-agents.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The coding agents `board agent` starts (AUI-488): Claude Code (the board plugin for that run, agent.ts), Codex (as
  * `board codex` runs it, codex-wake.ts) or Antigravity's CLI (as `board antigravity` runs it, antigravity-wake.ts). In
@@ -11,8 +11,7 @@
  * is the default (`coding-agent.json` in the CLI's config).
  */
 import { execFile, spawn } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { onPath } from "./proc.ts";
 import { AGY_INSTALL, locateAgy } from "./antigravity.ts";
 import { findCodex } from "./codex.ts";
 import { pickedAgent, savePickedAgent } from "./config.ts";
@@ -33,20 +32,6 @@ export const INSTALL: Record<Exclude<CodingAgent, "antigravity">, string[]> = {
 
 /** Where an agent is: its program, and whether it is the Codex app's (no codex on the PATH). */
 type Located = { bin: string; app?: true };
-
-const executable = (path: string) => {
-  try {
-    accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
-const onPath = (name: string, env: NodeJS.ProcessEnv): string | undefined => {
-  for (const dir of (env.PATH ?? "").split(delimiter)) if (dir && executable(join(dir, name))) return join(dir, name);
-  return undefined;
-};
 
 /**
  * The agent's program as its launch would run it, or nothing when it isn't installed. BOARD_CLAUDE or BOARD_CODEX is

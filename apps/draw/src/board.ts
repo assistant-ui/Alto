@@ -34,6 +34,15 @@ export const SIZES = [0.004, 0.009, 0.018];
 export const MAX_POINTS = 4000;
 export const MAX_STROKES = 5000;
 
+/**
+ * The stroke the backend keeps of what it was sent: only its own fields, each checked (validStroke), so nothing else
+ * the sender put in it (a 900 KB extra field) is stored or sent on. Undefined for what isn't a stroke.
+ */
+export function strokeOf(s: unknown): Stroke | undefined {
+  if (!validStroke(s)) return undefined;
+  return { id: s.id, color: s.color, size: s.size, points: [...s.points] };
+}
+
 /** True for a stroke the backend accepts. */
 export function validStroke(s: unknown): s is Stroke {
   const v = s as Stroke | null;

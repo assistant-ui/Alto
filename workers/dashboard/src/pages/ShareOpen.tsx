@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { getApp, installBundle, listApps, type AppSummary } from "../lib/apps";
+import { getApp, listApps, type AppSummary } from "../lib/apps";
 import {
   CloudError,
   cloudBundleInfo,
@@ -16,17 +16,21 @@ import { parseLiveWorkerId } from "../lib/live-workers/model";
 import { launchLinks } from "../lib/sandbox";
 import { parseDid, updateFeedsFromDidDocument } from "../lib/swbn/identity";
 import { browserDidFetch } from "../lib/swbn/did-fetch";
-import { parseSignedBundle } from "../lib/swbn/integrity";
 import { compareReleases } from "../lib/swbn/release";
 import { checkUpdateUrl, fetchPublished, parseUpdateManifest, pickUpdate } from "../lib/swbn/updates";
 import { closeTab, getTabs, setStartPath } from "../lib/tabs";
 import { installCloudBuild } from "../lib/updates";
-import { appHash, installHosted, servedFrom } from "../lib/hosted";
+import { appHash, installFrom } from "../lib/hosted";
 import { bundleUrl } from "../lib/bundle-url";
+import { backendApp, noteShellJoin, shareCall } from "../lib/backend";
+import { signIn } from "../lib/cloud";
+import { useArmed } from "../components/useArmed";
 
 // A share link: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
 //
-// Opening it just runs it: the LiveWorker becomes a live file
+// Joining is the person's yes, asked here and joined by the shell (never by the app, which the cloud refuses): then
+// the app opens on it, and its own join with the link's key (liveWorkers.launched()) is answered as done
+// (backend.ts noteShellJoin). Opening it runs it: the LiveWorker becomes a live file
 // in Recent, or the one this device already has, and opens in a tab. No
 // install step. `h` names the build to fetch when this device has no copy
 // of the app; it is a hint, never a requirement, and the newest build the
@@ -42,7 +46,7 @@ import { bundleUrl } from "../lib/bundle-url";
  * The DID document's AppOSUpdates feeds, and the highest build they list: read by range from its URL where it can be
  * (src/lib/hosted.ts), else downloaded straight from its host (which must send CORS).
  */
-async function fromFeed(did: string, link: string): Promise<AppSummary | ArrayBuffer | undefined> {
+async function fromFeed(did: string, link: string): Promise<AppSummary | undefined> {
   const res = await browserDidFetch(`/__appos/did?id=${encodeURIComponent(did)}`).catch(() => undefined);
   if (!res?.ok) return undefined;
   for (const feed of updateFeedsFromDidDocument(await res.json(), did)) {
@@ -52,13 +56,36 @@ async function fromFeed(did: string, link: string): Promise<AppSummary | ArrayBu
     if (!m) continue;
     const best = pickUpdate(parseUpdateManifest(JSON.parse(new TextDecoder().decode(m)), feed), undefined);
     if (!best) continue;
-    const hosted = servedFrom(best.src) ? await installHosted(best.src, { kind: "url", value: link }, did).catch(() => null) : null;
-    if (hosted) return hosted;
     const bundleUrl = checkUpdateUrl(best.src);
-    const b = typeof bundleUrl === "string" ? undefined : await fetchPublished(bundleUrl, "bundle").catch(() => undefined);
-    if (b) return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+    const got = await linkedApp(did, best.src, best.hash, link, async () => {
+      if (typeof bundleUrl === "string") throw new Error(bundleUrl);
+      const b = await fetchPublished(bundleUrl, "bundle");
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+    });
+    if (got) return got;
   }
   return undefined;
+}
+
+/**
+ * A link's app from `url` (installFrom: by range, else downloaded by `download`), checked as the build `hash` names and
+ * run under `did`. Undefined when it couldn't be got there; a bundle that isn't the app the link names is an error.
+ */
+async function linkedApp(did: string, url: string, hash: string | undefined, link: string, download: () => Promise<ArrayBuffer>): Promise<AppSummary | undefined> {
+  let failed: unknown;
+  try {
+    return await installFrom(url, {
+      did,
+      hash,
+      source: { kind: "url", value: link },
+      fallBack: true,
+      download: () => download().catch((e: unknown) => ((failed = e), Promise.reject(e))),
+    });
+  } catch (e) {
+    // A copy that isn't the build its hash names is an error, not a reason to look elsewhere.
+    if (failed === e && !(e instanceof CloudError && e.code === "bad-hash")) return undefined;
+    throw e;
+  }
 }
 
 /**
@@ -84,8 +111,6 @@ export async function appForLink(did: string, hint: string | undefined, link: st
       }
     }
   } else {
-    let bytes: ArrayBuffer | undefined;
-    let hintError: Error | undefined;
     const best =
       latest && hint && latest.hash !== hint
         ? compareReleases(latest, (await cloudBundleInfo(did, hint)) ?? { version: "0" }) > 0
@@ -93,20 +118,12 @@ export async function appForLink(did: string, hint: string | undefined, link: st
           : hint
         : (hint ?? latest?.hash);
     // The cloud's copy, read by range: nothing downloaded. Downloaded whole only when that read fails.
-    const hosted = best ? await installHosted(bundleUrl(did, best), { kind: "url", value: link }, did).catch(() => null) : null;
-    if (hosted) return hosted;
-    if (best) bytes = await fetchCloudBundle(did, best).catch((e: Error) => ((hintError = e), undefined));
-    if (hintError instanceof CloudError && hintError.code === "bad-hash") throw hintError;
-    if (!bytes) {
-      const fed = await fromFeed(did, link);
-      if (fed && !(fed instanceof ArrayBuffer)) return fed;
-      bytes = fed;
-    }
-    if (!bytes) throw new Error("This app could not be found: the link's build is not in the appOS cloud and its publisher lists none.");
-    const got = parseSignedBundle(new Uint8Array(bytes)).webBundleId;
-    if (got !== did) throw new Error(`The link names ${did}, but the bundle is ${got}.`);
+    const cloud = best
+      ? await linkedApp(did, bundleUrl(did, best), best, link, () => fetchCloudBundle(did, best))
+      : undefined;
     // Checked as its sandbox checks it (installBundle). Cached, not on Home: the live file below goes to Recent.
-    app = await installBundle(bytes, { kind: "url", value: link });
+    app = cloud ?? (await fromFeed(did, link));
+    if (!app) throw new Error("This app could not be found: the link's build is not in the appOS cloud and its publisher lists none.");
   }
   return app;
 }
@@ -117,6 +134,10 @@ export function ShareOpen() {
   const location = useLocation();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  // A share link's question: join the file, as the app it opens in. `answer` says yes or no.
+  const [asking, setAsking] = useState<{ app: string; answer: (yes: boolean) => void } | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
+  const armed = useArmed();
 
   const hint = new URLSearchParams(location.search).get("h") ?? undefined;
   // From a file's own address (PathOpen): the app's page it named, if any.
@@ -141,6 +162,19 @@ export function ShareOpen() {
       if (fileLink && !LINK_ID.test(fileLink)) throw new Error("This link's id is malformed.");
       if (!fileLink && id && !parseLiveWorkerId(id)) throw new Error("This link doesn't name a shared file.");
       const app = await appForLink(did, hint, link);
+      if (key && id && !fileLink) {
+        if (dead) return;
+        const yes = await new Promise<boolean>((answer) => setAsking({ app: app.name ?? "this app", answer }));
+        setAsking(null);
+        if (!yes) return void navigate("/", { replace: true });
+        try {
+          await shareCall(backendApp((await getApp(app.id))!), id, "_join", "POST", { key });
+        } catch (e) {
+          if (e instanceof CloudError && e.code === "signed-out") return void setSignedOut(true);
+          throw e;
+        }
+        noteShellJoin(id, key);
+      }
       // Found or made in one step: this effect runs twice in development, and two at once made two files of one link.
       const liveFile = fileLink
         ? await findOrCreateLiveFile(app, (files) => files.find((g) => g.kind === "local" && g.link === fileLink), { link: fileLink, from: "link" })
@@ -170,6 +204,31 @@ export function ShareOpen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [did, hint]);
 
+  if (signedOut) {
+    return (
+      <div className="share-open" role="alert">
+        <h2>Sign in to join this file</h2>
+        <p>Someone shared it with you through appOS.</p>
+        <button type="button" onClick={() => signIn()}>
+          Sign in
+        </button>
+      </div>
+    );
+  }
+  if (asking) {
+    return (
+      <div className="share-open" role="dialog" aria-labelledby="share-open-ask">
+        <h2 id="share-open-ask">Join this shared file?</h2>
+        <p>It opens in {asking.app}, and you get the role its link gives. Only join links from people you know.</p>
+        <button type="button" disabled={!armed} onClick={() => asking.answer(true)}>
+          Join
+        </button>{" "}
+        <button type="button" onClick={() => asking.answer(false)}>
+          Not now
+        </button>
+      </div>
+    );
+  }
   if (error) {
     return (
       <div className="share-open" role="alert">

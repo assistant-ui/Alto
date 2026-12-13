@@ -16,9 +16,7 @@
 //   GET    /api/cloud/oauth/agents                     { agents: [{ …AgentView, app, lw, file }] }
 //   DELETE /api/cloud/oauth/agents { app, lw, id }      ends one of their own
 //
-// A resource is a file's address (or a URL under it), or a person's workspace, <handle> or <handle>/mcp
-// (workers/cloud/workspace.ts): its grants live in that person's Workspace rather than on a file's runner, and its tokens are
-// workspace tokens (WORKSPACE_TOKEN_TYPE). Only the workspace's own person may allow an agent there.
+// A resource is a file's address, or a URL under it. Its grants live on the file's runner.
 import { parseLiveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import {
   APPOS_CLIENTS,
@@ -43,7 +41,6 @@ import {
   redirectWith,
   resourceMetadata,
   serverMetadata,
-  clientVia,
   viaFor,
   type ClientInfo,
   type ClientKind,
@@ -53,17 +50,14 @@ import { readJson, readRequestCapped } from "./bodies";
 import { instanceName } from "./routing";
 import { fileAt } from "./drive";
 import { CLIENT_IP_HEADER } from "../dashboard/src/lib/cloud-headers";
-import { WORKSPACE_SECRET_APP, parseWorkspaceResource } from "./workspace";
 import {
   AUTHZ_REQUEST_TYPE,
   FILE_TOKEN_TYPE,
   TokenError,
-  WORKSPACE_TOKEN_TYPE,
   peekTokenType,
   signPlatformJwt,
   verifyFileToken,
   verifyPlatformJwt,
-  verifyWorkspaceToken,
   type SigningKey,
   type VerifyingKey,
 } from "./token";
@@ -134,7 +128,7 @@ export async function oauthRoute(request: Request, path: string, deps: OAuthDeps
   if (path === "/oauth/resource" && request.method === "GET") {
     // Any address gets its metadata: whether a file is there is for someone who may know, after sign-in.
     const p = url.searchParams.get("path") ?? "";
-    if (!parseResourcePath(p, origin) && !parseWorkspaceResource(`${origin}${p}`, origin)) return oauthError("invalid_target", "Not a file's address.", 404);
+    if (!parseResourcePath(p, origin)) return oauthError("invalid_target", "Not a file's address.", 404);
     return ok(resourceMetadata(origin, `${origin}${p}`), 200, { "Cache-Control": "public, max-age=300" });
   }
   // Registration, tokens and revocation come only through the public route, past its rate limit: never through
@@ -288,8 +282,6 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
   if (q.get("code_challenge_method") !== "S256" || !isChallenge(q.get("code_challenge"))) {
     return back("invalid_request", "appOS needs PKCE: a code_challenge with code_challenge_method S256.");
   }
-  const workspace = parseWorkspaceResource(q.get("resource"), origin);
-  if (workspace) return authorizeWorkspace(workspace, { client, redirect, state, challenge: q.get("code_challenge")!, person, back }, deps);
   const resource = parseResource(q.get("resource"), origin);
   if (!resource) return back("invalid_target", "Name the file as resource: its address on appOS (https://…/<handle>/<folders>/<name>), or a URL under it.");
   const found = await fileFor(resource, person.sub, exports);
@@ -310,7 +302,7 @@ async function authorizeRequest(body: Record<string, unknown> | null, person: { 
 
 /**
  * The authorization request the consent page holds while its person decides, signed for decide: the person, the client
- * and what this kind of request adds (where the answer goes, a device, the file or workspace).
+ * and what this kind of request adds (where the answer goes, a device, the file).
  */
 async function signRequest(deps: OAuthDeps, person: { sub: string }, client: ClientInfo, claims: Record<string, unknown>, lifetimeS = OAUTH.requestS): Promise<string> {
   const { signing } = await deps.keys();
@@ -360,7 +352,7 @@ const DEVICE_CODE = /^dc\.[A-Za-z0-9_-]{43}$/;
 /**
  * POST /oauth/device_authorization (RFC 8628 §3.1): a CLI that can't take a redirect (an agent, a machine with no
  * browser) asks for one file, and gets a code for the person to approve on appOS's page from any device. Only a client
- * that takes the device grant (appOS's own CLI client), and only a file's address or a URL under it: never a workspace.
+ * that takes the device grant (appOS's own CLI client), and only a file's address or a URL under it.
  */
 async function deviceAuthorization(request: Request, deps: OAuthDeps): Promise<Response> {
   const { origin, exports } = deps;
@@ -469,26 +461,6 @@ async function endFileAgent(body: Record<string, unknown> | null, user: string, 
   return ended ? ok({ ended: str("id") }) : pageError("no-agent", "No such agent.", 404);
 }
 
-/**
- * The authorization request for a person's workspace (workers/cloud/workspace.ts): theirs alone, so anyone else gets the same
- * refusal as for an address that isn't shared with them. An agent there reaches only the files attached to it before
- * attaching went, each through its own grant, which ends on detach, on revoke or when the person loses their role; git
- * reaches one repository, never a workspace.
- */
-async function authorizeWorkspace(
-  resource: { handle: string; url: string },
-  r: { client: ClientInfo; redirect: string; state: string | undefined; challenge: string; person: { sub: string; name?: string; handle?: string }; back: (error: string, message: string) => Response },
-  deps: OAuthDeps,
-): Promise<Response> {
-  const { client, person } = r;
-  const owner: string | null = await deps.exports.Directory.getByName("all").userOf(resource.handle);
-  if (owner !== person.sub) return r.back("invalid_target", `Nothing at ${resource.url} is shared with you.`);
-  const via: Via = clientVia(client) ?? "mcp";
-  if (via === "git") return r.back("invalid_target", "git reaches one repository, not a workspace.");
-  const request = await signRequest(deps, person, client, { ru: r.redirect, cc: r.challenge, ...(r.state !== undefined ? { st: r.state } : {}), res: resource.url, ws: 1, via });
-  return ok({ request, client: consentClient(client, r.redirect), workspace: { path: resource.url }, role: "owner", via, user: consentUser(person) });
-}
-
 /** A client kind as an authorization request carries it (`ckind`). */
 const kindOf = (v: string): ClientKind => (v === "dcr" || v === "appos" ? v : "cimd");
 
@@ -517,21 +489,6 @@ async function decide(body: Record<string, unknown> | null, user: string, deps: 
     // A self-registered client's redirect URI is unverified: Deny ends here (RFC 9700 §4.11.2).
     if (str("ckind") === "dcr") return ok({ denied: true });
     return ok({ redirect: redirectWith(str("ru"), { error: "access_denied", error_description: "The person declined.", state }, origin) });
-  }
-  if (r.ws === 1) {
-    // Their workspace (authorizeWorkspace): its grant lives in their Workspace.
-    const made: { grant: string; secret: string } = await exports.Workspace.getByName(user).consent({
-      user,
-      client: str("cid"),
-      name: str("cname"),
-      kind: kindOf(str("ckind")),
-      via: str("via") === "cli" ? "cli" : "mcp",
-      resource: str("res"),
-      redirect: str("ru"),
-      challenge: str("cc"),
-    });
-    const code = formatSecret({ kind: "ac", app: WORKSPACE_SECRET_APP, id: user, grant: made.grant, secret: made.secret });
-    return ok({ redirect: redirectWith(str("ru"), { code, state }, origin) });
   }
   const runner = runnerOf(exports, str("app"), str("lw"));
   if (!runner) return pageError("invalid_request", "This authorization request names no file.");
@@ -597,12 +554,13 @@ const MEMBERSHIP_FRESH_MS = 60 * 60 * 1000;
  * While appOS is for members only (the dashboard names the extra members, auth.ts MEMBERS_ONLY): whether `user` is
  * no longer one, by their latest sign-in (handles.ts memberNow) and today's list. A refresh has no sign-in of its own,
  * so this is what stops an ex-member's agent. When what's kept is over an hour old (or nothing is), accounts is asked
- * again and its answer kept: a disabled or deleted account is no member. Accounts out of reach: what's kept decides,
- * and someone with nothing kept passes.
+ * again and its answer kept: a disabled or deleted account is no member. Accounts out of reach (no key yet, a failed
+ * call, an answer of the wrong shape): what's kept decides, and with nothing kept it is "unknown", which refuses this
+ * refresh and keeps the grant (an outage at accounts never ends anyone's agents).
  */
-async function notAMemberNow(request: Request, user: string, deps: OAuthDeps): Promise<boolean> {
+async function membershipNow(request: Request, user: string, deps: OAuthDeps): Promise<"member" | "not-member" | "unknown"> {
   const members = request.headers.get(MEMBERS_ONLY);
-  if (members === null) return false;
+  if (members === null) return "member";
   const dir = deps.exports.Directory.getByName("all");
   if (deps.accounts) {
     const at: number | null = await dir.membershipAt(user);
@@ -614,8 +572,11 @@ async function notAMemberNow(request: Request, user: string, deps: OAuthDeps): P
       }
     }
   }
-  return (await dir.memberNow(user, members)) === false;
+  const now: boolean | undefined = await dir.memberNow(user, members);
+  return now === undefined ? "unknown" : now ? "member" : "not-member";
 }
+
+const MEMBERSHIP_UNKNOWN = "appOS couldn't check your membership just now: try again in a minute.";
 
 /** POST /oauth/token: authorization_code (PKCE S256), refresh_token and the device grant (RFC 8628), for public clients. */
 async function token(request: Request, deps: OAuthDeps): Promise<Response> {
@@ -626,16 +587,13 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
   if (!client) return oauthError("invalid_client", "client_id is missing.");
   let resource: string | undefined;
   if (f.has("resource")) {
-    const r = parseWorkspaceResource(f.get("resource"), origin) ?? parseResource(f.get("resource"), origin);
+    const r = parseResource(f.get("resource"), origin);
     if (!r) return oauthError("invalid_target", "resource is not a file's address on this appOS.");
     resource = r.url;
   }
   const grantType = f.get("grant_type");
   const kind = grantType === "authorization_code" ? "ac" : "rt";
   const named = parseSecret(f.get(kind === "ac" ? "code" : "refresh_token"), kind);
-  if (named?.app === WORKSPACE_SECRET_APP && (grantType === "authorization_code" || grantType === "refresh_token")) {
-    return workspaceToken(request, f, named, client, resource, deps);
-  }
   let secret: { app: string; id: string; grant: string } | undefined;
   let answer: { user: string; role: Role; via: Via; resource: string; refresh: string } | { error: string; description: string };
   if (grantType === DEVICE_GRANT) {
@@ -674,12 +632,19 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
     const runner = rt && runnerOf(exports, rt.app, rt.id);
     if (!rt || !runner) return oauthError("invalid_grant", "This refresh token is not valid.");
     secret = rt;
-    answer = await runner.stub.platformAgentRefresh({ app: rt.app, className: runner.className, grant: rt.grant, secret: rt.secret, client, ...(resource ? { resource } : {}) });
-    if (!("error" in answer) && (await notAMemberNow(request, answer.user, deps))) {
+    // Membership first, before the refresh token rotates: a refusal for not knowing leaves the client's token good.
+    const user: string | undefined = await runner.stub.platformAgentUser({ app: rt.app, className: runner.className, grant: rt.grant, secret: rt.secret, client });
+    const membership = user === undefined ? "member" : await membershipNow(request, user, deps);
+    if (membership === "not-member") {
       await runner.stub.platformAgentRevoke(rt.grant, client, { verified: true });
       deps.log("oauth-refresh-not-member", {});
       return oauthError("invalid_grant", NOT_A_MEMBER);
     }
+    if (membership === "unknown") {
+      deps.log("oauth-refresh-membership-unknown", {});
+      return oauthError("temporarily_unavailable", MEMBERSHIP_UNKNOWN, 503);
+    }
+    answer = await runner.stub.platformAgentRefresh({ app: rt.app, className: runner.className, grant: rt.grant, secret: rt.secret, client, ...(resource ? { resource } : {}) });
   } else {
     return oauthError("unsupported_grant_type", "appOS takes authorization_code, refresh_token and the device grant.");
   }
@@ -700,40 +665,6 @@ async function token(request: Request, deps: OAuthDeps): Promise<Response> {
   });
 }
 
-/**
- * The token endpoint for a workspace's code or refresh token (workers/cloud/workspace.ts): its grant is in the person's
- * Workspace, and the access token is a workspace token, for that person, that client and the resource they allowed.
- */
-async function workspaceToken(request: Request, f: URLSearchParams, secret: { kind: "ac" | "rt"; id: string; grant: string; secret: string }, client: string, resource: string | undefined, deps: OAuthDeps): Promise<Response> {
-  const ws = deps.exports.Workspace.getByName(secret.id);
-  const answer: { user: string; via: "mcp" | "cli"; resource: string; refresh: string } | { error: string; description: string } =
-    secret.kind === "ac"
-      ? await ws.redeem({ grant: secret.grant, secret: secret.secret, client, redirect: f.get("redirect_uri") ?? undefined, verifier: f.get("code_verifier") ?? undefined, ...(resource ? { resource } : {}) })
-      : await ws.refresh({ grant: secret.grant, secret: secret.secret, client, ...(resource ? { resource } : {}) });
-  if ("error" in answer) return oauthError(answer.error, answer.description);
-  // The person the grant is for owns the Workspace it was found in: one person's code never names another's.
-  if (answer.user !== secret.id) return oauthError("invalid_grant", "This grant is not valid.");
-  if (secret.kind === "rt" && (await notAMemberNow(request, answer.user, deps))) {
-    await ws.revokeWith(secret.grant, client, { verified: true });
-    deps.log("oauth-refresh-not-member", { workspace: true });
-    return oauthError("invalid_grant", NOT_A_MEMBER);
-  }
-  const { signing } = await deps.keys();
-  const { token: access } = await signPlatformJwt(
-    signing,
-    WORKSPACE_TOKEN_TYPE,
-    { iss: deps.origin, sub: answer.user, aud: answer.resource, client_id: client, gid: secret.grant },
-    OAUTH.accessS,
-  );
-  deps.log("oauth-token", { grant: secret.kind === "ac" ? "authorization_code" : "refresh_token", via: answer.via, workspace: true });
-  return ok({
-    access_token: access,
-    token_type: "Bearer",
-    expires_in: OAUTH.accessS,
-    refresh_token: formatSecret({ kind: "rt", app: WORKSPACE_SECRET_APP, id: secret.id, grant: secret.grant, secret: answer.refresh }),
-  });
-}
-
 /** POST /oauth/revoke (RFC 7009): a refresh token or a file token ends its grant. 200 whatever it was. */
 async function revoke(request: Request, deps: OAuthDeps): Promise<Response> {
   const f = await form(request);
@@ -746,14 +677,7 @@ async function revoke(request: Request, deps: OAuthDeps): Promise<Response> {
   let target: { app: string; id: string; grant: string; proof: { secret: string } | { verified: true } } | undefined;
   const rt = parseSecret(raw, "rt");
   if (rt) target = { app: rt.app, id: rt.id, grant: rt.grant, proof: { secret: rt.secret } };
-  else if (peekTokenType(raw) === WORKSPACE_TOKEN_TYPE) {
-    try {
-      const c = await verifyWorkspaceToken(raw, (await deps.keys()).verifying);
-      if (c.iss === deps.origin) target = { app: WORKSPACE_SECRET_APP, id: c.sub, grant: c.gid, proof: { verified: true } };
-    } catch (e) {
-      if (!(e instanceof TokenError)) throw e;
-    }
-  } else if (peekTokenType(raw) === FILE_TOKEN_TYPE) {
+  else if (peekTokenType(raw) === FILE_TOKEN_TYPE) {
     try {
       const c = await verifyFileToken(raw, (await deps.keys()).verifying);
       // Only this deployment's own.
@@ -761,10 +685,6 @@ async function revoke(request: Request, deps: OAuthDeps): Promise<Response> {
     } catch (e) {
       if (!(e instanceof TokenError)) throw e;
     }
-  }
-  if (target?.app === WORKSPACE_SECRET_APP) {
-    if (await deps.exports.Workspace.getByName(target.id).revokeWith(target.grant, client, target.proof)) deps.log("oauth-revoke", { workspace: true });
-    return new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
   }
   const runner = target && runnerOf(deps.exports, target.app, target.id);
   if (target && runner && (await runner.stub.platformAgentRevoke(target.grant, client, target.proof))) deps.log("oauth-revoke", {});

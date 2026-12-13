@@ -1,5 +1,4 @@
-// appOS's slug rule, one copy: the cloud's workspace names its files with it (workers/cloud/workspace.ts) and
-// Switchboard its connections (apps/switchboard/backend/src/store.ts), so an agent sees both spelled alike.
+// appOS's slug rule: Switchboard names its connections with it (apps/switchboard/backend/src/store.ts).
 
 /**
  * `name` in lowercase letters, digits and dashes (accents dropped), at most `max` characters, and unique among

@@ -44,7 +44,7 @@ cat > "$plist" <<PLIST
 <dict>
   <key>Label</key><string>com.yonom.appos-deploy-runner</string>
   <key>ProgramArguments</key>
-  <array><string>/bin/sh</string><string>-c</string><string>orbctl start &amp;&amp; for i in 1 2 3 4 5 6; do docker start appos-deploy-runner &amp;&amp; exit 0; sleep 10; done; exit 1</string></array>
+  <array><string>/bin/sh</string><string>-c</string><string>orbctl start &amp;&amp; for i in 1 2 3 4 5 6; do docker start appos-deploy-runner appos-deploy-logs &amp;&amp; exit 0; sleep 10; done; exit 1</string></array>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>$HOME/.appos-deploy-runner/logs/launchd.log</string>

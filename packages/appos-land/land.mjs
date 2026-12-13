@@ -4,16 +4,16 @@
 //   1. fetch main, and rebase onto it (a conflict stops it, naming the files; the rebase is left for you to finish).
 //      pnpm land --run <agent id> (the builder's): each commit being landed gets a `Run: <id>` trailer (git rebase
 //      --trailer), so a review finding about it reaches the builder that made it. Without it, no trailer.
-//   2. check what the branch's commits can break (the repo's `checks`), and install first when the lockfile moved
+//   2. install when the lockfile moved, and check what the branch's commits can break (the repo's `checks`, when it
+//      has any: appOS has none, its build errors are caught when the release builds)
 //   3. push HEAD to main. Main having moved meanwhile: fetch, rebase and push again, up to 5 times, checking again
 //      only what came in touches, and whatever wasn't checked before
 // A land that fails at a step (fetch, rebase, install, the check, push) leaves a line in the machine's failure log,
 // ~/.local/state/appos/land-failures.log (nomOS Server reads it as error cases): the repo, the step and the error's
-// first line. It never stashes, force-pushes or skips the pre-push hook. The push tells the hook which commit was just
-// checked (APPOS_LAND_TYPECHECKED), so the hook can leave that check out.
+// first line. It never stashes, force-pushes or skips the pre-push hook.
 //
-// land({ name, checks }) — `name` says whose land it is in the failure log ("appOS", "Board"); `checks`:
-//   step                    the check's name in land's lines and the failure log ("typecheck")
+// land({ name, checks }) — `name` says whose land it is in the failure log ("appOS", "Board"); `checks` (optional):
+//   step                    the check's name in land's lines and the failure log ("check")
 //   ready()                 a reason the worktree can't be checked yet (no node_modules), or nothing
 //   readers()               what the tree reads, computed once and handed to affected() (may be anything)
 //   affected(changed, tree) the units changed files can break: { list: [{ name, … }], why }
@@ -61,7 +61,7 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
   }
   /** The trailer each landed commit gets, when a run is named. */
   const TRAILER = argv.length ? ["--trailer", `Run: ${argv[1]}`] : [];
-  // The on-disk spelling: a worktree reached through ~/Code on a case-insensitive disk would give tsc two names per file (TS1149).
+  // The on-disk spelling, not one reached through ~/Code on a case-insensitive disk.
   const ROOT = realpathSync.native(execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim());
   process.chdir(ROOT);
   const run = (cmd, args, env) => exec(cmd, args, { cwd: ROOT, env });
@@ -121,9 +121,9 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
   }
 
   /** Pushes HEAD to main: "landed", "moved" (main moved first: try again), or throws. */
-  async function push(checked) {
+  async function push() {
     step = "push";
-    const r = await run("git", ["push", "--porcelain", "origin", "HEAD:refs/heads/main"], { APPOS_LAND_TYPECHECKED: checked });
+    const r = await run("git", ["push", "--porcelain", "origin", "HEAD:refs/heads/main"]);
     if (r.code === 0) return "landed";
     if (/\[rejected\].*\((fetch first|non-fast-forward)\)|\[remote rejected\].*(cannot lock|incorrect old value|failed to update ref)/.test(r.out)) return "moved";
     throw new Error(`git push failed:\n${r.out.trim()}`);
@@ -133,7 +133,7 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     if ((await git(["status", "--porcelain", "--untracked-files=no"])).trim()) {
       throw new Error("land: this worktree has uncommitted changes; commit them (or discard them) first.");
     }
-    const notReady = checks.ready?.();
+    const notReady = checks?.ready?.();
     if (notReady) throw new Error(`land: ${notReady}`);
     const start = (await git(["rev-parse", "HEAD"])).trim();
     step = "fetch";
@@ -144,15 +144,18 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     phase("rebase", `${(await git(["rev-list", "--count", `${main}..HEAD`])).trim()} commit(s) onto main`);
     await installIfMoved(start, "HEAD");
 
-    const first = await checks.affected(await changedFiles(main, "HEAD", ROOT));
-    let checkedList = first.list;
-    step = checks.step;
-    await checks.run(checkedList);
-    phase(checks.step, `${checks.names(checkedList)}${first.why ? ` (${first.why})` : ""}`);
+    let checkedList = [];
+    if (checks) {
+      const first = await checks.affected(await changedFiles(main, "HEAD", ROOT));
+      checkedList = first.list;
+      step = checks.step;
+      await checks.run(checkedList);
+      phase(checks.step, `${checks.names(checkedList)}${first.why ? ` (${first.why})` : ""}`);
+    }
 
     for (let attempt = 1; ; attempt++) {
       const head = (await git(["rev-parse", "HEAD"])).trim();
-      const result = await push(head);
+      const result = await push();
       if (result === "landed") {
         phase("push", attempt > 1 ? `try ${attempt}` : "");
         console.log(`land: landed ${head}`);
@@ -167,6 +170,7 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
       await rebase(main);
       phase("rebase", `onto ${main.slice(0, 8)}`);
       await installIfMoved(before, "HEAD");
+      if (!checks) continue;
       // What the commits can break on the new main (what came in may have made another program read them), checked
       // again where what came in touches it too, and wherever it wasn't checked before.
       const tree = await checks.readers();

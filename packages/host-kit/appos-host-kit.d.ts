@@ -319,6 +319,8 @@ export interface Person {
 }
 export interface AuthAdapter {
   verify(accessToken: string): Promise<Person | null>;
+  /** The person a request's Authorization names, Bearer or DPoP: a DPoP-bound token stands only with its proof. */
+  verifyRequest?(request: Request): Promise<Person | null>;
   handle?(request: Request): Promise<Response | null>;
 }
 export interface AuthStore {
@@ -373,9 +375,6 @@ export interface AppTokenClaims {
   lbl: string;
   iat: number;
   exp: number;
-  /** Only on a token minted before Dec 13 2026: nothing reads them. */
-  scope?: string;
-  jti?: string;
   name?: string;
   img?: string;
   via?: "cli";

@@ -1,5 +1,20 @@
 # @assistant-ui/appos
 
+## 0.0.29
+
+- `appos.liveWorkers.revoke(id, user)` takes the person's role away again, as before 0.0.28, from the app's page or
+  its server: removing access is the app's to do. 0.0.28 opened the Share sheet instead, which an app's server, with
+  no one to click, could not use. Adding someone, changing a role and making links stay the Share sheet's.
+
+## 0.0.28
+
+- Who a file is shared with is the person's choice in appOS's Share sheet, never an app's call.
+  `appos.liveWorkers.revoke(id, user)` opens the Share sheet for the file, where its owner takes the role away, and
+  resolves once it shows. An app's own calls to a LiveWorker's `_members`, `_links`, `_invite` or `_join` are refused
+  (403 `shell-only`); the first three open the Share sheet instead.
+- A share link is joined in appOS, once the person says yes to it, before the app opens. `liveWorkers.launched()`
+  still answers the link's LiveWorker, joined.
+
 ## 0.0.27
 
 - An app's server (its route handlers, `appos.server`) runs only in the appOS cloud inside appOS. Signed out, its

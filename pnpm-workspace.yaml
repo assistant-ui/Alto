@@ -21,3 +21,5 @@ minimumReleaseAgeExclude:
   - "@statewire/signature@0.2.0"
   # aui-auth 0.4.0 (Dec 12), assistant-ui's own: renewal.ts names the token cookies through its tokenCookieNames (appOS#413, AUI-888). Can go after Dec 15.
   - "aui-auth@0.4.0"
+  # aui-auth 0.5.0 (Dec 12), assistant-ui's own: the cloud holds a CLI's DPoP-bound device token to its proof (verifyRequest). Can go after Dec 15.
+  - "aui-auth@0.5.0"

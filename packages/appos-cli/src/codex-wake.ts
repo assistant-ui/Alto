@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/codex-wake.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/codex-wake.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board codex`: Codex, with the board's events put into its thread, so an idle Codex agent hears the board the way a
  * Claude Code session hears it from the plugin's monitor. A prototype (AUI-256), beside the Codex plugin, which it
@@ -29,12 +29,13 @@ import { createServer, type AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { Usage } from "./args.ts";
 import { NONE, attached } from "./boards.ts";
-import { saveSessionState, sessionState } from "./config.ts";
+import { sessionState, updateSessionState } from "./config.ts";
 import { findCodex } from "./codex.ts";
 import { AppServerError, connectAppServer, deliver, isTopLevel, type AppServer, type ThreadInfo } from "./codex-app-server.ts";
 import { hook } from "./hooks.ts";
 import { inboxClient } from "./inbox.ts";
 import { stream } from "./stream.ts";
+import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop, withoutOtherSessions, type Ended } from "./wake.ts";
 
 /** What each delivered line starts with: the session's start the board serves for wake "app-server" tells the agent so. */
 export const EVENTS_LEAD = 'Board events (from board codex). Act on each one (its "next" is the command to run):';
@@ -72,28 +73,9 @@ const freePort = (): Promise<number> =>
     });
   });
 
-type Ended = { code: number | null; signal: NodeJS.Signals | null; error?: Error };
-const ended = (child: ChildProcess): Promise<Ended> =>
-  new Promise((done) => {
-    child.once("error", (error) => done({ code: 127, signal: null, error }));
-    child.once("exit", (code, signal) => done({ code, signal }));
-  });
-
-/** Stops a child: SIGTERM, then SIGKILL if it is still there after `graceMs`. */
-async function stop(child: ChildProcess, gone: Promise<Ended>, graceMs = 3000): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  child.kill("SIGTERM");
-  const timer = setTimeout(() => child.kill("SIGKILL"), graceMs);
-  await gone;
-  clearTimeout(timer);
-}
-
 export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
-  const env: NodeJS.ProcessEnv = { ...(options.env ?? process.env), ...(options.codexHome && { CODEX_HOME: resolve(options.codexHome) }) };
-  // Codex is its own harness: a Claude Code or Antigravity session this was started from is not its session (its id
-  // would win in identity.ts for every board command Codex runs). A named agent (BOARD_AGENT) stays: that one is chosen
-  // on purpose.
-  for (const name of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDECODE", "BOARD_SESSION", "ANTIGRAVITY_CONVERSATION_ID"]) delete env[name];
+  // Codex is its own harness: a Claude Code or Antigravity session this was started from is not its session.
+  const env = withoutOtherSessions({ ...(options.env ?? process.env), ...(options.codexHome && { CODEX_HOME: resolve(options.codexHome) }) }, "CODEX_THREAD_ID");
   env.BOARD_HARNESS = "codex";
   if (!attached().length) throw new Usage(NONE);
   const bin = findCodex(env);
@@ -113,7 +95,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
   let stderr = "";
   let threadId: string | undefined;
   let stopStream: (() => Promise<void>) | undefined;
-  let queue: Promise<void> = Promise.resolve();
+  const queue = serial();
   let following: Promise<void> = Promise.resolve();
   let finished = false;
   const onNotification = (method: string, params: unknown) => notified(method, params);
@@ -151,7 +133,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
   const send = (text: string, what: string) => {
     const target = threadId;
     if (!target) return;
-    queue = queue.then(async () => {
+    queue.add(async () => {
       try {
         const how = await deliver(server!, target, text);
         if (options.headless) options.out(`board → codex (${how === "started" ? "new turn" : "into the running turn"}): ${what}`);
@@ -165,7 +147,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     const state = session ? sessionState(session) : undefined;
     if (!session || !state) return;
     const waiting = status?.type === "active" && (status.activeFlags ?? []).some((f) => f === "waitingOnApproval" || f === "waitingOnUserInput");
-    saveSessionState(session, { ...state, lastBeatAt: Date.now(), waiting });
+    updateSessionState(session, (now) => ({ ...(now ?? state), lastBeatAt: Date.now(), waiting }));
     for (const board of attached({ agent: state.agent, session })) {
       const command = status?.type === "idle" ? board.client.command("agent.idle", { agent: state.agent }) : board.client.command("agent.beat", { agent: state.agent, ...(waiting && { waiting }) });
       void command.catch(() => {});
@@ -176,7 +158,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     const start = await hook("SessionStart", { session_id: session, cwd: threadCwd, source: "startup" }, { harness: "codex", wake: "app-server", env });
     const state = sessionState(session);
     if (!state) {
-      say("board codex: the session didn't register on any attached board (is it signed in? board whoami). Its events won't reach it.");
+      say(`board codex: the session ${NOT_REGISTERED}`);
       return;
     }
     if (start.stdout) send(start.stdout, "the board's guide");
@@ -185,7 +167,7 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
     // it starts with what already waits on the agent (AUI-451).
     const identity = { agent: state.agent, session };
     const inbox = inboxClient(identity);
-    const running = stream(attached(identity), { signal: abort.signal, open: true, ...(inbox && { inbox }), write:(line) => send(`${EVENTS_LEAD}\n${line}`, line.length > 120 ? `${line.slice(0, 117)}...` : line) }).catch((error) => {
+    const running = stream(attached(identity), { signal: abort.signal, open: true, ...(inbox && { inbox }), write: eventsInto(EVENTS_LEAD, send) }).catch((error) => {
       say(`board codex: the board's events stopped: ${error instanceof Error ? error.message : String(error)}`);
     });
     stopStream = async () => {
@@ -262,17 +244,12 @@ export async function runCodexWake(options: CodexWakeOptions): Promise<number> {
   }
 
   // 4. Until the TUI exits, the run is stopped (headless), or the app server ends.
-  const aborted = new Promise<"stopped">((done) => {
-    if (!options.signal) return;
-    if (options.signal.aborted) done("stopped");
-    options.signal.addEventListener("abort", () => done("stopped"), { once: true });
-  });
-  const outcome = await Promise.race([appServerGone.then((e) => ({ server: e })), ...(tuiGone ? [tuiGone.then((e) => ({ tui: e }))] : []), aborted]);
+  const outcome = await Promise.race([appServerGone.then((e) => ({ server: e })), ...(tuiGone ? [tuiGone.then((e) => ({ tui: e }))] : []), aborted(options.signal)]);
   finished = true;
   process.off("SIGINT", ignoreSigint);
   await following.catch(() => {});
   await stopStream?.();
-  await queue;
+  await queue.idle();
   if (threadId) await hook("SessionEnd", { session_id: threadId, cwd }, { harness: "codex", env }).catch(() => undefined);
   server.close();
   // The TUI goes with its server (it would sit on a dead connection), and with a stop of this run.

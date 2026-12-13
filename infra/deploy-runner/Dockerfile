@@ -19,7 +19,7 @@ RUN apt-get update \
 RUN git config --system --add safe.directory /data/mirror.git \
   && git config --system --add safe.directory /host/appos.git
 COPY known_hosts /app/known_hosts
-COPY runner.mjs /app/runner.mjs
+COPY runner.mjs mirror-logs.mjs /app/
 
 # The runner runs as root only to read /run/secrets (root's alone) and copy the build's output across; install and build
 # run as uid 1001, sign and deploy as node (runner.mjs).

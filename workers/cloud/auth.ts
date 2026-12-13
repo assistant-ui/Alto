@@ -7,7 +7,7 @@
 //   - a personal host (a Mac): its one account (singleUserAuth below), with no accounts service at all.
 // Nothing above this file knows which one it is.
 import { randomId } from "./b64";
-import { createVerifier } from "aui-auth/verify";
+import { createMemoryReplayStore, createVerifier, type Principal } from "aui-auth/verify";
 import { parseDid } from "../dashboard/src/lib/swbn/identity";
 import { cleanImage, cleanName, generatePlatformKey, importSigningKey, importVerifyingKey, signPlatformJwt, verifyPlatformJwt } from "./token";
 import { DEVICE_GRANT, newUserCode, sha256B64 } from "./oauth";
@@ -64,30 +64,42 @@ export interface AuthAdapter {
   /** The person an access token names, or null for a token that isn't good here. */
   verify(accessToken: string): Promise<Person | null>;
   /**
+   * The person a request's `Authorization` names, `Bearer` or `DPoP`: a token bound to a DPoP key (`cnf.jkt`) stands
+   * only with a proof from that key for this very request, so a copied one is no use. An unbound token stands as a
+   * bearer, as old CLIs' logins are. The cloud verifies its sign-ins only this way (sharedVerify); an adapter without
+   * it (a personal host's) is never given to sharedVerify.
+   */
+  verifyRequest?(request: Request): Promise<Person | null>;
+  /**
    * The provider's own routes (under /api/auth/): device login for CLIs, userinfo, keys. Null for a path that
    * isn't the provider's. A host whose routes are served elsewhere (the cloud's dashboard) leaves it out.
    */
   handle?(request: Request): Promise<Response | null>;
 }
 
+/** The DPoP proofs this isolate has seen, shared by every adapter it makes (sharedVerify), so each is good once. */
+const dpopReplay = createMemoryReplayStore();
+
 /** assistant-ui accounts: access tokens for this host's audience, verified against accounts' key set. */
-export function accountsAuth(config: { issuer: string; audience: string | string[] }): AuthAdapter {
-  const verifier = createVerifier(config);
+export function accountsAuth(config: { issuer: string; audience: string | string[] }): RequestAdapter {
+  const verifier = createVerifier({ ...config, dpopReplay });
+  const person = (p: Principal | null): Person | null => {
+    if (!p || p.kind !== "user" || p.actor) return null;
+    const person: Person = {
+      id: p.sub,
+      ...(cleanName(p.name) ? { name: cleanName(p.name) } : {}),
+      ...(cleanImage(p.picture) ? { image: cleanImage(p.picture) } : {}),
+      ...(p.email ? { handle: handleFrom(p.email) } : {}),
+      web: !!p.sessionId,
+      member: (extraMembers) => isMember({ staff: p.staff, email: p.email, emailVerified: p.claims.email_verified === true }, extraMembers),
+    };
+    memberships.set(person, { staff: !!p.staff, email: p.email ?? null, emailVerified: p.claims.email_verified === true, orgs: p.orgs.map((o) => o.id).slice(0, 50) });
+    return person;
+  };
   return {
-    async verify(token) {
-      const p = await verifier.verify(token);
-      if (!p || p.kind !== "user" || p.actor) return null;
-      const person: Person = {
-        id: p.sub,
-        ...(cleanName(p.name) ? { name: cleanName(p.name) } : {}),
-        ...(cleanImage(p.picture) ? { image: cleanImage(p.picture) } : {}),
-        ...(p.email ? { handle: handleFrom(p.email) } : {}),
-        web: !!p.sessionId,
-        member: (extraMembers) => isMember({ staff: p.staff, email: p.email, emailVerified: p.claims.email_verified === true }, extraMembers),
-      };
-      memberships.set(person, { staff: !!p.staff, email: p.email ?? null, emailVerified: p.claims.email_verified === true, orgs: p.orgs.map((o) => o.id).slice(0, 50) });
-      return person;
-    },
+    // A bound token never stands on its own: verify refuses it.
+    verify: async (token) => person(await verifier.verify(token)),
+    verifyRequest: async (request) => person(await verifier.verifyRequest(request)),
   };
 }
 
@@ -95,17 +107,20 @@ export function accountsAuth(config: { issuer: string; audience: string | string
 export class SignInUnavailable extends Error {}
 
 /**
- * One adapter shared between requests, safely. A verifier shares one in-flight load of the issuer's keys between
+ * The person a request's `Authorization` names (AuthAdapter.verifyRequest), through one adapter shared between
+ * requests, safely. A verifier shares one in-flight load of the issuer's keys between
  * requests; on Workers, a request that ends while it loads leaves the others on a promise that never settles, and
  * the verifier never loads again. So `keep` (ctx.waitUntil) holds the calling request until its verify is done,
  * and a verify that throws is tried once more on a new adapter, which replaces the shared one once it answered.
  * Throws SignInUnavailable when that fails too.
  */
-export function sharedVerify(make: () => AuthAdapter, onRetry?: (error: string) => void) {
-  let shared: AuthAdapter | undefined;
-  return async (token: string, keep: (promise: Promise<unknown>) => void): Promise<Person | null> => {
-    const verify = (adapter: AuthAdapter) => {
-      const verifying = adapter.verify(token);
+type RequestAdapter = AuthAdapter & Required<Pick<AuthAdapter, "verifyRequest">>;
+
+export function sharedVerify(make: () => RequestAdapter, onRetry?: (error: string) => void) {
+  let shared: RequestAdapter | undefined;
+  return async (request: Request, keep: (promise: Promise<unknown>) => void): Promise<Person | null> => {
+    const verify = (adapter: RequestAdapter) => {
+      const verifying = adapter.verifyRequest(request);
       keep(verifying.catch(() => {}));
       return verifying;
     };

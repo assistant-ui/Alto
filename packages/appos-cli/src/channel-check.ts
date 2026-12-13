@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/channel-check.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/channel-check.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Whether a `board agent --channels` session hears its boards (AUI-474). Two ways it silently didn't, in the trial
  * (AUI-455), with the session looking healthy:
@@ -16,9 +16,10 @@
  * message that never arrived, and it says why, in words the session reads, and follows the board itself.
  */
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
+import { onPath } from "./proc.ts";
 import { edition } from "./edition.ts";
 import { reinstallCommand } from "./update.ts";
 
@@ -29,22 +30,12 @@ export const DELIVERY_WAIT_MS = 10_000;
 /** How long the probe of `board channel` may take. */
 const PROBE_MS = 15_000;
 
-const executable = (file: string) => {
-  try {
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 /**
  * The CLI the channel plugin's `<cli> channel` runs (channel-plugin/.claude-plugin/plugin.json: `board`, or `appos` in
  * the appOS CLI's): the first on the PATH claude gets.
  */
 export function cliOnPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  for (const dir of (env.PATH ?? "").split(delimiter)) if (dir && executable(join(dir, edition.cli))) return join(dir, edition.cli);
-  return undefined;
+  return onPath(edition.cli, env);
 }
 
 /**

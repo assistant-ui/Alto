@@ -25,6 +25,7 @@ export type {
 } from "../../../cloud/connections";
 import type { ConnectionPolicy, ProviderSummary as CloudProvider, ConnectionsSummary as CloudConnections } from "../../../cloud/connections";
 import { promptQueue } from "./prompt-queue";
+import { standing } from "./ai-account";
 
 export class ConnectionError extends Error {
   constructor(
@@ -81,14 +82,18 @@ export async function disconnect(provider: ProviderCapability): Promise<void> {
 /**
  * Sets an app's decision in the account, its one copy signed in (src/lib/permissions.ts setGrant): allowed or not, for
  * the scopes the person was shown. Null forgets it (ask again). `as`: the user id it was made under (the cloud refuses
- * it, "other-user", when someone else is signed in). Throws the account's refusal.
+ * it, "other-user", when someone else is signed in). `at`: when the person made it; the account takes it only if no
+ * later decision stands there. Resolves with the decision that stands after. Throws the account's refusal.
  */
-export async function pushPolicy(provider: ProviderCapability, did: string, policy: ConnectionPolicy | null, as?: string): Promise<void> {
-  const res = await call(`/${provider}/apps${as ? `?as=${encodeURIComponent(as)}` : ""}`, { method: "PUT", body: JSON.stringify({ [did]: policy }) });
+export async function pushPolicy(provider: ProviderCapability, did: string, policy: ConnectionPolicy | null, as?: string, at?: number): Promise<ConnectionPolicy | null> {
+  const query = new URLSearchParams({ ...(as ? { as } : {}), ...(at ? { at: String(at), now: String(Date.now()) } : {}) }).toString();
+  const res = await call(`/${provider}/apps${query ? `?${query}` : ""}`, { method: "PUT", body: JSON.stringify({ [did]: policy }) });
   if (!res.ok) throw await failure(res);
-  // The kept answer takes the change first: a failed read after it must not show it undone.
-  takePolicy(provider, did, policy);
+  const stands = standing<ConnectionPolicy>(await res.json().catch(() => null), did, policy);
+  // The kept answer takes the decision that stands first: a failed read after it must not show it undone.
+  takePolicy(provider, did, stands);
   void loadCloudConnections(true);
+  return stands;
 }
 
 /** The kept answer takes a policy the account took (here, or in another tab: grant-outbox.ts). */

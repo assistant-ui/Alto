@@ -13,8 +13,6 @@
 //             name?, img? (the person's profile, for env.appos.profiles()),
 //             via? ("cli": minted for a CLI's device login, workers/cloud/worker.ts) }
 //
-// One minted before Dec 13 2026 also carries scope: "instances" and a jti, which nothing read; it still verifies.
-//
 // The cloud checks that lbl is the label of the app the token names (aud),
 // and that a browser's request comes from a shell origin, a CLI's from no
 // browser at all (routing.ts checkShell).
@@ -35,9 +33,6 @@ export interface AppTokenClaims {
   lbl: string;
   iat: number;
   exp: number;
-  /** Only on a token minted before Dec 13 2026 ("instances", and a random id): nothing reads them. */
-  scope?: string;
-  jti?: string;
   /** The person's display name and avatar URL, as accounts had them when the token was minted. */
   name?: string;
   img?: string;
@@ -247,36 +242,6 @@ export async function verifyFileToken(token: string, key: VerifyingKey): Promise
   return c as unknown as FileTokenClaims;
 }
 
-/**
- * A workspace token: an agent's access to its person's workspace MCP server
- * (<handle>/mcp), through the workspace grant they consented to. Its own type, so it never passes as a file token,
- * nor a file token as it.
- */
-export const WORKSPACE_TOKEN_TYPE = "appos-workspace+jwt";
-
-interface WorkspaceTokenClaims {
-  /** The issuer: the dashboard's origin. */
-  iss: string;
-  /** The person, whose workspace it is. */
-  sub: string;
-  /** The workspace's resource: <origin>/<handle>, or <origin>/<handle>/mcp. */
-  aud: string;
-  client_id: string;
-  /** The workspace grant it came from (the person's Workspace); revoking that ends it. */
-  gid: string;
-  iat: number;
-  exp: number;
-  jti: string;
-}
-
-/** A workspace token's claims, verified (an access token's lifetime at most), every field the right shape; throws TokenError otherwise. */
-export async function verifyWorkspaceToken(token: string, key: VerifyingKey): Promise<WorkspaceTokenClaims> {
-  const c = await verifyPlatformJwt(token, [key], WORKSPACE_TOKEN_TYPE, OAUTH.accessS);
-  const str = (k: string) => typeof c[k] === "string" && (c[k] as string).length > 0;
-  if (!["iss", "sub", "aud", "client_id", "gid", "jti"].every(str)) throw new TokenError("missing claims");
-  return c as unknown as WorkspaceTokenClaims;
-}
-
 // --- appOS's tokens where an app could read them
 //
 // A request at a file's address reaches app code with what the client sent (a file open to the web gets its headers
@@ -312,7 +277,7 @@ function jwtsIn(text: string): string[] {
 
 /**
  * Whether `jwt` is one of appOS's tokens or an accounts one, unverified: its header's type starts with "appos-"
- * (app, file, workspace and authorization tokens), or its payload's issuer is one of `issuers` or under one that is a
+ * (app, file and authorization tokens, and the workspace tokens it once signed, which are refused like any), or its payload's issuer is one of `issuers` or under one that is a
  * URL (accounts' own `at+jwt` access tokens, which a device-login CLI holds, name `<accounts>/api/auth`; anything this
  * deployment signs). An app's own JWTs pass.
  */

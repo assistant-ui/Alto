@@ -37,6 +37,19 @@
       "loadBundle",
       "stageApp"
     ],
+    "./loader": [
+      "AppSource",
+      "BundleUrl",
+      "EmbedError",
+      "EmbeddedApp",
+      "LoadOptions",
+      "LoadedApp",
+      "LoadedBundle",
+      "RemoteSrc",
+      "TrustStore",
+      "loadApp",
+      "loadBundle"
+    ],
     "./react": [
       "AppOSApp",
       "AppOSAppProps"

@@ -6,7 +6,7 @@
 
 - Less is more correct; systems naturally accumulate unless there is pressure to cut.
 - Agents check correctness better than people can. People check that it's what they meant.
-- Push to main with `pnpm land`, not git push: it rebases onto main, typechecks only what your commits can break, and pushes again when main moved (scripts/land.mjs). A code-review bot runs on main and opens GitHub issues; fix them forward.
+- Push to main with `pnpm land`, not git push: it rebases onto main and pushes again when main moved (scripts/land.mjs). No typecheck at land or push (Simon, Dec 12): a build error is caught when the release builds; `pnpm typecheck` is there to run by hand. A code-review bot runs on main and opens GitHub issues; fix them forward.
 - One-way doors (public API, data people own, npm releases other than 0.0.x patches) wait for a person. Everything else ships.
 - No tests in the repo. We test in prod: an automation watches production data and triggers an agent to fix forward when something goes wrong.
 

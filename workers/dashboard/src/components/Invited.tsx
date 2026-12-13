@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useArmed } from "./useArmed";
 import { answerInvite, invites, type Invite } from "../lib/cloud";
 import { dropLiveWorkersCache } from "../lib/backend";
 
@@ -12,6 +13,8 @@ const AS = { editor: "an editor", viewer: "a viewer" } as const;
 export function Invited({ account, onAccepted }: { account: unknown; onAccepted: () => void }) {
   const [list, setList] = useState<Invite[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  // Accept gives access: armed only once the person can have seen it, as a permission's yes is.
+  const armed = useArmed();
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const keyOf = (i: Invite) => `${i.app} ${i.id}`;
 
@@ -63,12 +66,12 @@ export function Invited({ account, onAccepted }: { account: unknown; onAccepted:
                 <span className="file-row-text">
                   <span className="file-row-title">{title}</span>
                   <span className="file-row-meta">
-                    {i.byName ?? "Someone"} invited you as {AS[i.role]}
+                    {i.byHandle ? `@${i.byHandle}` : "Someone"} invited you as {AS[i.role]}
                   </span>
                 </span>
               </span>
               <span className="home-invited-actions">
-                <button type="button" disabled={busy === key} onClick={() => void answer(i, true)} aria-label={`Accept ${title}`}>
+                <button type="button" disabled={!armed || busy === key} onClick={() => armed && void answer(i, true)} aria-label={`Accept ${title}`}>
                   Accept
                 </button>
                 <button type="button" className="ghost" disabled={busy === key} onClick={() => void answer(i, false)} aria-label={`Decline ${title}`}>

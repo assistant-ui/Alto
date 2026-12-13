@@ -1,4 +1,4 @@
-// A copy of assistant-ui/tracehub src/redact/redact.ts at 730b10940fcf429da6a6eca06c324b1a1a9d24f2: change it there, then pnpm tracehub:sync.
+// A copy of assistant-ui/tracehub src/redact/redact.ts at e5ddbad8f94445b78a6d579c72264dc815c64c68: change it there, then pnpm tracehub:sync.
 // A redacted span becomes a placeholder that says what it was, never its
 // value: `[secret:github-token]`, `[email:@example.com]`, `[phone]`.
 export function placeholder(type: string): string {
@@ -177,13 +177,18 @@ const DETECTORS: Detector[] = [
     },
   },
   // The password runs to the last `@` (it may hold `/` and `@`), unless it
-  // is a port and path (`host:3000/@user`).
+  // is a port and path (`host:3000/@user`). The scheme, a cookie's name and
+  // a key's name are bounded, and a PEM block with no end runs to the end in
+  // the same match: each start then reads a bounded stretch, so a long run
+  // that almost matches costs its length, not its square.
   keepPrefix(
     "url_credentials",
-    /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'`]*:)(?!\d{1,5}[/?#])[^\s"'`]+(?=@)/gi,
+    /(\b[a-z][a-z0-9+.-]{0,63}:\/\/[^\s/:@"'`]{0,256}:)(?!\d{1,5}[/?#])[^\s"'`]{1,1024}(?=@)/gi,
   ),
-  whole("pem_block", /-----BEGIN [A-Z ]+-----[\s\S]*?-----END [A-Z ]+-----/g),
-  whole("pem_block", /-----BEGIN [A-Z ]+-----[\s\S]*$/gm),
+  whole(
+    "pem_block",
+    /-----BEGIN [A-Z ]+-----(?:[\s\S]*?-----END [A-Z ]+-----|[\s\S]*$)/g,
+  ),
   whole("anthropic_key", /\bsk-ant-[A-Za-z0-9_-]{8,}\b/g),
   whole("openai_key", /\bsk-[A-Za-z0-9_-]{8,}\b/g),
   whole("stripe_key", /\b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}\b/g),
@@ -233,13 +238,13 @@ const DETECTORS: Detector[] = [
   // curl's --cookie: everything after the name, to the end of the line.
   keepPrefix(
     "cookie",
-    /(\b(?:set-)?cookie["']?\s*:\s*["']?)(?=[^\s=;"'`]+=)[^\r\n"'`]+/gi,
+    /(\b(?:set-)?cookie["']?\s*:\s*["']?)(?=[^\s=;"'`]{1,256}=)[^\r\n"'`]+/gi,
   ),
   keepPrefix("cookie", /(--cookie[\s=]+["']?)[^\s"'`]+=[^\r\n"'`]*/g),
   // A quoted value runs to its closing quote, spaces, commas and all.
   keepPrefix(
     "keyed_assignment",
-    /((?<!\[)\b(?:(?:[A-Za-z0-9]+[_-])+(?:key|token|secret|password|passwd|pwd)|password|passwd|pwd|secret|token|credentials?)\s*[=:]\s*["']?)(?:(?<=")(?:\\.|[^"\\\r\n])+|(?<=')(?:\\.|[^'\\\r\n])+|[^\s"'&,;]+)/gi,
+    /((?<!\[)\b(?:(?:[A-Za-z0-9]+[_-]){1,24}(?:key|token|secret|password|passwd|pwd)|password|passwd|pwd|secret|token|credentials?)\s*[=:]\s*["']?)(?:(?<=")(?:\\.|[^"\\\r\n])+|(?<=')(?:\\.|[^'\\\r\n])+|[^\s"'&,;]+)/gi,
   ),
   keepPrefix(
     "keyed_assignment",
@@ -247,7 +252,7 @@ const DETECTORS: Detector[] = [
   ),
   keepPrefix(
     "json_secret_assignment",
-    /(\b(?:[a-z0-9_-]*(?:password|passwd|secret|token|api_key|apikey|private_key|credentials?))["']\s*:\s*["'])(?:(?<=")(?:\\.|[^"\\\r\n])+|(?<=')(?:\\.|[^'\\\r\n])+)/gi,
+    /((?<![a-z0-9_-])(?:[a-z0-9_-]*(?:password|passwd|secret|token|api_key|apikey|private_key|credentials?))["']\s*:\s*["'])(?:(?<=")(?:\\.|[^"\\\r\n])+|(?<=')(?:\\.|[^'\\\r\n])+)/gi,
   ),
   // `.env` lines: NAME=value, where the name says secret or the value looks
   // random. Names ending in KEY, TOKEN, SECRET or PASSWORD were caught above.
@@ -255,7 +260,7 @@ const DETECTORS: Detector[] = [
     type: "env_assignment",
     run: (text, _opts, hit) =>
       text.replace(
-        /^(\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*["']?)([^\s"'`#]+)/gm,
+        /^([^\S\r\n\u2028\u2029]*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*["']?)([^\s"'`#]+)/gm,
         (m, prefix: string, name: string, value: string) => {
           if (isPlaceholder(value)) return m;
           if (!ENV_SECRET_NAME.test(name) && !looksRandom(value)) return m;

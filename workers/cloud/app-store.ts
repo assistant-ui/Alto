@@ -1,0 +1,867 @@
+// AppStore: the Durable Object that keeps the cloud's apps (one per DID): bundle records and code, each app's files,
+// its feed poll, server secrets, uploads in parts, the App Store feed and the catalog cache. Moved out of worker.ts as it was.
+import { DurableObject, type DurableObjectState } from "cloudflare:workers";
+import type { Upload } from "../dashboard/store-uploads";
+import { BUNDLE_MAX_BYTES, type UpdateEntry } from "../dashboard/src/lib/swbn/updates";
+import {
+  BUNDLE_PART_BYTES,
+  DeployError,
+  MAX_PARTS_BUNDLE_BYTES,
+  releaseLess,
+  releaseOf,
+  signedByDid,
+  verifyDeploy,
+  verifyDeployRange,
+  verifyPartsHead,
+  type Deployed,
+  storedDeployed,
+  type DeployResult,
+} from "./deploy";
+import { MAX_HEAD } from "../dashboard/src/lib/swbn/range";
+import { bundleObject } from "../dashboard/src/lib/bundle-url";
+import { partsProofs, PROOF_MS, removalProof } from "../dashboard/src/lib/swbn/parts";
+import { wholeHead } from "../dashboard/src/lib/swbn/range";
+import { hex } from "../dashboard/src/lib/swbn/digest";
+import { compareReleases, releaseLabel } from "../dashboard/src/lib/swbn/release";
+import { instanceName, type InstanceTarget } from "./routing";
+import { liveWorkerId, purgeAt, trashExpired, type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
+import { loggedAlarm } from "./alarm-error";
+import { readRequestCapped } from "./bodies";
+import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
+import { fail, json } from "./answers";
+import { BUNDLE_HTTP, type Env, HASH, LIMITS, STORE_CATALOG, bundleKey, didFetcher, jsonBody, listedKey, log, readFeed } from "./worker";
+
+/** How long an upload in parts stays open with no part coming (AppStore.beginParts), and at most, from its start. */
+const UPLOAD_IDLE_MS = 30 * 60_000;
+
+const UPLOAD_MS = 4 * 60 * 60_000;
+
+/**
+ * An open upload in parts: the app and bundle it is for, who opened it (a person, or "" for the publisher into the
+ * App Store), R2's upload id, the size it declared, when it began and when its last part came.
+ */
+interface OpenUpload {
+  did: string;
+  hash: string;
+  by: string;
+  upload: string;
+  size: number;
+  begun: number;
+  at: number;
+}
+
+/** A full store (LIMITS.bundlesPerApp) prunes down to this many bundles, so it doesn't prune on every new build. */
+const BUNDLES_AFTER_PRUNE = 40;
+
+/** The newest builds a store never prunes: pages a few builds behind still find theirs. */
+const BUNDLES_KEPT_NEWEST = 10;
+
+/** The App Store uploads an app's feed lists (AppStore.fetch's /put?publish). */
+const STORE_FEED_KEPT = 5;
+
+const CATALOG_MAX_AGE = 10 * 60 * 1000;
+
+/** How often an app's store reads its feeds while it has LiveWorkers. */
+const FEED_POLL_MS = 60_000;
+
+/** Polls a LiveWorker whose check failed is asked again on, for one feed build. */
+const FEED_RETRIES = 30;
+
+const CHUNK = 1024 * 1024;
+
+/** The uploads in parts one opener may have open at once, of an app. */
+const UPLOADS_OPEN = 2;
+
+/** When an open upload ends unfinished. */
+const uploadEnds = (u: OpenUpload) => Math.min(u.at + UPLOAD_IDLE_MS, u.begun + UPLOAD_MS);
+
+export class AppStore extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const sql = ctx.storage.sql;
+    sql.exec(`CREATE TABLE IF NOT EXISTS bundles (hash TEXT PRIMARY KEY, version TEXT, record TEXT, created INTEGER)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS chunks (hash TEXT, kind TEXT, idx INTEGER, data BLOB, PRIMARY KEY (hash, kind, idx))`);
+    // Each LiveWorker's owner. The table keeps its old name: it holds stored data.
+    sql.exec(`CREATE TABLE IF NOT EXISTS rooms (class TEXT, name TEXT, owner TEXT, PRIMARY KEY (class, name))`);
+    // Who else holds a role in each LiveWorker, for appos.liveWorkers.list().
+    sql.exec(`CREATE TABLE IF NOT EXISTS grants (class TEXT, name TEXT, user TEXT, role TEXT, PRIMARY KEY (class, name, user))`);
+    sql.exec(`CREATE INDEX IF NOT EXISTS grants_user ON grants (user)`);
+    // Each user's home file of this app (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files").
+    sql.exec(`CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, class TEXT, name TEXT)`);
+    // Who accepted an invite from whom (acceptInvite): what makes a later share between them instant.
+    sql.exec(`CREATE TABLE IF NOT EXISTS accepted (owner TEXT, user TEXT, PRIMARY KEY (owner, user))`);
+    // Trash: when the owner deleted it (null: not deleted) and the title it had on Home.
+    // size: its storage in bytes, as its runner last measured it (the Files app shows it).
+    // open_web: 1 while its owner has it open to the web (its runner holds the grant; this is for listing it).
+    // updated: when it last changed, to the minute, as its runner saw it (made, then written to; appos.files.list()).
+    // storage: the room for blobs its owner gave it past the 1 GB every file has (its runner holds it; for App info).
+    for (const col of ["deleted INTEGER", "title TEXT", "size INTEGER", "open_web INTEGER", "updated INTEGER", "storage INTEGER"]) {
+      try {
+        sql.exec(`ALTER TABLE rooms ADD COLUMN ${col}`);
+      } catch {
+        // Added already.
+      }
+    }
+  }
+
+  /**
+   * Moves an owner's LiveWorker to Trash (its runner said so). No longer their home file: the next open makes a new one.
+   * Closed to the web too, as its runner closed it.
+   */
+  async trash(app: string, className: string, name: string, owner: string, title: string | null, now: number) {
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.kv.put("did", app);
+    sql.exec(`UPDATE rooms SET deleted = ?, title = ?, open_web = NULL WHERE class = ? AND name = ? AND owner = ?`, now, title, className, name, owner);
+    sql.exec(`DELETE FROM homes WHERE owner = ? AND class = ? AND name = ?`, owner, className, name);
+    await this.#arm();
+  }
+
+  restore(className: string, name: string) {
+    this.ctx.storage.sql.exec(`UPDATE rooms SET deleted = NULL, title = NULL WHERE class = ? AND name = ?`, className, name);
+  }
+
+  /** Forgets a LiveWorker that is gone for good. */
+  forget(className: string, name: string) {
+    const sql = this.ctx.storage.sql;
+    for (const t of ["rooms", "grants", "homes"]) sql.exec(`DELETE FROM ${t} WHERE class = ? AND name = ?`, className, name);
+  }
+
+  /** An owner's Trash, newest first. */
+  trashOf(owner: string): { id: string; name: string; role: Role; title?: string; deleted: number }[] {
+    return this.ctx.storage.sql
+      .exec(`SELECT class, name, title, deleted FROM rooms WHERE owner = ? AND deleted IS NOT NULL ORDER BY deleted DESC`, owner)
+      .toArray()
+      .map((r) => ({
+        id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }),
+        name: r.class as string,
+        role: "owner" as const,
+        ...(r.title ? { title: r.title as string } : {}),
+        deleted: r.deleted as number,
+      }));
+  }
+
+  /** Deletes for good every LiveWorker in Trash for 30 days at `now`; how many. */
+  async purge(now: number): Promise<number> {
+    const did = this.ctx.storage.kv.get<string>("did");
+    const rows = this.ctx.storage.sql.exec(`SELECT class, name, owner, deleted FROM rooms WHERE deleted IS NOT NULL`).toArray();
+    let n = 0;
+    for (const r of rows) {
+      if (!did || !trashExpired(r.deleted as number, now)) continue;
+      const target: InstanceTarget = { kind: "actor", className: r.class as string, name: r.name as string, path: "/" };
+      await this.ctx.exports.AppRunner.getByName(instanceName(did, target)).platformPurge();
+      this.forget(target.className, target.name);
+      await this.ctx.exports.Drive.getByName(r.owner as string).forget(did, liveWorkerId({ host: "cloud", name: target.className, key: target.name }));
+      n++;
+    }
+    if (n) log("trash-purged", { app: did, n });
+    await this.#arm();
+    return n;
+  }
+
+  /** One alarm for two jobs: the next Trash purge and the next feed poll. */
+  async #arm() {
+    const first = this.ctx.storage.sql.exec(`SELECT min(deleted) AS at FROM rooms WHERE deleted IS NOT NULL`).one().at as number | null;
+    const feed = this.ctx.storage.kv.get<number>("feed-next");
+    const uploads = this.#uploads().map(uploadEnds);
+    const at = [first === null ? undefined : purgeAt(first), feed, ...uploads].filter((t): t is number => t !== undefined);
+    if (at.length === 0) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(Math.min(...at));
+  }
+
+  async alarm() {
+    await loggedAlarm("AppStore", async () => {
+      const now = Date.now();
+      const feed = this.ctx.storage.kv.get<number>("feed-next");
+      if (feed !== undefined && feed <= now) await this.#pollFeeds(now);
+      await this.#endUploads((u) => uploadEnds(u) <= now);
+      await this.purge(now);
+    });
+  }
+
+  // --- Following the feeds: a new build reaches every LiveWorker of this app without anyone opening it
+
+  /**
+   * A LiveWorker of this app runs a build that trusts `feeds` (its requests say
+   * so, at most once a minute): they join the feeds polled here, and the
+   * poll starts if it isn't running. Only feeds a running build trusts are
+   * read, never one a bundle merely names.
+   */
+  async watchFeeds(did: string, feeds: string[]) {
+    const kv = this.ctx.storage.kv;
+    if (!kv.get("did")) kv.put("did", did);
+    const known = kv.get<string[]>("feeds") ?? [];
+    const next = [...new Set([...feeds, ...known])].slice(0, 8);
+    if (next.length !== known.length || next.some((f, i) => f !== known[i])) kv.put("feeds", next);
+    if (next.length === 0 || kv.get<number>("feed-next") !== undefined) return;
+    kv.put("feed-next", Date.now() + FEED_POLL_MS);
+    await this.#arm();
+  }
+
+  /**
+   * Every FEED_POLL_MS: reads the feeds this app's running builds trust
+   * (watchFeeds). When their newest build is one it hasn't seen, it asks each
+   * LiveWorker to check (platformFeedCheck): the LiveWorker reads its own running
+   * build's feeds and upgrades by the same rules as a page's newer build, so
+   * nothing here decides what runs. A feed that can't be read changes
+   * nothing and is read again at the next poll; a LiveWorker whose check failed
+   * is asked again at the next polls. Never throws.
+   */
+  async #pollFeeds(now: number) {
+    const kv = this.ctx.storage.kv;
+    const did = kv.get<string>("did");
+    const feeds = kv.get<string[]>("feeds") ?? [];
+    const live = this.ctx.storage.sql
+      .exec(`SELECT class, name FROM rooms WHERE deleted IS NULL`)
+      .toArray()
+      .map((r) => ({ className: r.class as string, name: r.name as string }));
+    // Nothing to follow: no LiveWorker, or no feed. A LiveWorker's next request starts it again.
+    if (!did || feeds.length === 0 || live.length === 0) {
+      kv.delete("feed-next");
+      return;
+    }
+    kv.put("feed-next", now + FEED_POLL_MS);
+    let newest: UpdateEntry | undefined;
+    try {
+      for (const feed of feeds) {
+        for (const e of await readFeed(this.env, feed)) if (!newest || releaseLess(newest, e)) newest = e;
+      }
+    } catch (e) {
+      log("feed-error", { app: did, message: e instanceof Error ? e.message : String(e) });
+      return;
+    }
+    if (!newest) return;
+    type Ask = { className: string; name: string; tries: number };
+    const seen = listedKey(newest);
+    const asks: Ask[] = kv.get<string>("feed-seen") === seen ? (kv.get<Ask[]>("feed-retry") ?? []) : live.map((a) => ({ ...a, tries: 0 }));
+    if (asks.length === 0) return;
+    const again: Ask[] = [];
+    for (let i = 0; i < asks.length; i += 8) {
+      const batch = asks.slice(i, i + 8);
+      const results = await Promise.allSettled(
+        batch.map((a) =>
+          this.ctx.exports.AppRunner.getByName(instanceName(did, { className: a.className, name: a.name })).platformFeedCheck(),
+        ),
+      );
+      results.forEach((r, j) => {
+        if (r.status === "fulfilled") return;
+        log("feed-check-error", { app: did, class: batch[j]!.className, message: r.reason instanceof Error ? r.reason.message : String(r.reason) });
+        if (batch[j]!.tries + 1 < FEED_RETRIES) again.push({ ...batch[j]!, tries: batch[j]!.tries + 1 });
+      });
+    }
+    kv.put("feed-seen", seen);
+    kv.put("feed-retry", again);
+  }
+
+  /** The user's home file of this app, if it has one. */
+  homeOf(owner: string): { className: string; name: string } | null {
+    const r = this.ctx.storage.sql.exec(`SELECT class, name FROM homes WHERE owner = ?`, owner).toArray()[0];
+    return r ? { className: r.class as string, name: r.name as string } : null;
+  }
+
+  /** Marks a LiveWorker the user's home file, unless one is already; returns the one that is. */
+  setHome(owner: string, className: string, name: string): { className: string; name: string } {
+    this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO homes (owner, class, name) VALUES (?, ?, ?)`, owner, className, name);
+    return this.homeOf(owner)!;
+  }
+
+  /** Records (or with role null, drops) a user's role in a LiveWorker. */
+  setGrant(className: string, name: string, user: string, role: GrantRole | null) {
+    const sql = this.ctx.storage.sql;
+    if (role === null) sql.exec(`DELETE FROM grants WHERE class = ? AND name = ? AND user = ?`, className, name, user);
+    else sql.exec(`INSERT OR REPLACE INTO grants (class, name, user, role) VALUES (?, ?, ?, ?)`, className, name, user, role);
+  }
+
+  /** Whether a LiveWorker is open to the web, as its runner says (App info and the Files app show it). */
+  setOpenWeb(className: string, name: string, open: boolean) {
+    this.ctx.storage.sql.exec(`UPDATE rooms SET open_web = ? WHERE class = ? AND name = ?`, open ? 1 : null, className, name);
+  }
+
+  /** The room for blobs a LiveWorker's owner gave it, as its runner says (null: the 1 GB every one has). App info lists it. */
+  setStorage(className: string, name: string, bytes: number | null) {
+    this.ctx.storage.sql.exec(`UPDATE rooms SET storage = ? WHERE class = ? AND name = ?`, bytes, className, name);
+  }
+
+  /** A LiveWorker's storage in bytes, as its runner measured it. */
+  setSize(className: string, name: string, size: number) {
+    this.ctx.storage.sql.exec(`UPDATE rooms SET size = ? WHERE class = ? AND name = ?`, size, className, name);
+  }
+
+  /** When a LiveWorker last changed, as its runner saw it (appos.files.list() shows it). */
+  setUpdated(className: string, name: string, at: number) {
+    this.ctx.storage.sql.exec(`UPDATE rooms SET updated = ? WHERE class = ? AND name = ?`, at, className, name);
+  }
+
+  /** `user` accepted an invite of `owner`'s to one of this app's files (AppRunner platformAnswerInvite). */
+  acceptInvite(owner: string, user: string) {
+    this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO accepted (owner, user) VALUES (?, ?)`, owner, user);
+  }
+
+  /** Whether `user` accepted an invite of `owner`'s here: a link to them, so a share to them needs no invite (#membersCall). */
+  acceptedFrom(owner: string, user: string): boolean {
+    return this.ctx.storage.sql.exec(`SELECT 1 FROM accepted WHERE owner = ? AND user = ? LIMIT 1`, owner, user).toArray().length > 0;
+  }
+
+  /**
+   * The LiveWorkers a user owns or holds a role in, newest owned first, with their size once measured and when they
+   * last changed (`updated`, once known). `shared`: an owned one has someone else in it. `owner`: whose a granted one
+   * is (their Drive names it).
+   */
+  liveWorkersOf(user: string): { id: string; name: string; role: Role; home?: true; size?: number; openWeb?: true; storage?: number; shared?: true; owner?: string; updated?: number }[] {
+    const sql = this.ctx.storage.sql;
+    const out: ReturnType<AppStore["liveWorkersOf"]> = [];
+    const home = this.homeOf(user);
+    const size = (r: Record<string, unknown>) => ({
+      ...(typeof r.size === "number" ? { size: r.size } : {}),
+      ...(r.open_web === 1 ? { openWeb: true as const } : {}),
+      ...(typeof r.storage === "number" ? { storage: r.storage } : {}),
+      ...(typeof r.updated === "number" ? { updated: r.updated } : {}),
+    });
+    const owned = sql.exec(
+      `SELECT r.class, r.name, r.size, r.open_web, r.storage, r.updated, EXISTS (SELECT 1 FROM grants g WHERE g.class = r.class AND g.name = r.name) AS shared FROM rooms r WHERE r.owner = ? AND r.deleted IS NULL ORDER BY r.rowid DESC`,
+      user,
+    );
+    for (const r of owned.toArray()) {
+      const isHome = !!home && home.className === r.class && home.name === r.name;
+      out.push({
+        id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }),
+        name: r.class as string,
+        role: "owner",
+        ...(isHome && { home: true as const }),
+        ...size(r),
+        ...(r.shared ? { shared: true as const } : {}),
+      });
+    }
+    const granted = sql.exec(
+      `SELECT g.class, g.name, g.role, r.owner, r.size, r.open_web, r.storage, r.updated FROM grants g JOIN rooms r ON r.class = g.class AND r.name = g.name WHERE g.user = ? AND r.deleted IS NULL ORDER BY g.rowid DESC`,
+      user,
+    );
+    for (const r of granted.toArray()) {
+      out.push({ id: liveWorkerId({ host: "cloud", name: r.class as string, key: r.name as string }), name: r.class as string, role: r.role as Role, ...size(r), shared: true, owner: r.owner as string });
+    }
+    return out;
+  }
+
+  /** The role a user holds in a LiveWorker not in Trash, or null. */
+  roleOf(className: string, name: string, user: string): Role | null {
+    const sql = this.ctx.storage.sql;
+    const room = sql.exec(`SELECT owner FROM rooms WHERE class = ? AND name = ? AND deleted IS NULL`, className, name).toArray()[0];
+    if (!room) return null;
+    if (room.owner === user) return "owner";
+    const g = sql.exec(`SELECT role FROM grants WHERE class = ? AND name = ? AND user = ?`, className, name, user).toArray()[0];
+    return g ? (g.role as Role) : null;
+  }
+
+  #write(hash: string, kind: string, bytes: Uint8Array) {
+    for (let i = 0; i * CHUNK < bytes.length || i === 0; i++) {
+      this.ctx.storage.sql.exec(
+        `INSERT OR REPLACE INTO chunks (hash, kind, idx, data) VALUES (?, ?, ?, ?)`,
+        hash,
+        kind,
+        i,
+        bytes.subarray(i * CHUNK, (i + 1) * CHUNK),
+      );
+    }
+  }
+
+  #read(hash: string, kind: string): Uint8Array | undefined {
+    const rows = this.ctx.storage.sql
+      .exec(`SELECT data FROM chunks WHERE hash = ? AND kind = ? ORDER BY idx`, hash, kind)
+      .toArray();
+    if (rows.length === 0) return undefined;
+    const parts = rows.map((r) => new Uint8Array(r.data as ArrayBuffer));
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  }
+
+  /** The record of a stored bundle (no code), or null. */
+  get(hash: string): Deployed | null {
+    const row = this.ctx.storage.sql.exec(`SELECT record FROM bundles WHERE hash = ?`, hash).toArray()[0];
+    return row ? storedDeployed(JSON.parse(row.record as string) as Deployed) : null;
+  }
+
+  /** The stored bundle with the highest release, or null. */
+  latest(): Deployed | null {
+    let best: Deployed | null = null;
+    for (const row of this.ctx.storage.sql.exec(`SELECT record FROM bundles`).toArray()) {
+      const r = JSON.parse(row.record as string) as Deployed;
+      if (!best || releaseLess(releaseOf(best), releaseOf(r))) best = r;
+    }
+    return best && storedDeployed(best);
+  }
+
+  /** A stored bundle's backend code and record. */
+  code(hash: string): { record: Deployed; code: string } | null {
+    const record = this.get(hash);
+    const code = record && this.#read(hash, "code");
+    return record && code ? { record, code: new TextDecoder().decode(code) } : null;
+  }
+
+  /**
+   * A stored bundle's appos.server module and record, or `retired`: its build is below the highest appos.minimumBuild a
+   * stored build declares. The client names the build it runs, and anyone may store an old signed build, so the
+   * publisher's floor is what keeps an old server from running with today's secrets.
+   */
+  serverCode(hash: string): { record: Deployed; code: string } | { retired: number } | null {
+    const record = this.get(hash);
+    const code = record?.server && this.#read(hash, "server");
+    if (!record || !code) return null;
+    // The highest floor ever stored (server-floor), kept past the build that set it: a Store removal or a prune deletes
+    // builds, and an old one stored again must not run.
+    const floor = this.#serverFloor();
+    if (floor && !((record.build ?? 0) >= floor)) return { retired: floor };
+    return { record, code: new TextDecoder().decode(code) };
+  }
+
+  /**
+   * The kept server floor. Rows stored before it was kept are read for it once (server-floor-read), not on each call.
+   */
+  #serverFloor(): number {
+    const kv = this.ctx.storage.kv;
+    if (!kv.get<boolean>("server-floor-read")) {
+      for (const row of this.ctx.storage.sql.exec(`SELECT record FROM bundles`).toArray()) this.#raiseServerFloor((JSON.parse(row.record as string) as Deployed).minimumBuild);
+      kv.put("server-floor-read", true);
+    }
+    return kv.get<number>("server-floor") ?? 0;
+  }
+
+  /** Keeps `minimumBuild` as the server floor when it is higher than the one kept. */
+  #raiseServerFloor(minimumBuild: number | undefined) {
+    if (typeof minimumBuild === "number" && minimumBuild > (this.ctx.storage.kv.get<number>("server-floor") ?? 0)) this.ctx.storage.kv.put("server-floor", minimumBuild);
+  }
+
+  /** The app server's secrets (workers/cloud/secrets.ts) and their revision, which names the loaded code. */
+  secrets(): { rev: number; values: Record<string, string> } {
+    const s = this.ctx.storage.kv.get<{ rev: number; iat: number; values: Record<string, string> }>("secrets");
+    return s ? { rev: s.rev, values: s.values } : { rev: 0, values: {} };
+  }
+
+  /** Replaces every secret with a verified upload; null for one not newer than the last. */
+  setSecrets(values: Record<string, string>, iat: number): number | null {
+    const kv = this.ctx.storage.kv;
+    const prev = kv.get<{ rev: number; iat: number }>("secrets");
+    if (prev && iat <= prev.iat) return null;
+    const rev = (prev?.rev ?? 0) + 1;
+    kv.put("secrets", { rev, iat, values });
+    return rev;
+  }
+
+  /**
+   * Verifies a signed bundle (sandbox rules, with the DID's keys as they are
+   * now) and stores it by the SHA-512 of its inner .wbn. Storing changes no
+   * instance: each instance decides on its own upgrades (AppRunner).
+   */
+  async put(bytes: Uint8Array, did: string, { frontendOnly = false, list = false }: { frontendOnly?: boolean; list?: boolean } = {}): Promise<Deployed> {
+    return this.#keep(await verifyDeploy(bytes, undefined, { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly }), did, bytes, list);
+  }
+
+  /**
+   * Stores a verified bundle: into BUNDLES, where it is served, before it is recorded, so a recorded bundle is always
+   * there. Kept here: its record and its backend's code. `swbn` is its bytes, or, for one sent in parts, the size of
+   * its object staged in BLOBS. With `list` (an App Store upload), one the feed would refuse is refused before anything
+   * is kept.
+   */
+  async #keep(result: Omit<DeployResult, "swbn">, did: string, swbn: Uint8Array | number, list = false): Promise<Deployed> {
+    if (result.record.did !== did) throw new DeployError(`This bundle is ${result.record.did}, not ${did}.`, "wrong-app");
+    if (list) this.#listable({ build: result.record.build, hash: result.record.bundleHash });
+    const existing = this.get(result.record.bundleHash);
+    if (existing) return existing;
+    if (this.#full()) await this.#makeRoom(did);
+    // Another put of the same build may write it too: either copy is this build, signed for this DID.
+    if (!this.get(result.record.bundleHash) && !this.#full()) await this.#publish(did, result.record.bundleHash, swbn);
+    // The same bundle sent several times at once (LiveWorkers reading one feed): another put may have stored it, or
+    // made the room, while this one awaited the verify or the prune. Nothing awaits from here on, so these checks and
+    // the insert can't race.
+    const stored = this.get(result.record.bundleHash);
+    if (stored) return stored;
+    if (this.#full()) throw new DeployError(`The cloud keeps at most ${LIMITS.bundlesPerApp} versions of an app.`, "quota", 507);
+    const { record } = result;
+    this.#write(record.bundleHash, "code", new TextEncoder().encode(result.code));
+    if (result.serverCode !== undefined) this.#write(record.bundleHash, "server", new TextEncoder().encode(result.serverCode));
+    this.ctx.storage.sql.exec(
+      // The table's version and created columns stay for old rows; the record holds both (version, deployedAt).
+      `INSERT INTO bundles (hash, record) VALUES (?, ?)`,
+      record.bundleHash,
+      JSON.stringify(record),
+    );
+    this.#raiseServerFloor(record.minimumBuild);
+    log("bundle-stored", { app: did, hash: record.bundleHash.slice(0, 16), version: record.version });
+    return record;
+  }
+
+  /** Puts a verified bundle in BUNDLES: its bytes, or, for one sent in parts, its object in BLOBS as a stream. */
+  async #publish(did: string, hash: string, swbn: Uint8Array | number) {
+    const bundles = this.env.BUNDLES;
+    if (typeof swbn !== "number") {
+      await bundles.put(bundleObject(did, hash), swbn, { httpMetadata: BUNDLE_HTTP });
+      return;
+    }
+    const staged = await this.env.BLOBS.get(bundleKey(did, hash));
+    if (!staged) throw new DeployError("This cloud lost the bundle's parts: send it again.", "bad-parts");
+    await bundles.put(bundleObject(did, hash), staged.body.pipeThrough(new (globalThis as any).FixedLengthStream(staged.size)), { httpMetadata: BUNDLE_HTTP });
+  }
+
+  /**
+   * A bundle over 32 MB comes in parts, an R2 multipart upload, and is never held whole. This starts one, from the bundle's first bytes: its integrity block, which must be signed by a key the
+   * DID lists now. So only the publisher's signature starts an upload, as it is the only credential of a whole one.
+   * No `upload` in the answer: the store holds this bundle already.
+   *
+   * A signed head is public once its build is, so it alone must not open room. Into the App Store, where no sign-in
+   * stands behind the upload, the sender proves it holds a key the DID lists now: `proof`, a signature made for this
+   * upload in the last PROOF_MS (partsProof), and the build must be above the live one, as the publish itself
+   * demands. Anywhere else the upload is `by` a signed-in person. Each opener has room of its own: one upload per
+   * bundle (a new one ends the last), UPLOADS_OPEN per app, MAX_PARTS_BUNDLE_BYTES in all, so nobody holds the
+   * publisher's. An upload takes only the parts its declared size has, stays open UPLOAD_IDLE_MS past its last part
+   * and UPLOAD_MS at most; one that ends unfinished is aborted, which drops its parts (#endUploads).
+   */
+  async beginParts(head: Uint8Array, size: number, did: string, by: string, proof?: { at: number; signature: Uint8Array }): Promise<{ hash: string; upload?: string; partBytes: number }> {
+    const bucket = this.env.BLOBS;
+    if (!Number.isSafeInteger(size) || size < head.length) throw new DeployError("Say the bundle's size: ?size=<bytes>.", "bad-request");
+    if (size > MAX_PARTS_BUNDLE_BYTES) throw new DeployError(`The bundle is over ${MAX_PARTS_BUNDLE_BYTES >> 30} GB.`, "too-big", 413);
+    const now = Date.now();
+    if (!by && !(proof && Math.abs(now - proof.at) <= PROOF_MS)) throw new DeployError("Sign the upload with the app's key, now (pnpm app publish does).", "no-proof", 403);
+    const checked = await verifyPartsHead(
+      { read: async (start, end) => head.subarray(start, end) },
+      didFetcher(this.env, this.ctx.exports),
+      by ? undefined : { texts: (hash) => partsProofs(did, size, hash, proof!.at), signature: proof!.signature },
+    );
+    if (checked.did !== did) throw new DeployError(`This bundle is ${checked.did}, not ${did}.`, "wrong-app");
+    if (this.get(checked.hash)) return { hash: checked.hash, partBytes: BUNDLE_PART_BYTES };
+    if (!by) this.#listable(checked);
+    const mine = (u: OpenUpload) => u.by === by;
+    await this.#endUploads((u) => (mine(u) && u.hash === checked.hash) || uploadEnds(u) <= now);
+    // Nothing awaits between this check and the upload's write below but the create, after which it is checked again.
+    const room = () => {
+      const open = this.#uploads().filter(mine);
+      return open.length < UPLOADS_OPEN && open.reduce((n, u) => n + u.size, size) <= MAX_PARTS_BUNDLE_BYTES && !open.some((u) => u.hash === checked.hash);
+    };
+    const busy = () => new DeployError("Other uploads of this app are open. Try again in a few minutes.", "busy", 409);
+    if (!room()) throw busy();
+    const upload = await bucket.createMultipartUpload(bundleKey(did, checked.hash));
+    if (!room()) {
+      await upload.abort().catch(() => {});
+      throw busy();
+    }
+    this.ctx.storage.kv.put("uploads", [...this.#uploads(), { did, hash: checked.hash, by, upload: upload.uploadId, size, begun: now, at: now }]);
+    await this.#arm();
+    return { hash: checked.hash, upload: upload.uploadId, partBytes: BUNDLE_PART_BYTES };
+  }
+
+  /** The uploads in parts that are open (beginParts). */
+  #uploads(): OpenUpload[] {
+    return this.ctx.storage.kv.get<OpenUpload[]>("uploads") ?? [];
+  }
+
+  /** Ends the open uploads `which` picks: forgotten first, so no part or finish is taken for them, then aborted in R2, which drops their parts. */
+  async #endUploads(which: (u: OpenUpload) => boolean) {
+    const open = this.#uploads();
+    const gone = open.filter(which);
+    if (!gone.length) return;
+    this.ctx.storage.kv.put("uploads", open.filter((u) => !gone.includes(u)));
+    for (const u of gone) await this.env.BLOBS.resumeMultipartUpload(bundleKey(u.did, u.hash), u.upload).abort().catch(() => {});
+  }
+
+  /**
+   * Whether part `n` belongs to an open upload: the one begun for this bundle, in time, and within its declared size.
+   * A part that does keeps the upload open: it ends UPLOAD_IDLE_MS after its last.
+   */
+  partOpen(hash: string, upload: string, n: number): boolean {
+    const open = this.#uploads();
+    const u = open.find((x) => x.hash === hash && x.upload === upload);
+    const now = Date.now();
+    if (!u || uploadEnds(u) <= now || n < 1 || n > Math.ceil(u.size / BUNDLE_PART_BYTES)) return false;
+    u.at = now;
+    this.ctx.storage.kv.put("uploads", open);
+    return true;
+  }
+
+  /** The bundles being checked now (putParts), by hash: one at a time, so a check never reads another upload's object. */
+  #checking = new Set<string>();
+
+  /**
+   * Ends an upload in parts: R2 puts the parts together, and the object is checked where it lies, by ranges
+   * (verifyDeployRange): the head's signatures and the DID's keys, then every byte after the head hashed once as a
+   * stream (crypto.DigestStream) against the SHA-512 the signatures cover. Only then is it recorded, and only a
+   * recorded bundle is served; one that fails is deleted. An object is written only here, under #checking and with no
+   * record, so a stored bundle is never replaced.
+   */
+  async putParts(did: string, hash: string, uploadId: string | undefined, etags: string[], { frontendOnly = false, list = false, proven, by = "" }: { frontendOnly?: boolean; list?: boolean; proven?: () => Promise<boolean>; by?: string } = {}): Promise<Deployed> {
+    const bucket = this.env.BLOBS;
+    const key = bundleKey(did, hash);
+    const existing = this.get(hash);
+    if (existing) {
+      if (uploadId) await bucket.resumeMultipartUpload(key, uploadId).abort().catch(() => {});
+      // A stored build is listed only by its publisher: any signed build is stored by hash, and public once it is.
+      if (list && !(await proven?.())) throw new DeployError("Sign the upload with the app's key, now (pnpm app publish does).", "no-proof", 403);
+      return existing;
+    }
+    // An upload ends where it began, by whoever began it: into the App Store only one the publisher's proof opened
+    // (beginParts), never a signed-in person's upload of a build the cloud doesn't list.
+    const opened = this.#uploads().find((u) => u.hash === hash && u.upload === uploadId);
+    if (!uploadId || !opened || opened.by !== by || !this.partOpen(hash, uploadId, etags.length)) throw new DeployError("That upload isn't open: start it again.", "no-upload", 404);
+    if (this.#checking.has(hash)) throw new DeployError("This bundle is being checked already. Try again in a moment.", "busy", 409);
+    this.#checking.add(hash);
+    // Finishing ends the upload either way: R2 completes it, or it is aborted with its parts.
+    this.ctx.storage.kv.put("uploads", this.#uploads().filter((u) => u.upload !== uploadId));
+    try {
+      let size: number;
+      try {
+        ({ size } = await bucket.resumeMultipartUpload(key, uploadId).complete(etags.map((etag, i) => ({ partNumber: i + 1, etag }))));
+      } catch (e) {
+        await bucket.resumeMultipartUpload(key, uploadId).abort().catch(() => {});
+        throw new DeployError(`These parts don't make a bundle: ${e instanceof Error ? e.message : String(e)}`, "bad-parts");
+      }
+      try {
+        if (size > MAX_PARTS_BUNDLE_BYTES) throw new DeployError(`The bundle is over ${MAX_PARTS_BUNDLE_BYTES >> 30} GB.`, "too-big", 413);
+        const read = async (start: number, end: number) => {
+          if (start >= size) return new Uint8Array(0);
+          const o = await bucket.get(key, { range: { offset: start, length: Math.min(end, size) - start } });
+          return new Uint8Array(await o!.arrayBuffer());
+        };
+        const result = await verifyDeployRange(
+          { read },
+          async (from) => {
+            const digest = new (crypto as any).DigestStream("SHA-512");
+            await (await bucket.get(key, { range: { offset: from } }))!.body.pipeTo(digest);
+            return new Uint8Array(await digest.digest);
+          },
+          { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly },
+        );
+        if (result.record.bundleHash !== hash) throw new DeployError("This is not the bundle the upload was started for.", "verify");
+        return await this.#keep(result, did, size, list);
+      } finally {
+        // Copied to BUNDLES once verified, or not recorded (it failed a check, or the same bundle came whole meanwhile):
+        // either way nothing reads the staged object again.
+        await bucket.delete(key).catch(() => {});
+      }
+    } finally {
+      this.#checking.delete(hash);
+    }
+  }
+
+  #full(): boolean {
+    return (this.ctx.storage.sql.exec(`SELECT count(*) AS n FROM bundles`).one().n as number) >= LIMITS.bundlesPerApp;
+  }
+
+  /** The App Store's uploaded builds of this app, newest first (workers/dashboard/store-uploads.ts). */
+  published(): Upload[] {
+    return this.ctx.storage.kv.get<Upload[]>("store-feed") ?? [];
+  }
+
+  // Only the catalog instance uses these. A cold index asks each listed store once. A publish/removal invalidates
+  // just its own row, including a read that was still in flight. A missed invalidation expires on its own.
+  #readingHeads = new Map<string, Promise<void>>();
+
+  async catalogHeads(dids: string[]): Promise<Record<string, Upload>> {
+    const kv = this.ctx.storage.kv;
+    const out: Record<string, Upload> = {};
+    await Promise.all(dids.map(async (did) => {
+      const key = "head:" + did;
+      const cached = kv.get<{ at: number; head?: Upload }>(key);
+      if (cached && Date.now() - cached.at < CATALOG_MAX_AGE) {
+        if (cached.head) out[did] = cached.head;
+        return;
+      }
+      let read = this.#readingHeads.get(did);
+      if (!read) {
+        const feed: Promise<Upload[]> = this.ctx.exports.AppStore.getByName(did).published();
+        read = feed.then((feed) => {
+          if (this.#readingHeads.get(did) === read) kv.put(key, { at: Date.now(), head: feed[0] });
+        }).finally(() => {
+          if (this.#readingHeads.get(did) === read) this.#readingHeads.delete(did);
+        });
+        this.#readingHeads.set(did, read);
+      }
+      // If an app is unavailable its Open can use its ordinary feed.
+      try { await read; } catch { return; }
+      const head = kv.get<{ head?: Upload }>(key)?.head;
+      if (head) out[did] = head;
+    }));
+    return out;
+  }
+
+  forgetHead(did: string) {
+    this.#readingHeads.delete(did);
+    this.ctx.storage.kv.delete("head:" + did);
+  }
+
+  #feedChanged(did: string) {
+    this.ctx.waitUntil(this.ctx.exports.AppStore.getByName(STORE_CATALOG).forgetHead(did));
+  }
+
+  /**
+   * Throws unless the feed takes this build: it has one, above the live build's, or it is the live build again (a retry).
+   * After a removal, above the last build it listed: installed copies never go down a build.
+   */
+  #listable({ build, hash }: { build?: number; hash: string }): number {
+    if (build === undefined) throw new DeployError("An App Store build needs appos.build in its manifest.", "no-build");
+    const head = this.published()[0];
+    const live = Math.max(head?.build ?? 0, this.ctx.storage.kv.get<number>("store-floor") ?? 0);
+    if (head?.hash !== hash && build <= live) throw new DeployError(`Build ${build} isn't newer than build ${live}, the live one.`, "not-newer", 409);
+    return build;
+  }
+
+  /** Puts a stored build at the head of the App Store's feed. */
+  #list(record: Deployed, did: string): Upload {
+    const feed = this.published();
+    const upload = { version: record.version, build: this.#listable({ build: record.build, hash: record.bundleHash }), hash: record.bundleHash };
+    if (feed[0]?.hash === upload.hash) return feed[0];
+    this.ctx.storage.kv.put("store-feed", [upload, ...feed].slice(0, STORE_FEED_KEPT));
+    this.#feedChanged(did);
+    log("store-published", { app: did, build: upload.build, hash: upload.hash.slice(0, 16) });
+    return upload;
+  }
+
+  /**
+   * Takes the app out of the App Store (DELETE /store/<DID>): its feed, and every build it holds with its bytes. Its
+   * publisher asks: a key the DID's document lists now signed removalProof(did, at) as `signature`, within PROOF_MS
+   * (signedByDid, as for an upload). So an app is removed before its DID document goes. Refused while the app has files:
+   * their LiveWorkers run its builds.
+   */
+  async remove(did: string, at: number, signature: Uint8Array): Promise<{ removed: number } | { error: string; message: string; status: number }> {
+    const sql = this.ctx.storage.sql;
+    const records = sql.exec(`SELECT record FROM bundles`).toArray().map((r) => JSON.parse(r.record as string) as Deployed);
+    // The DID's keys as its document lists them now, as for an upload; never keys seen on stored builds, which anyone's
+    // upload can bring, and no cached list when the document doesn't answer.
+    const ok = Math.abs(Date.now() - at) <= PROOF_MS && (await signedByDid(did, removalProof(did, at), signature, didFetcher(this.env, this.ctx.exports)));
+    if (!ok) return { error: "no-proof", message: "Sign the removal, now, with a key the app's DID lists.", status: 403 };
+    // Each proof removes once: one no later than the last removal's (the same proof, seen and sent again after the app
+    // was published anew) is spent.
+    const spent = this.ctx.storage.kv.get<number>("store-removed-at") ?? 0;
+    if (at <= spent) return { error: "no-proof", message: "This removal's proof was used already: sign a new one.", status: 403 };
+    if ((sql.exec(`SELECT count(*) AS n FROM rooms`).one().n as number) > 0) return { error: "in-use", message: "This app has files in the cloud, whose LiveWorkers run its builds.", status: 409 };
+    const head = this.published()[0];
+    if (head?.build !== undefined) this.ctx.storage.kv.put("store-floor", Math.max(head.build, this.ctx.storage.kv.get<number>("store-floor") ?? 0));
+    // The builds go, their server floor stays (serverCode): rows stored before it was kept, too.
+    for (const r of records) this.#raiseServerFloor(r.minimumBuild);
+    this.ctx.storage.kv.delete("store-feed");
+    this.#feedChanged(did);
+    for (const { bundleHash: hash } of records) {
+      await this.env.BUNDLES.delete(bundleObject(did, hash));
+      sql.exec(`DELETE FROM chunks WHERE hash = ?`, hash);
+      sql.exec(`DELETE FROM bundles WHERE hash = ?`, hash);
+    }
+    this.ctx.storage.kv.put("store-removed-at", at);
+    log("store-removed", { app: did, n: records.length });
+    return { removed: records.length };
+  }
+
+  /**
+   * The store is full: deletes the lowest builds no LiveWorker of the app
+   * runs or waits to approve (each one, in Trash too, is asked), down to
+   * BUNDLES_AFTER_PRUNE, so
+   * an app that ships often keeps taking new builds. The newest
+   * BUNDLES_KEPT_NEWEST always stay. Nothing is deleted when a LiveWorker
+   * didn't answer, or when another put made the room meanwhile.
+   */
+  async #makeRoom(did: string): Promise<void> {
+    const sql = this.ctx.storage.sql;
+    const inUse = new Set<string>();
+    const rooms = sql.exec(`SELECT class, name FROM rooms`).toArray();
+    try {
+      for (let i = 0; i < rooms.length; i += 8) {
+        const hashes = await Promise.all(
+          rooms.slice(i, i + 8).map((r): Promise<string[]> => {
+            const target: InstanceTarget = { kind: "actor", className: r.class as string, name: r.name as string, path: "/" };
+            return this.ctx.exports.AppRunner.getByName(instanceName(did, target)).platformBundlesInUse();
+          }),
+        );
+        for (const h of hashes.flat()) inUse.add(h);
+      }
+      // The App Store's feed lists these.
+      for (const u of this.published()) inUse.add(u.hash);
+    } catch (e) {
+      log("bundle-prune-error", { app: did, message: e instanceof Error ? e.message : String(e) });
+      return;
+    }
+    if (!this.#full()) return;
+    const bundles = sql
+      .exec(`SELECT hash, record FROM bundles`)
+      .toArray()
+      .map((r) => {
+        const record = JSON.parse(r.record as string) as Deployed;
+        return { hash: r.hash as string, release: releaseOf(record), minimumBuild: record.minimumBuild };
+      })
+      .sort((a, b) => compareReleases(a.release, b.release));
+    const old = bundles.slice(0, Math.max(0, bundles.length - BUNDLES_KEPT_NEWEST)).filter((b) => !inUse.has(b.hash));
+    const go = old.slice(0, Math.max(0, bundles.length - BUNDLES_AFTER_PRUNE));
+    for (const b of go) {
+      this.#raiseServerFloor(b.minimumBuild);
+      await this.env.BUNDLES.delete(bundleObject(did, b.hash));
+      sql.exec(`DELETE FROM chunks WHERE hash = ?`, b.hash);
+      sql.exec(`DELETE FROM bundles WHERE hash = ?`, b.hash);
+    }
+    if (go.length) log("bundles-pruned", { app: did, n: go.length, builds: go.map((b) => releaseLabel(b.release)) });
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const did = url.searchParams.get("did") ?? "";
+    // A bundle whole (/put, ?publish for the store), or in parts (/parts: its first bytes start an upload, ?hash ends one); with
+    // ?publish, into the App Store's feed too.
+    if (request.method === "POST" && (url.pathname === "/put" || url.pathname === "/parts")) {
+      const publish = url.searchParams.has("publish");
+      const hash = url.searchParams.get("hash");
+      const parts = url.pathname === "/parts";
+      const body = parts && hash ? undefined : await readRequestCapped(request, parts ? MAX_HEAD : BUNDLE_MAX_BYTES);
+      if (body === undefined && !(parts && hash)) return fail("too-big", parts ? "Send only the bundle's first bytes: its integrity block." : "The bundle is over 32 MB: send it in parts.", 413);
+      const q = url.searchParams;
+      let signature: Uint8Array | undefined;
+      try {
+        signature = fromBase64(q.get("sig") ?? "");
+      } catch {
+        /* no proof */
+      }
+      const proof = signature?.length ? { at: Number(q.get("at")), signature } : undefined;
+      // Into the App Store, the sender holds a key the DID lists now (partsProof over the bundle's size and hash, within PROOF_MS).
+      const proven = async (size: number, hash: string) => {
+        if (!proof || Math.abs(Date.now() - proof.at) > PROOF_MS) return false;
+        for (const text of partsProofs(did, size, hash, proof.at)) {
+          if (await signedByDid(did, text, proof.signature, didFetcher(this.env, this.ctx.exports))) return true;
+        }
+        return false;
+      };
+      // A bundle sent whole: its hash as its signed list names it (no list: the put refuses it anyway).
+      const wholeHash = async (bytes: Uint8Array) => {
+        try {
+          return hex((await wholeHead(bytes)).list.wbn);
+        } catch {
+          return "";
+        }
+      };
+      try {
+        if (parts && !hash) return json(await this.beginParts(body!, Number(q.get("size")), did, publish ? "" : (q.get("by") ?? ""), proof));
+        let record: Deployed;
+        if (parts) {
+          const etags = (await jsonBody(request)) as unknown;
+          if (!HASH.test(hash!) || !Array.isArray(etags) || etags.some((e) => typeof e !== "string")) return fail("bad-request", "Send the parts' etags, in order.", 400);
+          record = await this.putParts(did, hash!, q.get("upload") ?? undefined, etags as string[], { frontendOnly: publish, list: publish, proven: () => proven(Number(q.get("size")), hash!), by: publish ? "" : (q.get("by") ?? "") });
+        } else {
+          if (publish && !(await proven(body!.length, await wholeHash(body!)))) return fail("no-proof", "Sign the upload with the app's key, now (pnpm app publish does).", 403);
+          record = await this.put(body!, did, { frontendOnly: publish, list: publish });
+        }
+        if (publish) return json(this.#list(record, did));
+        return json({ hash: record.bundleHash, version: record.version, build: record.build });
+      } catch (e) {
+        if (e instanceof DeployError) return fail(e.code, e.message, e.status);
+        return fail("deploy", e instanceof Error ? e.message : String(e), 400);
+      }
+    }
+    return fail("not-found", "Not found", 404);
+  }
+
+  /** Records a new LiveWorker's owner; false over the per-user quota. */
+  claimLiveWorker(className: string, name: string, owner: string): boolean {
+    const sql = this.ctx.storage.sql;
+    const held = sql.exec(`SELECT owner FROM rooms WHERE class = ? AND name = ?`, className, name).toArray()[0];
+    if (held) return held.owner === owner;
+    const n = sql.exec(`SELECT count(*) AS n FROM rooms WHERE owner = ? AND deleted IS NULL`, owner).one().n as number;
+    if (n >= LIMITS.liveWorkersPerUser) return false;
+    sql.exec(`INSERT INTO rooms (class, name, owner, updated) VALUES (?, ?, ?, ?)`, className, name, owner, Date.now());
+    return true;
+  }
+}

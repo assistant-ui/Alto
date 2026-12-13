@@ -4,6 +4,12 @@ name: Worker key
 
 on:
   workflow_dispatch:
+    inputs:
+      job:
+        description: Which keys to rotate
+        type: choice
+        options: [all, rotate, rotate-cloud]
+        default: all
   schedule:
     - cron: "41 4 1 * *"
 
@@ -18,6 +24,8 @@ concurrency:
 
 jobs:
   rotate:
+    # The schedule has no inputs: it rotates both.
+    if: ${{ inputs.job == '' || inputs.job == 'all' || inputs.job == 'rotate' }}
     runs-on: ubuntu-latest
     # accounts accepts the key only from this workflow in this environment.
     environment: production
@@ -37,6 +45,7 @@ jobs:
           WRANGLER_SEND_METRICS: "false"
 
   rotate-cloud:
+    if: ${{ inputs.job == '' || inputs.job == 'all' || inputs.job == 'rotate-cloud' }}
     runs-on: ubuntu-latest
     # accounts accepts the key only from this repository in this environment (its appos-cloud rule).
     environment: production

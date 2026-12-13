@@ -5,12 +5,6 @@
 //
 // Every change hashes what it needs first and then reads and writes the grant with no await in between, so two
 // requests on the same Durable Object never interleave inside one (the runtime runs synchronous code to completion).
-//
-// A grant can also come from the person's workspace: one linked here before attaching files to workspace agents went
-// (`workspace`, that workspace grant's id), with no code and no refresh token. No new one is made. No token is ever
-// issued for it; only the workspace's own forward, which names the workspace grant, may use it (check), and it ends on
-// detach, on revoke (the workspace or the Share sheet) or when the person loses their role. The same class
-// keeps the workspace's own grants, in the person's Workspace.
 import { timingSafeEqual } from "./b64";
 import type { Role } from "../dashboard/src/lib/live-workers/model";
 import { OAUTH, grantVia, capRole, newGrantId, newSecret, sha256B64, type ClientKind, type Via } from "./oauth";
@@ -46,18 +40,10 @@ export interface AgentGrant {
    * (OAuth 2.1 §4.3.1). At most OAUTH.spentRefresh (the oldest go; a client refreshing hourly keeps 30 days).
    */
   spent?: { hash: string; until: number }[];
-  /**
-   * Linked from the person's workspace: the id of the workspace grant whose agent reaches this file through
-   * <handle>/mcp. Such a grant has no code and no refresh token, and is usable only through that workspace grant.
-   */
-  workspace?: string;
 }
 
 /** What a client may see of a grant, and the Share sheet shows: no secrets. */
-export type AgentView = Pick<AgentGrant, "id" | "user" | "client" | "name" | "kind" | "via" | "role" | "resource" | "device" | "at" | "used"> & {
-  /** It reaches the file through its person's workspace. */
-  workspace?: true;
-};
+export type AgentView = Pick<AgentGrant, "id" | "user" | "client" | "name" | "kind" | "via" | "role" | "resource" | "device" | "at" | "used">;
 
 export interface Kv {
   get<T>(key: string): T | undefined;
@@ -108,12 +94,8 @@ export class AgentGrants {
     this.kv.put(PREFIX + g.id, g);
   }
 
-  /**
-   * A grant whose code was redeemed and whose refresh token can still live. A
-   * workspace's linked grant lives until it is revoked.
-   */
+  /** A grant whose code was redeemed and whose refresh token can still live, or whose code can still be redeemed. */
   #live(g: AgentGrant): boolean {
-    if (g.workspace !== undefined) return true;
     const t = Date.now();
     if (g.codeUsed === undefined) return g.code !== undefined && g.code.expiresAt > t;
     return g.refresh !== undefined && g.refresh.expiresAt > t;
@@ -122,7 +104,7 @@ export class AgentGrants {
   /** Every live grant, as the Share sheet shows them. */
   list(): AgentView[] {
     return this.#all()
-      .filter((g) => (g.codeUsed !== undefined || g.workspace !== undefined) && this.#live(g))
+      .filter((g) => g.codeUsed !== undefined && this.#live(g))
       .sort((a, b) => a.at - b.at)
       .map(view);
   }
@@ -192,6 +174,14 @@ export class AgentGrants {
     return { grant: next, role: capRole(g.role, role), refresh };
   }
 
+  /** Whose grant `id` is, for its current refresh token `secret` and its `client`; it changes nothing. */
+  async userOf(id: string, secret: string, client: string): Promise<string | undefined> {
+    const hash = await sha256B64(secret);
+    const g = this.get(id);
+    if (!g?.refresh || g.client !== client || g.refresh.expiresAt <= Date.now() || !timingSafeEqual(g.refresh.hash, hash)) return undefined;
+    return g.user;
+  }
+
   /** The refresh_token grant: rotates the refresh token. Any one rotated out, presented again, revokes the grant. */
   async refresh(input: { grant: string; secret: string; client: string; resource?: string; roleOf: (user: string) => Role | null }): Promise<{ grant: AgentGrant; role: Role; refresh: string } | Refusal> {
     const hash = await sha256B64(input.secret);
@@ -224,14 +214,11 @@ export class AgentGrants {
 
   /**
    * Whether a token of grant `id` may be used now by `user` through `client` for `resource` (its aud): the grant is
-   * redeemed, still lives, and is that person's, that client's, for that resource. `workspace`: the request is the
-   * workspace's forward for that workspace grant, and only a grant linked from it passes; without it, a linked grant
-   * never does. Notes the use (at most once a minute).
+   * redeemed, still lives, and is that person's, that client's, for that resource. Notes the use (at most once a minute).
    */
-  check(id: string, user: string, client: string, resource: string, workspace?: string): AgentGrant | undefined {
+  check(id: string, user: string, client: string, resource: string): AgentGrant | undefined {
     const g = this.get(id);
-    if (!g || g.user !== user || g.client !== client || g.resource !== resource || !this.#live(g)) return undefined;
-    if (g.workspace !== workspace || (workspace === undefined && g.codeUsed === undefined)) return undefined;
+    if (!g || g.user !== user || g.client !== client || g.resource !== resource || g.codeUsed === undefined || !this.#live(g)) return undefined;
     if ((g.used ?? 0) < Date.now() - 60_000) this.#put({ ...g, used: Date.now() });
     return g;
   }
@@ -284,6 +271,5 @@ function view(g: AgentGrant): AgentView {
     ...(g.device !== undefined ? { device: g.device } : {}),
     at: g.at,
     ...(g.used !== undefined ? { used: g.used } : {}),
-    ...(g.workspace !== undefined ? { workspace: true as const } : {}),
   };
 }

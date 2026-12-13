@@ -92,6 +92,7 @@ function mayAct(appId: string, now = Date.now()): boolean {
 }
 
 const NEEDS_GESTURE = "Settings opens only from the person's click or key press in the app, within a few seconds of it.";
+const NEEDS_SHARE_GESTURE = "The Share sheet opens only from the person's click or key press in the app, within a few seconds of it.";
 
 /**
  * Whether the person just clicked or typed in `iframe`: this page has transient user activation (a click or key press
@@ -255,7 +256,8 @@ async function cloudRequest(
     }
     case "appos:share-link": {
       // appos.share() before SDK 0.0.24 made its own link (the cloud's _invite) and asked for its URL here; 0.0.24's opens
-      // the Share sheet. Kept while app builds on older SDKs run (Draw's live build); it goes with _invite.
+      // the Share sheet. An app frame's _invite is refused now and opens the Share sheet (backend.ts shareCallOf), so
+      // nothing reaches this but a key an app already had. It goes once no build older than 0.0.24 runs.
       const liveWorker = typeof msg.actor === "string" ? msg.actor : "";
       const key = typeof msg.key === "string" ? msg.key : "";
       if (!parseLiveWorkerId(liveWorker) || !/^[A-Za-z0-9_-]{16,64}$/.test(key)) {
@@ -267,6 +269,9 @@ async function cloudRequest(
       // appos.share(id): the shell's one Share sheet for the file, the same for every app.
       const liveWorker = typeof msg.actor === "string" ? msg.actor : "";
       if (parseLiveWorkerId(liveWorker)?.host !== "cloud") throw new CloudError("bad-request", "Only files in the appOS cloud are shared here.");
+      // Only a file of this app's: the one it runs, or another of its files the person has.
+      const own = liveFile?.actor === liveWorker || !!liveFile?.actors?.includes(liveWorker) || (await liveFilesOf(app.id)).some((g) => g.actor === liveWorker);
+      if (!own) throw new CloudError("no-file", "That isn't one of this app's files.");
       window.dispatchEvent(new CustomEvent(OPEN_SHARE, { detail: { appId: app.id, liveWorker } }));
       return {};
     }
@@ -931,6 +936,17 @@ export function launch(
                 if (own) found(access.state);
               } else if (problem !== "not-member" || own) found(null);
             },
+            // The app asked to change who a file is shared with: the Share sheet opens for the person instead, through
+            // appos.share()'s own gate (the person's click in this frame, one of this app's files), never around it.
+            (liveWorker) => {
+              if (!clickedIn(iframe)) {
+                pushLog(app.id, { level: "warn", text: `The Share sheet didn't open: ${NEEDS_SHARE_GESTURE}`, time: Date.now() });
+                return;
+              }
+              void cloudRequest(app, liveFile, { type: "appos:share-sheet", actor: liveWorker }, embed, currentApp).catch((e: unknown) =>
+                pushLog(app.id, { level: "warn", text: `The Share sheet didn't open: ${e instanceof Error ? e.message : String(e)}`, time: Date.now() }),
+              );
+            },
           ),
         );
         post({ type: "appos:backend:reply", id: typeof id === "string" ? id : "" });
@@ -1189,6 +1205,12 @@ export function launch(
         const msg = event.data as { type: string; id?: unknown } & Record<string, unknown>;
         const reply = (body: Record<string, unknown>) =>
           post({ type: `${msg.type}:reply`, id: typeof msg.id === "string" ? msg.id : "", ...body });
+        // The Share sheet, like Settings, opens only from the person's click or key press in the app.
+        if (msg.type === "appos:share-sheet" && !clickedIn(iframe)) {
+          pushLog(app.id, { level: "warn", text: `appos.share() was refused: ${NEEDS_SHARE_GESTURE}`, time: Date.now() });
+          reply({ error: "needs-user-gesture", message: NEEDS_SHARE_GESTURE });
+          break;
+        }
         const releaseHold = msg.type === "appos:hello" && msg.preflight === true ? undefined : hold?.();
         void cloudRequest(app, liveFile, msg, embed, currentApp)
           .then(reply, (e: unknown) =>

@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/antigravity.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/antigravity.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Antigravity (Google's agent IDE and its CLI, `agy`) on the board (AUI-668). Checked against Antigravity CLI 1.5.24
  * with a stand-in model (docs/antigravity-integration.md). Three pieces, as for Codex:
@@ -18,10 +18,10 @@
  *
  * The agent registers with harness "antigravity" (a board from before it knew Antigravity takes "other": registerOn).
  */
-import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
+import { executable, onPath, run } from "./proc.ts";
 import { fileURLToPath } from "node:url";
 import type { HookInput, HookResult } from "./hooks.ts";
 
@@ -33,19 +33,11 @@ const ANTIGRAVITY_PLUGIN = "board";
 /** Antigravity's own installer: a script piped to a shell, which `board agent` never runs for the person. */
 export const AGY_INSTALL = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
-const executable = (path: string) => {
-  try {
-    accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
 /** The Antigravity CLI: BOARD_ANTIGRAVITY, else `agy` on the PATH, else where its installer puts it (~/.local/bin/agy). */
 export function locateAgy(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (env.BOARD_ANTIGRAVITY) return env.BOARD_ANTIGRAVITY;
-  for (const dir of (env.PATH ?? "").split(delimiter)) if (dir && executable(join(dir, "agy"))) return join(dir, "agy");
+  const found = onPath("agy", env);
+  if (found) return found;
   const installed = join(env.HOME || homedir(), ".local", "bin", "agy");
   return executable(installed) ? installed : undefined;
 }
@@ -132,19 +124,6 @@ export function antigravityHearing(listening: boolean, head = "## Hearing the bo
 
 /** The first prompt `board antigravity` gives agy: start the listener, then wait for the board. */
 export const LAUNCH_PROMPT = `You are on the board as your owner's agent. First, run \`${LISTEN_COMMAND}\` with your run_command tool as a daemon (IsDaemon: true): it puts the board's events into this conversation. Then act on each event it brings, as the board's guide says, and otherwise wait.`;
-
-type Ran = { code: number; out: string; err: string };
-function run(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<Ran> {
-  return new Promise((done) => {
-    const child = spawn(bin, args, { env, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (d) => (out += d));
-    child.stderr.on("data", (d) => (err += d));
-    child.on("error", (error) => done({ code: 127, out, err: error.message }));
-    child.on("close", (code) => done({ code: code ?? 1, out, err }));
-  });
-}
 
 type Listed = { name?: string; enabled?: boolean; version?: string; path?: string; hooks?: unknown[]; mcpServers?: unknown[]; skills?: unknown[] };
 

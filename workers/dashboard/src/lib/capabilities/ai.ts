@@ -14,7 +14,7 @@ import { loadAiSettings } from "./settings";
 import { loadAccount } from "../cloud";
 import { cloudModel } from "../ai-account";
 import { addLocalSpend, limitOf, localSpent } from "../ai-budget";
-import { callMeter, claudeModel, DEFAULT_MODEL, holdSpend, limitMicros, overLimitMessage, withCost } from "../ai-spend";
+import { callMeter, claudeModel, DEFAULT_MODEL, fitOutput, holdSpend, limitMicros, overLimitMessage, withCost } from "../ai-spend";
 // The same option rules as every @assistant-ui/appos-host shell.
 import { plainAiError, plainPart, portSender, sanitizeAiOptions, withRefusalFallback } from "../ai-call";
 
@@ -81,7 +81,7 @@ async function modelFor(
   const held = holdSpend(did, spent, limitMicros(limit), meter.costOf(id));
   if (!held) throw new CapabilityError("over-limit", overLimitMessage(limit));
   const { release } = held;
-  options.maxOutputTokens = held.maxOutputTokens;
+  fitOutput(options, id, held.maxOutputTokens);
   withRefusalFallback(options, id);
   let ended = false;
   return {

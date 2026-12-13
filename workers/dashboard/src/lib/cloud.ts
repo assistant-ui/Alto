@@ -564,7 +564,8 @@ export interface Invite {
   id: string;
   role: "editor" | "viewer";
   by: string;
-  byName?: string;
+  /** The sender's handle, their verified account. */
+  byHandle?: string;
   title?: string;
   at: number;
   expiresAt: number;

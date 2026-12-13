@@ -29,6 +29,7 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { alive as isAlive } from "./proc.ts";
 import { gunzipSync } from "node:zlib";
 import { isLoopback } from "./auth.ts";
 import { configDir, readJson, writeJson } from "./config.ts";
@@ -152,15 +153,7 @@ async function offerOf(site: string, fetcher: typeof fetch): Promise<Offer | str
 
 // ── One at a time ──
 
-const alive = (pid: unknown) => {
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
+const alive = (pid: unknown) => typeof pid === "number" && Number.isInteger(pid) && pid > 0 && isAlive(pid);
 
 /**
  * Takes the update lock: its release, or undefined while another process holds it (one that died gives it up). A lock

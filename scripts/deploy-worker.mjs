@@ -17,6 +17,9 @@
 // hash too (a rollback can leave them apart). Else, and for one with assets, `wrangler versions upload --no-bundle`,
 // which sends the bindings from the config. Otherwise, or if the upload fails, the promote is a plain
 // `wrangler deploy`, which uploads and goes live in one.
+//
+// A config change always deploys whole (wrangler deploy): that is what sets what no version carries, such as the cron
+// triggers. A promote over the API only follows a version whose config is the live one's, so it never needs to.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

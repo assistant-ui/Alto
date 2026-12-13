@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/address.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/address.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A board by its file's address (AUI-432). appOS gives every file one: its owner's handle, its folders and its name on
  * the host's origin, `https://appos.assistant-ui.workers.dev/simon/Work/Team.board` (the extension is optional; appOS
@@ -11,7 +11,7 @@
  * the address, and the CLI prints a board by its prefix and name.
  */
 import { Usage } from "./args.ts";
-import { BOARD_APP, SignedOut, deviceToken } from "./auth.ts";
+import { BOARD_APP, SignedOut, deviceHeaders } from "./auth.ts";
 import { boards, saveBoards } from "./config.ts";
 
 // An address must name one of the Board's files.
@@ -59,8 +59,10 @@ export async function resolveAddress(url: URL): Promise<string> {
   const path = addressOf(url);
   if (!path) throw new Usage(NO_BOARD_THERE);
   const host = url.origin;
-  const response = await fetch(`${host}/api/cloud/cli/path?p=${encodeURIComponent(path)}`, {
-    headers: { authorization: `Bearer ${await deviceToken(host)}`, accept: "application/json" },
+  // The sign-in's headers for this one request: a DPoP proof with them where the login is bound to a key.
+  const to = `${host}/api/cloud/cli/path?p=${encodeURIComponent(path)}`;
+  const response = await fetch(to, {
+    headers: { ...(await deviceHeaders(host, "GET", to)), accept: "application/json" },
   });
   if (response.status === 401) throw new SignedOut(host, `${host} refused your sign-in. Run: board login ${host}`);
   if (response.status === 404) throw new Usage(NO_BOARD_THERE);

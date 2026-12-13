@@ -443,8 +443,8 @@ export async function wholeHead(swbn: Uint8Array): Promise<RangeHead> {
 }
 
 /** Reads the head with as few reads as it takes: HEAD_READ bytes, then more if the block is bigger. */
-export async function readHead(source: RangeSource): Promise<RangeHead> {
-  let want = HEAD_READ;
+export async function readHead(source: RangeSource, first = HEAD_READ): Promise<RangeHead> {
+  let want = first;
   // A complete small bundle handed over by the parent can be shorter than HEAD_READ. Do not seek past EOF.
   const seed = source instanceof KeptSource && source.parts.find((p) => p.start === 0);
   if (seed && seed.bytes.length < want) {
@@ -467,6 +467,86 @@ export function verifyHead(head: RangeHead): Promise<string[]> {
 }
 
 // --- Serving checked bytes
+
+/**
+ * Files of a bundle in one request (AUI-913), from a host that answers it: the store's
+ * /api/cloud/bundles/<DID>/<hash>/files?at=<offset>,<offset>,…, which a Worker answers compressed. The files' bytes,
+ * in the order asked, back to back; the offsets are the files' in the bundle's signed list. Trusted no more than a
+ * range read: each file is checked against the list before it is used.
+ */
+export type BatchRead = (entries: FileEntry[]) => Promise<Uint8Array[]>;
+
+/** Most files in one batch request, and most bytes. */
+export const BATCH_FILES = 256;
+export const BATCH_BYTES = 16 * 1024 * 1024;
+
+/** A BatchRead from the batch URL of a bundle (`url`, then ?at=), in requests of BATCH_FILES and BATCH_BYTES at most. */
+export function batchRead(url: string, fetcher: typeof fetch = (input, init) => fetch(input, init)): BatchRead {
+  return async (entries) => {
+    const groups: FileEntry[][] = [];
+    let bytes = Infinity;
+    for (const e of entries) {
+      if (e.length > BATCH_BYTES) throw new BundleRangeError(`${e.path} is too big for one request.`, "fetch");
+      if (bytes + e.length > BATCH_BYTES || groups.at(-1)!.length >= BATCH_FILES) {
+        groups.push([]);
+        bytes = 0;
+      }
+      groups.at(-1)!.push(e);
+      bytes += e.length;
+    }
+    const out = await Promise.all(
+      groups.map(async (group) => {
+        const res = await fetcher(`${url}?at=${group.map((e) => e.offset).join(",")}`, { credentials: "omit", referrerPolicy: "no-referrer" });
+        if (!res.ok) throw new BundleRangeError(`${url} answered ${res.status}.`, "fetch");
+        const body = new Uint8Array(await res.arrayBuffer());
+        let at = 0;
+        const files = group.map((e) => body.subarray(at, (at += e.length)));
+        if (at !== body.length) throw new BundleRangeError(`${url} answered ${body.length} bytes, not ${at}.`, "fetch");
+        return files;
+      }),
+    );
+    return out.flat();
+  };
+}
+
+/**
+ * The host's side of BatchRead: the files at `at` (offsets, as asked) of the bundle `source` holds, each checked
+ * against its signed list, read in as few ranges as their places allow. Undefined when `at` names no file of it, more
+ * than BATCH_FILES, more than BATCH_BYTES or a chunked one.
+ */
+export async function batchFiles(source: RangeSource, head: RangeHead, at: string): Promise<Uint8Array | undefined> {
+  const byOffset = new Map([...head.list.files.values()].filter((e) => !e.table).map((e) => [e.offset, e]));
+  const parts = at.split(",");
+  if (!at || parts.length > BATCH_FILES) return undefined;
+  const entries: FileEntry[] = [];
+  let total = 0;
+  for (const p of parts) {
+    const e = /^\d{1,15}$/.test(p) ? byOffset.get(Number(p)) : undefined;
+    if (!e) return undefined;
+    entries.push(e);
+    total += e.length;
+  }
+  if (total > BATCH_BYTES) return undefined;
+  const kept = new KeptSource(source);
+  const base = head.block.length;
+  const sorted = [...new Set(entries)].sort((a, b) => a.offset - b.offset);
+  const spans: FileEntry[][] = [];
+  for (const e of sorted) {
+    const last = spans.at(-1)?.at(-1);
+    if (last && e.offset - (last.offset + last.length) <= PREFETCH_GAP) spans.at(-1)!.push(e);
+    else spans.push([e]);
+  }
+  await Promise.all(spans.map((s) => kept.read(base + s[0]!.offset, base + Math.max(...s.map((e) => e.offset + e.length)))));
+  const out = new Uint8Array(total);
+  let o = 0;
+  for (const e of entries) {
+    const body = await kept.read(base + e.offset, base + e.offset + e.length);
+    if (body.length !== e.length || !equal(await sha256(body), e.sha256)) throw new BundleRangeError(`${e.path} does not match the bundle's signed file list.`, "mismatch");
+    out.set(body, o);
+    o += e.length;
+  }
+  return out;
+}
 
 /** Where checked bytes are kept between reads (the service worker's Cache Storage). */
 export interface ByteCache {
@@ -508,8 +588,29 @@ export function parseRangeHeader(value: string | null, size: number): ByteRange 
   return { start, end };
 }
 
-/** What a bundle's cached bytes are filed under: its hash. */
-export const bundleKey = (head: RangeHead): string => hex(head.list.wbn).slice(0, 32);
+/**
+ * Where checked bytes are kept (ByteCache): by their hash, not by build, so a new build reads only the files whose
+ * hash its device hasn't kept, and builds that share a file keep one copy. Every hit is checked against the signed
+ * list again before it is used, as any read is.
+ */
+export const fileKey = (e: FileEntry) => `f/${hex(e.sha256)}`;
+const tableKey = (e: FileEntry) => `t/${hex(e.table!.sha256)}`;
+/** Chunk `i` of a big file: the file's hash fixes every chunk's bytes. */
+const chunkKey = (e: FileEntry, i: number) => `c/${hex(e.sha256)}/${i}`;
+
+/** The cache keys a build's files are kept under (fileKey, tableKey, chunkKey): what keeping only it keeps. */
+export function cacheKeys(head: RangeHead): { exact: Set<string>; prefixes: Set<string> } {
+  const exact = new Set<string>();
+  const prefixes = new Set<string>();
+  for (const e of head.list.files.values()) {
+    exact.add(fileKey(e));
+    if (e.table) {
+      exact.add(tableKey(e));
+      prefixes.add(`c/${hex(e.sha256)}/`);
+    }
+  }
+  return { exact, prefixes };
+}
 
 /** How many chunks a stream reads beyond the one it is sending. */
 const READ_AHEAD = 4;
@@ -590,11 +691,14 @@ export class RangeBundle {
   readonly source: RangeSource;
   readonly head: RangeHead;
   readonly cache?: ByteCache;
+  /** Where the host answers one: files this bundle lacks, read in one request (BatchRead). */
+  readonly batch?: BatchRead;
 
-  constructor(source: RangeSource, head: RangeHead, cache?: ByteCache) {
+  constructor(source: RangeSource, head: RangeHead, cache?: ByteCache, batch?: BatchRead) {
     this.source = source;
     this.head = head;
     this.cache = cache;
+    this.batch = batch;
   }
 
   /**
@@ -604,13 +708,15 @@ export class RangeBundle {
    * other read and kept (in the cache, and here) for the reads that follow.
    * So a first open costs about one round trip, not one per file.
    */
-  async prefetch({ want, maxBytes = PREFETCH_BYTES, required, skipCachePut }: {
+  async prefetch({ want, maxBytes = PREFETCH_BYTES, required, skipCachePut, fromCache = true }: {
     want?: (e: FileEntry) => boolean;
     maxBytes?: number;
     /** A queued update must be usable before it replaces the installed build. */
     required?: boolean;
     /** Keep verified files in `#memo` without awaiting Cache Storage writes (when handing spans to the service worker). */
     skipCachePut?: boolean;
+    /** Skip files the cache holds already (default). False reads them too, as one span with the files around them. */
+    fromCache?: boolean;
   } = {}): Promise<void> {
     const { startupEnd } = this.head.list;
     want ??= (e) => !e.table && (startupEnd === undefined || e.offset + e.length <= startupEnd);
@@ -628,11 +734,11 @@ export class RangeBundle {
     }
     if (startupEnd === undefined) picked.sort((a, b) => a.offset - b.offset);
     // Skip files already verified in cache (e.g. when a bundle moved URLs or a previous boot was cut off).
-    const missing = this.cache
+    const missing = this.cache && fromCache
       ? (
           await Promise.all(
             picked.map(async (e) => {
-              const cached = await this.cache!.get(`${this.key}/f/${e.offset}`).catch(() => undefined);
+              const cached = await this.cache!.get(fileKey(e)).catch(() => undefined);
               if (cached && cached.length === e.length && equal(await sha256(cached), e.sha256)) {
                 this.#remember(e.offset, cached);
                 return undefined;
@@ -642,6 +748,23 @@ export class RangeBundle {
           )
         ).filter((e): e is FileEntry => e !== undefined)
       : picked;
+    const take = async (e: FileEntry, body: Uint8Array) => {
+      // Optional prefetch leaves a mismatch for the file's own read, which reports it.
+      if (body.length !== e.length || !equal(await sha256(body), e.sha256)) {
+        if (required) throw new BundleRangeError(`${e.path} does not match the bundle's signed file list.`, "mismatch");
+        return;
+      }
+      this.#remember(e.offset, body);
+      if (!skipCachePut) await this.cache?.put(fileKey(e), body).catch(() => {});
+    };
+    // The files missing here in one compressed request, where the host answers one (BatchRead); else by range.
+    if (this.batch && missing.length) {
+      const bodies = await this.batch(missing).catch(() => undefined);
+      if (bodies) {
+        await Promise.all(missing.map((e, i) => take(e, bodies[i]!)));
+        return;
+      }
+    }
     const spans: FileEntry[][] = [];
     for (const e of missing) {
       const last = spans.at(-1)?.at(-1);
@@ -654,25 +777,9 @@ export class RangeBundle {
         const start = span[0].offset;
         const end = Math.max(...span.map((e) => e.offset + e.length));
         const bytes = await this.source.read(base + start, base + end);
-        await Promise.all(
-          span.map(async (e) => {
-            const body = bytes.slice(e.offset - start, e.offset - start + e.length);
-            // Optional prefetch leaves a mismatch for the file's own read, which reports it.
-            if (body.length !== e.length || !equal(await sha256(body), e.sha256)) {
-              if (required) throw new BundleRangeError(`${e.path} does not match the bundle's signed file list.`, "mismatch");
-              return;
-            }
-            this.#remember(e.offset, body);
-            if (!skipCachePut) await this.cache?.put(`${this.key}/f/${e.offset}`, body).catch(() => {});
-          }),
-        );
+        await Promise.all(span.map((e) => take(e, bytes.slice(e.offset - start, e.offset - start + e.length))));
       }),
     );
-  }
-
-  /** The cache key prefix: the bundle's hash. */
-  get key(): string {
-    return bundleKey(this.head);
   }
 
   #base() {
@@ -689,7 +796,7 @@ export class RangeBundle {
     return undefined;
   }
 
-  #checked(key: string, start: number, end: number, hash: Uint8Array, what: string, waitUntil?: WaitUntil): Promise<Uint8Array> {
+  #checked(key: string, start: number, end: number, hash: Uint8Array, what: string, waitUntil?: WaitUntil, entry?: FileEntry): Promise<Uint8Array> {
     const existing = this.#inflight.get(key);
     if (existing) return existing;
     let run: Promise<Uint8Array> | undefined;
@@ -700,7 +807,9 @@ export class RangeBundle {
       const cached = warm ? undefined : await this.cache?.get(key).catch(() => undefined);
       if (cached && equal(await sha256(cached), hash)) return cached;
       const base = this.#base();
-      const bytes = await this.source.read(base + start, base + end);
+      // A whole file comes compressed where the host answers BatchRead; by range where it doesn't, or failed.
+      const batched = entry && this.batch ? (await this.batch([entry]).catch(() => undefined))?.[0] : undefined;
+      const bytes = batched ?? (await this.source.read(base + start, base + end));
       if (bytes.length !== end - start || !equal(await sha256(bytes), hash)) {
         throw new BundleRangeError(`${what} does not match the bundle's signed file list. The bundle at its URL may have changed or been tampered with.`, "mismatch");
       }
@@ -721,7 +830,7 @@ export class RangeBundle {
   async file(entry: FileEntry, waitUntil?: WaitUntil): Promise<Uint8Array> {
     const memo = this.#memo.get(entry.offset);
     if (memo) return memo;
-    const bytes = await this.#checked(`${this.key}/f/${entry.offset}`, entry.offset, entry.offset + entry.length, entry.sha256, entry.path, waitUntil);
+    const bytes = await this.#checked(fileKey(entry), entry.offset, entry.offset + entry.length, entry.sha256, entry.path, waitUntil, entry);
     this.#remember(entry.offset, bytes);
     return bytes;
   }
@@ -729,14 +838,14 @@ export class RangeBundle {
   /** A big file's chunk hashes, from its checked table. */
   async table(entry: FileEntry, waitUntil?: WaitUntil): Promise<Uint8Array> {
     const t = entry.table!;
-    return this.#checked(`${this.key}/t/${t.offset}`, t.offset, t.offset + t.length, t.sha256, `The chunk table of ${entry.path}`, waitUntil);
+    return this.#checked(tableKey(entry), t.offset, t.offset + t.length, t.sha256, `The chunk table of ${entry.path}`, waitUntil);
   }
 
   /** Chunk `i` of a big file, checked against its table. */
   chunk(entry: FileEntry, table: Uint8Array, i: number, waitUntil?: WaitUntil): Promise<Uint8Array> {
     const start = entry.offset + i * CHUNK_SIZE;
     const end = Math.min(entry.offset + entry.length, start + CHUNK_SIZE);
-    return this.#checked(`${this.key}/c/${entry.offset}/${i}`, start, end, table.subarray(i * 32, i * 32 + 32), `${entry.path} (chunk ${i})`, waitUntil);
+    return this.#checked(chunkKey(entry, i), start, end, table.subarray(i * 32, i * 32 + 32), `${entry.path} (chunk ${i})`, waitUntil);
   }
 
   /**
@@ -802,7 +911,7 @@ export class RangeBundle {
     const { startupEnd } = this.head.list;
     const base = this.#base();
     const seen = new Set<number>();
-    const toWrite: [number, Uint8Array][] = [];
+    const toWrite: [FileEntry, Uint8Array][] = [];
     const entries = [...this.head.list.files.values()].filter((e) => {
       if (e.table || (startupEnd !== undefined && e.offset + e.length > startupEnd) || seen.has(e.offset) || this.#memo.has(e.offset)) return false;
       seen.add(e.offset);
@@ -814,19 +923,19 @@ export class RangeBundle {
           const empty = new Uint8Array(0);
           if (equal(await sha256(empty), e.sha256)) {
             this.#remember(e.offset, empty);
-            toWrite.push([e.offset, empty]);
+            toWrite.push([e, empty]);
           }
           return;
         }
         const body = await kept.read(base + e.offset, base + e.offset + e.length).catch(() => undefined);
         if (!body || body.length !== e.length || !equal(await sha256(body), e.sha256)) return;
         this.#remember(e.offset, body);
-        toWrite.push([e.offset, body]);
+        toWrite.push([e, body]);
       }),
     );
     return async () => {
       if (!this.cache || !toWrite.length) return;
-      await Promise.all(toWrite.map(([offset, bytes]) => this.cache!.put(`${this.key}/f/${offset}`, bytes).catch(() => {})));
+      await Promise.all(toWrite.map(([e, bytes]) => this.cache!.put(fileKey(e), bytes).catch(() => {})));
     };
   }
 
@@ -855,7 +964,7 @@ export class RangeBundle {
       seen.add(e.offset);
       total += e.length;
       if (this.#memo.has(e.offset)) continue;
-      const key = `${this.key}/f/${e.offset}`;
+      const key = fileKey(e);
       if (this.#inflight.has(key) || this.#cacheWarm.has(key)) continue;
       let run: Promise<Uint8Array | undefined> | undefined;
       run = (async () => {
@@ -876,7 +985,13 @@ export class RangeBundle {
 
   /** Restore checked startup files when an approved key change cleared the cache they came from. */
   async storePrefetched(cache: ByteCache): Promise<void> {
-    await Promise.all(Array.from(this.#memo, ([offset, bytes]) => cache.put(`${this.key}/f/${offset}`, bytes).catch(() => {})));
+    const byOffset = new Map([...this.head.list.files.values()].map((e) => [e.offset, e]));
+    await Promise.all(
+      Array.from(this.#memo, ([offset, bytes]) => {
+        const e = byOffset.get(offset);
+        return e ? cache.put(fileKey(e), bytes).catch(() => {}) : undefined;
+      }),
+    );
   }
 
   /**
@@ -899,7 +1014,7 @@ export class RangeBundle {
           if (tableBytes.length !== t.length || !equal(await sha256(tableBytes), t.sha256)) {
             throw new BundleRangeError(`The chunk table of ${e.path} does not match the bundle's signed file list.`, "mismatch");
           }
-          await cache.put(`${this.key}/t/${t.offset}`, tableBytes);
+          await cache.put(tableKey(e), tableBytes);
           const count = Math.ceil(e.length / CHUNK_SIZE);
           for (let i = 0; i < count; i++) {
             const start = e.offset + i * CHUNK_SIZE;
@@ -908,7 +1023,7 @@ export class RangeBundle {
             if (chunk.length !== end - start || !equal(await sha256(chunk), tableBytes.subarray(i * 32, i * 32 + 32))) {
               throw new BundleRangeError(`${e.path} (chunk ${i}) does not match the bundle's signed file list.`, "mismatch");
             }
-            await cache.put(`${this.key}/c/${e.offset}/${i}`, chunk);
+            await cache.put(chunkKey(e, i), chunk);
           }
           return;
         }
@@ -917,7 +1032,7 @@ export class RangeBundle {
           throw new BundleRangeError(`${e.path} does not match the bundle's signed file list.`, "mismatch");
         }
         this.#memo.set(e.offset, body);
-        await cache.put(`${this.key}/f/${e.offset}`, body);
+        await cache.put(fileKey(e), body);
       }),
     );
   }

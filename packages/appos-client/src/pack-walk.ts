@@ -19,15 +19,20 @@ export function isBuildOutput(root: string, named: string = root): boolean {
  * folder here (readdir describes the link, not its target), so none leads out of `dir` (a pnpm install is all links).
  * A node_modules is an install and stays out, except below the top of a build's output (`built`), where it is a
  * library the app serves as files (the Code app's workbench). In a project folder packed as it is, any node_modules
- * is an install, a subproject's too.
+ * is an install, a subproject's too. Files that hold keys or secrets by their name (SECRET_FILE: id_rsa, *.pem, *.key,
+ * secrets.json, credentials.json, wrangler.toml, .env and the like) stay out everywhere: a project folder packed as it is would publish them.
  */
+const SECRET_FILE =
+  /^(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.+\.(?:pem|key|p12|pfx|jks|keystore|ppk)|(?:secrets?|credentials?|service-account|client_secret)\.json|wrangler\.(?:toml|json|jsonc)|\.dev\.vars|\.env|\.env\..+|\.npmrc|\.netrc)$/i;
+
 export function packWalk(dir: string, built: boolean, top = true): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (top && e.name === ".vite" && e.isDirectory()) {
       const vite = join(dir, e.name);
       return readdirSync(vite, { withFileTypes: true }).filter((f) => f.name === "appos-startup.json" && f.isFile()).map((f) => join(vite, f.name));
     }
-    if (e.name.startsWith(".") || (e.name === "node_modules" && (top || !built))) return [];
+    // Secret files first, dot names among them (.env, .npmrc): then every other dot name (.aws/ and its credentials too).
+    if ((e.isFile() && SECRET_FILE.test(e.name)) || e.name.startsWith(".") || (e.name === "node_modules" && (top || !built))) return [];
     const path = join(dir, e.name);
     return e.isDirectory() ? packWalk(path, built, false) : e.isFile() ? [path] : [];
   });

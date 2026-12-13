@@ -3,7 +3,7 @@
 // agent's change to a spec applies at once, and the owner looks at it; to a philosophy or a constraint, or a removal, it
 // waits for him. Only the owner, in person, decides.
 //
-// Who the owner is "in person" (`simon` below): the platform's x-appos-roles has `owner`, with no `x-appos-via` (an
+// Who the owner is "in person" (`simon` below): the platform's caller has the role `owner`, with no `via` (an
 // agent's or a CLI's token: cli, mcp, git) and no `host` role (the host's own code acting for an agent: nomOS's
 // `nomos blueprints`). That is a page the owner opened, in appOS or in a host's own shell (nomOS's dashboard). Every
 // other caller with owner or editor is an agent, and may edit, propose, revise, reply and withdraw, never decide.
@@ -58,6 +58,8 @@ import { Reviews, UNWRITTEN, lineOf, principleKey } from "./reviews";
 
 interface Env {
   appos: {
+    /** The verified caller (the runtime reads the platform's x-appos-* stamp): undefined for nobody. */
+    caller(): { user?: string; roles: string[]; via?: string } | undefined;
     profiles?(): Promise<{ id: string; role: string; name?: string }[]>;
   };
 }
@@ -77,11 +79,11 @@ export interface Who {
   via: string;
 }
 
-function whoOf(headers: Headers): Who | undefined {
-  const user = headers.get("x-appos-user");
+function whoOf(caller: ReturnType<Env["appos"]["caller"]>): Who | undefined {
+  const user = caller?.user;
   if (!user) return undefined;
-  const roles = (headers.get("x-appos-roles") ?? "").split(",").map((r) => r.trim()).filter(Boolean);
-  const via = headers.get("x-appos-via")?.trim() || (roles.includes("host") ? "host" : "");
+  const roles = caller.roles;
+  const via = caller.via?.trim() || (roles.includes("host") ? "host" : "");
   return { user, roles, simon: roles.includes("owner") && !roles.includes("host") && !via, writer: canWrite(roles), via: via || "page" };
 }
 
@@ -143,7 +145,7 @@ export class Blueprints extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
-    const who = whoOf(request.headers);
+    const who = whoOf(this.env.appos.caller());
     if (!who) return fail(401, "signed-out", "Sign in through appOS.");
     if (path.startsWith("/sw/")) return this.#statewire(request);
     try {

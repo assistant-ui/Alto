@@ -36,8 +36,6 @@ interface Agent {
   resource: string;
   at: number;
   used?: number;
-  /** It reaches this file through its person's workspace (<handle>/mcp). */
-  workspace?: true;
 }
 interface State {
   isOwner: boolean;
@@ -360,8 +358,7 @@ export function ShareSheet({ appId, liveWorker, title: given, onClose }: { appId
                 <span className="sharing-who">
                   <span className="sharing-name">{a.name}</span>
                   <small>
-                    {AGENT_VIA[a.via]}
-                    {a.workspace ? " through a workspace" : ""} · {since(a.at)}
+                    {AGENT_VIA[a.via]} · {since(a.at)}
                     {a.user !== state.me ? ` · ${nameOf(a.user)}'s` : ""}
                     {a.kind === "dcr" ? " · unverified" : ""}
                   </small>

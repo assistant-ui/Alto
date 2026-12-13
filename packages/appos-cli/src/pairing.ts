@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/pairing.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/pairing.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Pairing the owner's devices with this machine (AUI-465, AUI-738): `board pair <code>`, `board attach <url> --pair
  * <code>`, `board devices [remove <code>]`. A device's page registers its public key on the board (`device.register`)
@@ -10,8 +10,10 @@
  * change what they name (asRoot). harness-launcher checks the key against the code again, and asks its owner yes or no
  * at their terminal.
  */
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { executable } from "./proc.ts";
+import { shellWord } from "./shell.ts";
 import { Usage } from "./args.ts";
 import type { Attached } from "./boards.ts";
 import { printable } from "./remote.ts";
@@ -75,16 +77,6 @@ let ownerHere = 0;
  */
 export const setRootOwner = (uid: number) => void (ownerHere = uid);
 
-/** A word as a shell reads it back: bare when it is plain, else single-quoted. */
-const shellWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
-const executable = (file: string) => {
-  try {
-    accessSync(file, constants.X_OK);
-    return statSync(file).isFile();
-  } catch {
-    return false;
-  }
-};
 /**
  * Why root shouldn't run `file` (a real path, links followed): it or a folder above it is someone's other than root's
  * (or `owner`'s, which only tests set), or others may write to it (a sticky folder, as /tmp, lets nobody replace what is

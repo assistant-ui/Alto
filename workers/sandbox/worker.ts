@@ -24,7 +24,9 @@ function pageCsp(origin: string, scriptHash?: string, boot = false): string {
   const ancestors = app ? [...EMBEDDER_SOURCES, app] : EMBEDDER_SOURCES;
   return [
     "default-src 'self'",
-    scriptHash ? `script-src 'self' ${scriptHash}` : "script-src 'self'",
+    // The boot page runs its one inline script, and nothing from this origin: the app's code is served here too, and a
+    // page of it that put a script in the boot page would speak as the boot page.
+    boot && scriptHash ? `script-src ${scriptHash}` : scriptHash ? `script-src 'self' ${scriptHash}` : "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     // The boot page reads the app's DID document from its publisher (workers/dashboard/src/lib/swbn/did-fetch.ts): no server of ours sees it.

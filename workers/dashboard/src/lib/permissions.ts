@@ -233,32 +233,44 @@ export async function setGrant(did: string, cap: Capability, grant: Grant | unde
 }
 
 /**
- * The AI and provider grants this device holds that were made signed out, by app and capability (null), or claimed by
- * the account that first signed in after (its user id; written by an earlier version of this page). Only these may go
- * to an account (moveSignedOutGrants). One kept from before this list, or made while the sign-in couldn't be read, may
- * be another person's, and never goes up.
+ * The AI and provider grants this device holds that were made signed out, by app and capability: each with the account
+ * last signed in here when it was made (its user id), or null when none had been. Only a grant tagged with the account
+ * now signing in goes to it (moveSignedOutGrants); any other is another person's, or nobody's, and is dropped. One
+ * kept from before this list, or made while the sign-in couldn't be read, never goes up either.
  */
 const SIGNED_OUT_KEY = "permission-signed-out";
+/** The account last signed in on this device (moveSignedOutGrants writes it): what a signed-out grant is tied to. */
+const LAST_ACCOUNT_KEY = "permission-last-account";
+/** When each signed-out grant was made, by app and capability: an upload is that decision, and as late as it was. */
+const SIGNED_OUT_AT_KEY = "permission-signed-out-at";
+type SignedOutAt = Record<string, Partial<Record<Capability, number>>>;
 type SignedOut = Record<string, Partial<Record<Capability, string | null>>>;
 
 const readSignedOut = async (s: IDBObjectStore): Promise<SignedOut> => ((await req(s.get(SIGNED_OUT_KEY))) as SignedOut | undefined) ?? {};
 
 /**
- * Signed in: this device's signed-out AI and provider grants move into the outbox as uploads (taken where the account
- * has none for the app), for this account, or for the one that claimed them, and leave the device. From then on each
- * is the outbox's, so a later Reset or limit replaces or follows it.
+ * Signed in: this device's signed-out AI and provider grants tied to this account (made while it was the last one
+ * signed in here) move into the outbox as uploads (taken where the account has none for the app, and only over an
+ * earlier decision), each with when it was made. The rest are another person's or nobody's: they're dropped, and the
+ * app asks again. Either way they leave the device. From then on each is the outbox's, so a later Reset or limit
+ * replaces or follows it.
  */
 export async function moveSignedOutGrants(userId: string): Promise<void> {
-  const [tagged, grants, scopes, limits] = await Promise.all([store("readonly", META).then(readSignedOut), deviceGrants(), deviceScopes(), allLimits()]);
+  const meta = await store("readonly", META);
+  const [tagged, made, grants, scopes, limits] = await Promise.all([readSignedOut(meta), req(meta.get(SIGNED_OUT_AT_KEY)) as Promise<SignedOutAt | undefined>, deviceGrants(), deviceScopes(), allLimits()]);
   for (const [did, caps] of Object.entries(tagged)) {
     for (const [cap, owner] of Object.entries(caps) as [Capability, string | null][]) {
-      const grant = grants[did]?.[cap];
+      const grant = owner === userId ? grants[did]?.[cap] : undefined;
       const allowed = grant === "granted";
-      if (grant && cap === "ai") await enqueue(owner ?? userId, { kind: "upload", did, cap, policy: { allowed, limit: limits[did] === undefined ? DEFAULT_LIMIT : limits[did]! } });
-      else if (grant && isProvider(cap)) await enqueue(owner ?? userId, { kind: "upload", did, cap, policy: { allowed, scopes: allowed ? scopes[did]?.[cap] ?? [] : [] } });
+      const at = made?.[did]?.[cap];
+      if (grant && cap === "ai") await enqueue(userId, { kind: "upload", did, cap, ...(at ? { at } : {}), policy: { allowed, limit: limits[did] === undefined ? DEFAULT_LIMIT : limits[did]! } });
+      else if (grant && isProvider(cap)) await enqueue(userId, { kind: "upload", did, cap, ...(at ? { at } : {}), policy: { allowed, scopes: allowed ? scopes[did]?.[cap] ?? [] : [] } });
       await clearDeviceGrant(did, cap);
     }
   }
+  const s = await store("readwrite", META);
+  await req(s.put(userId, LAST_ACCOUNT_KEY));
+  await req(s.delete(SIGNED_OUT_AT_KEY));
 }
 
 /** Drops one of this device's AI or provider grants (with its scopes, and AI's limit): the account holds it now. */
@@ -270,6 +282,7 @@ export async function clearDeviceGrant(did: string, cap: Capability): Promise<vo
 async function setDeviceGrant(did: string, cap: Capability, grant: Grant | undefined, scopes?: string[], limit?: SpendLimit): Promise<void> {
   if (cap === "ai" && grant === "granted" && limit !== undefined) await setLimit(did, limit);
   const signedOut = inAccount(cap) && !!grant && (await loadAccount()).status === "signed-out";
+  const last = signedOut ? (((await req((await store("readonly", META)).get(LAST_ACCOUNT_KEY))) as string | undefined) ?? null) : null;
   const s = await store("readwrite", META);
   const all = ((await req(s.get(KEY))) as Record<string, Grants> | undefined) ?? {};
   const mine = { ...all[did] };
@@ -282,10 +295,17 @@ async function setDeviceGrant(did: string, cap: Capability, grant: Grant | undef
     const tagged = await readSignedOut(s);
     const caps = { ...tagged[did] };
     delete caps[cap];
-    if (grant && signedOut) caps[cap] = null;
+    if (grant && signedOut) caps[cap] = last;
     if (Object.keys(caps).length) tagged[did] = caps;
     else delete tagged[did];
     await req(s.put(tagged, SIGNED_OUT_KEY));
+    const made = ((await req(s.get(SIGNED_OUT_AT_KEY))) as SignedOutAt | undefined) ?? {};
+    const when = { ...made[did] };
+    delete when[cap];
+    if (grant && signedOut) when[cap] = Date.now();
+    if (Object.keys(when).length) made[did] = when;
+    else delete made[did];
+    await req(s.put(made, SIGNED_OUT_AT_KEY));
   }
   if (isProvider(cap)) {
     const granted = ((await req(s.get(SCOPES_KEY))) as GrantedScopes | undefined) ?? {};

@@ -16,13 +16,18 @@ import type { PushPolicy } from "../../../cloud/push";
 export type AccountCap = "ai" | "github" | "atproto" | "notifications";
 type Policy = AppPolicy | ConnectionPolicy | PushPolicy;
 
-export type Op = { id: string; account: string; did: string; cap: AccountCap; error?: string } & (
+/**
+ * `at`: when the person made the change, on this device's clock. It goes with this device's clock as it is sent, and
+ * the cloud compares times only on its own clock: the change's age on this one, taken from the cloud's now
+ * (workers/cloud/shell-entry.ts decidedAt). So a clock that runs ahead or behind doesn't change which decision wins.
+ */
+export type Op = { id: string; account: string; did: string; cap: AccountCap; at?: number; error?: string } & (
   | /** The decision, whole: a yes or no with its limit (AI), scopes (a provider's) or name (notifications). */ { kind: "set"; policy: Policy }
   | /** Forget it: the app asks again. */ { kind: "reset" }
   | /** AI's new daily limit, onto whatever the account then holds. */ { kind: "limit"; limit: SpendLimit }
   | /** A grant made signed out on this device: taken only where the account has none for the app. */ { kind: "upload"; policy: Policy }
 );
-type NewOp = Op extends infer O ? (O extends Op ? Omit<O, "id" | "account" | "error"> : never) : never;
+type NewOp = Op extends infer O ? (O extends Op ? Omit<O, "id" | "account" | "error" | "at"> & { at?: number } : never) : never;
 
 const KEY = "grant-outbox";
 
@@ -76,7 +81,7 @@ channel?.addEventListener("message", async (e: MessageEvent<{ did: string; cap: 
  * ops for that capability; a limit replaces a waiting limit.
  */
 export async function enqueue(account: string, op: NewOp): Promise<void> {
-  const full: Op = { ...op, id: crypto.randomUUID(), account } as Op;
+  const full: Op = { at: Date.now(), ...op, id: crypto.randomUUID(), account } as Op;
   await update((ops) => [
     ...ops.filter((o) => !(o.account === account && o.did === op.did && o.cap === op.cap && (op.kind !== "limit" || o.kind === "limit"))),
     full,
@@ -127,10 +132,15 @@ async function send(op: Op): Promise<Taken> {
     import("./push"),
   ]);
   const put = async (policy: Policy | null): Promise<Taken> => {
-    if (op.cap === "ai") await putAiPolicy(op.did, policy as AppPolicy | null, op.account);
-    else if (op.cap === "notifications") await putPushPolicy(op.did, policy as PushPolicy | null, op.account);
-    else await pushPolicy(op.cap, op.did, policy as ConnectionPolicy | null, op.account);
-    return { policy };
+    // The account answers the decision that stands: this one, or a later one made elsewhere, which this tab and the
+    // others take in its place.
+    const stands =
+      op.cap === "ai"
+        ? await putAiPolicy(op.did, policy as AppPolicy | null, op.account, op.at)
+        : op.cap === "notifications"
+          ? await putPushPolicy(op.did, policy as PushPolicy | null, op.account, op.at)
+          : await pushPolicy(op.cap, op.did, policy as ConnectionPolicy | null, op.account, op.at);
+    return { policy: stands };
   };
   const held = async (): Promise<Policy | undefined> => {
     if (op.cap === "ai") {

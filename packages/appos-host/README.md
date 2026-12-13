@@ -168,6 +168,38 @@ Without React: `embedApp(iframe, options)` returns `{ update(options), destroy()
 page's copy of the app (its data and the sandbox's copy of its bundle); the frame goes blank, and embedding it again
 starts fresh.
 
+### Your own shell: `loadApp`
+
+A page that answers an app's requests itself (a shell of its own, not an embed's services and permissions) imports
+the loader alone, `@assistant-ui/appos-host/loader`. `embedApp` is `loadApp` plus its answers.
+
+```ts
+import { loadApp } from "@assistant-ui/appos-host/loader";
+
+const app = loadApp(iframe, {
+  bundle: { url: "https://example.com/bundles/board.swbn", did: "did:web:example.com:apps:board" },
+  path: "/board",
+  onMessage(type, data, event, post) {
+    if (type === "appos:hello") post({ type: "appos:hello:reply", id: data.id, did: app.app?.id, version: "0" });
+  },
+  onPainted: () => (iframe.hidden = false),
+  onError: (e) => console.error(e.code, e.message),
+});
+```
+
+It does what appOS's shell does to open an app: the bundle read (by range from its URL, else whole), a direct open of
+the app's page when this page saw its sandbox store that build, the boot page started beside the read when `did` is
+known, the build pin, the trust record (`trustStore`, kept from an answer only as this page's own read of the DID
+confirms it, and the DID read again while the app runs), and the frame shown at the page's first paint. `bundle` is
+`{ url, did?, hash? }`, `{ bytes, did? }` or `{ remote, start? }`. `hash` (the build, SHA-512 of the inner
+`.wbn`) is for a URL that serves one build: only it runs. A host the sandbox couldn't read (Chrome keeps a public
+site's frames, the sandbox's among them, from hosts on a private address) is read whole by this page from then on. Everything
+the loader doesn't take itself (the boot, `appos:painted`, `appos:hold`, `appos:release`, `appos:location`,
+`appos:restart`) goes to `onMessage`; answer what waits on an answer. Also: `onReady(app)` once the bundle checks out,
+`onKeysChanged`, `onLocation(path)`, `onUnload()` when the frame is pointed elsewhere (end what you held for the page),
+`openExternal(url)`, `allow`, `bootTimeoutMs` and `bootTries`. It returns `{ origin, app, post, navigate(path),
+reboot(path?), setColorScheme, erase(), destroy() }`.
+
 Also exported:
 
 - `stageApp(src, { sandbox?, salt?, apply?, trustStore? })`: checks an update for this page's copy while the app runs, as appOS

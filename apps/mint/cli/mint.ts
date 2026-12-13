@@ -26,7 +26,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { basename, join, relative, resolve } from "node:path";
-import { deviceToken, signIn, SignedOut } from "../../../packages/appos-cli/src/auth.ts";
+import { deviceHeaders, signIn, SignedOut } from "../../../packages/appos-cli/src/auth.ts";
 import { packFiles } from "../../../workers/dashboard/src/lib/pack.ts";
 import { isBuildOutput, packWalk } from "../../../packages/appos-client/src/pack-walk.ts";
 // @ts-expect-error: plain JS, no types
@@ -82,11 +82,12 @@ function parse(argv: string[]) {
   return { flags, args };
 }
 
-async function token(): Promise<string> {
+/** The sign-in's headers for one request: this machine's (DPoP-bound, deviceHeaders), or MINT_TOKEN's as a bearer. */
+async function signedIn(method: string, to: string): Promise<Record<string, string>> {
   // An accounts access token from elsewhere (a CI job's), instead of this machine's sign-in.
-  if (process.env.MINT_TOKEN) return process.env.MINT_TOKEN;
+  if (process.env.MINT_TOKEN) return { authorization: `Bearer ${process.env.MINT_TOKEN}` };
   try {
-    return await deviceToken(HOST);
+    return await deviceHeaders(HOST, method, to);
   } catch (e) {
     if (e instanceof SignedOut) die(`Not signed in to appOS. Run: mint login`, 2);
     throw e;
@@ -95,8 +96,9 @@ async function token(): Promise<string> {
 
 async function cloud(path: string, init: RequestInit): Promise<any> {
   const headers = new Headers(init.headers);
-  headers.set("authorization", `Bearer ${await token()}`);
-  const res = await fetch(`${HOST}/api/cloud/cli/mint/${path}`, { ...init, headers });
+  const to = `${HOST}/api/cloud/cli/mint/${path}`;
+  for (const [k, v] of Object.entries(await signedIn(init.method ?? "GET", to))) headers.set(k, v);
+  const res = await fetch(to, { ...init, headers });
   const body = (await res.json().catch(() => null)) as any;
   if (!res.ok) die(body?.message ?? `appOS answered ${res.status}.`);
   return body;

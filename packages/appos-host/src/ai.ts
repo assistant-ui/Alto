@@ -1,7 +1,7 @@
 // The "ai" service a host gives an embedded app. The app calls appos.LanguageModel exactly as inside appOS; each call
 // reaches the host as one AiService invocation.
 import { AiError, plainAiError, plainPart, portSender, sanitizeAiOptions, type AiErrorData, type AiStreamPart } from "../../../workers/dashboard/src/lib/ai-call.ts";
-import { callMeter, formatLimit, holdSpend, limitMicros, utcDay, withCost, type CallCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
+import { callMeter, DEFAULT_OUTPUT_TOKENS, fitOutput, formatLimit, holdSpend, limitMicros, utcDay, withCost, type CallCost, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
 
 export type { AiStreamPart };
 
@@ -209,9 +209,10 @@ export function serveAiPort(
       const meter = callMeter(options);
       // The site's service picks the model, and the hint may name a cheap one: the hold is priced as the dearest.
       const cost = meter.costOf("");
-      // Set only when the app asked, or the limit cut it: else the site's service writes what it writes by default.
+      // Set only when the app asked, the limit cut it or it names a thinking budget (always held): else the site's
+      // service writes what it writes by default.
       const end = budget?.start(cost, (most) => {
-        if (options.maxOutputTokens !== undefined || most < cost.asked) options.maxOutputTokens = most;
+        if (options.maxOutputTokens !== undefined || most < cost.asked || cost.asked !== DEFAULT_OUTPUT_TOKENS) fitOutput(options, "", most);
       });
       // Charged once the model answered, or the call was stopped after it went out: either may have been billed.
       let answered = false;

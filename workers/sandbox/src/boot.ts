@@ -4,7 +4,7 @@ import { browserDidFetch, DID_CORS_HEADER, prefetchDid } from "../../dashboard/s
 import { isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
 import { formatKey } from "../../dashboard/src/lib/swbn/keys";
 import { normalizeAppUrl } from "../../dashboard/src/lib/remote";
-import { FRAME_TOKEN_KEY, KEEP_LABEL, SW_PATH, originLabel } from "./config";
+import { FRAME_TOKEN_KEY, KEEP_LABEL, OPEN_PATH, SW_PATH, originLabel } from "./config";
 import { frameParent, type FrameParent } from "./frame-policy";
 import { eraseCompanion } from "./companion";
 import { eraseOrigin } from "./erase";
@@ -27,10 +27,10 @@ import {
 } from "./store";
 import { asRelease, ranAfter, ranRefuses, type RanBuilds, type Release } from "../../dashboard/src/lib/swbn/release";
 import { identitySummary, verifyRangeHead, verifyStoredHead, VerifyError } from "../../dashboard/src/lib/swbn/verify";
-import { bundleKey, FILES_ATTRIBUTE, HttpRangeSource, KeptSource, RangeBundle, rangeHash, rangeManifest, readHead, seedParts, wholeHead, BundleRangeError, type KeptPart, type RangeHead } from "../../dashboard/src/lib/swbn/range";
+import { FILES_ATTRIBUTE, HEAD_READ, HttpRangeSource, KeptSource, RangeBundle, rangeHash, rangeManifest, readHead, seedParts, wholeHead, BundleRangeError, type KeptPart, type RangeHead } from "../../dashboard/src/lib/swbn/range";
 import { hex, sha256Hex, sha512Hex } from "../../dashboard/src/lib/swbn/digest";
 import { bootManifestInfo } from "../../dashboard/src/lib/swbn/boot-manifest";
-import { cacheStorageBytes, checkedBundleUrl, DEV_ORIGINS } from "./range";
+import { bundleBatch, cacheStorageBytes, checkedBundleUrl, DEV_ORIGINS, primeScripts } from "./range";
 
 // Protocol with the appOS parent:
 //   boot   -> parent  appos:ready   to any page around it: it says nothing else. The parent's first message
@@ -203,7 +203,7 @@ async function warmServiceWorker(reg: ServiceWorkerRegistration, hash: string, w
     if (ok) return;
   }
   if (!warm.persisted) {
-    await warm.bundle.storePrefetched(cacheStorageBytes(warm.bundle.key));
+    await warm.bundle.storePrefetched(cacheStorageBytes());
   }
 }
 
@@ -220,6 +220,7 @@ async function navigate(
   path: string | undefined,
   known?: OriginBinding,
   warm?: WarmHandoff,
+  head?: RangeHead,
 ) {
   const delta = bindingDelta(origin, known);
   const writeMeta =
@@ -235,8 +236,25 @@ async function navigate(
   });
   reply(origin, { type: "appos:loaded", ...loaded });
   await Promise.all([taken, warm ? warmServiceWorker(reg, loaded.hash, warm) : undefined]);
+  // Only local requests: the service worker answers each from what it keeps.
+  if (head) await primeScripts(head).catch(() => {});
   markFrame(origin);
-  location.replace(path ?? loaded.primaryPath);
+  location.replace(checkedOpen(loaded, path ?? loaded.primaryPath));
+}
+
+/**
+ * The app's page by the service worker's quick open (sw.ts quickOpen), for the build this page checked: the worker
+ * opens it only if this origin still serves that build, and serves the page from the record it checked, so a page of
+ * another build on this origin (a popup of the old one) can't write its own records back in between. A record that
+ * changed answers appos:empty, and the parent boots again.
+ */
+function checkedOpen(loaded: Loaded, path: string): string {
+  if (!loaded.bundleHash) return path;
+  const signers = (loaded.identity as { signers?: unknown } | undefined)?.signers;
+  const keys = Array.isArray(signers) ? signers.filter((k): k is string => typeof k === "string") : [];
+  const query = new URLSearchParams({ bundle: loaded.bundleHash, path });
+  for (const k of keys) query.append("key", k);
+  return `${OPEN_PATH}?${query}`;
 }
 
 /**
@@ -443,7 +461,7 @@ async function loadRange(
   trust: Trust | undefined,
   forceRecheck: boolean,
   origin: string,
-): Promise<{ loaded: Loaded; known: OriginBinding; warm?: WarmHandoff }> {
+): Promise<{ loaded: Loaded; known: OriginBinding; warm?: WarmHandoff; head?: RangeHead }> {
   const url = checkedBundleUrl(raw);
   // `pinned`: the build the shell's record names (a host's bundle by hash, a feed's build). Another is refused.
   const pin = typeof pinned === "string" && /^[0-9a-f]{128}$/.test(pinned) ? pinned : undefined;
@@ -485,7 +503,7 @@ async function loadRange(
       const release = keptBuild(head, ran, pin);
       const identity = await recheck(db, kept, head, previous, forceRecheck);
       const loaded = { hash: kept.hash, primaryPath: head.list.primary, identity: identitySummary(identity), ...release, bundleHash: hex(head.list.wbn) };
-      return { loaded: { ...loaded, ...(trust ? { trust: nextTrust(identity, release) } : {}) }, known };
+      return { loaded: { ...loaded, ...(trust ? { trust: nextTrust(identity, release) } : {}) }, known, head };
     };
     // The build this origin checked already, at the same URL: opened from what it keeps, with no read. One the parent's
     // records don't open (its keys changed, an older release) is read and checked whole below, which says why, and
@@ -505,11 +523,14 @@ async function loadRange(
     const hint = cold ? didHint : undefined;
     const hinted = earlyHinted ?? preparedFor(hint) ?? prefetchDid(hint);
     prepared = undefined;
+    // An update, from a host that answers BatchRead: its head by range, then the files this origin lacks of it in one
+    // compressed request (AUI-913). Otherwise a cold open streams the bundle, as on a first open.
+    const batch = stored && !earlyStart ? bundleBatch(url) : undefined;
     let head;
     try {
       if (earlyStart) await earlyStart;
-      else if (cold && seeded.length === 0) await http.start();
-      head = await readHead(source);
+      else if (cold && seeded.length === 0 && !batch) await http.start();
+      head = await readHead(source, batch && stored ? Math.min(HEAD_READ, stored.block.length * 2) : HEAD_READ);
     } catch (error) {
       // Offline, or the host is down: the copy this origin checked last still opens. A bad bundle doesn't.
       if (error instanceof VerifyError || error instanceof BundleRangeError) throw error;
@@ -524,9 +545,12 @@ async function loadRange(
     await labelFor(head.signed.webBundleId);
     // On a missing or wrong hint, resolve the actual publisher alongside the file reads.
     const fetcher = head.signed.webBundleId === hint ? hinted : prefetchDid(head.signed.webBundleId);
-    const bundle = new RangeBundle(source, head, cacheStorageBytes(bundleKey(head)));
-    // Verify the app's startup files in memory; the active service worker warms its own memo and writes Cache Storage in the background.
-    await bundle.prefetch({ skipCachePut: true });
+    const bundle = new RangeBundle(source, head, cacheStorageBytes(), batch);
+    // Verify the app's startup files in memory; the active service worker warms its own memo and writes Cache Storage in
+    // the background, from the parts read here. Files a batch read are kept here, as no part holds them.
+    // A streamed bundle is read straight through, kept files too: one compressed response costs less than raw ranges
+    // for the gaps between the files this origin lacks (AUI-798).
+    await bundle.prefetch({ skipCachePut: !batch, fromCache: !http.streaming });
     const manifest = bootManifestInfo(await rangeManifest(bundle));
     http.stop();
     const options = { previous, fetcher };
@@ -540,7 +564,7 @@ async function loadRange(
       db = await takeOver(db);
       known = {};
       ran = undefined;
-      await bundle.storePrefetched(cacheStorageBytes(bundle.key));
+      await bundle.storePrefetched(cacheStorageBytes());
       persisted = true;
     }
     const release = verified.release;
@@ -551,6 +575,7 @@ async function loadRange(
       loaded: { ...loaded, ...(trust ? { trust: nextTrust(verified.identity, release) } : {}) },
       known: appliedBinding(origin, known),
       warm: { bundle, parts: source.parts, persisted },
+      head,
     };
   } finally {
     http.stop();
@@ -677,7 +702,7 @@ async function handle(origin: string, message: unknown) {
   if (data?.type === "appos:load-range") {
     busy = true;
     try {
-      const { loaded, known, warm } = await loadRange(
+      const { loaded, known, warm, head } = await loadRange(
         (data as { url?: unknown }).url,
         data.takeover === true,
         (data as { hash?: unknown }).hash as string | undefined,
@@ -687,7 +712,7 @@ async function handle(origin: string, message: unknown) {
         forceRecheck,
         origin,
       );
-      await navigate(origin, loaded, path, known, warm);
+      await navigate(origin, loaded, path, known, warm, head);
     } catch (error) {
       fail(origin, error);
     }
@@ -723,7 +748,7 @@ async function handle(origin: string, message: unknown) {
         const { head, release } = kept;
         const identity = await recheck(db, stored, head, previous, forceRecheck).finally(() => db.close());
         const loaded = { hash: stored.hash, primaryPath: head.list.primary, identity: identitySummary(identity), bundleHash: hex(head.list.wbn) };
-        await navigate(origin, { ...loaded, ...(trust ? { trust: nextTrust(identity, release) } : {}) }, path, known);
+        await navigate(origin, { ...loaded, ...(trust ? { trust: nextTrust(identity, release) } : {}) }, path, known, undefined, head);
       } else {
         const unsigned = meta.urlBundle;
         db.close();
@@ -766,7 +791,7 @@ async function handle(origin: string, message: unknown) {
       const release = verified.release;
       checkRan(ran, release, verified.bundleHash);
       if (data.apply === true) {
-        await bundle.storeAll(bytes, cacheStorageBytes(bundle.key));
+        await bundle.storeAll(bytes, cacheStorageBytes());
         await storeVerified(db, ran, verified, hash, "");
       }
       db.close();
@@ -854,7 +879,7 @@ async function handle(origin: string, message: unknown) {
     const release = res.verified.release;
     checkRan(ran, release, res.verified.bundleHash);
     say("Installing…");
-    await res.bundle.storeAll(bytes, cacheStorageBytes(res.bundle.key));
+    await res.bundle.storeAll(bytes, cacheStorageBytes());
     await storeVerified(db, ran, res.verified, hash, "", bindingDelta(origin, known));
     db.close();
     const loaded = {

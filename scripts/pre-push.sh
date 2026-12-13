@@ -1,9 +1,7 @@
 #!/bin/sh
-# Refuses a push to main whose published exports differ from public-exports.json (scripts/check-exports.mjs), whose
-# appOS CLI has an edited copy of the Board CLI (packages/appos-cli/scripts/sync-board.mjs --verify), or whose
-# checkout fails the typecheck of what the push changes on main (scripts/typecheck-changed.mjs: the programs of
-# `pnpm typecheck` it can break; all of them when main's commit isn't here). It reads the working tree, not the pushed
-# commit. pnpm land (scripts/land.mjs) has typechecked the commit it pushes, and says so: then it isn't again.
+# Refuses a push to main whose published exports differ from public-exports.json (scripts/check-exports.mjs), or whose
+# appOS CLI has an edited copy of the Board CLI (packages/appos-cli/scripts/sync-board.mjs --verify). No typecheck
+# (Simon, Dec 12): a build error is caught when the release builds.
 # A push to appOS's main that passes tells this Mac's deploy runner (infra/deploy-runner) its commit, so it deploys it
 # the moment GitHub has it; never waited on, and a runner that isn't there changes nothing.
 #   sh scripts/pre-push.sh install   writes the git hook (pnpm install runs it)
@@ -30,7 +28,7 @@ fi
 cd "$(git rev-parse --show-toplevel)" || exit 1
 status=0
 # stdin: "<local ref> <local sha> <remote ref> <remote sha>" per pushed ref
-while read -r _ local_sha remote_ref remote_sha; do
+while read -r _ local_sha remote_ref _; do
   [ "$remote_ref" = refs/heads/main ] || continue
   case $local_sha in *[!0]*) ;; *) continue ;; esac # a deletion
   if [ ! -d node_modules/vite ]; then
@@ -42,9 +40,6 @@ while read -r _ local_sha remote_ref remote_sha; do
   exports=$!
   node packages/appos-cli/scripts/sync-board.mjs --verify "$local_sha" &
   board=$!
-  if [ "${APPOS_LAND_TYPECHECKED-}" != "$local_sha" ]; then
-    node scripts/typecheck-changed.mjs "$remote_sha" || status=1
-  fi
   wait "$exports" || status=1
   wait "$board" || status=1
   main_sha=$local_sha

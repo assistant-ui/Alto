@@ -18,7 +18,7 @@
 // cost as much as the repository has files.
 
 import { clean, fail, stats, utf8 } from "../src/fs";
-import { checkNewRef, GITDIR, StoreFull } from "../src/refs";
+import { checkNewRef, GITDIR, StoreFull, TooManyRefs } from "../src/refs";
 
 /** The slice of a Durable Object's SQLite this needs. */
 export interface Sql {
@@ -34,6 +34,12 @@ export interface Sql {
  */
 export const FILES_MAX = 100_000;
 const PACK_ROOM = 1_000;
+/**
+ * The branches and tags a repository may hold (assistant-ui's mirror has some 11,700), checked here with the files so
+ * every route that makes a ref meets it: each is listed and read on every fetch, so 100,000 of them cost each reader
+ * seconds. Moving or deleting one always goes.
+ */
+export const REFS_MAX = 20_000;
 
 /** How a file is cut into rows: part `idx` holds its bytes from idx × PART. */
 export const PART = 1024 * 1024;
@@ -201,9 +207,10 @@ export class SqlFs {
 
   /** Throws StoreFull when a new file at `path` would pass FILES_MAX (a pack's or a ref's, FILES_MAX and PACK_ROOM). */
   #room(path: string) {
-    const roomy = path.startsWith(`${GITDIR}/objects/pack/`) || path.startsWith(`${GITDIR}/refs/`);
-    const max = FILES_MAX + (roomy ? PACK_ROOM : 0);
+    const ref = path.startsWith(`${GITDIR}/refs/`);
+    const max = FILES_MAX + (ref || path.startsWith(`${GITDIR}/objects/pack/`) ? PACK_ROOM : 0);
     if (this.index.files.size >= max) throw new StoreFull(FILES_MAX);
+    if (ref && (this.index.dirs.get(GITDIR)?.get("refs") ?? 0) >= REFS_MAX) throw new TooManyRefs(REFS_MAX);
   }
 
   /** A file's size, or undefined when there's none. */

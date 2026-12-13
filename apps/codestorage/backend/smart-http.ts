@@ -9,13 +9,13 @@
 // compare-and-swap, all in one SQLite transaction, so a push that raced
 // another is refused for the ref that moved. Git checks fast-forward itself
 // and asks for a non-fast-forward update only with --force.
-import { GITDIR, OID, RefClash, StoreFull, ZERO_OID, type Repo } from "../src/git";
+import { GITDIR, OID, RefClash, StoreFull, TooManyRefs, ZERO_OID, type Repo } from "../src/git";
 import { validRef } from "../src/refs";
 import { objectsToSend, packOf, TooManyObjects } from "./fetch";
 import { PackIntake } from "./intake";
 import { ReadTooMuch, type PackObjects } from "./objects";
 import { targetOf, type Reach } from "./reach";
-import type { SqlFs } from "./sqlfs";
+import { REFS_MAX, type SqlFs } from "./sqlfs";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -50,6 +50,8 @@ type Line = { kind: "data"; readonly text: string; bytes: Uint8Array } | { kind:
  * assistant-ui's mirror is some 11,700 wants. A push's commands are read in place instead (pushCommands).
  */
 const PKT_LINES_MAX = 100_000;
+/** The most distinct wants of one fetch that aren't a ref's tip: each is looked up and walked to (reach.ts). */
+const WANTS_PAST_TIPS = 256;
 /** The most refs one push may update: each is a command, an object and a write while it's taken in. */
 const PUSH_REFS_MAX = 100_000;
 /** The most a push's commands may be, up to their flush: PUSH_REFS_MAX of them with long refs. */
@@ -363,10 +365,12 @@ async function fetchPack(s: Server, args: string[]): Promise<Response> {
   // Only what a ref reaches, as git upload-pack has it: a ref's own object (or a tag's, peeled), else a commit one
   // reaches. A deleted branch's commits and blobs aren't anyone's to fetch, even by id.
   const notOurs = (w: string) => answer([pkt(`ERR upload-pack: not our ref ${w}\n`), FLUSH]);
-  for (const w of wants) if (!OID.test(w) || !(await s.repo.typeOf(w))) return notOurs(w);
   const refs = await s.repo.refs();
   const tips = new Set(refs.map(([oid]) => oid));
   for (const [oid, name] of refs) if (name.startsWith("refs/tags/") && (await s.repo.typeOf(oid)) === "tag") tips.add(await peeled(s, oid));
+  // git wants the tips it was shown; each other want is looked up and walked to, so there are few of them.
+  if (wants.filter((w) => !tips.has(w)).length > WANTS_PAST_TIPS) return refused(new Error(`more than ${WANTS_PAST_TIPS} wants that no branch or tag points at: fetch a branch at a time`));
+  for (const w of wants) if (!OID.test(w) || !(await s.repo.typeOf(w))) return notOurs(w);
   // Else a row of what the refs reach, kept as they move (reach.ts); this runs in a turn already.
   for (const w of wants) {
     if (tips.has(w)) continue;
@@ -499,7 +503,7 @@ export async function receivePack(s: Server, body: PushBody): Promise<Response> 
           writeRef(s.fs, c.ref, c.new === ZERO_OID ? null : c.new);
         } catch (e) {
           if (!(e instanceof RefClash) && !(e instanceof StoreFull)) throw e;
-          results.set(c.ref, e instanceof StoreFull ? "the repository is full" : "conflicts with a ref above or below it");
+          results.set(c.ref, e instanceof TooManyRefs ? `this repository holds ${REFS_MAX} branches and tags at most` : e instanceof StoreFull ? "the repository is full" : "conflicts with a ref above or below it");
           if (atomic) throw new AtomicRefused();
           continue;
         }

@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/presence.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/presence.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * An agent's presence (AUI-447; the owner, Nov 27: "the agents when disconnecting should disappear", "how to allow
  * graceful disconnect"). Connected is its `board stream` open (the plugin's monitor, for the session's whole life);
@@ -18,7 +18,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { attached, type Attached } from "./boards.ts";
 import { Refused, type Identity } from "./client.ts";
-import { configDir, dropSessionState, readJson, saveSessionState, sessionState, writeJson, type SessionState } from "./config.ts";
+import { configDir, dropSessionState, sessionState, updateSessionState, type SessionState } from "./config.ts";
 import { inboxClient, type InboxClient } from "./inbox.ts";
 import { dropJoined, renameNamed } from "./join.ts";
 
@@ -64,7 +64,7 @@ export async function leave(session: string | undefined, identity: Identity): Pr
   // Quiet first, so no beat of a hook or the stream after the goodbye brings it back; one already on its way lands first.
   const state = session ? sessionState(session) : undefined;
   if (session && state) {
-    saveSessionState(session, { ...state, leftAt: Date.now() });
+    updateSessionState(session, (now) => ({ ...(now ?? state), leftAt: Date.now() }));
     await new Promise((r) => setTimeout(r, SETTLE_MS));
   }
   // It leaves the board (AUI-489): dormant again, its resumes too, until it joins again (board connect).
@@ -80,7 +80,7 @@ export async function leave(session: string | undefined, identity: Identity): Pr
  * harness-launcher runs still answers in its session there.
  */
 export async function lapse(session: string, state: SessionState): Promise<void> {
-  saveSessionState(session, { ...state, leftAt: Date.now() });
+  updateSessionState(session, (now) => ({ ...(now ?? state), leftAt: Date.now() }));
   dropJoined(session);
   await goodbye({ agent: state.agent, session }, "leave", undefined, null);
 }
@@ -133,7 +133,7 @@ export async function rename(session: string | undefined, identity: Identity, na
     }
   }
   const state = session ? sessionState(session) : undefined;
-  if (session && state) saveSessionState(session, { ...state, name });
+  if (session && state) updateSessionState(session, (now) => ({ ...(now ?? state), name }));
   // A named agent's name is kept in named.json (join.ts), so its next sessions keep it.
   if (state?.kind === "named" || (!state && process.env.BOARD_AGENT === agent)) renameNamed(agent, name);
   return { agent, boards: took, refused };

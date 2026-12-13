@@ -46,7 +46,9 @@ pre-push path needs the pushing clone's `.git` mounted at `/host/appos.git`; wit
 ## Running it
 
 - State, the running deploy and the last runs: `curl -s localhost:47870`
-- Deploy main now (a commit that failed is tried again only this way or by its push): `curl -X POST localhost:47870/kick`
+- Deploy main now (a commit that failed is tried again only this way or by its push): `curl -X POST -H 'x-appos-prepush: 1' localhost:47870/kick`
+- Logs are written in the `appos-deploy-runner-logs` volume (builder can't write them) and copied each second to
+  `~/.appos-deploy-runner/logs` by the `appos-deploy-logs` container (`mirror-logs.mjs`).
 - Each run: `~/.appos-deploy-runner/logs/runs.jsonl` (phase times, push to live), `runner.log` (a line each; a failure
   says `deploy failed`), `runs/<sha>.log` (all its output).
 - Restart: `docker restart appos-deploy-runner`. After changing the runner or a secret: `sh infra/deploy-runner/install.sh`.

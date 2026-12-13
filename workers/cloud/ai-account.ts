@@ -59,15 +59,28 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     return this.ctx.storage.kv.get<Record<string, AppPolicy>>("policies") ?? {};
   }
 
-  /** Sets (or with null, forgets: ask again) each app's policy. */
-  setPolicies(user: string, patch: Record<string, AppPolicy | null>) {
+  /**
+   * Sets (or with null, forgets: ask again) each app's policy, as the person decided it at `at`: only where that is
+   * later than the decision held (decidedAt), so the latest decision wins whichever device sends last. Answers each
+   * app's decision as it stands after, applied or not.
+   */
+  setPolicies(user: string, patch: Record<string, AppPolicy | null>, at: number): Record<string, AppPolicy | null> {
     this.#bind(user);
     const all = this.#policies();
+    const decided = this.ctx.storage.kv.get<Record<string, number>>("decided") ?? {};
+    const out: Record<string, AppPolicy | null> = {};
     for (const [did, p] of Object.entries(patch)) {
-      if (p) all[did] = p;
-      else delete all[did];
+      const applied = at > (decided[did] ?? 0);
+      if (applied) {
+        if (p) all[did] = p;
+        else delete all[did];
+        decided[did] = at;
+      }
+      out[did] = all[did] ?? null;
     }
     this.ctx.storage.kv.put("policies", all);
+    this.ctx.storage.kv.put("decided", decided);
+    return out;
   }
 
   /** Today's spend per app (micro-dollars); a new UTC day starts empty. */
@@ -77,25 +90,31 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
   }
 
   /**
-   * What each app's running calls hold against its limit (callMeter's held), till they end, or at most HOLD_MS: a call
-   * whose end() never came (its Worker died mid-stream, the end() call failed) stops counting then.
+   * What `did`'s running calls hold against its limit (callMeter's costOf, as fitted), till they end, or at most
+   * HOLD_MS: a call whose end() never came (its Worker died mid-stream, the end() call failed) stops counting then.
+   * Stored, so a restart of this object keeps them.
    */
-  #holds = new Map<string, { held: number; until: number }[]>();
-
-  /** What `did`'s running calls hold now, the lapsed ones dropped. */
-  #held(did: string): number {
+  #holds(did: string): { held: number; until: number }[] {
     const now = Date.now();
-    const live = (this.#holds.get(did) ?? []).filter((h) => h.until > now);
-    if (live.length) this.#holds.set(did, live);
-    else this.#holds.delete(did);
-    return live.reduce((n, h) => n + h.held, 0);
+    return (this.ctx.storage.kv.get<{ held: number; until: number }[]>(`holds:${did}`) ?? []).filter((h) => h.until > now);
+  }
+
+  #setHolds(did: string, holds: { held: number; until: number }[]) {
+    if (holds.length) this.ctx.storage.kv.put(`holds:${did}`, holds);
+    else this.ctx.storage.kv.delete(`holds:${did}`);
+  }
+
+  /** What `did`'s running calls hold now. */
+  #held(did: string): number {
+    return this.#holds(did).reduce((n, h) => n + h.held, 0);
   }
 
   /** An authorized call ended: its hold goes, and what it cost (micro-dollars) is added to the app's spend today. */
   end(did: string, held: number, micros: number) {
-    const holds = this.#holds.get(did) ?? [];
+    const holds = this.#holds(did);
     const i = holds.findIndex((h) => h.held === (held > 0 ? held : 0));
     if (i >= 0) holds.splice(i, 1);
+    this.#setHolds(did, holds);
     if (!(micros > 0)) return;
     const apps = this.#spend();
     apps[did] = (apps[did] ?? 0) + micros;
@@ -123,7 +142,7 @@ export class AiAccount extends DurableObject<AiKeyEnv> {
     if (!fit) return refuse("over-limit", policy.limit);
     const { held, maxOutputTokens } = fit;
     // Held before anything awaits, so a call let in next counts it.
-    this.#holds.set(did, [...(this.#holds.get(did) ?? []), { held, until: Date.now() + HOLD_MS }]);
+    this.#setHolds(did, [...this.#holds(did), { held, until: Date.now() + HOLD_MS }]);
     try {
       return { apiKey: await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#user(), stored), maxOutputTokens, held };
     } catch (e) {

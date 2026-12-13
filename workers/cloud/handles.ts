@@ -63,7 +63,8 @@ export class Directory {
 
   /**
    * Whether the person is a member now, by their latest sign-in (or accounts' latest answer) and today's extra members: what an agent's refresh asks
-   * (oauth-routes.ts). Undefined for someone with no sign-in kept yet (all before this was kept), who is let through.
+   * (oauth-routes.ts membershipNow). Undefined for someone with nothing kept yet: unknown, and when accounts can't answer either,
+   * the refresh is refused for now (a retryable 503) and the grant is kept.
    */
   memberNow(user: string, extraMembers: string): boolean | undefined {
     const r = this.sql.exec(`SELECT staff, email, verified FROM membership WHERE user = ?`, user).toArray()[0];

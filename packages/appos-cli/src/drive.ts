@@ -16,7 +16,7 @@
  * Renaming onto a name taken in the file's folder is refused (`name-taken`), as in appOS; the file's address changes.
  */
 import { Usage, flag, has, parseArgs } from "./args.ts";
-import { SignedOut, bearer, deviceToken, forgetToken } from "./auth.ts";
+import { SignedOut, bearer, deviceHeaders, forgetToken } from "./auth.ts";
 import { Refused, hostOrigin, type Out } from "./host.ts";
 import { DEFAULT_SITE, siteOf } from "./self-update.ts";
 
@@ -42,8 +42,8 @@ async function answerOf(host: string, res: Response): Promise<unknown> {
 const cloudHost = (given: string | undefined) => hostOrigin(given ?? siteOf());
 
 async function call(host: string, init: RequestInit): Promise<unknown> {
-  const token = await deviceToken(host);
-  const res = await fetch(`${host}${ROUTE}`, { ...init, headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(init.headers as Record<string, string>) } });
+  const to = `${host}${ROUTE}`;
+  const res = await fetch(to, { ...init, headers: { ...(await deviceHeaders(host, init.method ?? "GET", to)), accept: "application/json", ...(init.headers as Record<string, string>) } });
   return answerOf(host, res);
 }
 

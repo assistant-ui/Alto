@@ -14,7 +14,7 @@ import { bundleHash } from "./swbn/verify";
 import { appBytes, isHosted } from "./hosted";
 import { isRole, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { createLiveWorker, liveWorkerHosts, routeLiveWorker, type LiveWorkerEntry, type CloudSide } from "./live-workers/hosts";
-import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_HEADER } from "./cloud-headers";
+import { AI_REFUSED_HEADER, AI_SINCE_HEADER, ROLE_HEADER, SHELL_CALL_HEADER } from "./cloud-headers";
 import { innerBundle } from "./swbn/integrity";
 import { readManifest } from "./swbn/manifest";
 
@@ -103,7 +103,7 @@ async function sendToCloud(app: BackendApp, url: URL, method: string, headers: H
     // Signed out: say so before uploading the bundle for nothing; signed in, mint the token and check the bundle in parallel.
     await checkSignedIn();
     const needsUpload =
-      !(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length));
+      !(method === "GET" && /^\/(actors|trash)$/.test(url.pathname.slice(BASE.length))) && !shellOnly(url.pathname.slice(BASE.length), method);
     const [bearer, hash] = await Promise.all([
       token(app.did, false),
       needsUpload ? ensureUploaded(app.did, uploadOf(app)) : Promise.resolve(""),
@@ -317,7 +317,42 @@ export async function listLiveWorkers(app: BackendApp): Promise<LiveWorkerEntry[
  * prompt, App info, Files; src/lib/open-web.ts) and giving it room (src/lib/storage.ts): never an app frame's.
  */
 export type ShellCall = "_delete" | "_restore" | "_purge";
-const shellOnly = (path: string) => /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage)(?:[/?]|$)/.test(path);
+const shellOnly = (path: string, method: string) =>
+  /^\/trash(?:[/?]|$)|^\/actor\/[^/?]+\/_(?:delete|restore|purge|openweb|agents|storage|links|invite|join)(?:[/?]|$)/.test(path) ||
+  // Who is on a file the app may read, and the owner's app may take someone off it (liveWorkers.revoke): only adding
+  // someone or changing a role is the Share sheet's.
+  (/^\/actor\/[^/?]+\/_members(?:[/?]|$)/.test(path) && method !== "GET" && method !== "DELETE");
+/**
+ * Who a file is shared with grows by the person's choice in appOS's Share sheet, never an app's (Simon, Dec 12): an
+ * app frame's call to add members or make links (`_members` POST, `_links`, `_invite`) is refused and opens the Share
+ * sheet instead, so an app built on an older SDK (appos.share() through _invite) still gets the person there. Its
+ * LiveWorker id, else undefined.
+ */
+const shareCallOf = (path: string) => /^\/actor\/([^/?]+)\/_(?:members|links|invite)(?:[/?]|$)/.exec(path)?.[1];
+
+/**
+ * The share links the person confirmed joining in the shell (ShareOpen), by LiveWorker id: the app's own `_join`
+ * with that key (liveWorkers.launched()) is answered here as joined; any other `_join` from a frame is refused.
+ */
+const shellJoins = new Map<string, string>();
+export function noteShellJoin(liveWorker: string, key: string): void {
+  shellJoins.set(liveWorker, key);
+}
+/**
+ * Whether a frame's `_join` is done already: the shell made it with the same key, or the person is on the file anyway
+ * (a relaunch after a reload, its _info answers). It never joins anyone.
+ */
+async function joinedByShell(app: BackendApp, path: string, method: string, body: ArrayBuffer | undefined): Promise<boolean> {
+  const id = /^\/actor\/([^/?]+)\/_join$/.exec(path)?.[1];
+  if (!id || method !== "POST") return false;
+  try {
+    const key = body && (JSON.parse(new TextDecoder().decode(body)) as { key?: unknown }).key;
+    if (typeof key === "string" && shellJoins.get(decodeURIComponent(id)) === key) return true;
+  } catch {
+    /* not JSON: asked below */
+  }
+  return (await actorCall(app, decodeURIComponent(id), "_info", "GET").catch(() => undefined))?.ok === true;
+}
 
 /** A JSON call the shell makes to one LiveWorker (`/actor/<id>/<call>`), on the host its id names. */
 async function actorCall(app: BackendApp, id: string, call: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
@@ -325,7 +360,7 @@ async function actorCall(app: BackendApp, id: string, call: string, method: stri
   const req = {
     method,
     path,
-    headers: new Headers(body === undefined ? {} : { "content-type": "application/json" }),
+    headers: new Headers({ [SHELL_CALL_HEADER]: "1", ...(body === undefined ? {} : { "content-type": "application/json" }) }),
     ...(body === undefined ? {} : { body: new TextEncoder().encode(JSON.stringify(body)).buffer as ArrayBuffer }),
     ...(signal && { signal }),
   };
@@ -347,7 +382,7 @@ export async function liveWorkerCall(app: BackendApp, id: string, call: ShellCal
 }
 
 /** The shell's Share sheet: a file's people, links and info, as its host answers them. Throws the host's refusal. */
-export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | "_members" | "_links" | "_people" | "_openweb" | "_agents" | "_storage", method = "GET", body?: unknown): Promise<T> {
+export async function shareCall<T>(app: BackendApp, id: string, call: "_info" | "_members" | "_links" | "_people" | "_openweb" | "_agents" | "_storage" | "_join", method = "GET", body?: unknown): Promise<T> {
   if (method !== "GET") dropWarmedInfo(id);
   const res = await actorCall(app, id, call, method, body);
   // Closing to the web, members, links, room: the person's own change, so the file list is read again.
@@ -454,6 +489,7 @@ export function serveBackend(
   current: () => Promise<BackendApp>,
   onAiRefused?: (refused: string) => void,
   onAccess?: (access: Access) => void,
+  onShareCall?: (liveWorker: string) => void,
 ): () => void {
   const aborts = new Map<number, AbortController>();
   const sockets = new Map<number, WebSocket>();
@@ -469,7 +505,14 @@ export function serveBackend(
       let res: Response;
       if (!url) res = jsonError(400, "bad-path", "Not a backend path.");
       else if (!METHODS.has(method)) res = jsonError(405, "method", `${m.method} is not allowed.`);
-      else if (shellOnly(path)) res = jsonError(403, "shell-only", "Only appOS itself deletes, restores, opens files to the web and manages their agents.");
+      else if (await joinedByShell(await current(), path.split("?")[0]!, method, m.body instanceof ArrayBuffer ? m.body : undefined)) res = Response.json({ joined: true });
+      else if (shellOnly(path, method)) {
+        const sharing = shareCallOf(path);
+        if (sharing) {
+          onShareCall?.(decodeURIComponent(sharing));
+          res = jsonError(403, "shell-only", "Only appOS's Share sheet changes who a file is shared with: it opened for the person.");
+        } else res = jsonError(403, "shell-only", "Only appOS itself deletes, restores, joins and shares files, opens them to the web and manages their agents.");
+      }
       else if (m.body !== undefined && (!(m.body instanceof ArrayBuffer) || m.body.byteLength > MAX_BODY)) {
         res = jsonError(413, "too-big", "Request bodies are capped at 1 MB.");
       } else {

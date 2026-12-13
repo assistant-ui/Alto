@@ -9,12 +9,11 @@
 // file (or workspace), or a new one.
 import { CLOUD, parseLiveWorkerId, type Role } from "./live-workers/model";
 import { liveWorkerHosts, defaultLiveWorkerHost, type LiveWorkerEntry, type AppRef, type HostFile } from "./live-workers/hosts";
-import { fetchBundle, getApp, installBundle, listApps, type AppSummary, type InstalledApp } from "./apps";
+import { getApp, listApps, type AppSummary, type InstalledApp } from "./apps";
 import { liveWorkerCall, backendApp, listLiveWorkers, listTrash, newLiveWorker, type TrashEntry } from "./backend";
 import { CloudError, loadAccount, ownCloudTree, type CloudFolder } from "./cloud";
 import { createLiveFile, deleteLiveWorkerLiveFiles, deleteLiveFile, findLiveWorkerLiveFile, liveFilesOf, hiddenLiveWorkers, hideLiveWorker, listLiveFiles, newLiveFile, type Eraser, type LiveFile } from "./live-files";
-import { isSigned, parseSignedBundle } from "./swbn/integrity";
-import { appManifest, installHosted, servedFrom } from "./hosted";
+import { appManifest, installFrom, servedFrom } from "./hosted";
 import { parseUpdateManifest, pickUpdate } from "./swbn/updates";
 import { canMakeOnHosts, classesOf, createFile } from "./picker";
 import { getTabs } from "./tabs";
@@ -193,31 +192,19 @@ const bundlePath = (url: string) => /(\.swbn|\/bundles\/[^/]+\/[0-9a-f]{128})$/i
  * feed lists. Read by range where it is served (src/lib/hosted.ts), so nothing is downloaded; else installed whole.
  */
 async function installRef(ref: AppRef): Promise<AppSummary> {
-  const source = (value: string) => ({ kind: "url" as const, value });
-  const hosted = (url: string) => (servedFrom(url) ? installHosted(url, source(url), ref.did) : Promise.resolve(null));
-  const kept = ref.bundle && (await hosted(ref.bundle));
-  if (kept) return kept;
-  let src = ref.src;
-  if (bundlePath(src)) {
-    const got = await hosted(src);
-    if (got) return got;
-  }
+  // Only the app the host named: its file runs under that DID.
+  if (ref.bundle && servedFrom(ref.bundle)) return installFrom(ref.bundle, { did: ref.did });
+  const src = ref.src;
+  if (bundlePath(src) && servedFrom(src)) return installFrom(src, { did: ref.did });
   const res = await fetch(src, { credentials: "omit" });
   if (!res.ok) throw new Error(`Couldn't get ${ref.name ?? "the app"} from ${src} (${res.status}).`);
-  let bytes: ArrayBuffer;
   if ((res.headers.get("content-type") ?? "").includes("json")) {
     const newest = pickUpdate(parseUpdateManifest(await res.json(), src), undefined);
     if (!newest) throw new Error(`${src} lists no build of ${ref.name ?? "the app"}.`);
-    src = newest.src;
-    const got = await hosted(src);
-    if (got) return got;
-    bytes = await fetchBundle(src);
-  } else bytes = await res.arrayBuffer();
-  // Only the app the host named: its file runs under that DID.
-  if (!isSigned(new Uint8Array(bytes)) || parseSignedBundle(new Uint8Array(bytes)).webBundleId !== ref.did) {
-    throw new Error(`${src} isn't ${ref.name ?? ref.did}.`);
+    return installFrom(newest.src, { did: ref.did, hash: newest.hash });
   }
-  return installBundle(bytes, { kind: "url", value: src });
+  const bytes = await res.arrayBuffer();
+  return installFrom(src, { did: ref.did, download: async () => bytes });
 }
 
 // --- Delete (appos-examples/gallery/docs/01-spec/01-app-files.md, "Delete")

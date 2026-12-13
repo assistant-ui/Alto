@@ -18,7 +18,9 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { cli, defaultCredentialsFile } from "aui-auth/cli";
+import { defaultCredentialsFile } from "aui-auth/cli";
+// A personal host issues unbound tokens: its login is aui-auth 0.3.0's (auth.ts).
+import { cli } from "aui-auth-unbound/cli";
 import { Usage, flag, has, parseArgs } from "./args.ts";
 import { SignedOut, discoverIssuer, guardRefresh, hostIssuer, isLoopback } from "./auth.ts";
 import { configDir, readJson } from "./config.ts";

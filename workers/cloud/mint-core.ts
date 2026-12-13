@@ -38,10 +38,13 @@ const RESERVED_STORES = new Set([
 ]);
 
 /**
- * Whether `slug` reads as a brand: with its hyphens dropped it is one, or a run of its hyphen-separated parts, joined
- * without them, is one (app-os-team holds app+os, assistant-ui-apps holds assistant+ui).
+ * Whether `slug` reads as a brand: with its hyphens dropped it holds one anywhere (apposteam, myappos, app-os-team).
+ * A brand short enough to sit inside ordinary words (aui: gaius, sauid) counts only as a run of whole hyphen-separated
+ * parts (aui-apps).
  */
 function brandIn(slug: string): boolean {
+  const joined = slug.replaceAll("-", "");
+  if (BRANDS.some((b) => b.length > 3 && joined.includes(b))) return true;
   const parts = slug.split("-");
   for (let i = 0; i < parts.length; i++) {
     let run = "";

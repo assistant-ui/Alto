@@ -305,10 +305,87 @@ const total = (v: unknown) => (typeof v === "object" && v ? (v as { total?: unkn
 const measured = (u: unknown): u is AiUsage =>
   !!u && typeof u === "object" && typeof total((u as AiUsage).inputTokens) === "number" && typeof total((u as AiUsage).outputTokens) === "number";
 
+/** Claude models that think adaptively only: thinking counts within max_tokens, and the AI SDK sends a named budget as adaptive. */
+const ADAPTIVE_ONLY = /^claude-(?:(?:opus|sonnet|haiku)-5|fable-5|opus-4-[78])(?!\d)/;
+/** Claude models that think adaptively too: the AI SDK sends `reasoning` there as adaptive thinking and an effort. */
+const ADAPTIVE = /^claude-(?:(?:opus|sonnet|haiku)-5|fable-5|opus-4-[678]|sonnet-4-6)(?!\d)/;
+/** The share of a model's most output the AI SDK gives `reasoning` as a thinking budget (mapReasoningToProviderBudget). */
+const REASONING_SHARE = new Map([["minimal", 0.02], ["low", 0.1], ["medium", 0.3], ["high", 0.6], ["xhigh", 0.9], ["max", 0.95]]);
+/** Anthropic's smallest thinking budget. */
+const MIN_THINKING_BUDGET = 1024;
+
 /**
- * One call's meter, for each path that meters calls. `held(model)` is what the call counts against the app's
- * limit while it runs (its prompt and tools, and the output it may write), so calls started at once can't all start
- * under the limit. `cost(model)` is what it spent: its finish part's usage, or, for a call stopped or cut off before
+ * The most a model writes, as the AI SDK caps it, for the older Claude models that think by budget only (at or under
+ * the SDK's own numbers); any other id, MAX_OUTPUT_TOKENS.
+ */
+function mostOutput(model: string): number {
+  if (/^claude-3-/.test(model)) return 4096;
+  if (/^claude-opus-4-(?:0|1|2025)/.test(model)) return 32_000;
+  if (/^claude-(?:opus|sonnet|haiku)-4-(?:0|5|2025)/.test(model)) return 64_000;
+  return MAX_OUTPUT_TOKENS;
+}
+
+type OutputOptions = { maxOutputTokens?: unknown; reasoning?: unknown; providerOptions?: unknown };
+
+const anthropicOptionsOf = (options: OutputOptions) => (isRecord(options.providerOptions) && isRecord(options.providerOptions.anthropic) ? options.providerOptions.anthropic : undefined);
+
+/**
+ * The thinking budget the provider may add on top of maxOutputTokens at `model`: a named one (thinking "enabled"), or
+ * the one the AI SDK gives `reasoning` there, unless the model thinks adaptively. An id this doesn't know (a new
+ * model, or none: the dearest) counts as one that thinks by budget, so nothing is added that isn't held.
+ */
+function thinkingBudget(options: OutputOptions, model: string): { tokens: number; named: boolean } {
+  const none = { tokens: 0, named: false };
+  if (ADAPTIVE_ONLY.test(model)) return none;
+  const thinking = anthropicOptionsOf(options)?.thinking;
+  if (thinking !== undefined) {
+    return isRecord(thinking) && thinking.type === "enabled" ? { tokens: Math.min(Math.floor(n(thinking.budgetTokens)), MAX_OUTPUT_TOKENS), named: true } : none;
+  }
+  const share = typeof options.reasoning === "string" ? REASONING_SHARE.get(options.reasoning) : undefined;
+  return share === undefined || ADAPTIVE.test(model) ? none : { tokens: Math.round(mostOutput(model) * share), named: false };
+}
+
+/** What a call may write at `model`: its answer (maxOutputTokens, else the default) and any thinking budget on top. */
+function askedTokens(options: OutputOptions, model: string): number {
+  const answer = n(options.maxOutputTokens) || DEFAULT_OUTPUT_TOKENS;
+  const budget = thinkingBudget(options, model).tokens;
+  return budget ? Math.min(answer + budget, mostOutput(model)) : answer;
+}
+
+/**
+ * Sets a call's output to `total` tokens at `model` (fitCall's maxOutputTokens, of costOf's asked): its answer, and
+ * any thinking budget the provider adds on top, both cut in proportion, so what the provider is sent as max_tokens is
+ * at most `total`. A budget cut under Anthropic's least is dropped (thinking "disabled"), the answer getting it all.
+ * Uncut, a `reasoning` budget is left to the AI SDK, which gives it no more than askedTokens counted.
+ */
+export function fitOutput(options: OutputOptions, model: string, total: number): void {
+  const budget = thinkingBudget(options, model);
+  const answer = n(options.maxOutputTokens) || DEFAULT_OUTPUT_TOKENS;
+  if (!budget.tokens) {
+    options.maxOutputTokens = total;
+    return;
+  }
+  if (!budget.named && total >= askedTokens(options, model)) {
+    options.maxOutputTokens = answer;
+    return;
+  }
+  const whole = answer + budget.tokens;
+  const thinking = total >= whole ? budget.tokens : Math.floor((budget.tokens * total) / whole);
+  const anthropic = { ...anthropicOptionsOf(options) };
+  if (thinking < MIN_THINKING_BUDGET || thinking >= total) {
+    anthropic.thinking = { type: "disabled" };
+    options.maxOutputTokens = total;
+  } else {
+    anthropic.thinking = { type: "enabled", budgetTokens: thinking };
+    options.maxOutputTokens = total - thinking;
+  }
+  options.providerOptions = { ...(isRecord(options.providerOptions) ? options.providerOptions : {}), anthropic };
+}
+
+/**
+ * One call's meter, for each path that meters calls. `costOf(model)` is what the call may cost (its prompt and tools,
+ * and the output it may write, a thinking budget too), to hold against the app's limit while it runs, so calls
+ * started at once can't all start under the limit. `cost(model)` is what it spent: its finish part's usage, or, for a call stopped or cut off before
  * that part, its prompt and what it streamed, estimated from their characters.
  * A stream cut off upstream still ends with a finish part, without counts: that call is cut off too. It is priced at
  * the model that answered once the stream named one, else at `model`, the one called: so what a limit is charged and
@@ -320,7 +397,7 @@ const measured = (u: unknown): u is AiUsage =>
  * the earlier ones out. Anthropic bills a decline before any output only in some refusal categories, which the SDK
  * doesn't pass on, so this counts every attempt: costUsd can be higher than the bill, never lower.
  */
-export function callMeter(options: { prompt?: unknown; tools?: unknown; maxOutputTokens?: unknown }) {
+export function callMeter(options: { prompt?: unknown; tools?: unknown } & OutputOptions) {
   // An estimate, for what a call is held for and for a call that ends with no usage; a finish's reported usage prices it.
   const input = promptTokens(options.prompt, options.tools);
   let output = 0;
@@ -329,12 +406,11 @@ export function callMeter(options: { prompt?: unknown; tools?: unknown; maxOutpu
   let fallbackTo: string | undefined;
   let attempts: Attempt[] | undefined;
   return {
-    held: (model: string) => costMicros(model, { inputTokens: input(model), outputTokens: n(options.maxOutputTokens) || DEFAULT_OUTPUT_TOKENS }),
-    /** What the call may cost at `model`, to fit it under a limit (fitCall). */
+    /** What the call may cost at `model`, to fit it under a limit (fitCall); fitOutput then sets what it may write. */
     costOf(model: string): CallCost {
       const tokens = input(model);
       const prompt = costMicros(model, { inputTokens: tokens, outputTokens: 0 });
-      return { input: prompt, perOutputToken: (costMicros(model, { inputTokens: tokens, outputTokens: 1_000_000 }) - prompt) / 1_000_000, asked: n(options.maxOutputTokens) || DEFAULT_OUTPUT_TOKENS };
+      return { input: prompt, perOutputToken: (costMicros(model, { inputTokens: tokens, outputTokens: 1_000_000 }) - prompt) / 1_000_000, asked: askedTokens(options, model) };
     },
     part(part: { type: string; usage?: unknown; delta?: unknown; modelId?: unknown; kind?: unknown; providerMetadata?: unknown }) {
       if (part.type === "response-metadata" && typeof part.modelId === "string" && part.modelId) answeredBy = part.modelId;

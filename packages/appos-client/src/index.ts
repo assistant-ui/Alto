@@ -969,13 +969,17 @@ const liveWorkers = {
   async list(): Promise<LiveWorkerEntry[]> {
     return (await liveWorkerJson<{ actors: LiveWorkerEntry[] }>("/actors")).actors;
   },
-  /** Owner only: takes `user`'s role in LiveWorker `id` away. A share link doesn't let them back in. */
+  /**
+   * Owner only: takes `user`'s role in LiveWorker `id` away (a pending invite of theirs is withdrawn). A share link
+   * doesn't let them back in. Works from the app's page and its server alike: taking access away is the app's to do;
+   * adding someone is the person's, in appOS's Share sheet (`appos.share(id)`).
+   */
   async revoke(id: string, user: string): Promise<void> {
     await liveWorkerJson(`${new LiveWorker(id).path}/_members`, { method: "DELETE", json: { user } });
   },
   /**
-   * The LiveWorker a share link opened this app on, joined with the link's key
-   * (once per launch). Undefined when the app was not opened from one.
+   * The LiveWorker a share link opened this app on, once joined (the person said yes to the link in appOS, which
+   * joined it; this asks once per launch). Undefined when the app was not opened from one.
    */
   async launched(): Promise<LiveWorker | undefined> {
     const l = launchLink;
@@ -1003,7 +1007,8 @@ const liveWorkers = {
 /**
  * Shares LiveWorker `id`: opens appOS's Share sheet for it, the people on it with their role and the link each joined
  * by, and, for its owner, inviting people and the share links (new, copy, revoke). The same sheet for every app;
- * resolves once it is shown.
+ * resolves once it is shown. `id` is one of this app's files. Call it from the person's click or key press in the app,
+ * within a few seconds of it: without one it rejects with code "needs-user-gesture" and nothing opens.
  */
 async function share(id: string): Promise<void> {
   await ask("appos:share-sheet", { actor: id });

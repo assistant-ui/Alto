@@ -7,7 +7,7 @@ import { listApps } from "../lib/apps";
 // person to let it act as them in one file. The cloud checks the request (POST /api/cloud/oauth/request) and keeps
 // it signed while the person decides; Allow or Deny (POST /api/cloud/oauth/decide) answers where to send them back.
 // The page never sees a code before the person allows, and never sends anyone to an address the client didn't
-// register. A request for the person's own workspace (<handle>/mcp) names no file, and its agent reaches none.
+// register.
 //
 // /oauth/device is the same page for a CLI that asked with the device grant: the
 // link carries its code (or the person types it), the cloud says what it asked for (POST /api/cloud/oauth/device),
@@ -18,10 +18,8 @@ interface Checked {
   client: { name: string; kind: "cimd" | "dcr" | "appos"; url?: string; redirectHost?: string; localhost?: boolean };
   /** A device sign-in: what the CLI says it is and where it runs. */
   device?: string;
-  /** The file asked for; absent for a workspace. `under`: the path inside it the agent is limited to. */
-  file?: { name: string; app: string; path: string; under?: string };
-  /** The person's own workspace, asked for instead of a file. */
-  workspace?: { path: string };
+  /** The file asked for. `under`: the path inside it the agent is limited to. */
+  file: { name: string; app: string; path: string; under?: string };
   role: "owner" | "editor" | "viewer";
   via: "mcp" | "cli" | "git";
   user: { handle?: string; name?: string };
@@ -66,7 +64,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
     (device ? post<Checked>("device", { user_code: code }) : post<Checked>("request", { query: location.search })).then(
       async (req) => {
         // The app's name, from this device when it has the app.
-        const appName = req.file && (await listApps().catch(() => [])).find((a) => a.bundleId === req.file!.app)?.name;
+        const appName = (await listApps().catch(() => [])).find((a) => a.bundleId === req.file.app)?.name;
         if (!dead) setState({ step: "ask", req, ...(appName ? { appName } : {}) });
       },
       (e: Error & { body?: { redirect?: string; client?: { name: string } } }) => {
@@ -171,27 +169,15 @@ export function Authorize({ device = false }: { device?: boolean }) {
     body = (
       <>
         <h1>Allow {req.device ? "this program" : req.client.name}?</h1>
-        {req.workspace ? (
-          <p className="consent-lede">
-            {req.client.name} wants to connect to <strong>your workspace</strong>. A workspace agent reaches no files.
-          </p>
-        ) : (
-          <p className="consent-lede">
-            {req.device ? "A program" : req.client.name} wants to act as you in <strong>{req.file?.name}</strong>
-            {appName ? ` (${appName})` : ""}: {WHAT[req.via]}.
-          </p>
-        )}
+        <p className="consent-lede">
+          {req.device ? "A program" : req.client.name} wants to act as you in <strong>{req.file.name}</strong>
+          {appName ? ` (${appName})` : ""}: {WHAT[req.via]}.
+        </p>
         <ul className="consent-facts">
           <li>
             <span>As</span>
             <span>
-              {req.workspace ? (
-                <>{me}. It reaches none of your files.</>
-              ) : (
-                <>
-                  {me}, {req.role}. It can do what you can do in this file, and nothing in your other files.
-                </>
-              )}
+              {me}, {req.role}. It can do what you can do in this file, and nothing in your other files.
             </span>
           </li>
           <li>
@@ -224,10 +210,10 @@ export function Authorize({ device = false }: { device?: boolean }) {
             </li>
           )}
           <li>
-            <span>{req.workspace ? "Address" : "File"}</span>
-            <span className="consent-path">{req.workspace ? req.workspace.path : req.file?.path}</span>
+            <span>File</span>
+            <span className="consent-path">{req.file.path}</span>
           </li>
-          {req.file?.under && (
+          {req.file.under && (
             <li>
               <span>Only</span>
               <span>
@@ -252,7 +238,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
           </button>
           <AllowButton onClick={() => answer(req, true)} />
         </div>
-        {!req.workspace && <p className="consent-note">You can see and end it any time in the file's Share sheet, or in Accounts (appOS's menu, Manage accounts).</p>}
+        <p className="consent-note">You can see and end it any time in the file's Share sheet, or in Accounts (appOS's menu, Manage accounts).</p>
       </>
     );
   }

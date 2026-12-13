@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/cli.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/cli.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -7,8 +7,8 @@ import { textFromStdin } from "./stdin-text.ts";
 import { SignedOut, auth, bearer, hostOf, isLoopback, saveToken, signIn, signInAt, userName } from "./auth.ts";
 import { NONE, attached, boardFor, boardLine, boardsFor, fullKey, severalAttached, type Attached } from "./boards.ts";
 import { BoardClient, Refused } from "./client.ts";
-import { boards, configDir, dropSessionState, position, readJson, saveBoards, saveSessionState, sessionState, type BoardEntry } from "./config.ts";
-import { register, registerOn, runHook, stepForRun } from "./hooks.ts";
+import { boards, configDir, dropSessionState, position, readJson, saveBoards, sessionState, updateSessionState, type BoardEntry } from "./config.ts";
+import { agentIn, register, registerAt, runHook, stepForRun } from "./hooks.ts";
 import { envHarness, envSession, identityOf } from "./identity.ts";
 import { movedEndingRefusal } from "./moved-ending.ts";
 import { serveMcp } from "./mcp.ts";
@@ -28,11 +28,13 @@ import { WorkspaceClient, actorOfUrl, findWorkspace, workspaceText, type Project
 import { datesText, startOf as dayStart, withNamedDates, type Moved } from "./dates.ts";
 import { STAYS_IN_SESSION, citeQuote, docHeader, sessionName, sessionText, sessionsText, severalOpen, withSection, type OpenSession, type Session, type SessionDoc, type SessionMessage, type SessionView } from "./session.ts";
 import { filePlaces, findAttachment } from "./attachment.ts";
+import { NO_WORKSPACE } from "./places.ts";
 import { readSecret, redact, redactPlaces, redactedText } from "./redact.ts";
 import { TASK_KEY_PATTERN, isOffline, type Agent, type DocumentResponse, type LogEntry, type Message, type Step, type Task } from "./protocol.ts";
 import { DEFAULT_ROUTING, ROUTING_TEMPLATES, rulesText } from "./routing.ts";
 import { startOf } from "./prompts.ts";
 import { newEvents, stream } from "./stream.ts";
+import { stoppedBy } from "./wake.ts";
 import { NOT_NEEDED, SKILL_STARTED, connectPrompt, connectStart, durationMs, hearingOf, listening, pausedLine } from "./connect.ts";
 import { claimPluginStream, pluginStreamAlive, streamAlive } from "./listening.ts";
 import { appos, edition } from "./edition.ts";
@@ -925,7 +927,7 @@ async function datesCommand(io: Out, args: Args): Promise<number> {
 /** The workspace attached here, for its sessions; none attached: the usage that says how. */
 function sessionClient(): WorkspaceClient {
   const entry = personalInbox();
-  if (!entry) throw new Usage("No workspace of yours is attached here. Run: board workspace attach <url>   (its URL, from the Board page's Your workspace)");
+  if (!entry) throw new Usage(NO_WORKSPACE);
   return new WorkspaceClient(entry, identityOf());
 }
 
@@ -1445,12 +1447,8 @@ async function registerAgent(board: Attached, options: { session?: string; name?
     ...(options.session && { session: options.session }),
     ...(options.bosun && { bosun: true }),
   };
-  const client = new BoardClient(board.entry, { agent: id, session: options.session });
-  await registerOn(client, args);
-  // A first registration reads the lane from here on; a resume keeps its place.
-  if (position(board.prefix, id) === undefined) await newEvents([{ ...board, client }], { waitMs: 0 });
-  const doc = await client.document();
-  return doc.agents.find((a) => a.id === id && a.owner === doc.viewer.member) ?? ({ ...args, owner: doc.viewer.member, connectedAt: "", lastSeenAt: "" } as Agent);
+  const mine = await registerAt(board, id, options.session, args);
+  return agentIn(await mine.client.document(), id, args);
 }
 
 /**
@@ -1964,7 +1962,7 @@ async function agentCommand(io: Out, args: Args): Promise<void> {
     for (const board of all) {
       const agent = await registerAgent(board, { session, name: flag(args, "name") ?? previous?.name, named: named ?? (previous?.kind === "named" ? previous.agent : undefined), bosun: has(args, "bosun") || previous?.bosun });
       // Registered again after `board leave`: here again (leftAt goes).
-      if (session) saveSessionState(session, { ...previous, leftAt: undefined, agent: agent.id, name: agent.name, kind: agent.kind, harness: agent.harness, ...(agent.bosun && { bosun: true }) });
+      if (session) updateSessionState(session, (now) => ({ ...(now ?? previous), leftAt: undefined, agent: agent.id, name: agent.name, kind: agent.kind, harness: agent.harness, ...(agent.bosun && { bosun: true }) }));
       // Registered by hand: it has joined (join.ts), so the plugin's hooks act for it.
       if (session) markJoined(session, "choice");
       io.out(has(args, "json") ? JSON.stringify({ ok: true, board: board.prefix, agent }) : `Registered on ${board.prefix} as ${agent.name} (${agent.kind} agent ${agent.id}${agent.bosun ? ", gets Bosun events" : ""}).`);
@@ -2560,35 +2558,21 @@ async function run(command: string, args: Args, io: Out, argv: string[]): Promis
       const home = args.flags["codex-home"];
       if (home === true) throw new Usage("--codex-home <dir>: the Codex home to run (its CODEX_HOME).");
       const headless = has(args, "headless");
-      const controller = new AbortController();
-      const end = () => controller.abort();
-      for (const signal of ["SIGTERM", "SIGHUP", ...(headless ? ["SIGINT"] : [])] as const) process.once(signal, end);
       try {
-        return await runCodexWake({ headless, ...(home && { codexHome: home }), extra: args._, out: io.out, err: io.err, signal: controller.signal });
+        return await stoppedBy(["SIGTERM", "SIGHUP", ...(headless ? (["SIGINT"] as const) : [])], (signal) => runCodexWake({ headless, ...(home && { codexHome: home }), extra: args._, out: io.out, err: io.err, signal }));
       } catch (error) {
         if (error instanceof CodexError) throw new Usage(error.message);
         throw error;
-      } finally {
-        for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) process.off(signal, end);
       }
     }
     case "antigravity": {
       const listen = args._[0] === "listen";
       const headless = has(args, "headless");
-      const controller = new AbortController();
-      const end = () => controller.abort();
+      if (listen && (args._.length > 1 || headless)) throw new Usage("board antigravity listen takes nothing more. See: board help antigravity");
       // The listener is a daemon of the conversation's: any stop ends it. agy in this terminal has its own Ctrl-C.
-      const signals = ["SIGTERM", "SIGHUP", ...(listen || headless ? ["SIGINT"] : [])] as const;
-      for (const signal of signals) process.once(signal, end);
-      try {
-        if (listen) {
-          if (args._.length > 1 || headless) throw new Usage("board antigravity listen takes nothing more. See: board help antigravity");
-          return await runListen({ out: io.out, err: io.err, signal: controller.signal });
-        }
-        return await runAntigravity({ headless, extra: args._, out: io.out, err: io.err, signal: controller.signal });
-      } finally {
-        for (const signal of signals) process.off(signal, end);
-      }
+      return stoppedBy(["SIGTERM", "SIGHUP", ...(listen || headless ? (["SIGINT"] as const) : [])], (signal) =>
+        listen ? runListen({ out: io.out, err: io.err, signal }) : runAntigravity({ headless, extra: args._, out: io.out, err: io.err, signal }),
+      );
     }
     case "connect":
       return connect(io, args);

@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/config.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/config.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * What the client keeps on this machine, under `~/.config/board` (`BOARD_CONFIG_DIR` moves it); the appOS CLI's under
  * `~/.config/appos` (`APPOS_CONFIG_DIR`, edition.ts), which its first command copies from `~/.config/board`:
@@ -22,7 +22,7 @@
  *   (listening.ts) and `replay/` (replay.ts): each described where it is read.
  * The appOS CLI keeps its own beside these: `files.json`, `files/` and `setup.json` (its surface.ts, setup.ts).
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { appos } from "./edition.ts";
@@ -110,7 +110,51 @@ type SessionIdentity = { agent: string; name: string; kind: "session" | "named";
 export type SessionState = SessionIdentity & { lastBeatAt?: number; waiting?: boolean; icon?: string; color?: string; launch?: string; leftAt?: number } & HookFields;
 const sessionFile = (session: string) => join(configDir(), "sessions", `${safe(session)}.json`);
 export const sessionState = (session: string): SessionState | undefined => readJson<SessionState | undefined>(sessionFile(session), undefined);
-export const saveSessionState = (session: string, state: SessionState) => writeJson(sessionFile(session), state);
+
+/**
+ * Changes a session's state as it is on disk now, under its lock: the hooks of one session run at once (parallel tool
+ * calls, sub-agents starting side by side), and a read, change, write without one loses the other's write. `change`
+ * answers the new state (undefined: leave it as it is) and must not wait on anything. Answers the state as written.
+ */
+export function updateSessionState(session: string, change: (now: SessionState | undefined) => SessionState | undefined): SessionState | undefined {
+  const file = sessionFile(session);
+  return withLock(file, () => {
+    const next = change(sessionState(session));
+    if (next) writeJson(file, next);
+    return next ?? sessionState(session);
+  });
+}
+
+/** How long a lock may be held before it counts as left by a process that died holding it. */
+const LOCK_STALE_MS = 5_000;
+/** How long to wait for a lock before going on without it: a hook never hangs its session on one. */
+const LOCK_WAIT_MS = 2_000;
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Runs `fn` holding `<file>.lock` (a folder: making one is atomic), one process at a time. */
+function withLock<T>(file: string, fn: () => T): T {
+  const lock = `${file}.lock`;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const until = Date.now() + LOCK_WAIT_MS;
+  let held = false;
+  while (!held && Date.now() < until) {
+    try {
+      mkdirSync(lock);
+      held = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") break;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
+      } catch {}
+      if (!held) pause(5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (held) rmSync(lock, { recursive: true, force: true });
+  }
+}
 export const dropSessionState = (session: string) => rmSync(sessionFile(session), { force: true });
 
 /**

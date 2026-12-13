@@ -160,8 +160,11 @@ export class Blobs {
    * Writes a blob's first part, or with `append` its next one. Without `append` an existing blob of that key is
    * replaced. Each part is at most 1 MB; the parts of one blob at most 1 GB.
    */
-  async put(key: unknown, bytes: Uint8Array, options: { type?: unknown; append?: unknown } = {}): Promise<BlobInfo> {
+  async put(key: unknown, data: unknown, options: { type?: unknown; append?: unknown } = {}): Promise<BlobInfo> {
     if (typeof key !== "string" || !BLOB_KEY.test(key)) throw new BlobError("bad-key", "A blob's key is 1 to 128 letters, digits, dots, dashes or underscores.");
+    // Checked here, as the app's isolate sent it, before anything is copied or made of it: the app's own check runs
+    // with globals it can replace.
+    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
     if (!(bytes instanceof Uint8Array)) throw new BlobError("bad-part", "blobs.put(key, bytes): bytes is a Uint8Array or an ArrayBuffer.");
     if (bytes.byteLength > BLOB_LIMITS.partBytes) throw new BlobError("too-big", "One put is at most 1 MB; append the rest in further parts.");
     return this.#serial(key, () => this.#put(key, bytes, options));

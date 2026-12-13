@@ -11,15 +11,13 @@
 // store only while the catalog loads (useStoreAccess).
 
 import { useEffect, useState } from "react";
-import { fetchBundle, installBundle, type AppSummary } from "./apps";
+import type { AppSummary } from "./apps";
 import { useAccount } from "./cloud";
-import { installHosted, servedFrom } from "./hosted";
+import { installFrom, installHosted, servedFrom } from "./hosted";
 import { getSalt } from "./origins";
 import { DEV_ORIGINS } from "./remote-apps";
 import { parseDid } from "./swbn/identity";
 import { bundleUrl } from "./bundle-url";
-import { parseSignedBundle } from "./swbn/integrity";
-import { sha512Hex } from "./swbn/digest";
 import { parseUpdateManifest, pickUpdate, type UpdateEntry } from "./swbn/updates";
 import { storeChecked } from "./updates";
 
@@ -145,15 +143,9 @@ export async function storeApp(c: CatalogApp): Promise<AppSummary> {
   }
   const build = await newestBuild(c);
   const src = build?.entry.src ?? c.bundle;
-  const hosted = servedFrom(src) ? await installHosted(src, { kind: "url", value: src }, c.id, { followsUrl: !build, expectedHash: build?.entry.hash }) : null;
-  if (hosted && build) await storeChecked(hosted.id, build.entry, build.checked);
-  if (hosted) return hosted;
-  const bytes = await fetchBundle(src);
-  const signed = parseSignedBundle(new Uint8Array(bytes));
-  if (signed.webBundleId !== c.id || (build?.entry.hash && build.entry.hash !== await sha512Hex(signed.bundle))) {
-    throw new Error("The bundle does not match the Store listing.");
-  }
-  return installBundle(bytes, { kind: "url", value: src });
+  const app = await installFrom(src, { did: c.id, hash: build?.entry.hash, followsUrl: !build });
+  if (build && servedFrom(src)) await storeChecked(app.id, build.entry, build.checked);
+  return app;
 }
 
 let access: { key: string; open: Promise<boolean> } | undefined;

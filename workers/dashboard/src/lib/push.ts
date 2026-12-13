@@ -12,6 +12,7 @@
 //   comes back into view.
 import { useEffect, useState } from "react";
 import { accountResource } from "./account-resource";
+import { standing } from "./ai-account";
 import { loadAccount, notifications } from "./cloud";
 import { META, req, store } from "./db";
 import { isIos, isStandalone } from "./pwa";
@@ -32,13 +33,18 @@ export const onCloudPushChanged = push.onChanged;
 
 /**
  * Sets (or, null, forgets: ask again) an app's notifications grant in the account, as `as` (the cloud refuses it,
- * "other-user", when someone else is signed in): the grant outbox's (src/lib/grant-outbox.ts). Throws the refusal.
+ * "other-user", when someone else is signed in): the grant outbox's (src/lib/grant-outbox.ts). `at`: when the person
+ * made it; the account takes it only if no later decision stands there. Resolves with the decision that stands after,
+ * which the kept answer takes first. Throws the refusal.
  */
-export async function putPushPolicy(did: string, policy: PushPolicy | null, as?: string): Promise<void> {
-  const res = await call(`/apps${as ? `?as=${encodeURIComponent(as)}` : ""}`, { method: "PUT", body: JSON.stringify({ [did]: policy }) });
+export async function putPushPolicy(did: string, policy: PushPolicy | null, as?: string, at?: number): Promise<PushPolicy | null> {
+  const query = new URLSearchParams({ ...(as ? { as } : {}), ...(at ? { at: String(at), now: String(Date.now()) } : {}) }).toString();
+  const res = await call(`/apps${query ? `?${query}` : ""}`, { method: "PUT", body: JSON.stringify({ [did]: policy }) });
   if (!res.ok) throw await failure(res);
-  takePushPolicy(did, policy);
+  const stands = standing<PushPolicy>(await res.json().catch(() => null), did, policy);
+  takePushPolicy(did, stands);
   void loadCloudPush(true);
+  return stands;
 }
 
 /** The kept answer takes a policy the account took (here, or in another tab: grant-outbox.ts). */

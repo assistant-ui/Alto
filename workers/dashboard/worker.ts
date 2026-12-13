@@ -21,13 +21,14 @@ import { isStoreMember, isStorePath, normalize, STORE_PAGE } from "./store";
 import { isProgramFile, refusal, SIGN_IN_JS, SIGN_IN_SCRIPT } from "./members-only";
 import { parseMintPath } from "../cloud/mint-core";
 import { appFileAt, feedPath, storeCatalog, uploadsFeed, type Upload } from "./store-uploads";
-import { BUNDLE_BY_HASH, bundleUrl } from "./src/lib/bundle-url";
+import { BUNDLE_BY_HASH, BUNDLE_FILES, bundleUrl } from "./src/lib/bundle-url";
 import { CLIENT_IP_HEADER } from "./src/lib/cloud-headers";
 import { FILE_KEY_HEADER } from "./src/livefile/protocol";
 import { cachedResponse, type CachedAsset } from "./src/lib/cached-asset";
 import { leaving } from "../cloud/bodies";
 import { withoutCookies } from "../cloud/cookies";
-import { HttpRangeSource, RangeBundle, readHead } from "./src/lib/swbn/range";
+import { batchFiles, HttpRangeSource, RangeBundle, readHead } from "./src/lib/swbn/range";
+import { hex } from "./src/lib/swbn/digest";
 import { renewOnce, withoutBody, type RenewalStore, type TokenNames } from "./renewal";
 import { parseGitAddress } from "./src/lib/address";
 import { parseResourcePath } from "../cloud/oauth";
@@ -214,6 +215,43 @@ function toBundle(did: string, hash: string, permanent: boolean): Response {
     status: permanent ? 301 : 302,
     headers: { Location: bundleUrl(did, hash), "Cache-Control": permanent ? "public, max-age=31536000, immutable" : "no-cache", "Access-Control-Allow-Origin": "*" },
   });
+}
+
+/**
+ * Files of a build, in one compressed response (AUI-913, range.ts BatchRead): what a sandbox lacks of a new build. Read
+ * by range from the build's public copy and checked against its signed list; text/plain, so the zone compresses it.
+ * Immutable: a build's files never change. Kept in the edge cache by URL.
+ */
+async function buildFiles(request: Request, did: string, hash: string, ctx: Ctx): Promise<Response> {
+  const cors = { "Access-Control-Allow-Origin": "*" };
+  const at = new URL(request.url).searchParams.get("at") ?? "";
+  const cache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
+  const key = new Request(request.url);
+  const hit = request.method === "GET" ? await cache?.match(key).catch(() => undefined) : undefined;
+  if (hit) return hit;
+  const source = new HttpRangeSource(bundleUrl(did, hash));
+  let body: Uint8Array | undefined;
+  try {
+    const head = await readHead(source);
+    if (hex(head.list.wbn) !== hash) return Response.json({ error: "not-found" }, { status: 404, headers: cors });
+    body = await batchFiles(source, head, at);
+  } catch (e) {
+    const gone = (e as { code?: string }).code === "gone";
+    return Response.json({ error: gone ? "not-found" : "read-failed" }, { status: gone ? 404 : 502, headers: cors });
+  } finally {
+    source.stop();
+  }
+  if (!body) return Response.json({ error: "bad-files" }, { status: 400, headers: cors });
+  const res = new Response(body as BodyInit, {
+    headers: {
+      ...cors,
+      "Content-Type": "text/plain; charset=x-user-defined",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "public, max-age=31536000, immutable",
+    },
+  });
+  if (cache) ctx.waitUntil(cache.put(key, res.clone()).catch(() => {}));
+  return request.method === "HEAD" ? new Response(null, res) : res;
 }
 
 /** A store path's answer: the file for a member, else 401 or 403. */
@@ -472,6 +510,17 @@ async function appBackend(request: Request, env: Env): Promise<Response> {
 async function cloud(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   const url = new URL(request.url);
+  // A build's files, as a sandbox asks for those it lacks: public, no session or cookies.
+  const files = (request.method === "GET" || request.method === "HEAD") && BUNDLE_FILES.exec(url.pathname);
+  if (files) {
+    let did: string;
+    try {
+      did = decodeURIComponent(files[1]!);
+    } catch {
+      return Response.json({ error: "bad-did" }, { status: 400 });
+    }
+    return buildFiles(request, did, files[2]!, ctx);
+  }
   // A build by hash: public, no session or cookies, served from the bucket.
   const byHash = (request.method === "GET" || request.method === "HEAD") && BUNDLE_BY_HASH.exec(url.pathname);
   if (byHash) {
@@ -555,7 +604,6 @@ async function mintFile(request: Request, env: Env): Promise<Response> {
  *     (a bearer) for an app token marked via: "cli"; the cloud verifies it.
  *   /api/cloud/cli/relay[/<id>/pull|ack]       a personal host's side of the webhook relay (workers/cloud/relay.ts)
  *   /api/cloud/cli/drive                       the person's file tree (workers/cloud/drive.ts), as /api/cloud/drive
- *   /api/cloud/cli/workspace[/files|/agents]   the person's workspace (workers/cloud/workspace.ts), as /api/cloud/workspace
  *   GET /api/cloud/cli/path?p=<address>        the file a short address names, as /api/cloud/path
  *   /api/cloud/cli/mint/*                       Mint (workers/cloud/mint.ts), as the person
  *   /api/cloud/cli/app/<DID>/<rest>            the app's backend, as
@@ -576,6 +624,10 @@ async function cli(request: Request, env: Env): Promise<Response> {
     return Response.json({ error: "browser", message: "This route is for CLIs signed in by device login." }, { status: 403, headers: noStore });
   }
   const auth = h.get("authorization");
+  // A device login's token: `Bearer`, or `DPoP` with its proof (`dpop`) when the login is bound to a key, which the
+  // cloud holds it to (workers/cloud/auth.ts verifyRequest): both go on as they came.
+  const device = /^(Bearer|DPoP) /.test(auth ?? "");
+  const dpop = h.get("dpop");
   const write = isWrite(request);
   const app = /^\/api\/cloud\/cli\/app\/([^/]+)\/(.+)$/.exec(url.pathname);
   if (app) {
@@ -586,21 +638,23 @@ async function cli(request: Request, env: Env): Promise<Response> {
   }
   if (!env.CLOUD) return Response.json({ error: "no-cloud" }, { status: 404 });
   // The webhook relay's host side (workers/cloud/relay.ts), the person's file tree (workers/cloud/drive.ts), a file's address
-  // ("File paths") and their workspace (workers/cloud/workspace.ts): the owner's accounts token, as on the token route.
-  if (/^\/api\/cloud\/cli\/(relay|drive|path|workspace|mint)(\/|$)/.test(url.pathname)) {
-    if (!auth?.startsWith("Bearer ")) return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
-    const headers = new Headers({ Authorization: auth, ...membersOnly(env) });
+  // ("File paths") and Mint: the owner's accounts token, as on the token route.
+  if (/^\/api\/cloud\/cli\/(relay|drive|path|mint)(\/|$)/.test(url.pathname)) {
+    if (!device) return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
+    const headers = new Headers({ Authorization: auth!, ...membersOnly(env) });
+    if (dpop) headers.set("dpop", dpop);
     const type = h.get("content-type");
     if (type) headers.set("content-type", type);
     return env.CLOUD.fetch(new Request(url, { method: request.method, headers, body: write ? request.body : undefined }));
   }
   if (url.pathname !== "/api/cloud/cli/token") return Response.json({ error: "not-found" }, { status: 404, headers: noStore });
   if (request.method !== "POST") return Response.json({ error: "method" }, { status: 405, headers: noStore });
-  if (!auth?.startsWith("Bearer ")) {
+  if (!device) {
     return Response.json({ error: "signed-out", message: "Send the device login's access token as a bearer." }, { status: 401, headers: noStore });
   }
   const headers = pickHeaders(request, ["content-type", "content-length"]);
-  headers.set("Authorization", auth);
+  headers.set("Authorization", auth!);
+  if (dpop) headers.set("dpop", dpop);
   for (const [k, v] of Object.entries(membersOnly(env))) headers.set(k, v);
   return env.CLOUD.fetch(new Request(url, { method: "POST", headers, body: request.body }));
 }
@@ -699,7 +753,7 @@ async function oauth(request: Request, env: Env): Promise<Response> {
   headers.set(CLIENT_IP_HEADER, ip);
   // The cloud serves registration, tokens and revocation only with this (workers/cloud/oauth-routes.ts OAUTH_FRONT).
   headers.set(OAUTH_FRONT, "1");
-  // Members only: an agent's refresh is asked again against today's list (workers/cloud/oauth-routes.ts notAMemberNow).
+  // Members only: an agent's refresh is asked again against today's list (workers/cloud/oauth-routes.ts membershipNow).
   for (const [k, v] of Object.entries(membersOnly(env))) headers.set(k, v);
   // Registration takes no sign-in: counted here, per address (an IPv6 /64), before it reaches the cloud's one store.
   // So does a device authorization (RFC 8628), which keeps a code for its person to approve.

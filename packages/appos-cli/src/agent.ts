@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/agent.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/agent.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board agent [--claude | --codex | --antigravity] [--channels] [<agent arguments>]`: a coding agent on the board. In a
  * terminal with no flag it asks which (AUI-488, @clack/prompts): Claude Code, Codex or Antigravity, each marked installed or not, the last one
@@ -43,6 +43,8 @@ import { AGENT_NAME, CODING_AGENTS, INSTALL, detect, lastPicked, locate, notInst
 import { boards } from "./config.ts";
 import { goodbyeLaunch } from "./presence.ts";
 import { reinstallCommand } from "./update.ts";
+import { shellLine } from "./shell.ts";
+import { stoppedBy } from "./wake.ts";
 import { appos } from "./edition.ts";
 
 /** The `board agent` subcommands that are the CLI's own; any other first argument launches a coding agent. */
@@ -156,8 +158,7 @@ export function claudeCommand(rest: string[], options: { pluginDir?: string; mon
   };
 }
 
-/** A command as a POSIX shell reads it back: each argument quoted unless it is plain. */
-export const shellLine = (argv: string[]): string => argv.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(" ");
+export { shellLine };
 
 export const NO_CLAUDE = notInstalled("claude", shellLine(INSTALL.claude));
 
@@ -342,37 +343,23 @@ async function prepare(ready: Readiness, setup: Setup, form: Form, name: string)
   return undefined;
 }
 
-/** Starts Antigravity as `board antigravity` does (antigravity-wake.ts, loaded only here); SIGTERM and SIGHUP end it. */
-async function startAntigravity(args: string[], io: Out, env: NodeJS.ProcessEnv): Promise<number> {
-  const { runAntigravity } = await import("./antigravity-wake.ts");
-  const controller = new AbortController();
-  const end = () => controller.abort();
-  process.once("SIGTERM", end).once("SIGHUP", end);
-  try {
-    return await runAntigravity({ extra: args, env, out: io.out, err: io.err, signal: controller.signal });
-  } catch (error) {
-    io.err(error instanceof Error ? error.message : String(error));
-    return error instanceof Usage ? 2 : 1;
-  } finally {
-    process.off("SIGTERM", end).off("SIGHUP", end);
-  }
-}
+type Wake = (options: { extra: string[]; env: NodeJS.ProcessEnv; out: Out["out"]; err: Out["err"]; signal: AbortSignal }) => Promise<number>;
 
-/** Starts Codex as `board codex` does (codex-wake.ts, loaded only here), its TUI in this terminal; SIGTERM and SIGHUP end it. */
-async function startCodex(args: string[], io: Out, env: NodeJS.ProcessEnv): Promise<number> {
-  const { runCodexWake } = await import("./codex-wake.ts");
-  const controller = new AbortController();
-  const end = () => controller.abort();
-  process.once("SIGTERM", end).once("SIGHUP", end);
+/**
+ * Starts a harness as `board codex` or `board antigravity` does (its wake module, loaded only then), in this terminal;
+ * SIGTERM and SIGHUP end it. A Usage or CodexError is the person's to fix: exit 2.
+ */
+async function startWake(load: () => Promise<Wake>, args: string[], io: Out, env: NodeJS.ProcessEnv): Promise<number> {
+  const run = await load();
   try {
-    return await runCodexWake({ extra: args, env, out: io.out, err: io.err, signal: controller.signal });
+    return await stoppedBy(["SIGTERM", "SIGHUP"], (signal) => run({ extra: args, env, out: io.out, err: io.err, signal }));
   } catch (error) {
     io.err(error instanceof Error ? error.message : String(error));
     return error instanceof Usage || error instanceof CodexError ? 2 : 1;
-  } finally {
-    process.off("SIGTERM", end).off("SIGHUP", end);
   }
 }
+const startAntigravity = (args: string[], io: Out, env: NodeJS.ProcessEnv) => startWake(async () => (await import("./antigravity-wake.ts")).runAntigravity, args, io, env);
+const startCodex = (args: string[], io: Out, env: NodeJS.ProcessEnv) => startWake(async () => (await import("./codex-wake.ts")).runCodexWake, args, io, env);
 
 export type AgentOptions = {
   usage: string;
@@ -476,21 +463,14 @@ export async function runAgent(rest: string[], io: Out, options: AgentOptions): 
   if (picked) savePicked(picked);
   form.end(`Starting ${name}`);
 
-  if (agent === "codex") {
-    // `board codex` takes a `--` before arguments of Codex's that are flags (its own are --headless, --codex-home).
+  if (agent === "codex" || agent === "antigravity") {
+    // `board codex` and `board antigravity` take a `--` before arguments of the harness's that are flags (their own are
+    // --headless, and Codex's --codex-home).
     if (own.print) {
-      io.out(shellLine(["board", "codex", ...(own.pass.some((a) => a.startsWith("--")) ? ["--"] : []), ...own.pass]));
+      io.out(shellLine(["board", agent, ...(own.pass.some((a) => a.startsWith("--")) ? ["--"] : []), ...own.pass]));
       return 0;
     }
-    return (options.codex ?? startCodex)(own.pass, io, env);
-  }
-  if (agent === "antigravity") {
-    // `board antigravity` takes a `--` before arguments of agy's that are flags (its own is --headless).
-    if (own.print) {
-      io.out(shellLine(["board", "antigravity", ...(own.pass.some((a) => a.startsWith("--")) ? ["--"] : []), ...own.pass]));
-      return 0;
-    }
-    return (options.antigravity ?? startAntigravity)(own.pass, io, env);
+    return (agent === "codex" ? (options.codex ?? startCodex) : (options.antigravity ?? startAntigravity))(own.pass, io, env);
   }
   if (launch.print) {
     io.out(shellLine([...Object.entries(launch.env).map(([k, v]) => `${k}=${v}`), launch.bin, ...launch.args]));

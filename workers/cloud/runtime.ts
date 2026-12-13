@@ -46,7 +46,7 @@ export const isUnattached = (answer: unknown): boolean =>
 const RUNTIME = String.raw`
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DurableObject } from "cloudflare:workers";
-import { OBJECT_PROTO, PROMISE, REJECT, ERROR, ALS_GET, ALS_RUN, IS_ARRAY, JSON_PARSE, JSON_STRINGIFY, SLICE, STARTS_WITH, WS_CLOSE, HEADERS_GET, REQUEST_HEADERS, STRING_SPLIT, REGEXP_EXEC, apply, construct, create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, ownKeys, setPrototypeOf } from "./appos-prims.js";
+import { OBJECT_PROTO, PROMISE, REJECT, ERROR, ALS_GET, ALS_RUN, IS_ARRAY, JSON_PARSE, JSON_STRINGIFY, SLICE, STARTS_WITH, WS_CLOSE, HEADERS_GET, REQUEST_HEADERS, STRING_SPLIT, REGEXP_EXEC, acceptedSockets, apply, construct, create, defineProperty, freeze, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, ownKeys, setPrototypeOf } from "./appos-prims.js";
 import * as app from "./app.js";
 
 const RESERVED = new Set(__RESERVED__);
@@ -61,10 +61,11 @@ const UNATTACHED = __UNATTACHED__;
 const UNATTACHED_HEADER = __UNATTACHED_HEADER__;
 const UNATTACHED_ANSWER = freeze({ [UNATTACHED]: true });
 
-// The storage quota, or null on a host without one. Over it, a unit of writing
-// that leaves the SQLite file bigger is rolled back and throws storage-full; one that keeps or shrinks it (a delete, a
+// The storage quota, or null on a host without one. A unit of writing that ends over it with the SQLite file bigger
+// is rolled back and throws storage-full, however far under it started; one that keeps or shrinks it (a delete, a
 // shorter value) goes through, so a full file can be opened and cleaned up. A unit is one call into the facet's storage
-// (every method of storage, storage.sql and storage.kv), or a whole storage.transaction(), checked as it ends.
+// (every method of storage, storage.sql and storage.kv but the ones that only read or remove, and an exec of one
+// SELECT), or a whole storage.transaction(), checked as it ends.
 const STORAGE_BYTES = __STORAGE_BYTES__;
 const STORAGE_FULL = "storage-full: This live file is over its " + (STORAGE_BYTES >> 20) + " MB storage quota. Remove something from it first.";
 
@@ -98,6 +99,11 @@ function seal(real, over, call) {
   return freeze(out);
 }
 const forward = (fn, real) => (...args) => apply(fn, real, args);
+/** The storage, SQL and KV methods that only read or remove: nothing they do grows the file. */
+const READS = { __proto__: null, get: true, list: true, delete: true, deleteAll: true, getAlarm: true, deleteAlarm: true, sync: true, getCurrentBookmark: true, getBookmarkForTime: true };
+/** Whether an exec's query is one SELECT and nothing after it (a ; only at its end), which writes nothing. */
+const SELECT_ONLY = /^\s*SELECT\b[^;]*;?\s*$/i;
+const oneSelect = (query) => typeof query === "string" && matches(SELECT_ONLY, query);
 /** sql.databaseSize, read with the getter as it was when the facet started. */
 function sizeReader(sql) {
   for (let p = sql; p !== null; p = getPrototypeOf(p)) {
@@ -165,11 +171,12 @@ function sealCtx(ctx, acceptWebSocket) {
   const transactionSync = storage.transactionSync;
   const transaction = storage.transaction;
   const exec = sql.exec;
-  // One call: as it is under the quota, else in a transaction the check can roll back. The KV API's async methods
-  // answer the refusal as a rejection. An exec's cursor is read to its end inside it (a write with RETURNING runs as
-  // its rows are read, and a cursor still open keeps the transaction from ending), and answered as one over its rows.
-  const capped = (async) => (fn, real) => (...args) => {
-    if (size() <= STORAGE_BYTES) return apply(fn, real, args);
+  // One call that may write: in a transaction the check can roll back. The KV API's async methods answer the refusal
+  // as a rejection. An exec's cursor is read to its end inside it (a write with RETURNING runs as its rows are read,
+  // and a cursor still open keeps the transaction from ending), and answered as one over its rows. A call that only
+  // reads or removes, and an exec of one SELECT (it streams its rows), runs as it is.
+  const capped = (async, name) => (fn, real) => (...args) => {
+    if (READS[name] === true || (fn === exec && oneSelect(args[0]))) return apply(fn, real, args);
     try {
       return apply(transactionSync, storage, [
         () => {
@@ -186,9 +193,9 @@ function sealCtx(ctx, acceptWebSocket) {
     }
   };
   const none = create(null);
-  const sealedSql = seal(sql, { __proto__: null, Cursor: null, Statement: null }, capped(false));
+  const sealedSql = seal(sql, { __proto__: null, Cursor: null, Statement: null }, (fn, real, name) => capped(false, name)(fn, real));
   const kv = hasOwn(storage, "kv") ? storage.kv : undefined;
-  const sealedKv = kv && seal(kv, none, capped(false));
+  const sealedKv = kv && seal(kv, none, (fn, real, name) => capped(false, name)(fn, real));
   const sealedStorage = seal(
     storage,
     {
@@ -207,7 +214,7 @@ function sealCtx(ctx, acceptWebSocket) {
           options,
         ]),
     },
-    (fn, real, name) => capped(name !== "transactionSync")(fn, real),
+    (fn, real, name) => capped(name !== "transactionSync", name)(fn, real),
   );
   return seal(ctx, { __proto__: null, storage: { get: () => sealedStorage }, facets: null, acceptWebSocket }, forward);
 }
@@ -384,10 +391,24 @@ function makeAppos(state) {
   // instance, caller, blobs, connections, github, host) throw until then. So a constructor may start such a call, as
   // Harvest arms its schedule, but must not hold the object for it: awaited inside ctx.blockConcurrencyWhile, it never
   // answers, since the attach is itself a call into the object and waits for the block to end.
-  let attach;
-  const attached = new PROMISE((ok) => (attach = ok));
-  state.attached = (p) => attach(p);
-  const later = (f) => (state.platform ? f(state.platform) : attached.then(f));
+  // The platform waits in a list, never in a promise: a promise's then is the app's to replace, and would be handed it.
+  const waiting = [];
+  state.attached = () => {
+    for (let i = 0; i < waiting.length; i++) waiting[i]();
+    waiting.length = 0;
+  };
+  const later = (f) =>
+    state.platform
+      ? f(state.platform)
+      : new PROMISE((ok, no) =>
+          push(waiting, () => {
+            try {
+              ok(f(state.platform));
+            } catch (e) {
+              no(e);
+            }
+          }),
+        );
   const passport = Object.freeze({
     async validate(request) {
       const headers = request?.headers;
@@ -766,8 +787,20 @@ function wrap(Base, name) {
       if (typeof app.onAccess === "function") await run({ user: undefined, roles: [], access: true }, () => app.onAccess(event));
       return true;
     }
-    #close(tag, reason) {
-      const list = call("getWebSockets", this.#ctx, "getWebSockets", [tag]);
+    /**
+     * Closes (4403) the hibernatable WebSockets tagged appos.<name>:<value>, and the ones the app accepted itself
+     * (server.accept()) in a call whose caller's <name> is <value>.
+     */
+    #close(name, value, reason) {
+      const tagged = call("getWebSockets", this.#ctx, "getWebSockets", ["appos." + name + ":" + value]);
+      const list = [];
+      for (let i = 0; i < tagged.length; i++) push(list, tagged[i]);
+      const accepted = acceptedSockets();
+      for (let i = 0; i < accepted.length; i++) {
+        const ws = own(accepted[i], 0);
+        const inAccept = own(accepted[i], 1);
+        if (own(inAccept(current), name) === value) push(list, ws);
+      }
       let n = 0;
       for (let i = 0; i < list.length; i++) {
         try {
@@ -780,12 +813,12 @@ function wrap(Base, name) {
     /** Someone lost access or their role changed: the WebSockets they opened close (4403), each let in under the old one. */
     __apposCloseUser(user) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
-      return typeof user === "string" && user ? this.#close("appos.user:" + user, "access changed") : 0;
+      return typeof user === "string" && user ? this.#close("user", user, "access changed") : 0;
     }
     /** An agent's grant was revoked: the WebSockets it opened close (4403). Its person's others stay. */
     __apposCloseGrant(grant) {
       if (this.#unattached()) return UNATTACHED_ANSWER;
-      return typeof grant === "string" && matches(GRANT_RE, grant) ? this.#close("appos.grant:" + grant, "access revoked") : 0;
+      return typeof grant === "string" && matches(GRANT_RE, grant) ? this.#close("grant", grant, "access revoked") : 0;
     }
     // A hibernated WebSocket's events run as the person who opened it, never as nobody's default (the owner).
     webSocketMessage(ws, message) {
@@ -833,7 +866,7 @@ function wrap(Base, name) {
     __apposAttach(platform, info) {
       this.#state.platform = platform;
       this.#state.info = info;
-      this.#state.attached?.(platform);
+      this.#state.attached?.();
       return true;
     }
     fetch(request) {
@@ -963,6 +996,98 @@ export const HEADERS_GET = Headers.prototype.get;
 export const REQUEST_HEADERS = Object.getOwnPropertyDescriptor(Request.prototype, "headers").get;
 export const STRING_SPLIT = String.prototype.split;
 export const REGEXP_EXEC = RegExp.prototype.exec;
+
+// WebSockets the app accepts itself (server.accept(), not ctx.acceptWebSocket), each with the context it was accepted
+// in: its listeners run in that context, so env.appos answers as the person whose request accepted it, and the
+// platform finds it by that person (appos.js #close). Set up before app.js runs, with the built-ins as they were then.
+// What it exports is the app's own sockets and the contexts they were accepted in: nothing the app didn't have.
+const WM = WeakMap;
+const WM_GET = WeakMap.prototype.get;
+const WM_SET = WeakMap.prototype.set;
+const ACCEPT = WebSocket.prototype.accept;
+const ADD = WebSocket.prototype.addEventListener;
+const REMOVE = WebSocket.prototype.removeEventListener;
+const SNAPSHOT = AsyncLocalStorage.snapshot;
+const READY_STATE = Reflect.getOwnPropertyDescriptor(WebSocket.prototype, "readyState").get;
+const { apply: APPLY, defineProperty: DEFINE, ownKeys: KEYS } = Reflect;
+const contexts = new WM();
+const wrappers = new WM();
+const open = Object.create(null);
+let opened = 0;
+/** The sockets the app accepted that are still open: a frozen [socket, run in its accept's context] each, a copy. */
+export function acceptedSockets() {
+  sweep();
+  const out = [];
+  const keys = KEYS(open);
+  for (let i = 0; i < keys.length; i++) {
+    const record = open[keys[i]];
+    DEFINE(out, i, { __proto__: null, value: freeze([record.ws, record.run]), enumerable: true });
+  }
+  return out;
+}
+/** Drops the closed sockets, as each one's own state says: never on a close event, which the app can dispatch itself. */
+function sweep() {
+  const keys = KEYS(open);
+  for (let i = 0; i < keys.length; i++) if (APPLY(READY_STATE, open[keys[i]].ws, []) === 3) delete open[keys[i]];
+}
+const method = (name, value) => DEFINE(WebSocket.prototype, name, { __proto__: null, value, writable: true, configurable: true });
+method("accept", function accept(...args) {
+  const out = APPLY(ACCEPT, this, args);
+  const run = APPLY(SNAPSHOT, AsyncLocalStorage, []);
+  APPLY(WM_SET, contexts, [this, run]);
+  // Each accept clears out the closed ones, so they don't pile up between revocations.
+  sweep();
+  const id = "s" + opened++;
+  // The platform's own record, never handed out: acceptedSockets gives the app a frozen copy of it.
+  open[id] = { __proto__: null, ws: this, run };
+  return out;
+});
+/** A listener that runs in its socket's accept context, once accepted: one per socket and listener, so a remove finds it. */
+function inContext(ws, listener) {
+  if (typeof listener !== "function" && (listener === null || typeof listener !== "object")) return listener;
+  let mine = APPLY(WM_GET, wrappers, [ws]);
+  if (!mine) APPLY(WM_SET, wrappers, [ws, (mine = new WM())]);
+  let w = APPLY(WM_GET, mine, [listener]);
+  if (!w) {
+    w = function (...args) {
+      const fn = typeof listener === "function" ? listener : listener.handleEvent;
+      const self = typeof listener === "function" ? this : listener;
+      const run = APPLY(WM_GET, contexts, [ws]);
+      return run ? run(() => APPLY(fn, self, args)) : APPLY(fn, self, args);
+    };
+    APPLY(WM_SET, mine, [listener, w]);
+  }
+  return w;
+}
+method("addEventListener", function addEventListener(type, listener, ...rest) {
+  return APPLY(ADD, this, [type, inContext(this, listener), ...rest]);
+});
+method("removeEventListener", function removeEventListener(type, listener, ...rest) {
+  return APPLY(REMOVE, this, [type, inContext(this, listener), ...rest]);
+});
+// onmessage and the rest: set as the listener in context, read back as the app set it.
+const handlers = new WM();
+const ON = ["onopen", "onmessage", "onclose", "onerror"];
+for (let i = 0; i < ON.length; i++) {
+  const name = ON[i];
+  const d = Reflect.getOwnPropertyDescriptor(WebSocket.prototype, name);
+  if (!d || typeof d.set !== "function") continue;
+  const { get, set } = d;
+  DEFINE(WebSocket.prototype, name, {
+    __proto__: null,
+    configurable: true,
+    get() {
+      const mine = APPLY(WM_GET, handlers, [this]);
+      return mine && hasOwn(mine, name) ? mine[name] : APPLY(get, this, []);
+    },
+    set(v) {
+      let mine = APPLY(WM_GET, handlers, [this]);
+      if (!mine) APPLY(WM_SET, handlers, [this, (mine = create(null))]);
+      mine[name] = v;
+      APPLY(set, this, [typeof v === "function" ? inContext(this, v) : v]);
+    },
+  });
+}
 `;
 
 /**

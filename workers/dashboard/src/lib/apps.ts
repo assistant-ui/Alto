@@ -12,7 +12,7 @@ import { createLiveFile, liveFilesOf } from "./live-files";
 import { hostedBy } from "./remote";
 import { tabMemo } from "./tab-memo";
 import { readMintDid } from "../../../cloud/mint-did";
-import { appBytes, installHosted, servedFrom, type StoredRanges } from "./hosted";
+import { appBytes, installFrom, type StoredRanges } from "./hosted";
 
 /** An installed app, kept in the dashboard's IndexedDB. */
 export interface InstalledApp {
@@ -495,9 +495,7 @@ export async function installOrUpdate(
  * (servedFrom).
  */
 export async function installFromUrl(url: string): Promise<AppSummary> {
-  const href = new URL(url, location.href).href;
-  const hosted = servedFrom(href) ? await installHosted(href) : null;
-  return hosted ?? installBundle(await fetchBundle(href), { kind: "url", value: href });
+  return installFrom(new URL(url, location.href).href);
 }
 
 /** Installs a dropped or picked .swbn or .wbn file. */

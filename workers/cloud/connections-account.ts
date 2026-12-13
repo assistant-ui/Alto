@@ -151,7 +151,7 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
   }
 
   /** A provider's row: GitHub's keep the names they had before there were other providers. */
-  #key(provider: string, name: "token" | "who" | "policies" | "states") {
+  #key(provider: string, name: "token" | "who" | "policies" | "states" | "decided") {
     return provider === "github" ? name : `${provider}:${name}`;
   }
 
@@ -285,17 +285,29 @@ export class ConnectionsAccount extends DurableObject<ConnectionsEnv> {
     return { revoked };
   }
 
-  /** Sets (or with null, forgets: ask again) each app's decision at a provider. */
-  setPolicies(user: string, provider: string, patch: Record<string, ConnectionPolicy | null>) {
+  /**
+   * Sets (or with null, forgets: ask again) each app's decision at a provider, as the person made it at `at`: only
+   * where that is later than the one held, as AiAccount setPolicies. Answers each app's decision as it stands after.
+   */
+  setPolicies(user: string, provider: string, patch: Record<string, ConnectionPolicy | null>, at: number): Record<string, ConnectionPolicy | null> {
     this.#bind(user);
     const p = providerOf(provider);
-    if (!p) return;
+    if (!p) return {};
     const all = this.#policies(p);
+    const decided = this.#kv.get<Record<string, number>>(this.#key(p.id, "decided")) ?? {};
+    const out: Record<string, ConnectionPolicy | null> = {};
     for (const [did, policy] of Object.entries(patch)) {
-      if (policy) all[did] = { allowed: policy.allowed, scopes: p.scopesOf(policy.scopes) };
-      else delete all[did];
+      const applied = at > (decided[did] ?? 0);
+      if (applied) {
+        if (policy) all[did] = { allowed: policy.allowed, scopes: p.scopesOf(policy.scopes) };
+        else delete all[did];
+        decided[did] = at;
+      }
+      out[did] = all[did] ?? null;
     }
     this.#kv.put(this.#key(p.id, "policies"), all);
+    this.#kv.put(this.#key(p.id, "decided"), decided);
+    return out;
   }
 
   async #callProvider(p: Provider, caller: Caller, request: unknown): Promise<ConnectionResult> {

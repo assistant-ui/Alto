@@ -59,6 +59,15 @@ export function linkState(l: Link, now: number): LinkState {
   return "live";
 }
 
+/**
+ * The live links that never expire, by id: the keys from before links, and links rotated from them. Shared before
+ * appOS's Share sheet, under an app's own approval (the Board's), they are rotated once (AppRunner #links).
+ */
+export const neverExpiringLive = (links: Record<string, Link>, now: number): string[] =>
+  Object.values(links)
+    .filter((l) => l.expiresAt === null && linkState(l, now) === "live")
+    .map((l) => l.id);
+
 export const liveLinks = (links: Record<string, Link>, now: number) => Object.values(links).filter((l) => linkState(l, now) === "live");
 
 const enc = new TextEncoder();

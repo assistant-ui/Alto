@@ -1,7 +1,7 @@
 {
   "name": "@assistant-ui/appos-host",
-  "version": "0.0.43",
-  "description": "Embed appOS apps in a website: embedApp, <AppOSApp src> (./react), host services (./server), default permissions",
+  "version": "0.0.46",
+  "description": "Embed appOS apps in a website: embedApp, loadApp (./loader), <AppOSApp src> (./react), host services (./server), default permissions",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,6 +14,10 @@
     ".": {
       "types": "./dist/types/packages/appos-host/src/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./loader": {
+      "types": "./dist/types/packages/appos-host/src/loader.d.ts",
+      "default": "./dist/loader.js"
     },
     "./react": {
       "types": "./dist/types/packages/appos-host/src/react.d.ts",

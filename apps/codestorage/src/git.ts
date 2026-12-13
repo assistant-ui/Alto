@@ -22,7 +22,7 @@ interface GitFs {
 }
 
 import { GITDIR, RefClash, validRef } from "./refs";
-export { GITDIR, RefClash, StoreFull } from "./refs";
+export { GITDIR, RefClash, StoreFull, TooManyRefs } from "./refs";
 export const DEFAULT_BRANCH = "main";
 
 export interface Author {

@@ -7,3 +7,9 @@ export const ROLE_HEADER = "x-appos-role";
 /** On an AI call's answer, for the shell and not the app: why the cloud refused it, and when the call started. */
 export const AI_REFUSED_HEADER = "x-appos-ai-refused";
 export const AI_SINCE_HEADER = "x-appos-ai-since";
+
+/**
+ * On the shell's own calls to a LiveWorker (src/lib/backend.ts actorCall), never on an app frame's, whose x-appos-*
+ * headers the shell drops: the cloud changes who a file is shared with, or joins a link, only on these (Call.shell).
+ */
+export const SHELL_CALL_HEADER = "x-appos-shell";

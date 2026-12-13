@@ -16,7 +16,7 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { MAX_AI_REQUEST, sanitizeAiOptions, withRefusalFallback } from "../dashboard/src/lib/ai-call";
 import { AI_GATEWAY_HOST, APPOS_GATEWAY_KEY, gatewayError as gatewayAnswer } from "../dashboard/src/lib/ai-gateway";
-import { callMeter, claudeModel, DEFAULT_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS, type CallCost } from "../dashboard/src/lib/ai-spend";
+import { callMeter, claudeModel, DEFAULT_OUTPUT_TOKENS, fitOutput, MAX_OUTPUT_TOKENS, type CallCost } from "../dashboard/src/lib/ai-spend";
 import { readRequestCapped } from "./bodies";
 
 export { APPOS_GATEWAY_KEY };
@@ -114,7 +114,7 @@ export async function modelCall(
   const meter = callMeter(options);
   const auth = await budget.authorize(meter.costOf(modelId));
   if (!("apiKey" in auth)) return refusalResponse(auth);
-  options.maxOutputTokens = auth.maxOutputTokens;
+  fitOutput(options, modelId, auth.maxOutputTokens);
   withRefusalFallback(options, modelId);
   // Charged once, however the call ends: its usage, or for one stopped or cut off, what it sent and streamed (the
   // provider bills those either way). Nothing for a call the provider refused before answering.

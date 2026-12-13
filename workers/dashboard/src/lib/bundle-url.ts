@@ -20,3 +20,19 @@ export const bundleUrl = (did: string, hash: string) => `${BUNDLES_ORIGIN}/${enc
  * Jan 12, 2027, with keptBundle's second pattern (workers/cloud/worker.ts): installs from before AUI-868 may store it.
  */
 export const BUNDLE_BY_HASH = /^\/api\/cloud\/bundles\/([^/]+)\/([0-9a-f]{128})$/;
+
+/**
+ * Files of a build in one request, /api/cloud/bundles/<DID>/<hash>/files?at=<offset>,… on the store (AUI-913,
+ * swbn/range.ts BatchRead): what a sandbox lacks of a build it updates to.
+ */
+export const BUNDLE_FILES = /^\/api\/cloud\/bundles\/([^/]+)\/([0-9a-f]{128})\/files$/;
+
+/** The store whose Worker answers BUNDLE_FILES for the builds BUNDLES_ORIGIN serves. */
+export const STORE_ORIGIN = "https://appos.assistant-ui.workers.dev";
+
+/** Where a build at `url` answers BUNDLE_FILES: for a build BUNDLES_ORIGIN serves, its path on STORE_ORIGIN. */
+export function bundleFilesUrl(url: string): string | undefined {
+  const u = new URL(url);
+  const m = u.origin === BUNDLES_ORIGIN ? /^\/([^/]+)\/([0-9a-f]{128})$/.exec(u.pathname) : null;
+  return m ? `${STORE_ORIGIN}/api/cloud/bundles/${m[1]}/${m[2]}/files` : undefined;
+}

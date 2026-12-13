@@ -35,7 +35,5 @@ export async function promote(configPath, versionId, { token = process.env.CLOUD
   const settings = Object.fromEntries(["logpush", "tail_consumers", "streaming_tail_consumers", "observability"].filter((k) => config[k] !== undefined).map((k) => [k, config[k]]));
   await api("deployments", "POST", { strategy: "percentage", versions: [{ version_id: versionId, percentage: 100 }], ...(sha && { annotations: { "workers/message": sha } }) });
   if (sync && Object.keys(settings).length) await api("script-settings", "PATCH", settings);
-  // Cron triggers aren't part of a version either: the config's, when it names any (worker.ts scheduled).
-  if (sync && Array.isArray(config.triggers?.crons)) await api("schedules", "PUT", config.triggers.crons.map((cron) => ({ cron })));
   console.log(`${config.name}: version ${versionId} is live.`);
 }

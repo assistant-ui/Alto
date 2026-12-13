@@ -4,7 +4,8 @@
 // redacted and built into documents by TraceHub's own code (upstream/, `pnpm tracehub:sync`).
 //
 // Who sees what is backend/access.ts's one decision, per repository: write access to it on GitHub, asked through appOS
-// as the caller. Only who uploaded a session replaces or retracts it, as on the web. There is no GitHub App here: no
+// as the caller, on top of a role in this file. A viewer of the file reads; only its owner and editors upload, retract
+// and link. Only who uploaded a session replaces or retracts it, as on the web. There is no GitHub App here: no
 // pull requests, checks or translations.
 import { DurableObject } from "cloudflare:workers";
 import type { Agent } from "../upstream/src/protocol/sessionRef";
@@ -28,13 +29,15 @@ import type { RepoSummary, TraceSummary } from "../src/api";
 import { type Github, mayAccess, NoGithub, refusal } from "./access";
 
 /** Who the platform says is calling: an appOS user with a role in this file. */
-type Caller = { user: string };
+type Caller = { user: string; roles: readonly string[] };
+/** The roles that change what the file holds: a viewer only reads. */
+const WRITERS = ["owner", "editor"];
 /** How long GitHub's answer on a person's access to a repository is kept: a lost write access stops working within it. */
 const MAY_MS = 60_000;
 
 interface Env {
   appos: {
-    caller(): { user?: string } | undefined;
+    caller(): { user?: string; roles?: readonly string[] } | undefined;
     profiles(): Promise<{ id: string; name?: string; image?: string }[]>;
     github?: Github;
   };
@@ -141,10 +144,12 @@ export class Host extends DurableObject<Env> {
     this.#setup();
     const caller = this.env.appos.caller();
     if (!caller?.user) return error(401, "Sign in to appOS with a role in this TraceHub host.");
+    const roles = caller.roles ?? [];
+    if (!roles.length) return error(403, "Only people with a role in this TraceHub host read or upload here.");
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     try {
-      return (await this.#route(request, path, { user: caller.user })) ?? error(404, "not found");
+      return (await this.#route(request, path, { user: caller.user, roles })) ?? error(404, "not found");
     } catch (e) {
       if (e instanceof SyntaxError) return error(400, "body must be JSON");
       if (e instanceof NoGithub) return error(403, e.message);
@@ -160,6 +165,8 @@ export class Host extends DurableObject<Env> {
     if (seg[0] === "repos" && seg.length >= 4) {
       const scope = repoScope({ owner: seg[1]!, repo: seg[2]! });
       if (!scope) return error(400, "owner and repository must be GitHub names");
+      if (method !== "GET" && !caller.roles.some((r) => WRITERS.includes(r)))
+        return error(403, "A viewer of this TraceHub host reads its traces: its owner or an editor uploads, retracts and links them.");
       if (!(await this.#may(scope, caller))) return error(403, refusal(scope));
       if (seg[3] === "traces" && seg[5] === "sessions" && seg.length === 7 && method === "PUT") return this.#upload(request, scope, seg[4]!, seg[6]!, caller);
       if (seg[3] === "traces" && seg.length === 5 && method === "DELETE") return this.#retract(scope, seg[4]!, caller);

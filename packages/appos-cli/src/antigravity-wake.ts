@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/antigravity-wake.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/antigravity-wake.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The board's events in an Antigravity conversation (AUI-668), and Antigravity started on the board.
  *
@@ -25,6 +25,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { alive } from "./proc.ts";
 import { Usage } from "./args.ts";
 import { NONE, attached } from "./boards.ts";
 import { sessionState } from "./config.ts";
@@ -36,6 +37,7 @@ import { joinedOf } from "./join.ts";
 import { streamAlive } from "./listening.ts";
 import { goodbyeLaunch } from "./presence.ts";
 import { stream } from "./stream.ts";
+import { NOT_REGISTERED, aborted, ended, eventsInto, serial, stop as stopChild, withoutOtherSessions } from "./wake.ts";
 
 /** What each message the listener sends starts with (its lines are the stream's, one list of events each). */
 export const EVENTS_LEAD = `Board events (from ${LISTEN_COMMAND}). Act on each one (its "next" is the command to run):`;
@@ -76,15 +78,6 @@ async function antigravityProcess(exe: string, from = process.ppid): Promise<num
   return chain[1] ?? chain[0];
 }
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
 /** Puts `text` into the conversation with agentapi: resolves once Antigravity took it, else fails with what it said. */
 export function sendMessage(exe: string, conversation: string, text: string, env: NodeJS.ProcessEnv): Promise<void> {
   return new Promise((done, fail) =>
@@ -112,9 +105,9 @@ export async function runListen(options: ListenOptions): Promise<number> {
   if (!attached().length) throw new Usage(NONE);
   const cwd = options.cwd ?? process.cwd();
   const say = (line: string) => options.err(`${LISTEN_COMMAND}: ${line}`);
-  let queue: Promise<void> = Promise.resolve();
+  const queue = serial();
   const send = (text: string, what: string) => {
-    queue = queue.then(() =>
+    queue.add(() =>
       sendMessage(exe, session, text, env).then(
         () => options.out(`board → antigravity: ${what}`),
         (error: Error) => say(`couldn't put ${what} into the conversation: ${error.message}`),
@@ -131,7 +124,7 @@ export async function runListen(options: ListenOptions): Promise<number> {
   if (!state || state.leftAt) {
     const start = await hook("SessionStart", { session_id: session, cwd, source: "startup" }, { harness: "antigravity", wake: "mcp", env, start: (served) => connectStart(served, antigravityHearing(true)) });
     state = sessionState(session);
-    if (!state) throw new Usage("This conversation didn't register on any attached board (is it signed in? board whoami). Its events won't reach it.");
+    if (!state) throw new Usage(`This conversation ${NOT_REGISTERED}`);
     if (start.stdout) send(start.stdout, "the board's guide");
   }
   // On the board by itself once, and its reason is gone (join.ts, AUI-767): as its hooks, it follows nothing.
@@ -159,14 +152,14 @@ export async function runListen(options: ListenOptions): Promise<number> {
   const identity = { agent: state.agent, session };
   const inbox = inboxClient(identity);
   // What waits on the agent was in its start (wake "mcp" lists it), so the stream brings only what comes next.
-  const running = stream(attached(identity), { signal: stop.signal, identity, joined, ...(inbox && { inbox }), write: (line) => send(`${EVENTS_LEAD}\n${line}`, line.length > 120 ? `${line.slice(0, 117)}...` : line) }).catch((error: unknown) => {
+  const running = stream(attached(identity), { signal: stop.signal, identity, joined, ...(inbox && { inbox }), write: eventsInto(EVENTS_LEAD, send) }).catch((error: unknown) => {
     say(`the board's events stopped: ${error instanceof Error ? error.message : String(error)}`);
   });
   options.out(`${LISTEN_COMMAND}: ${state.name} (${state.agent}) hears ${attached(identity).map((b) => b.prefix).join(", ")}; its events go into conversation ${session}.`);
   const why = await Promise.race([ended, running.then(() => "stopped" as const)]);
   stop.abort();
   await running;
-  await queue;
+  await queue.idle();
   // Antigravity is gone: the conversation ended (there is no hook for it), and its agent says goodbye.
   if (why === "gone") await hook("SessionEnd", { session_id: session, cwd }, { harness: "antigravity", env }).catch(() => undefined);
   return 0;
@@ -179,10 +172,8 @@ type AntigravityOptions = Out & { headless?: boolean; extra?: string[]; env?: No
  * until stopped. Ctrl-C is agy's in its terminal.
  */
 export async function runAntigravity(options: AntigravityOptions): Promise<number> {
-  const env: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
-  // Antigravity is its own harness: a Claude Code or Codex session this was started from is not its conversation. A
-  // named agent (BOARD_AGENT) stays: that one is chosen on purpose.
-  for (const name of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "BOARD_SESSION"]) delete env[name];
+  // Antigravity is its own harness: a Claude Code or Codex session this was started from is not its conversation.
+  const env = withoutOtherSessions(options.env ?? process.env, "ANTIGRAVITY_CONVERSATION_ID");
   if (!attached().length) throw new Usage(NONE);
   let bin: string;
   try {
@@ -224,24 +215,10 @@ export async function runAntigravity(options: AntigravityOptions): Promise<numbe
     const own = extra.some((a) => a === "-i" || a === "--prompt-interactive" || a === "-p" || a === "--print" || a === "--prompt");
     child = spawn(bin, [...(own ? [] : ["-i", LAUNCH_PROMPT]), ...extra], { env: childEnv, cwd, stdio: "inherit" });
   }
-  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>((done) => {
-    child.once("error", (error) => done({ code: 127, signal: null, error }));
-    child.once("exit", (code, signal) => done({ code, signal }));
-  });
-  const stopped = new Promise<"stopped">((done) => {
-    if (!options.signal) return;
-    if (options.signal.aborted) done("stopped");
-    options.signal.addEventListener("abort", () => done("stopped"), { once: true });
-  });
-  const first = await Promise.race([exited, stopped]);
-  if (first === "stopped") {
-    // Headless: closing its input ends agy once its turn ends; a terminal's agy is asked to stop.
-    if (options.headless) child.stdin!.end();
-    else child.kill("SIGTERM");
-    const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
-    await exited;
-    clearTimeout(timer);
-  }
+  const exited = ended(child);
+  const first = await Promise.race([exited, aborted(options.signal)]);
+  // Headless: closing its input ends agy once its turn ends; a terminal's agy is asked to stop.
+  if (first === "stopped") await stopChild(child, exited, 10_000, () => (options.headless ? child.stdin!.end() : child.kill("SIGTERM")));
   process.off("SIGINT", ignoreSigint);
   // Each conversation it ran that is still here says its goodbye (its listener says it too, once it sees agy gone).
   await goodbyeLaunch(launch).catch(() => []);

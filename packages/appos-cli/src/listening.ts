@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/listening.ts at 9a324ce27bc85a28364ea76773062e04ea75e2f3: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/listening.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Whether an agent's own `board stream` runs on this machine: each one marks itself here, one file per process under its
  * agent and its session (`streams/<key>/<pid>.json`), renewed at each of its beats and removed when it ends. `board connect`
@@ -9,6 +9,7 @@
  */
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { alive } from "./proc.ts";
 import { configDir, readJson, writeJson } from "./config.ts";
 
 /** A mark this old is a stream that stopped beating (three of its minute's beats missed): not alive. */
@@ -60,15 +61,6 @@ function claimOf(file: string): { pid: number; at: number; text: string } | unde
   return { pid: Number(text), at: 0, text };
 }
 
-const running = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
 /** Whether a stream marked under any of `keys` is alive: its process runs and its mark is fresh. Stale marks go. */
 export function streamAlive(keys: (string | undefined)[], now = Date.now()): boolean {
   for (const key of keysOf(keys)) {
@@ -80,7 +72,7 @@ export function streamAlive(keys: (string | undefined)[], now = Date.now()): boo
     }
     for (const file of files) {
       const mark = readJson<{ pid?: number; at?: number } | undefined>(join(dirOf(key), file), undefined);
-      if (mark && typeof mark.pid === "number" && typeof mark.at === "number" && now - mark.at <= STREAM_MARK_MS && running(mark.pid)) return true;
+      if (mark && typeof mark.pid === "number" && typeof mark.at === "number" && now - mark.at <= STREAM_MARK_MS && alive(mark.pid)) return true;
       rmSync(join(dirOf(key), file), { force: true });
     }
   }
@@ -118,7 +110,7 @@ export function claimPluginStream(session: string, pid = process.pid, now = Date
   const held = () => {
     const c = claimOf(file);
     if (!c) return undefined;
-    return { mine: c.pid === pid, live: Number.isInteger(c.pid) && c.pid > 0 && running(c.pid) && now - c.at <= STREAM_MARK_MS };
+    return { mine: c.pid === pid, live: Number.isInteger(c.pid) && c.pid > 0 && alive(c.pid) && now - c.at <= STREAM_MARK_MS };
   };
   try {
     mkdirSync(dir, { recursive: true });
