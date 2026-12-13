@@ -7,7 +7,7 @@ import { watchColorScheme, type ColorSchemePreference } from "./color-scheme.ts"
 import { openExternal } from "./external-link.ts";
 import { forwardFramePinch } from "./frame-pinch.ts";
 import { hex, HttpRangeSource, KeptSource, readHead, sha256, verifyHead, type RangeHead } from "./swbn/range.ts";
-import { checkIdentity, IdentityError, labelForId, type Trust, type VerifiedIdentity } from "./swbn/identity.ts";
+import { checkIdentity, IdentityError, KEYS_RECHECK_MS, labelForId, type Trust, type VerifiedIdentity } from "./swbn/identity.ts";
 
 /** The iframe's sandbox flags: shared by appOS app frames, hidden boot frames, and @assistant-ui/appos-host embeds. */
 export const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
@@ -426,9 +426,6 @@ export async function checkHostedHead(
     return { status: "offline" };
   }
 }
-
-/** How long a read of an app's DID holds before an open reads it again (the service worker's RECHECK_MS too). */
-export const KEYS_RECHECK_MS = 10 * 60 * 1000;
 
 export type KeysCheck = { revoked: true; message: string } | { revoked: false; identity?: VerifiedIdentity };
 

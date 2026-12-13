@@ -339,6 +339,12 @@ export function canOpenCached(id: string, identity: VerifiedIdentity | undefined
   return identity.verifiedAt > 0 && age >= 0 && age < OFFLINE_LIMIT_MS;
 }
 
+/**
+ * How long a read of an app's DID holds before a kept copy is run on it again: a parent's open (sandbox-frame.ts
+ * checkKeys; the service worker's RECHECK_MS too) and the cloud's stored builds (workers/cloud/worker.ts keysHold).
+ */
+export const KEYS_RECHECK_MS = 10 * 60 * 1000;
+
 /** What a device says when an app can't open without a live publisher (code "publisher-unavailable"). */
 export const PUBLISHER_REQUIRED = "Connect to the internet to verify this app with its publisher. Your app data is still here.";
 

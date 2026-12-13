@@ -28,13 +28,17 @@ import { DurableObject, WorkerEntrypoint, type DurableObjectState, type FacetStu
 import { MEMBERS_ONLY, NotAMember, SignInUnavailable, accountsAuth, sharedVerify } from "./auth";
 import { fetchDidDocument } from "../dashboard/src/lib/swbn/did-fetch";
 import {
+  canOpenCached,
   checkIdentity,
   IdentityError,
+  KEYS_RECHECK_MS,
   KeysChangedError,
   isPublicHost,
   labelForId,
   parseDid,
+  publisherUnreachable,
   updateFeedsFromDidDocument,
+  type VerifiedIdentity,
 } from "../dashboard/src/lib/swbn/identity";
 import { isStorePath } from "../dashboard/store";
 import type { Upload } from "../dashboard/store-uploads";
@@ -511,6 +515,18 @@ class IdentityOffline extends Error {}
 /** The running build's onUpgrade threw: nothing reaches that build until it succeeds (AppRunner #upgraded). */
 class UpgradeFailed extends Error {}
 
+/** Why a stored build may not run (AppStore keysHold), as its caller answers. */
+type KeysRefusal = { error: string; message: string; status: number };
+
+/** The running build may not run (AppStore keysHold): nothing reaches it, and the call answers the refusal. */
+class BuildRefused extends Error {
+  readonly refusal: KeysRefusal;
+  constructor(refusal: KeysRefusal) {
+    super(refusal.message);
+    this.refusal = refusal;
+  }
+}
+
 /** The build that last ran a LiveWorker's facet (its onUpgrade done): the supervisor's "ran". */
 type Ran = { bundleHash: string; version: string; build?: number };
 
@@ -910,18 +926,78 @@ export class AppStore extends DurableObject<Env> {
   }
 
   /**
-   * A stored bundle's appos.server module and record, or `retired`: its build is below the highest appos.minimumBuild a
-   * stored build declares. The client names the build it runs, and anyone may store an old signed build, so the
-   * publisher's floor is what keeps an old server from running with today's secrets.
+   * A stored bundle's appos.server module and record, or why it doesn't run: `retired`, its build is below the highest
+   * appos.minimumBuild a stored build declares; `refused`, its DID no longer stands behind it (keysHold). The client
+   * names the build it runs, and anyone may store an old signed build while its key is listed, so the publisher's floor
+   * and keys are what keep an old server from running with today's secrets.
    */
-  serverCode(hash: string): { record: Deployed; code: string } | { retired: number } | null {
+  async serverCode(hash: string): Promise<{ record: Deployed; code: string } | { retired: number } | { refused: KeysRefusal } | null> {
     const record = this.get(hash);
     const code = record?.server && this.#read(hash, "server");
     if (!record || !code) return null;
     let floor = 0;
     for (const row of this.ctx.storage.sql.exec(`SELECT record FROM bundles`).toArray()) floor = Math.max(floor, (JSON.parse(row.record as string) as Deployed).minimumBuild ?? 0);
     if (floor && !((record.build ?? 0) >= floor)) return { retired: floor };
+    const held = await this.keysHold(hash);
+    if ("error" in held) return { refused: held };
     return { record, code: new TextDecoder().decode(code) };
+  }
+
+  /** This instance's last read of each stored build's DID (keysHold): when it started, and the read, which calls meanwhile wait for. */
+  #keysReads = new Map<string, { at: number; read: Promise<void> }>();
+
+  /**
+   * Whether a stored build may still run, by the sandbox's rule for a copy it keeps (identity.ts canOpenCached,
+   * sandbox-frame.ts checkKeys): asked before its server runs (serverCode) and before a LiveWorker runs it (AppRunner
+   * #keysHold). Its DID is read again once neither the build's last read that listed a signer nor this instance's last
+   * read is under KEYS_RECHECK_MS old, and the call waits for it, as does every call meanwhile: unlike a device's open,
+   * the caller may be whoever holds the revoked key. A DID that no longer lists a key that signed it refuses the build
+   * until a read lists one again. One that can't be read decides nothing (IdentityOffline): the build runs on its last
+   * read that listed a signer, up to OFFLINE_LIMIT_MS after it. Answers until when the answer holds, or the refusal.
+   */
+  async keysHold(hash: string): Promise<{ until: number } | KeysRefusal> {
+    const unknown = { error: "bundle-unknown", message: "Upload this bundle to the cloud first.", status: 409 };
+    const stored = this.get(hash);
+    if (!stored) return unknown;
+    const now = Date.now();
+    const fresh = (at: number) => now - at >= 0 && now - at < KEYS_RECHECK_MS;
+    if (stored.identity.method !== "key" && !fresh(stored.identity.verifiedAt)) {
+      let last = this.#keysReads.get(hash);
+      if (!last || !fresh(last.at)) this.#keysReads.set(hash, (last = { at: now, read: this.#readKeys(stored) }));
+      await last.read;
+    }
+    const record = this.get(hash);
+    if (!record) return unknown;
+    const { identity } = record;
+    if (canOpenCached(record.did, identity)) {
+      return { until: (identity.method === "key" ? now : Math.max(identity.verifiedAt, this.#keysReads.get(hash)?.at ?? 0)) + KEYS_RECHECK_MS };
+    }
+    return identity.verifiedAt === 0
+      ? { error: "keys-revoked", message: `${record.did} no longer lists the key that signed this build. Update the app to a build its publisher signs now.`, status: 403 }
+      : { error: "publisher-unavailable", message: publisherUnreachable(record.did), status: 503 };
+  }
+
+  /**
+   * Reads a stored build's DID for keysHold and keeps what it found in the build's record: the new read when the DID
+   * lists a signer; when it lists none, a read time of 0, as the sandbox keeps a confirmed removal (sandbox-frame.ts
+   * watchKeys), so a DID that then can't be read doesn't run it again; nothing when it can't be read.
+   */
+  async #readKeys(record: Deployed): Promise<void> {
+    let identity: VerifiedIdentity;
+    try {
+      identity = await checkIdentity(record.did, record.identity.signers, record.label, {
+        previous: record.identity,
+        fetcher: didFetcher(this.env, this.ctx.exports),
+      });
+      if (identity.offline) return;
+    } catch (e) {
+      if (!(e instanceof IdentityError)) throw e;
+      log("keys-revoked", { app: record.did, hash: record.bundleHash.slice(0, 16), version: record.version, message: e.message });
+      identity = { ...record.identity, verifiedAt: 0 };
+    }
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec(`SELECT record FROM bundles WHERE hash = ?`, record.bundleHash).toArray()[0];
+    if (row) sql.exec(`UPDATE bundles SET record = ? WHERE hash = ?`, JSON.stringify({ ...JSON.parse(row.record as string), identity }), record.bundleHash);
   }
 
   /** The app server's secrets (workers/cloud/secrets.ts) and their revision, which names the loaded code. */
@@ -1856,6 +1932,8 @@ export class AppRunner extends DurableObject<Env> {
   #newestChecked = 0;
   /** Feed entries whose bundle or keys were refused: not fetched again this wake. */
   #feedRefused = new Set<string>();
+  /** The running build's DID last stood behind it (AppStore keysHold), until `until`: no call asks again before then (#keysHold). */
+  #keysHeld?: { hash: string; until: number };
   #schedules: Schedules;
   /** What the running facet called through env.appos, and when to restart it (workers/cloud/facet-budget.ts). */
   #budget: FacetBudget;
@@ -1929,6 +2007,7 @@ export class AppRunner extends DurableObject<Env> {
       return fail("bad-call", "Missing call.", 400);
     }
     const res = await this.#handle(request, call).catch((e) => {
+      if (e instanceof BuildRefused) return fail(e.refusal.error, e.refusal.message, e.refusal.status);
       log("runner-error", { app: call.app, message: e instanceof Error ? e.stack : String(e) });
       // A deploy reset this object mid-request: the edge tries a read again (workers/cloud/runner-reset.ts).
       if (isCodeReset(e)) return resetAnswer();
@@ -2092,7 +2171,7 @@ export class AppRunner extends DurableObject<Env> {
         this.#noteChange();
         return json({ result: result === undefined ? null : result });
       } catch (e) {
-        if (e instanceof UpgradeFailed || isCodeReset(e)) throw e;
+        if (e instanceof UpgradeFailed || e instanceof BuildRefused || isCodeReset(e)) throw e;
         const message = e instanceof Error ? e.message : String(e);
         // A write over the storage quota (runtime.ts sealCtx) keeps the platform's code.
         if (message.startsWith("storage-full: ")) return fail("storage-full", message.slice("storage-full: ".length), 507);
@@ -2542,6 +2621,24 @@ export class AppRunner extends DurableObject<Env> {
 
   // --- The facet
 
+  /**
+   * Before any call into the facet, however the build came to run here (made on it, first started on it, upgraded to
+   * it): its DID still lists a key that signed it, as the app's store answers (AppStore keysHold), asked again once that
+   * answer is out of date. Refused, the facet ends, with its WebSockets and streams, and the call throws BuildRefused.
+   */
+  async #keysHold() {
+    const running = this.#running()!;
+    if (this.#keysHeld?.hash === running.bundleHash && Date.now() < this.#keysHeld.until) return;
+    const held: { until: number } | KeysRefusal = await this.#store(running.did).keysHold(running.bundleHash);
+    if ("until" in held) {
+      this.#keysHeld = { hash: running.bundleHash, until: held.until };
+      return;
+    }
+    log("build-refused", { app: running.did, version: running.version, error: held.error });
+    this.#endFacet(held.message);
+    throw new BuildRefused(held);
+  }
+
   async #facet(): Promise<FacetStub> {
     const running = this.#running()!;
     const meta = this.#meta()!;
@@ -2636,10 +2733,12 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
-   * One call into the facet, after the running build's onUpgrade (#upgraded). The facet restarts only between such
-   * calls (unless it is over its cap), and a call that failed on the cap restarts it before the next one.
+   * One call into the facet, once the running build's DID still stands behind it (#keysHold) and after its onUpgrade
+   * (#upgraded). The facet restarts only between such calls (unless it is over its cap), and a call that failed on the
+   * cap restarts it before the next one.
    */
   async #withFacet<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
+    await this.#keysHold();
     for (let again = false; ; again = true) {
       const facet = await this.#facet();
       const which = this.#budget.facet;
@@ -4508,8 +4607,9 @@ export class AppEntry extends WorkerEntrypoint<Env> {
   async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string): Promise<Response> {
     const started = Date.now();
     const store = this.ctx.exports.AppStore.getByName(claims.aud);
-    const stored: { record: Deployed; code: string } | { retired: number } | null = HASH.test(hash) ? await store.serverCode(hash) : null;
+    const stored: { record: Deployed; code: string } | { retired: number } | { refused: KeysRefusal } | null = HASH.test(hash) ? await store.serverCode(hash) : null;
     if (stored && "retired" in stored) return fail("build-retired", `The publisher retired this build's server: update the app to build ${stored.retired} or later.`, 409);
+    if (stored && "refused" in stored) return fail(stored.refused.error, stored.refused.message, stored.refused.status);
     if (!stored) {
       const known = HASH.test(hash) && (await store.get(hash));
       return known ? fail("no-server", "This app declares no appos.server.", 404) : fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
