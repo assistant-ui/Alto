@@ -18,7 +18,8 @@ backend.fetch = async (path, init) => {
 };
 appos.liveFile = async () => file;
 appos.files.open = (async () => ({ ids: [file.actor!] })) as typeof appos.files.open;
-appos.liveWorkers.open = async (id) => new LiveWorker(id);
+// The stub's LiveWorker takes the page's requests as its owner (app-stub.mjs), so the page holds that role, as open() says.
+appos.liveWorkers.open = async (id) => Object.assign(new LiveWorker(id), { roles: ["owner" as const] });
 appos.markSpace = async () => 0;
 
 const { embed, setSelection } = appos;

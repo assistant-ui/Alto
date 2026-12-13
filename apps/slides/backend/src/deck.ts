@@ -10,7 +10,7 @@ interface Slide {
   to: number;
 }
 
-/** What goes between two slides when a deck is written back. */
+/** What goes between two slides when a slide is added. */
 export const SEPARATOR = "\n\n---\n\n";
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
@@ -44,9 +44,6 @@ export function split(deck: string): Slide[] {
   slides.push({ text: tidy(deck.slice(from)), from, to: deck.length });
   return slides;
 }
-
-/** The deck the slides make, with one separator between each two. */
-export const join = (slides: readonly string[]) => (slides.length ? `${slides.map(tidy).join(SEPARATOR)}\n` : "");
 
 /** The index of the slide that the deck's character at `offset` (a caret) is in. */
 export function slideAt(slides: readonly Slide[], offset: number): number {

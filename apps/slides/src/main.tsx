@@ -17,6 +17,30 @@ const SAVE_MS = 400;
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
+/** Where `b` differs from `a`, as one stretch: from `from` in both, to `to` in `a` and `toB` in `b`. */
+function stretch(a: string, b: string) {
+  const n = Math.min(a.length, b.length);
+  let from = 0;
+  while (from < n && a[from] === b[from]) from++;
+  let end = 0;
+  while (end < n - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return { from, to: a.length - end, toB: b.length - end };
+}
+
+/**
+ * The person's typing (`mine`, over `base`) laid over the file as it is now (`theirs`, which someone else changed since
+ * `base`): both changes, when they touch different parts of the deck. Where they overlap, the person's typing wins, as
+ * it is what they see.
+ */
+function rebase(base: string, mine: string, theirs: string): string {
+  if (theirs === base) return mine;
+  const m = stretch(base, mine);
+  const t = stretch(base, theirs);
+  if (m.to <= t.from) return mine.slice(0, m.toB) + base.slice(m.to, t.from) + theirs.slice(t.from);
+  if (t.to <= m.from) return theirs.slice(0, t.toB) + base.slice(t.to, m.from) + mine.slice(m.from);
+  return mine;
+}
+
 /** One slide at whatever width its box has: its type is sized to the box (styles.css, `cqw`), so it reads the same small and full. */
 function Slide({ text, onOverflow }: { text: string; onOverflow?: (overflows: boolean) => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -135,6 +159,7 @@ function Present({ slides, start, onExit }: { slides: string[]; start: number; o
 function Deck({ worker }: { worker: LiveWorker }) {
   const [transport] = useState(() => cloudTransport<State, Commands>(worker));
   const { state, commands } = useStatewire<State | undefined, Commands>({ transport });
+  const canEdit = worker.roles.includes("owner") || worker.roles.includes("editor");
   const [editing, setEditing] = useState(false);
   const [presenting, setPresenting] = useState<number>();
   const [problem, setProblem] = useState<string>();
@@ -144,23 +169,56 @@ function Deck({ worker }: { worker: LiveWorker }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const editor = useRef<HTMLTextAreaElement>(null);
   const selection = useRef<[number, number]>([0, 0]);
+  /** The deck the person's draft is typed over. */
+  const base = useRef("");
+  /** The deck the page's own last save made: newer than the state until the state catches up. */
+  const saved = useRef<{ text: string; rev: number }>({ text: "", rev: 0 });
+  /** A save in flight, and the draft to save once it lands: one at a time, so each is laid over the one before. */
+  const busy = useRef(false);
+  const queued = useRef<string>(undefined);
+  /** The file's deck as the page knows it newest. A ref, so a save its timer runs sees the state as it is then. */
+  const file = useRef("");
+  file.current = state && state.rev >= saved.current.rev ? state.text : saved.current.text;
 
-  const text = draft ?? state?.text ?? "";
+  const text = draft ?? file.current;
   const parts = useMemo(() => split(text), [text]);
   const slides = useMemo(() => parts.map((p) => p.text), [parts]);
   const current = slideAt(parts, caret);
 
-  /** Saves `value`; once it is saved and nothing newer was typed, the editor shows the file's text again (someone else's change too). */
+  /**
+   * Saves `value`, laid over what changed in the file since the person started typing (rebase), so an agent's change
+   * elsewhere in the deck stays. Once it is saved and nothing newer was typed, the editor shows the file's text again.
+   */
   function save(value: string) {
     clearTimeout(timer.current);
     timer.current = undefined;
-    commands.write(value).then(
-      () => {
-        setProblem(undefined);
-        if (!timer.current) setDraft((d) => (d === value ? undefined : d));
-      },
-      (e: unknown) => setProblem(errorText(e)),
-    );
+    if (busy.current) {
+      queued.current = value;
+      return;
+    }
+    const was = base.current;
+    const next = rebase(was, value, file.current);
+    base.current = value;
+    busy.current = true;
+    commands
+      .write(next)
+      .then(
+        ({ rev }) => {
+          saved.current = { text: next, rev };
+          setProblem(undefined);
+          if (!timer.current && queued.current === undefined) setDraft((d) => (d === value ? undefined : d));
+        },
+        (e: unknown) => {
+          base.current = was;
+          setProblem(errorText(e));
+        },
+      )
+      .finally(() => {
+        busy.current = false;
+        const later = queued.current;
+        queued.current = undefined;
+        if (later !== undefined) save(later);
+      });
   }
 
   function flush() {
@@ -169,6 +227,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
 
   function onInput(e: ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value;
+    if (draft === undefined) base.current = file.current;
     setDraft(value);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => save(value), SAVE_MS);
@@ -182,12 +241,19 @@ function Deck({ worker }: { worker: LiveWorker }) {
     setCaret(t.selectionStart);
   }
 
-  // Someone else's change replaces the editor's text: the caret stays where it was, not at the end.
+  // Someone else's change replaces the editor's text: the caret stays on the text it was on, not at the end.
+  const shown = useRef(text);
   useLayoutEffect(() => {
+    const was = shown.current;
+    shown.current = text;
     const t = editor.current;
     if (!t || document.activeElement !== t) return;
     const [start, end] = selection.current;
-    if (t.selectionStart !== start || t.selectionEnd !== end) t.setSelectionRange(Math.min(start, text.length), Math.min(end, text.length));
+    if (t.selectionStart === start && t.selectionEnd === end) return;
+    const d = stretch(was, text);
+    const keep = (i: number) => (i >= d.to ? i + d.toB - d.to : Math.min(i, d.toB));
+    t.setSelectionRange(keep(start), keep(end));
+    selection.current = [t.selectionStart, t.selectionEnd];
   }, [text]);
 
   useEffect(() => {
@@ -228,15 +294,17 @@ function Deck({ worker }: { worker: LiveWorker }) {
       <span className="min-w-0 flex-1 truncate text-meta text-muted-foreground tabular-nums">
         {editing && slides.length ? `Slide ${current + 1} of ${slides.length}` : slides.length === 1 ? "1 slide" : `${slides.length} slides`}
       </span>
-      <Button
-        variant="secondary"
-        onClick={() => {
-          if (editing) flush();
-          setEditing(!editing);
-        }}
-      >
-        {editing ? "Done" : "Edit"}
-      </Button>
+      {canEdit && (
+        <Button
+          variant="secondary"
+          onClick={() => {
+            if (editing) flush();
+            setEditing(!editing);
+          }}
+        >
+          {editing ? "Done" : "Edit"}
+        </Button>
+      )}
       <Button disabled={!slides.length} onClick={() => setPresenting(editing ? current : 0)}>
         Present
       </Button>
@@ -285,9 +353,11 @@ function Deck({ worker }: { worker: LiveWorker }) {
           <div className="py-10 text-center">
             <p>No slides yet.</p>
             <p className="pt-1 text-muted-foreground">Write the deck in Markdown. A line of --- after a blank line starts the next slide.</p>
-            <Button variant="secondary" className="mt-4" onClick={() => setEditing(true)}>
-              Write the first slide
-            </Button>
+            {canEdit && (
+              <Button variant="secondary" className="mt-4" onClick={() => setEditing(true)}>
+                Write the first slide
+              </Button>
+            )}
           </div>
         )}
         <footer className="pt-4 pb-8 text-meta text-muted-foreground">

@@ -14,10 +14,10 @@ is code. A slide whose only lines are an h1 and up to two short lines is a title
   (the whole deck; with `rev`, only over the revision they read), `set_slide`, `add_slide` and `remove_slide` (by
   number, 1 first), and `wait_for_events` for `changed`. `appos attach <the file's link>`, then `appos slides <tool>`.
 
-Limits: the page saves the whole deck as the person types, and the last write wins, so an agent that might run while
-someone types changes one slide at a time or passes `rev`. That keeps the agent from overwriting what the person saved,
-not the other way round: a change an agent makes while someone is mid-typing is lost to their next save. Present fills
-the app's frame, not the screen: appOS doesn't delegate `fullscreen` to app frames. No speaker notes or themes yet.
+Limits: the page saves the whole deck as the person types, laid over what changed in the file since they started, so
+an agent's change to another slide stays; where both change the same part of the deck at once, the person's typing
+wins. Present fills the app's frame, not the screen: appOS doesn't delegate `fullscreen` to app frames. No speaker
+notes or themes yet.
 
 Not in the App Store yet. Release: `pnpm app publish slides` (key `~/.config/appos/keys/appos-slides.pem`), then add it
 to `workers/dashboard/public/apps/catalog.json`. See it with no shell: `pnpm app:stub slides`.

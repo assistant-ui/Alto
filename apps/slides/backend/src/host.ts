@@ -12,11 +12,12 @@
 //           wait_for_events { names?, cursor? }   statewire's: waits for `changed`
 //   Events  changed   the deck changed, on the page or by an agent
 //
-// The page writes the whole deck as the person types, last write wins: an agent that must not lose a person's typing
-// edits one slide at a time, or passes `rev` to write. The other way round isn't covered: a change an agent makes while
-// someone is mid-typing is lost to that person's next save, and the agent hears `changed`. Its events live in the file's SQLite too (appos-statewire's
-// fileEvents), so a cursor resumes after the LiveWorker restarts or upgrades. A command names its caller (`by`), so
-// the MCP session that made a change doesn't hear it back. Hooks come from "react", which aui-build (this package's
+// The page writes the whole deck as the person types, laid over what changed in the file since they started (main.tsx,
+// rebase), so an agent's change to another part of the deck stays; where both changed the same stretch, the person's
+// typing wins and the agent hears `changed`. That is why the one-slide commands change only their slide's part of the
+// deck. Its events live in the file's SQLite too (appos-statewire's fileEvents), so a cursor resumes after the
+// LiveWorker restarts or upgrades. A command names its caller (`by`), so the MCP session that made a change doesn't
+// hear it back. Hooks come from "react", which aui-build (this package's
 // build) and scripts/app-stub.mjs read as tap's react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { canWrite, statewireFile, type FileEvents } from "appos-statewire/server";
@@ -24,7 +25,7 @@ import { StatewireReject, useStatewireCommands, useStatewireState, type Statewir
 import { useEffect } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
-import { join, SEPARATOR, split, titleOf } from "./deck";
+import { SEPARATOR, split, titleOf } from "./deck";
 
 export type State = { text: string; rev: number; at: number };
 export type Commands = {
@@ -88,6 +89,9 @@ function oneSlide(markdown: unknown): string {
   return text;
 }
 
+/** `deck` with its characters from `from` to `to` replaced by `text`. */
+const splice = (deck: string, from: number, to: number, text: string) => deck.slice(0, from) + text + deck.slice(to);
+
 /** The index of slide number `slide` (1 is the first) in a deck of `count`. */
 function indexOf(slide: unknown, count: number): number {
   if (!Number.isSafeInteger(slide) || (slide as number) < 1 || (slide as number) > count) {
@@ -120,31 +124,51 @@ const SlidesHost = resource((file: SlidesFile) => {
     return { rev: saved.rev };
   }
 
-  const slidesNow = () => split(state.text).map((s) => s.text);
-
   const commands = useStatewireCommands({
     write(text: string, rev?: number) {
       return save(this, text, rev);
     },
+    // The one-slide commands change only that slide's part of the deck, byte for byte everywhere else, so the page can
+    // lay a person's typing elsewhere in the deck over them (main.tsx, rebase).
     setSlide(slide: number, markdown: string) {
       mustWrite(this);
-      const slides = slidesNow();
-      slides[indexOf(slide, slides.length)] = oneSlide(markdown);
-      return save(this, join(slides));
+      const deck = state.text;
+      const parts = split(deck);
+      const i = indexOf(slide, parts.length);
+      const md = oneSlide(markdown);
+      const body = `${i ? "\n" : ""}${md}${i === parts.length - 1 ? "\n" : "\n\n"}`;
+      return save(this, splice(deck, parts[i]!.from, parts[i]!.to, body));
     },
     addSlide(markdown: string, after?: number) {
       mustWrite(this);
-      const slides = slidesNow();
-      const at = after ?? slides.length;
-      if (!Number.isSafeInteger(at) || at < 0 || at > slides.length) reject(`\`after\` is a slide number from 0 (first) to ${slides.length} (last).`, "not-found");
-      slides.splice(at, 0, oneSlide(markdown));
-      return { ...save(this, join(slides)), slide: at + 1 };
+      const deck = state.text;
+      const parts = split(deck);
+      const at = after ?? parts.length;
+      if (!Number.isSafeInteger(at) || at < 0 || at > parts.length) reject(`\`after\` is a slide number from 0 (first) to ${parts.length} (last).`, "not-found");
+      const md = oneSlide(markdown);
+      const next = !parts.length
+        ? `${md}\n`
+        : at === 0
+          ? `${md}${SEPARATOR}${deck}`
+          : at === parts.length
+            ? `${deck.trimEnd()}${SEPARATOR}${md}\n`
+            : splice(deck, parts[at]!.from, parts[at]!.from, `\n${md}\n\n---\n`);
+      return { ...save(this, next), slide: at + 1 };
     },
     removeSlide(slide: number) {
       mustWrite(this);
-      const slides = slidesNow();
-      slides.splice(indexOf(slide, slides.length), 1);
-      return save(this, join(slides));
+      const deck = state.text;
+      const parts = split(deck);
+      const i = indexOf(slide, parts.length);
+      const next =
+        parts.length === 1
+          ? ""
+          : i === 0
+            ? deck.slice(parts[1]!.from).replace(/^(?:[ \t]*\r?\n)+/, "")
+            : i === parts.length - 1
+              ? `${deck.slice(0, parts[i - 1]!.to).trimEnd()}\n`
+              : splice(deck, parts[i - 1]!.to, parts[i]!.to, "");
+      return save(this, next);
     },
   });
 
@@ -153,7 +177,7 @@ const SlidesHost = resource((file: SlidesFile) => {
     {
       name: "slides",
       instructions:
-        "A slide deck, written in Markdown: a line of --- with a blank line before it starts the next slide. A slide whose only lines are an h1 and up to two short lines is a title slide, centered. read gives the deck and its revision; set_slide, add_slide and remove_slide change one slide, numbered from 1; write replaces the whole deck (pass rev to write only over the revision you read). Prefer the one-slide tools: they leave the rest of the deck as it is. The page saves the whole deck as a person types, so a change you make while someone is typing can be lost to their next save; changed tells you the deck moved, and read shows what stayed. wait_for_events waits for changed.",
+        "A slide deck, written in Markdown: a line of --- with a blank line before it starts the next slide. A slide whose only lines are an h1 and up to two short lines is a title slide, centered. read gives the deck and its revision; set_slide, add_slide and remove_slide change one slide, numbered from 1; write replaces the whole deck (pass rev to write only over the revision you read). Prefer the one-slide tools: they leave the rest of the deck as it is. The page lays a person's typing over your changes, but where you both change the same part of the deck while they type, their typing wins: changed tells you the deck moved, and read shows what stayed. wait_for_events waits for changed.",
       tools: {
         read: tool({
           description: "The deck's Markdown, its revision, and each slide's number (1 is the first) and first heading.",
