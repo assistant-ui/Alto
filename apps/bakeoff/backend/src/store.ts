@@ -113,6 +113,10 @@ export interface File {
   lines: number;
   text?: string;
   skipped?: "binary" | "too-large";
+  /** Its git blob id: what tells two files kept without their text apart. Files sent before it have none. */
+  oid?: string;
+  /** Its git mode when not a plain file's: an executable (100755), or a link (120000) whose text is its target. */
+  mode?: "100755" | "120000";
 }
 
 /** A commit the run's repository has: the agent's own, then the runner's of what it left uncommitted. */
@@ -229,7 +233,8 @@ export class Store {
     // Build 7: a convert run's source (the run it converts) and its app.
     // Build 8: whether a run copied in from another file (copy) is still arriving.
     // Build 11: a craft run's job, where a run runs, and a craft run's progress.
-    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"]]) {
+    // Later: the ticket of the claim that took a run, so a claim sent again after a lost answer gets the same run.
+    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"], ["runs", "ticket TEXT"]]) {
       try {
         sql(`ALTER TABLE ${table} ADD COLUMN ${column}`);
       } catch {
@@ -237,6 +242,14 @@ export class Store {
       }
     }
     sql(`CREATE TABLE IF NOT EXISTS files (run INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, lines INTEGER NOT NULL, text TEXT, skipped TEXT, PRIMARY KEY (run, path))`);
+    // A file's git blob id and mode.
+    for (const column of ["oid TEXT", "mode TEXT"]) {
+      try {
+        sql(`ALTER TABLE files ADD COLUMN ${column}`);
+      } catch {
+        // Added already.
+      }
+    }
     // Build 9: the runners, each with the agents it said it runs at its last claim.
     sql(`CREATE TABLE IF NOT EXISTS runners (name TEXT PRIMARY KEY, agents TEXT NOT NULL, seen INTEGER NOT NULL)`);
     // Build 10: a run's trace, a piece per row in the order they came (a row stays well under SQLite's value cap), with
@@ -322,15 +335,21 @@ export class Store {
    * The oldest queued run for one of `agents`, of one of `kinds`, to run on `on`, now running on `runner`; first, the
    * runs `runner` left running fail. The runner's agents are kept as what it runs (agents()).
    */
-  claim(runner: string, agents: readonly Agent[], kinds: readonly Kind[] = ["build"], on: Place = "local"): { run?: Run; abandoned: Run[] } {
+  claim(runner: string, agents: readonly Agent[], kinds: readonly Kind[] = ["build"], on: Place = "local", ticket?: string): { run?: Run; abandoned: Run[] } {
     const now = Date.now();
+    // The same claim again (its answer was lost): the run it took, still running.
+    if (ticket) {
+      const [same] = this.#sql(`SELECT * FROM runs WHERE status = 'running' AND runner = ? AND ticket = ?`, runner, ticket);
+      if (same) return { run: runOf(same), abandoned: [] };
+    }
     this.#sql(`INSERT OR REPLACE INTO runners (name, agents, seen) VALUES (?, ?, ?)`, runner, JSON.stringify(agents), now);
     const abandoned = this.#sql(`UPDATE runs SET status = 'failed', finished = ?, error = 'The runner stopped during this run.' WHERE status = 'running' AND runner = ? RETURNING *`, now, runner).map(runOf);
     if (!agents.length) return { abandoned };
     const [r] = this.#sql(
-      `UPDATE runs SET status = 'running', started = ?, runner = ? WHERE id = (SELECT id FROM runs WHERE status = 'queued' AND agent IN (SELECT value FROM json_each(?)) AND ${KIND_SQL} IN (SELECT value FROM json_each(?)) AND coalesce(place, 'local') = ? ORDER BY id LIMIT 1) RETURNING *`,
+      `UPDATE runs SET status = 'running', started = ?, runner = ?, ticket = ? WHERE id = (SELECT id FROM runs WHERE status = 'queued' AND agent IN (SELECT value FROM json_each(?)) AND ${KIND_SQL} IN (SELECT value FROM json_each(?)) AND coalesce(place, 'local') = ? ORDER BY id LIMIT 1) RETURNING *`,
       now,
       runner,
+      ticket ?? null,
       JSON.stringify(agents),
       JSON.stringify(kinds),
       on,
@@ -350,12 +369,14 @@ export class Store {
         ...(e.error ? { error: true as const } : {}),
         ...(e.title != null && { title: String(e.title) }),
       })),
-      files: this.#sql(`SELECT path, size, lines, text, skipped FROM files WHERE run = ? ORDER BY path`, id).map((f) => ({
+      files: this.#sql(`SELECT path, size, lines, text, skipped, oid, mode FROM files WHERE run = ? ORDER BY path`, id).map((f) => ({
         path: String(f.path),
         size: Number(f.size),
         lines: Number(f.lines),
         ...(f.text != null && { text: String(f.text) }),
         ...(f.skipped != null && { skipped: String(f.skipped) as File["skipped"] }),
+        ...(f.oid != null && { oid: String(f.oid) }),
+        ...(f.mode != null && { mode: String(f.mode) as File["mode"] }),
       })),
       commits: r ? (JSON.parse(String(r.commits)) as Commit[]) : [],
       trace: this.trace(id),
@@ -462,7 +483,10 @@ export class Store {
   putFiles(id: number, files: readonly File[], removed: readonly string[] = []): void {
     if (removed.length) this.#sql(`DELETE FROM files WHERE run = ? AND path IN (SELECT value FROM json_each(?))`, id, JSON.stringify(removed));
     for (const f of files) {
-      this.#sql(`INSERT OR REPLACE INTO files (run, path, size, lines, text, skipped) VALUES (?, ?, ?, ?, ?, ?)`, id, f.path, f.size, f.lines, f.text ?? null, f.skipped ?? null);
+      this.#sql(
+        `INSERT OR REPLACE INTO files (run, path, size, lines, text, skipped, oid, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, f.path, f.size, f.lines, f.text ?? null, f.skipped ?? null, f.oid ?? null, f.mode ?? null,
+      );
     }
   }
 

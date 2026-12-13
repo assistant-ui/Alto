@@ -7,6 +7,7 @@ import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, cn } from "appos-ui";
 import { Markdown } from "appos-ui/markdown";
+import { findAgain } from "appos-ui/find-again";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire } from "statewire";
@@ -14,6 +15,9 @@ import { isTitle, slideAt, split, titleOf } from "../backend/src/deck";
 import type { Commands, State } from "../backend/src/host";
 
 const SAVE_MS = 400;
+
+/** The deck as the text box has it: a textarea reads every line break as \n, so its offsets count them so. */
+const lf = (text: string) => text.replace(/\r\n?/g, "\n");
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
 
@@ -27,8 +31,20 @@ function stretch(a: string, b: string) {
   return { from, to: a.length - end, toB: b.length - end };
 }
 
-/** How much unchanged text on each side of the person's typing finds it again in a deck changed around it: the most that is still there. */
-const CONTEXT = [40, 20, 10, 5];
+/**
+ * Where a selection in `was` is in `now`, which someone else changed: outside what changed, with the text around it;
+ * inside, found again by the text it had and around it (findAgain). Not found once, it closes up where the change ends.
+ */
+function kept(was: string, now: string, start: number, end: number): [number, number] {
+  const d = stretch(was, now);
+  const outside = (i: number) => (i <= d.from ? i : i >= d.to ? i + d.toB - d.to : undefined);
+  const [from, to] = [outside(start), outside(end)];
+  if (from !== undefined && to !== undefined) return [from, to];
+  const found = findAgain(was, now, start, end);
+  if (found !== undefined) return [found, found + end - start];
+  const at = Math.min(start, d.toB);
+  return [at, at];
+}
 
 /**
  * The person's typing (`mine`, over `base`) laid over the file as it is now (`theirs`, which someone else changed since
@@ -47,16 +63,20 @@ function rebase(base: string, mine: string, theirs: string): { text: string; mov
   if (m.to <= t.from) return merged(mine.slice(0, m.toB) + base.slice(m.to, t.from) + theirs.slice(t.from));
   if (t.to <= m.from) return merged(theirs.slice(0, t.toB) + base.slice(t.to, m.from) + mine.slice(m.from), t.toB + m.from - t.to);
   // Their changes on both sides of the typing: find what the person changed, with the text around it, once in theirs.
-  for (const k of CONTEXT) {
-    const before = base.slice(Math.max(0, m.from - k), m.from);
-    const after = base.slice(m.to, m.to + k);
-    const was = before + base.slice(m.from, m.to) + after;
-    const at = theirs.indexOf(was);
-    if (at >= 0 && theirs.indexOf(was, at + 1) < 0) {
-      return merged(theirs.slice(0, at + before.length) + mine.slice(m.from, m.toB) + theirs.slice(at + was.length - after.length), at + before.length);
-    }
-  }
+  const at = findAgain(base, theirs, m.from, m.to);
+  if (at !== undefined) return merged(theirs.slice(0, at) + mine.slice(m.from, m.toB) + theirs.slice(at + m.to - m.from), at);
   return merged(mine);
+}
+
+/**
+ * Whether `now`, a newer deck, holds a save of `sent` (typed over `was`) whose answer never came (lost with a restart):
+ * it does when what changed from `sent` to `now` keeps clear of the typing, and it doesn't when what changed from `was`
+ * does. When neither tells, it does: typing kept once is safer than typing laid in twice.
+ */
+function holds(was: string, sent: string, now: string): boolean {
+  const m = stretch(was, sent);
+  const apart = (d: { from: number; to: number }, from: number, to: number) => d.to <= from || d.from >= to;
+  return apart(stretch(sent, now), m.from, m.toB) || !apart(stretch(was, now), m.from, m.to);
 }
 
 /** The LiveWorker refused a save over a revision that isn't the deck's any more (host.ts, `conflict`). */
@@ -67,7 +87,14 @@ function Slide({ text, onOverflow }: { text: string; onOverflow?: (overflows: bo
   const box = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (onOverflow && box.current && body.current) onOverflow(body.current.scrollHeight > box.current.clientHeight + 1);
+    const b = box.current;
+    const content = body.current;
+    if (!onOverflow || !b || !content) return;
+    const measure = () => onOverflow(content.scrollHeight > b.clientHeight + 1);
+    measure();
+    // An image that loads after the slide is drawn makes it longer with no render of its own.
+    content.addEventListener("load", measure, true);
+    return () => content.removeEventListener("load", measure, true);
   });
   return (
     <div ref={box} className={cn("slide", isTitle(text) && "slide-title")}>
@@ -153,6 +180,8 @@ function Present({ slides, start, onExit }: { slides: string[]; start: number; o
   }
 
   function onClick(e: MouseEvent<HTMLDivElement>) {
+    // A link or a control on the slide does its own thing; a click on the slide itself moves on.
+    if ((e.target as Element).closest("a, button, input, select, textarea, summary, label")) return;
     const box = e.currentTarget.getBoundingClientRect();
     go(e.clientX - box.left < box.width / 3 ? now - 1 : now + 1);
   }
@@ -203,8 +232,12 @@ function Deck({ worker }: { worker: LiveWorker }) {
   const again = useRef(false);
   /** Where a merge into the draft moves the caret, for the effect that keeps it on its text. */
   const moveCaret = useRef<(offset: number) => number>(undefined);
+  /** The newest deck the page heard, for a save that lands to merge it in. */
+  const latest = useRef(state);
+  /** A save whose answer never came: the file may hold it, which the next deck heard tells (holds). */
+  const unsure = useRef<string>(undefined);
 
-  const known = state && state.rev > base.current.rev ? state.text : base.current.text;
+  const known = state && state.rev > base.current.rev ? lf(state.text) : base.current.text;
   const text = draft ?? known;
   const parts = useMemo(() => split(text), [text]);
   const slides = useMemo(() => parts.map((p) => p.text), [parts]);
@@ -215,17 +248,32 @@ function Deck({ worker }: { worker: LiveWorker }) {
     setDraft(value);
   }
 
-  // A change the page hears: into the draft (rebase), and the new base. A save its revision made stale goes again.
+  /**
+   * The newest deck the page heard, into the draft (rebase) and as the new base. The typing is laid over what the file
+   * had under it: the save's own text once it landed, so a deck that already holds the typing doesn't get it twice.
+   */
+  function hear() {
+    const s = latest.current;
+    if (!s || s.rev <= base.current.rev) return;
+    const now = lf(s.text);
+    const sent = unsure.current;
+    unsure.current = undefined;
+    const was = sent !== undefined && holds(base.current.text, sent, now) ? sent : base.current.text;
+    base.current = { text: now, rev: s.rev };
+    if (mine.current === undefined) return;
+    const merged = rebase(was, mine.current, now);
+    if (merged.text === mine.current) return;
+    moveCaret.current = merged.move;
+    edit(merged.text);
+  }
+
+  // A change the page hears. While a save is in flight it waits for the save's answer, which says whether the change
+  // holds the typing. A save its revision made stale goes again.
   useLayoutEffect(() => {
-    if (!state || state.rev <= base.current.rev) return;
-    const was = base.current.text;
-    base.current = { text: state.text, rev: state.rev };
-    if (mine.current !== undefined && state.text !== sending.current) {
-      const merged = rebase(was, mine.current, state.text);
-      moveCaret.current = merged.move;
-      edit(merged.text);
-    }
-    if (again.current && sending.current === undefined) save();
+    latest.current = state;
+    if (sending.current !== undefined) return;
+    hear();
+    if (again.current) save();
   }, [state]);
 
   /**
@@ -258,10 +306,13 @@ function Deck({ worker }: { worker: LiveWorker }) {
         (e: unknown) => {
           if (isConflict(e)) again.current = true;
           else setProblem(errorText(e));
+          // Refused, it never landed; any other end (its answer lost, or expired after a restart) may have.
+          if (!(e instanceof StatewireSendError && e.failure.fate === "rejected")) unsure.current = value;
         },
       )
       .finally(() => {
         sending.current = undefined;
+        hear();
         if (again.current && (landed || base.current.rev > rev)) save();
       });
   }
@@ -293,14 +344,29 @@ function Deck({ worker }: { worker: LiveWorker }) {
     const move = moveCaret.current;
     moveCaret.current = undefined;
     const t = editor.current;
-    if (!t || document.activeElement !== t) return;
     const [start, end] = selection.current;
+    if (was === text && !move) return;
+    const [from, to] = move ? [move(start), move(end)] : kept(was, text, start, end);
+    // Not in the text box (the deck shows, or the focus is elsewhere): the remembered selection moves with its text,
+    // for Edit to put back.
+    if (!t || document.activeElement !== t) {
+      selection.current = [from, to];
+      return;
+    }
     if (!move && t.selectionStart === start && t.selectionEnd === end) return;
-    const d = stretch(was, text);
-    const keep = move ?? ((i: number) => (i >= d.to ? i + d.toB - d.to : Math.min(i, d.toB)));
-    t.setSelectionRange(keep(start), keep(end));
-    selection.current = [t.selectionStart, t.selectionEnd];
+    t.setSelectionRange(from, to);
+    // The slide shown follows the caret.
+    track();
   }, [text]);
+
+  // Back to Edit: the caret where it was, and the slide shown with it.
+  useLayoutEffect(() => {
+    const t = editor.current;
+    if (!editing || !t) return;
+    const [start, end] = selection.current;
+    t.setSelectionRange(start, end);
+    track();
+  }, [editing]);
 
   useEffect(() => {
     addEventListener("pagehide", flush);

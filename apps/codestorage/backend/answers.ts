@@ -1,7 +1,9 @@
 // What the repository worked out about its commits (each folder's last
 // commits, activity, languages: git.ts Answers), kept in the LiveWorker's
 // SQLite so a LiveWorker that starts again doesn't walk the history again. A
-// commit never changes, so an answer never goes stale. The newest ANSWERS_KEPT
+// commit never changes, so an answer goes stale only when the way it's worked
+// out changes: its key's version goes up then (git.ts), and an answer under the
+// old key is never read again. The newest ANSWERS_KEPT
 // stay, at most ANSWER_MAX each: at most 13 MB of the file's 256 MB.
 import type { Answers } from "../src/git";
 import type { Sql } from "./sqlfs";

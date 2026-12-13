@@ -11,14 +11,19 @@
 //     stream, so Statewire's /sw/stream works. <url>/__appos/h is its webhook URL (env.appos.webhookUrl()).
 //   - Its blobs (env.appos.blobs) are workers/cloud/blobs.ts's rules over memory, with the cloud's limits, and fail as the
 //     cloud's do ("<code>: <message>"); they are gone when the stub stops.
+//   - <url>/__appos/actor/stub/_rpc takes the page's liveWorker.call(method, …args), as the runner does: the class's
+//     method, with the same caller.
 //   - Its schedules never come due, and signUrl() has no address to sign at.
 //
 // An app with no LiveWorker in its manifest gets its page alone, on a local file (appos.liveFile() has no actor).
 //
-// It listens on the app's dev port, or the next free one, and prints the page's URL. A check script can import
-// startStub(app) instead, which answers { url, close }.
+// It listens on the app's dev port, or the next free one, and prints the page's URL. The LiveWorker's env is the app's
+// apps/<app>/.env, if it has one (git ignores it): the secrets `appos secrets` gives it in the cloud, Google Calendar
+// Connector's GOOGLE_* for a dummy Google, say. A check script can import startStub(app, { env }) instead, which
+// answers { url, close }.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parseEnv } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -28,7 +33,7 @@ import { backendReactShim } from "../apps/static-app.vite.ts";
 const repo = resolve(import.meta.dirname, "..");
 const OWNER = "simon";
 
-export async function startStub(app) {
+export async function startStub(app, { env = {} } = {}) {
   const root = join(repo, "apps", app);
   const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
   // An app with no LiveWorker (appos.actors) is its page alone, on a local file of its own.
@@ -62,6 +67,20 @@ export async function startStub(app) {
       headers.set("x-appos-roles", "owner");
     }
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(await Array.fromAsync(req));
+    // A LiveWorker's call (liveWorker.call), as the runner makes it: the class's method, with the caller, for { result }.
+    if (!webhook && req.url === "/_rpc" && req.method === "POST") {
+      const { method, args } = JSON.parse(body.toString("utf8") || "{}");
+      const caller = { user: headers.get("x-appos-user"), roles: (headers.get("x-appos-roles") ?? "").split(",").filter(Boolean) };
+      try {
+        const result = await worker.__apposRpc(method, Array.isArray(args) ? args : [], caller);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ result: result === undefined ? null : result }));
+      } catch (e) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "rpc-error", message: e instanceof Error ? e.message : String(e) }));
+      }
+      return;
+    }
     const gone = new AbortController();
     res.on("close", () => gone.abort());
     const answer = await worker.fetch(new Request(url + req.url, { method: req.method, headers, body, signal: gone.signal }));
@@ -100,7 +119,7 @@ export async function startStub(app) {
   const { Blobs, BlobError, memoryBlobObjects } = await server.ssrLoadModule(join(repo, "workers/cloud/blobs.ts"));
   modules = backendModules(`export * from ${JSON.stringify(entry)};`, [className]);
   const LiveWorker = (await server.ssrLoadModule("virtual:app-stub"))[className];
-  worker = new LiveWorker({ storage: durableStorage(new DatabaseSync(":memory:")) }, {});
+  worker = new LiveWorker({ storage: durableStorage(new DatabaseSync(":memory:")) }, { ...env });
 
   await server.listen();
   url = `http://127.0.0.1:${server.httpServer.address().port}`;
@@ -137,6 +156,7 @@ if (import.meta.main) {
     console.error("pnpm app:stub <app>: an app in apps/ (blueprints, harvest, riff)");
     process.exit(2);
   }
-  const { url } = await startStub(app);
+  const dotenv = join(repo, "apps", app, ".env");
+  const { url } = await startStub(app, { env: existsSync(dotenv) ? parseEnv(readFileSync(dotenv, "utf8")) : {} });
   console.log(`${app} on ${url}`);
 }

@@ -20,7 +20,7 @@
 // Origin labels (the first DNS label of the sandbox origin, AUI-856)
 //   An app runs on labelIn(id, parent): lowercase base32 (RFC 4648, no
 //   padding) of SHA-256 of [id, parent origin] as JSON, 26 characters, or
-//   labelInSalted when the page around it brings a salt; origin =
+//   labelInSalted, a label the app can prove is its own, when the page around it brings a salt; origin =
 //   https://<label>.apps.auiusercontent.com. The boot page checks the bundle's
 //   DID against that label (workers/sandbox/src/frame-policy.md). An app's own
 //   label (labelForId: all 52 characters of SHA-256 of the DID) is no origin's;
@@ -150,18 +150,18 @@ export async function labelIn(id: string, parent?: string): Promise<string> {
 
 /**
  * The origin label of an app whose page brings a secret salt (appOS's per-install salt, src/lib/origins.ts; any site's
- * `salt`, @assistant-ui/appos-host): labelInKeyed with the app's key from that salt (copyKey). Still bound to the page
- * around it, which the sandbox checks against the origin the browser reports; the salt only keeps the origin from naming
- * the app, or the page, to anyone without it.
+ * `salt`, @assistant-ui/appos-host): labelInChain on the chain from the page's origin and the app's key from that salt
+ * (chainOf, copyKey). Still bound to the page around it, which the sandbox checks against the origin the browser
+ * reports; the salt only keeps the origin from naming the app, or the page, to anyone without it.
  */
 export async function labelInSalted(id: string, parent: string, salt: string): Promise<string> {
-  return labelInKeyed(id, parent, await copyKey(salt, id));
+  return labelInChain(id, await chainOf(parent, await copyKey(salt, id)));
 }
 
 /**
  * The key of one app's salted copies (AUI-874): HMAC-SHA-256 of the app's id, keyed by the page's salt, base64url (43
  * characters, like a salt). The page sends the sandbox this, never the salt: the boot page checks the origin's label
- * with it (labelInKeyed), and the app may read it there. It tells the app only how to compute its own label, which it
+ * with it (chainOf, labelInChain), and the app may read it there. It tells the app only how to compute its own label, which it
  * knows; neither the salt nor another app's key follows from it.
  */
 export async function copyKey(salt: string, id: string): Promise<string> {
@@ -171,13 +171,61 @@ export async function copyKey(salt: string, id: string): Promise<string> {
   return toBase64Url(mac);
 }
 
+// --- Salted labels: an origin an app can prove is its own (AUI-917)
+//
+// A salted copy's label used to hash the app's id, the page's origin and the app's key in one step, so only someone
+// who knew the page could check it, and proving to an outside service which app runs on an origin would name the host.
+// It is now split in two (salted labels from before open nowhere):
+//   chain = chainOf(parent, key)        base64url SHA-256 of ["appos:chain", parent origin, the app's key]
+//   label = labelInChain(id, chain)     base32 SHA-256 of ["appos:chained", chain, id], 26 characters
+// The app learns (chain, id). Anyone can recompute labelInChain(id, chain) and compare it with the app's origin as the
+// browser reports it (provesOrigin), which proves the code there is id's: the sandbox serves only code signed as id on
+// it. The chain names neither the page nor how deep the app is nested without the key. An app nested in another app
+// has that app's origin as its parent, so the chain composes.
+//
+// The key is copyKey(salt, id), one per app: the salt never reaches an app's origin, and no app can work out another
+// app's chain. The JSON starts with "[\"appos:chained\"", so a salted label never equals a label of another kind.
+
+const CHAIN_RE = /^[A-Za-z0-9_-]{43}$/;
+
+/** A chain (chainOf): 43 base64url characters. */
+export const isChain = (v: unknown): v is string => typeof v === "string" && CHAIN_RE.test(v);
+
+/** The chain of an app's copy in the page `parent` (its origin), from the app's key there (copyKey). */
+export async function chainOf(parent: string, key: string): Promise<string> {
+  return toBase64Url(await sha256(new TextEncoder().encode(JSON.stringify(["appos:chain", parent, key]))));
+}
+
+/** The origin label of the signed app `id` on the chain `chain` (chainOf). */
+export async function labelInChain(id: string, chain: string): Promise<string> {
+  if (!parseDid(id)) throw new Error(`Not a supported DID: ${id}`);
+  if (!isChain(chain)) throw new Error("Not a chain.");
+  return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:chained", chain, id])))).slice(0, COPY_LABEL_CHARS);
+}
+
+/** What an app on a salted origin shows to prove which app it is. */
+export interface OriginProof {
+  did: string;
+  chain: string;
+}
+
 /**
- * The origin label of an app's salted copy, from its key (copyKey): a hash of its id, the page's origin and the key. The
- * JSON starts with "[\"appos:keyed\"" and has four entries, so it never equals a label of another kind.
+ * Whether `origin` (as the browser reported it: a message's event.origin) is the app `proof.did`'s, by its chain: the
+ * origin must be exactly one of the sandbox templates (`{key}` for the label) with labelInChain(did, chain) as the
+ * label. False for anything else, never a throw.
  */
-export async function labelInKeyed(id: string, parent: string, key: string): Promise<string> {
-  if (!id.startsWith("did:") && !/^https?:\/\//.test(id)) throw new Error(`Not an app id: ${id}`);
-  return base32(await sha256(new TextEncoder().encode(JSON.stringify(["appos:keyed", id, parent, key])))).slice(0, COPY_LABEL_CHARS);
+export async function provesOrigin(origin: string, proof: unknown, sandboxes: string[]): Promise<boolean> {
+  const p = proof as Partial<OriginProof> | null;
+  if (!p || typeof p !== "object" || typeof p.did !== "string" || !isChain(p.chain)) return false;
+  const label = await labelInChain(p.did, p.chain).catch(() => undefined);
+  if (!label) return false;
+  return sandboxes.some((t) => {
+    try {
+      return t.includes("{key}") && new URL(t.replace("{key}", label)).origin === origin;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**

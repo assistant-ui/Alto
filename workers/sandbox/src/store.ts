@@ -55,11 +55,14 @@ export async function readRange(db: IDBDatabase): Promise<RangeMeta | undefined>
 export interface OriginBinding {
   parent?: string;
   bound?: string;
+  /** On a salted origin (labelInChain, identity.ts), the chain `bound` runs on: what the app shows to prove it (sw.ts PROOF_PATH). */
+  chain?: string;
 }
 
 function putBinding(metaStore: IDBObjectStore, binding?: OriginBinding) {
   if (binding?.parent) metaStore.put(binding.parent, PARENT_KEY);
   if (binding?.bound) metaStore.put(binding.bound, BOUND_KEY);
+  if (binding?.chain) metaStore.put(binding.chain, CHAIN_KEY);
 }
 
 /**
@@ -254,12 +257,16 @@ const PARENT_KEY = "nested";
  */
 const BOUND_KEY = "bound";
 
+/** On a salted origin, the chain the boot page checked this origin's label with (labelInChain): the app's proof. */
+const CHAIN_KEY = "chain";
+
 export interface OriginMeta {
   range?: RangeMeta;
   remote?: RemoteMeta;
   urlBundle?: UrlBundleMeta;
   parent?: string;
   bound?: string;
+  chain?: string;
   ran?: RanBuilds;
 }
 
@@ -273,6 +280,7 @@ export function readOriginMeta(db: IDBDatabase): Promise<OriginMeta> {
     const urlReq = store.get(URL_BUNDLE_KEY);
     const parentReq = store.get(PARENT_KEY);
     const boundReq = store.get(BOUND_KEY);
+    const chainReq = store.get(CHAIN_KEY);
     const ranReq = store.get(HIGHEST_KEY);
     tx.onerror = () => reject(tx.error);
     tx.oncomplete = () => {
@@ -287,6 +295,7 @@ export function readOriginMeta(db: IDBDatabase): Promise<OriginMeta> {
         urlBundle: u && typeof u.url === "string" && typeof u.bundleHash === "string" ? u : undefined,
         parent: typeof p === "string" && p ? p : undefined,
         bound: typeof b === "string" && b ? b : undefined,
+        chain: typeof chainReq.result === "string" && chainReq.result ? chainReq.result : undefined,
         ran: asRanBuilds(ranReq.result),
       });
     };
@@ -295,7 +304,7 @@ export function readOriginMeta(db: IDBDatabase): Promise<OriginMeta> {
 
 /** Writes `parent` and/or `bound` in a single META readwrite transaction. */
 export async function writeBinding(db: IDBDatabase, binding: OriginBinding): Promise<void> {
-  if (!binding.parent && !binding.bound) return;
+  if (!binding.parent && !binding.bound && !binding.chain) return;
   const tx = db.transaction(META, "readwrite");
   putBinding(tx.objectStore(META), binding);
   return done(tx);

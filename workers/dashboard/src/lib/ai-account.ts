@@ -93,6 +93,8 @@ export function syncAi(): Promise<void> {
 
 const CODES: Record<string, CapabilityError["code"]> = {
   "no-key": "not-configured",
+  // The person's AI gateway app has no file for them yet (workers/cloud/roles.ts): Settings says which.
+  "no-gateway": "not-configured",
   "bad-key": "not-configured",
   denied: "denied",
   ask: "denied",

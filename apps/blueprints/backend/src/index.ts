@@ -24,9 +24,11 @@
 //     GET  /constraints[?blueprint=]          { constraints }: each blueprint's constraints
 //     POST /edits { blueprint?, kind?, text, reason, by?, base? }   an agent's change (owner or editor): a spec's
 //                                             applies at once, a philosophy's waits; a new one names its kind
-//     POST /constraints { blueprint, id?, text?, remove?, reason?, by? }   a constraint made, changed or removed: the
-//                                             owner in person's at once, an agent's a proposal (with a reason)
-//     POST /blueprints/<id>/remove { reason?, by? }                 the owner in person's at once, an agent's a proposal
+//     POST /constraints { blueprint, id?, text?, remove?, was?, reason?, by? }   a constraint made, changed or removed:
+//                                             the owner in person's at once, an agent's a proposal (with a reason);
+//                                             was: the rule as read, refused (409) once it changed
+//     POST /blueprints/<id>/remove { version?, reason?, by? }       the owner in person's at once, an agent's a proposal;
+//                                             version: the one read, refused (409) once a newer one came in
 //     POST /proposals/<id>/revise { text, reason, by?, base? }      its new text: pending again, or applied again
 //     POST /proposals/<id>/reply { text, by? }                      words, no new text
 //     POST /proposals/<id>/withdraw { by? }
@@ -133,6 +135,7 @@ export class Blueprints extends DurableObject<Env> {
         view: (p) => this.#view(p),
       },
       this.env,
+      this.ctx.storage.sql,
     );
     return this.#host(request);
   }
@@ -178,7 +181,7 @@ export class Blueprints extends DurableObject<Env> {
     if (path === "/constraints" && method === "POST") {
       writer();
       const b = await body();
-      const r = store.constrain({ blueprint: b.blueprint, id: b.id, text: b.text, remove: b.remove, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
+      const r = store.constrain({ blueprint: b.blueprint, id: b.id, text: b.text, remove: b.remove, was: b.was, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
       return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ constraint: r.constraint ?? null });
     }
     if (path === "/changes" && method === "GET") {
@@ -231,7 +234,7 @@ export class Blueprints extends DurableObject<Env> {
         if (method !== "POST") return fail(405, "method", "POST.");
         writer();
         const b = await body();
-        const r = store.remove(id, { reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
+        const r = store.remove(id, { version: b.version, reason: b.reason, by: who.simon ? await this.#ownerName(who.user) : by(b), via: who.via, owner: who.simon });
         return r.proposal ? json({ proposal: summary(r.proposal) }, 201) : json({ version: r.version });
       }
       if (bp[2]) {
@@ -290,7 +293,7 @@ export class Blueprints extends DurableObject<Env> {
       simon();
       const name = await this.#ownerName(who.user);
       if (action === "acknowledge") {
-        const { proposal, version, constraint } = store.acknowledge(id, b.revision, name);
+        const { proposal, version, constraint } = store.acknowledge(id, b.revision, name, { current: b.current, rule: b.rule });
         return json({ proposal: summary(proposal), ...(version !== undefined && { version }), ...(constraint && { constraint }) });
       }
       if (action === "reject") return json({ proposal: summary(store.reject(id, { revision: b.revision, note: b.note, by: name })) });
@@ -316,7 +319,7 @@ export class Blueprints extends DurableObject<Env> {
       p.version && p.kind !== "constraint"
         ? unified(store.versionText(p.blueprint, p.version - 1) ?? "", store.versionText(p.blueprint, p.version) ?? p.text)
         : !open || landing.merged === null
-          ? unified(p.kind === "constraint" ? "" : landing.baseText, of(p.text))
+          ? unified(p.kind === "constraint" ? ruleText(p.was ?? "") : landing.baseText, of(p.text))
           : unified(landing.currentText, landing.merged);
     const seen = seenOf(notes);
     const before = open && seen > 0 && seen < p.revision ? store.revisionText(p.id, seen) : undefined;

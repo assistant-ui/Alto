@@ -34,7 +34,7 @@
 // react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
 import { useEffect } from "react";
-import { canWrite, statewireFile, type FileEvents } from "appos-statewire/server";
+import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
 import { tool } from "toolport";
@@ -275,4 +275,4 @@ const BlueprintsHost = resource((file: BlueprintsFile) => {
  * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const blueprintsHost = (file: BlueprintsFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => BlueprintsHost(file), env);
+export const blueprintsHost = (file: BlueprintsFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => BlueprintsHost(file), env, sql);

@@ -37,6 +37,10 @@ button {
   padding: 6px 10px;
   cursor: pointer;
 }
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 button.primary {
   background: var(--fg);
   color: var(--bg);

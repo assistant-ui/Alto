@@ -376,9 +376,26 @@ export class HttpRangeSource implements RangeSource {
     this.#download = undefined;
   }
 
+  /**
+   * The whole answer's bytes [start, end). One that failed (a dropped connection) goes, so the next read asks again; so
+   * does one that ended before `end` (cut short with a clean end, or a read past a small bundle's end, which then reads
+   * it once more).
+   */
+  async #fromWhole(start: number, end: number): Promise<Uint8Array> {
+    const whole = this.#whole!;
+    try {
+      const bytes = await whole;
+      if (bytes.length < end && this.#whole === whole) this.#whole = undefined;
+      return bytes.slice(start, end);
+    } catch (error) {
+      if (this.#whole === whole) this.#whole = undefined;
+      throw error;
+    }
+  }
+
   async read(start: number, end: number): Promise<Uint8Array> {
     if (end <= start) return new Uint8Array(0);
-    if (this.#whole) return (await this.#whole).slice(start, end);
+    if (this.#whole) return this.#fromWhole(start, end);
     if (this.#download) {
       const part = this.#download.read(start, end);
       if (part) return part;
@@ -403,7 +420,7 @@ export class HttpRangeSource implements RangeSource {
     // No Range support: keep one whole answer even if several seeks were in flight.
     if (this.#whole) void res.body?.cancel().catch(() => {});
     else this.#whole = res.arrayBuffer().then((b) => new Uint8Array(b));
-    return (await this.#whole).slice(start, end);
+    return this.#fromWhole(start, end);
   }
 }
 
@@ -826,10 +843,18 @@ export class RangeBundle {
     return run;
   }
 
-  /** A whole file, checked against its hash. */
+  /** A whole file, checked against its hash. A chunked one (an HTML page of CHUNK_CUTOFF or more) from its checked chunks. */
   async file(entry: FileEntry, waitUntil?: WaitUntil): Promise<Uint8Array> {
     const memo = this.#memo.get(entry.offset);
     if (memo) return memo;
+    // Stored as its table and chunks (storeAll), never whole: read the same way.
+    if (entry.table && entry.length > 0) {
+      const table = await this.table(entry, waitUntil);
+      const chunks = await Promise.all(Array.from({ length: Math.ceil(entry.length / CHUNK_SIZE) }, (_, i) => this.chunk(entry, table, i, waitUntil)));
+      const bytes = new Uint8Array(entry.length);
+      chunks.forEach((c, i) => bytes.set(c, i * CHUNK_SIZE));
+      return bytes;
+    }
     const bytes = await this.#checked(fileKey(entry), entry.offset, entry.offset + entry.length, entry.sha256, entry.path, waitUntil, entry);
     this.#remember(entry.offset, bytes);
     return bytes;

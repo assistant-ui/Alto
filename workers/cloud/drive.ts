@@ -22,6 +22,8 @@ export const ROOT = "";
 const DRIVE_LIMITS = {
   folders: 1000,
   name: 120,
+  /** Folders deep: what a file's address and the shell's folder paths read (shell-entry.ts, app-files.ts). */
+  depth: 64,
 };
 
 export interface Folder {
@@ -83,7 +85,10 @@ function freeName(base: string, taken: ReadonlySet<string>): string {
   const stem = base.replace(/ \(\d+\)$/, "") || base;
   for (let n = 2; ; n++) {
     const suffix = ` (${n})`;
-    const name = stem.slice(0, DRIVE_LIMITS.name - suffix.length).trimEnd() + suffix;
+    let cut = stem.slice(0, DRIVE_LIMITS.name - suffix.length);
+    // Never half an emoji: SQLite would store it as U+FFFD, and two such names as one.
+    if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+    const name = cut.trimEnd() + suffix;
     if (!taken.has(key(name))) return name;
   }
 }
@@ -141,6 +146,26 @@ export class Tree {
       if (!(except?.app && except.app === r.app && except.id === r.id)) out.add(key(r.name as string));
     }
     return out;
+  }
+
+  /** How many folders deep `folder` is (ROOT 0, a folder at the top 1). */
+  #depth(folder: string): number {
+    let n = 0;
+    for (let at = folder; at !== ROOT && n <= DRIVE_LIMITS.depth; n++) at = this.#folder(at)?.parent ?? ROOT;
+    return n;
+  }
+
+  /** How many folders deep the tree under `id` goes, `id` counted (1 for a folder with none in it). */
+  #height(id: string): number {
+    let n = 0;
+    for (let level = [id]; level.length && n <= DRIVE_LIMITS.depth; n++) {
+      level = level.flatMap((p) => this.sql.exec(`SELECT id FROM folders WHERE parent = ?`, p).toArray().map((r) => r.id as string));
+    }
+    return n;
+  }
+
+  #needRoom(parent: string, height: number) {
+    if (this.#depth(parent) + height > DRIVE_LIMITS.depth) throw new DriveError(`Folders go at most ${DRIVE_LIMITS.depth} deep.`, "too-deep", 400);
   }
 
   #needFolder(folder: string) {
@@ -216,6 +241,7 @@ export class Tree {
   mkdir(raw: unknown, parent: string, now: number): Folder {
     const base = cleanName(raw);
     this.#needFolder(parent);
+    this.#needRoom(parent, 1);
     const n = this.sql.exec(`SELECT count(*) AS n FROM folders`).toArray()[0]!.n as number;
     if (n >= DRIVE_LIMITS.folders) throw new DriveError(`You can have at most ${DRIVE_LIMITS.folders} folders here.`, "too-many", 429);
     const id = newId();
@@ -233,6 +259,7 @@ export class Tree {
     for (let at = to; at !== ROOT; at = this.#folder(at)!.parent) {
       if (at === id) throw new DriveError("A folder can't go inside itself.", "bad-move", 400);
     }
+    if (to !== f.parent) this.#needRoom(to, this.#height(id));
     if ((name !== f.name || to !== f.parent) && this.#taken(to, { id }).has(key(name))) {
       throw new DriveError(`There's already "${name}" ${to === f.parent ? "here" : "there"}.`, "name-taken", 409);
     }

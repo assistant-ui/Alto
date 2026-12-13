@@ -428,9 +428,12 @@ export class MintStore extends DurableObject<MintEnv> {
     return r ? toDeployment(r) : undefined;
   }
 
-  /** Newest first. */
+  /** Newest first: the newest 100, and production's after them when it is older. */
   #deployments(app: string): Deployment[] {
-    return this.ctx.storage.sql.exec(`SELECT * FROM deployments WHERE app = ? ORDER BY build DESC LIMIT 100`, app).toArray().map(toDeployment);
+    const rows = this.ctx.storage.sql.exec(`SELECT * FROM deployments WHERE app = ? ORDER BY build DESC LIMIT 100`, app).toArray().map(toDeployment);
+    const current = this.#promotions(app)[0]?.deployment;
+    const production = current && !rows.some((d) => d.id === current) ? this.#deployment(current) : undefined;
+    return production ? [...rows, production] : rows;
   }
 
   /** Newest first. */

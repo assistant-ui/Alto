@@ -24,8 +24,15 @@
 // copied (Paste in a menu), once the app asked and the user allowed it in
 // appOS (the "clipboard" permission); the browser still asks the user on the
 // first such request.
+// "appos.apis" lists the appOS APIs the app may use (APIS): a ceiling, not a
+// grant. A manifest without it is from before it, and every API stays open
+// to the app.
+// "appos.roles" names the OS roles the app can fill, such as "ai-gateway" (src/lib/roles.ts): the person may pick
+// it for one in Settings. It grants nothing by itself.
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { bootManifestInfo, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
+import { parseRoles, type RoleName } from "../roles.ts";
+import { parseService, type ServiceInfo } from "../services.ts";
 
 export { manifestPath, manifestPaths } from "./boot-manifest.ts";
 
@@ -70,10 +77,19 @@ export interface ManifestInfo extends BootManifestInfo {
    * the New dialog warns before one goes on a device. Absent: no preference.
    */
   placement?: "server";
+  /**
+   * appos.apis: the appOS APIs the app may use (APIS), in a manifest that declares them; undefined for one from before
+   * appos.apis, which every API stays open to.
+   */
+  apis?: Api[];
   /** appos.permissions: browser features the app's frame gets (FRAME_PERMISSIONS). */
   permissions?: FramePermission[];
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path. */
   embeddable?: string[];
+  /** appos.roles: the OS roles the app can fill (src/lib/roles.ts), which the person may give it in Settings. */
+  roles?: RoleName[];
+  /** appos.service: the app serves other apps through fixed actions, to the apps it lists by DID (src/lib/services.ts). */
+  service?: ServiceInfo;
   /**
    * appos.connections: the person's accounts at other services the app uses through appOS (appos-examples/gallery/docs/01-spec/10-connections.md),
    * which holds each credential and makes the calls; the app never sees one. `github`: their GitHub, with these
@@ -108,6 +124,36 @@ export interface ManifestInfo extends BootManifestInfo {
    */
   network?: "public" | string[];
 }
+
+/**
+ * What appos.apis may list: the appOS APIs an app uses that no other manifest field declares. The list is a ceiling,
+ * not a grant: a call to an API it doesn't list fails at once with code "not-declared" (notDeclared), and the shell
+ * asks nothing. Each is one of two kinds, by whether there is anything for the person to judge:
+ *   "declared"  a capability the app has once it lists it, with no prompt, as appos.network, appos.actors,
+ *               appos.server and appos.storage are: "files" (the Open and New dialogs, the app's own list of its
+ *               files, the Files app's every-file calls) and "install" (handing appOS an app to install, which asks
+ *               the person itself).
+ *   "asked"     an optional permission, asked the first time a feature needs it: "ai" (appos.LanguageModel, and the app's
+ *               server's model calls: the cloud's Gateway refuses them without it) and "microphone" (appos.voice).
+ * What other fields declare stays theirs: appos.network, appos.actors (and sharing a file), appos.server,
+ * appos.connections, appos.storage, appos.openWeb, appos.mcp, and appos.permissions' clipboard-read and local-network.
+ * What every app has needs no entry: its own file (appos.liveFile, liveText), its title, errors, updates, restart,
+ * Settings, external links and embeds.
+ */
+export const APIS = { ai: "asked", microphone: "asked", files: "declared", install: "declared" } as const;
+export type Api = keyof typeof APIS;
+
+/** appos.apis: the names it knows, once each; anything else is ignored (a newer appOS may know it). One that isn't a list declares none. */
+export function parseApis(v: unknown): Api[] {
+  return Array.isArray(v) ? [...new Set(v.filter((a): a is Api => typeof a === "string" && Object.hasOwn(APIS, a)))] : [];
+}
+
+/** Whether an app whose manifest lists `apis` (undefined: from before appos.apis) may use `api`. */
+export const declares = (apis: readonly Api[] | undefined, api: Api): boolean => !apis || apis.includes(api);
+
+/** What a call to an API the manifest doesn't list answers ("not-declared"): the entry to add. */
+export const notDeclared = (api: Api): string =>
+  `This app's manifest doesn't list "${api}" in appos.apis, so appOS refuses the call. Add "${api}" to appos.apis in its manifest.`;
 
 /** What appos.permissions may list, and the iframe allow feature each delegates. */
 const FRAME_PERMISSIONS = { "local-network": "local-network-access", "clipboard-read": "clipboard-read" } as const;
@@ -379,6 +425,7 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
   if (appos?.multiple === true) out.multiple = true;
   if (typeof appos?.extension === "string" && EXTENSION_RE.test(appos.extension)) out.extension = appos.extension;
   if (appos?.placement === "server") out.placement = "server";
+  if (appos && "apis" in appos) out.apis = parseApis(appos.apis);
   if (appos) {
     const permissions = parsePermissions(appos.permissions);
     if (permissions) out.permissions = permissions;
@@ -386,6 +433,10 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     if (embeddable) out.embeddable = embeddable;
     const connections = parseConnections(appos.connections);
     if (connections) out.connections = connections;
+    const roles = parseRoles(appos.roles);
+    if (roles) out.roles = roles;
+    const service = parseService(appos.service);
+    if (service) out.service = service;
   }
   const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";
   if (description) out.description = description;

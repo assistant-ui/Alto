@@ -2,7 +2,15 @@
 // appos-pack (pack.ts) all walk with this, so one folder packs into one bundle whichever command packed it.
 // Node only. Imports carry .ts so Node can run this file with type stripping.
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
+
+/**
+ * The bundle path of `file` under `root`, as packFiles takes it: a URL path, so a literal "%", "?" or "#" in a name is
+ * escaped here (packFiles encodes the rest, such as a space, once). "a%20b.jpg" and "a b.jpg" stay two files.
+ */
+export function packPath(root: string, file: string): string {
+  return "/" + relative(root, file).split(sep).map((s) => s.replace(/[%?#]/g, encodeURIComponent)).join("/");
+}
 
 /**
  * Whether `root`, packed for a folder someone named (`named`), is a build's output, as packWalk's `built` takes it: a

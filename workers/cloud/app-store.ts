@@ -17,15 +17,16 @@ import {
   storedDeployed,
   type DeployResult,
 } from "./deploy";
-import { MAX_HEAD } from "../dashboard/src/lib/swbn/range";
 import { bundleObject } from "../dashboard/src/lib/bundle-url";
 import { partsProofs, PROOF_MS, removalProof } from "../dashboard/src/lib/swbn/parts";
-import { wholeHead } from "../dashboard/src/lib/swbn/range";
+import { FILES_ATTRIBUTE, MAX_HEAD, wholeHead } from "../dashboard/src/lib/swbn/range";
+import { parseSignedBundle } from "../dashboard/src/lib/swbn/integrity";
 import { hex } from "../dashboard/src/lib/swbn/digest";
 import { compareReleases, releaseLabel } from "../dashboard/src/lib/swbn/release";
 import { instanceName, type InstanceTarget } from "./routing";
 import { liveWorkerId, purgeAt, trashExpired, type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
 import { loggedAlarm } from "./alarm-error";
+import { keysKey, openKey, sealKey } from "./ai-keys";
 import { readRequestCapped } from "./bodies";
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { fail, json } from "./answers";
@@ -74,6 +75,13 @@ const UPLOADS_OPEN = 2;
 
 /** When an open upload ends unfinished. */
 const uploadEnds = (u: OpenUpload) => Math.min(u.at + UPLOAD_IDLE_MS, u.begun + UPLOAD_MS);
+
+/** The "secrets" row. Rows stored plain before Dec 13 were all sealed that day (none left by a count of every store). */
+interface StoredSecrets {
+  rev: number;
+  iat: number;
+  sealed: { iv: string; ct: string };
+}
 
 export class AppStore extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -434,20 +442,36 @@ export class AppStore extends DurableObject<Env> {
     if (typeof minimumBuild === "number" && minimumBuild > (this.ctx.storage.kv.get<number>("server-floor") ?? 0)) this.ctx.storage.kv.put("server-floor", minimumBuild);
   }
 
-  /** The app server's secrets (workers/cloud/secrets.ts) and their revision, which names the loaded code. */
-  secrets(): { rev: number; values: Record<string, string> } {
-    const s = this.ctx.storage.kv.get<{ rev: number; iat: number; values: Record<string, string> }>("secrets");
-    return s ? { rev: s.rev, values: s.values } : { rev: 0, values: {} };
+  /**
+   * The app server's secrets (workers/cloud/secrets.ts) and their revision, which names the loaded code. They are
+   * AES-GCM sealed with APPOS_AI_KEYS_SECRET (ai-keys.ts), bound to this store.
+   */
+  async secrets(): Promise<{ rev: number; values: Record<string, string> }> {
+    const s = this.ctx.storage.kv.get<StoredSecrets>("secrets");
+    if (!s) return { rev: 0, values: {} };
+    return { rev: s.rev, values: JSON.parse(await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#secretsBound(), s.sealed)) };
   }
 
-  /** Replaces every secret with a verified upload; null for one not newer than the last. */
-  setSecrets(values: Record<string, string>, iat: number): number | null {
+  /** The secrets' revision alone (0: none), for a running LiveWorker to see they changed (AppRunner #facet). */
+  secretsRev(): number {
+    return this.ctx.storage.kv.get<StoredSecrets>("secrets")?.rev ?? 0;
+  }
+
+  /** Replaces every secret with a verified upload, sealed; null for one not newer than the last. */
+  async setSecrets(values: Record<string, string>, iat: number): Promise<number | null> {
+    // Sealed before the read below, so nothing comes between the check of iat and the write.
+    const sealed = await sealKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#secretsBound(), JSON.stringify(values));
     const kv = this.ctx.storage.kv;
-    const prev = kv.get<{ rev: number; iat: number }>("secrets");
+    const prev = kv.get<StoredSecrets>("secrets");
     if (prev && iat <= prev.iat) return null;
     const rev = (prev?.rev ?? 0) + 1;
-    kv.put("secrets", { rev, iat, values });
+    kv.put("secrets", { rev, iat, sealed } satisfies StoredSecrets);
     return rev;
+  }
+
+  /** What the secrets are bound to: this store (one per DID), so they open nowhere else. */
+  #secretsBound(): string {
+    return `app-secrets:${this.ctx.id.toString()}`;
   }
 
   /**
@@ -456,7 +480,13 @@ export class AppStore extends DurableObject<Env> {
    * instance: each instance decides on its own upgrades (AppRunner).
    */
   async put(bytes: Uint8Array, did: string, { frontendOnly = false, list = false }: { frontendOnly?: boolean; list?: boolean } = {}): Promise<Deployed> {
-    return this.#keep(await verifyDeploy(bytes, undefined, { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly }), did, bytes, list);
+    const result = await verifyDeploy(bytes, undefined, { fetcher: didFetcher(this.env, this.ctx.exports), frontendOnly });
+    // An App Store build must carry its signed file list: the shell opens no other (sandbox boot.ts). One sent in parts
+    // is refused without it as it starts (verifyDeployRange).
+    if (list && !parseSignedBundle(bytes).blockAttributes.has(FILES_ATTRIBUTE)) {
+      throw new DeployError("This build was signed without a file list, so appOS won't open it. Sign it again with a current appos (appos resign).", "no-list");
+    }
+    return this.#keep(result, did, bytes, list);
   }
 
   /**
@@ -825,7 +855,7 @@ export class AppStore extends DurableObject<Env> {
         }
         return false;
       };
-      // A bundle sent whole: its hash as its signed list names it (no list: the put refuses it anyway).
+      // A bundle sent whole: its hash as its signed list names it (no list: put refuses it).
       const wholeHash = async (bytes: Uint8Array) => {
         try {
           return hex((await wholeHead(bytes)).list.wbn);

@@ -18,6 +18,7 @@ import { leaving, readRequestCapped } from "./bodies";
 import { modelCall } from "./ai";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
 import { parsePolicy } from "./ai-account";
+import { aiByRole, pickHolder } from "./roles";
 import { mintCall, mintDeploy, mintPublic } from "./mint";
 import { MAX_DEPLOY_BYTES, MintError, parseMintPath } from "./mint-core";
 import { isAiKey } from "./ai-keys";
@@ -36,7 +37,7 @@ import { MAX_PERF, MAX_PERF_BYTES, readPerfReports, reportVersion } from "../das
 import { TOKEN_LIFETIME_S, mintAppToken } from "./token";
 import { fail, json } from "./answers";
 import type { AppStore } from "./app-store";
-import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, bundleKey, didFetcher, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
+import { Drive, type DriveOp, type Env, HASH, LIMITS, type Profile, STORE_CATALOG, aiBudget, aiGrant, bundleKey, didFetcher, getPublicWith, jsonBody, log, platformKeys, safeDecode, shellOrigins, storeOrigins } from "./worker";
 
 class BodyTooBig extends Error {}
 
@@ -164,6 +165,20 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
     if (path === "/ai/call" && request.method === "POST") {
       const { app, model, options } = await body();
       if (typeof app !== "string" || !aiApp(app)) return fail("bad-did", "Name the app by its DID, or its URL for an app from a URL.", 400);
+      // The person's AI gateway app, when one holds the role (roles.ts): the call as the gateway protocol carries it.
+      const byRole = await aiByRole(
+        exports,
+        user,
+        app,
+        {
+          modelId: typeof model === "string" ? (model.includes("/") ? model : `anthropic/${model}`) : null,
+          streaming: true,
+          body: new TextEncoder().encode(JSON.stringify(options ?? {})),
+          signal: request.signal,
+        },
+        aiGrant(exports, user, app),
+      );
+      if (byRole) return byRole;
       const res = await modelCall(
         { modelId: typeof model === "string" ? `anthropic/${model}` : null, streaming: true, options, signal: request.signal },
         aiBudget(exports, user, app, waitUntil),
@@ -178,6 +193,31 @@ async function aiRoute(request: Request, path: string, user: string, env: Env, e
     throw e;
   }
   return fail("not-found", "Not found", 404);
+}
+
+/**
+ * The person's OS roles (workers/cloud/roles.ts), for Settings alone: GET /roles (each role's holder, developer mode),
+ * PUT /roles { role, app } (app null: appOS's own), PUT /roles/dev-mode { on }. No app reaches these: an app's origin
+ * has no path to ShellEntry, so a role changes only in Settings.
+ */
+async function rolesRoute(request: Request, path: string, user: string, exports: any): Promise<Response> {
+  const workspace = exports.Workspace.getByName(user);
+  if (path === "/roles" && request.method === "GET") return json(await workspace.roles());
+  if (request.method !== "PUT" || (path !== "/roles" && path !== "/roles/dev-mode")) return fail("not-found", "Not found", 404);
+  let body: Record<string, unknown>;
+  try {
+    body = await objectBody(request, 4096);
+  } catch {
+    return fail("bad-request", "Send a JSON object.", 400);
+  }
+  if (path === "/roles/dev-mode") {
+    if (typeof body.on !== "boolean") return fail("bad-request", "Send { on: true | false }.", 400);
+    return json(await workspace.setRolesDevMode(body.on));
+  }
+  const r = await pickHolder(exports, user, body.role, body.app ?? null);
+  if (r instanceof Response) return r;
+  log("role-set", { role: body.role, app: body.app ?? null });
+  return json(r);
 }
 
 /**
@@ -837,6 +877,7 @@ export class ShellEntry extends WorkerEntrypoint<Env> {
     const as = new URL(request.url).searchParams.get("as");
     if (as !== null && as !== user) return fail("other-user", "Someone else is signed in here now. This change waits for its own account.", 409);
     if (path === "/ai" || path.startsWith("/ai/")) return aiRoute(request, path, user, this.env, this.ctx.exports, (p) => this.ctx.waitUntil(p));
+    if (path === "/roles" || path.startsWith("/roles/")) return rolesRoute(request, path, user, this.ctx.exports);
     if (path === "/connections" || path.startsWith("/connections/")) return connectionsRoute(request, path, user, this.env, this.ctx.exports);
     if (path === "/notifications" && request.method === "GET") {
       return json({ notifications: await this.ctx.exports.Inbox.getByName(user).list() });

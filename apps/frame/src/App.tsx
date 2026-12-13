@@ -66,15 +66,36 @@ const sameKept = (a: Record<string, unknown>, b: Record<string, unknown>) => Obj
 
 function useAutosave(editor: Editor, storage: Storage, kept: Kept) {
   useEffect(() => {
+    /** What the last flush sent (the next one sends only if the state moved from it). */
     let saved = kept(editor.getState());
+    /** What a write confirmed: the storage holds this, from this tab. */
+    let confirmed = saved;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
       clearTimeout(timer);
       timer = undefined;
       const now = kept(editor.getState());
       if (sameKept(now, saved)) return;
+      const changed = Object.keys(now).filter((k) => now[k] !== saved[k]);
       saved = now;
-      storage.save(JSON.stringify(now)).catch((error: unknown) => console.error("[frame] save failed", error));
+      const json = JSON.stringify(now);
+      // Only the viewport moved: the document saved there (maybe another tab's, newer than this one) stays.
+      const patch = !!storage.patch && changed.length === 1 && changed[0] === "viewport";
+      const write = patch ? storage.patch!({ viewport: now.viewport }, json) : storage.save(json);
+      write.then(
+        () => {
+          // Writes settle in the order they started; a patch confirms only the viewport.
+          confirmed = patch ? { ...confirmed, viewport: now.viewport } : now;
+        },
+        (error: unknown) => {
+          console.error("[frame] save failed", error);
+          // Not saved: the next flush (an edit, the page hiding) tries again from what a write confirmed, never from a
+          // write still on its way. Two in flight (a document save, then a viewport patch) can both fail: the retry
+          // is then a document save again. A failed viewport patch alone stays a viewport-only write, never this
+          // tab's (maybe older) document over another's.
+          saved = confirmed;
+        },
+      );
     };
     const unsubscribe = editor.subscribe(() => {
       if (sameKept(kept(editor.getState()), saved)) return;

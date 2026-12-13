@@ -7,7 +7,7 @@ import { ArrowUpRight, GitPullRequest, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { APPOS_TOKEN, isUnavailable, routeGithubThroughAppos } from "./github";
-import { loadSummaries, loadToken, saveSummaries, saveToken, type Saved } from "./store";
+import { loadSummaries, loadToken, sameRef, saveToken, updateSummaries, watchSummaries, type Saved } from "./store";
 import { fetchPr, parsePrRef, type PrRef } from "../vendor/src/github";
 import { Markdown } from "../vendor/web/src/markdown";
 
@@ -96,10 +96,12 @@ function SummaryView({ s, onAgain, busy }: { s: Saved; onAgain: () => void; busy
     <article className="mx-auto mt-8 max-w-3xl overflow-hidden rounded-xl border border-border bg-card" data-summary>
       <header className="border-b border-border px-5 py-4 sm:px-6">
         <div className="flex items-center gap-2 font-mono text-[12px] text-muted-foreground">
-          <span>{s.ref}</span>
-          <span>·</span>
-          <span>{s.headSha.slice(0, 7)}</span>
-          <a href={s.url} className="ml-auto flex items-center gap-0.5 font-sans text-[12.5px] hover:text-foreground">
+          <span className="min-w-0 truncate" title={s.ref}>
+            {s.ref}
+          </span>
+          <span className="shrink-0">·</span>
+          <span className="shrink-0">{s.headSha.slice(0, 7)}</span>
+          <a href={s.url} className="ml-auto flex shrink-0 items-center gap-0.5 font-sans text-[12.5px] hover:text-foreground">
             GitHub <ArrowUpRight className="size-3.5" aria-hidden />
           </a>
         </div>
@@ -131,19 +133,20 @@ function App() {
   const [problem, setProblem] = useState<string>();
   const abort = useRef<AbortController>(undefined);
 
-  useEffect(() => saveSummaries(saved), [saved]);
+  useEffect(() => watchSummaries(setSaved), []);
   useEffect(() => {
     void appos.setTitle(saved.find((s) => s.key === shown)?.ref ?? "PR Summaries").catch(() => {});
   }, [shown, saved]);
 
   async function run(ref: PrRef, again = false) {
     const name = label(ref);
-    const existing = saved.find((s) => s.ref === name);
+    const existing = saved.find((s) => sameRef(s.ref, name));
     if (existing && !again) {
       setShown(existing.key);
       setProblem(undefined);
       return;
     }
+    const started = Date.now();
     const controller = new AbortController();
     abort.current = controller;
     setBusy(name);
@@ -181,9 +184,13 @@ function App() {
       log(`Read ${Object.keys(pr.files).length} files. Claude is exploring the PR.`);
       const markdown = await runAgent(pr.files, `Summarize ${name}.`, { shell, log, signal });
       signal.throwIfAborted();
-      const entry: Saved = { key: `${name}@${pr.meta.headSha}`, ref: name, ...pr.meta, markdown, at: Date.now() };
-      setSaved((prev) => [entry, ...prev.filter((p) => p.ref !== name)]);
-      setShown(entry.key);
+      const entry: Saved = { key: `${name}@${pr.meta.headSha}`, ref: name, ...pr.meta, markdown, at: Date.now(), read: started };
+      // A summary of this PR from a read that started later (another window's) is newer than this one: it stays.
+      const list = updateSummaries((list) =>
+        list.some((p) => sameRef(p.ref, name) && (p.read ?? p.at) > started) ? list : [entry, ...list.filter((p) => !sameRef(p.ref, name))],
+      );
+      setSaved(list);
+      setShown(list.find((p) => sameRef(p.ref, name))?.key);
     } catch (e) {
       if (!signal.aborted) setProblem(githubProblem(e, ref, viaAppos));
       else if (signal.reason?.name !== "AbortError") setProblem(message(signal.reason));
@@ -233,9 +240,11 @@ function App() {
         {busy && (
           <section className="mx-auto mt-6 max-w-3xl rounded-lg border border-border bg-card px-4 py-3" aria-label="Progress">
             <div className="flex items-center gap-3 text-[13.5px]">
-              <span className="font-medium">Summarizing {busy}</span>
-              <span className="text-muted-foreground">usually 1 to 3 minutes</span>
-              <button type="button" onClick={() => abort.current?.abort()} className="ml-auto text-[12.5px] text-muted-foreground hover:text-foreground">
+              <span className="min-w-0 truncate font-medium" title={busy}>
+                Summarizing {busy}
+              </span>
+              <span className="hidden shrink-0 text-muted-foreground sm:inline">usually 1 to 3 minutes</span>
+              <button type="button" onClick={() => abort.current?.abort()} className="ml-auto shrink-0 text-[12.5px] text-muted-foreground hover:text-foreground">
                 Stop
               </button>
             </div>
@@ -253,7 +262,7 @@ function App() {
                     <span className="block truncate text-[13.5px] font-medium">{s.markdown.match(/^# (.+)$/m)?.[1] ?? s.title}</span>
                     <span className="block truncate font-mono text-[12px] text-muted-foreground">{s.ref}</span>
                   </button>
-                  <button type="button" aria-label={`Remove ${s.ref}`} onClick={() => setSaved((prev) => prev.filter((p) => p.key !== s.key))} className="text-muted-foreground hover:text-foreground">
+                  <button type="button" aria-label={`Remove ${s.ref}`} onClick={() => setSaved(updateSummaries((list) => list.filter((p) => p.key !== s.key)))} className="text-muted-foreground hover:text-foreground">
                     <Trash2 className="size-3.5" />
                   </button>
                 </li>

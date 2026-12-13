@@ -659,11 +659,29 @@ function backendPath(input: string | Request): string {
   return path;
 }
 
-async function bodyBytes(body: BodyInit | null | undefined): Promise<ArrayBuffer | undefined> {
-  if (body === null || body === undefined) return undefined;
-  const buf = await new Response(body).arrayBuffer();
-  if (buf.byteLength > MAX_BODY) throw new CloudError("too-big", "Request bodies are capped at 1 MB.", 413);
-  return buf;
+/**
+ * A body's bytes, with the type its encoding gives it (a FormData's multipart boundary, a URLSearchParams' form type,
+ * a Blob's own type): the same encoding, so the type matches the bytes. Ends early when the signal aborts.
+ */
+async function bodyBytes(
+  body: BodyInit | null | undefined,
+  signal: AbortSignal | null | undefined,
+): Promise<{ bytes?: ArrayBuffer; type?: string | null }> {
+  if (body === null || body === undefined) return {};
+  const encoded = new Response(body);
+  const read = encoded.arrayBuffer();
+  const bytes = signal
+    ? await Promise.race([
+        read,
+        new Promise<never>((_, reject) => {
+          const stop = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+          if (signal.aborted) stop();
+          else signal.addEventListener("abort", stop, { once: true });
+        }),
+      ])
+    : await read;
+  if (bytes.byteLength > MAX_BODY) throw new CloudError("too-big", "Request bodies are capped at 1 MB.", 413);
+  return { bytes, type: encoded.headers.get("content-type") };
 }
 
 /**
@@ -682,10 +700,17 @@ export const backend = {
     const req = typeof input === "string" ? undefined : input;
     const method = (init.method ?? req?.method ?? "GET").toUpperCase();
     const headers = new Headers(init.headers ?? req?.headers);
-    const body = await bodyBytes(init.body !== undefined ? init.body : req && !["GET", "HEAD"].includes(method) ? await req.arrayBuffer() : undefined);
     const signal = init.signal ?? req?.signal;
     signal?.throwIfAborted();
+    const encoded = await bodyBytes(
+      init.body !== undefined ? init.body : req && !["GET", "HEAD"].includes(method) ? req.body : undefined,
+      signal,
+    );
+    const body = encoded.bytes;
+    if (encoded.type && !headers.has("content-type")) headers.set("content-type", encoded.type);
     const pt = await bridge();
+    // Cancelled while the body was read or the bridge opened: nothing is sent. From here to the post, no await.
+    signal?.throwIfAborted();
     const id = ++nextId;
     return new Promise<Response>((resolve, reject) => {
       pending.set(id, { head: resolve, fail: reject });
@@ -1597,9 +1622,12 @@ export const appos = {
     /**
      * The Files app only: deletes a file. Its owner's goes to Trash where its host has one ("trash") and for good
      * elsewhere ("delete"); anyone else's leaves their view on this device ("remove") and stays for its owner.
+     * `expect`: what the caller showed the person. When the shell would now do something else (the file's app was
+     * installed meanwhile, say), it does nothing and rejects with CloudError "changed", whose `details.kind` is what
+     * it would do now.
      */
-    async delete(key: string): Promise<"trash" | "delete" | "remove"> {
-      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key }, 60_000)).kind;
+    async delete(key: string, { expect }: { expect?: "trash" | "delete" | "remove" } = {}): Promise<"trash" | "delete" | "remove"> {
+      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key, ...(expect ? { expect } : {}) }, 60_000)).kind;
     },
     /** The Files app only: opens the shell's Share sheet on a file (its people, roles and links). */
     async share(key: string): Promise<void> {
@@ -1832,5 +1860,12 @@ export const appos = {
   /** GitHub through appOS, as the person: the "github" connection's fetch, and permission. */
   github,
 };
+
+// appos.files's calls are what the build tools look for (files-calls.ts): this fails to compile, naming the call,
+// while a call of appos.files isn't listed there, or a listed one isn't a call.
+type FilesCall = keyof typeof appos.files;
+type ListedFilesCall = (typeof import("./files-calls.ts").FILES_CALLS)[number];
+const filesCallsListed: [Exclude<FilesCall, ListedFilesCall>, Exclude<ListedFilesCall, FilesCall>] extends [never, never] ? true : [Exclude<FilesCall, ListedFilesCall>, Exclude<ListedFilesCall, FilesCall>] = true;
+void filesCallsListed;
 
 export default appos;

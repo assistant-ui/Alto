@@ -6,7 +6,7 @@
 import type { Fs, FsAttr, FsFile } from "unkernel";
 import { CHANGED, type ChangeType, CREATED, createDirectory, DELETED, DIRECTORY, type Entry, readDirectory, readFileEntry, remove, rename, stat, StoreError, type StoreErrorCode, writeFile } from "./store";
 
-const ERRNO: Record<StoreErrorCode, string> = { FileNotFound: "ENOENT", FileExists: "EEXIST", FileNotADirectory: "ENOTDIR", FileIsADirectory: "EISDIR", NoPermissions: "EACCES" };
+const ERRNO: Record<StoreErrorCode, string> = { FileNotFound: "ENOENT", FileExists: "EEXIST", FileNotADirectory: "ENOTDIR", FileIsADirectory: "EISDIR", NoPermissions: "EACCES", NotEmpty: "ENOTEMPTY" };
 
 /** An error the guest gets as `code`, the way unkernel reads Node's fs errors. */
 const errno = (code: string, path: string) => Object.assign(new Error(`${code}: ${path}`), { code });
@@ -138,19 +138,15 @@ export function storeFs(db: IDBDatabase, root: string, changed: (type: ChangeTyp
       const entry = await guard(() => stat(db, full));
       if (dir && entry.type !== DIRECTORY) throw errno("ENOTDIR", full);
       if (!dir && entry.type === DIRECTORY) throw errno("EISDIR", full);
-      if (dir && (await guard(() => readDirectory(db, full))).length) throw errno("ENOTEMPTY", full);
-      await guard(() => remove(db, full));
+      // Not recursive: a folder must be empty, checked as it's removed (a save may land in it after a check here).
+      await guard(() => remove(db, full, { recursive: false }));
       forget(full);
       changed(DELETED, full);
     },
     async rename(from, to) {
       const [source, target] = [at(from), at(to)];
-      const moving = await guard(() => stat(db, source));
-      const replaced = await stat(db, target).catch(() => undefined);
-      if (replaced?.type === DIRECTORY && moving.type !== DIRECTORY) throw errno("EISDIR", target);
-      if (replaced && replaced.type !== DIRECTORY && moving.type === DIRECTORY) throw errno("ENOTDIR", target);
-      if (replaced?.type === DIRECTORY && (await guard(() => readDirectory(db, target))).length) throw errno("ENOTEMPTY", target);
-      await guard(() => rename(db, source, target, { overwrite: true }));
+      // What it replaces is checked in the move's own transaction (emptyOnly): a file saved there meanwhile stays.
+      await guard(() => rename(db, source, target, { overwrite: true, emptyOnly: true }));
       forget(target);
       // Files open under the old path go on, under the new one.
       for (const file of openUnder(source)) {

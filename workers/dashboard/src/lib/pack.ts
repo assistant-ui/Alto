@@ -1,7 +1,7 @@
 import { BundleBuilder } from "wbn";
 import { CHUNK_CUTOFF, CHUNKS_PREFIX, STARTUP_MARKER, chunkTable } from "./swbn/chunks.ts";
 import { findManifestAt, manifestPaths, readBootManifest } from "./swbn/boot-manifest.ts";
-import { readWbn, wbnText } from "./swbn/wbn.ts";
+import { pathOfUrl, readWbn, wbnText } from "./swbn/wbn.ts";
 
 // Packs a set of files into a Web Bundle. Shared by the browser (dev apps,
 // promote) and the dev relay.
@@ -50,14 +50,15 @@ interface PackFile {
 }
 
 /**
- * Normalizes a file path to "/a/b.js". Rejects empty paths, `..`, and
- * paths reserved by the sandbox.
+ * Normalizes a file path to "/a/b.js", as a URL path: a space or a non-ASCII name is percent-encoded once, as a
+ * reader of the bundle (swbn/wbn.ts pathOfUrl) gives it back, so a bundle packs again to the same bytes (withBuild).
+ * A "?" or "#" is part of the name. Rejects empty paths, `..`, and paths reserved by the sandbox.
  */
 export function normalizePath(input: string): string {
   const parts = input.replace(/\\/g, "/").split("/").filter((p) => p && p !== ".");
   if (parts.length === 0) throw new Error(`Invalid path: "${input}"`);
   if (parts.some((p) => p === "..")) throw new Error(`Path may not contain "..": ${input}`);
-  const path = "/" + parts.join("/");
+  const path = pathOfUrl("/" + parts.map((p) => p.replace(/[?#]/g, encodeURIComponent)).join("/"));
   if (path.startsWith("/__appos/") || path === "/__appos") {
     throw new Error("Paths under /__appos/ are reserved");
   }

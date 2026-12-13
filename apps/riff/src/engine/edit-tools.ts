@@ -50,6 +50,8 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
   let failed = false;
   let failedBatches = 0;
   let gaveUp = false;
+  /** A batch was rolled back and the model asked to send it again; a later response resolves it. */
+  let retrying = false;
 
   const reject = (message: string) => {
     failed = true;
@@ -87,14 +89,22 @@ export function editTools(session: Session, runId: string, fallbackAt: number, o
   const stopWhen =
     (done: (step: LanguageModelStep) => boolean) =>
     (step: LanguageModelStep) => {
-      if (!endBatch()) return done(step);
+      if (!endBatch()) {
+        retrying = false;
+        return done(step);
+      }
+      retrying = true;
       failedBatches++;
       gaveUp = failedBatches >= MAX_FAILED_BATCHES;
       return gaveUp;
     };
-  /** Throws when the run ended on failed edits, so its transcript stays unprocessed and the next run retries it. */
+  /**
+   * Throws when the run ended on failed edits, or with a rolled-back batch the model never sent again, so its transcript
+   * stays unprocessed and the next run retries it.
+   */
   const assertApplied = () => {
     if (gaveUp) throw new Error(`Edits were rejected ${failedBatches} times in a row; the transcript is left for the next run.`);
+    if (retrying) throw new Error("The model ended without resending its rolled-back edits; the transcript is left for the next run.");
   };
 
   const tools = {

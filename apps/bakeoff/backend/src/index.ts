@@ -23,7 +23,7 @@ export class Bakeoff extends DurableObject<Env> {
   #host: ((request: Request) => Promise<Response>) | undefined;
 
   #serve(request: Request): Promise<Response> {
-    this.#host ??= bakeoffHost({ runs: this.#runs, events: this.#events, blobs: () => this.env.appos?.blobs }, this.env);
+    this.#host ??= bakeoffHost({ runs: this.#runs, events: this.#events, blobs: () => this.env.appos?.blobs }, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 

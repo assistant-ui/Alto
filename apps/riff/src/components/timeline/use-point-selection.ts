@@ -29,9 +29,15 @@ export function usePointSelection(
   onCopy: () => void,
 ) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  // A point reworded or removed under the selection leaves it: the count and the copy hold only points still there.
+  useEffect(() => {
+    const live = new Set(points.map((point) => point.key));
+    setSelected((prev) => ([...prev].every((key) => live.has(key)) ? prev : new Set([...prev].filter((key) => live.has(key)))));
+  }, [points]);
   const selectedRef = useRef(false);
   selectedRef.current = selected.size > 0;
-  const anchor = useRef<number | null>(null);
+  /** Where a shift-click range starts: a point's key, so it stays with the point when points before it come and go. */
+  const anchor = useRef<string | null>(null);
   const drag = useRef<{
     from: number;
     moved: boolean;
@@ -66,7 +72,7 @@ export function usePointSelection(
     const subject = points[index]!.subjectId;
     const keys = points.filter((p) => p.subjectId === subject || parentOf.get(p.subjectId) === subject).map((p) => p.key);
     setSelected(new Set([...(base ?? []), ...keys]));
-    anchor.current = index;
+    anchor.current = points[index]!.key;
   };
   function cancelPress() {
     if (press.current) clearTimeout(press.current.timer);
@@ -79,7 +85,7 @@ export function usePointSelection(
       if (!next.delete(key)) next.add(key);
       return next;
     });
-    anchor.current = index;
+    anchor.current = key;
   };
   const clear = () => {
     setSelected(new Set());
@@ -209,8 +215,9 @@ export function usePointSelection(
       return;
     }
     event.preventDefault();
-    if (event.shiftKey && anchor.current !== null) return selectRange(anchor.current, index);
-    anchor.current = index;
+    const from = anchor.current === null ? -1 : points.findIndex((point) => point.key === anchor.current);
+    if (event.shiftKey && from !== -1) return selectRange(from, index);
+    anchor.current = points[index]!.key;
     drag.current = {
       from: index,
       moved: false,
@@ -248,7 +255,7 @@ export function usePointSelection(
     const index = nearestPoint(event.clientY);
     if (index === null) return;
     event.preventDefault();
-    anchor.current = index;
+    anchor.current = points[index]!.key;
     drag.current = { from: index, moved: false, empty: true, y: event.clientY, pointerY: event.clientY, ...dragKind(event, false, index) };
     startEdgeScroll();
   };

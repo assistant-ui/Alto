@@ -49,9 +49,10 @@ function client(token: string, signal?: AbortSignal) {
     if (!res.ok) throw new Error(`GitHub ${res.status} for ${path}: ${(await res.text()).slice(0, 200)}`);
     return (accept?.includes("raw") ? await res.text() : await res.json()) as T;
   }
+  /** Every page, up to 30 of 100: the most GitHub lists of a PR's files (3,000). */
   async function all<T>(path: string): Promise<T[]> {
     const out: T[] = [];
-    for (let page = 1; page < 30; page++) {
+    for (let page = 1; page <= 30; page++) {
       const batch = await get<T[]>(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
       out.push(...batch);
       if (batch.length < 100) break;
@@ -82,7 +83,7 @@ export const clean = (text: string | null | undefined) =>
 
 const who = (u: User) => (u ? `@${u.login}` : "@ghost");
 
-export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal): Promise<{ files: PrFiles; meta: PrMeta }> {
+export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal, tries = 3): Promise<{ files: PrFiles; meta: PrMeta }> {
   const gh = client(token, signal);
   const base = `/repos/${ref.owner}/${ref.repo}`;
   const pr = await gh.get<{
@@ -128,7 +129,10 @@ export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal): 
   const generated = pullFiles.filter((f) => isGenerated(f.filename));
   const source = pullFiles.filter((f) => !isGenerated(f.filename));
   const line = (f: PullFile) => `${f.status.padEnd(8)} +${f.additions} -${f.deletions}\t${f.previous_filename ? `${f.previous_filename} → ` : ""}${f.filename}`;
-  files["/pr/files.txt"] = source.map(line).join("\n") + "\n";
+  // GitHub lists at most 3,000 of a PR's files: say so when some are missing, rather than let the list pass as whole.
+  const missing = pr.changed_files - pullFiles.length;
+  files["/pr/files.txt"] =
+    source.map(line).join("\n") + "\n" + (missing > 0 ? `… and ${missing} more changed files GitHub doesn't list (no patch or contents for them here).\n` : "");
   if (generated.length) files["/pr/generated.txt"] = generated.map((f) => f.filename).join("\n") + "\n";
 
   files["/pr/commits.txt"] = commits.map((c) => `${c.sha.slice(0, 7)} ${c.commit.message.split("\n")[0]}`).join("\n") + "\n";
@@ -157,8 +161,11 @@ export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal): 
   }
 
   // The summary is based on the PR content, not the conversation: comments and reviews are not read.
+  // An issue in another repository is named with it, so two issues with one number both arrive.
+  const here = `${ref.owner}/${ref.repo}`.toLowerCase();
   for (const issue of linked) {
-    files[`/pr/issues/${issue.number}.md`] = `# ${issue.title}\n\n${issue.repository.nameWithOwner}#${issue.number}\n\n${clean(issue.body) || "(no body)"}\n`;
+    const name = issue.repository.nameWithOwner.toLowerCase() === here ? `${issue.number}` : `${issue.repository.nameWithOwner}-${issue.number}`;
+    files[`/pr/issues/${name}.md`] = `# ${issue.title}\n\n${issue.repository.nameWithOwner}#${issue.number}\n\n${clean(issue.body) || "(no body)"}\n`;
   }
 
   files["/pr/README"] = [
@@ -169,7 +176,7 @@ export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal): 
     "commits.txt         one line per commit",
     "diff/<path>.patch   the patch of each touched file",
     "after/<path>        the full file after the change (deleted files have none)",
-    linked.length ? "issues/<n>.md       issues this PR closes" : "",
+    linked.length ? "issues/<n>.md       issues this PR closes (another repo's as <owner>/<repo>-<n>.md)" : "",
     source.some((f) => f.filename.startsWith("api-surface/"))
       ? "api-surface/*.patch the repo's public API snapshot diffs (exported signatures, before → after)"
       : "",
@@ -178,5 +185,12 @@ export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal): 
     .filter((l, i) => i < 2 || l)
     .join("\n") + "\n";
 
+  // The lists come from the live PR and the contents from the head first read: a push in between mixes two revisions,
+  // as does a new target branch, so the read starts over until both held still through it.
+  const after = await gh.get<{ head: { sha: string }; base: { ref: string } }>(`${base}/pulls/${ref.pr}`);
+  if (after.head.sha !== pr.head.sha || after.base.ref !== pr.base.ref) {
+    if (tries <= 1) throw new Error(`${ref.owner}/${ref.repo}#${ref.pr} kept changing while it was read. Try again in a moment.`);
+    return fetchPr(ref, token, signal, tries - 1);
+  }
   return { files, meta: { title: pr.title, headSha: pr.head.sha, url: pr.html_url } };
 }

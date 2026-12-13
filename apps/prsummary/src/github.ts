@@ -27,6 +27,13 @@ export function routeGithubThroughAppos() {
       if (v) headers[name] = v;
     }
     const body = req.method === "GET" || req.method === "HEAD" ? null : await req.text();
-    return appos.github.fetch(req.url.slice(API.length - 1), { method: req.method, headers, body });
+    // appOS's call can't be cancelled: the caller's abort ends the wait for it, as fetch's would.
+    return Promise.race([appos.github.fetch(req.url.slice(API.length - 1), { method: req.method, headers, body }), aborted(req.signal)]);
   };
 }
+
+const aborted = (signal: AbortSignal) =>
+  new Promise<never>((_, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });

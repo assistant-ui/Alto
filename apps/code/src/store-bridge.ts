@@ -4,7 +4,7 @@
 // (options/store-port.ts, `messagePorts`):
 // each call by name and id, its result or StoreError back. Every extension shares the extension host's realm, so any
 // of them could take that port: this page answers only for the folder the window opened.
-import { type ChangeType, createDirectory, filesUnder, pathsUnder, readDirectory, readFile, remove, rename, stat, StoreError, type StoreErrorCode, writeFile } from "./store";
+import { CHANGED, type ChangeType, CREATED, createDirectory, DELETED, filesUnder, pathsUnder, readDirectory, readFile, remove, rename, stat, StoreError, type StoreErrorCode, writeFile } from "./store";
 
 /** The store calls the extension makes, by name; each takes the database first, which this page passes. */
 const CALLS = { stat, readDirectory, readFile, createDirectory, writeFile, remove, rename, pathsUnder, filesUnder };
@@ -29,13 +29,26 @@ interface StoreReply {
 const PATHS: Record<Call, number> = { stat: 1, readDirectory: 1, readFile: 1, createDirectory: 1, writeFile: 1, remove: 1, rename: 2, pathsUnder: 1, filesUnder: 1 };
 
 /** Whether `path` is `root` or in it: a plain absolute path, with no "." or ".." segment to leave it by. */
-function inFolder(path: unknown, root: string): boolean {
+export function inFolder(path: unknown, root: string): boolean {
   if (typeof path !== "string" || !path.startsWith("/") || path.split("/").some((segment, i) => (i > 0 && !segment) || segment === "." || segment === "..")) return false;
   return path === root || path.startsWith(`${root}/`);
 }
 
-/** Answers the store calls that come in on `port` (the page's end) against `db`, for paths in the folder `root` only. */
-export function serveStore(port: MessagePort, db: IDBDatabase, root: string): void {
+/** What a store call that went through changed, as the extension reports its own. */
+function changesOf(call: Call, args: unknown[], result: unknown): { change: ChangeType; path: string }[] {
+  const path = args[0] as string;
+  if (call === "writeFile") return [{ change: result ? CREATED : CHANGED, path }];
+  if (call === "createDirectory") return [{ change: CREATED, path }];
+  if (call === "remove") return [{ change: DELETED, path }];
+  if (call === "rename") return [{ change: DELETED, path }, { change: CREATED, path: args[1] as string }];
+  return [];
+}
+
+/**
+ * Answers the store calls that come in on `port` (the page's end) against `db`, for paths in the folder `root` only.
+ * `changed` hears what each call that went through changed.
+ */
+export function serveStore(port: MessagePort, db: IDBDatabase, root: string, changed?: (changes: { change: ChangeType; path: string }[]) => void): void {
   port.addEventListener("message", async ({ data }: MessageEvent<StoreRequest | { type?: unknown }>) => {
     if (data.type !== "store") return;
     const { id, call, args } = data as StoreRequest;
@@ -46,7 +59,10 @@ export function serveStore(port: MessagePort, db: IDBDatabase, root: string): vo
       const outside = args.slice(0, PATHS[call]).findIndex((path) => !inFolder(path, root));
       if (outside !== -1 || args.length < PATHS[call]) throw new StoreError("NoPermissions", String(args[outside]));
       const run = CALLS[call] as (db: IDBDatabase, ...args: unknown[]) => Promise<unknown>;
-      reply = { type: "store", id, result: await run(db, ...args) };
+      const result = await run(db, ...args);
+      reply = { type: "store", id, result };
+      const changes = changesOf(call, args, result);
+      if (changes.length) changed?.(changes);
     } catch (error) {
       reply = { type: "store", id, error: error instanceof StoreError ? { code: error.code, path: error.path, message: error.message } : { message: error instanceof Error ? error.message : String(error) } };
     }

@@ -25,7 +25,12 @@ const place = (): Place => {
   const [owner, repo, trace] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   return { ...(owner && repo ? { owner, repo } : {}), ...(owner && repo && trace ? { trace } : {}) };
 };
-const usePlace = () => useSyncExternalStore((f) => (addEventListener("hashchange", f), () => removeEventListener("hashchange", f)), () => location.hash);
+// appOS's shell moves the page with pushState and a popstate, a link with a hashchange: either is a new place.
+const usePlace = () =>
+  useSyncExternalStore(
+    (f) => (addEventListener("hashchange", f), addEventListener("popstate", f), () => (removeEventListener("hashchange", f), removeEventListener("popstate", f))),
+    () => location.hash,
+  );
 const go = (...parts: string[]) => (location.hash = parts.length ? `/${parts.map(encodeURIComponent).join("/")}` : "");
 
 async function read<T>(worker: LiveWorker, path: string): Promise<T> {
@@ -96,7 +101,16 @@ function Traces({ worker, host, owner, repo }: { worker: LiveWorker; host: HostS
   const [traces, setTraces] = useState<TraceSummary[]>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
-    read<TraceSummary[]>(worker, `/repos/${owner}/${repo}/traces`).then(setTraces, (e) => setProblem(errorText(e)));
+    let live = true;
+    setTraces(undefined);
+    setProblem(undefined);
+    read<TraceSummary[]>(worker, `/repos/${owner}/${repo}/traces`).then(
+      (t) => live && setTraces(t),
+      (e) => live && setProblem(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
   }, [worker, owner, repo]);
   if (problem) return <p className="py-6 text-destructive">{problem}</p>;
   if (!traces) return null;
@@ -155,12 +169,17 @@ function Trace({ worker, host, owner, repo, trace }: { worker: LiveWorker; host:
   const [doc, setDoc] = useState<TraceDocument>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
+    // A read for a trace the page has since left is dropped: only the current one's answer shows.
+    let live = true;
     setDoc(undefined);
     setProblem(undefined);
     traceOf(worker, owner, repo, trace).then(
-      (d) => (d.sessions.length ? setDoc(d) : setProblem("Its author retracted this trace.")),
-      (e) => setProblem(errorText(e)),
+      (d) => live && (d.sessions.length ? setDoc(d) : setProblem("Its author retracted this trace.")),
+      (e) => live && setProblem(errorText(e)),
     );
+    return () => {
+      live = false;
+    };
   }, [worker, owner, repo, trace]);
   if (problem) return <p className="mx-auto max-w-3xl px-gutter py-6 text-destructive">{problem}</p>;
   if (!doc) return <p className={`py-10 text-center ${MUTED}`}>Reading the trace…</p>;
@@ -191,8 +210,20 @@ function Host({ worker }: { worker: LiveWorker }) {
   const [line, setLine] = useState<string | null>();
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
-    hostOf(worker).then(setHost, (e) => setProblem(errorText(e)));
-    void setupLine(worker).then(setLine);
+    // Only the latest read answers: an older one landing late changes nothing. One that works clears the last failure.
+    let latest = true;
+    hostOf(worker).then(
+      (h) => {
+        if (!latest) return;
+        setHost(h);
+        setProblem(undefined);
+      },
+      (e) => latest && setProblem(errorText(e)),
+    );
+    void setupLine(worker).then((l) => latest && setLine(l));
+    return () => {
+      latest = false;
+    };
   }, [worker, owner, repo]);
   return (
     <div className="flex h-dvh flex-col text-body">
@@ -218,7 +249,8 @@ function Host({ worker }: { worker: LiveWorker }) {
           </>
         )}
       </header>
-      {problem ? (
+      {/* A failed refresh over a host already read keeps showing it. */}
+      {problem && !host ? (
         <p className="mx-auto max-w-3xl px-gutter py-6 text-destructive">{problem}</p>
       ) : !host ? null : owner && repo && trace ? (
         <main className="min-h-0 flex-1 overflow-auto">

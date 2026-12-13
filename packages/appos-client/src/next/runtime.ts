@@ -8,7 +8,7 @@
 // its own: requests to the Vercel gateway host with that key are answered
 // by appOS's AI gateway (the cloud's outbound gateway, or the page through
 // the service worker).
-import { compile } from "./routes.ts";
+import { byPriority, compile } from "./routes.ts";
 import { NextRequest } from "./server.ts";
 import { APPOS_GATEWAY_KEY } from "../../../../workers/dashboard/src/lib/ai-gateway.ts";
 
@@ -29,7 +29,8 @@ export function serve(table: { pathname: string; load: () => Promise<RouteModule
   // In place: a host's own process.env (Node's, where the app runs on one) stays the object it is.
   g.process.env ??= {};
   g.process.env.AI_GATEWAY_API_KEY ??= APPOS_GATEWAY_KEY;
-  const routes = table.map((r) => ({ match: compile(r.pathname), load: r.load, mod: undefined as Promise<RouteModule> | undefined }));
+  // The first match answers, so the most specific route goes first, as in Next.
+  const routes = [...table].sort((a, b) => byPriority(a.pathname, b.pathname)).map((r) => ({ match: compile(r.pathname), load: r.load, mod: undefined as Promise<RouteModule> | undefined }));
 
   return {
     /** `secrets`: the cloud's env for this app (its server secrets); none in the page. */

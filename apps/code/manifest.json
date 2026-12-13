@@ -6,6 +6,7 @@
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "appos": {
+    "apis": ["ai"],
     "did": "did:web:appos.assistant-ui.workers.dev:apps:code",
     "update": "https://appos.assistant-ui.workers.dev/apps/code/updates.json",
     "permissions": ["clipboard-read"],

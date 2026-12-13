@@ -121,7 +121,9 @@ async function trashFile(host: string, which: string): Promise<DriveFile> {
 async function restoreFile(host: string, which: string): Promise<{ file: DriveFile; name: string }> {
   const file = findFile(await readDrive(host), which, true);
   const answer = (await fileCall(host, file, "_restore", {})) as { title?: unknown } | null;
-  return { file, name: typeof answer?.title === "string" ? answer.title : file.name };
+  // Read again: a restore may move it too (to the top, when its folder is gone).
+  const back = (await readDrive(host)).files.find((f) => f.app === file.app && f.id === file.id) ?? file;
+  return { file: back, name: typeof answer?.title === "string" ? answer.title : back.name };
 }
 
 async function renameFile(host: string, which: string, name: string): Promise<{ from: DriveFile; to: DriveFile }> {
@@ -152,7 +154,14 @@ export const DRIVE_HELP = `  appos drive [ls] [--all] [--json]
 
 /** `appos drive …`. */
 export async function driveCommand(given: string[], io: Out): Promise<number> {
-  const parsed = parseArgs(given, ["json", "all"]);
+  const parsed = parseArgs(given, ["json", "all", "help"]);
+  // Help before anything acts (`rm <file> --help` prints it; `rm -- --help` is a file called --help).
+  if (has(parsed, "help")) {
+    io.out(DRIVE_HELP);
+    return 0;
+  }
+  const unknown = Object.keys(parsed.flags).filter((f) => !["host", "json", "all"].includes(f));
+  if (unknown.length) throw new Usage(`appos drive doesn't take ${unknown.map((f) => `--${f}`).join(", ")}. It takes --host, --json, --all and --help.`);
   if (has(parsed, "host") && !flag(parsed, "host")) throw new Usage("--host takes a value.");
   const host = cloudHost(flag(parsed, "host"));
   const json = has(parsed, "json");

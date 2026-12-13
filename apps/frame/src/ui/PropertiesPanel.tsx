@@ -216,7 +216,12 @@ export function PropertiesPanel() {
           />
           <button
             type="button"
-            onClick={() => void exportNodes(editor.getState().doc, selection, format)}
+            onClick={() => {
+              // A text box being typed in keeps the focus (useKeyboard cancels a button's mousedown): blurred, its
+              // onBlur commits what was typed, so the export has it.
+              if (editor.getState().textEdit) (document.activeElement as HTMLElement | null)?.blur();
+              void exportNodes(editor.getState().doc, selection, format);
+            }}
             className="h-7 shrink-0 rounded-md bg-mark px-3 text-[11px] font-medium text-mark-foreground hover:brightness-110"
           >
             Export

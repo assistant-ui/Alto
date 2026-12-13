@@ -43,7 +43,7 @@ export async function runAgent(
         signal.throwIfAborted();
         bash ??= new Bash({ files: { ...files, "/docs/blocks.md": BLOCKS_DOC }, cwd: "/pr" });
         log(`$ ${command.split("\n")[0]!.slice(0, 120)}`);
-        const r = await bash.exec(command);
+        const r = await bash.exec(command, { signal });
         const out = [r.stdout, r.stderr && `stderr: ${r.stderr}`, r.exitCode ? `exit ${r.exitCode}` : ""].filter(Boolean).join("\n");
         return truncate(out || "(no output)");
       },
@@ -80,15 +80,16 @@ export async function runAgent(
   try {
     for (let nudge = 0; nudge <= NUDGES && !done && steps < MAX_STEPS; nudge++) {
       const start = steps;
+      let stopped = false;
       await session.prompt(nudge ? "Call write_summary with the page." : task, {
         signal,
         stopWhen: (step) => {
           steps = start + step.index + 1;
-          return done !== undefined || steps >= MAX_STEPS;
+          return (stopped = done !== undefined || steps >= MAX_STEPS);
         },
       });
-      // A prompt answered without calling a tool took one step too.
-      steps = Math.max(steps, start + 1);
+      // A prompt that ended on an answer without tools made one more model call than its tool steps.
+      if (!stopped) steps++;
     }
   } finally {
     session.destroy();

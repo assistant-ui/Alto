@@ -30,6 +30,12 @@ export const ASSETS_PREFIX = `${RESERVED_PREFIX}assets/`;
 /** appos-ui's fonts (vite.config.ts). */
 export const FONTS_PREFIX = `${RESERVED_PREFIX}fonts/`;
 
+/**
+ * An app's proof of its own origin, on a salted one (identity.ts labelInChain): `{ did, chain }` as JSON, which anyone
+ * can check against the app's origin (provesOrigin), or 404 on any other kind. The service worker answers it (sw.ts).
+ */
+export const PROOF_PATH = `${RESERVED_PREFIX}proof`;
+
 /** The old same-origin cloud path. Nothing serves it: a URL an app fetches never reaches a backend. */
 export const CLOUD_PREFIX = `${RESERVED_PREFIX}cloud/`;
 
@@ -100,3 +106,13 @@ export const companionOrigin = (origin: string) => companionPair(origin, APP_HOS
 
 /** The app origin a companion origin belongs to, or undefined if `origin` isn't one. */
 export const companionApp = (origin: string) => companionPair(origin, APP_HOST_SUFFIXES, true);
+
+/**
+ * appOS's auth proxy (src/auth-proxy.ts): the page an app frames to sign in to its developer's own service, on one
+ * fixed origin a developer's sign-in page trusts, `appos-auth.<suffix>`. The hyphen keeps it from ever being an app's.
+ */
+export const AUTH_LABEL = "appos-auth";
+export const AUTH_PATH = `${RESERVED_PREFIX}auth.html`;
+/** The auth proxy's page as apps frame it: hosted, and on the local sandbox (`pnpm sandbox`). */
+export const AUTH_PROXY_URL = `https://${AUTH_LABEL}.apps.auiusercontent.com${AUTH_PATH}`;
+export const LOCAL_AUTH_PROXY_URL = `http://${AUTH_LABEL}.localhost:10032${AUTH_PATH}`;

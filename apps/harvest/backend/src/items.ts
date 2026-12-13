@@ -175,6 +175,8 @@ export interface Dashboard {
   sources: Record<Source, number>;
   open: Item[];
   back: Item[];
+  /** How many came back in all (`back` is the first rows of them). */
+  backCount: number;
   parked: Item[];
 }
 
@@ -198,6 +200,8 @@ export interface Listed {
   text: string;
   /** The whole text's length in characters (code points, as SQLite counts them). */
   size: number;
+  /** When a post under its key last replaced its text (ISO): a read in parts that sees it change starts again. */
+  updated?: string;
   note?: string;
   links?: string[];
   /** When its status last changed (ISO), and who changed it. */
@@ -283,7 +287,7 @@ export function parseMark(o: Record<string, unknown>): Omit<Mark, "at"> | { erro
 }
 
 /** The columns every read takes, the text as `text`. */
-const COLUMNS = "seq, id, at, state, length(text) AS size, src, mark, state_at, state_by, back_at, source, key, facts, came_back, came_back_at";
+const COLUMNS = "seq, id, at, state, length(text) AS size, src, mark, state_at, state_by, back_at, source, key, facts, came_back, came_back_at, updated_at";
 
 export class Items {
   readonly #sql: Sql;
@@ -339,6 +343,17 @@ export class Items {
     }
   }
 
+  /**
+   * An item from before steps (build 21) has none, and reads as posted and its last mark (stepsOf): those are written
+   * as its first steps before anything changes it, so its first new step adds to them instead of standing alone.
+   */
+  #keepHistory(id: string) {
+    if (this.#sql(`SELECT 1 FROM steps WHERE id = ? LIMIT 1`, id).length) return;
+    const [row] = this.#sql(`SELECT ${COLUMNS} FROM items WHERE id = ?`, id);
+    if (!row) return;
+    for (const step of stepsOf(itemOf({ ...row, text: "" }), [])) this.#step(id, step);
+  }
+
   /** One step in an item's history; the oldest go past MAX_STEPS. */
   #step(id: string, step: Step) {
     this.#sql(`INSERT INTO steps (id, at, what, state, note, by) VALUES (?, ?, ?, ?, ?, ?)`, id, step.at, step.what, step.state ?? null, step.note ?? null, step.by ?? null);
@@ -369,6 +384,7 @@ export class Items {
     if (!row) return { id: this.add(post), created: true };
     const id = String(row.id);
     const before = factsOf(row.facts);
+    this.#keepHistory(id);
     const facts = post.facts ?? {};
     const now = Date.now();
     this.#sql(`UPDATE items SET text = ?, facts = ?, rank = ?, seen = coalesce(?, seen), updated_at = ? WHERE id = ?`, post.text, Object.keys(facts).length ? JSON.stringify(facts) : null, rankOf(facts.severity), seenOf(facts) ?? null, now, id);
@@ -431,6 +447,7 @@ export class Items {
       ...this.#counts(source),
       open: read({ states: OPEN, sort: "severity" }),
       back: read({ states: OPEN, cameBack: true, sort: "came-back" }),
+      backCount: Number(this.#sql(`SELECT count(*) AS n FROM items WHERE coalesce(source, 'review') = ? AND state IN (${OPEN.map(() => "?").join(", ")}) AND came_back_at IS NOT NULL`, source, ...OPEN)[0]?.n ?? 0),
       parked: read({ state: "park", sort: "severity" }),
     };
   }
@@ -486,6 +503,7 @@ export class Items {
     const [row] = this.#sql(`SELECT state FROM items WHERE id = ?`, id);
     if (!row) return undefined;
     const was: State = isState(row.state) ? row.state : "new";
+    this.#keepHistory(id);
     const back = mark.state === "in-progress" ? now + IN_PROGRESS_MS : mark.state === "snoozed" || mark.state === "park" ? (until ?? null) : null;
     const came = mark.state === "new" && CLOSED.includes(was);
     if (!mark.note && !mark.links.length) this.#sql(`UPDATE items SET state = ?, state_at = ?, state_by = ?, back_at = ? WHERE id = ?`, mark.state, now, by, back, id);
@@ -512,6 +530,7 @@ export class Items {
     const now = Date.now();
     const due = this.#sql(`SELECT id, state FROM items WHERE back_at <= ?`, now);
     for (const r of due) {
+      this.#keepHistory(String(r.id));
       const note = r.state === "snoozed" ? "Its snooze ended." : r.state === "park" ? "Its park ended." : "An hour in progress with no mark.";
       this.#sql(`UPDATE items SET state = 'new', state_at = ?, state_by = 'harvest', back_at = NULL, mark = ? WHERE id = ?`, now, JSON.stringify({ state: "new", note, links: [], at: now }), r.id);
       if (r.state === "park") this.#sql(`UPDATE items SET came_back = coalesce(came_back, 0) + 1, came_back_at = ? WHERE id = ?`, now, r.id);
@@ -623,6 +642,7 @@ function listedOf(r: Record<string, unknown>): Listed {
     ...(repo && { repo }),
     text: item.text,
     size: item.size,
+    ...(typeof r.updated_at === "number" && { updated: new Date(r.updated_at).toISOString() }),
     ...(item.mark?.note && { note: item.mark.note }),
     ...(item.mark && item.mark.links.length > 0 && { links: item.mark.links }),
     ...(item.changed !== undefined && { changed: new Date(item.changed).toISOString() }),

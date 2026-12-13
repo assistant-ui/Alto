@@ -5,7 +5,8 @@ import { type ImageMeta, type OutlineBlock, TALL_IMAGE, imageFilename, outlineFr
 import { renderShareImage } from "@/lib/share-image-render";
 import { cn } from "@/lib/utils";
 
-type Rendered = { blob: Blob; url: string; width: number; height: number };
+/** A drawn image, with the choices it was drawn for. */
+type Rendered = { blob: Blob; url: string; width: number; height: number; key: string };
 
 /** The browser can put an image on the clipboard (Safari 13.1+, Chrome 76+, Firefox 127+). */
 const canCopyImage = () => typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function";
@@ -55,6 +56,7 @@ export function ExportImageDialog({
   // Compared by content: while recording, every snapshot brings new arrays with the same notes.
   const outlineKey = JSON.stringify(outline);
   const metaKey = `${meta.title}|${meta.createdAt}|${meta.lengthS}`;
+  const renderKey = `${outlineKey}|${times}|${summaries}|${metaKey}`;
 
   // The image showing is replaced, and its URL revoked, only once the next one is drawn.
   const shown = useRef<string | null>(null);
@@ -69,13 +71,13 @@ export function ExportImageDialog({
     if (outline.length === 0) return show(null);
     let cancelled = false;
     renderShareImage(meta, outline, { times, summaries }).then(
-      ({ blob, width, height }) => !cancelled && show({ blob, url: URL.createObjectURL(blob), width, height }),
+      ({ blob, width, height }) => !cancelled && show({ blob, url: URL.createObjectURL(blob), width, height, key: renderKey }),
       (e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)),
     );
     return () => {
       cancelled = true;
     };
-  }, [outlineKey, times, summaries, metaKey]);
+  }, [renderKey]);
 
   useEffect(() => {
     if (!done) return;
@@ -84,7 +86,9 @@ export function ExportImageDialog({
   }, [done]);
 
   const filename = imageFilename(meta.title);
-  const file = useMemo(() => (rendered ? new File([rendered.blob], filename, { type: "image/png" }) : null), [rendered, filename]);
+  // The preview keeps the last image while the next draws; Share, Copy and Download only take one of the current choices.
+  const current = rendered?.key === renderKey ? rendered : null;
+  const file = useMemo(() => (current ? new File([current.blob], filename, { type: "image/png" }) : null), [current, filename]);
   const tall = (rendered?.height ?? 0) > TALL_IMAGE;
   const [pickSections, setPickSections] = useState(false);
   const showSections = (pickSections || tall) && allSections.length > 1;
@@ -101,16 +105,16 @@ export function ExportImageDialog({
     );
   };
   const copy = () => {
-    if (!rendered) return;
-    navigator.clipboard.write([new ClipboardItem({ "image/png": rendered.blob })]).then(
+    if (!current) return;
+    navigator.clipboard.write([new ClipboardItem({ "image/png": current.blob })]).then(
       () => setDone("copied"),
       () => setError("The browser didn't allow copying the image. Download it instead."),
     );
   };
   const download = () => {
-    if (!rendered) return;
+    if (!current) return;
     const a = document.createElement("a");
-    a.href = rendered.url;
+    a.href = current.url;
     a.download = filename;
     document.body.append(a);
     a.click();
@@ -189,11 +193,11 @@ export function ExportImageDialog({
             </Button>
           )}
           {canCopyImage() && (
-            <Button variant="outline" onClick={copy} disabled={!rendered}>
+            <Button variant="outline" onClick={copy} disabled={!current}>
               {done === "copied" ? <Check /> : <Copy />} {done === "copied" ? "Copied" : "Copy image"}
             </Button>
           )}
-          <Button onClick={download} disabled={!rendered}>
+          <Button onClick={download} disabled={!current}>
             <Download /> Download
           </Button>
         </div>

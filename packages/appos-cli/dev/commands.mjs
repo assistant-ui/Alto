@@ -28,7 +28,7 @@ import { basename, delimiter, dirname, join, relative, resolve, sep } from "node
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { packFiles, withBuild } from "../../../workers/dashboard/src/lib/pack.ts";
-import { isBuildOutput, packWalk } from "../../appos-client/src/pack-walk.ts";
+import { isBuildOutput, packPath, packWalk } from "../../appos-client/src/pack-walk.ts";
 import { manifestPath } from "../../../workers/dashboard/src/lib/swbn/boot-manifest.ts";
 import { readWbn, wbnText } from "../../../workers/dashboard/src/lib/swbn/wbn.ts";
 import { didKeyFor, labelIn, parseDid } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
@@ -80,7 +80,8 @@ const USAGE =
   "             the app's origin in the page at <origin> that embeds it (a page with a salt: only it knows);\n" +
   "             in appOS, App info shows it\n" +
   "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
-  "             the app server's env (not NEXT_PUBLIC_*), for its server Worker in the appOS cloud\n" +
+  "             the app's server env (not NEXT_PUBLIC_*), for its server Worker and LiveWorkers in the appOS\n" +
+  "             cloud: a Next app's .env files, else <dir>/.env or --env\n" +
   "  appos git-setup [<appOS origin>]\n" +
   "             git signs in to appOS's files (git clone <appOS>/<handle>/<name>.git) through appos git-credential\n" +
   "  appos git-credential --origin <appOS origin> <get|store|erase>\n" +
@@ -456,7 +457,7 @@ function counterBuild(did, own) {
 /** Packs a folder into a .wbn with the app's own packer (workers/dashboard/src/lib/pack.ts). `built`: `root` is a build's output (appRoot). */
 function pack(root, built) {
   const files = packWalk(root, built).map((f) => ({
-    path: "/" + relative(root, f).split(sep).join("/"),
+    path: packPath(root, f),
     body: readFileSync(f),
   }));
   console.error(`Packing ${files.length} files from ${relative(typedIn, root) || "."}`);
@@ -1085,7 +1086,8 @@ function serverEnv(dir, file) {
     const require = createRequire(join(dir, "package.json"));
     nextEnv = createRequire(require.resolve("next/package.json"))("@next/env");
   } catch {
-    die(`appos secrets reads .env files with the app's own Next.js loader (@next/env), and ${dir} has no next installed.`);
+    // Not a Next app: its .env file (or `file`), read as dotenv lines.
+    return dotenv(file ?? join(dir, ".env"));
   }
   // @next/env parses nothing in a process whose env a Next already loaded.
   delete process.env.__NEXT_PROCESSED_ENV;
@@ -1099,6 +1101,27 @@ function serverEnv(dir, file) {
   const values = {};
   for (const { env } of files) {
     for (const [k, v] of Object.entries(env)) if (!k.startsWith("NEXT_PUBLIC_") && !(k in values)) values[k] = v;
+  }
+  return values;
+}
+
+/**
+ * A .env file's values, for an app without Next.js: NAME=value lines, `export ` before the name allowed, a value in
+ * single or double quotes as written (double quotes read \n as a newline), # comments and blank lines skipped.
+ */
+function dotenv(file) {
+  if (!existsSync(file)) die(`No such file: ${file}. appos secrets reads the app's .env, or the file --env names.`);
+  const values = {};
+  for (const [i, raw] of readFileSync(file, "utf8").split(/\r?\n/).entries()) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) die(`${file}:${i + 1}: not NAME=value.`);
+    let value = m[2];
+    if (/^"(.*)"$/.test(value)) value = value.slice(1, -1).replace(/\\n/g, "\n");
+    else if (/^'(.*)'$/.test(value)) value = value.slice(1, -1);
+    else value = value.replace(/\s+#.*$/, "");
+    if (!m[1].startsWith("NEXT_PUBLIC_")) values[m[1]] = value;
   }
   return values;
 }

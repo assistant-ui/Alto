@@ -45,7 +45,7 @@ const USAGE = `usage:
   harvest "<text>" [--card <KEY>]   post it (quoted); prints the item's id
   harvest - [--card <KEY>]          the text from stdin
   harvest list [--status <s>] [--source <source>] [--card <KEY>] [--since <2h|3d|date>] [--changed-since <when>] [--json]
-                                    items, newest first, with their whole text;
+                                    items, newest first, each with its whole text;
                                     --source: review (findings, and every item from
                                     before sources), error or perf (error cases and
                                     slow-frame groups); --changed-since: only those
@@ -173,34 +173,56 @@ function print(items: Listed[]) {
   }
 }
 
-/** Every item of a listing, page by page (each page's next, passed as before). */
+/** Every item of a listing, page by page (each page's next, passed as before), each with its whole text. */
 const listAll = (query: Record<string, unknown>) =>
   withHarvest(async (client) => {
     const items: Listed[] = [];
     for (let before: number | undefined; ; ) {
       const page = (await call(client, "list", { ...query, before })) as { items: Listed[]; next?: number };
       items.push(...page.items);
-      if (page.next === undefined) return items;
+      if (page.next === undefined) break;
       before = page.next;
     }
+    // A long one comes cut in a list: its whole text read as show reads it. Only the text: the row stays the one the
+    // query chose (an item parked since is still the row listed as new), and a text replaced since stays cut.
+    return Promise.all(
+      items.map(async (i) => {
+        if ([...i.text].length >= i.size) return i;
+        const whole = await wholeOf(client, i.id);
+        return whole && whole.size === i.size && whole.updated === i.updated ? { ...i, text: whole.text } : i;
+      }),
+    );
   });
 
-/** One item with its whole text: an item too long for one answer comes cut, so the rest is read `from` where it stopped. */
-const showOne = (id: string) =>
-  withHarvest(async (client) => {
-    const read = async (from?: number) => ((await call(client, "list", { id, from })) as { items: Listed[] }).items[0];
+/**
+ * One item with its whole text: an item too long for one answer comes cut, so the rest is read `from` where it stopped.
+ * A post under its key that replaces the text meanwhile (another size, or updated) starts the read again, a few times.
+ */
+async function wholeOf(client: Client, id: string): Promise<Listed | undefined> {
+  const read = async (from?: number) => ((await call(client, "list", { id, from })) as { items: Listed[] }).items[0];
+  const same = (a: Listed, b: Listed) => a.size === b.size && a.updated === b.updated;
+  for (let tries = 0; tries < 3; tries++) {
     const item = await read();
     if (!item) return undefined;
+    let changed = false;
     // size and from count characters as SQLite does: code points.
     for (let got = [...item.text].length; got < item.size; ) {
       const rest = await read(got);
+      if (rest && !same(rest, item)) {
+        changed = true;
+        break;
+      }
       const more = rest ? [...rest.text].length : 0;
       if (!more) break;
       item.text += rest!.text;
       got += more;
     }
-    return item;
-  });
+    if (!changed) return item;
+  }
+  die(`${id} kept changing while it was read: try again.`);
+}
+
+const showOne = (id: string) => withHarvest((client) => wholeOf(client, id));
 
 /**
  * `harvest login <link>`: the file at the link (its CLI URL, its page's URL, or its address, looked up as you), signed
@@ -306,7 +328,9 @@ async function main(argv: string[]) {
   only("card");
   const text = words.length === 1 && words[0] === "-" ? await readStdin() : words.join(" ");
   if (!text.trim()) die(USAGE, 2);
-  if (Buffer.byteLength(text) > MAX_BYTES) die("That is over 1 MB: Harvest keeps up to 1 MB an item. Send less (the end of a log, say).");
+  // The request as a whole is capped at 1 MB, and in JSON a quote, a backslash or a newline takes two bytes.
+  if (Buffer.byteLength(JSON.stringify(text)) + 16 * 1024 > MAX_BYTES) die("That is over 1 MB as sent (in JSON a quote, a backslash or a newline counts twice): Harvest keeps up to 1 MB an item. Send less (the end of a log, say).");
+  if (text.includes("\0")) die("That has a NUL character (a -z log?), which Harvest can't keep: send it with newlines instead (git diff --numstat without -z).");
   const posted = await withHarvest((client) => call(client, "post", { text, card: str("card"), ...provenance() }));
   process.stdout.write(`${String(posted.id)}\n`);
 }

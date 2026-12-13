@@ -90,10 +90,12 @@ export class Schedules {
     const key = scheduleKey(options);
     const exec = this.#rt.exec;
     const [pending, params] = this.#pending();
-    // One synchronous turn: the replaced rows go and the new one comes in the same write.
-    if (key !== null) exec(`DELETE FROM schedules WHERE key = ? AND ${pending}`, key, ...params);
-    const n = exec(`SELECT count(*) AS n FROM schedules WHERE ${pending}`, ...params)[0]!.n as number;
+    // One synchronous turn: the replaced rows go and the new one comes in the same write. Counted first, without the
+    // rows it replaces, so a schedule refused at the cap leaves the one it would have replaced.
+    const others = key === null ? "" : " AND (key IS NULL OR key != ?)";
+    const n = exec(`SELECT count(*) AS n FROM schedules WHERE ${pending}${others}`, ...params, ...(key === null ? [] : [key]))[0]!.n as number;
     if (n >= SCHEDULE_LIMITS.pending) throw new Error(`schedule(): at most ${SCHEDULE_LIMITS.pending} pending.`);
+    if (key !== null) exec(`DELETE FROM schedules WHERE key = ? AND ${pending}`, key, ...params);
     const id = crypto.randomUUID();
     exec(`INSERT INTO schedules (id, at, data, key) VALUES (?, ?, ?, ?)`, id, when, text, key);
     await this.arm();
@@ -116,15 +118,17 @@ export class Schedules {
 
   /**
    * The runtime's wake: delivers what is due, then arms the next wake. `deliver` undefined: the LiveWorker can't
-   * run right now (no build started); its schedules wait.
+   * run right now (no build started); its schedules wait. `canRun`, asked before each delivery: false (the LiveWorker
+   * went to Trash during the batch) stops it there, the rest untouched and with no wake, as with `deliver` undefined.
    */
-  async run(deliver: Deliver | undefined): Promise<void> {
+  async run(deliver: Deliver | undefined, canRun?: () => boolean): Promise<void> {
     // Nothing can run them now: they wait, with no wake, until a schedule, a cancel or the host (a restore) arms it.
     if (!deliver) return;
     const exec = this.#rt.exec;
     const due = exec(`SELECT id, data, attempts FROM schedules WHERE at <= ? ORDER BY at LIMIT ${SCHEDULE_LIMITS.batch}`, this.#now());
     {
       for (const row of due) {
+        if (canRun && !canRun()) return;
         // Cancelled or replaced by a handler earlier in this batch.
         if (!exec(`SELECT 1 AS x FROM schedules WHERE id = ?`, row.id as string).length) continue;
         const attempt = (row.attempts as number) + 1;

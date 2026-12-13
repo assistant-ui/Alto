@@ -53,7 +53,8 @@ export function finish(t: TrajectoryWithSteps, reported?: FinalMetrics): Traject
   if (!tr.status) {
     // From the last user or agent step: a system step after the reply (a note, a local command) leaves it as it was.
     const last = [...t.steps].reverse().find((s) => s.source === "agent" || s.source === "user");
-    const reason = last?.source === "agent" ? last.stop_reason : undefined;
+    // An agent step that ended in an error failed, whatever stop reason it was written with.
+    const reason = last?.source === "agent" ? (last.error ? "errored" : last.stop_reason) : undefined;
     tr.status = reason === "completed" || reason === "cancelled" || reason === "context_limit" ? reason : reason && ["max_tokens", "errored", "timed_out", "refused"].includes(reason) ? "failed" : "running";
     // Still running with nothing new for INTERRUPTED_MS: the agent was stopped (killed, cut off), not working.
     if (tr.status === "running" && sorted.length && Date.now() - sorted[sorted.length - 1]![0] > INTERRUPTED_MS) tr.status = "interrupted";
@@ -84,8 +85,10 @@ export function sessionOf(session_id: string, title: string | undefined, traject
     const values = all.map((t) => t.trajectory.final_metrics?.[key]).filter((v): v is number => typeof v === "number");
     if (values.length) fm[key] = values.reduce((a, b) => a + b, 0);
   }
-  const starts = all.map((t) => t.trajectory.start_time).filter((x): x is string => !!x).sort();
-  const ends = all.map((t) => t.trajectory.end_time).filter((x): x is string => !!x).sort();
+  // By instant, not by string: trajectories can write their times at different UTC offsets.
+  const byTime = (xs: (string | undefined)[]) => xs.filter((x): x is string => !!x && Number.isFinite(Date.parse(x))).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const starts = byTime(all.map((t) => t.trajectory.start_time));
+  const ends = byTime(all.map((t) => t.trajectory.end_time));
   const session: Session = { ...(title && { title }), ...(starts[0] && { start_time: starts[0] }), ...(ends.length && { end_time: ends[ends.length - 1] }) };
   if (session.start_time && session.end_time) fm.total_duration_ms = Date.parse(session.end_time) - Date.parse(session.start_time);
   session.final_metrics = { ...fm, ...reported };

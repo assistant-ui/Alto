@@ -6,7 +6,7 @@
 // records an answer, nothing moves on its own.
 import { Button, cn, Input } from "appos-ui";
 import { LineCounts } from "appos-ui/diff";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Answer, Evidence, Hunch, Miss, PrincipleTrust, Review, ReviewSummary, Trust } from "../backend/src/reviews";
 import { inline } from "./markdown";
 import { call, Colophon, errorText, Header, Lede, Link, plural, post, Quiet, Row, Screen, Section, Tag, Time } from "./page";
@@ -182,7 +182,17 @@ const ACTIONS = "flex flex-wrap items-center gap-2";
 /** /r/<id>: Verify, then Compare. */
 export function ReviewScreen({ data }: { data: ReviewData }) {
   const [shown, setShown] = useState(data.shown);
-  useEffect(() => setShown(data.shown), [data]);
+  /** Which read of the review is the newest: one that answers after a newer one (or the page's) never has the last word. */
+  const reads = useRef(0);
+  useEffect(() => {
+    reads.current++;
+    setShown(data.shown);
+  }, [data]);
+  const readAgain = async () => {
+    const n = ++reads.current;
+    const fresh = await call<Shown>(`/reviews/${data.shown.review.id}`);
+    if (n === reads.current) setShown((old) => ({ ...old, ...fresh }));
+  };
   /** The hunch whose note field is open, and what's typed in it. */
   const [noting, setNoting] = useState<{ hunch: string; text: string }>();
   /** The hunch whose answer is on its way (its buttons show it, nothing spins). */
@@ -206,8 +216,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       await post(`/reviews/${id}/answer`, { hunch: h.id, agree, ...(keep && { note: keep }) });
       setSending(undefined);
       setNoting(note === undefined && !agree ? { hunch: h.id, text: said?.note ?? "" } : undefined);
-      const fresh = await call<Shown>(`/reviews/${id}`);
-      setShown((old) => ({ ...old, ...fresh }));
+      await readAgain();
     } catch (e) {
       setSending(undefined);
       setProblem({ hunch: h.id, text: errorText(e) });
@@ -222,8 +231,7 @@ export function ReviewScreen({ data }: { data: ReviewData }) {
       await post(`/reviews/${id}/miss`, { text: missText.trim(), ...(missPrinciple && { principle: missPrinciple }) });
       setMissText("");
       setMissPrinciple("");
-      const fresh = await call<Shown>(`/reviews/${id}`);
-      setShown((old) => ({ ...old, ...fresh }));
+      await readAgain();
     } catch (e) {
       setMissProblem(errorText(e));
     }

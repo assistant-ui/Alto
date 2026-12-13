@@ -222,7 +222,18 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
 
   const listed = await workspace.list(() => true);
   const isDependency = (path: string) => path.startsWith("node_modules/");
-  const isOutput = (path: string) => path === stamp || outputs.includes(path) || places.some((place) => (place.endsWith("/") ? path.startsWith(place) : path === place));
+  const relative = (path: string) => path.replace(/^\.\//, "");
+  /** Whether a step before step `i` writes `path`. */
+  const madeBefore = (path: string, i: number) =>
+    steps.slice(0, i).some((step, j) => (step.options.outfile === undefined ? path.startsWith(places[j]) : path === relative(step.output)));
+  // What a step names to build from is a source, though an earlier build (another script) wrote it, unless a step
+  // before it in this script makes it.
+  const inputs = new Set(steps.flatMap((step, i) => ((step.options.entryPoints ?? []) as string[]).map(relative).filter((path) => !madeBefore(path, i))));
+  // An --outdir's folder is all output; an --outfile is that file (and its map), not the folder it's in, which may hold the sources too.
+  const isOutput = (path: string) =>
+    path === stamp ||
+    (outputs.includes(path) && !inputs.has(path)) ||
+    steps.some((step, i) => (step.options.outfile === undefined ? path.startsWith(places[i]) : [step.output.replace(/^\.\//, ""), `${step.output.replace(/^\.\//, "")}.map`].includes(path)));
   // A dependency's own files would mean reading all of node_modules on every build; its manifest changes with its
   // version, and node_modules' top files (npm's .package-lock.json, pnpm's .modules.yaml) with any install.
   const isManifest = (path: string) => path.endsWith("/package.json") || !path.slice("node_modules/".length).includes("/");
@@ -253,12 +264,13 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
   const disk = await startEsbuild(wasm);
   const files = new Map<string, Uint8Array>();
   for (const [path, data] of [...sources, ...(await readAll(listed.filter(isDependency), new Map()))]) files.set(`${workspace.root}/${path}`, data);
-  disk.use(files);
   const classes = candidates(sources);
   const written: string[] = [];
 
   for (const step of steps) {
     log(`> ${step.command}`);
+    // The disk lists what earlier steps wrote too, so this step finds it.
+    disk.use(files);
     const plugins = [aiSdkShim(workspace.root), ...(step.tailwind ? [tailwind(`${workspace.root}/${step.tailwind.replace(/^\.\//, "")}`, files, classes)] : [])];
     let result: esbuild.BuildResult<{ write: false }>;
     try {
@@ -273,6 +285,8 @@ export async function runBuild(workspace: Workspace, log: (text: string) => void
     for (const file of result.outputFiles) {
       const path = file.path.slice(workspace.root.length + 1);
       await workspace.write(path, file.contents);
+      // A later step may read it.
+      files.set(file.path, file.contents);
       written.push(path);
       log(`  ${path}  ${(file.contents.byteLength / 1024).toFixed(1)} KB`);
     }

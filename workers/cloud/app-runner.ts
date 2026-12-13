@@ -20,6 +20,7 @@ import { storageWarning } from "./storage-warning";
 import { FACET_BUDGET, FacetBudget } from "./facet-budget";
 import { FACET_RESTARTED, FACET_UPGRADED, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
 import { cappedStream, leaving, readRequestCapped } from "./bodies";
+import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
 import { BLOB_LIMITS, BlobError, Blobs, type BlobObjects, type BlobRoom } from "./blobs";
 import { mintCall } from "./mint";
 import { MintError } from "./mint-core";
@@ -75,6 +76,11 @@ async function bodyBytes(request: Request): Promise<BodyInit | null | undefined>
 
 /** A LiveWorker reads its feeds on a request at most this often (in memory; the store's poll is the rest). */
 const FEED_MEMO_MS = 60_000;
+/** How often a running facet's secrets are compared with the app's newest (AppStore.secretsRev). */
+const SECRETS_RECHECK_MS = 60_000;
+/** The longest wait between two tries at secrets that didn't open, while their revision stays the same (the wait doubles
+ * from SECRETS_RECHECK_MS). */
+const SECRETS_RETRY_MAX_MS = 60 * 60_000;
 
 /**
  * The feeds a build trusts: its own appos.update and its DID document's
@@ -218,8 +224,8 @@ export class AppRunner extends DurableObject<Env> {
   #callerTickets = new Map<string, { user: string; role: Role; exp: number }>();
   /** Calls into the facet now running (#withFacet). */
   #busy = 0;
-  /** The running build's onUpgrade while it runs: every call into the facet waits for it (#upgraded). */
-  #upgrading?: Promise<void>;
+  /** The running build's onUpgrade while it runs, and that build: every call into the facet waits for it (#upgraded). */
+  #upgrading?: { bundleHash: string; run: Promise<void> };
   /** The rows the running facet had written at the last call that may write; a change AppStore hasn't heard yet, and when it last did (#noteChange). */
   #changes?: number;
   #changedAt?: number;
@@ -365,6 +371,8 @@ export class AppRunner extends DurableObject<Env> {
     if (trashCall) return this.#trashCall(request, meta, target.call!, isOwner);
     // A share link is joined in the shell, once the person said yes (ShareOpen), never by an app's own call.
     if (target.call === "_join") return call.shell ? this.#join(request, user, isMember) : fail("shell-only", "A share link is joined in appOS, once you say yes.", 403);
+    // A role's or a service's call reaches the home file only for its owner, as the host sends it (roles.ts toHome).
+    if (call.serving && (!isOwner || target.call !== undefined)) return fail("bad-call", "A role's or a service's call goes to the person's own home file.", 400);
     if (!isMember) {
       // Leaving again: a leave whose index call failed (#setRole) sends it again, so the file leaves their lists.
       if (target.call === "_members" && request.method === "DELETE") {
@@ -471,6 +479,9 @@ export class AppRunner extends DurableObject<Env> {
     else headers.delete("x-appos-grant");
     // Only a personal host's sign-in names an agent (x-appos-agent); the cloud's never does.
     headers.delete("x-appos-agent");
+    // The OS role this call serves and the app it serves (Call.serving): env.appos.caller().serving.
+    if (call.serving) headers.set("x-appos-serving", `${call.serving.role} ${call.serving.app}`);
+    else headers.delete("x-appos-serving");
     // env.appos.connections' ticket for this request (#callerTicket), for a build that declares appos.connections.
     const ticket = this.#callerTicket(user, roles[0]!);
     if (ticket) headers.set("x-appos-ticket", ticket);
@@ -486,6 +497,10 @@ export class AppRunner extends DurableObject<Env> {
     if (pushLimit && pushLimit > LIMITS.requestBytes) {
       body = await this.#streamIn(request, pushLimit);
       if (body === "over") return tooBig(pushLimit);
+    } else if (call.serving) {
+      // An AI call or a service call (roles.ts aiByRole, services.ts serviceCall read it, capped, already).
+      body = (await readRequestCapped(request, MAX_AI_REQUEST)) as BodyInit | undefined;
+      if (body === undefined) return tooBig(MAX_AI_REQUEST);
     } else {
       body = await bodyBytes(request);
       if (body === undefined) return tooBig(LIMITS.requestBytes);
@@ -684,7 +699,8 @@ export class AppRunner extends DurableObject<Env> {
     const { version, build, hash } = call.client;
     const client: Release = { version, build };
     // A CLI carries no bundle: the build the LiveWorker runs serves it, and it never starts one (#followFeeds may have moved it to its feed's newest).
-    if ((call.via === "cli" || call.agent) && !hash) {
+    // The host's own call for an OS role (Call.serving) carries none either.
+    if ((call.via === "cli" || call.agent || call.serving) && !hash) {
       if (this.#running()) return;
       return fail("not-started", "Open this file in appOS once; a CLI can't start its LiveWorker.", 409);
     }
@@ -950,6 +966,34 @@ export class AppRunner extends DurableObject<Env> {
       // Near or over its subrequest cap: a new facet, which ends the streams the old one was charging.
       log("facet-restarted", { app: meta.app, calls: this.#budget.calls });
       this.#endFacet(FACET_RESTARTED);
+    } else if (this.#attached && this.#secretsRev !== undefined && Date.now() - this.#secretsChecked > SECRETS_RECHECK_MS) {
+      const now = (this.#secretsChecked = Date.now());
+      const store = this.#store(running.did);
+      if (this.#secretsRev < 0) {
+        // Secrets that didn't open are read again here, the facet left running: only once they open does a new facet
+        // start with them. Their revision is compared every minute, and secrets set again (the fix for ones that
+        // can't open) are tried at once; the same ones again only after a wait that doubles each time, up to an hour.
+        const rev: number | undefined = await store.secretsRev().catch(() => undefined);
+        const moved = rev !== undefined && rev !== this.#secretsTriedRev;
+        if (moved || now >= this.#secretsRetryAt) {
+          const opened = await store.secrets().then(() => true, () => false);
+          if (opened && this.#attached && this.#secretsRev < 0) {
+            log("facet-restarted", { app: meta.app, why: "secrets" });
+            this.#endFacet(FACET_RESTARTED);
+          } else if (!opened) {
+            if (moved) this.#secretsTriedRev = rev;
+            this.#secretsRetryWait = moved ? SECRETS_RECHECK_MS : Math.min(this.#secretsRetryWait * 2, SECRETS_RETRY_MAX_MS);
+            this.#secretsRetryAt = now + this.#secretsRetryWait;
+          }
+        }
+      } else {
+        // The publisher set new secrets (`appos secrets`): a new facet, with them, within a minute.
+        const rev: number = await store.secretsRev().catch(() => this.#secretsRev);
+        if (rev !== this.#secretsRev && this.#attached) {
+          log("facet-restarted", { app: meta.app, why: "secrets" });
+          this.#endFacet(FACET_RESTARTED);
+        }
+      }
     }
     this.#facetBuild = build;
     const facet = this.ctx.facets.get("app", async () => {
@@ -958,14 +1002,32 @@ export class AppRunner extends DurableObject<Env> {
       this.#attached = false;
       // One isolate per file: two files of one build never share one, so nothing one keeps in memory reaches another
       // (another owner's, too).
-      const worker = this.env.LOADER.get(`appos:${build}:${this.ctx.id.toString()}`, async () => {
+      // The app's server secrets (`appos secrets`, workers/cloud/secrets.ts), as its server gets them: what a service
+      // app's LiveWorker needs to refresh a token, say. A facet keeps the ones it started with; the next one (after an
+      // upgrade, a restart, an eviction) gets newer ones. Their revision is in the loader id, so a warm isolate loaded
+      // with older ones is not reused.
+      // Secrets that don't open (a sealing key gone) leave the env empty, rather than the file unable to start.
+      const secrets: { rev: number; values: Record<string, string> } = await this.#store(running.did)
+        .secrets()
+        .catch((e: unknown) => {
+          log("secrets-unreadable", { app: running.did, message: e instanceof Error ? e.message : String(e) });
+          return { rev: -1, values: {} };
+        });
+      this.#secretsRev = secrets.rev;
+      this.#secretsChecked = Date.now();
+      if (secrets.rev >= 0) {
+        this.#secretsTriedRev = undefined;
+        this.#secretsRetryWait = SECRETS_RECHECK_MS;
+        this.#secretsRetryAt = 0;
+      }
+      const worker = this.env.LOADER.get(`appos:${build}:${secrets.rev}:${this.ctx.id.toString()}`, async () => {
         const stored: { record: Deployed; code: string } | null = await this.#store(running.did).code(running.bundleHash);
         if (!stored || (await sha256Hex(new TextEncoder().encode(stored.code))) !== running.codeHash) {
           throw new Error("The stored backend does not match its verified hash.");
         }
         return {
           ...config(stored.code),
-          env: {},
+          env: { ...secrets.values },
           globalOutbound: this.ctx.exports.Gateway({ props: { allow: running.network, app: running.did } }),
           tails: [this.ctx.exports.Tail({ props: { app: running.did } })],
         };
@@ -975,6 +1037,14 @@ export class AppRunner extends DurableObject<Env> {
     if (!this.#attached) await this.#attach(facet);
     return facet;
   }
+
+  /** The secrets' revision the facet started with (-1: they didn't open), and when it was last compared with the store's. */
+  #secretsRev?: number;
+  #secretsChecked = 0;
+  /** Secrets that didn't open: the revision last tried, the wait before trying it again, and when that is. */
+  #secretsTriedRev?: number;
+  #secretsRetryWait = SECRETS_RECHECK_MS;
+  #secretsRetryAt = 0;
 
   /** The attach in flight (#attach): one at a time, whoever asked first. */
   #attaching?: Promise<void>;
@@ -1014,23 +1084,28 @@ export class AppRunner extends DurableObject<Env> {
    * far stay: it should be safe to run again), and the next call runs it again; until it succeeds, nothing reaches
    * that build. No "ran" (a new LiveWorker, or one from before it was kept): the running build is recorded, no hook.
    */
-  #upgraded(facet: FacetStub): Promise<void> {
-    if (this.#kv.get<Ran>("ran")?.bundleHash === this.#running()!.bundleHash) return Promise.resolve();
+  async #upgraded(facet: FacetStub, running: Deployed): Promise<void> {
+    // Another build's hook (an older facet's call that began first) finishes before this one starts.
+    while (this.#upgrading && this.#upgrading.bundleHash !== running.bundleHash) await this.#upgrading.run.catch(() => {});
+    if (this.#kv.get<Ran>("ran")?.bundleHash === running.bundleHash) return;
     if (!this.#upgrading) {
-      const run = this.#upgrade(facet);
-      this.#upgrading = run;
+      const run = this.#upgrade(facet, running);
+      const upgrading = { bundleHash: running.bundleHash, run };
+      this.#upgrading = upgrading;
       const done = () => {
-        if (this.#upgrading === run) this.#upgrading = undefined;
+        if (this.#upgrading === upgrading) this.#upgrading = undefined;
       };
       run.then(done, done);
     }
-    return this.#upgrading;
+    return this.#upgrading.run;
   }
 
-  async #upgrade(facet: FacetStub): Promise<void> {
-    const running = this.#running()!;
+  /** `running`: the build `facet` runs, which may be older than the running one by now; its hook and "ran" are that build's. */
+  async #upgrade(facet: FacetStub, running: Deployed): Promise<void> {
     const ran = this.#kv.get<Ran>("ran");
     if (ran?.bundleHash === running.bundleHash) return;
+    // A newer build's hook ran first: "ran" never goes back.
+    if (ran && releaseLess(releaseOf(running), releaseOf(ran))) return;
     if (ran && releaseLess(releaseOf(ran), releaseOf(running))) {
       let answer: unknown;
       try {
@@ -1052,11 +1127,18 @@ export class AppRunner extends DurableObject<Env> {
    */
   async #withFacet<T>(fn: (facet: FacetStub) => Promise<T>): Promise<T> {
     for (let again = false; ; again = true) {
-      const facet = await this.#facet();
+      // The build #facet starts or keeps. One switched to while it started (#upgradeTo) gets a facet of its own on the
+      // next turn: the new build's onUpgrade must run on its code, never on the facet of the build before it.
+      let running: Deployed;
+      let facet: FacetStub;
+      do {
+        running = this.#running()!;
+        facet = await this.#facet();
+      } while (this.#running()!.bundleHash !== running.bundleHash);
       const which = this.#budget.facet;
       this.#busy++;
       try {
-        await this.#upgraded(facet);
+        await this.#upgraded(facet, running);
         const answer = await fn(facet);
         if (!isUnattached(answer)) return answer;
         if (answer instanceof Response) await answer.body?.cancel().catch(() => {});
@@ -2436,13 +2518,16 @@ export class AppRunner extends DurableObject<Env> {
    * without a wake until it is restored (#trashCall) or purged.
    */
   async alarm() {
+    const live = () => this.#meta()?.deleted === undefined;
     await loggedAlarm("AppRunner", () =>
       this.#schedules.run(
-        this.#running() && this.#meta()?.deleted === undefined
+        this.#running() && live()
           ? async (id, data, info) => {
               await this.#withFacet((facet) => facet.__apposScheduled(id, data, info));
             }
           : undefined,
+        // Moved to Trash while the batch runs: what is left of it waits for the restore.
+        live,
       ),
     );
   }

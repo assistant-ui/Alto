@@ -155,17 +155,31 @@ async function moveFile(f: IndexedFile) {
   if (to !== null && to !== (f.folder ?? "")) await run(() => appos.files.move(f.key, to), `Couldn't move ${f.title}`);
 }
 
-async function deleteFile(f: IndexedFile) {
+type DeleteKind = "trash" | "delete" | "remove";
+/** What Delete does to a file, as the shell decides it: someone else's, or one whose app isn't here, leaves this view only. */
+const deleteKind = (f: IndexedFile): DeleteKind => (f.install || (f.role && f.role !== "owner") ? "remove" : hostOf(f.host)?.trash ? "trash" : "delete");
+
+/**
+ * Deletes a file as the menu said (`kind`). The shell refuses ("changed") when that's no longer what it would do,
+ * say its app was installed in another tab meanwhile: then it asks again, saying what Delete does now.
+ */
+async function deleteFile(f: IndexedFile, kind = deleteKind(f), changed = false) {
   const host = hostOf(f.host);
-  const mine = f.role === "owner" || (!f.role && f.host === "device");
-  if (f.install || (!mine && f.role)) {
-    // Someone else's, or one whose app isn't on this device: it leaves this view only, and stays on its host.
-    return run(() => appos.files.delete(f.key), `Couldn't remove ${f.title}`);
+  const ok =
+    kind === "remove"
+      ? !changed || (await confirmIt(`Remove ${f.title} from Files?`, `It leaves Files on this device and stays on ${host?.label ?? f.hostLabel}.`, "Remove"))
+      : kind === "trash"
+        ? await confirmIt(`Move ${f.title} to Trash?`, `It's deleted for good after 30 days. Until then it's in Trash on ${host?.label ?? f.hostLabel}, and nobody can open it.`, "Move to Trash")
+        : await confirmIt(`Delete ${f.title}?`, f.host === "device" ? "Its data on this device is deleted. This can't be undone." : `It's deleted from ${host?.label ?? f.hostLabel} for everyone who has access. This can't be undone.`, "Delete");
+  if (!ok) return;
+  try {
+    await appos.files.delete(f.key, { expect: kind });
+    say("");
+  } catch (e) {
+    if (e instanceof CloudError && e.code === "changed") return deleteFile(f, e.details.kind as DeleteKind, true);
+    say(`Couldn't ${kind === "remove" ? "remove" : "delete"} ${f.title}: ${why(e)}`);
   }
-  const ok = host?.trash
-    ? await confirmIt(`Move ${f.title} to Trash?`, `It's deleted for good after 30 days. Until then it's in Trash on ${host.label}, and nobody can open it.`, "Move to Trash")
-    : await confirmIt(`Delete ${f.title}?`, f.host === "device" ? "Its data on this device is deleted. This can't be undone." : `It's deleted from ${host?.label ?? f.hostLabel} for everyone who has access. This can't be undone.`, "Delete");
-  if (ok) await run(() => appos.files.delete(f.key), `Couldn't delete ${f.title}`);
+  await load();
 }
 
 /** Copies a file's address; it opens for whoever the file is shared with. Where the clipboard is refused, it shows it. */
@@ -189,7 +203,7 @@ function fileItems(f: IndexedFile): Item[] {
     ...(f.url ? [{ label: "Copy link", run: () => void copyLink(f) }] : []),
     ...(f.openWeb ? [{ label: "Close to the web", run: () => void run(() => appos.files.closeOpenWeb(f.key), `Couldn't close ${f.title}`) }] : []),
     {
-      label: f.role && f.role !== "owner" ? "Remove from Files" : hostOf(f.host)?.trash && !f.install ? "Move to Trash" : f.install ? "Remove from Files" : "Delete…",
+      label: { remove: "Remove from Files", trash: "Move to Trash", delete: "Delete…" }[deleteKind(f)],
       danger: true,
       run: () => void deleteFile(f),
     },

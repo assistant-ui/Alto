@@ -1,10 +1,10 @@
 import { sha256Hex } from "./swbn/digest";
 import { readBundleMeta } from "./bundle-meta";
-import { APPS, db, META, req, store } from "./db";
+import { APPS, committed, db, META, req, store } from "./db";
 import { createSigningKey, deleteKey, hasKey, signBuild } from "./signing";
 import { labelForId, parseDid, type Trust } from "./swbn/identity";
 import { isSigned, isWebBundle, parseSignedBundle } from "./swbn/integrity";
-import { manifestDid, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
+import { manifestDid, type Api, type ConnectionsInfo, type FramePermission, type ManifestInfo } from "./swbn/manifest";
 import { releaseLabel } from "./swbn/release";
 import { verifyBundle, type VerifiedBundle } from "./swbn/verify";
 import type { UpdateEntry, UpdateMode } from "./swbn/updates";
@@ -13,6 +13,7 @@ import { hostedBy } from "./remote";
 import { tabMemo } from "./tab-memo";
 import { readMintDid } from "../../../cloud/mint-did";
 import { appBytes, installFrom, type StoredRanges } from "./hosted";
+import type { RoleName } from "./roles";
 
 /** An installed app, kept in the dashboard's IndexedDB. */
 export interface InstalledApp {
@@ -57,12 +58,16 @@ export interface InstalledApp {
   home?: true;
   /** The signed manifest's appos.permissions: what its frame is delegated (swbn/manifest.ts). */
   permissions?: FramePermission[];
+  /** The signed manifest's appos.apis: the appOS APIs it may use. Undefined for a manifest from before it: all of them. */
+  apis?: Api[];
   /** The signed manifest's appos.network: what its backend may fetch, shown in App info (workers/cloud/egress.ts). */
   network?: "public" | string[];
   /** The signed manifest's appos.embeddable: its pages other apps may show inside theirs (src/lib/embeds.ts). */
   embeddable?: string[];
   /** The signed manifest's appos.connections: what the app uses through appOS (appos-examples/gallery/docs/01-spec/10-connections.md). */
   connections?: ConnectionsInfo;
+  /** The signed manifest's appos.roles: the OS roles it can fill, which Settings offers it for (src/lib/roles.ts). */
+  roles?: RoleName[];
   /** The signed manifest's appos.multiple: the picker picks several files, saved as a workspace (src/lib/picker.ts). */
   multiple?: true;
   /** The signed manifest's appos.extension: shown after its files' names, never part of them. */
@@ -370,7 +375,7 @@ export async function installBundle(bytes: ArrayBuffer, source: AppSource): Prom
     ...manifestFields(ready.manifest),
   };
   Object.assign(app, await (await import("./origins")).newPlacement(app));
-  await req((await store("readwrite")).put(app));
+  await committed((await store("readwrite")).put(app));
   notifyAppsChanged();
   return summarize(app);
 }
@@ -426,29 +431,31 @@ export async function replaceBundle(
       });
     }
   }
-  const app: InstalledApp = {
-    ...existing,
+  const hash = await sha256Hex(ready.bundle);
+  /** The app as this build makes it, over its record `base`: its settings (updates' mode, trust) are the record's. */
+  const of = (base: InstalledApp): InstalledApp => ({
+    ...base,
     // Another id is another app, on another origin (placed below).
-    ...(ready.bundleId !== existing.bundleId ? { runsOn: undefined, trust: undefined } : {}),
+    ...(ready.bundleId !== base.bundleId ? { runsOn: undefined, trust: undefined } : {}),
     key: ready.label,
     bundleId: ready.bundleId,
     signedHere: ready.signedHere,
     provenance:
-      existing.provenance ??
-      (ready.signedNow ? provenanceFor(source ?? existing.source) : undefined),
-    name: ready.meta.name ?? existing.name,
+      base.provenance ??
+      (ready.signedNow ? provenanceFor(source ?? base.source) : undefined),
+    name: ready.meta.name ?? base.name,
     icon: ready.meta.icon,
-    source: source ?? existing.source,
+    source: source ?? base.source,
     size: ready.bundle.byteLength,
     bundle: ready.bundle,
-    hash: await sha256Hex(ready.bundle),
+    hash,
     sandbox: undefined,
     problem: undefined,
     ...manifestFields(ready.manifest),
     // A re-push or a newer install supersedes what updates had found.
-    updates: (existing.updates || followChannel(existing, ready.manifest)) && {
-      ...existing.updates,
-      ...followChannel(existing, ready.manifest),
+    updates: (base.updates || followChannel(base, ready.manifest)) && {
+      ...base.updates,
+      ...followChannel(base, ready.manifest),
       available: undefined,
       pending: undefined,
     },
@@ -458,9 +465,16 @@ export async function replaceBundle(
     bundleHash: undefined,
     followsUrl: undefined,
     manifest: undefined,
-  };
-  if (ready.bundleId !== existing.bundleId) Object.assign(app, await (await import("./origins")).newPlacement(app));
-  await req((await store("readwrite")).put(app));
+  });
+  const placement = ready.bundleId !== existing.bundleId ? await (await import("./origins")).newPlacement(of(existing)) : undefined;
+  // Written over the record as it is now, in one transaction: one removed meanwhile stays removed, one another build
+  // replaced meanwhile keeps that build, and a setting changed meanwhile (updates Off) stays.
+  const s = await store("readwrite");
+  const current = (await req(s.get(id))) as InstalledApp | undefined;
+  if (!current) throw new Error(`${existing.name} was removed while its new build was going in.`);
+  if (current.hash !== existing.hash) throw new Error(`${existing.name} got another build while this one was going in; it keeps that one.`);
+  const app = { ...of(current), ...placement };
+  await committed(s.put(app));
   notifyAppsChanged();
   return summarize(app);
 }
@@ -572,7 +586,7 @@ export async function getApp(id: string): Promise<InstalledApp | undefined> {
 /** What an app record keeps of its build's manifest: every install and update writes these together. */
 export function manifestFields(m: ManifestInfo): Pick<
   InstalledApp,
-  "version" | "build" | "updateUrl" | "channels" | "home" | "multiple" | "extension" | "placement" | "permissions" | "network" | "embeddable" | "connections"
+  "version" | "build" | "updateUrl" | "channels" | "home" | "multiple" | "extension" | "placement" | "permissions" | "apis" | "network" | "embeddable" | "connections" | "roles"
 > {
   return {
     version: m.version,
@@ -584,9 +598,11 @@ export function manifestFields(m: ManifestInfo): Pick<
     extension: m.extension,
     placement: m.placement,
     permissions: m.permissions,
+    apis: m.apis,
     network: m.network,
     embeddable: m.embeddable,
     connections: m.connections,
+    roles: m.roles,
   };
 }
 

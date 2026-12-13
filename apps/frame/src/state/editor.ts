@@ -1,5 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import {
+  changesOnly,
   emptyHistory,
   record,
   redo,
@@ -134,8 +135,9 @@ export class Editor {
       this.set({ ...cleared, selection: existing(this.state.doc, selection) });
       return;
     }
+    const before = this.state.doc;
     this.set({ ...cleared, doc: result.doc, history: record(this.state.history, result.inverse), selection: existing(result.doc, selection) });
-    this.send?.(ops);
+    this.send?.(changesOnly(before, ops));
   }
 
   /**

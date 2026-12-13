@@ -21,7 +21,7 @@
 // hear it back. Hooks come from "react", which this package's build
 // (apps/static-app.vite.ts) and scripts/app-stub.mjs read as tap's react-shim, so a hook inside the resource below runs as tap's.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, type FileEvents } from "appos-statewire/server";
+import { canWrite, statewireFile, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
@@ -101,6 +101,17 @@ function indexOf(slide: unknown, count: number): number {
   return (slide as number) - 1;
 }
 
+/**
+ * `next`, once it reads back as `count` slides: a one-slide command answers a slide number, and the deck has to have
+ * it. A code block left open elsewhere in the deck would take the change into it.
+ */
+function counted(next: string, count: number): string {
+  const got = split(next).length;
+  if (got === count) return next;
+  if (!got) reject("A deck's first slide needs something on it.", "invalid");
+  return reject("A code block in the deck isn't closed (``` or ~~~), so it would take in this change. Close it first (set_slide on its slide), then try again.", "open-fence");
+}
+
 const SlidesHost = resource((file: SlidesFile) => {
   const [state] = useStatewireState<State>(() => file.deck.get());
   const changed = useMcpEvent({
@@ -138,7 +149,7 @@ const SlidesHost = resource((file: SlidesFile) => {
       const i = indexOf(slide, parts.length);
       const md = oneSlide(markdown);
       const body = `${i ? "\n" : ""}${md}${i === parts.length - 1 ? "\n" : "\n\n"}`;
-      return save(this, splice(deck, parts[i]!.from, parts[i]!.to, body));
+      return save(this, counted(splice(deck, parts[i]!.from, parts[i]!.to, body), parts.length));
     },
     addSlide(markdown: string, after?: number) {
       mustWrite(this);
@@ -154,7 +165,7 @@ const SlidesHost = resource((file: SlidesFile) => {
           : at === parts.length
             ? `${deck.trimEnd()}${SEPARATOR}${md}\n`
             : splice(deck, parts[at]!.from, parts[at]!.from, `\n${md}\n\n---\n`);
-      return { ...save(this, next), slide: at + 1 };
+      return { ...save(this, counted(next, parts.length + 1)), slide: at + 1 };
     },
     removeSlide(slide: number) {
       mustWrite(this);
@@ -169,7 +180,7 @@ const SlidesHost = resource((file: SlidesFile) => {
             : i === parts.length - 1
               ? `${deck.slice(0, parts[i - 1]!.to).trimEnd()}\n`
               : splice(deck, parts[i - 1]!.to, parts[i]!.to, "");
-      return save(this, next);
+      return save(this, counted(next, parts.length - 1));
     },
   });
 
@@ -224,4 +235,4 @@ const SlidesHost = resource((file: SlidesFile) => {
  * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const slidesHost = (file: SlidesFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => SlidesHost(file), env);
+export const slidesHost = (file: SlidesFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => SlidesHost(file), env, sql);

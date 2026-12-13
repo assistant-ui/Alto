@@ -127,6 +127,8 @@ export interface Proposal {
   decided?: number;
   /** The version it made: an edit's newest, a proposal's once acknowledged. */
   version?: number;
+  /** A constraint's change, acknowledged: the rule it changed or removed, as it was then (none from before this was kept). */
+  was?: string;
 }
 
 export interface VersionMeta {
@@ -185,8 +187,8 @@ const tidy = (text: string) =>
     .replace(/^\n+/, "")
     .replace(/\n+$/, "")}\n`;
 
-/** The first `# ` heading. */
-export const titleOf = (text: string): string | undefined => /^#[ \t]+(.+?)[ \t#]*$/m.exec(text)?.[1]?.trim() || undefined;
+/** The first `# ` heading; a closing run of #s goes only after a space (`# Build C#` keeps its #). */
+export const titleOf = (text: string): string | undefined => /^#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/m.exec(text)?.[1]?.trim() || undefined;
 
 /** A line that names itself a constraint (a list item too): how constraints were written before they were records. */
 const CONSTRAINT_LINE = /^[ \t]*(?:[-*+][ \t]+)?Constraint:[ \t]+(.*)$/gm;
@@ -356,6 +358,12 @@ export class Store {
     )`);
     this.#kinds();
     this.#records();
+    // Files from before an acknowledged constraint change kept the rule it replaced.
+    try {
+      this.#sql(`SELECT was FROM proposals LIMIT 0`);
+    } catch {
+      this.#sql(`ALTER TABLE proposals ADD COLUMN was TEXT`);
+    }
   }
 
   /**
@@ -585,6 +593,8 @@ export class Store {
     const id = typeof o.blueprint === "string" && o.blueprint.trim() ? o.blueprint.trim().toLowerCase() : idOf(title);
     if (!ID.test(id)) refuse(400, "bad-id", "A blueprint's id is lowercase letters, digits and dashes, up to 40 (harvest, appos-cloud).");
     const bp = this.get(id);
+    // An id made from a new title that another blueprint has (long titles cut at 40, punctuation dropped): never an edit of it.
+    if (bp && !(typeof o.blueprint === "string" && o.blueprint.trim()) && (titleOf(bp.text) ?? bp.title) !== title) refuse(409, "id-taken", `${id} is "${bp.title}", another blueprint. To edit it, name it (blueprint: ${id}); for a new one, give it an id of its own.`);
     if (bp && !bp.text) refuse(409, "removed", `${id} was removed in version ${bp.version}, and its versions stay in its history. A new blueprint takes another id.`);
     if (o.kind !== undefined && o.kind !== null && !(KINDS as readonly unknown[]).includes(o.kind)) refuse(400, "bad-kind", `kind is ${KINDS.join(" or ")}.`);
     const kind = bp?.kind ?? (o.kind as Kind | undefined) ?? refuse(400, "no-kind", `${id} is a new blueprint: say its kind, philosophy (only Simon changes it) or spec (agents edit it).`);
@@ -687,7 +697,7 @@ export class Store {
    * proposal: it takes effect, as the blueprint's next version (merged onto the one there is now, unless they changed
    * the same lines), as the constraint it names, or as the blueprint's removal.
    */
-  acknowledge(id: number, revision: unknown, by: string): { proposal: Proposal; version?: number; constraint?: Constraint } {
+  acknowledge(id: number, revision: unknown, by: string, seen: { current?: unknown; rule?: unknown } = {}): { proposal: Proposal; version?: number; constraint?: Constraint } {
     const now = Date.now();
     const p = this.proposal(id) ?? refuse(404, "not-found", "No such proposal.");
     if (p.edit) {
@@ -701,7 +711,10 @@ export class Store {
     }
     if (p.status !== "pending") refuse(409, "not-pending", p.status === "returned" ? "This one went back to its author: it waits for their answer." : `This proposal is ${p.status} already.`);
     this.#sameRevision(p, revision);
-    const { merged, current } = this.landing(p);
+    const { merged, current, currentText } = this.landing(p);
+    // Read landing on another version (or rule) than there is now: what he saw isn't what it would do.
+    const moved = p.kind === "constraint" ? typeof seen.rule === "string" && seen.rule !== currentText : seen.current !== undefined && seen.current !== null && Number(seen.current) !== current;
+    if (moved) refuse(409, "moved", p.kind === "constraint" ? "The rule it changes changed since you read it: read it again." : `${p.blueprint} is at version ${current} now, newer than the one you read this against: read it again.`);
     if (merged === null)
       refuse(
         409,
@@ -712,6 +725,8 @@ export class Store {
     let done = proposalOf(row!);
     this.#note(id, "owner", by, "acknowledged", undefined, p.revision, now);
     if (p.kind === "constraint") {
+      // The rule it replaces, kept with it: its diff says what changed after the rule is gone.
+      if (p.target !== undefined) done = proposalOf(this.#sql(`UPDATE proposals SET was = ? WHERE id = ? RETURNING *`, this.constraint(p.target)?.text ?? "", id)[0]!);
       const constraint = this.#constrain(p.blueprint, p.target, p.text, now);
       this.#change("acknowledged", done, { title: this.get(p.blueprint)?.title, constraint: constraint?.id ?? p.target, rule: p.text }, now);
       return { proposal: done, ...(constraint && { constraint }) };
@@ -755,7 +770,7 @@ export class Store {
    * A constraint made, changed or removed (`remove`). The owner in person (`owner`): it takes effect at once. An agent:
    * a proposal that waits for him, with a reason.
    */
-  constrain(o: { blueprint: unknown; id?: unknown; text?: unknown; remove?: unknown; reason?: unknown; by: string; via: string; owner: boolean }): { proposal?: Proposal; constraint?: Constraint } {
+  constrain(o: { blueprint: unknown; id?: unknown; text?: unknown; remove?: unknown; was?: unknown; reason?: unknown; by: string; via: string; owner: boolean }): { proposal?: Proposal; constraint?: Constraint } {
     const now = Date.now();
     const blueprint = typeof o.blueprint === "string" ? o.blueprint.trim() : "";
     const bp = (ID.test(blueprint) && this.get(blueprint)) || undefined;
@@ -763,6 +778,8 @@ export class Store {
     const target = o.id === undefined || o.id === null ? undefined : Number(o.id);
     const existing = target === undefined ? undefined : this.constraint(target);
     if (target !== undefined && existing?.blueprint !== blueprint) refuse(404, "no-constraint", `${blueprint} has no constraint ${String(o.id).slice(0, 20)}.`);
+    // `was`: the rule as its changer read it; changed since (another window, an agent's proposal taken), refused.
+    if (typeof o.was === "string" && existing && existing.text !== o.was) refuse(409, "changed", `The constraint changed while you had it open. It reads now: ${existing.text}`);
     const remove = o.remove === true;
     if (remove && target === undefined) refuse(400, "no-constraint", "Name the constraint to remove (id).");
     const text = remove ? "" : ruleOf(o.text);
@@ -783,10 +800,12 @@ export class Store {
    * A blueprint removed: its newest version is empty, it leaves the list, and its versions stay. The owner in person
    * (`owner`): at once, and what was still open on it closes. An agent: a proposal that waits for him, with a reason.
    */
-  remove(id: string, o: { reason?: unknown; by: string; via: string; owner: boolean }): { proposal?: Proposal; version?: number } {
+  remove(id: string, o: { version?: unknown; reason?: unknown; by: string; via: string; owner: boolean }): { proposal?: Proposal; version?: number } {
     const now = Date.now();
     const bp = this.get(id) ?? refuse(404, "not-found", `No blueprint ${id}.`);
     if (!bp.text) refuse(409, "removed", `${id} was removed already, in version ${bp.version}.`);
+    // `version`: the one its remover read; a newer one came in since, refused, so it's looked at first.
+    if (o.version !== undefined && o.version !== null && Number(o.version) !== bp.version) refuse(409, "changed", `Version ${bp.version} came in while you had this open: look at it first.`);
     if (o.owner) {
       const reason = typeof o.reason === "string" && o.reason.trim() ? reasonOf(o.reason) : "Removed";
       const version = this.#version(id, bp.kind, "", { by: o.by, reason }, now);
@@ -993,6 +1012,7 @@ function proposalOf(r: Record<string, unknown>): Proposal {
     updated: Number(r.updated),
     ...(r.decided != null && { decided: Number(r.decided) }),
     ...(r.version != null && { version: Number(r.version) }),
+    ...(r.was != null && { was: String(r.was) }),
   };
 }
 

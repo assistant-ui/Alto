@@ -47,7 +47,7 @@
 // running when it stopped fails at its next claim, and its next start removes that run's folders, sign-in and container
 // (sweep).
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -80,6 +80,8 @@ const SNAPSHOT_MS = 25_000;
 const SNAPSHOT_GAP_MS = 5_000;
 /** A batch of files under the cloud's 1 MB request cap. */
 const BATCH_BYTES = 700 * 1024;
+/** One piece of a trace file, in UTF-8 bytes as JSON: a batch of one stays under the cap. */
+const TRACE_PIECE_BYTES = 600 * 1024;
 /**
  * How long one wait for `queued` holds its stream before the runner claims again anyway: a stream can outlive the
  * file's instance it was opened on (a host replacing it for a new build or a release keeps it running on the old one
@@ -399,7 +401,7 @@ type Traced = Record<string, [number, string, number]>;
 export interface Built {
   files: File[];
   removed: string[];
-  tree: Record<string, [string, number]>;
+  tree: Record<string, [string, number, string?]>;
   commits: Commit[];
   more: number;
   trace: TraceRead[];
@@ -411,7 +413,7 @@ export interface Built {
  */
 export const readBuilt = (dir: string, traceDir: string | undefined, tree: Built["tree"], traced: Traced, final: boolean, start = false) =>
   dockerAsync(
-    ["run", "--rm", "-i", "--network", "none", "--user", "node", "-v", `${dir}:/work`, ...(traceDir ? ["-v", `${traceDir}:/trace:ro`] : []), "-w", "/work", IMAGE, "node", "--input-type=module", "-e", collect, JSON.stringify({ files: LIMITS.files, fileText: LIMITS.fileText, runText: LIMITS.runText, traceText: LIMITS.trace, final, start })],
+    ["run", "--rm", "-i", "--network", "none", "--user", "node", "-v", `${dir}:/work`, ...(traceDir ? ["-v", `${traceDir}:/trace:ro`] : []), "-w", "/work", IMAGE, "node", "--input-type=module", "-e", collect, JSON.stringify({ files: LIMITS.files, fileText: LIMITS.fileText, fileBytes: BATCH_BYTES - 64 * 1024, runText: LIMITS.runText, traceText: LIMITS.trace, final, start })],
     JSON.stringify({ tree, trace: Object.fromEntries(Object.entries(traced).map(([path, [bytes, hash]]) => [path, [bytes, hash]])) }),
   ).then((out) => JSON.parse(out) as Built);
 
@@ -431,7 +433,7 @@ async function sendTrace(file: Pick<Bakeoff, "call">, id: number, reads: TraceRe
     }
     const text = redact(r.text);
     const at = r.from === 0 ? 0 : (traced[r.path]?.[2] ?? 0);
-    for (let i = 0; i < text.length || i === 0; i += LIMITS.traceChunk) parts.push({ path: r.path, at: at + i, text: text.slice(i, i + LIMITS.traceChunk) });
+    for (const [i, piece] of pieces(text)) parts.push({ path: r.path, at: at + i, text: piece });
     ends.set(parts.length - 1, () => void (traced[r.path] = [r.to, r.hash, at + text.length]));
   }
   let sent = 0;
@@ -480,23 +482,42 @@ export function output(file: Pick<Bakeoff, "call">, id: number, redact: (text: s
   return { pending, flush, model: (said: string) => void (model = said) };
 }
 
-/** Sends files that changed in batches under the request cap (`redact` applied to each text), and the paths that went with the first. */
+/**
+ * Sends the paths gone, then the files that changed (`redact` applied to each text), each in batches under the request
+ * cap: the removals first, so a long list of them never pushes a batch of files past it.
+ */
 export async function sendFiles(file: Pick<Bakeoff, "call">, id: number, files: File[], removed: string[], redact: (text: string) => string): Promise<void> {
-  let gone = removed.length ? removed : undefined;
-  const send = async (batch: File[]) => {
-    await file.call("add_files", { id, files: batch, ...(gone && { removed: gone }) });
-    gone = undefined;
-  };
-  await inBatches(files.map((f) => (f.text === undefined ? f : { ...f, text: redact(f.text) })), send);
-  if (gone) await send([]);
+  await inBatches(removed, (batch) => file.call("add_files", { id, files: [], removed: batch }));
+  await inBatches(
+    files.map((f) => (f.text === undefined ? f : { ...f, text: redact(f.text) })),
+    (batch) => file.call("add_files", { id, files: batch }),
+  );
 }
 
-/** Sends `items` in batches of whole items under BATCH_BYTES. */
+/**
+ * `text` cut into pieces of at most LIMITS.traceChunk characters and TRACE_PIECE_BYTES bytes as JSON (what the request
+ * cap counts), never inside a character: each with where it starts. An empty text is one empty piece.
+ */
+function pieces(text: string): [number, string][] {
+  const out: [number, string][] = [];
+  for (let i = 0; i < text.length || i === 0; ) {
+    let end = Math.min(text.length, i + LIMITS.traceChunk);
+    while (end > i + 1 && Buffer.byteLength(JSON.stringify(text.slice(i, end))) > TRACE_PIECE_BYTES) end = i + Math.ceil((end - i) / 2);
+    // Not between the halves of a surrogate pair.
+    if (end < text.length && end > i + 1 && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
+    out.push([i, text.slice(i, end)]);
+    if (end === text.length) break;
+    i = end;
+  }
+  return out;
+}
+
+/** Sends `items` in batches of whole items under BATCH_BYTES, counted as the request does: UTF-8 bytes of JSON. */
 async function inBatches<T>(items: readonly T[], send: (batch: T[]) => Promise<unknown>): Promise<void> {
   let batch: T[] = [];
   let bytes = 0;
   for (const item of items) {
-    const size = JSON.stringify(item).length;
+    const size = Buffer.byteLength(JSON.stringify(item));
     if (batch.length && bytes + size > BATCH_BYTES) {
       await send(batch);
       batch = [];
@@ -590,7 +611,15 @@ async function runOne(file: Bakeoff, run: Run, token: string): Promise<void> {
   const traced: Traced = {};
   let untraced = false;
   const sendBuilt = async (built: Built) => {
-    await sendFiles(file, run.id, built.files, built.removed, redact);
+    try {
+      await sendFiles(file, run.id, built.files, built.removed, redact);
+    } catch (e) {
+      // Some batches may have reached the file: what this send touched is unknown there now (blob id ""), so the next
+      // collect sends each again, or removes it.
+      for (const f of built.files) tree[f.path] = ["", 0];
+      for (const path of built.removed) tree[path] = ["", 0];
+      throw e;
+    }
     tree = built.tree;
     if (untraced) return;
     try {
@@ -775,7 +804,7 @@ async function serve(file: Bakeoff, runner: string, token: string, agents: reado
   let cursor: string | undefined;
   for (;;) {
     try {
-      const { run } = await file.call<{ run: Run | null }>("claim", { runner, agents, kinds: ["build", "convert", "craft"] });
+      const { run } = await file.call<{ run: Run | null }>("claim", { runner, agents, kinds: ["build", "convert", "craft"], ticket: randomUUID() });
       if (run) {
         await (run.craft ? runCraft(file, run, token) : runOne(file, run, token));
         continue;

@@ -20,7 +20,7 @@ import {
 import { apply } from "./apply";
 import { newId } from "./id";
 import { makeNode, nextName } from "./nodes";
-import { childrenOf, isAncestor, isContainer, keysAbove, keysAt, subtree, topLevelIds } from "./tree";
+import { childrenOf, isAncestor, isContainer, keysAbove, keysAt, subtree, topLevelIds, untieOps } from "./tree";
 import type { Doc, Op, Rect, SceneNode, Vec } from "./types";
 
 /** Ids sorted in document order: depth first, bottom to top within each parent. */
@@ -48,6 +48,12 @@ function placementIn(doc: Doc, node: SceneNode, parentId: string | null, world: 
   return { ...positionForCenter(node, center), rotation: normalizeAngle(matrixRotation(local)) };
 }
 
+/** `doc` with the children of `parentIds` untied (untieOps), and the ops that untie them, to go first in the batch. */
+function untied(doc: Doc, parentIds: Iterable<string | null>): { doc: Doc; ops: Op[] } {
+  const ops = [...new Set(parentIds)].flatMap((parentId) => untieOps(doc, parentId));
+  return ops.length ? { doc: apply(doc, ops).doc, ops } : { doc, ops };
+}
+
 /** Deletes the nodes and everything inside them (children before parents). */
 export function deleteOps(doc: Doc, ids: readonly string[]): Op[] {
   return topLevelIds(doc, ids).flatMap((id) =>
@@ -71,7 +77,8 @@ export function moveOps(doc: Doc, ids: readonly string[], dx: number, dy: number
  * Moves nodes into `parentId` keeping their place on screen, inserted at sibling
  * `position` (0 = bottom; default on top). Nodes can't move into themselves.
  */
-export function reparentOps(doc: Doc, ids: readonly string[], parentId: string | null, position?: number): Op[] {
+export function reparentOps(given: Doc, ids: readonly string[], parentId: string | null, position?: number): Op[] {
+  const { doc, ops: untie } = untied(given, [parentId]);
   const parent = parentId === null ? undefined : doc.nodes[parentId];
   if (parentId !== null && (!parent || !isContainer(parent))) return [];
   const moving = sortByOrder(doc, topLevelIds(doc, ids)).filter((id) => id !== parentId && !(parentId && isAncestor(doc, id, parentId)));
@@ -79,18 +86,22 @@ export function reparentOps(doc: Doc, ids: readonly string[], parentId: string |
   const exclude = new Set(moving);
   const siblingCount = childrenOf(doc, parentId).filter((s) => !exclude.has(s.id)).length;
   const keys = keysAt(doc, parentId, position ?? siblingCount, moving.length, exclude);
-  return moving.map((id, i): Op => {
-    const node = doc.nodes[id] as SceneNode;
-    return { type: "set", id, props: { parentId, index: keys[i] as string, ...placementIn(doc, node, parentId) } };
-  });
+  return [
+    ...untie,
+    ...moving.map((id, i): Op => {
+      const node = doc.nodes[id] as SceneNode;
+      return { type: "set", id, props: { parentId, index: keys[i] as string, ...placementIn(doc, node, parentId) } };
+    }),
+  ];
 }
 
 /** Wraps the nodes in a new group in the topmost node's parent. */
-export function groupOps(doc: Doc, ids: readonly string[]): { ops: Op[]; groupId: string } | undefined {
-  const members = sortByOrder(doc, topLevelIds(doc, ids));
-  const topmost = doc.nodes[members.at(-1) ?? ""];
-  if (!topmost) return undefined;
-  const parentId = topmost.parentId;
+export function groupOps(given: Doc, ids: readonly string[]): { ops: Op[]; groupId: string } | undefined {
+  const members = sortByOrder(given, topLevelIds(given, ids));
+  const parentId = given.nodes[members.at(-1) ?? ""]?.parentId;
+  if (parentId === undefined) return undefined;
+  const { doc, ops: untie } = untied(given, [parentId]);
+  const topmost = doc.nodes[members.at(-1) as string] as SceneNode;
   const placed = members.map((id) => {
     const node = doc.nodes[id] as SceneNode;
     return { ...node, ...placementIn(doc, node, parentId) };
@@ -101,7 +112,7 @@ export function groupOps(doc: Doc, ids: readonly string[]): { ops: Op[]; groupId
   const [index] = keysAt(doc, parentId, position, 1, memberSet);
   const group = makeNode("group", { parentId, index: index as string, name: nextName(doc, "group"), ...bounds });
   const keys = keysAbove(null, [], placed.length);
-  const ops: Op[] = [{ type: "create", node: group }];
+  const ops: Op[] = [...untie, { type: "create", node: group }];
   placed.forEach((node, i) => {
     ops.push({
       type: "set",
@@ -122,8 +133,11 @@ export function ungroupOps(doc: Doc, ids: readonly string[]): { ops: Op[]; child
   const childIds: string[] = [];
   let current = doc;
   for (const id of ids) {
-    const group = current.nodes[id];
-    if (group?.type !== "group") continue;
+    if (current.nodes[id]?.type !== "group") continue;
+    const tie = untied(current, [(current.nodes[id] as SceneNode).parentId]);
+    current = tie.doc;
+    ops.push(...tie.ops);
+    const group = current.nodes[id] as SceneNode;
     const children = childrenOf(current, id);
     const position = childrenOf(current, group.parentId).filter((s) => s.index < group.index).length;
     const keys = keysAt(current, group.parentId, position, children.length, new Set([id]));
@@ -141,10 +155,10 @@ export function ungroupOps(doc: Doc, ids: readonly string[]): { ops: Op[]; child
 }
 
 /** Moves each node one step up (forward) or down (backward) among its siblings. */
-export function reorderOps(doc: Doc, ids: readonly string[], direction: "forward" | "backward"): Op[] {
-  const selected = new Set(topLevelIds(doc, ids));
-  const parents = new Set([...selected].map((id) => doc.nodes[id]?.parentId ?? null));
-  const ops: Op[] = [];
+export function reorderOps(given: Doc, ids: readonly string[], direction: "forward" | "backward"): Op[] {
+  const selected = new Set(topLevelIds(given, ids));
+  const parents = new Set([...selected].map((id) => given.nodes[id]?.parentId ?? null));
+  const { doc, ops } = untied(given, parents);
   for (const parentId of parents) {
     const order = [...childrenOf(doc, parentId)];
     if (direction === "forward") {
@@ -229,7 +243,14 @@ export function distributeOps(doc: Doc, ids: readonly string[], axis: "horizonta
 function setBoxOps(doc: Doc, node: SceneNode, box: Rect): Op[] {
   const sx = node.width ? box.width / node.width : 1;
   const sy = node.height ? box.height / node.height : 1;
-  const props: Extract<Op, { type: "set" }> = { type: "set", id: node.id, props: { x: box.x, y: box.y, width: box.width, height: box.height } };
+  // A side that didn't change keeps its value exactly: x + w/2 - w/2 can come back a hair off, and sent, it would undo
+  // someone else's move (changesOnly leaves out only what is exactly the same).
+  const same = (next: number, was: number) => (Math.abs(next - was) < 1e-9 ? was : next);
+  const props: Extract<Op, { type: "set" }> = {
+    type: "set",
+    id: node.id,
+    props: { x: same(box.x, node.x), y: same(box.y, node.y), width: same(box.width, node.width), height: same(box.height, node.height) },
+  };
   if (node.type === "path") {
     const s = (v: Vec): Vec => ({ x: v.x * sx, y: v.y * sy });
     props.props.points = node.points.map((p) => ({ ...s(p), ...(p.in ? { in: s(p.in) } : {}), ...(p.out ? { out: s(p.out) } : {}) }));

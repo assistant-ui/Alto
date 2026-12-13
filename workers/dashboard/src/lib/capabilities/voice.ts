@@ -158,17 +158,22 @@ const device: VoiceProvider = {
         if (!mine()) return;
         heard = true;
         const e = ev as unknown as { resultIndex: number; results: ArrayLike<{ isFinal: boolean } & ArrayLike<{ transcript: string }>> };
+        // The draft is every interim result still in the list, not only those that changed: a change to the second
+        // keeps the first. Finals go out once, when they change.
         let interim = "";
-        for (let i = e.resultIndex; i < e.results.length; i++) {
+        for (let i = 0; i < e.results.length; i++) {
           const r = e.results[i]!;
           const text = r[0]?.transcript.trim() ?? "";
-          if (r.isFinal) {
+          if (!r.isFinal) interim += `${text} `;
+          else if (i >= e.resultIndex) {
             if (text) ctx.emit({ event: "final", text, start: partialStart ?? ctx.now(), end: ctx.now() });
             partialStart = null;
-          } else interim += `${text} `;
+          }
         }
         interim = interim.trim();
+        // A draft withdrawn without a final takes its start with it: the next words start their own line.
         if (interim) partialStart ??= ctx.now();
+        else partialStart = null;
         ctx.emit({ event: "partial", text: interim, start: partialStart ?? ctx.now() });
       });
       rec.addEventListener("error", (ev) => {
@@ -194,6 +199,11 @@ const device: VoiceProvider = {
         if (!mine()) return;
         clearTimeout(watchdog);
         if (finished) return finished();
+        // The next recognizer starts fresh: a draft this one never finalized is gone.
+        if (partialStart !== null) {
+          partialStart = null;
+          ctx.emit({ event: "partial", text: "", start: ctx.now() });
+        }
         if (!retryOnline) {
           quickEnds = !heard && (ctx.now() - began) * 1000 < QUICK_END_MS ? quickEnds + 1 : 0;
           if (quickEnds >= QUICK_ENDS)
@@ -236,6 +246,9 @@ const device: VoiceProvider = {
 const SCRIBE_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 const TOKEN_URL = "https://api.elevenlabs.io/v1/single-use-token/realtime_scribe";
 const SAMPLE_RATE = 16000;
+/** The worklet's chunks are 100 ms; while a socket reconnects, up to 30 s of them wait for the next one. */
+const CHUNK_S = 0.1;
+const MAX_PENDING_CHUNKS = 300;
 
 type ScribeWord = { text: string; start?: number; end?: number; type: string; speaker_id?: string };
 
@@ -266,6 +279,23 @@ const elevenlabs: VoiceProvider = {
     let lastError: string | undefined;
     /** Set while stopping: the final commit's answer arrived. */
     let committed: (() => void) | undefined;
+    // Audio goes to the open socket; between sockets (the first one opening, or a reconnect) it waits, so nothing said
+    // while reconnecting is lost. `pendingSince` is when the oldest waiting chunk was heard.
+    let pending: ArrayBuffer[] = [];
+    let pendingSince: number | null = null;
+    const sendChunk = (socket: WebSocket, data: ArrayBuffer) =>
+      socket.send(JSON.stringify({ message_type: "input_audio_chunk", audio_base_64: toBase64(new Int16Array(data)), commit: false, sample_rate: SAMPLE_RATE }));
+    worklet.port.addEventListener("message", (e: MessageEvent<ArrayBuffer>) => {
+      if (stopped) return;
+      if (ws?.readyState === WebSocket.OPEN && pending.length === 0) return sendChunk(ws, e.data);
+      if (pending.length === 0) pendingSince = ctx.now();
+      pending.push(e.data);
+      if (pending.length > MAX_PENDING_CHUNKS) {
+        pending.shift();
+        pendingSince = (pendingSince ?? ctx.now()) + CHUNK_S;
+      }
+    });
+    worklet.port.start();
 
     const connect = async () => {
       const res = await fetch(TOKEN_URL, { method: "POST", headers: { "xi-api-key": key } });
@@ -284,8 +314,8 @@ const elevenlabs: VoiceProvider = {
         token,
       });
       for (const t of keyterms.slice(0, 50)) params.append("keyterms", t.slice(0, 20));
-      // Scribe's timestamps restart on every socket.
-      const offset = ctx.now();
+      // Scribe's timestamps restart on every socket, from its first audio: the oldest waiting chunk, else what comes next.
+      let offset = ctx.now();
       let partialStart: number | null = null;
       const socket = new WebSocket(`${SCRIBE_URL}?${params}`);
       ws = socket;
@@ -293,14 +323,12 @@ const elevenlabs: VoiceProvider = {
       // (a quota, plan or parameter error) counts as a failure, as one that never opened does.
       let heard = false;
       let openedAt: number | undefined;
-      const send = (e: MessageEvent<ArrayBuffer>) => {
-        if (socket.readyState !== WebSocket.OPEN) return;
-        socket.send(JSON.stringify({ message_type: "input_audio_chunk", audio_base_64: toBase64(new Int16Array(e.data)), commit: false, sample_rate: SAMPLE_RATE }));
-      };
       socket.onopen = () => {
         openedAt = Date.now();
-        worklet.port.addEventListener("message", send);
-        worklet.port.start();
+        offset = pendingSince ?? ctx.now();
+        for (const data of pending) sendChunk(socket, data);
+        pending = [];
+        pendingSince = null;
       };
       socket.onmessage = (e) => {
         const m = JSON.parse(e.data as string) as { message_type: string; text?: string; words?: ScribeWord[]; error?: string };
@@ -338,7 +366,6 @@ const elevenlabs: VoiceProvider = {
         }
       };
       socket.onclose = () => {
-        worklet.port.removeEventListener("message", send);
         if (stopped) return;
         failures = heard || (openedAt !== undefined && Date.now() - openedAt > 30_000) ? 1 : failures + 1;
         if (failures > 3) {
@@ -362,6 +389,17 @@ const elevenlabs: VoiceProvider = {
         stopped = true;
         source.disconnect();
         const s = ws;
+        // A socket still opening gets the audio waiting for it when it opens (onopen), then the commit.
+        if (s?.readyState === WebSocket.CONNECTING) {
+          await within(
+            new Promise<void>((resolve) => {
+              s.addEventListener("open", () => resolve());
+              s.addEventListener("close", () => resolve());
+            }),
+            STOP_WAIT_MS,
+            undefined,
+          );
+        }
         if (s?.readyState === WebSocket.OPEN) {
           s.send(JSON.stringify({ message_type: "input_audio_chunk", audio_base_64: "", commit: true, sample_rate: SAMPLE_RATE }));
           await within(new Promise<void>((resolve) => (committed = resolve)), STOP_WAIT_MS, undefined);

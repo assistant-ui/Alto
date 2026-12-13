@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/connect.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/connect.ts at 0c446355f4bd071e4b0cc58010ad26b697abf11f: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * `board connect` (AUI-487; Simon: "paste a prompt and convert their currently running thread into a board agent"): a
  * coding agent's session that is already running joins the board as it is, with no restart and no plugin. Its owner
@@ -56,8 +56,8 @@ export function durationMs(text: string): number | undefined {
   return n > 0 ? n : undefined;
 }
 
-/** The command a stream goes on with: the same one, which reads on from the position it kept. */
-const streamCommand = (forText: string) => `board stream --for ${forText}`;
+/** The command a stream goes on with: the same one (its board, if it named one), which reads on from the position it kept. */
+const streamCommand = (forText: string, board?: string) => `board stream${board ? ` --board ${board}` : ""} --for ${forText}`;
 
 /**
  * How a session hears the board already, so `board connect` starts nothing: the plugin's (its monitor, or the Codex
@@ -175,10 +175,10 @@ export function listening(harness: string, already?: Hearing, forText = STREAM_F
  * position it saved, which the same command reads on from) and the command that goes on. One JSON line, as the stream's
  * other lines are; `next` is the command, as an event's is.
  */
-export function pausedLine(options: { why: "time" | "stopped" | "failed"; forText: string; at: Record<string, number>; error?: string }): string {
+export function pausedLine(options: { why: "time" | "stopped" | "failed"; forText: string; board?: string; at: Record<string, number>; error?: string }): string {
   const where = Object.entries(options.at).map(([lane, seq]) => `${lane} #${seq}`).join(", ");
   const why = options.why === "time" ? `after ${options.forText}, as it was told` : options.why === "failed" ? `on a failure${options.error ? ` (${options.error.slice(0, 160)})` : ""}` : "when it was stopped";
-  const next = streamCommand(options.forText);
+  const next = streamCommand(options.forText, options.board);
   return JSON.stringify({
     kind: "paused",
     ...(where && { at: options.at }),

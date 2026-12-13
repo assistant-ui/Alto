@@ -11,7 +11,7 @@ export class Frame extends DurableObject {
 
   /** The page's door: /sw, the host's state and commands (any other path is 404). Built on the first request, when env.appos is ready. */
   fetch(request: Request): Promise<Response> {
-    this.#host ??= frameHost(this.#nodes, this.env);
+    this.#host ??= frameHost(this.#nodes, this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 }

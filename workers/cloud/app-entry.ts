@@ -463,7 +463,7 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       modules: { "server.js": { js: code } },
       env: { AI_GATEWAY_API_KEY: APPOS_GATEWAY_KEY, ...secrets.values },
       globalOutbound: this.ctx.exports.Gateway({
-        props: { allow: record.network, app: record.did, user: claims.sub },
+        props: { allow: record.network, app: record.did, user: claims.sub, ...(record.apis ? { apis: record.apis } : {}) },
       }),
       tails: [this.ctx.exports.Tail({ props: { app: record.did } })],
     }));

@@ -164,7 +164,7 @@ function Sessions({ state, worker }: { state: State; worker: LiveWorker }) {
               <td className="hidden py-2.5 pr-3 text-right text-meta tabular-nums text-muted-foreground sm:table-cell" title={`${size(s.stored)} stored, ${s.files} files`}>
                 {size(s.bytes)}
               </td>
-              <td className="py-2.5 text-right text-meta text-muted-foreground">{s.last ? ago(Date.parse(s.last)) : "—"}</td>
+              <td className="py-2.5 text-right text-meta text-muted-foreground">{s.last && Number.isFinite(Date.parse(s.last)) ? ago(Date.parse(s.last)) : "—"}</td>
             </tr>
           ))}
         </tbody>

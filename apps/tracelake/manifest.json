@@ -12,6 +12,7 @@
     }
   ],
   "appos": {
+    "apis": ["files"],
     "did": "did:web:appos.assistant-ui.workers.dev:apps:tracelake",
     "extension": "tracelake",
     "update": "https://appos.assistant-ui.workers.dev/apps/tracelake/updates.json",

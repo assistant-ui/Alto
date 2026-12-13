@@ -96,7 +96,7 @@ export function homeFiles(
     const ref = parseLiveWorkerId(f.id);
     if (!ref || installed.has(f.app.did)) continue;
     const app = { id: "", key: f.app.did, bundleId: f.app.did, name: f.app.name ?? f.name, size: 0, addedAt: 0 } as AppSummary;
-    out.set(f.id, { key: f.id, app, title: f.title || app.name, host: ref.host, liveWorker: f.id, role: f.role, ...(f.home ? { home: true as const } : {}), install: f.app, ...placed(f) });
+    out.set(f.id, { key: f.id, app, title: f.title || app.name, host: ref.host, liveWorker: f.id, role: f.role, ...(f.home ? { home: true as const } : {}), install: f.app, ...hostFacts(f), ...placed(f) });
   }
   for (const g of liveFiles) {
     const app = byId.get(g.app);
@@ -126,11 +126,7 @@ export function homeFiles(
         role: e.role,
         ...(had?.liveFile ? { liveFile: had.liveFile, at: had.at } : {}),
         ...(e.home ? { home: true as const } : {}),
-        ...(typeof e.size === "number" ? { size: e.size } : {}),
-        ...(e.openWeb ? { openWeb: true as const } : {}),
-        ...(typeof e.storage === "number" ? { storage: e.storage } : {}),
-        ...(e.shared ? { shared: true as const } : {}),
-        ...(typeof e.updated === "number" ? { updated: e.updated } : {}),
+        ...hostFacts(e),
         ...placed(n ?? {}),
       });
     }
@@ -140,6 +136,15 @@ export function homeFiles(
   // Removed from Home here, or in the cloud's Trash.
   return [...out.values()].filter((f) => !f.liveWorker || (!inWorkspace.has(f.liveWorker) && !hidden.has(f.liveWorker))).sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
 }
+
+/** What a host says of a file's storage, sharing and changes, whether or not its app is on this device. */
+const hostFacts = (e: LiveWorkerEntry): Pick<HomeFile, "size" | "openWeb" | "storage" | "shared" | "updated"> => ({
+  ...(typeof e.size === "number" ? { size: e.size } : {}),
+  ...(e.openWeb ? { openWeb: true as const } : {}),
+  ...(typeof e.storage === "number" ? { storage: e.storage } : {}),
+  ...(e.shared ? { shared: true as const } : {}),
+  ...(typeof e.updated === "number" ? { updated: e.updated } : {}),
+});
 
 const placed = (f: HostName): Pick<HomeFile, "folder" | "path"> => ({ ...(f.folder ? { folder: f.folder } : {}), ...(f.path ? { path: f.path } : {}) });
 

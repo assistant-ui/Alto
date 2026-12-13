@@ -1,4 +1,4 @@
-import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PublisherUnavailableError, IdentityError, KeysChangedError, labelIn, labelInKeyed, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
+import { asTrust, bundleUrlId, canOpenCached, checkIdentity, PUBLISHER_REQUIRED, PublisherUnavailableError, IdentityError, KeysChangedError, chainOf, labelIn, labelInChain, type Trust, type VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { readFragment, SALT_RE } from "../../dashboard/src/lib/fragment";
 import { browserDidFetch, DID_CORS_HEADER, prefetchDid } from "../../dashboard/src/lib/swbn/did-fetch";
 import { isSigned, isWebBundle } from "../../dashboard/src/lib/swbn/integrity";
@@ -37,7 +37,8 @@ import { bundleBatch, cacheStorageBytes, checkedBundleUrl, DEV_ORIGINS, primeScr
 //                     names the parent (its origin), and frame-policy.ts says whether it may frame apps.
 //   Every parent may send every message below (AUI-856: no trusted shells). Each acts on the parent's own copy only:
 //   an app runs here only when this origin's label is labelIn(its id, the parent's origin), or
-//   labelInKeyed(id, parent's origin, key) with the app's key from the parent's salt in this page's fragment (labelFor).
+//   labelInChain(id, chainOf(parent's origin, key)) with the app's key from the parent's salt in this page's fragment
+//   (labelFor).
 //   parent -> boot    appos:prepare { did }       optional work during the parent's download, no reply or launch
 //   parent -> boot    appos:open { hash, bundleHash?, path? }  (or appos:load { bundle })
 //                     `bundleHash` pins the build (SHA-512 of its .wbn, as its signed list says): the stored head
@@ -174,6 +175,7 @@ function bindingDelta(origin: string, known?: OriginBinding): OriginBinding {
   return {
     ...(known?.parent !== origin ? { parent: origin } : {}),
     ...(key && boundId && known?.bound !== boundId ? { bound: boundId } : {}),
+    ...(boundChain && known?.chain !== boundChain ? { chain: boundChain } : {}),
   };
 }
 
@@ -181,6 +183,7 @@ function appliedBinding(origin: string, known?: OriginBinding): OriginBinding {
   return {
     parent: origin,
     bound: key && boundId ? boundId : known?.bound,
+    chain: key && boundId ? boundChain : known?.chain,
   };
 }
 
@@ -224,7 +227,7 @@ async function navigate(
 ) {
   const delta = bindingDelta(origin, known);
   const writeMeta =
-    delta.parent || delta.bound
+    delta.parent || delta.bound || delta.chain
       ? // The service worker serves this origin's files only for this parent (sw.ts), and its pages stop under others
         // (inject.ts). It has no key: on a salted origin it serves the app this page checked (writeBinding).
         openStore().then((db) => writeBinding(db, delta).finally(() => db.close()))
@@ -366,15 +369,19 @@ const parentOrigin = () => (parent && !("refused" in parent) ? parent.origin : "
 
 /**
  * The label a bundle signed as `id` (or an unsigned one's URL) is checked against here: id's own label, once this
- * origin's is id's for this parent, labelIn(id, parent) or, salted, labelInKeyed(id, parent, key). Every check
+ * origin's is id's for this parent, labelIn(id, parent) or, salted, labelInChain(id, chainOf(parent, key)). Every check
  * after it (signatures, appos.did, keys, release) then runs as anywhere and accepts nothing but `id`.
  */
 async function labelFor(id: string): Promise<string | undefined> {
   if (!id) return label;
   const p = parentOrigin();
-  if (label && key && label === (await labelInKeyed(id, p, key).catch(() => ""))) {
-    boundId = id;
-    return labelIn(id);
+  if (label && key && id.startsWith("did:")) {
+    const chain = await chainOf(p, key);
+    if (label === (await labelInChain(id, chain).catch(() => ""))) {
+      boundId = id;
+      boundChain = chain;
+      return labelIn(id);
+    }
   }
   if (label && label === (await labelIn(id, p).catch(() => ""))) return labelIn(id);
   throw new Error(`${id} doesn't run on this origin for ${p}: a page's copy of an app runs on the origin made for that page${key ? " and its salt" : ""}.`);
@@ -420,6 +427,8 @@ const nextTrust = (identity: VerifiedIdentity, release: Release): Trust => ({ id
 
 /** The app id this origin's label matched with the key, recorded for the service worker as the app opens. */
 let boundId: string | undefined;
+/** On a salted origin, the chain it matched on (labelInChain), recorded for the app's proof (sw.ts PROOF_PATH). */
+let boundChain: string | undefined;
 
 /**
  * Verifies a whole signed .swbn in memory using the unified range/integrity-block path (apposFiles + ByteCache).
@@ -493,7 +502,7 @@ async function loadRange(
     const meta = await readOriginMeta(db);
     const stored = meta.range;
     let ran = meta.ran;
-    let known: OriginBinding = { parent: meta.parent, bound: meta.bound };
+    let known: OriginBinding = { parent: meta.parent, bound: meta.bound, chain: meta.chain };
     // What this origin holds from the same URL, if `previous` (the parent's, when it sent its own) signs it.
     const kept = stored?.url === url && previous ? stored : undefined;
     const reopen = async (why?: unknown) => {
@@ -727,7 +736,7 @@ async function handle(origin: string, message: unknown) {
       const meta = await readOriginMeta(db);
       const stored = meta.range;
       const ran = meta.ran;
-      const known: OriginBinding = { parent: meta.parent, bound: meta.bound };
+      const known: OriginBinding = { parent: meta.parent, bound: meta.bound, chain: meta.chain };
       const previous = trust?.identity;
       // The build the parent runs: `hash` is only the label this origin stored it under, which the app's code can
       // write, so the stored head itself must be this build (keptBuild).
@@ -861,7 +870,7 @@ async function handle(origin: string, message: unknown) {
     db = opened;
     const originMeta = await readOriginMeta(db);
     let ran = originMeta.ran;
-    let known: OriginBinding = { parent: originMeta.parent, bound: originMeta.bound };
+    let known: OriginBinding = { parent: originMeta.parent, bound: originMeta.bound, chain: originMeta.chain };
     const previous = trust?.identity;
     // Verified every time, even when the bytes match what is stored: the
     // DID's keys may have changed. A takeover only applies when the keys

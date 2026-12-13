@@ -1,7 +1,7 @@
 // One design = one appOS live file. A local file's document is one JSON record in this origin's IndexedDB, keyed by the
 // live file's id; every file of the app shares the origin, so the id keeps them apart (as Markdown's store does). A
 // cloud file's document is its LiveWorker's (SharedFile.tsx), and only its viewport is kept here, beside it.
-import { appos } from "@assistant-ui/appos";
+import { appos, CloudError } from "@assistant-ui/appos";
 
 const DB = "frame";
 const STORE = "docs";
@@ -15,26 +15,37 @@ interface DocRecord {
 export interface Storage {
   load(): Promise<string | undefined>;
   save(json: string): Promise<void>;
+  /** Sets only these fields of the saved JSON, leaving the rest as it is there (another tab's edits); `json` when there is none. */
+  patch?(fields: Record<string, unknown>, json: string): Promise<void>;
 }
 
 let dbPromise: Promise<IDBDatabase> | undefined;
+/** The database once open, so a write can start in the same task (a closing frame runs no later one). */
+let opened: IDBDatabase | undefined;
 function db() {
   dbPromise ??= new Promise((resolve, reject) => {
     const open = indexedDB.open(DB, 1);
     open.onupgradeneeded = () => open.result.createObjectStore(STORE, { keyPath: "id" });
-    open.onsuccess = () => resolve(open.result);
+    open.onsuccess = () => resolve((opened = open.result));
     open.onerror = () => reject(open.error);
   });
   return dbPromise;
 }
 
-async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const s = (await db()).transaction(STORE, mode).objectStore(STORE);
+/** Settles once the transaction has committed (or failed): a write that succeeded but didn't commit isn't saved. */
+function run<T>(d: IDBDatabase, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
   return new Promise((resolve, reject) => {
-    const r = fn(s);
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
+    const t = d.transaction(STORE, mode);
+    const r = fn(t.objectStore(STORE));
+    t.oncomplete = () => resolve(r?.result as T);
+    t.onabort = () => reject(t.error ?? new DOMException("The save was aborted.", "AbortError"));
+    // Commit now, not when the task ends: the frame may be gone by then (a tab closed right after an edit).
+    if (r) t.commit?.();
   });
+}
+
+function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T> {
+  return opened ? run(opened, mode, fn) : db().then((d) => run(d, mode, fn));
 }
 
 /** The document of live file `id`, in this origin's IndexedDB. */
@@ -42,6 +53,21 @@ export function fileStorage(id: string): Storage {
   return {
     load: async () => (await tx<DocRecord | undefined>("readonly", (s) => s.get(id)))?.json,
     save: async (json) => void (await tx("readwrite", (s) => s.put({ id, json } satisfies DocRecord))),
+    patch: (fields, json) =>
+      tx<void>("readwrite", (s) => {
+        const r = s.get(id);
+        r.onsuccess = () => {
+          const rec = r.result as DocRecord | undefined;
+          let doc: Record<string, unknown> | undefined;
+          try {
+            doc = rec && (JSON.parse(rec.json) as Record<string, unknown>);
+          } catch {
+            /* unreadable: left as it is */
+            return;
+          }
+          s.put({ id, json: doc ? JSON.stringify({ ...doc, ...fields }) : json } satisfies DocRecord);
+        };
+      }),
   };
 }
 
@@ -64,7 +90,10 @@ export async function currentFile(): Promise<{ id: string; actor?: string }> {
   try {
     const file = await appos.liveFile();
     return { id: file?.id ?? "primary", ...(file?.actor && { actor: file.actor }) };
-  } catch {
-    return { id: "dev" };
+  } catch (e) {
+    if (e instanceof CloudError && e.code === "no-shell") return { id: "dev" };
+    // A lookup that failed inside appOS is asked again; another failure shows, never another file's design.
+    const file = await appos.liveFile();
+    return { id: file?.id ?? "primary", ...(file?.actor && { actor: file.actor }) };
   }
 }

@@ -158,11 +158,18 @@ export function NumberField({
   );
 }
 
-/** A native color picker whose live changes preview and whose final pick commits once. */
+/**
+ * A native color picker whose live changes preview and whose final pick commits once. It stays the same input through a
+ * pick: its preview changes `color`, and an input made anew for it would leave the pick's final change on the old one.
+ */
 export function ColorSwatch({ label, color, onPreview, onCommit }: { label: string; color: string; onPreview: (color: string) => void; onCommit: (color: string) => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const handlers = useRef({ onPreview, onCommit });
   handlers.current = { onPreview, onCommit };
+  // A color from elsewhere (an undo, the hex field, someone else) shows in it.
+  useEffect(() => {
+    if (ref.current && ref.current.value !== color.toLowerCase()) ref.current.value = color;
+  }, [color]);
   useEffect(() => {
     const input = ref.current;
     if (!input) return;
@@ -181,7 +188,6 @@ export function ColorSwatch({ label, color, onPreview, onCommit }: { label: stri
       type="color"
       aria-label={label}
       defaultValue={color}
-      key={color}
       className="size-5 shrink-0 cursor-pointer rounded-sm border border-line bg-transparent p-0 [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
     />
   );

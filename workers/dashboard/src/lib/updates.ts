@@ -44,6 +44,7 @@ import { confirmTrust, hiddenBootFrame } from "./sandbox-frame";
 import { bootTarget } from "./origins";
 import { DEV_ORIGINS } from "./remote-apps";
 import { isSigned, parseSignedBundle } from "./swbn/integrity";
+import { readCapped } from "./swbn/did-fetch";
 import { DEFAULT_CHANNEL, readManifest } from "./swbn/manifest";
 import { compareReleases, releaseLabel, type Release } from "./swbn/release";
 import {
@@ -186,8 +187,17 @@ async function publishedFetch(type: "manifest" | "bundle", url: string): Promise
       .catch(() => undefined);
     throw new UpdateError(detail ?? `The update server answered ${res.status}.`);
   }
-  return new Uint8Array(await res.arrayBuffer());
+  if (type === "bundle") return new Uint8Array(await res.arrayBuffer());
+  // A manifest is small: one whose body stalls after its headers gives up after MANIFEST_BODY_MS and lets go of the
+  // request, as a cross-origin read does (fetchPublished), so it never holds up the other apps' checks behind it.
+  const bytes = await readCapped(res, Number.POSITIVE_INFINITY, MANIFEST_BODY_MS).catch(() => {
+    throw new UpdateError("The update server stopped sending the manifest.");
+  });
+  return bytes!;
 }
+
+/** How long a manifest's body may take on this origin, once its headers came. */
+const MANIFEST_BODY_MS = 10_000;
 
 interface Staged {
   hash: string;
@@ -406,9 +416,11 @@ async function idle(id: string) {
   for (let r = running.get(id); r; r = running.get(id)) await r.catch(() => undefined);
 }
 
-async function recordFailure(id: string, error: unknown): Promise<CheckResult> {
+/** `check`: a feed check's start and its test that its answer is still the latest (checkForUpdate). */
+async function recordFailure(id: string, error: unknown, check?: { started: number; current: (app: InstalledApp) => boolean }): Promise<CheckResult> {
   const text = message(error);
-  await updateApp(id, { updates: { lastError: text, lastCheck: Date.now() } }, { notify: true }).catch(() => {});
+  // A feed check stamps its start, as its success does, so a check that started after it still counts.
+  await updateApp(id, { updates: { lastError: text, lastCheck: check?.started ?? Date.now() } }, { notify: true, when: check?.current }).catch(() => {});
   return { status: "failed", error: text };
 }
 
@@ -420,14 +432,20 @@ export function checkForUpdate(id: string, { manual = false, install = false } =
     const mode = updateMode(app);
     const feed = feedUrl(app);
     if (!feed || (mode === "off" && !manual)) return { status: "skipped" };
+    // Another window shares the app's record and checks on its own: this check's answer is kept only while the app
+    // still follows the feed it read, and no check that started later has answered.
+    const started = Date.now();
+    const current = (a: InstalledApp) => feedUrl(a) === feed && (a.updates?.lastCheck ?? 0) <= started;
     try {
       const url = checkUpdateUrl(feed, DEV_ORIGINS);
       if (typeof url === "string") throw new UpdateError(`The app's update URL is not allowed: ${url}.`);
       const entries = await feedEntries(url.href);
-      await updateApp(id, { updates: { lastCheck: Date.now(), lastError: undefined } });
+      const fresh = await getApp(id);
+      if (!fresh || !current(fresh)) return { status: "skipped" };
+      await updateApp(id, { updates: { lastCheck: started, lastError: undefined } }, { when: current });
       const best = pickUpdate(entries, releaseOf(app));
       if (!best) {
-        await updateApp(id, { updates: { available: undefined } }, { notify: true });
+        await updateApp(id, { updates: { available: undefined } }, { notify: true, when: current });
         return { status: "none" };
       }
       const pending = app.updates?.pending;
@@ -440,12 +458,12 @@ export function checkForUpdate(id: string, { manual = false, install = false } =
       }
       if (install) return await apply(app, best);
       if (mode !== "auto") {
-        await updateApp(id, { updates: { available: best } }, { notify: true });
+        await updateApp(id, { updates: { available: best } }, { notify: true, when: current });
         return { status: "available", version: best.version, build: best.build };
       }
       return await apply(app, best, true);
     } catch (error) {
-      return recordFailure(id, error);
+      return recordFailure(id, error, { started, current });
     }
   });
 }

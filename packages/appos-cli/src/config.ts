@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/config.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/config.ts at 0c446355f4bd071e4b0cc58010ad26b697abf11f: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * What the client keeps on this machine, under `~/.config/board` (`BOARD_CONFIG_DIR` moves it); the appOS CLI's under
  * `~/.config/appos` (`APPOS_CONFIG_DIR`, edition.ts), which its first command copies from `~/.config/board`:
@@ -22,7 +22,7 @@
  *   (listening.ts) and `replay/` (replay.ts): each described where it is read.
  * The appOS CLI keeps its own beside these: `files.json`, `files/` and `setup.json` (its surface.ts, setup.ts).
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { appos } from "./edition.ts";
@@ -88,6 +88,19 @@ export function position(prefix: string, agent: string): number | undefined {
 export function savePosition(prefix: string, agent: string, seq: number): void {
   splitPositions();
   writeJson(positionFile(prefix, agent), seq);
+}
+
+/**
+ * A prefix detached: where each agent read its lane to, and which sessions started with what waited there, are forgotten,
+ * so a board attached later under the same prefix starts at its own head, never at the old board's seq.
+ */
+export function forgetPositions(prefix: string): void {
+  splitPositions();
+  const start = safe(`${prefix}:`);
+  for (const file of existsSync(positionsDir()) ? readdirSync(positionsDir()) : []) if (file.startsWith(start)) rmSync(join(positionsDir(), file), { force: true });
+  const opened = readJson<Record<string, string[]>>(openedFile(), {});
+  const kept = Object.fromEntries(Object.entries(opened).filter(([key]) => !key.startsWith(`${prefix}:`)));
+  if (Object.keys(kept).length !== Object.keys(opened).length) writeJson(openedFile(), kept);
 }
 
 /** `opened.json`: per board and agent, the latest harness sessions whose stream started with what waited on it (stream.ts `open`). */

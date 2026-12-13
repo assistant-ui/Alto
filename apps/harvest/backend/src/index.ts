@@ -147,6 +147,7 @@ export class Harvest extends DurableObject<Env> {
         },
       },
       this.env,
+      this.ctx.storage.sql,
     );
     return this.#host(request);
   }

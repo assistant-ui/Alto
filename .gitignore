@@ -13,3 +13,5 @@ apps/code/linux-source/
 apps/code/public/linux/
 # A wrangler deploy --dry-run bundle (--outdir resolves beside the Worker's wrangler.jsonc, so at any depth).
 cloud-out/
+# An app's server secrets for `appos secrets`: never committed.
+apps/*/.env

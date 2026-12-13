@@ -52,13 +52,54 @@ let state: TabsState = load();
 const listeners = new Set<() => void>();
 
 function save(next: TabsState, notifyTabs = true) {
+  const prev = state;
   state = next;
   try {
-    localStorage.setItem(KEY, JSON.stringify(next));
+    localStorage.setItem(KEY, JSON.stringify(onto(load(), prev, next)));
   } catch {
     // Not persisted; tabs still work for this page.
   }
   if (notifyTabs) for (const l of listeners) l();
+}
+
+/**
+ * What to store: this window's change (`prev` to `next`) made on what is `stored` now. Another window of this browser
+ * keeps its tabs under the same key, and its changes since stay (a tab it opened or closed, a page it went to), so a
+ * reload of either has both. With no other window, `stored` is `prev` and this is `next`.
+ */
+function onto(stored: TabsState, prev: TabsState, next: TabsState): TabsState {
+  const had = new Set(prev.ids);
+  const has = new Set(next.ids);
+  const kept = new Set(stored.ids);
+  const both = (a: string[], b: Set<string>) => a.filter((id) => b.has(id));
+  const moved = both(prev.ids, has).some((id, i) => both(next.ids, had)[i] !== id);
+  // This window moved a tab: its tabs in its order, less those another window closed, then those another window
+  // opened. Otherwise the stored order stays (another window's move): less what this one closed, with what it opened
+  // each after the tab before it here.
+  let ids: string[];
+  if (moved) {
+    ids = [...next.ids.filter((id) => !had.has(id) || kept.has(id)), ...stored.ids.filter((id) => !had.has(id) && !has.has(id))];
+  } else {
+    ids = stored.ids.filter((id) => !had.has(id) || has.has(id));
+    next.ids.forEach((id, i) => {
+      if (had.has(id) || ids.includes(id)) return;
+      const after = next.ids.slice(0, i).reverse().find((b) => ids.includes(b));
+      ids.splice(after === undefined ? 0 : ids.indexOf(after) + 1, 0, id);
+    });
+  }
+  ids = ids.slice(0, MAX_TABS);
+  const field = <T,>(of: (s: TabsState) => Record<string, T>) => {
+    const out: Record<string, T> = { ...of(stored) };
+    for (const k of new Set([...Object.keys(of(prev)), ...Object.keys(of(next))])) {
+      if (of(prev)[k] === of(next)[k]) continue;
+      if (k in of(next)) out[k] = of(next)[k]!;
+      else delete out[k];
+    }
+    const open = new Set(ids);
+    for (const k of Object.keys(out)) if (!open.has(k)) delete out[k];
+    return out;
+  };
+  return { ids, used: field((s) => s.used), paths: field((s) => s.paths) };
 }
 
 function subscribe(fn: () => void) {
@@ -84,8 +125,8 @@ const awakeListeners = new Set<() => void>();
 let visiblePinned = new Set<string>();
 /** Panes currently opening behind the view (`opening.ts`), protected from eviction. */
 let openingPinned = new Set<string>();
-/** Refcount of in-flight background work (`appos:ai`, `appos:voice`, prompts/pickers) per tab id. */
-const awakeHolds = new Map<string, number>();
+/** In-flight background work (`appos:ai`, `appos:voice`, prompts/pickers) per tab id, one token per hold. */
+const awakeHolds = new Map<string, Set<object>>();
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
 function emitAwake() {
@@ -112,7 +153,7 @@ export function isAwake(id: string): boolean {
   return isBuiltinId(id) || awake.has(id);
 }
 
-const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || (awakeHolds.get(id) ?? 0) > 0;
+const isProtected = (id: string) => visiblePinned.has(id) || openingPinned.has(id) || (awakeHolds.get(id)?.size ?? 0) > 0;
 
 function touchUsed(idsToTouch: Iterable<string>, now = Date.now()) {
   let changed = false;
@@ -210,25 +251,48 @@ export function appsInUse(): boolean {
  */
 export function holdAwake(id: string): () => void {
   if (!id || isBuiltinId(id)) return () => {};
-  awakeHolds.set(id, (awakeHolds.get(id) ?? 0) + 1);
+  // A hold from a frame of a tab since closed (and maybe reopened) ends only itself: closing forgets the tab's set.
+  const token = {};
+  const holds = awakeHolds.get(id) ?? new Set<object>();
+  holds.add(token);
+  awakeHolds.set(id, holds);
   const endWork = startWork();
   let released = false;
   return () => {
     if (released) return;
     released = true;
     endWork();
-    const next = (awakeHolds.get(id) ?? 1) - 1;
-    if (next <= 0) awakeHolds.delete(id);
-    else awakeHolds.set(id, next);
-    if (next <= 0) {
+    if (!holds.delete(token)) return;
+    if (!holds.size && awakeHolds.get(id) === holds) awakeHolds.delete(id);
+    if (!holds.size) {
       touchUsed([id]);
       trimAwake();
     }
   };
 }
 
+/**
+ * The holds of a tab closed while its frame still lingers (AppView's LINGER_MS): reopened in time, that same frame is
+ * its pane again, and what it still has in flight holds it awake again (frameKept). Its frame gone, they end with it.
+ */
+const lingeringHolds = new Map<string, Set<object>>();
+
+/** A tab's lingering frame is its pane again: its holds (work still in flight there) keep it awake again. */
+export function frameKept(id: string) {
+  const holds = lingeringHolds.get(id);
+  lingeringHolds.delete(id);
+  if (holds?.size && !awakeHolds.has(id)) awakeHolds.set(id, holds);
+}
+
+/** A tab's lingering frame was removed: its holds never hold a new frame of the tab. */
+export function frameGone(id: string) {
+  lingeringHolds.delete(id);
+}
+
 function forgetTabRuntime(id: string) {
   awake.delete(id);
+  const holds = awakeHolds.get(id);
+  if (holds?.size) lingeringHolds.set(id, holds);
   awakeHolds.delete(id);
   startPaths.delete(id);
   if (infos.delete(id)) {

@@ -3,7 +3,7 @@
 //   { v: 1, k?: the app's key }
 //
 // `k` is the app's key from the page's salt (copyKey in swbn/identity.ts; appOS's is src/lib/origins.ts's): the boot page
-// checks its origin's label is labelInKeyed(the bundle's id, the parent's origin, k). Never the salt itself: the app, on
+// checks its origin's label is labelInChain(the bundle's id, chainOf(the parent's origin, k)). Never the salt itself: the app, on
 // the same origin, can read a boot page's address before the boot page clears it (AUI-874), and the key tells it only
 // how to compute its own label. Later fields (a nonce, a message) fit in the same object.
 //

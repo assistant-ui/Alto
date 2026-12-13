@@ -67,7 +67,7 @@ export interface CallBudget {
   end(micros: number): Promise<void>;
 }
 
-const refusalResponse = (r: Refusal) =>
+export const refusalResponse = (r: Refusal) =>
   Response.json({ error: { message: r.message, type: r.type, code: r.code } }, { status: r.status, headers: { "cache-control": "no-store" } });
 
 /** Answers one request to the gateway protocol. */

@@ -149,7 +149,7 @@ export class Board extends DurableObject {
 
   /** The page's door: /sw, the board's state and commands (any other path is 404). Built on the first request, when env.appos is ready. */
   fetch(request: Request): Promise<Response> {
-    this.#host ??= statewireFile(() => BoardHost(this.#strokes), this.env);
+    this.#host ??= statewireFile(() => BoardHost(this.#strokes), this.env, this.ctx.storage.sql);
     return this.#host(request);
   }
 }

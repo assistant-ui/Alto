@@ -15,9 +15,9 @@ import { currentInstallPrompt, onInstallPrompts } from "./lib/app-install";
 import { currentUrlInstallPrompt, onUrlInstallPrompts } from "./lib/install-question";
 import { currentConnectionPrompt, onConnectionPrompts } from "./lib/connections-account";
 import { currentPick, onPicks } from "./lib/picker";
-import { AppHost, activeAppId } from "./pages/AppView";
+import { AppHost, activeAppId, markOpened } from "./pages/AppView";
 import { withParam } from "./lib/app-url";
-import { abandonOpenings, cancelPreload, hover, openWhenReady, preload, unhover } from "./lib/opening";
+import { abandon, abandonOpenings, cancelPreload, hover, openWhenReady, preload, unhover } from "./lib/opening";
 
 const FilePicker = lazy(() => import("./components/FilePicker").then((m) => ({ default: m.FilePicker })));
 const ShareSheet = lazy(() => import("./components/ShareSheet").then((m) => ({ default: m.ShareSheet })));
@@ -59,6 +59,10 @@ export function Layout() {
   }, []);
   const kept = sideId(windows);
   const side = wide && active && kept && kept !== active && tabs.includes(kept) ? kept : undefined;
+  // The file the side window shows was opened too (a preload behind what shows isn't).
+  useEffect(() => {
+    if (side) markOpened(side);
+  }, [side]);
   // A link that names a side window (?side=<id>) opens its file's tab.
   useEffect(() => {
     const linked = new URLSearchParams(window.location.search).get("side");
@@ -227,6 +231,8 @@ function AppTab({ id, active, reorder }: { id: string; active: boolean; reorder:
   const close = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    // A tab closed as it wakes doesn't come back when its app paints.
+    abandon(id);
     closeTab(id);
     if (active) {
       const next = lastUsedTab(id);

@@ -8,7 +8,7 @@
 //   sig:     over the payload bytes, by a key the DID's document lists now (signedByDid, as for an upload)
 //
 // A `key` beside them (CLIs before Dec 13 send their public key) is not needed and not read.
-// Each upload replaces every secret, and its iat must be newer than the last.
+// Each upload replaces every secret, and its iat must be newer than the last. The cloud keeps them sealed (AppStore.secrets).
 import { fromBase64 } from "../dashboard/src/lib/swbn/keys";
 import { signedByDid } from "./deploy";
 

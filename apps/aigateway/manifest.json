@@ -1,0 +1,17 @@
+{
+  "name": "AI Gateway",
+  "short_name": "AI Gateway",
+  "description": "Your AI provider keys in one place: Anthropic, OpenAI and Google. Make it your AI gateway in appOS Settings, under Roles, and every app's AI calls go through it. Apps never see a key.",
+  "start_url": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
+  "appos": {
+    "did": "did:web:appos.assistant-ui.workers.dev:apps:aigateway",
+    "update": "https://appos.assistant-ui.workers.dev/apps/aigateway/updates.json",
+    "home": true,
+    "apis": ["files"],
+    "actors": { "Gateway": { "main": "backend.js" } },
+    "roles": ["ai-gateway"],
+    "network": ["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"]
+  }
+}

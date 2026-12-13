@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/protocol.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/protocol.ts at 0c446355f4bd071e4b0cc58010ad26b697abf11f: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The parts of the `board` protocol this client reads and writes (the target schema: tasks, steps, agents, events,
  * commands, refusals). Only target-schema shapes: nothing here reads the older card shape.
@@ -107,7 +107,7 @@ export type DocumentResponse = BoardDocument & { viewer: { member: MemberId; rol
 export type LogEntry = { seq: number; at: Time; by: By; type: string; step?: string; via?: string; data: Record<string, unknown> };
 export type MessageForward = { by: MemberId; agent: AgentId; at: Time; text?: string };
 /** `sig`: its author's device signature (signing.ts), as the board handed it over: nothing until trust.ts checks it. */
-export type Message = { id: string; task: string; by: By; at: Time; kind: string; text: string; replyTo?: string; dictated?: true; attachments?: { id: string; name: string; type: string; size: number }[]; forwarded?: MessageForward[]; placed?: { at: Time; agent?: string }; step?: { id: string; title: string }; mode?: MessageMode; redacted?: Time; edited?: Time; sig?: unknown };
+export type Message = { id: string; task: string; by: By; at: Time; kind: string; text: string; replyTo?: string; dictated?: true; attachments?: { id: string; name: string; type: string; size: number }[]; forwarded?: MessageForward[]; placed?: { at: Time; agent?: string }; step?: { id: string; title: string }; mode?: MessageMode; redacted?: Time; edited?: Time; deleted?: Time; sig?: unknown };
 /** A member's device as a board lists it (`GET devices`): what its page registered. Never trusted as it is (trust.ts). */
 export type BoardDevice = { id: string; key: string; name: string; at: Time; pairedAt?: Time };
 /** How a message's author asked to be answered, picked next to Send (absent: Auto, the agent decides). */

@@ -10,7 +10,8 @@
 // its own storage but not its apps' finds its apps' data again. Salt secrecy is privacy only: what keeps an app from another's data is the boot page's parent check.
 //
 // The sandbox opens neither of those old labels any more (AUI-856's cut), nor a salted label from before AUI-874, which
-// hashed the salt itself. An app installed before and not opened since still names one (runsOn missing, 52 characters,
+// hashed the salt itself, nor one from before AUI-917, which hashed the app's id, appOS's origin and its key in one
+// step (labelInSalted now hashes them in two, so the app can prove its origin). An app installed before and not opened since still names one (runsOn missing, 52 characters,
 // or not its labelInSalted now); bootTarget places it on its new origin before it boots, and it starts fresh there:
 // nothing moves. placeApp and onOldLabel are the only readers of old labels. Both go on Jan 12, 2027: an install still
 // on an old label after that is reinstalled.
@@ -64,7 +65,8 @@ async function copyKeyFor(currentSalt: string, did: string): Promise<string> {
 
 /**
  * Whether `app` still names a label that no longer opens: from before AUI-856 (its id's own, or the salted one), or a
- * salted one from before AUI-874 (labelInSalted hashed the salt itself then). Remove on Jan 12, 2027, with placeApp.
+ * salted one from before AUI-874 (labelInSalted hashed the salt itself then) or AUI-917 (in one step). Remove on Jan 12,
+ * 2027, with placeApp.
  */
 async function onOldLabel(app: Placeable): Promise<boolean> {
   if (runsOn(app).length !== COPY_LABEL_CHARS) return true;

@@ -260,6 +260,13 @@ const GRANT_RE = /^[A-Za-z0-9_-]{16}$/;
 // The agent a host's login names (x-appos-agent): the caller is that agent of the user's.
 const AGENT_RE = __AGENT_NAME__;
 const agentOf = (agent) => (typeof agent === "string" && AGENT_RE.test(agent) ? { agent } : {});
+// The OS role a host's call serves, and the app it serves it for (x-appos-serving, "<role> <app>"): the host's own call
+// to the person's holder of that role (workers/cloud/roles.ts), such as their AI gateway app.
+const SERVING_RE = /^([a-z][a-z0-9-]{0,31}) (\S{1,2048})$/;
+const servingOf = (v) => {
+  const m = typeof v === "string" ? apply(REGEXP_EXEC, SERVING_RE, [v]) : null;
+  return m ? { serving: freeze({ role: m[1], app: m[2] }) } : {};
+};
 
 /**
  * Who the platform says sent a request: { user, roles, via?, agent? } from the x-appos-* headers the supervisor set
@@ -287,6 +294,7 @@ function stampOf(headers) {
     roles,
     ...(VIAS.has(via) ? { via } : {}),
     ...agentOf(headers.get("x-appos-agent")),
+    ...servingOf(get("x-appos-serving")),
     ...(grant && matches(GRANT_RE, grant) ? { grant } : {}),
     ...(ticket && matches(TICKET_RE, ticket) ? { ticket } : {}),
   };
@@ -459,6 +467,9 @@ function makeAppos(state) {
      * (a personal host's CLIs sign in as agents). Only the platform sets these, never a request. A request from the open
      * web (a file its owner opened to it) has { roles: [], web: true }: nobody the platform vouches for. A request at a
      * URL this LiveWorker signed (signUrl) has { roles: [], signed: true }: nobody signed in, only the URL's holder.
+     * serving: { role, app } on the host's own call to the person's home file of this app, as the holder of an OS role
+     * (role "ai-gateway") or as a service app (role "service", an action another app's server called): the app it
+     * serves, as the host knows it.
      */
     caller() {
       const c = current();

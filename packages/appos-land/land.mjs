@@ -2,6 +2,7 @@
 // (the Board pins this package from git and runs it from its own scripts/land.mjs). Each repo says what it checks;
 // the rest is the same everywhere:
 //   1. fetch main, and rebase onto it (a conflict stops it, naming the files; the rebase is left for you to finish).
+//      It refuses first a branch with a merge commit (a rebase would flatten it) and a commit subject over 72 characters.
 //      pnpm land --run <agent id> (the builder's): each commit being landed gets a `Run: <id>` trailer (git rebase
 //      --trailer), so a review finding about it reaches the builder that made it. Without it, no trailer.
 //   2. install when the lockfile moved, and check what the branch's commits can break (the repo's `checks`, when it
@@ -25,6 +26,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const TRIES = 5;
+/** The longest commit subject land takes, in characters (Simon, Dec 12: "your PR commit names have gotten out of hand"). */
+const SUBJECT_MAX = 72;
 
 /** A command's exit code and output, from `cwd`; never throws. */
 export function exec(cmd, args, { cwd, env } = {}) {
@@ -37,9 +40,10 @@ export function exec(cmd, args, { cwd, env } = {}) {
 
 /** The files two commits differ in (`to` left out: the working tree). */
 export async function changedFiles(from, to, cwd) {
-  const r = await exec("git", ["diff", "--name-only", "--no-renames", from, ...(to ? [to] : [])], { cwd });
+  // -z: each path as it is, NUL-ended (by default Git quotes a path with non-ASCII bytes or a quote in it).
+  const r = await exec("git", ["diff", "--name-only", "-z", "--no-renames", from, ...(to ? [to] : [])], { cwd });
   if (r.code !== 0) throw new Error(`git diff failed:\n${r.out.trim()}`);
-  return r.stdout.split("\n").filter(Boolean);
+  return r.stdout.split("\0").filter(Boolean);
 }
 
 /** One line, with its time, in the machine's land failure log; never throws. Not under tests. */
@@ -95,13 +99,39 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
   }
 
   /**
+   * What land refuses to rebase, before it does: a merge commit (a rebase flattens it, and drops what its merge changed
+   * beyond the two sides), and a subject over SUBJECT_MAX characters. Each says which commit.
+   */
+  async function refuseUnlandable(main) {
+    const merges = (await git(["rev-list", "--merges", `${main}..HEAD`])).trim();
+    if (merges) {
+      throw new Error(
+        `land: ${merges.split("\n").map((c) => c.slice(0, 8)).join(", ")} ${merges.includes("\n") ? "are merge commits" : "is a merge commit"}; ` +
+          "a rebase onto main would drop what a merge changed itself. Rebase the branch onto main yourself (git rebase origin/main), check the result, then pnpm land again.",
+      );
+    }
+    const long = (await git(["log", "--format=%h %s", `${main}..HEAD`]))
+      .split("\n")
+      .filter(Boolean)
+      .filter((line) => [...line.slice(line.indexOf(" ") + 1)].length > SUBJECT_MAX);
+    if (long.length) {
+      throw new Error(
+        `land: a commit subject is at most ${SUBJECT_MAX} characters; shorten ${long.length === 1 ? "this one" : "these"} (git commit --amend, or git rebase -i for an older one):\n` +
+          long.map((line) => `  ${line} (${[...line.slice(line.indexOf(" ") + 1)].length})`).join("\n"),
+      );
+    }
+  }
+
+  /**
    * Rebases onto origin/main. With a run named, each rebased commit ends with exactly one Run trailer, this run's: one
    * already there (another run's land that stopped after its rebase) is replaced (trailer.Run.ifExists=replace). A
    * conflict stops land with the rebase left in progress.
    */
   async function rebase(onto) {
     step = "rebase";
-    const r = await run("git", ["-c", "trailer.Run.ifExists=replace", "rebase", "-q", ...TRAILER, onto]);
+    // --reapply-cherry-picks: a commit whose change main once had too is applied, not skipped (main may have reverted
+    // it since); one that main still has comes out empty, and is dropped.
+    const r = await run("git", ["-c", "trailer.Run.ifExists=replace", "rebase", "-q", "--reapply-cherry-picks", ...TRAILER, onto]);
     if (r.code === 0) return;
     const conflicted = (await run("git", ["diff", "--name-only", "--diff-filter=U"])).stdout.split("\n").filter(Boolean);
     if (!conflicted.length) throw new Error(`git rebase failed:\n${r.out.trim()}`);
@@ -140,6 +170,9 @@ export async function land({ name, checks, argv = process.argv.slice(2) }) {
     let main = await fetchMain();
     phase("fetch", main.slice(0, 8));
     if ((await git(["rev-list", "--count", `${main}..HEAD`])).trim() === "0") throw new Error("land: nothing to land; HEAD is on main already.");
+    // The builder's to fix, not a failed land: no step for the failure log.
+    step = "";
+    await refuseUnlandable(main);
     await rebase(main);
     phase("rebase", `${(await git(["rev-list", "--count", `${main}..HEAD`])).trim()} commit(s) onto main`);
     await installIfMoved(start, "HEAD");

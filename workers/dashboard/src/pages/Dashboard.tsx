@@ -39,7 +39,7 @@ import {
   type HostName,
   type TrashFile,
 } from "../lib/files";
-import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppWithFiles, separateWorkspace, type LiveFile } from "../lib/live-files";
+import { hiddenLiveWorkers, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, separateWorkspace, type LiveFile } from "../lib/live-files";
 import { OPEN_SHARE, eraseAppData } from "../lib/sandbox";
 import { hover, openWhenReady, press, unhover, unpress } from "../lib/opening";
 import { CLOUD, TRASH_DAYS } from "../lib/live-workers/model";
@@ -298,14 +298,8 @@ export function Dashboard() {
     });
   }
 
-  function confirmRemoveApp(app: AppSummary) {
-    setSheet({
-      kind: "confirm",
-      title: `Remove ${app.name}?`,
-      text: "Its files on this device and their data are deleted. Files on your hosts stay there.",
-      action: "Remove",
-      run: () => removeAppWithFiles(app.id, eraseAppData),
-    });
+  async function confirmRemoveApp(app: AppSummary) {
+    setSheet({ kind: "confirm", ...(await removeAppConfirm(app)), run: () => removeAppWithFiles(app.id, eraseAppData) });
   }
 
   function appMenuItems(app: AppSummary): MenuItem[] {
@@ -315,7 +309,7 @@ export function Dashboard() {
       ...(app.remote
         ? []
         : [{ label: "Download", run: () => void downloadApp(app.id).catch((e: Error) => setError(`Could not save ${app.name}: ${e.message}`)) }]),
-      { separator: true, label: "Remove", danger: true, run: () => confirmRemoveApp(app) },
+      { separator: true, label: "Remove", danger: true, run: () => void confirmRemoveApp(app).catch(fail) },
     ];
   }
 

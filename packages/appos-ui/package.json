@@ -11,6 +11,7 @@
     "./diff": "./src/diff.tsx",
     "./diff-counts": "./src/diff-counts.ts",
     "./find": "./src/find.ts",
+    "./find-again": "./src/find-again.ts",
     "./highlight": "./src/highlight.ts",
     "./markdown": "./src/markdown.tsx",
     "./styles.css": "./src/styles.css",

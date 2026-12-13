@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/inbox.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/inbox.ts at 0c446355f4bd071e4b0cc58010ad26b697abf11f: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A person's own Inbox (apps/board/src/actor/inbox.ts): one actor of class `Inbox` per person, in the Board app beside
  * their boards. What they write goes there first; their agent places each entry on a task of the attached board it
@@ -55,7 +55,10 @@ export function inboxClient(identity: Identity): InboxClient | undefined {
   return entry && new InboxClient(entry, identity);
 }
 
-/** The id the board's copy of an entry has: one per entry, so placing it again posts nothing new. */
+/**
+ * The id the board's copy of an entry has: one per entry, so placing it again posts nothing new. Placed again after a
+ * Move back (its copy deleted), the board puts the copy back under the same id, where it now goes.
+ */
 export const copyId = (entry: Pick<InboxEntry, "id">) => `m_${entry.id}`.slice(0, 80);
 
 /** A source a caller typed, checked here (the Inbox refuses others too). */

@@ -13,7 +13,7 @@ import {
   signIn,
 } from "./cloud";
 import { parseLiveWorkerId, type Role } from "./live-workers/model";
-import { fileAppErrorReport, fileAppPerfReport, reportOpenRefusal } from "./error-filing";
+import { fileAppErrorReport, fileAppPerfReport, noLongerOpens, reportOpenRefusal } from "./error-filing";
 import { getLiveFile, liveFilesOf, peekRemoved, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
 import { newFromDialog, openHomeFile } from "./files";
 import { listOwn, loadOwnFiles, ownAt, recentOwn } from "./app-files";
@@ -29,7 +29,9 @@ import { logFromMessage, markRunning, pushLog } from "./logs";
 import { appForLaunch, holdBuild, updateNow } from "./updates";
 import { appVisible } from "./pwa";
 import { PROVIDER_REFUSALS } from "../../../cloud/connections";
-import { askToConnect, askToRaiseLimit, askToSetUpAi, frameAllowFor, grantsOf, isCapability, isProvider, PROVIDERS, refreshAccountGrants, requestPermission } from "./permissions";
+import { askToConnect, askToRaiseLimit, askToSetUpAi, frameAllowFor, grantsOf, isCapability, isProvider, mayAsk, PROVIDERS, refreshAccountGrants, requestPermission } from "./permissions";
+import { declares, notDeclared, type Api } from "./swbn/manifest";
+import { CapabilityError } from "./capabilities/errors";
 import { ConnectionError, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "./connections-account";
 import { serveAi } from "./capabilities/ai";
 import { identitySummary } from "./swbn/verify";
@@ -104,6 +106,32 @@ function clickedIn(iframe: HTMLIFrameElement): boolean {
   return (activation?.isActive ?? true) && document.activeElement === iframe;
 }
 
+/**
+ * The requests that are an API appos.apis lists (swbn/manifest.ts APIS), by message: refused at once ("not-declared")
+ * for an app whose manifest has appos.apis without it. "ai" and "microphone" are their ports' (appos:ai, appos:voice)
+ * and the permission prompt's (requestPermission).
+ */
+const API_OF: Record<string, Api> = {
+  "appos:files-list": "files",
+  "appos:files-recent": "files",
+  "appos:files-open": "files",
+  "appos:files-new": "files",
+  "appos:files-open-address": "files",
+  "appos:files-all": "files",
+  "appos:files-open-in": "files",
+  "appos:files-do": "files",
+  "appos:files-close-open-web": "files",
+  "appos:new-grain": "files",
+  "appos:open-grain": "files",
+  "appos:share-file": "files",
+  "appos:install": "install",
+};
+
+/** Throws `refuse(message)` when the app's manifest has appos.apis without `api`. */
+function mustDeclare<E extends Error>(app: Pick<InstalledApp, "apis">, api: Api | undefined, refuse: (message: string) => E): void {
+  if (api && !declares(app.apis, api)) throw refuse(notDeclared(api));
+}
+
 const RATE_LIMITED = `Too many requests to appOS at once: at most ${SHELL_ACTIONS_MAX} every ${SHELL_ACTION_WINDOW_MS / 1000} seconds.`;
 
 /** What the appos-client SDK in an app's frame asks its shell. `embed`: the frame is a page another app shows. */
@@ -146,6 +174,7 @@ async function cloudRequest(
   }
   // The newest copy: an update may have replaced the bundle since launch.
   const current = await readCurrent();
+  mustDeclare(current, API_OF[String(msg.type)], (m) => new CloudError("not-declared", m));
   const did = current.bundleId;
   const here = liveFile?.id ?? app.id;
   // Apps from a URL's server have no bundle, so no build and no cloud backend. An app its host serves has both.
@@ -279,16 +308,22 @@ async function cloudRequest(
       // Moves this file to the cloud as a live file: no owner, the link is
       // the key. Already live: its link.
       if (!liveFile) throw new CloudError("no-file", "This app runs no file to share.");
-      const now = await getLiveFile(liveFile.id);
-      if (!now) throw new CloudError("no-file", "This file is gone.");
-      if (now.kind === "cloud") throw new CloudError("bad-request", "Shared live files share with appos.share().");
-      if (now.live) return { url: liveFileUrl(location.origin, now.live.id, now.live.key), created: false };
-      const data = typeof msg.data === "string" ? msg.data : undefined;
-      if (data === undefined) throw new CloudError("bad-request", "share-file needs the file's data as text.");
-      if (byteLength(data) > MAX_FILE_BYTES) throw new CloudError("too-big", `Shared files are capped at ${MAX_FILE_BYTES / 1024} KB.`);
-      const live = await createLiveText(did, data, await appHash(current));
-      await updateLiveFile(now.id, { live });
-      return { url: liveFileUrl(location.origin, live.id, live.key), created: true };
+      const fileId = liveFile.id;
+      // One share of a file at a time, in every window of the shell: a second asks after the first made its cloud
+      // file, and gets that one's link, not a second cloud copy that edits apart from it.
+      const once = <T>(fn: () => Promise<T>): Promise<T> => (navigator.locks ? navigator.locks.request(`appos:share-file:${fileId}`, fn) : fn());
+      return once(async () => {
+        const now = await getLiveFile(fileId);
+        if (!now) throw new CloudError("no-file", "This file is gone.");
+        if (now.kind === "cloud") throw new CloudError("bad-request", "Shared live files share with appos.share().");
+        if (now.live) return { url: liveFileUrl(location.origin, now.live.id, now.live.key), created: false };
+        const data = typeof msg.data === "string" ? msg.data : undefined;
+        if (data === undefined) throw new CloudError("bad-request", "share-file needs the file's data as text.");
+        if (byteLength(data) > MAX_FILE_BYTES) throw new CloudError("too-big", `Shared files are capped at ${MAX_FILE_BYTES / 1024} KB.`);
+        const live = await createLiveText(did, data, await appHash(current));
+        await updateLiveFile(now.id, { live });
+        return { url: liveFileUrl(location.origin, live.id, live.key), created: true };
+      });
     }
     case "appos:sign-in":
       // Only from the signed-out state: a frame can't bounce a signed-in user away.
@@ -483,7 +518,7 @@ function embedShell(app: InstalledApp, hold?: () => () => void): EmbedShell<Inst
       frame.referrerPolicy = "no-referrer";
       frame.title = target.name;
       // Without the clipboard: a shown page can't ask for it, and nothing restarts it.
-      frame.allow = frameAllowFor(target.permissions, { ...grants, clipboard: undefined });
+      frame.allow = frameAllowFor(target.permissions, { ...grants, clipboard: undefined }, target.apis);
       box.append(frame);
       return launch(frame, target, { onError: fail, onAppLoaded: () => loaded(true), onHide: () => loaded(false) }, { startPath: path, liveFile: files[0], embed, hold });
     },
@@ -853,7 +888,8 @@ export function launch(
         : `You're offline. ${app.name} loads from ${host}, and opens offline only once it has run on this device.`;
     }
     pushLog(app.id, { level: "error", text: problem, time: Date.now() });
-    if (persist) void updateApp(app.id, { problem, sandbox: undefined });
+    // App info shows what's kept: for an app that can no longer open, the words the person gets, not the check's.
+    if (persist) void updateApp(app.id, { problem: noLongerOpens(code) ? `${app.name} can no longer open.` : problem, sandbox: undefined });
     onError(problem, code);
     reveal();
   };
@@ -981,7 +1017,10 @@ export function launch(
         }
         capPort((ended) =>
           serveAi(port, a.bundleId, {
-            allowed: () => requestPermission(a, "ai"),
+            allowed: () => {
+              mustDeclare(a, "ai", (m) => new CapabilityError("not-declared", m));
+              return requestPermission(a, "ai");
+            },
             onNotConfigured: () => askToSetUpAi(a),
             onOverLimit: () => askToRaiseLimit(a),
             hold,
@@ -998,7 +1037,18 @@ export function launch(
           port.close();
           break;
         }
-        capPort((ended) => serveVoice(port, a.bundleId, () => requestPermission(a, "microphone"), hold, ended));
+        capPort((ended) =>
+          serveVoice(
+            port,
+            a.bundleId,
+            async () => {
+              mustDeclare(a, "microphone", (m) => new CapabilityError("not-declared", m));
+              return requestPermission(a, "microphone");
+            },
+            hold,
+            ended,
+          ),
+        );
         break;
       }
       case "appos:connections": {
@@ -1076,6 +1126,12 @@ export function launch(
           break;
         }
         const a = await currentApp();
+        // "ai" and "microphone" only for an app that lists them in appos.apis (or has none): a call to one it doesn't
+        // list fails, as the API itself does.
+        if (!mayAsk(a.apis, msg.cap)) {
+          reply({ error: "not-declared", message: notDeclared(msg.cap as Api) });
+          break;
+        }
         // A provider only for an app whose signed manifest declares it, signed in to appOS.
         const noProvider = isProvider(msg.cap) && (!a.connections?.[msg.cap] || a.remote || (await loadAccount()).status !== "signed-in");
         // The clipboard only for an app whose manifest declares it, in a frame appOS can relaunch for it.

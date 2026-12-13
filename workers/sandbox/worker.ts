@@ -5,7 +5,7 @@
 // Once the service worker is installed it answers app paths itself.
 import { handleApi } from "./api";
 import { cachedResponse, type CachedAsset } from "../dashboard/src/lib/cached-asset";
-import { ASSETS_PREFIX, BOOT_HASH_PATH, BOOT_PATH, CLOUD_PREFIX, EMBEDDER_SOURCES, FONTS_PREFIX, SW_PATH, companionApp, companionOrigin } from "./src/config";
+import { ASSETS_PREFIX, AUTH_LABEL, AUTH_PATH, BOOT_HASH_PATH, BOOT_PATH, CLOUD_PREFIX, EMBEDDER_SOURCES, FONTS_PREFIX, SW_PATH, companionApp, companionOrigin, originLabel } from "./src/config";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -78,9 +78,43 @@ async function loadBootHash(env: Env, url: string): Promise<string | undefined> 
   }
 }
 
+/**
+ * appOS's auth proxy's CSP (src/auth-proxy.ts): its own script, framed by any app (https, or a local sandbox's
+ * `<label>.localhost`), framing nothing. It opens the developer's page as a popup, which CSP doesn't govern.
+ */
+const AUTH_CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'unsafe-inline'",
+  "connect-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  `frame-ancestors ${[...EMBEDDER_SOURCES, "http://*.localhost:*"].join(" ")}`,
+].join("; ");
+
+const notFound = () => new Response("Not found.\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+
+/** The auth proxy's origin answers its page and the sandbox's assets, nothing else; no other origin answers its page. */
+async function authProxy(request: Request, env: Env, pathname: string, isAuthOrigin: boolean): Promise<Response | undefined> {
+  if (!isAuthOrigin) return pathname === AUTH_PATH ? notFound() : undefined;
+  if (pathname.startsWith(ASSETS_PREFIX) || pathname.startsWith(FONTS_PREFIX)) return undefined;
+  if (pathname !== AUTH_PATH || (request.method !== "GET" && request.method !== "HEAD")) return notFound();
+  const res = await env.ASSETS.fetch(request);
+  // A browser opening the page again revalidates it: 304 is its answer too.
+  if (!res.ok && res.status !== 304) return notFound();
+  const out = new Response(res.body, res);
+  out.headers.set("Content-Security-Policy", AUTH_CSP);
+  out.headers.set("Cache-Control", "no-cache");
+  out.headers.set("X-Content-Type-Options", "nosniff");
+  out.headers.set("Referrer-Policy", "no-referrer");
+  return out;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const { pathname } = new URL(request.url);
+    const { pathname, hostname } = new URL(request.url);
+    const auth = await authProxy(request, env, pathname, originLabel(hostname) === AUTH_LABEL);
+    if (auth) return auth;
     if (pathname === BOOT_HASH_PATH) {
       return new Response("Not found.\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
     }

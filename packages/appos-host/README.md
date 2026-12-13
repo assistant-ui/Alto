@@ -396,7 +396,11 @@ erases the copy first.
 no longer names the app or your page to anyone without the salt, the app included. appOS runs every app this way. Off
 by default. The salt never reaches the sandbox: the boot page's fragment carries the app's key from it (HMAC-SHA-256 of
 the app's id, keyed by the salt), which the app can read. The key tells the app only how to compute its own label; it
-can't get the salt back, or another app's key. What still tells an app who frames it:
+can't get the salt back, or another app's key. The label is two hashes, `chain = SHA-256(["appos:chain", your origin,
+key])` and the label from `["appos:chained", chain, id]`, so the app can show `{ did, chain }` (the sandbox answers
+`/__appos/proof` with them) and anyone can check it against the app's origin without learning your page: how an app
+proves which app it is when it signs in to its developer's service (appOS's `examples/sign-in`). What still tells an
+app who frames it:
 
 - `location.ancestorOrigins`: Chromium and WebKit list every ancestor's origin, whatever the referrer policy (checked
   in Chromium 156 and WebKit 26 with a salt and `referrerpolicy="no-referrer"`, which appos-host sets on every frame).

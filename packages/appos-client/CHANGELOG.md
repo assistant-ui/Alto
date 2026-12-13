@@ -1,5 +1,47 @@
 # @assistant-ui/appos
 
+## Unreleased
+
+- `appos.files.delete(key, { expect })` (the Files app only): `expect` is what the caller showed the person, `"trash"`,
+  `"delete"` or `"remove"`. When the shell would now do something else (the file's app was installed in another tab
+  while the menu was open, say), it does nothing and rejects with CloudError `"changed"`, whose `details.kind` is what
+  it would do now. Without `expect`, nothing changes.
+- OS roles: one app per person does a job for every other app, picked in appOS Settings under Roles and nowhere
+  else. The first is `ai-gateway`, which serves every app's AI calls. An app declares the roles it can fill in its
+  manifest (`"appos": { "roles": ["ai-gateway"] }`); as shipped, appOS offers only the apps it lists for a role by DID, and
+  any other with developer mode on. The holder's home file gets the host's calls with `env.appos.caller().serving`,
+  `{ role, app }`, naming the app that called. Nothing changes for apps that call AI: `appos.LanguageModel` and the AI
+  SDK in an app's server keep working, served by the person's AI gateway app when they picked one, else by appOS's
+  own. A gateway app's missing setup fails a call with `not-configured`.
+
+## 0.0.32
+
+- `appos()` and `withAppOS` read the app's built server (`appos.server`) for `appos.apis` too: a model call there (the
+  AI SDK's gateway provider, model strings) adds `"ai"`, so a server's AI isn't refused after its next build. A
+  manifest whose `appos.server` module the build doesn't have gets `"ai"`.
+
+## 0.0.31
+
+- `appos()` and `withAppOS` see `appos.files.delete()` as the `"files"` API too: the calls they look for are now every
+  call of `appos.files`, kept in step with it. They look only for calls on `appos.files`, so an app's own `files`
+  object (an IndexedDB store, a Map) no longer counts.
+- An app's server's model calls are refused with code `"not-declared"` when its build's manifest lists `appos.apis`
+  without `"ai"`, before any grant is read.
+
+## 0.0.30
+
+- An app's manifest lists the appOS APIs it may use in `appos.apis`: `"ai"`, `"microphone"`, `"files"` and
+  `"install"`. It is a ceiling, not a grant. In a manifest that has the field, a call to an API it doesn't list fails
+  at once with code `"not-declared"`, naming the entry to add, and appOS asks nothing: `appos.LanguageModel` and
+  `aiCall` without `"ai"`, `appos.voice` without `"microphone"`, `appos.files`, `newLiveFile`, `openLiveFile` and
+  `shareFile` without `"files"`, `appos.install` without `"install"`; `appos.permissions.query()` and `request()` of
+  `"ai"` or `"microphone"` reject the same way. `"files"` and `"install"` are declared, with no prompt; `"ai"` and
+  `"microphone"` are still asked the first time a feature needs them. A manifest without `appos.apis` keeps every API,
+  as before. What `appos.network`, `appos.actors`, `appos.server`, `appos.connections`, `appos.storage`,
+  `appos.openWeb`, `appos.mcp` and `appos.permissions` declare stays theirs.
+- `appos()` (Vite) and `withAppOS` (Next.js) fill the built manifest's `appos.apis` with the APIs the app's code
+  calls, keep what it lists, and say what they added. A manifest without the field gets one.
+
 ## 0.0.29
 
 - `appos.liveWorkers.revoke(id, user)` takes the person's role away again, as before 0.0.28, from the app's page or

@@ -79,7 +79,7 @@ import { cleanPath, DEFAULT_BRANCH, isSubmodule, Repo, type Activity, type Autho
 import { highlight } from "appos-ui/highlight";
 import { filesFromPick, filesFromZip, nameFrom } from "./importer";
 import { CommitsChart, ContributorsList, LanguageBar } from "./insights";
-import { renderMarkdown } from "./markdown";
+import { renderMarkdown, scrollToSection } from "./markdown";
 import { bringIn, MoveFailed } from "./move";
 import { ServerRepo, type GitToken } from "./server";
 import { channel, deleteRepo, getMeta, loadDraft, loadFiles, openFs, putMeta, putMove, saveDraft, takeMove, type RepoMeta } from "./store";
@@ -225,7 +225,11 @@ function openPath(p: string, file: boolean) {
 }
 
 /** A path from a link: a folder or a file, whichever the repository has there. */
-async function openLinked(p: string) {
+/** The section a followed link named, for the Markdown at its path (or its folder's README) to scroll to once shown. */
+let linkedSection: { path: string; section: string } | undefined;
+
+async function openLinked(p: string, section?: string) {
+  linkedSection = section === undefined ? undefined : { path: p, section };
   if (!p) return openPath("", false);
   const rows = await listing(parentDir(p));
   const row = rows.find((r) => r.name === baseName(p));
@@ -286,10 +290,18 @@ async function stage(p: string, data: Uint8Array | null) {
   draftSoon();
 }
 
-async function stageText(p: string, text: string) {
+/**
+ * Stages `text`, typed over `from` (the bytes edited), written as `from` was: a text box gives back LF line endings
+ * and no byte order mark, so a file whose lines all end in CRLF keeps them, and one with a mark keeps it.
+ */
+async function stageText(p: string, text: string, from: Uint8Array) {
+  const was = new TextDecoder().decode(from);
+  const crlf = was.includes("\r\n") && !/(^|[^\r])\n/.test(was);
+  const bom = from[0] === 0xef && from[1] === 0xbb && from[2] === 0xbf;
+  const bytes = enc((bom ? "\uFEFF" : "") + (crlf ? text.replace(/\r?\n/g, "\r\n") : text));
   const base = head && (await isCommitted(p)) ? await repo.read(head, p) : undefined;
-  if (base && asText(base) === text) changes.delete(p);
-  else changes.set(p, enc(text));
+  if (base && base.byteLength === bytes.byteLength && base.every((b, i) => b === bytes[i])) changes.delete(p);
+  else changes.set(p, bytes);
   draftSoon();
 }
 
@@ -982,7 +994,7 @@ async function bytesOf(p: string): Promise<Uint8Array | null | undefined> {
 function markdownHooks(dir: string) {
   return {
     dir,
-    open: (p: string) => void openLinked(p),
+    open: (p: string, section?: string) => void openLinked(p, section),
     async image(p: string) {
       const type = imageType(p);
       const data = type ? await bytesOf(p).catch(() => undefined) : undefined;
@@ -995,7 +1007,14 @@ function markdownHooks(dir: string) {
 function Markdown({ text, p }: { text: string; p: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    ref.current?.replaceChildren(renderMarkdown(text, markdownHooks(parentDir(p))));
+    const doc = ref.current;
+    if (!doc) return;
+    doc.replaceChildren(renderMarkdown(text, markdownHooks(parentDir(p))));
+    const linked = linkedSection;
+    if (linked && (linked.path === p || linked.path === parentDir(p))) {
+      linkedSection = undefined;
+      scrollToSection(doc, linked.section);
+    }
   }, [text, p]);
   return <div ref={ref} className="markdown prose max-w-none px-6 pt-5 pb-7 max-sm:px-4" />;
 }
@@ -1258,7 +1277,8 @@ async function fileBox(p: string, data: Uint8Array | null, st: Status | undefine
   if (text !== undefined && editing) {
     let area: HTMLTextAreaElement | null = null;
     const done = async (value: string) => {
-      await stageText(p, value);
+      // Untouched (a text box reads CRLF as LF): nothing to stage.
+      if (value !== text.replace(/\r\n?/g, "\n")) await stageText(p, value, data);
       editing = false;
       await render();
     };
@@ -1369,7 +1389,8 @@ function NewFile({ dir }: { dir: string }) {
       name.current!.focus();
       return say("Name the file (no .. or .git in the path).");
     }
-    if ((changes.has(p) && changes.get(p) !== null) || (await isCommitted(p))) return say(`${p} is there already.`);
+    // Anything committed there counts, a folder or a submodule (not shown) as much as a file.
+    if ((changes.has(p) && changes.get(p) !== null) || (await committed(parentDir(p))).has(baseName(p))) return say(`${p} is there already.`);
     changes.set(p, enc(text));
     draftSoon();
     await go(() => {

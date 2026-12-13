@@ -1,0 +1,121 @@
+// OS roles in the cloud (workers/dashboard/src/lib/roles.ts): which app holds each of a person's roles (Workspace keeps
+// it), the checks on picking one, and the way a call reaches the holder.
+//
+// A call for a role goes from the calling app to the host (this cloud) to the holder's LiveWorker, the person's home
+// file of the holder app, never through the shell: the host names the caller in Call.serving, from what it knows
+// itself (the app whose server made the call, Gateway's props), and the runner hands it to the holder as
+// env.appos.caller().serving. The shell's own AI calls for an app's page name that app, as they did before roles; the
+// sign-in work's origin proof is what will prove a page's app (the federation notes).
+//
+// AI gateway: with no holder, appOS's built-in gateway serves the call (workers/cloud/ai.ts, the person's key in
+// AiAccount, as before). With one, the host still asks AiAccount whether the person allowed the calling app AI at all
+// (the same grant and prompt), then sends the call to the holder in the gateway's wire protocol, which keeps its own
+// keys and spend.
+import { fail } from "./answers";
+import { readRequestCapped } from "./bodies";
+import { instanceName } from "./routing";
+import { type Call, log } from "./worker";
+import { AI_GATEWAY_PATH, isRole, mayHoldRole, type RoleName, type RolesState } from "../dashboard/src/lib/roles";
+import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
+import { parseDid } from "../dashboard/src/lib/swbn/identity";
+import type { Deployed } from "./deploy";
+
+/** The person's roles, as their Workspace keeps them. */
+export function rolesOf(exports: any, user: string): Promise<RolesState> {
+  return exports.Workspace.getByName(user).roles();
+}
+
+/**
+ * Settings' PUT /roles { role, app } (app null: the built-in one): `app` must be a DID whose newest build in the cloud
+ * declares the role (appos.roles), and one this person may give a role (mayHoldRole: one listed for the role, or
+ * any in developer mode). Answers the roles after, or a refusal.
+ */
+export async function pickHolder(exports: any, user: string, role: unknown, app: unknown): Promise<RolesState | Response> {
+  if (!isRole(role)) return fail("bad-role", "Name a role appOS knows, like ai-gateway.", 400);
+  const workspace = exports.Workspace.getByName(user);
+  if (app === null) return workspace.setRole(role, null);
+  if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID, or null for appOS's own.", 400);
+  const state: RolesState = await workspace.roles();
+  if (!mayHoldRole(role, app, state.devMode)) return fail("not-allowed", "Only apps appOS lists for this role can hold it. Turn on developer mode to pick any app.", 403);
+  const latest: Deployed | null = await exports.AppStore.getByName(app).latest();
+  if (!latest) return fail("not-uploaded", "Open this app in appOS once, signed in, so the cloud has it.", 409);
+  if (!latest.roles?.includes(role)) return fail("not-declared", "This app doesn't say it can fill that role (appos.roles).", 403);
+  return workspace.setRole(role, app);
+}
+
+const NO_FILE = (message: string) =>
+  Response.json({ error: { message, type: "invalid_request_error", code: "no-gateway" } }, { status: 403, headers: { "cache-control": "no-store" } });
+
+/**
+ * Sends one call the host makes for `serving` (an OS role and the app it serves, or a service app's caller:
+ * services.ts) to `user`'s home file of `holder`: POST `path` with `headers` and `body`. The holder's answer comes back
+ * as it is, but for the platform's headers. With no home file: undefined.
+ */
+export async function toHome(
+  exports: any,
+  opts: { user: string; holder: string; serving: Call["serving"] & {}; path: string; headers: Headers; body: Uint8Array; signal?: AbortSignal },
+): Promise<Response | undefined> {
+  const { user, holder } = opts;
+  const home: { className: string; name: string } | null = await exports.AppStore.getByName(holder).homeOf(user);
+  if (!home) return undefined;
+  const call: Call = { app: holder, user, target: { kind: "actor", className: home.className, name: home.name, path: opts.path }, client: {}, serving: opts.serving };
+  const headers = new Headers();
+  for (const [k, v] of opts.headers) if (!k.toLowerCase().startsWith("x-appos-")) headers.set(k, v);
+  headers.set("x-appos-call", JSON.stringify(call));
+  const res: Response = await exports.AppRunner.getByName(instanceName(holder, home)).fetch(
+    new Request(`https://cloud.invalid${opts.path}`, { method: "POST", headers, body: opts.body, signal: opts.signal }),
+  );
+  const out = new Headers();
+  for (const k of ["content-type", "cache-control"]) {
+    const v = res.headers.get(k);
+    if (v !== null) out.set(k, v);
+  }
+  if (!out.has("cache-control")) out.set("cache-control", "no-store");
+  return new Response(res.body, { status: res.status, headers: out });
+}
+
+/**
+ * Sends one call for `role` to the person's holder `holder`, from `caller` (a DID, or an app from a URL by its URL),
+ * to the holder's home file (toHome).
+ */
+export async function toHolder(
+  exports: any,
+  opts: { user: string; role: RoleName; holder: string; caller: string; path: string; headers: Headers; body: Uint8Array; signal?: AbortSignal },
+): Promise<Response> {
+  const { role, caller, ...rest } = opts;
+  return (
+    (await toHome(exports, { ...rest, serving: { role, app: caller } })) ??
+    NO_FILE("Open your AI gateway app once to set it up: it's your AI gateway. Or pick appOS's own in Settings, under Roles.")
+  );
+}
+
+/** A refusal in the gateway's shape (workers/cloud/ai.ts Refusal). */
+type GatewayRefusal = { status: number; type: string; code: string; message: string };
+const refusal = (r: GatewayRefusal) =>
+  Response.json({ error: { message: r.message, type: r.type, code: r.code } }, { status: r.status, headers: { "cache-control": "no-store" } });
+
+/**
+ * One AI call of `caller`'s for `user`, served by their AI gateway app when one holds the role; undefined when none
+ * does, and appOS's built-in gateway serves it. `request`: the call in the gateway's wire protocol (its model and
+ * streaming headers, its JSON body), read here up to MAX_AI_REQUEST. `grant`: the person's AI grant for the caller
+ * (AiAccount), checked first, a refusal in the gateway's shape.
+ */
+export async function aiByRole(
+  exports: any,
+  user: string,
+  caller: string,
+  call: { modelId: string | null; streaming: boolean; body: Uint8Array | Request; signal?: AbortSignal },
+  grant: () => Promise<GatewayRefusal | undefined>,
+): Promise<Response | undefined> {
+  const holder = (await rolesOf(exports, user)).holders["ai-gateway"];
+  if (!holder) return undefined;
+  const refused = await grant();
+  if (refused) return refusal(refused);
+  const body = call.body instanceof Request ? await readRequestCapped(call.body, MAX_AI_REQUEST) : call.body;
+  if (!body) return refusal({ status: 413, type: "invalid_request_error", code: "too-large", message: "The AI request is over 4 MB." });
+  const headers = new Headers({ "content-type": "application/json", "ai-language-model-streaming": String(call.streaming) });
+  if (call.modelId) headers.set("ai-language-model-id", call.modelId);
+  const res = await toHolder(exports, { user, role: "ai-gateway", holder, caller, path: AI_GATEWAY_PATH, headers, body, signal: call.signal });
+  log("ai", { app: parseDid(caller) ? caller : "url-app", status: res.status, model: call.modelId, via: "role", holder });
+  return res;
+}

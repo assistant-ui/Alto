@@ -1,5 +1,15 @@
 # @assistant-ui/appos-host
 
+## 0.0.47
+
+- A salted copy's label is now two hashes, a chain from the page's origin and the app's key, then the app's id on that
+  chain (identity.ts labelInChain), so the app can prove which app it is to a service it signs in to without naming
+  your page: the sandbox answers `/__appos/proof` with `{ did, chain }` on a salted origin. **Salted copies move to new
+  origins and start fresh there: data in a copy from before stays on its old origin.** Copies without a salt don't
+  change.
+- The app's frame gets `allow-popups-to-escape-sandbox` and `allow-storage-access-by-user-activation`, for a
+  developer's sign-in popup and its frame's own cookie.
+
 ## 0.0.46
 
 - The loader marks a host as read whole only when the sandbox couldn't read its URL while this page, online, then read

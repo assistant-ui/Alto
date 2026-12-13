@@ -7,7 +7,7 @@
 //   with appos.liveWorkers.list() when the app opens on a file of its own.
 // - A URL kept with a file on this device: typed into the app, or brought by
 //   a file link (/a/<did>/<name>#d=<base64url of the URL>).
-import { appos, type LiveWorker } from "@assistant-ui/appos";
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { decodeLaunch, normalizeUrl } from "./model";
 
 export interface Source {
@@ -44,7 +44,9 @@ export interface Opened {
 
 /** The source this file shows: its LiveWorker's, a URL it keeps, else the first host source there is. */
 export async function openSource(): Promise<Opened> {
-  const liveFile = await appos.liveFile().catch(() => undefined);
+  // Outside appOS there is no file; a lookup that failed inside it is asked again, and a second failure shows, rather
+  // than this file showing (and keeping its URL as) the primary file's source.
+  const liveFile = await appos.liveFile().catch((e: unknown) => (e instanceof CloudError && e.code === "no-shell" ? undefined : appos.liveFile()));
   const key = keyFor(liveFile && !liveFile.primary ? liveFile.id : undefined);
   const save = (url: string) => {
     try {

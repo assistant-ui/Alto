@@ -20,7 +20,7 @@ import { DEFAULT_LIMIT } from "./ai-spend";
 import { loadAccount } from "./cloud";
 import { signedIn } from "./account-resource";
 import { utcDay, type SpendLimit } from "./ai-spend";
-import { BASE_FRAME_ALLOW, frameAllow, type ConnectionsInfo, type FramePermission } from "./swbn/manifest";
+import { APIS, BASE_FRAME_ALLOW, declares, frameAllow, type Api, type ConnectionsInfo, type FramePermission } from "./swbn/manifest";
 
 /** The SDK's capabilities (appos.permissions): what an app may ask the shell for. */
 export type { Capability } from "@assistant-ui/appos";
@@ -334,10 +334,12 @@ const dismissed = new Set<string>();
  * (the app now declares more than the person saw).
  */
 export function requestPermission(
-  app: { bundleId: string; name: string; icon?: string; key: string; connections?: ConnectionsInfo },
+  app: { bundleId: string; name: string; icon?: string; key: string; connections?: ConnectionsInfo; apis?: Api[] },
   cap: Capability,
   again = false,
 ): Promise<boolean> {
+  // An API the app's manifest doesn't list (appos.apis) is never asked about: the manifest is the ceiling.
+  if (!mayAsk(app.apis, cap)) return Promise.resolve(false);
   const did = app.bundleId;
   const k = `${did} ${cap}`;
   const inflight = pending.get(k);
@@ -362,15 +364,19 @@ export function requestPermission(
   return p;
 }
 
+/** Whether the manifest's appos.apis (undefined: from before it) leaves `cap` to ask about: "ai" and "microphone" are among them. */
+export const mayAsk = (apis: readonly Api[] | undefined, cap: Capability): boolean => !Object.hasOwn(APIS, cap) || declares(apis, cap as Api);
+
 /**
- * The allow attribute for an app's frame: copying and the wake lock (BASE_FRAME_ALLOW), the mic once granted, and what
+ * The allow attribute for an app's frame: copying and the wake lock (BASE_FRAME_ALLOW), the mic once granted (and
+ * listed in appos.apis, for a manifest that has it), and what
  * the app declared (appos.permissions), those appOS asks about (ASKED_FRAME_PERMISSIONS: the clipboard, the local
  * network) only once granted. An iframe reads allow when it navigates, so a grant applies from the app's next launch: a
  * running app is reloaded for it only when it asks (appos.restart()).
  */
-export function frameAllowFor(declared: readonly FramePermission[] | undefined, grants: Grants): string {
+export function frameAllowFor(declared: readonly FramePermission[] | undefined, grants: Grants, apis?: readonly Api[]): string {
   const granted = (cap: Capability) => grants[cap] === "granted";
-  return [...BASE_FRAME_ALLOW, ...(granted("microphone") ? ["microphone"] : []), ...frameAllow(declared, granted)].join("; ");
+  return [...BASE_FRAME_ALLOW, ...(granted("microphone") && mayAsk(apis, "microphone") ? ["microphone"] : []), ...frameAllow(declared, granted)].join("; ");
 }
 
 /** The prompt's answer; called by PermissionPrompts. */

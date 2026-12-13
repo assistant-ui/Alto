@@ -193,6 +193,20 @@ export async function separateWorkspace(id: string, erase: Eraser): Promise<stri
   return ws.actors;
 }
 
+/**
+ * The one confirm before removeAppWithFiles (Home's Remove, an app that can no longer open): its data on this device
+ * always goes, with any files here; files on hosts stay.
+ */
+export async function removeAppConfirm(app: { id: string; name: string }): Promise<{ title: string; text: string; action: string }> {
+  const files = await liveFilesOf(app.id);
+  const here = files.filter((f) => f.kind === "local").length;
+  const text = [
+    here === 0 ? "Its data on this device is deleted." : here === 1 ? "Its file on this device and its data are deleted." : `Its ${here} files on this device and its data are deleted.`,
+    files.length > here ? "Its files on your hosts stay there." : "",
+  ];
+  return { title: `Remove ${app.name}?`, text: text.filter(Boolean).join(" "), action: "Remove" };
+}
+
 /** Removes an app (Apps → Remove): its files on this device, their data and its code. LiveWorkers stay on their hosts. */
 export async function removeAppWithFiles(appId: string, erase: Eraser): Promise<void> {
   const app = (await listApps()).find((a) => a.id === appId);

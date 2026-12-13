@@ -19,7 +19,8 @@ const BREAK = /^---[ \t]*$/;
 /** The code fence open after `line`, given the one open before it (undefined: none): split and titleOf both read code this way. */
 function fenceAfter(fence: string | undefined, line: string): string | undefined {
   const mark = FENCE.exec(line)?.[1];
-  if (!fence) return mark;
+  // A backtick fence's info string has no backtick: ```sum``` on its own line is inline code, as Markdown renders it.
+  if (!fence) return mark && !(mark[0] === "`" && line.slice(line.indexOf(mark) + mark.length).includes("`")) ? mark : undefined;
   return mark && mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length).trim() ? undefined : fence;
 }
 

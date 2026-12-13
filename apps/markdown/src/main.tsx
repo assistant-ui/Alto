@@ -8,6 +8,7 @@
 import "./styles.css";
 import { appos, type LiveText } from "@assistant-ui/appos";
 import { copyText, Button } from "appos-ui";
+import { findAgain } from "appos-ui/find-again";
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { decodeDoc } from "./link";
@@ -15,6 +16,8 @@ import { render, titleOf } from "./render";
 import { channel, currentFileId, loadDoc, saveDoc } from "./store";
 
 const SAVE_MS = 400;
+/** A save this device refused (no space left, say) is tried again this much later, or at once by Save. */
+const RETRY_MS = 5000;
 
 let id = "dev";
 let text = "";
@@ -31,11 +34,19 @@ let live: LiveText | undefined;
 let editor: HTMLTextAreaElement | null = null;
 let picker: HTMLInputElement | null = null;
 
+/**
+ * False while a live file's text isn't known yet (its cloud copy hasn't come; this device's copy shows meanwhile): an
+ * empty-looking document then may not be empty, so Import opens a new one.
+ */
+let known = true;
+
 /** What the page shows. A new object on every change, which redraws it. */
-let view = { text, editing, started, message };
+/** True when appOS didn't say which file this is: the page opens none (and writes none) until it asks again. */
+let failed = false;
+let view = { text, editing, started, message, failed };
 const redraws = new Set<() => void>();
 function redraw() {
-  view = { text, editing, started, message };
+  view = { text, editing, started, message, failed };
   for (const r of redraws) r();
 }
 
@@ -55,12 +66,44 @@ function nameFile() {
   }
 }
 
+/**
+ * Where the selection `start`–`end` in `was` is in `now`. Outside the stretch that changed, it moves with the text
+ * around it; text put in right at its start goes before it, not into it (a caret stays before such text). Inside the
+ * stretch (one save can change lines on both sides of it), it is found again by its text and the text around it, once
+ * in both; else it closes up at the end of the new text there.
+ */
+function moved(was: string, now: string, start: number, end: number): [number, number] {
+  const n = Math.min(was.length, now.length);
+  let from = 0;
+  while (from < n && was[from] === now[from]) from++;
+  let same = 0;
+  while (same < n - from && was[was.length - 1 - same] === now[now.length - 1 - same]) same++;
+  const to = was.length - same;
+  const at = (offset: number, isStart: boolean) =>
+    offset < from || (offset === from && !(isStart && start < end && to === from)) ? offset : offset >= to ? offset + now.length - was.length : undefined;
+  const [a, b] = [at(start, true), at(end, false)];
+  if (a !== undefined && b !== undefined) return [a, b];
+  const found = findAgain(was, now, start, end);
+  if (found !== undefined) return [found, found + end - start];
+  const close = (offset: number | undefined) => offset ?? now.length - same;
+  return [close(a), close(b)];
+}
+
+/** Puts the document's text in the text box, the selection kept on the text it was on. */
+function showInEditor(el: HTMLTextAreaElement) {
+  const was = el.value;
+  if (was === text) return;
+  const { selectionStart, selectionEnd } = el;
+  el.value = text;
+  el.setSelectionRange(...moved(was, text, selectionStart, selectionEnd));
+}
+
 function setEditing(on: boolean) {
   if (editing && !on) void flush();
   editing = on;
   // A text box already showing takes the text (one that opens starts with it, focused: editorRef).
   if (on && editor) {
-    if (editor.value !== text) editor.value = text;
+    showInEditor(editor);
     editor.focus();
   }
   redraw();
@@ -70,10 +113,14 @@ async function flush() {
   if (!saveTimer) return;
   clearTimeout(saveTimer);
   saveTimer = undefined;
-  await saveDoc(id, text);
+  let stored = true;
+  await saveDoc(id, text).catch(() => (stored = false));
   live?.save(text);
   nameFile();
-  say("Saved");
+  if (stored) return say("Saved");
+  // Still to be saved: it says so until a save goes through, and Save (or the next try) writes it again.
+  saveTimer ??= setTimeout(() => void flush(), RETRY_MS);
+  say("Couldn't save on this device. Trying again…", 0);
 }
 
 /** Someone else changed the live file: show their text, unless we're mid-edit (ours wins then). */
@@ -82,11 +129,7 @@ function applyRemote(incoming: string) {
   text = incoming;
   void saveDoc(id, text);
   nameFile();
-  if (editing && editor) {
-    const { selectionStart, selectionEnd } = editor;
-    editor.value = text;
-    editor.setSelectionRange(Math.min(selectionStart, text.length), Math.min(selectionEnd, text.length));
-  }
+  if (editing && editor) showInEditor(editor);
   redraw();
 }
 
@@ -107,7 +150,12 @@ function typed(value: string) {
 
 /** Puts `incoming` here when this document is empty, else in a new file. */
 async function place(incoming: string) {
-  if (!text.trim()) {
+  // Not before the document is read: until then, empty here doesn't mean empty.
+  const read = await ready.then(
+    () => true,
+    () => false,
+  );
+  if (read && known && !text.trim()) {
     text = incoming;
     await saveDoc(id, text);
     live?.save(text);
@@ -149,6 +197,8 @@ async function copyLink() {
         attach(file);
         await file.loaded();
       }
+      // This document open in another window joins the live file too, or what it saves stays on this device only.
+      channel.postMessage({ type: "shared", id });
     }
   } catch (e) {
     return say(e instanceof Error && e.message ? e.message : "Couldn't share this document.", 4000);
@@ -183,6 +233,7 @@ addEventListener("pagehide", () => void flush());
 
 // A file made by Import in another tab, or this file saved elsewhere.
 channel.addEventListener("message", (e: MessageEvent<{ type: string; id: string }>) => {
+  if (e.data?.type === "shared" && e.data.id === id && !live) return void join();
   if (e.data?.type !== "saved" || e.data.id !== id || saveTimer) return;
   // A live file hears changes from the cloud instead.
   if (live) return;
@@ -195,6 +246,16 @@ channel.addEventListener("message", (e: MessageEvent<{ type: string; id: string 
     setEditing(keepEditing);
   });
 });
+
+/** Another window shared this document: this one edits the live file from now on, as one opened after would. */
+async function join() {
+  const file = await appos.liveText().catch(() => undefined);
+  if (!file) return;
+  if (live) return file.close();
+  attach(file);
+  // Typing not yet saved goes to the live file with its save; else the live file's text shows.
+  applyRemote(await file.loaded());
+}
 
 async function start() {
   id = await currentFileId();
@@ -210,7 +271,11 @@ async function start() {
       await saveDoc(id, text);
     } else {
       // Slow or offline: show what this device has, and take the cloud's text when it comes.
-      void file.loaded().then((t) => applyRemote(t));
+      known = false;
+      void file.loaded().then((t) => {
+        known = true;
+        applyRemote(t);
+      });
     }
   } else if (rec) text = rec.text;
   else {
@@ -271,6 +336,14 @@ function Markdown() {
         />
       </header>
       <main className="flex min-h-0 flex-1 flex-col overflow-auto">
+        {v.failed && (
+          <div role="alert" className="mx-auto flex max-w-md flex-col items-center gap-3 px-4 py-10 text-center">
+            <p>This document can't be opened right now. Nothing in it was changed.</p>
+            <Button size="sm" onClick={() => location.reload()}>
+              Try again
+            </Button>
+          </div>
+        )}
         {v.started &&
           (v.editing ? (
             <textarea
@@ -292,4 +365,9 @@ function Markdown() {
 }
 
 createRoot(document.getElementById("root")!).render(<Markdown />);
-void start();
+const ready = start();
+ready.catch((e: unknown) => {
+  console.error("[markdown] couldn't open the document:", e);
+  failed = true;
+  redraw();
+});

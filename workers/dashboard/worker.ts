@@ -35,6 +35,7 @@ import { parseResourcePath } from "../cloud/oauth";
 import { OAUTH_FRONT, ipKey } from "../cloud/oauth-routes";
 import { MEMBERS_ONLY } from "../cloud/auth";
 import { atprotoClientMetadata } from "../cloud/atproto-client";
+import { connectorPage } from "./connector-pages";
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -812,6 +813,9 @@ export default {
 
 async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   const { pathname } = new URL(request.url);
+  // The Google Calendar connector's developer site (connector-pages.ts): its own headers, no session, no shell.
+  const developer = connectorPage(pathname, request.method);
+  if (developer) return developer;
   let res: Response;
   // An answer app code wrote (a file's address, an app backend, a file, a hook, a CLI call), or the cloud's refusal of
   // one: never the shell's page. A browser that sends no Sec-Fetch-Site passes the routes' browser checks.

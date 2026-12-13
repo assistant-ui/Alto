@@ -214,6 +214,8 @@ export class Host extends DurableObject<Env> {
   }
 
   async #upload(request: Request, scope: RepoScope, traceId: string, name: string, caller: Caller): Promise<Response> {
+    // When the upload began, before anything it waits on: a retraction after this refuses it (putTrace).
+    const began = new Date();
     const ref = parseSessionName(name);
     if (!ref) return error(400, `session name must be <${AGENTS.join("|")}>-<id>.jsonl`);
     if (!isTraceId(traceId)) return error(400, "id must be a 16-hex trace id");
@@ -224,7 +226,7 @@ export class Host extends DurableObject<Env> {
     const upload = parseTraceUpload(JSON.parse(text));
     if (!upload || upload.agent !== ref.agent) return error(400, "body must be a trace: agent, committedAt, turns, sourcemap, title? and model?");
     try {
-      const stored = await putTrace(this.#bucket, scope, traceId, { ...ref, name }, upload, await this.#uploader(caller.user), new Date());
+      const stored = await putTrace(this.#bucket, scope, traceId, { ...ref, name }, upload, await this.#uploader(caller.user), began);
       return json({ name, traceId, ...stored });
     } catch (e) {
       if (e instanceof OwnershipError) return error(403, e.message);

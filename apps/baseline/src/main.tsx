@@ -5,7 +5,7 @@ import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, Input } from "appos-ui";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import type { Commands, State } from "../backend/src/host";
@@ -27,9 +27,16 @@ function Notes({ worker }: { worker: LiveWorker }) {
     }
   }
 
+  /** The note on its way: pressing Add again meanwhile doesn't add it twice. */
+  const adding = useRef(false);
+
   function add(e: FormEvent) {
     e.preventDefault();
-    if (text.trim()) void run(() => commands.add(text).then(() => setText("")));
+    const sent = text;
+    if (!sent.trim() || adding.current) return;
+    adding.current = true;
+    // Once added, the box empties, unless something new was typed in it meanwhile.
+    void run(() => commands.add(sent).then(() => setText((now) => (now === sent ? "" : now)))).finally(() => (adding.current = false));
   }
 
   return (

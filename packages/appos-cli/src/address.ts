@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/address.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/address.ts at 0c446355f4bd071e4b0cc58010ad26b697abf11f: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * A board by its file's address (AUI-432). appOS gives every file one: its owner's handle, its folders and its name on
  * the host's origin, `https://appos.assistant-ui.workers.dev/simon/Work/Team.board` (the extension is optional; appOS
@@ -20,11 +20,12 @@ export { BOARD_APP };
 export const NO_BOARD_THERE = "No board at that address you can open.";
 
 /**
- * The address in a board URL: a path of a handle and a name at least, outside the host's /api/ (a CLI URL is under it)
- * and the page's own /a/ (pageCliUrl; "a" is never a handle, which has 2 to 32 characters).
+ * The address in a board URL: a path of a handle and a name at least, outside the host's /api/ (a CLI URL is under it,
+ * or under a base path: `/base/api/cloud/cli/…`) and the page's own /a/ (pageCliUrl; "a" is never a handle, which has
+ * 2 to 32 characters). A folder named api further in is the file's own: `/simon/Work/api/Plan`.
  */
 export function addressOf(url: URL): string | undefined {
-  if (url.pathname.includes("/api/") || pageOf(url)) return undefined;
+  if (url.pathname.startsWith("/api/") || /\/api\/(cloud\/cli|board)(\/|$)/.test(url.pathname) || pageOf(url)) return undefined;
   return url.pathname.split("/").filter(Boolean).length >= 2 ? url.pathname : undefined;
 }
 

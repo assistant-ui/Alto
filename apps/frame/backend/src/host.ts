@@ -12,7 +12,7 @@
 // and checks it with the same schema and tree rules a saved file gets. A batch that fails any check is refused whole,
 // with nothing written.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile } from "appos-statewire/server";
+import { canWrite, statewireFile, type Sql as FileSql } from "appos-statewire/server";
 import { apply, emptyDoc, parseNode, parseOps, transact, treeError, type Op, type SceneNode, type Vec } from "frame/model";
 import { StatewireReject, useStatewireCommands, useStatewireState } from "statewire/host";
 
@@ -148,4 +148,4 @@ const FrameHost = resource((nodes: Store) => {
  * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw.
  * Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const frameHost = (nodes: Store, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(nodes), env);
+export const frameHost = (nodes: Store, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => FrameHost(nodes), env, sql);

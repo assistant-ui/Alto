@@ -1,5 +1,5 @@
 import { setFileAddress, tabAt } from "../lib/file-addresses";
-import { fileShellError, reportOpenRefusal } from "../lib/error-filing";
+import { fileShellError, noLongerOpens, reportOpenRefusal } from "../lib/error-filing";
 import { errorMessage } from "../lib/error-reports";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
@@ -13,7 +13,7 @@ import {
   type InstalledApp,
   type VerifiedSummary,
 } from "../lib/apps";
-import { launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
+import { eraseAppData, launch, launchLinks, sandboxOrigin, type AccessProblem, type OpenTiming } from "../lib/sandbox";
 import { primeSalt, runsOn } from "../lib/origins";
 import { APPS, db, LIVE_FILES, META } from "../lib/db";
 import { loadAccount, ownCloudTree, signIn, useAccount, type Account } from "../lib/cloud";
@@ -22,6 +22,8 @@ import {
   closeTab,
   getTabInfo,
   getTabPath,
+  frameGone,
+  frameKept,
   holdAwake,
   isAwake,
   openTab,
@@ -40,13 +42,15 @@ import { can } from "../lib/wm";
 import { appForOpen } from "../lib/updates";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
-import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, updateLiveFile, type LiveFile } from "../lib/live-files";
+import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
+import { loadRoles } from "../lib/roles-account";
 import { isBuiltinId, isStartId, isStoreId } from "../lib/tab-ids";
 import { forgetAiNotNow, frameAllowFor, grantsOf, onPermissionsChanged, requestPermission, type Grants } from "../lib/permissions";
 import { appPathIn, appUrl, cleanAppPath } from "../lib/app-url";
 import { ErrorBoundary, errorText } from "../components/ErrorBoundary";
 import { StartPane } from "../start/StartPane";
 import { StorePane } from "../store/StorePane";
+import { ConfirmDialog } from "../components/HomeSheets";
 
 /** Reads a live file, its installed app, permissions and salt in one readonly IndexedDB transaction. */
 async function readPaneRecord(id: string): Promise<{
@@ -105,14 +109,18 @@ export function AppRoute({ tab }: { tab?: string } = {}) {
     openTab(id);
     // Its pane, if it opened behind what showed (src/lib/opening.ts), is the tab's now.
     opened(id);
-    // Built-in tabs (the App Store, start pages) are not live files.
-    if (isBuiltinId(id)) return;
-    void getLiveFile(id).then((g) => {
-      // Selecting its tab uses it too: opening the app comes back to it.
-      if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
-    });
+    markOpened(id);
   }, [id]);
   return null;
+}
+
+/** File `id` showed (its tab selected, or beside in the side window): Home's recent files and opening its app come back to it. */
+export function markOpened(id: string) {
+  // Built-in tabs (the App Store, start pages) are not live files.
+  if (isBuiltinId(id)) return;
+  void getLiveFile(id).then((g) => {
+    if (g) void updateLiveFile(g.id, { openedAt: Date.now() });
+  });
 }
 
 /** The id of the app tab the route points at, if any: /apps/<id>, then the page its app is on (src/lib/app-url.ts). */
@@ -148,6 +156,9 @@ function tabInfoOf(
       .join("\n"),
   };
 }
+
+/** How long a closed or sleeping tab's frame lives on, hidden, before it is removed (AppHost). */
+const LINGER_MS = 1200;
 
 /**
  * Open tabs' panes. Only active, side-window, built-in, and recently used
@@ -213,9 +224,29 @@ export function AppHost({ side }: { side?: string }) {
   }
   for (const id of rawOpenings) wanted.add(id);
   const orderRef = useRef<string[]>([]);
-  const mounted = orderRef.current.filter((id) => wanted.has(id));
+  // A pane that goes (its tab closed or put to sleep) stays mounted, hidden, for LINGER_MS: the app's own autosave
+  // (Markdown's, Frame's, half a second after the last edit) runs and commits while its frame is alive. Some browsers
+  // (WebKit) drop a write the page starts as its frame is removed.
+  const lingering = useRef(new Map<string, number>());
+  const [, wake] = useState(0);
+  const now = Date.now();
+  for (const id of orderRef.current) if (!wanted.has(id) && !lingering.current.has(id)) lingering.current.set(id, now + LINGER_MS);
+  for (const [id, until] of lingering.current) {
+    // Wanted again in time (its tab reopened): the same frame, so what it still has in flight holds it again.
+    if (wanted.has(id)) frameKept(id);
+    else if (until <= now) frameGone(id);
+    else continue;
+    lingering.current.delete(id);
+  }
+  const mounted = orderRef.current.filter((id) => wanted.has(id) || lingering.current.has(id));
   for (const id of wanted) if (!mounted.includes(id)) mounted.push(id);
   orderRef.current = mounted;
+  useEffect(() => {
+    if (!lingering.current.size) return;
+    const next = Math.min(...lingering.current.values());
+    const timer = setTimeout(() => wake((n) => n + 1), Math.max(0, next - Date.now()) + 10);
+    return () => clearTimeout(timer);
+  });
 
   return (
     <div className={`app-host${active ? " active" : ""}`} aria-hidden={active ? undefined : true}>
@@ -424,7 +455,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 
   useEffect(() => {
     if (!app || !slot.current || !grantsRead) return;
-    const allow = frameAllowFor(app.permissions, grants);
+    const allow = frameAllowFor(app.permissions, grants, app.apis);
     const early = takeover ? undefined : takeStoreBoot(slot.current, app, allow);
     const iframe = early?.iframe ?? document.createElement("iframe");
     iframe.className = "app-frame";
@@ -501,10 +532,11 @@ function AppPane({ id, active, side, behind }: PaneProps) {
   }, [loaded, error]);
 
   // Opening behind what shows (src/lib/opening.ts): the open goes on once the app has painted, or has something to say.
+  // A frame kept (a sleeping tab's lingering one, chosen again) is ready already: its new open is told so at once.
   const settled = loaded || !!error || app === null;
   useEffect(() => {
     if (settled) ready(id);
-  }, [id, settled]);
+  }, [id, settled, behind]);
 
   // The app the route shows takes the keyboard once it's there.
   useEffect(() => {
@@ -513,7 +545,7 @@ function AppPane({ id, active, side, behind }: PaneProps) {
 
   // A grant change applies on the next navigation without restarting a running app.
   useEffect(() => {
-    if (app && frame.current && grants) frame.current.allow = frameAllowFor(app.permissions, grants);
+    if (app && frame.current && grants) frame.current.allow = frameAllowFor(app.permissions, grants, app.apis);
   }, [app, grants]);
 
   // The URL moved (back or forward, a tab's link): a page it names goes to the app, which moves as for its own back
@@ -565,6 +597,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
             Close tab
           </Link>
         </div>
+      ) : error && app && noLongerOpens(errorCode) ? (
+        <NoLongerOpens app={app} detail={error} />
       ) : error ? (
         <div className="app-message" role="alert">
           <h2>{app?.name ?? "This app"} can't open</h2>
@@ -600,6 +634,42 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         />
       )}
       <div ref={slot} style={{ display: "contents" }} />
+    </div>
+  );
+}
+
+/**
+ * An installed app that can no longer open (error-filing.ts noLongerOpens): its publisher retired it, or its signature
+ * can't be checked. The person can only remove it, so that's what's offered; the check's words (a re-sign hint) show
+ * only to a developer: developer mode, or an app from `appos dev`.
+ */
+function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
+  const [dev, setDev] = useState(app.id.startsWith("dev-"));
+  const [failed, setFailed] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    loadRoles().then((r) => live && r?.devMode && setDev(true), () => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const [asking, setAsking] = useState<{ title: string; text: string; action: string }>();
+  const ask = () => removeAppConfirm(app).then(setAsking, (e: Error) => setFailed(e.message));
+  const remove = async () => {
+    setAsking(undefined);
+    setFailed(undefined);
+    await removeAppWithFiles(app.id, eraseAppData).catch((e: Error) => setFailed(e.message));
+  };
+  return (
+    <div className="app-message" role="status" data-no-longer-opens>
+      <h2>{app.name} can no longer open</h2>
+      <p>Its publisher retired it, or this copy can't be checked anymore. You can remove it from this device.</p>
+      {dev && <p>{detail}</p>}
+      {failed && <p role="alert">{failed}</p>}
+      <button className="danger" onClick={() => void ask()}>
+        Remove {app.name}
+      </button>
+      {asking && <ConfirmDialog {...asking} onClose={() => setAsking(undefined)} onConfirm={() => void remove()} />}
     </div>
   );
 }

@@ -26,7 +26,7 @@
 // file holds only the appOS connection's id. A file made when Switchboard kept keys itself loses them when it opens
 // (store.ts): its connections wait to be connected again.
 import { resource } from "@assistant-ui/tap";
-import { canWrite, statewireFile, type AppOSClaims, type FileEvents } from "appos-statewire/server";
+import { canWrite, statewireFile, type AppOSClaims, type FileEvents, type Sql as FileSql } from "appos-statewire/server";
 import { StatewireReject, useStatewireCommands, useStatewireState, type StatewireHost } from "statewire/host";
 import { useEffect, useState } from "react";
 import { useMcpEvent, useMcpServer, waitForEvents } from "statewire/mcp";
@@ -69,15 +69,19 @@ const isOwner = (claims: unknown) => ((claims as AppOSClaims | undefined)?.roles
 /** Why a connection can't be reached yet, when it has no appOS connection. */
 const waiting = (c: Connection) => (c.connection ? undefined : NOT_CONNECTED);
 
+/** The tool's name through Switchboard, or undefined when MCP's 128 characters can't hold it. */
+const toolName = (slug: string, name: string) => (TOOL_NAME.test(`${slug}.${name}`) ? `${slug}.${name}` : undefined);
+
+/** The tools of a connection that agents get (the catalog's): each name once, and only one that fits as `<slug>.<tool>`. */
+const usable = <T extends { name: string }>(slug: string, tools: T[]) =>
+  tools.filter((t, i) => toolName(slug, t.name) && tools.findIndex((o) => o.name === t.name) === i);
+
 /** A connection without an appOS connection reads as an error, whatever was last read from it. */
 const shown = (c: Connection): ShownConnection => ({
   ...c,
   ...(waiting(c) && { status: "error" as const, error: waiting(c) }),
-  tools: c.tools.map((t) => ({ name: t.name, ...(t.title && { title: t.title }), ...(t.description && { description: t.description.slice(0, 300) }) })),
+  tools: usable(c.slug, c.tools).map((t) => ({ name: t.name, ...(t.title && { title: t.title }), ...(t.description && { description: t.description.slice(0, 300) }) })),
 });
-
-/** The tool's name through Switchboard, or undefined when MCP's 128 characters can't hold it. */
-const toolName = (slug: string, name: string) => (TOOL_NAME.test(`${slug}.${name}`) ? `${slug}.${name}` : undefined);
 
 const detailOf = (args: unknown, error?: string) => {
   const json = JSON.stringify(args ?? {}) ?? "{}";
@@ -153,17 +157,35 @@ const SwitchboardHost = resource((file: SwitchboardFile) => {
     store.read(slug, { error });
   };
 
+  /**
+   * Reads of each connection, by number: one started and one whose answer the catalog holds. Two windows can refresh
+   * the same connection at once; an answer, good or failed, counts only when no read started after it has answered.
+   */
+  const [reads] = useState(() => ({ started: new Map<string, number>(), stored: new Map<string, number>() }));
+  /** What the catalog holds for a connection, as a read answers it. */
+  const held = (slug: string) => {
+    const c = store.connections().find((x) => x.slug === slug);
+    return c?.status === "ok" ? { slug, tools: usable(slug, c.tools).length } : { slug, tools: 0, ...(c?.error && { error: c.error }) };
+  };
+
   /** Reads a connection's tools into the catalog; answers how many, or why not. */
   const read = async (slug: string) => {
     let u: Upstream | undefined;
+    const n = (reads.started.get(slug) ?? 0) + 1;
+    reads.started.set(slug, n);
+    const latest = () => n > (reads.stored.get(slug) ?? 0);
     try {
       u = upstreamOf(connection(slug));
       const tools = await u.tools();
       if (!current(slug, u)) return { slug, tools: 0, error: "The connection changed while it was read." };
+      if (!latest()) return held(slug);
+      reads.stored.set(slug, n);
       store.read(slug, { tools });
-      return { slug, tools: tools.length };
+      return { slug, tools: usable(slug, tools).length };
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
+      if (!latest()) return held(slug);
+      if (current(slug, u)) reads.stored.set(slug, n);
       markFailed(slug, error, u);
       return { slug, tools: 0, error };
     } finally {
@@ -326,5 +348,5 @@ function passThrough(result: CallToolResult) {
  * The file's Statewire host as one fetch handler (appos-statewire's statewireFile): its state for the page at /sw, and
  * its MCP server for onMcp's request. Built once per LiveWorker, on its first request; `env` is the LiveWorker's.
  */
-export const switchboardHost = (file: SwitchboardFile, env: unknown): ((request: Request) => Promise<Response>) => statewireFile(() => SwitchboardHost(file), env);
+export const switchboardHost = (file: SwitchboardFile, env: unknown, sql: FileSql): ((request: Request) => Promise<Response>) => statewireFile(() => SwitchboardHost(file), env, sql);
 

@@ -98,15 +98,18 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
           await once(relay, onDelivery, RELAY_LIMITS.waitS, signal);
           wait = 1000;
         } catch (e) {
-          if (signal?.aborted) return;
+          if (signal?.aborted) break;
           if (e instanceof RelayExpired) {
             if (!onReplaced) return;
             const made = (replacing ??= await register().catch(() => undefined));
-            // Stopped meanwhile: the new relay is nobody's, so it goes.
-            if (made && signal?.aborted) return void (await remove(made).catch(() => {}));
+            // Stopped meanwhile: the new relay is nobody's, so it goes (below).
+            if (signal?.aborted) break;
             if (made) {
-              // A save that fails keeps the new relay, backs off and hands it over again; the old one stays expired.
-              const saved = await Promise.resolve(onReplaced(made)).then(() => true, () => false);
+              // A save that fails (throwing or rejecting) keeps the new relay, backs off and hands it over again; the
+              // old one stays expired.
+              const saved = await Promise.resolve()
+                .then(() => onReplaced(made))
+                .then(() => true, () => false);
               if (saved) {
                 replacing = undefined;
                 relay = made;
@@ -127,7 +130,7 @@ export function relayClient(options: { cloud: string; token: () => Promise<strin
           wait = Math.min(wait * 2, 60_000);
         }
       }
-      // Stopped before onReplaced kept the new relay: it goes.
+      // Stopped before onReplaced kept the new relay (in a pull, a backoff or a save): it goes.
       if (replacing) await remove(replacing).catch(() => {});
     },
     remove,

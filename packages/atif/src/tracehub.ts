@@ -56,7 +56,8 @@ export function fromTracehub(session: TracehubSession): AtifTrajectoriesDocument
         ...(parent ? { parent_trajectory_id: parent.trajectory, parent_action_id: parent.action, parent_reason: "subagent" } : { title: session.title }),
         // A trace is of a commit already made: its sessions are over.
         status: "completed",
-        agent: { name: agent, ...(label && { role: label }), ...(session.model && { model: { name: session.model } }) },
+        // The upload names the session's model only: a sub-agent's is unknown.
+        agent: { name: agent, ...(label && { role: label }), ...(!parent && session.model && { model: { name: session.model } }) },
       },
       steps: [],
     };
@@ -67,7 +68,7 @@ export function fromTracehub(session: TracehubSession): AtifTrajectoriesDocument
         source: m.role,
         start_time: m.at,
         content: content(m),
-        ...(m.role === "agent" && session.model && { model: { name: session.model } }),
+        ...(m.role === "agent" && !parent && session.model && { model: { name: session.model } }),
         extensions: { [NAMESPACE]: { tracehub_turn: at } },
       }));
       const actions: Action[] = turn.changes.map((c, j) => ({

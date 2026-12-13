@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/dates.ts at 6e42cc1824cf0e04aec01c5f7c26a83da4c3179c: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/dates.ts at 0c446355f4bd071e4b0cc58010ad26b697abf11f: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * Named dates (AUI-565): a day its owner names once in their workspace ("Back from the trip" on 2027-02-16) that snoozes
  * and waits on their boards follow. A wait follows one by its name (a time.wait's `date`); when the date moves, the
@@ -17,7 +17,7 @@ import { Usage } from "./args.ts";
 /** One named date as the workspace keeps it (apps/board/src/actor/workspace.ts NamedDate). */
 export type NamedDate = { name: string; date: string; why?: string; setAt: number };
 /** What a board answers to dates.move: each wait that moved, by task and step. */
-export type Moved = { key: string; step: string; from: string; until: string | null };
+export type Moved = { key: string; step: string; from: string; until: string | null; day?: string; was?: string };
 
 /** The start of a named date's day where this machine is (its time zone): a snooze until then wakes as the day begins. */
 export function startOf(date: string): Date {

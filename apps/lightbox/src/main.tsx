@@ -60,7 +60,13 @@ let recent: string[] = [];
 let commenting = false;
 let using: string | undefined;
 let pins: PinState[] = [];
-let pending: { frame: Placed; x: number; y: number } | undefined;
+/** The spot being commented on, and the last comment sent from it: sent again unchanged, it goes as the same pin. */
+let pending: { frame: Placed; x: number; y: number; sent?: { comment: string; id: string } } | undefined;
+/** Pins this page sent: a read of the source's pins that started before one is older than what shows. */
+let pinsSent = 0;
+/** Reads of the source's pins started, and the one whose list shows: an older read that finishes later doesn't. */
+let pinsRead = 0;
+let pinsShown = 0;
 /** Pages loading now, and how each one gives its slot back. */
 let loading = 0;
 const pendingLoad = new WeakMap<HTMLIFrameElement, () => void>();
@@ -298,9 +304,17 @@ function setSchemes(next: Scheme[]) {
 
 async function refreshPins() {
   if (!registry?.pins) return;
+  const sentBefore = pinsSent;
+  const read = ++pinsRead;
   try {
     const res = await sourceFetch(registry.pins);
-    if (res.ok) pins = parsePins(await res.json());
+    const list = res.ok ? parsePins(await res.json()) : undefined;
+    // Checked once its body is in, which can come long after its headers: by then this page may have sent a pin, or a
+    // newer read may show already.
+    if (list && pinsSent === sentBefore && read > pinsShown) {
+      pins = list;
+      pinsShown = read;
+    }
   } catch {
     /* keep what we have */
   }
@@ -395,7 +409,11 @@ function inspect(iframe: HTMLIFrameElement, x: number, y: number, timeout = 15_0
 
 async function send(comment: string) {
   if (!pending || !registry?.feedback || !comment.trim() || sending) return;
-  const { frame: f, x, y } = pending;
+  const spot = pending;
+  const { frame: f, x, y } = spot;
+  // A retry of the same words (its answer was lost) keeps the pin's id, so the source keeps it once.
+  const id = spot.sent?.comment === comment.trim() ? spot.sent.id : newPinId();
+  spot.sent = { comment: comment.trim(), id };
   sending = true;
   // The person may have started another comment meanwhile: only this one's box closes.
   const sentDraft = draft?.n;
@@ -404,13 +422,17 @@ async function send(comment: string) {
     const iframe = world.querySelector<HTMLIFrameElement>(`[data-frame="${CSS.escape(f.id)}"] iframe`);
     const report = iframe ? await inspect(iframe, x, y) : {};
     say("Sending…");
-    const pin = { id: newPinId(), scene: f.scene.id, device: f.device, scheme: f.scheme, x, y, comment: comment.trim(), ...(report.element && { element: report.element }) };
+    const pin = { id, scene: f.scene.id, device: f.device, scheme: f.scheme, x, y, comment: comment.trim(), ...(report.element && { element: report.element }) };
     const res = await sourceFetch(registry.feedback, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, ...(report.crop && { crop: report.crop }) }) });
     const body = (await res.json().catch(() => ({}))) as { pin?: unknown; error?: string };
     if (!res.ok) throw new Error(body.error ?? `${registry.name} answered ${res.status}.`);
     const [sent] = parsePins({ pins: [body.pin ?? { ...pin, state: "open", label: "Sent" }] });
     if (sent) pins = [sent, ...pins.filter((p) => p.id !== sent.id)];
-    if (draft?.n === sentDraft) closeDraft();
+    pinsSent++;
+    // Its box closes, unless the person added to it while it went: that text stays, to send as a pin of its own.
+    const now = document.querySelector<HTMLTextAreaElement>("[data-over-canvas] textarea[name=comment]")?.value.trim();
+    if (draft?.n === sentDraft && (now === undefined || now === comment.trim())) closeDraft();
+    else if (pending === spot) pending.sent = undefined;
     drawPins();
     say(`Sent to ${registry.name}${report.crop ? ", with a crop" : ""}.`);
   } catch (e) {

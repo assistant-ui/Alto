@@ -426,16 +426,17 @@ export class Reviews {
     const rows = blueprint ? this.#sql(`SELECT * FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?`, blueprint, LIST_LIMIT) : this.#sql(`SELECT * FROM reviews ORDER BY id DESC LIMIT ?`, LIST_LIMIT);
     const reviews = rows.map(reviewOf);
     if (!reviews.length) return [];
-    const ids = reviews.map((r) => r.id);
-    const marks = ids.map(() => "?").join(",");
+    // The same reviews by a subquery, not one bound id each: Durable Objects' SQLite takes at most 100 bound values.
+    const these = blueprint ? `SELECT id FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT ?` : `SELECT id FROM reviews ORDER BY id DESC LIMIT ?`;
+    const bound = blueprint ? [blueprint, LIST_LIMIT] : [LIST_LIMIT];
     const answers = new Map<number, Answer[]>();
-    for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${marks})`, ...ids)) {
+    for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${these})`, ...bound)) {
       const list = answers.get(Number(a.review)) ?? [];
       list.push({ hunch: String(a.hunch), agree: Number(a.agree) === 1, by: "", at: 0 });
       answers.set(Number(a.review), list);
     }
     const misses = new Map<number, number>();
-    for (const m of this.#sql(`SELECT review, count(*) AS n FROM review_misses WHERE review IN (${marks}) GROUP BY review`, ...ids)) misses.set(Number(m.review), Number(m.n));
+    for (const m of this.#sql(`SELECT review, count(*) AS n FROM review_misses WHERE review IN (${these}) GROUP BY review`, ...bound)) misses.set(Number(m.review), Number(m.n));
     return reviews.map((r) => {
       const said = (answers.get(r.id) ?? []).filter((a) => r.hunches.some((h) => h.id === a.hunch));
       return {
@@ -473,17 +474,15 @@ export class Reviews {
    * its verdicts, each miss counting against it. Newest principles last seen first.
    */
   trust(blueprint?: string): Trust {
-    const reviews = this.#sql(
-      blueprint ? `SELECT * FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT 1000` : `SELECT * FROM reviews ORDER BY id DESC LIMIT 1000`,
-      ...(blueprint ? [blueprint] : []),
-    ).map(reviewOf);
-    const ids = reviews.map((r) => r.id);
+    // Its reviews' answers and misses by a subquery, not one bound id each: Durable Objects' SQLite takes at most 100.
+    const these = blueprint ? `SELECT id FROM reviews WHERE blueprint = ? ORDER BY id DESC LIMIT 1000` : `SELECT id FROM reviews ORDER BY id DESC LIMIT 1000`;
+    const bound = blueprint ? [blueprint] : [];
+    const reviews = this.#sql(`SELECT * FROM reviews WHERE id IN (${these}) ORDER BY id DESC`, ...bound).map(reviewOf);
     const answers = new Map<string, boolean>();
     const missed = new Map<number, Miss[]>();
-    if (ids.length) {
-      const marks = ids.map(() => "?").join(",");
-      for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${marks})`, ...ids)) answers.set(`${a.review}:${a.hunch}`, Number(a.agree) === 1);
-      for (const m of this.#sql(`SELECT * FROM review_misses WHERE review IN (${marks}) ORDER BY n`, ...ids)) {
+    if (reviews.length) {
+      for (const a of this.#sql(`SELECT review, hunch, agree FROM review_answers WHERE review IN (${these})`, ...bound)) answers.set(`${a.review}:${a.hunch}`, Number(a.agree) === 1);
+      for (const m of this.#sql(`SELECT * FROM review_misses WHERE review IN (${these}) ORDER BY n`, ...bound)) {
         const list = missed.get(Number(m.review)) ?? [];
         list.push(missOf(m));
         missed.set(Number(m.review), list);

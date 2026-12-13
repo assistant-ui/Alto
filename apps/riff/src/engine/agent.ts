@@ -91,6 +91,7 @@ function follow(session: Session, runId: string, model: LanguageModel, asked: st
   const steps: string[] = [];
   let thought = false;
   let lastInput = 0;
+  let lastOutput = 0;
   const onReasoning = (e: Event) => {
     thought = true;
     session.appendReasoning(runId, (e as Event & { delta: string }).delta);
@@ -100,17 +101,29 @@ function follow(session: Session, runId: string, model: LanguageModel, asked: st
     if (thought) session.appendReasoning(runId, "\n\n");
     thought = false;
     lastInput = usage.inputTokens;
+    lastOutput = usage.outputTokens;
     session.addCall(runId, modelCall(asked, usage));
     steps.push(`${Date.now() - t0}ms ${usage.inputTokens} in (${usage.cacheReadTokens} cached) · ${usage.outputTokens} out (${usage.reasoningTokens} thinking)`);
   };
   model.addEventListener("reasoning", onReasoning);
   model.addEventListener("usage", onUsage);
-  return () => {
-    model.removeEventListener("reasoning", onReasoning);
-    model.removeEventListener("usage", onUsage);
-    console.log(`[${label}] timing`, JSON.stringify({ steps, total: Date.now() - t0 }));
-    return lastInput;
-  };
+  return Object.assign(
+    () => {
+      model.removeEventListener("reasoning", onReasoning);
+      model.removeEventListener("usage", onUsage);
+      console.log(`[${label}] timing`, JSON.stringify({ steps, total: Date.now() - t0 }));
+      return lastInput;
+    },
+    {
+      /**
+       * Throws when the prompt ended on a call cut off at the output limit: an answer that ran out before its edits or
+       * its stop is not a finished run, so its transcript stays for the next one.
+       */
+      assertWhole() {
+        if (lastOutput >= MAX_OUTPUT_TOKENS) throw new Error("The model reached its output limit before it finished; the transcript is left for the next run.");
+      },
+    },
+  );
 }
 
 /**
@@ -183,6 +196,7 @@ export class Updater {
     try {
       await next.prompt(parts.join("\n\n"), { stopWhen: edits.stopWhen((step) => step.index + 1 >= 12 || calledStop(step)) });
       edits.assertApplied();
+      done.assertWhole();
     } catch (error) {
       // Leave the conversation as it was: the same transcript comes back in the next run, and any edits this run
       // made reach the model as a changed file. Twice in a row, start the conversation over instead.
@@ -285,6 +299,7 @@ export async function runReorganize(session: Session, runId: string, reason: str
       ],
       { stopWhen: edits.stopWhen((step) => step.index + 1 >= (instruction ? 16 : 8) || calledStop(step)) },
     );
+    done.assertWhole();
   } finally {
     done();
     model.destroy();

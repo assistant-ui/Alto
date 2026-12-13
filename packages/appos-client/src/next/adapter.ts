@@ -36,6 +36,8 @@
 //   .env name whose value a bundle file but code holds. A .env value is looked
 //   for when it could be a secret: 8 characters or more, with a digit or a
 //   symbol, and not a bare URL origin.
+// - The appOS APIs the app's source calls go in the manifest's appos.apis
+//   (../apis.ts): the build reads the app's own files, never node_modules.
 // - Dynamic pages, server actions, middleware and image optimization have no
 //   server here: the build warns, and `next/image` is built unoptimized.
 // - The folder is then packed into an unsigned .wbn, as appos() packs a Vite
@@ -50,6 +52,7 @@ import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { manifestPath } from "../../../../workers/dashboard/src/lib/swbn/manifest.ts";
+import { ApiUses } from "../apis.ts";
 import { SERVER_MAIN, declareServer, defaultManifest, unescapeHtml } from "../default-manifest.ts";
 import { pack } from "../pack.ts";
 import { definedValues, skippedTransforms, type NextConfig } from "./config.ts";
@@ -66,7 +69,9 @@ interface Output {
   filePath?: string;
   sourcePage?: string;
   parentOutputId?: string;
-  fallback?: { filePath?: string };
+  /** A prerender's: false when Next builds no other params for its route (dynamicParams = false). */
+  parentFallbackMode?: unknown;
+  fallback?: { filePath?: string; initialStatus?: number };
 }
 
 interface BuildContext {
@@ -102,6 +107,20 @@ function routeSource(projectDir: string, sourcePage: string, extensions: string[
     }
   }
   return undefined;
+}
+
+/** Source files ApiUses reads: the app's own code, not node_modules, dot folders (.next), builds or public/. */
+const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+const NOT_SOURCE = new Set(["node_modules", "dist", "out", "build", "public"]);
+function sourceFiles(dir: string, skip: string, found: string[] = []): string[] {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (found.length >= 20_000) break;
+    const path = join(e.parentPath ?? dir, e.name);
+    if (e.isDirectory()) {
+      if (!e.name.startsWith(".") && !NOT_SOURCE.has(e.name) && path !== skip) sourceFiles(path, skip, found);
+    } else if (e.isFile() && SOURCE.test(e.name) && !e.name.endsWith(".d.ts")) found.push(path);
+  }
+  return found;
 }
 
 function htmlFiles(dir: string): string[] {
@@ -291,15 +310,28 @@ async function writeApp(
     if (!f.filePath || f.pathname === "/500") continue;
     putBuilt(f.pathname, f.filePath);
   }
+  const extensions = ctx.config.pageExtensions ?? ["tsx", "ts", "jsx", "js"];
   /** The bundle paths of route handlers' prerendered bodies. */
   const routeBodies = new Set<string>();
+  /** Route handlers that still run for some path: a response a file can't carry, or params Next builds on request. */
+  const stillRun = new Set<string>();
   for (const p of outputs.prerenders) {
     const file = p.fallback?.filePath;
     if (!file || p.pathname.startsWith("/_global-error")) continue;
+    const route = outputs.appRoutes.find((r) => r.id === p.parentOutputId);
+    // A handler with a source runs for the params Next didn't build ahead (dynamicParams), and for a response a file
+    // can't carry: a bundle file answers 200 (with the type its name gives; the bundle keeps no other headers).
+    const runnable = !!route?.sourcePage && !!routeSource(projectDir, route.sourcePage, extensions);
+    if (runnable && /\[/.test(route!.pathname) && p.parentFallbackMode !== false) stillRun.add(route!.id);
+    if (runnable && (p.fallback!.initialStatus ?? 200) !== 200) {
+      stillRun.add(route!.id);
+      continue;
+    }
     const path = putBuilt(p.pathname, file);
-    if (outputs.appRoutes.some((r) => r.id === p.parentOutputId)) routeBodies.add(path);
+    if (route) routeBodies.add(path);
     if (p.parentOutputId) served.add(p.parentOutputId);
   }
+  for (const id of stillRun) served.delete(id);
   /** The bundle paths copied from public/. */
   const fromPublic = new Set<string>();
   for (const path of publicFiles) {
@@ -315,7 +347,6 @@ async function writeApp(
   const isServed = (o: Output) => served.has(o.pathname) || served.has(o.id) || fromPublic.has(o.pathname);
 
   // Route handlers with no static answer run in the app's server module.
-  const extensions = ctx.config.pageExtensions ?? ["tsx", "ts", "jsx", "js"];
   const routes: { pathname: string; file: string }[] = [];
   for (const r of outputs.appRoutes) {
     if (r.pathname.endsWith(".rsc") || isServed(r) || routes.some((x) => x.pathname === r.pathname)) continue;
@@ -441,6 +472,11 @@ async function writeApp(
     throw new Error(`index.html links its web app manifest at ${linked}, which the build has no file for.`);
   }
   if (routes.length) declareServer(join(out, linked), routes.map((r) => r.pathname));
+  // The appOS APIs the app's source calls, in the manifest's appos.apis: what it adds, said.
+  const uses = new ApiUses(projectDir);
+  for (const file of sourceFiles(projectDir, resolve(ctx.distDir))) uses.scan(readFileSync(file, "utf8"), file);
+  const said = uses.declare(join(out, linked), out);
+  if (said) warnings.push(said);
 
   // Every file here is public: anyone who can open the app can download it.
   // Next inlines next.config's env and NEXT_PUBLIC_* into client code and

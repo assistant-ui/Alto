@@ -45,6 +45,7 @@ export async function closeOpenWebOf(key: string): Promise<boolean> {
 }
 
 
+const DOES = { trash: "moves it to Trash", delete: "deletes it for good", remove: "removes it from Files on this device" };
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const gone = () => new CloudError("no-file", "That file is gone.");
 
@@ -141,6 +142,8 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     case "delete": {
       // Owner: Trash in the cloud, for good elsewhere; anyone else: off their view here (the file stays).
       const kind = deleteKind(f);
+      // The Files app says what it showed the person; when that's no longer what Delete does, nothing happens.
+      if (msg.expect !== undefined && msg.expect !== kind) throw new CloudError("changed", `${f.title} changed: deleting it now ${DOES[kind]}. Nothing was done.`, { kind });
       await deleteFile(f, ops.erase);
       return { kind };
     }

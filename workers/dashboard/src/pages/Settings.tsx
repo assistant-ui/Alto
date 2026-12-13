@@ -30,6 +30,8 @@ import {
   type SharedConnection,
 } from "../lib/connections-account";
 import { stopVoice } from "../lib/capabilities/voice";
+import { ROLES, mayHoldRole, type RoleName, type RolesState } from "../lib/roles";
+import { loadRoles, onRolesChanged, setRoleHolder, setRolesDevMode } from "../lib/roles-account";
 
 /**
  * /settings/connections: where a custom connection's own server sends the sign-in window back (appOS's Add connection
@@ -102,6 +104,7 @@ export function Settings() {
           </>
         )}
       </section>
+      <RolesSection />
       <ProviderSection
         id="github"
         title="GitHub"
@@ -116,6 +119,95 @@ export function Settings() {
       <ConnectionsSection />
       <AppPermissions />
     </div>
+  );
+}
+
+/** Where Settings offers AI Gateway, appOS's own AI gateway app, when no installed app can hold the role. */
+const AI_GATEWAY_INSTALL = "/?install=/apps/aigateway/aigateway.swbn";
+
+/**
+ * Roles (src/lib/roles.ts): for each OS role, the app that holds it for this person, changed here and nowhere else.
+ * The list offers installed apps that declare the role, and of those only the ones appOS lists for it unless developer
+ * mode is on. Signed in only: the account keeps the choice, and the cloud sends each call to the holder.
+ */
+function RolesSection() {
+  const account = useAccount();
+  const signedIn = account.status === "signed-in";
+  const [state, setState] = useState<RolesState | null>(null);
+  const [apps, setApps] = useState<AppSummary[]>([]);
+  const [error, setError] = useState<string>();
+  // A change waits as a prompt's yes does: an app can open Settings, and a click meant for the app must not land here.
+  const armed = useArmed();
+  useEffect(() => {
+    if (!signedIn) return setState(null);
+    const load = () => void loadRoles().then(setState);
+    load();
+    return onRolesChanged(load);
+  }, [signedIn]);
+  useEffect(() => {
+    const load = () => void listApps().then(setApps);
+    load();
+    return onAppsChanged(load);
+  }, []);
+  const done = (p: Promise<void>) => void p.then(() => setError(undefined), (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  return (
+    <section aria-labelledby="roles">
+      <h2 id="roles">Roles</h2>
+      <p className="settings-hint">An app can do a job for every other app, like serving their AI calls. You pick which one here; no app can change it.</p>
+      {!signedIn ? (
+        <p className="settings-hint">Sign in to pick an app for a role. Until then appOS does each job itself.</p>
+      ) : (
+        state &&
+        (Object.keys(ROLES) as RoleName[]).map((role) => {
+          const holder = state.holders[role];
+          const declaring = apps.filter((a) => a.roles?.includes(role) && a.bundleId.startsWith("did:"));
+          const offered = declaring.filter((a) => mayHoldRole(role, a.bundleId, state.devMode));
+          const needDev = declaring.length - offered.length;
+          const shown = holder && !offered.some((a) => a.bundleId === holder) ? (apps.find((a) => a.bundleId === holder)?.name ?? "An app not installed here") : undefined;
+          return (
+            <Fragment key={role}>
+              <label className="settings-row">
+                <span>{ROLES[role].title}</span>
+                <select value={holder ?? ""} disabled={!armed} aria-label={ROLES[role].title} onChange={(e) => done(setRoleHolder(role, e.target.value || null))}>
+                  <option value="">{ROLES[role].builtIn} (built in)</option>
+                  {offered.map((a) => (
+                    <option key={a.bundleId} value={a.bundleId}>
+                      {a.name}
+                    </option>
+                  ))}
+                  {shown && <option value={holder}>{shown}</option>}
+                </select>
+              </label>
+              <p className="settings-hint">
+                {ROLES[role].hint}
+                {role === "ai-gateway" && holder ? " It keeps its own keys: your AI key and each app's daily limit here serve only while you're signed out. Each app still needs your OK to use AI." : ""}
+                {needDev > 0 ? ` ${needDev === 1 ? "One more app" : `${needDev} more apps`} can do this with developer mode on.` : ""}
+                {role === "ai-gateway" && declaring.length === 0 && (
+                  <>
+                    {" "}
+                    <a href={AI_GATEWAY_INSTALL}>Get AI Gateway</a> to use your OpenAI, Anthropic or Google keys.
+                  </>
+                )}
+              </p>
+            </Fragment>
+          );
+        })
+      )}
+      {signedIn && state && (
+        <label className="settings-row">
+          <span>Developer mode</span>
+          <input type="checkbox" checked={state.devMode} disabled={!armed} onChange={(e) => done(setRolesDevMode(e.target.checked))} aria-label="Developer mode" />
+        </label>
+      )}
+      {signedIn && state && (
+        <p className="settings-hint">Lets any app that says it can do a job hold it, not only the ones appOS picked. Turning it off gives those jobs back to appOS.</p>
+      )}
+      {error && (
+        <p className="settings-hint" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

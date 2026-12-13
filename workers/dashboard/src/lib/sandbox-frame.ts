@@ -14,8 +14,11 @@ import { checkIdentity, IdentityError, KEYS_RECHECK_MS, type Trust, type Verifie
 /**
  * The iframe's sandbox flags: shared by appOS app frames, hidden boot frames, and @assistant-ui/appos-host embeds.
  * `allow-downloads`: an app hands the person a file (a link with `download`), e.g. a file kept in its blob storage.
+ * `allow-popups-to-escape-sandbox`: a sign-in popup (a developer's own page, opened from the auth proxy's button in the
+ * app) runs as that site does anywhere. `allow-storage-access-by-user-activation`: a developer's frame in the app may
+ * ask for its own cookies on a click (the redirect sign-in, AUI-917). Sandbox flags pass down to every frame inside.
  */
-const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
+const SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-popups-to-escape-sandbox allow-storage-access-by-user-activation";
 
 type FramePost = (msg: unknown, transfer?: Transferable[]) => void;
 

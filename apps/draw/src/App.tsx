@@ -19,22 +19,40 @@ async function pickBoard(): Promise<LiveWorker> {
   if (linked) return linked;
   // A shared file is one board. A local file remembers the board it last
   // showed, under its own id.
-  const liveFile = await appos.liveFile().catch(() => undefined);
+  // Outside appOS there is no file; a lookup that failed inside it is asked again, and a second failure shows, rather
+  // than opening the primary file's board in its place.
+  const liveFile = await appos.liveFile().catch((e: unknown) => (e instanceof CloudError && e.code === "no-shell" ? undefined : appos.liveFile()));
   if (liveFile?.actor) return appos.liveWorkers.open(liveFile.actor);
   const key = liveFile && !liveFile.primary ? `${BOARD_KEY}:${liveFile.id}` : BOARD_KEY;
-  const last = localStorage.getItem(key);
-  if (last) {
-    try {
-      return await appos.liveWorkers.open(last);
-    } catch (e) {
-      // Gone, or no longer ours: start a new one.
-      if (!(e instanceof CloudError) || !["no-actor", "not-member"].includes(e.code)) throw e;
+  // Two tabs opening the same file for the first time make one board between them: the second waits, then finds it.
+  const once = <T,>(fn: () => Promise<T>): Promise<T> => (navigator.locks ? navigator.locks.request(key, fn) : fn());
+  return once(async () => {
+    const last = localStorage.getItem(key);
+    if (last) {
+      try {
+        return await appos.liveWorkers.open(last);
+      } catch (e) {
+        // Gone, or no longer ours: start a new one.
+        if (!(e instanceof CloudError) || !["no-actor", "not-member"].includes(e.code)) throw e;
+      }
     }
-  }
-  const { id } = await appos.liveWorkers.create("Board");
-  localStorage.setItem(key, id);
-  return appos.liveWorkers.open(id);
+    const { id } = await appos.liveWorkers.create("Board");
+    localStorage.setItem(key, id);
+    return appos.liveWorkers.open(id);
+  });
 }
+
+/** A stroke at MAX_POINTS loses every other point, so a long stroke keeps its whole path, to where the pen is. */
+function thin(points: number[]): number[] {
+  const kept: number[] = [];
+  for (let i = 0; i < points.length; i += 4) kept.push(points[i]!, points[i + 1]!);
+  // The last point stays where the pen is.
+  if ((points.length / 2) % 2 === 0) kept.push(points[points.length - 2]!, points[points.length - 1]!);
+  return kept;
+}
+
+/** The default pen draws in the page's own ink: dark on light paper, light on dark. */
+const INK = COLORS[0];
 
 function useBoard(): Phase {
   const [phase, setPhase] = useState<Phase>({ kind: "connecting" });
@@ -94,6 +112,12 @@ function Board({ board }: { board: LiveWorker }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<Stroke | null>(null);
   const lastSent = useRef(0);
+  /**
+   * CSS pixels per board unit. A board is as wide as the canvas, and as tall as its ink: where the ink goes lower than
+   * the canvas shows (drawn on a taller screen), or further right (drawn on a wider one), the board shrinks to fit it
+   * all in. It holds still while a stroke is drawn, so each point of it is read with the scale it was drawn at.
+   */
+  const scale = useRef(1);
 
   const paint = useCallback(() => {
     const c = canvas.current;
@@ -113,15 +137,27 @@ function Board({ board }: { board: LiveWorker }) {
       ...Object.values(state?.live ?? {}).filter((s) => s.id !== drawing.current?.id),
       ...(drawing.current ? [drawing.current] : []),
     ];
+    let low = 0;
+    let right = 1;
+    for (const s of strokes)
+      for (let i = 0; i < s.points.length; i += 2) {
+        right = Math.max(right, s.points[i]! + s.size / 2);
+        low = Math.max(low, s.points[i + 1]! + s.size / 2);
+      }
+    let k = w / right;
+    if (low * k > h) k = h / low;
+    if (drawing.current) k = scale.current;
+    else scale.current = k;
+    const ink = getComputedStyle(c).getPropertyValue("--fg").trim() || INK;
     g.lineCap = "round";
     g.lineJoin = "round";
     for (const s of strokes) {
-      g.strokeStyle = s.color;
-      g.lineWidth = s.size * w;
+      g.strokeStyle = s.color === INK ? ink : s.color;
+      g.lineWidth = s.size * k;
       g.beginPath();
-      g.moveTo(s.points[0] * w, s.points[1] * w);
-      if (s.points.length === 2) g.lineTo(s.points[0] * w + 0.01, s.points[1] * w);
-      for (let i = 2; i < s.points.length; i += 2) g.lineTo(s.points[i] * w, s.points[i + 1] * w);
+      g.moveTo(s.points[0] * k, s.points[1] * k);
+      if (s.points.length === 2) g.lineTo(s.points[0] * k + 0.01, s.points[1] * k);
+      for (let i = 2; i < s.points.length; i += 2) g.lineTo(s.points[i] * k, s.points[i + 1] * k);
       g.stroke();
     }
   }, [state]);
@@ -130,16 +166,23 @@ function Board({ board }: { board: LiveWorker }) {
   useEffect(() => {
     const ro = new ResizeObserver(paint);
     if (canvas.current) ro.observe(canvas.current);
-    return () => ro.disconnect();
+    // The ink follows the theme.
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    dark.addEventListener("change", paint);
+    return () => {
+      ro.disconnect();
+      dark.removeEventListener("change", paint);
+    };
   }, [paint]);
 
   const point = (e: React.PointerEvent) => {
     const r = canvas.current!.getBoundingClientRect();
     const round = (n: number) => Math.round(n * 10000) / 10000;
-    return [round((e.clientX - r.left) / r.width), round((e.clientY - r.top) / r.width)];
+    return [round((e.clientX - r.left) / scale.current), round((e.clientY - r.top) / scale.current)];
   };
   const onDown = (e: React.PointerEvent) => {
-    if (!state || !writer) return;
+    // A pen or a finger, or the mouse's main button: a right or middle click draws nothing.
+    if (!state || !writer || e.button !== 0) return;
     canvas.current!.setPointerCapture(e.pointerId);
     drawing.current = { id: crypto.randomUUID().slice(0, 18), color, size, points: point(e) };
     paint();
@@ -147,7 +190,8 @@ function Board({ board }: { board: LiveWorker }) {
   const onMove = (e: React.PointerEvent) => {
     const s = drawing.current;
     if (!s) return;
-    if (s.points.length + 2 <= MAX_POINTS) s.points.push(...point(e));
+    if (s.points.length + 2 > MAX_POINTS) s.points = thin(s.points);
+    s.points.push(...point(e));
     paint();
     if (Date.now() - lastSent.current > 60) {
       lastSent.current = Date.now();
@@ -204,8 +248,13 @@ function Board({ board }: { board: LiveWorker }) {
         <span className={`status ${connection.status}`}>{state ? connection.status : "connecting"}</span>
         {writer ? (
           <>
-            <button onClick={() => void commands.undo().catch((e: Error) => flash(e.message))}>Undo</button>
-            <button onClick={() => void commands.clear().catch((e: Error) => flash(e.message))}>Clear</button>
+            {/* Only over a board that shows: one still connecting, or hidden behind Boards, isn't what they'd undo or clear. */}
+            <button disabled={!state || boards} onClick={() => void commands.undo().catch((e: Error) => flash(e.message))}>
+              Undo
+            </button>
+            <button disabled={!state || boards} onClick={() => void commands.clear().catch((e: Error) => flash(e.message))}>
+              Clear
+            </button>
           </>
         ) : (
           <span className="muted">View only</span>

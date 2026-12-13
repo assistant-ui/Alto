@@ -116,6 +116,8 @@ export default defineConfig({
     rolldownOptions: {
       input: {
         index: resolve(root, "index.html"),
+        // appOS's auth proxy, served on its own origin only (worker.ts, src/config.ts AUTH_LABEL).
+        auth: resolve(root, "__appos/auth.html"),
       },
       output: {
         entryFileNames: "__appos/assets/[name]-[hash].js",

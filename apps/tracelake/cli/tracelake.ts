@@ -157,6 +157,20 @@ function completeLength(abs: string, size: number): number {
   return 0;
 }
 
+/** The bytes of a file to send: a log up to its last complete line. `again` stats it anew first (it may have grown). */
+function limitOf(file: LocalFile, again = false): number {
+  if (again) {
+    try {
+      const st = statSync(file.abs);
+      file.size = st.size;
+      file.mtime = st.mtimeMs;
+    } catch {
+      // Gone since the scan: what it was then.
+    }
+  }
+  return file.log ? completeLength(file.abs, file.size) : file.size;
+}
+
 const tailHash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 /** Where to start sending a file from, given what the Tracelake file holds of it: past what is held, or 0 to send it whole. */
@@ -230,8 +244,12 @@ async function importAll(remote: Remote, files: LocalFile[], options: { machine:
         report.skipped++;
         continue;
       }
-      const limit = file.log ? completeLength(file.abs, file.size) : file.size;
-      let start = startOf(file, limit, held.get(`${file.agent}\n${file.path}`));
+      let limit = limitOf(file);
+      const was = held.get(`${file.agent}\n${file.path}`);
+      // The file holds more than this scan saw: another run sent what the file has grown by since. Look again before
+      // sending it whole, which would put the older bytes back.
+      if (was && was.size > limit) limit = limitOf(file, true);
+      let start = startOf(file, limit, was);
       if (start >= limit) continue;
       report.changed++;
       for (let guard = 0; start < limit && guard < 100_000; guard++) {
@@ -249,6 +267,7 @@ async function importAll(remote: Remote, files: LocalFile[], options: { machine:
         }
         if ("offset" in answer) {
           // The file holds another length than asked after (another run, or a frame it lost): go from what it holds.
+          if (answer.offset > limit) limit = limitOf(file, true);
           start = startOf(file, limit, answer.offset ? { size: answer.offset, tail: await heldTail(remote, options.machine, file) } : undefined);
           continue;
         }
