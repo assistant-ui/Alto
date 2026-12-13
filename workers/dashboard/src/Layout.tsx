@@ -24,6 +24,7 @@ const ShareSheet = lazy(() => import("./components/ShareSheet").then((m) => ({ d
 const PermissionPrompts = lazy(() => import("./components/PermissionPrompts").then((m) => ({ default: m.PermissionPrompts })));
 const VoiceNotice = lazy(() => import("./components/VoiceNotice").then((m) => ({ default: m.VoiceNotice })));
 const AgentBridge = lazy(() => import("./components/AgentBridge").then((m) => ({ default: m.AgentBridge })));
+const QuickOpen = lazy(() => import("./components/QuickOpen").then((m) => ({ default: m.QuickOpen })));
 
 const hasActivePrompt = () =>
   Boolean(
@@ -103,6 +104,21 @@ export function Layout() {
     };
   }, [navigate]);
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
+  // ⌘K or Ctrl+K: quick open, and again to close it; not over another sheet. Only keys the shell's own page gets: one
+  // pressed in an app's frame is the app's, and never reaches here.
+  const [finding, setFinding] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "k" && e.key !== "K") || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      e.preventDefault();
+      // Closed as Escape closes it, so focus goes back to where it was.
+      const shown = document.querySelector<HTMLDialogElement>("dialog.quick-open");
+      if (shown) shown.close();
+      else if (!document.querySelector("dialog:modal")) setFinding(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
   const prompting = useSyncExternalStore(subscribePrompts, hasActivePrompt, hasActivePrompt);
   const [voiceShown, setVoiceShown] = useState(false);
@@ -151,6 +167,11 @@ export function Layout() {
       {share && (
         <Suspense fallback={null}>
           <ShareSheet key={share.liveWorker} appId={share.appId} liveWorker={share.liveWorker} title={share.title} onClose={() => setShare(null)} />
+        </Suspense>
+      )}
+      {finding && (
+        <Suspense fallback={null}>
+          <QuickOpen onClose={() => setFinding(false)} />
         </Suspense>
       )}
     </div>
