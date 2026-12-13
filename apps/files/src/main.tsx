@@ -578,6 +578,9 @@ function Search({ v, found }: { v: typeof shown; found?: Found }) {
           className="h-control pl-8"
           onChange={(e) => find(e.currentTarget.value)}
           onKeyDown={(e) => {
+            // While an input method (Japanese, Chinese…) is choosing a word, its keys are its own: Enter takes the word.
+            // Safari sends that Enter after the word is in, as key code 229.
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
               if (found) pick(Math.min(found.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1))));
