@@ -264,7 +264,7 @@ function ConnectionsSection() {
         <div key={c.id} className="settings-row" data-testid="connection">
           <span>
             {c.label} <span className="settings-hint">{new URL(c.url).hostname}, {how[c.auth]}, for {appName(c.app)}</span>
-            {c.uses && <span className="settings-hint connection-uses">Used through its file by {usesLine(c.uses, me)}</span>}
+            {(c.uses || c.former) && <span className="settings-hint connection-uses">Used through its file by {usesLine(c, me)}</span>}
           </span>
           <button type="button" className="ghost" onClick={() => remove(c.id)}>
             Remove
@@ -291,13 +291,19 @@ function ConnectionsSection() {
   );
 }
 
-/** Who called through a connection from its file, most calls first: "Ana, 40 calls, last Dec 9 · you, 1 call, last Dec 11". */
-function usesLine(uses: NonNullable<CustomConnection["uses"]>, me: string): string {
+/**
+ * Who called through a connection from its file, most calls first, then those who left it as one count:
+ * "Ana, 40 calls, last Dec 9 · you, 1 call, last Dec 11 · former members: 7 calls".
+ */
+function usesLine(c: CustomConnection, me: string): string {
   const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  return Object.entries(uses)
-    .sort(([, a], [, b]) => b.calls - a.calls)
-    .map(([id, u]) => `${id === me ? "you" : (u.name ?? "a member without a name")}, ${u.calls} call${u.calls === 1 ? "" : "s"}, last ${day(u.last)}`)
-    .join(" · ");
+  const calls = (n: number) => `${n} call${n === 1 ? "" : "s"}`;
+  return [
+    ...Object.entries(c.uses ?? {})
+      .sort(([, a], [, b]) => b.calls - a.calls)
+      .map(([id, u]) => `${id === me ? "you" : (u.name ?? "a member without a name")}, ${calls(u.calls)}, last ${day(u.last)}`),
+    ...(c.former ? [`former members: ${calls(c.former)}`] : []),
+  ].join(" · ");
 }
 
 /**

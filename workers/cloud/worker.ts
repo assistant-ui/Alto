@@ -111,7 +111,7 @@ import { AiAccount, parsePolicy, type AppPolicy } from "./ai-account";
 import { MintStore, mintCall, mintDeploy, mintOrigin, mintPublic } from "./mint";
 import { MAX_DEPLOY_BYTES, MintError, parseMintPath } from "./mint-core";
 import { isAiKey } from "./ai-keys";
-import { ConnectionsAccount, parseConnectionPolicy, type ConnectionPolicy, type ConnectionsSummary, type CustomInput, type CustomSummary } from "./connections-account";
+import { ConnectionsAccount, membersOnly, parseConnectionPolicy, type ConnectionPolicy, type ConnectionsSummary, type CustomInput, type CustomSummary } from "./connections-account";
 import { CUSTOM_ID, CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, type ConnectionResult, type RefusalCode } from "./connections";
 import { providerOf } from "./providers";
 import { connectionsOf, parseConnections } from "../dashboard/src/lib/swbn/manifest";
@@ -2850,6 +2850,8 @@ export class AppRunner extends DurableObject<Env> {
     if (changed) {
       // Out: the agents they let in go with them.
       if (role === null) this.#agents().revokeUser(user);
+      // Out: the adders of the file's connections keep only a count of their calls, under former members.
+      if (role === null && was) await this.#forgetUses(user);
       // Out or a new role: their open connections end now, since each was let in under the old one. The page's next
       // request, a stream's redial too, finds the new role (x-appos-role), and the shell tells the page (appos.onAccess).
       if (was) await this.#closeConnections(user);
@@ -3314,6 +3316,19 @@ export class AppRunner extends DurableObject<Env> {
       ]),
     );
     log("connection-dropped", { app: meta.app, count: gone.length });
+  }
+
+  /** `user` left: each connection someone else added here drops their entry in its uses (ConnectionsAccount memberLeft). */
+  async #forgetUses(user: string) {
+    const bound = Object.entries(this.#boundConnections()).filter(([, adder]) => adder !== user);
+    await Promise.all(bound.map(([id, adder]) => this.#connectionsAccount(adder).memberLeft(id, user).catch(() => {})));
+  }
+
+  /** Who is in the file now, owner first: for its connections' adders' Settings (membersOnly). Null for another app's. */
+  platformMemberIds(input: { app: string; className: string }): string[] | null {
+    const meta = this.#meta();
+    if (!meta || meta.app !== input.app || meta.className !== input.className) return null;
+    return [meta.owner, ...Object.keys(this.#grants().grants)];
   }
 
   /** Someone's role here changed or ended: the connections they added go with their write access. */
@@ -5330,7 +5345,19 @@ async function connectionsRoute(request: Request, path: string, user: string, en
     return json({ id: c.id, label: c.label });
   };
   try {
-    if (path === "/connections" && request.method === "GET") return json(await account.summary());
+    if (path === "/connections" && request.method === "GET") {
+      const s = (await account.summary()) as ConnectionsSummary;
+      // Uses name only the file's members now; who left is a count (membersOnly).
+      const custom = await Promise.all(
+        s.custom.map(async (c) => {
+          const file = c.uses && c.liveWorker ? runnerOf(c.app, c.liveWorker) : undefined;
+          if (!c.uses) return c;
+          const members: string[] | null | undefined = file ? await file.stub.platformMemberIds({ app: c.app, className: file.ref.name }).catch(() => undefined) : undefined;
+          return membersOnly(c, members ?? undefined);
+        }),
+      );
+      return json({ ...s, custom });
+    }
     if (path === "/connections/call" && request.method === "POST") {
       const { app, declared, id, request: call } = await body();
       if (typeof app !== "string" || !parseDid(app)) return fail("bad-did", "Name the app by its DID.", 400);
