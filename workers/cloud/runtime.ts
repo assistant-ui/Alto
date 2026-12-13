@@ -41,6 +41,9 @@ export const isUnattached = (answer: unknown): boolean =>
   answer instanceof Response
     ? answer.headers.get(FACET_UNATTACHED_HEADER) === "1"
     : typeof answer === "object" && answer !== null && (answer as Record<string, unknown>)[FACET_UNATTACHED] === true;
+/** The same answers from a facet's host with no facet started (workers/cloud/app-data.ts): its supervisor starts one, attaches it and calls again. */
+export const unattached = (): Record<string, true> => ({ [FACET_UNATTACHED]: true });
+export const unattachedResponse = (): Response => new Response(FACET_UNATTACHED, { status: 503, headers: { [FACET_UNATTACHED_HEADER]: "1" } });
 
 /** Source of appos.js. Kept as plain JS: it runs as is in the app's isolate. */
 const RUNTIME = String.raw`

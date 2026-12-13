@@ -18,6 +18,10 @@ declare module "cloudflare:workers" {
     deleteAlarm(): Promise<void>;
     deleteAll(): Promise<void>;
     getAlarm(): Promise<number | null>;
+    // Point-in-time recovery: the whole object's history, its facets' included (workers/cloud/app-data.ts).
+    getCurrentBookmark(): Promise<string>;
+    getBookmarkForTime(at: number | Date): Promise<string>;
+    onNextSessionRestoreBookmark(bookmark: string): Promise<string>;
   }
   export interface FacetStub {
     fetch(request: Request): Promise<Response>;
@@ -36,6 +40,8 @@ declare module "cloudflare:workers" {
     acceptWebSocket(ws: WebSocket, tags?: string[]): void;
     getWebSockets(tag?: string): WebSocket[];
     waitUntil(p: Promise<unknown>): void;
+    blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>;
+    abort(reason?: unknown): never;
   }
   export class DurableObject<Env = unknown> {
     ctx: DurableObjectState;

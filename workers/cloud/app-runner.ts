@@ -14,10 +14,11 @@ import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal a
 import { capRole, type ClientKind, type Via as OAuthVia } from "./oauth";
 import { LIMITS_ACL, keyHash, linkForKey, linkKey, linkState, liveLinks, makeLink, neverExpiringLive, newLinkId, type AccessEvent, type AccessType, type Link, type Via } from "./acl";
 import { loggedAlarm } from "./alarm-error";
-import { COMPATIBILITY_DATE, COMPATIBILITY_FLAGS, backendModules, configVersion, isUnattached } from "./runtime";
+import { configVersion, isUnattached } from "./runtime";
 import { Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
-import { FACET_BUDGET, FacetBudget } from "./facet-budget";
+import { FacetBudget } from "./facet-budget";
+import { FACET_CALLS, facetClass, facetConfig, type FacetSpec } from "./app-data";
 import { FACET_RESTARTED, FACET_UPGRADED, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
 import { cappedStream, leaving, readRequestCapped } from "./bodies";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
@@ -111,7 +112,22 @@ class UpgradeFailed extends Error {}
 class FacetUnattached extends Error {}
 
 /** The build that last ran a LiveWorker's facet (its onUpgrade done): the supervisor's "ran". */
-type Ran = { bundleHash: string; version: string; build?: number };
+export type Ran = { bundleHash: string; version: string; build?: number };
+
+/** kv: since when the file's data has an AppData of its own (workers/cloud/app-data.ts), and with it a history. */
+const DATA_SINCE = "data-since";
+/** How far back a file's history goes: what Cloudflare keeps of a Durable Object's. */
+const HISTORY_MS = 30 * 86400_000;
+/** kv: the moments appOS saved in a file's history (#historyCall), newest first; at most MAX_POINTS. */
+const HISTORY_POINTS = "history-points";
+const MAX_POINTS = 50;
+/** A saved moment: before an update's onUpgrade ran, or before a restore (its Undo). */
+type HistoryPoint = { id: string; at: number; kind: "update" | "restore"; version?: string; bookmark: string };
+/** kv: the file's restores, each with where its data's history went on from (#historyCall's time lookups). */
+const HISTORY_RESTORES = "history-restores";
+type HistoryRestore = { at: number; after: string };
+/** A bookmark's first field, one higher after each restore (on Cloudflare, Dec 13: bookmarks sort in history order). */
+const timeline = (bookmark: string) => bookmark.split("-")[0] ?? "";
 
 const INVITE_MS = 30 * 86400_000;
 
@@ -328,6 +344,8 @@ export class AppRunner extends DurableObject<Env> {
       meta = { app: call.app, className: target.className, name: target.name, owner: user };
       this.#kv.put("meta", meta);
       this.#kv.put("running", record);
+      // Its data lives in an AppData of its own, which keeps its history (workers/cloud/app-data.ts).
+      this.#kv.put(DATA_SINCE, Date.now());
       log("instance-started", { app: call.app, version: record.version });
     }
     if (meta.app !== call.app || meta.className !== target.className) return fail("bad-call", "LiveWorker mismatch.", 400);
@@ -414,6 +432,8 @@ export class AppRunner extends DurableObject<Env> {
         return this.#openWebCall(request, meta, call, isOwner);
       case "_storage":
         return this.#storageCall(request, meta, call, isOwner);
+      case "_history":
+        return this.#historyCall(request, meta, call, isOwner);
       case "_agents":
         return this.#agentsCall(request, call, user, isOwner);
       case "_upgrade":
@@ -572,7 +592,7 @@ export class AppRunner extends DurableObject<Env> {
       this.#kv.delete("open-web");
       this.#kv.delete("hook");
       // Its live connections end with it, and its invites: nobody can answer one now.
-      this.#stopFacet();
+      await this.#stopFacet();
       await this.#endAllInvites(meta);
       await store.trash(meta.app, meta.className, meta.name, meta.owner, title, deleted);
       await this.#drive(meta).trash(meta.app, this.#id(meta));
@@ -621,30 +641,48 @@ export class AppRunner extends DurableObject<Env> {
     // Its files go with it (best effort: a bucket that doesn't answer must not keep the LiveWorker alive).
     if (this.#meta()) await this.#blobs().then((b) => b.clear()).catch((e) => log("blobs-clear-error", { message: e instanceof Error ? e.message : String(e) }));
     this.#blobStore = undefined;
-    this.#stopFacet();
-    try {
-      this.ctx.facets.delete("app");
-    } catch {
-      // It never ran.
+    await this.#stopFacet();
+    if (this.#dataHome()) await this.#data().purge();
+    else {
+      try {
+        this.ctx.facets.delete("app");
+      } catch {
+        // It never ran.
+      }
     }
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }
 
-  #stopFacet() {
-    this.#endFacet("deleted");
+  async #stopFacet() {
+    await this.#endFacet("deleted");
     this.#facetBuild = undefined;
   }
 
-  /** Ends the running facet, and the streams it answered (#cutStreams). */
-  #endFacet(reason: string) {
-    try {
-      this.ctx.facets.abort("app", new Error(reason));
-    } catch {
-      // Not running.
+  /** Ends the running facet, here or in the file's AppData, and the streams it answered (#cutStreams). */
+  async #endFacet(reason: string): Promise<void> {
+    const home = this.#dataHome();
+    if (!home) {
+      try {
+        this.ctx.facets.abort("app", new Error(reason));
+      } catch {
+        // Not running.
+      }
     }
     this.#attached = false;
     this.#cutStreams();
+    if (home) await this.#data().end(reason).catch((e: unknown) => log("data-end-error", { message: e instanceof Error ? e.message : String(e) }));
+  }
+
+  /** Whether the file's data has an AppData of its own (files made since it came: workers/cloud/app-data.ts). */
+  #dataHome(): boolean {
+    return this.#kv.get<number>(DATA_SINCE) !== undefined;
+  }
+
+  /** The file's AppData, named by this runner's id. */
+  #dataStub?: any;
+  #data(): any {
+    return (this.#dataStub ??= this.ctx.exports.AppData.getByName(this.ctx.id.toString()));
   }
 
   /**
@@ -948,24 +986,17 @@ export class AppRunner extends DurableObject<Env> {
   async #facet(): Promise<FacetStub> {
     const running = this.#running()!;
     const meta = this.#meta()!;
-    const config = (code: string) => ({
-      compatibilityDate: COMPATIBILITY_DATE,
-      compatibilityFlags: [...COMPATIBILITY_FLAGS],
-      mainModule: "appos.js",
-      modules: backendModules(code, running.backend?.classes ?? [], { attachFirst: true, storageBytes: LIMITS.storageBytes }),
-      limits: { cpuMs: LIMITS.cpuMs, subRequests: FACET_BUDGET.subRequests },
-    });
     // The build a facet runs is its runtime's config and the app's bundle: a facet that outlived a deploy of another
     // runtime (its loaded modules, appos-prims.js among them) is ended like one of an older bundle. It is the loader id
     // too: the whole config is in it (the app's code as its bundle's hash), so a warm isolate loaded from any other one,
     // another wrapper, quota or cap, is not reused.
-    const build = `${configVersion(config(""))}:${running.bundleHash}`;
+    const build = `${configVersion(facetConfig(running.backend?.classes ?? [], ""))}:${running.bundleHash}`;
     if (this.#facetBuild && this.#facetBuild !== build) {
-      this.#endFacet(FACET_UPGRADED);
+      await this.#endFacet(FACET_UPGRADED);
     } else if (this.#attached && this.#budget.restartDue(this.#busy)) {
       // Near or over its subrequest cap: a new facet, which ends the streams the old one was charging.
       log("facet-restarted", { app: meta.app, calls: this.#budget.calls });
-      this.#endFacet(FACET_RESTARTED);
+      await this.#endFacet(FACET_RESTARTED);
     } else if (this.#attached && this.#secretsRev !== undefined && Date.now() - this.#secretsChecked > SECRETS_RECHECK_MS) {
       const now = (this.#secretsChecked = Date.now());
       const store = this.#store(running.did);
@@ -979,7 +1010,7 @@ export class AppRunner extends DurableObject<Env> {
           const opened = await store.secrets().then(() => true, () => false);
           if (opened && this.#attached && this.#secretsRev < 0) {
             log("facet-restarted", { app: meta.app, why: "secrets" });
-            this.#endFacet(FACET_RESTARTED);
+            await this.#endFacet(FACET_RESTARTED);
           } else if (!opened) {
             if (moved) this.#secretsTriedRev = rev;
             this.#secretsRetryWait = moved ? SECRETS_RECHECK_MS : Math.min(this.#secretsRetryWait * 2, SECRETS_RETRY_MAX_MS);
@@ -991,51 +1022,77 @@ export class AppRunner extends DurableObject<Env> {
         const rev: number = await store.secretsRev().catch(() => this.#secretsRev);
         if (rev !== this.#secretsRev && this.#attached) {
           log("facet-restarted", { app: meta.app, why: "secrets" });
-          this.#endFacet(FACET_RESTARTED);
+          await this.#endFacet(FACET_RESTARTED);
         }
       }
     }
     this.#facetBuild = build;
-    const facet = this.ctx.facets.get("app", async () => {
-      // The runtime starts the facet: on its own too, under a supervisor that attached the one before. This one has
-      // nothing attached yet. (It can also start again without asking here: runtime.ts FACET_UNATTACHED.)
-      this.#attached = false;
-      // One isolate per file: two files of one build never share one, so nothing one keeps in memory reaches another
-      // (another owner's, too).
-      // The app's server secrets (`appos secrets`, workers/cloud/secrets.ts), as its server gets them: what a service
-      // app's LiveWorker needs to refresh a token, say. A facet keeps the ones it started with; the next one (after an
-      // upgrade, a restart, an eviction) gets newer ones. Their revision is in the loader id, so a warm isolate loaded
-      // with older ones is not reused.
-      // Secrets that don't open (a sealing key gone) leave the env empty, rather than the file unable to start.
-      const secrets: { rev: number; values: Record<string, string> } = await this.#store(running.did)
-        .secrets()
-        .catch((e: unknown) => {
-          log("secrets-unreadable", { app: running.did, message: e instanceof Error ? e.message : String(e) });
-          return { rev: -1, values: {} };
-        });
-      this.#secretsRev = secrets.rev;
-      this.#secretsChecked = Date.now();
-      if (secrets.rev >= 0) {
-        this.#secretsTriedRev = undefined;
-        this.#secretsRetryWait = SECRETS_RECHECK_MS;
-        this.#secretsRetryAt = 0;
-      }
-      const worker = this.env.LOADER.get(`appos:${build}:${secrets.rev}:${this.ctx.id.toString()}`, async () => {
-        const stored: { record: Deployed; code: string } | null = await this.#store(running.did).code(running.bundleHash);
-        if (!stored || (await sha256Hex(new TextEncoder().encode(stored.code))) !== running.codeHash) {
-          throw new Error("The stored backend does not match its verified hash.");
-        }
-        return {
-          ...config(stored.code),
-          env: { ...secrets.values },
-          globalOutbound: this.ctx.exports.Gateway({ props: { allow: running.network, app: running.did } }),
-          tails: [this.ctx.exports.Tail({ props: { app: running.did } })],
-        };
+    let facet: FacetStub;
+    if (this.#dataHome()) {
+      // The file's AppData runs it (workers/cloud/app-data.ts): started on this build, with its secrets read now,
+      // whenever nothing is attached here. One that started again on its own there answers unattached, as here.
+      if (!this.#attached) await this.#data().start(await this.#facetSpec(running, meta, build));
+      facet = this.#dataFacet();
+    } else {
+      facet = this.ctx.facets.get("app", async () => {
+        // The runtime starts the facet: on its own too, under a supervisor that attached the one before. This one has
+        // nothing attached yet. (It can also start again without asking here: runtime.ts FACET_UNATTACHED.)
+        this.#attached = false;
+        return { class: facetClass(this.env, this.ctx.exports, await this.#facetSpec(running, meta, build)) };
       });
-      return { class: worker.getDurableObjectClass(meta.className) };
-    });
+    }
     if (!this.#attached) await this.#attach(facet);
     return facet;
+  }
+
+  /**
+   * What the facet runs (app-data.ts FacetSpec), with the app's server secrets (`appos secrets`,
+   * workers/cloud/secrets.ts) read now, as its server gets them: what a service app's LiveWorker needs to refresh a
+   * token, say. A facet keeps the ones it started with; the next one (after an upgrade, a restart, an eviction) gets
+   * newer ones. Their revision is in the loader id, so a warm isolate loaded with older ones is not reused. Secrets
+   * that don't open (a sealing key gone) leave the env empty, rather than the file unable to start.
+   */
+  async #facetSpec(running: Deployed, meta: Meta, build: string): Promise<FacetSpec> {
+    const secrets: { rev: number; values: Record<string, string> } = await this.#store(running.did)
+      .secrets()
+      .catch((e: unknown) => {
+        log("secrets-unreadable", { app: running.did, message: e instanceof Error ? e.message : String(e) });
+        return { rev: -1, values: {} };
+      });
+    this.#secretsRev = secrets.rev;
+    this.#secretsChecked = Date.now();
+    if (secrets.rev >= 0) {
+      this.#secretsTriedRev = undefined;
+      this.#secretsRetryWait = SECRETS_RECHECK_MS;
+      this.#secretsRetryAt = 0;
+    }
+    return {
+      id: `appos:${build}:${secrets.rev}:${this.ctx.id.toString()}`,
+      did: running.did,
+      bundleHash: running.bundleHash,
+      codeHash: running.codeHash,
+      classes: running.backend?.classes ?? [],
+      className: meta.className,
+      network: running.network,
+      secrets: secrets.values,
+    };
+  }
+
+  /** The facet the file's AppData runs, called as this runner's own would be (#withFacet, #attach). */
+  #dataFacetMemo?: FacetStub;
+  #dataFacet(): FacetStub {
+    if (this.#dataFacetMemo) return this.#dataFacetMemo;
+    const data = this.#data();
+    const facet: FacetStub = {
+      fetch: (request: Request) => data.fetch(request),
+      // AppData makes the InstanceApi for this runner's name itself: the one #attach makes isn't sent across.
+      __apposAttach: async (_platform: unknown, info: unknown) => {
+        if (isUnattached(await data.attach(this.#name(), info))) throw new Error(FACET_RESTARTED);
+        return true;
+      },
+    };
+    for (const method of FACET_CALLS) facet[method] = (...args: unknown[]) => data.call(method, args);
+    return (this.#dataFacetMemo = facet);
   }
 
   /** The secrets' revision the facet started with (-1: they didn't open), and when it was last compared with the store's. */
@@ -1083,11 +1140,13 @@ export class AppRunner extends DurableObject<Env> {
    * first; every call that comes meanwhile waits for it. A hook that throws leaves "ran" where it was (its writes so
    * far stay: it should be safe to run again), and the next call runs it again; until it succeeds, nothing reaches
    * that build. No "ran" (a new LiveWorker, or one from before it was kept): the running build is recorded, no hook.
+   * A file whose data has an AppData keeps "ran" there, with the data (#ran).
    */
   async #upgraded(facet: FacetStub, running: Deployed): Promise<void> {
+    await this.#loadRan();
     // Another build's hook (an older facet's call that began first) finishes before this one starts.
     while (this.#upgrading && this.#upgrading.bundleHash !== running.bundleHash) await this.#upgrading.run.catch(() => {});
-    if (this.#kv.get<Ran>("ran")?.bundleHash === running.bundleHash) return;
+    if (this.#ran()?.bundleHash === running.bundleHash) return;
     if (!this.#upgrading) {
       const run = this.#upgrade(facet, running);
       const upgrading = { bundleHash: running.bundleHash, run };
@@ -1102,11 +1161,13 @@ export class AppRunner extends DurableObject<Env> {
 
   /** `running`: the build `facet` runs, which may be older than the running one by now; its hook and "ran" are that build's. */
   async #upgrade(facet: FacetStub, running: Deployed): Promise<void> {
-    const ran = this.#kv.get<Ran>("ran");
+    const ran = this.#ran();
     if (ran?.bundleHash === running.bundleHash) return;
     // A newer build's hook ran first: "ran" never goes back.
     if (ran && releaseLess(releaseOf(running), releaseOf(ran))) return;
     if (ran && releaseLess(releaseOf(ran), releaseOf(running))) {
+      // The data as it was before this build's hook changes it: a moment in the file's history.
+      if (this.#dataHome()) await this.#saveUpdatePoint(running.version);
       let answer: unknown;
       try {
         answer = await facet.__apposUpgrade(ran.version, running.version);
@@ -1118,7 +1179,25 @@ export class AppRunner extends DurableObject<Env> {
       // A facet the runtime started again answered before any app code ran: #withFacet attaches it and calls again.
       if (isUnattached(answer)) throw new FacetUnattached();
     }
-    this.#kv.put("ran", { bundleHash: running.bundleHash, version: running.version, ...(running.build !== undefined && { build: running.build }) } satisfies Ran);
+    await this.#setRan({ bundleHash: running.bundleHash, version: running.version, ...(running.build !== undefined && { build: running.build }) });
+  }
+
+  /**
+   * "ran" (#upgraded): in this runner's storage, or, for a file whose data has an AppData, in that AppData's, with the
+   * data, so a restore takes it back too, and the hook runs again on data from before it. Read from there once
+   * (#loadRan), then kept here until a restore.
+   */
+  #ranMemo?: Ran | null;
+  async #loadRan() {
+    if (this.#dataHome() && this.#ranMemo === undefined) this.#ranMemo = await this.#data().ran();
+  }
+  #ran(): Ran | undefined {
+    return this.#dataHome() ? (this.#ranMemo ?? undefined) : this.#kv.get<Ran>("ran");
+  }
+  async #setRan(ran: Ran) {
+    if (!this.#dataHome()) return this.#kv.put("ran", ran);
+    await this.#data().setRan(ran);
+    this.#ranMemo = ran;
   }
 
   /**
@@ -1804,6 +1883,95 @@ export class AppRunner extends DurableObject<Env> {
       most: LIMITS.blobRoomBytes,
     });
     return this.#blobStore;
+  }
+
+  // --- Version history (workers/cloud/app-data.ts)
+
+  /**
+   * The file's history, for its owner in appOS's History sheet: GET lists what it can go back to, POST { at } or
+   * { point } restores its data to that moment and answers the moment before as `undo`. The data alone: who may open
+   * the file, its links, its blobs and its schedules stay as they are. Only a file whose data has an AppData has one.
+   */
+  async #historyCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
+    if (!call.shell || call.via || call.agent) return fail("shell-only", "A file's history is restored in appOS itself.", 403);
+    if (!isOwner) return fail("forbidden", "Only the file's owner can restore it.", 403);
+    const since = this.#kv.get<number>(DATA_SINCE);
+    if (since === undefined) return fail("no-history", "This file was made before appOS kept version history, so it has none.", 409);
+    const now = Date.now();
+    const from = Math.max(since, now - HISTORY_MS);
+    const points = this.#points(now);
+    if (request.method === "GET") return json({ history: { from, points: points.map(({ bookmark: _, ...p }) => p) } });
+    if (request.method !== "POST") return fail("method", "GET or POST.", 405);
+    const body = (await jsonBody(request)) as { at?: unknown; point?: unknown } | null | undefined;
+    if (typeof body?.point === "string") {
+      const point = points.find((p) => p.id === body.point);
+      if (!point) return fail("no-point", "That moment isn't in this file's history any more.", 404);
+      return this.#restoreTo(meta, point);
+    }
+    if (typeof body?.at !== "number" || !Number.isFinite(body.at)) return fail("bad-request", "Send { at: <ms since 1970> } or { point: <id> }.", 400);
+    const at = Math.floor(body.at);
+    if (at < from || at > now) return fail("out-of-range", "Pick a moment since the file was made, at most 30 days ago.", 400, { from });
+    const found = await this.#data().bookmarkAt(at);
+    if ("refused" in found) return fail("no-moment", `That moment can't be found: ${found.refused}`, 400);
+    // A time lookup past a restore found the history the restore left, not the one it started (on Cloudflare, Dec 13):
+    // restoring it would bring back what the restore undid. Refused; the saved moments still go back past it.
+    let last: HistoryRestore | undefined;
+    for (const r of this.#restores(now)) if (r.at <= at) last = r;
+    if (last && timeline(found.bookmark) < timeline(last.after)) {
+      return fail("after-restore", "That moment is after this file was restored, and appOS can't find it exactly. Pick a moment before the restore, or a saved one.", 409, { restored: last.at });
+    }
+    return this.#restoreTo(meta, { bookmark: found.bookmark, at });
+  }
+
+  /**
+   * Restores the file's data to `to`, with nothing else reaching this runner meanwhile: the facet ends (its requests
+   * are answered "restarted", its sockets close), AppData rewinds and starts again, and the moment before is saved
+   * for Undo.
+   */
+  #restoreTo(meta: Meta, to: { bookmark: string; at: number }): Promise<Response> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const data = this.#data();
+      await this.#endFacet(FACET_RESTARTED);
+      const before: string = await data.bookmark();
+      // AppData answers only a refusal; a restore ends it, and the call with it.
+      const refused: { refused: string } | undefined = await data.restore(to.bookmark).catch(() => undefined);
+      if (refused) return fail("no-moment", `That moment can't be restored: ${refused.refused}`, 400);
+      const after: string = await data.bookmark();
+      if (!(timeline(after) > timeline(before))) throw new Error("The file's data wasn't restored; nothing changed.");
+      // What this runner knew of the data went with it: which build's hook ran, how many rows the facet wrote, its size.
+      this.#ranMemo = undefined;
+      this.#changes = undefined;
+      this.#writes = 0;
+      const now = Date.now();
+      const undo: HistoryPoint = { id: randomId(9), at: now, kind: "restore", bookmark: before };
+      this.#kv.put(HISTORY_POINTS, [undo, ...this.#points(now)].slice(0, MAX_POINTS));
+      this.#kv.put(HISTORY_RESTORES, [...this.#restores(now), { at: now, after } satisfies HistoryRestore]);
+      this.#changedAt = now;
+      this.#tellUpdated();
+      log("history-restored", { app: meta.app, class: meta.className, ago: now - to.at });
+      return json({ restored: { at: to.at }, undo: { id: undo.id, at: undo.at, kind: undo.kind } });
+    });
+  }
+
+  /** The saved moments still in the file's history, newest first. */
+  #points(now: number): HistoryPoint[] {
+    return (this.#kv.get<HistoryPoint[]>(HISTORY_POINTS) ?? []).filter((p) => p.at > now - HISTORY_MS);
+  }
+
+  /** The file's restores still in its history, oldest first. */
+  #restores(now: number): HistoryRestore[] {
+    return (this.#kv.get<HistoryRestore[]>(HISTORY_RESTORES) ?? []).filter((r) => r.at > now - HISTORY_MS);
+  }
+
+  /** A moment before an update's onUpgrade (#upgrade): once per version, though a hook that failed runs again. */
+  async #saveUpdatePoint(version: string) {
+    const now = Date.now();
+    const points = this.#points(now);
+    if (points[0]?.kind === "update" && points[0].version === version) return;
+    const bookmark: string | undefined = await this.#data()
+      .bookmark()
+      .catch((e: unknown) => void log("history-point-error", { message: e instanceof Error ? e.message : String(e) }));
+    if (bookmark) this.#kv.put(HISTORY_POINTS, [{ id: randomId(9), at: now, kind: "update", version, bookmark } satisfies HistoryPoint, ...points].slice(0, MAX_POINTS));
   }
 
   // --- More room for files

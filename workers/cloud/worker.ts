@@ -11,6 +11,8 @@
 // Durable Objects (wrangler.jsonc's migrations):
 //   AppRunner       the supervisor of one instance; the app's class runs inside it as a facet (Worker Loader +
 //                   ctx.facets) with its own SQLite
+//   AppData         one per file made since version history: the facet and its data run here instead, apart from
+//                   who may open the file, so its history is restored alone (app-data.ts)
 //   AppStore        one per app DID: verified bundles by hash, LiveWorker quotas
 //   KeyStore        one: the platform key that signs app tokens
 //   Inbox           one per user: notifications apps sent them, the apps they have files of, their profile
@@ -851,6 +853,7 @@ export function withoutPlatformHeaders(res: Response): Response {
 // every person's account (wrangler's renamed_classes), which is Simon's to run.
 export { ConnectionsAccount as GithubAccount };
 export { AppRunner } from "./app-runner";
+export { AppData } from "./app-data";
 export { LiveFile, FileQuota, AiAccount, HookRelay, SignInRenewals, OAuthClients, MintStore };
 
 /**
