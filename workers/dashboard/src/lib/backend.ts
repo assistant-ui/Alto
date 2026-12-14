@@ -163,7 +163,12 @@ function cloudSide(app: BackendApp): CloudSide {
 export async function uploadedBuild(app: BackendApp, again = false): Promise<string> {
   await checkSignedIn();
   if (again) forgetUploaded(app.did, await hashOf(app));
-  return ensureUploaded(app.did, uploadOf(app));
+  const hash = await ensureUploaded(app.did, uploadOf(app));
+  // The build installed here is one the person allowed (updates.ts holds one that adds hosts till they do): the cloud
+  // runs the app's server for its own calls only within what they allowed (workers/cloud/server-network.ts).
+  const res = await sendToCloud(app, new URL(`${BASE}/network`, location.origin), "POST", new Headers(), undefined, AbortSignal.timeout(15_000)).catch(() => undefined);
+  if (!res?.ok) console.warn("appOS: the cloud didn't take this build's network; the app's own server calls to a wider build are refused.");
+  return hash;
 }
 
 /** The app as the backend handle sees it. */

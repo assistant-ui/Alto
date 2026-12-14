@@ -2,8 +2,10 @@
 // its shell shows beside it, for a token of its own, window to window, so the shell never holds it. The shell only
 // says where the broker is (its frame name) and the host's origin. Both directions name an exact origin: the request
 // goes only to a frame on the host's origin, and only an answer from there counts. A shell that points elsewhere can
-// only keep the token from coming; it can't read or fake one (the host signs it).
-import { webOrigin } from "../../../workers/dashboard/src/lib/web-origin.ts";
+// only keep the token from coming; it can't read or fake one (the host signs it). The app's own calls with it
+// (appos.dbat.fetch) go only to the host its file names (fileHost), never to one the shell names.
+import { loopback, webOrigin } from "../../../workers/dashboard/src/lib/web-origin.ts";
+import { CLOUD, parseLiveWorkerId } from "../../../workers/dashboard/src/lib/live-workers/model.ts";
 
 export interface BrokerInfo {
   /** The broker's frame name in the shell. */
@@ -111,8 +113,35 @@ export function backendUrlAt(host: string, path: unknown): URL | undefined {
   return url.origin === new URL(host).origin && url.pathname.startsWith(`${BACKEND_BASE}/`) ? url : undefined;
 }
 
+/**
+ * The host an app's own calls go to (appos.dbat.fetch()), from the file this frame was opened on, never from the host the
+ * page names: a file names its host, as its address does (its id is "<host>-<Class>-<key>"). A file in the appOS cloud
+ * ("cloud-…"), one on this device, or none lives on the host that runs the shell: the origin the browser says framed this
+ * page (`framedBy`), which the page can't choose. A lying page can only hand the app another file, on its own host.
+ */
+export function fileHost(actor: string | undefined, framedBy: string | undefined): string | undefined {
+  const named = parseLiveWorkerId(actor)?.host;
+  if (!named || named === CLOUD) return hostOrigin(framedBy);
+  return hostOrigin(`${loopback(named.replace(/:\d+$/, "")) ? "http" : "https"}://${named}`);
+}
+
+/**
+ * Where an app's own calls go for the hello this frame got (appos.dbat.fetch()): the host its file names (fileHost), or on
+ * a site (appos-host), which opens no file, the site's. Refused when the page's broker is on another host
+ * ("wrong-host"); undefined when the page names no broker. Which build may run is the sandbox's to hold, not this.
+ */
+export function directHost(
+  h: { site?: true; grain?: { id: string; actor?: string }; dbat?: { host: string } },
+  framedBy: string | undefined,
+): { host: string } | { refused: "wrong-host" } | undefined {
+  const named = hostOrigin(h.dbat?.host);
+  if (!named) return undefined;
+  const host = h.site ? named : fileHost(h.grain?.actor, framedBy);
+  return host === named ? { host } : { refused: "wrong-host" };
+}
+
 export interface DirectBackend {
-  /** The host's origin: the broker's, whose token this is. */
+  /** The host's origin: the one the file names (fileHost), and the broker's, whose token this is. */
   host: string;
   /** The app's token (`fresh`: not a kept one). */
   token(fresh: boolean): Promise<string>;

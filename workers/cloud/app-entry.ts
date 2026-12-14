@@ -9,6 +9,7 @@ import { type Deployed } from "./deploy";
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
 import { AI_REFUSED_HEADER, AI_SINCE_HEADER, SHELL_CALL_HEADER } from "../dashboard/src/lib/cloud-headers";
 import { isDisplayVersion, parseBuild } from "../dashboard/src/lib/swbn/release";
+import { hostsText } from "../dashboard/src/lib/swbn/network";
 import { APP_PROTOCOL, API_PREFIX, BEARER_PROTOCOL, OriginError, bearerOf, checkShell, instanceName, parseTarget, type InstanceTarget } from "./routing";
 import { liveWorkerId, type Role } from "../dashboard/src/lib/live-workers/model";
 import { parseResource, parseResourcePath, resourceMetadataUrl, underResource } from "./oauth";
@@ -204,7 +205,17 @@ export class AppEntry extends WorkerEntrypoint<Env> {
     const hash = request.headers.get("x-appos-client-hash") ?? url.searchParams.get("appos_h") ?? "";
     // The platform's, as the x-appos-client-* headers are (forwardedHeaders): app code never sees them in its URL.
     url.search = withoutParams(url.search, CLIENT_PARAMS);
-    if (target.kind === "server") return this.#server(request, url, claims, hash, target.path);
+    if (target.kind === "server") return this.#server(request, url, claims, hash, target.path, !direct && claims.via !== "cli");
+    if (target.kind === "network") {
+      // The shell runs this build on the person's device: what it may reach is theirs to allow (server-network.ts).
+      if (claims.via === "cli") return fail("shell-only", "Only appOS itself says which build a person runs.", 403);
+      if (request.method !== "POST") return fail("method", "POST.", 405);
+      const store = this.ctx.exports.AppStore.getByName(claims.aud);
+      const record: Deployed | null = HASH.test(hash) ? await store.get(hash) : null;
+      if (!record) return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
+      await store.allowServerNetwork(claims.sub, record.network);
+      return json({ allowed: true });
+    }
     let instance: InstanceTarget;
     if (target.kind === "create") {
       // A new LiveWorker in the cloud with a fresh key, owned by the caller.
@@ -464,9 +475,10 @@ export class AppEntry extends WorkerEntrypoint<Env> {
    * The app's server Worker: its appos.server module, the build the client runs,
    * one stateless Worker per build, secrets revision, runtime version and user (the loader's key). It gets the app's
    * secrets as env, the verified user as x-appos-user, and the network its
-   * manifest lists plus appOS's AI gateway (Gateway, props.user).
+   * manifest lists plus appOS's AI gateway (Gateway, props.user). A call its person's shell didn't send (`fromShell`)
+   * runs only a build whose network adds no host to what they allowed (server-network.ts).
    */
-  async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string): Promise<Response> {
+  async #server(request: Request, url: URL, claims: { aud: string; lbl: string; sub: string }, hash: string, path: string, fromShell: boolean): Promise<Response> {
     const started = Date.now();
     const store = this.ctx.exports.AppStore.getByName(claims.aud);
     const stored: { record: Deployed; code: string } | { retired: number } | null = HASH.test(hash) ? await store.serverCode(hash) : null;
@@ -476,6 +488,15 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       return known ? fail("no-server", "This app declares no appos.server.", 404) : fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
     }
     const { record, code } = stored;
+    const added: string[] = fromShell ? [] : await store.unallowedServerHosts(claims.sub, record.network);
+    if (added.length) {
+      return fail(
+        "network-unapproved",
+        `This build of the app wants to reach ${hostsText(added)}, which you haven't allowed. Open the app in appOS and allow its update first.`,
+        409,
+        { reaches: added },
+      );
+    }
     if ((await sha256Hex(new TextEncoder().encode(code))) !== record.server!.codeHash) {
       return fail("backend-error", "The stored server does not match its verified hash.", 500);
     }

@@ -23,6 +23,7 @@ import { FILES_ATTRIBUTE, MAX_HEAD, wholeHead } from "../dashboard/src/lib/swbn/
 import { parseSignedBundle } from "../dashboard/src/lib/swbn/integrity";
 import { hex } from "../dashboard/src/lib/swbn/digest";
 import { compareReleases, releaseLabel } from "../dashboard/src/lib/swbn/release";
+import { allowNetwork, unallowedHosts } from "./server-network";
 import { instanceName, type InstanceTarget } from "./routing";
 import { liveWorkerId, purgeAt, trashExpired, type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
 import { loggedAlarm } from "./alarm-error";
@@ -441,6 +442,16 @@ export class AppStore extends DurableObject<Env> {
   /** Keeps `minimumBuild` as the server floor when it is higher than the one kept. */
   #raiseServerFloor(minimumBuild: number | undefined) {
     if (typeof minimumBuild === "number" && minimumBuild > (this.ctx.storage.kv.get<number>("server-floor") ?? 0)) this.ctx.storage.kv.put("server-floor", minimumBuild);
+  }
+
+  /** The person's shell runs a build with this appos.network: allowed for their server calls from now on (server-network.ts). */
+  allowServerNetwork(user: string, network: "public" | string[]): void {
+    allowNetwork(this.ctx.storage.kv, user, network);
+  }
+
+  /** The hosts a build with this appos.network adds to what the person allowed: a direct server call to it is refused (server-network.ts). */
+  unallowedServerHosts(user: string, network: "public" | string[]): string[] {
+    return unallowedHosts(this.ctx.storage.kv, user, network);
   }
 
   /**

@@ -16,7 +16,7 @@
 // publisher's client registered: its GOOGLE_REDIRECT_URI, https://<relay>/callback. GOOGLE_AUTHORIZE_URL swaps
 // Google's sign-in page, for a test against a fake Google.
 //
-// Kept in the file, each sealed in the vault (vault.ts), never returned to the page or logged: the person's client
+// Kept in the file, each sealed in the vault (vault.ts: the publisher's vault key, else the host's sealing key), never returned to the page or logged: the person's client
 // secret, the refresh and access tokens, the sign-in in progress. The publisher's client is never kept: it stays in the
 // app's secrets. Disconnect revokes the refresh token at Google and deletes it all.
 import type { Vault } from "./vault";
@@ -47,11 +47,10 @@ export interface GoogleApp {
 
 /** An error whose message is fine to show the person (no data in it). */
 export class GoogleError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
+  readonly code: string;
+  constructor(code: string, message: string) {
     super(message);
+    this.code = code;
   }
 }
 
@@ -71,7 +70,7 @@ export interface GoogleStatus {
   relay?: string;
   /** Signed in: which account. */
   account?: string;
-  /** No vault on this host (the app's vault key unset): nothing secret can be kept here. */
+  /** No vault on this host (no publisher vault key, and no host sealing key): nothing secret can be kept here. */
   noVault?: true;
 }
 
@@ -107,14 +106,20 @@ const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replac
 const sha256 = async (text: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 const randomText = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)));
 
+// Plain fields, no parameter properties: Node runs this file as it is (vault.test.ts).
 export class GoogleAccount {
-  constructor(
-    private readonly app: GoogleApp,
-    private readonly store: SealedStore,
-    private readonly vault: Vault | undefined,
-    private readonly publisher?: PublisherClient,
-    private readonly fetcher: typeof fetch = (input, init) => fetch(input, init),
-  ) {}
+  private readonly app: GoogleApp;
+  private readonly store: SealedStore;
+  private readonly vault: Vault | undefined;
+  private readonly publisher?: PublisherClient;
+  private readonly fetcher: typeof fetch;
+  constructor(app: GoogleApp, store: SealedStore, vault: Vault | undefined, publisher?: PublisherClient, fetcher: typeof fetch = (input, init) => fetch(input, init)) {
+    this.app = app;
+    this.store = store;
+    this.vault = vault;
+    this.publisher = publisher;
+    this.fetcher = fetcher;
+  }
 
   /** The client a sign-in uses: the publisher's, else the person's own (through the app's own relay). */
   async #client(): Promise<(Client & { redirect?: string; authorize?: string; publisher?: true }) | undefined> {
@@ -138,7 +143,7 @@ export class GoogleAccount {
   }
 
   async #write(name: string, value: unknown) {
-    if (!this.vault) throw new GoogleError("no-vault", `This host keeps no secrets for ${this.app.app} (its ${this.app.vaultKey} isn't set), so it can't keep a Google sign-in.`);
+    if (!this.vault) throw new GoogleError("no-vault", `This host keeps no secrets for ${this.app.app} (no ${this.app.vaultKey} from its publisher, and the host gives no sealing key), so it can't keep a Google sign-in.`);
     this.store.set(name, await this.vault.seal(`google:${name}`, JSON.stringify(value)));
   }
 

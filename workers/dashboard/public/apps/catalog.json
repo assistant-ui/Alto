@@ -177,7 +177,7 @@
       "description": "Every appOS example, each running as an app inside this one, with its source beside it.",
       "publisher": "assistant-ui",
       "feed": "https://appos.assistant-ui.workers.dev/mint/assistant-ui/examples/updates.json",
-      "bundle": "https://bundles.cdn.auiusercontent.com/did%3Aweb%3Aappos.assistant-ui.workers.dev%3Amint%3Aassistant-ui%3Aexamples/d9efcab7d1a7c96ea7597ac8f41148dcae7f4165c19b2ad25c482c171f91bed41536ecf6bc713908722bfd84ff76ace5b545eab3aee3f3905d16544b01e9fcb5"
+      "bundle": "https://bundles.cdn.auiusercontent.com/did%3Aweb%3Aappos.assistant-ui.workers.dev%3Amint%3Aassistant-ui%3Aexamples/6efd613b537c30987ccecd84d54313ef5c89d35d6b5df2bf1f138560a472aa0646da816c058059268bc488c6acc623276e6daaf12a773e4c07e25b8b616c078a"
     }
   ]
 }

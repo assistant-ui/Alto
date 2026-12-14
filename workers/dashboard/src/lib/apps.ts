@@ -154,6 +154,11 @@ export interface UpdateState {
   pending?: { version: string; build?: number; hash: string; src?: string };
   /** The last update that was applied. */
   updated?: { from?: string; fromBuild?: number; version: string; build?: number; at: number };
+  /**
+   * A newer build whose appos.network lists hosts the installed one doesn't (`hosts`, "public" for any): held until
+   * the person allows it as the app opens (updates.ts askHeld). `from` and `src` say where it is installed from then.
+   */
+  held?: { version: string; build?: number; hash: string; hosts: string[]; from: "feed" | "host" | "cloud"; src: string; allowed?: true };
 }
 
 /** What the sandbox origin verified, as it reported it. */

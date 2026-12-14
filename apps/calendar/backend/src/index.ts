@@ -19,7 +19,7 @@ export type { CalendarEvent } from "./google";
 export type { GoogleStatus } from "../../../shared/google/account";
 
 type Caller = { role?: string; via?: string; web?: boolean; signed?: boolean };
-type Appos = { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string } };
+type Appos = { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string }; sealKey?(): Promise<string | undefined> };
 
 export class Calendar extends DurableObject {
   #sql = (() => {
@@ -27,7 +27,12 @@ export class Calendar extends DurableObject {
     sql.exec(`CREATE TABLE IF NOT EXISTS sealed (name TEXT PRIMARY KEY, value TEXT NOT NULL)`);
     return sql;
   })();
-  #vault: Promise<Vault | undefined> | undefined;
+  #openVault = Vault.kept(() => {
+    // The vault is bound to this file: its instance (class, key, owner) as the platform names it.
+    const i = this.#appos?.instance;
+    const file = i?.name ? `${i.className ?? "Calendar"}:${i.name}:${i.owner ?? ""}` : String(this.ctx.id ?? "");
+    return Vault.forApp((this.env as Record<string, unknown>).CALENDAR_VAULT_KEY, this.#appos, file, "appos-calendar-vault-v1");
+  });
 
   get #appos(): Appos | undefined {
     return (this.env as { appos?: Appos }).appos;
@@ -40,16 +45,12 @@ export class Calendar extends DurableObject {
   }
 
   async #google() {
-    // The vault is bound to this file: its instance (class, key, owner) as the platform names it.
-    const i = this.#appos?.instance;
-    const file = i?.name ? `${i.className ?? "Calendar"}:${i.name}:${i.owner ?? ""}` : String(this.ctx.id ?? "");
-    this.#vault ??= Vault.open((this.env as Record<string, unknown>).CALENDAR_VAULT_KEY, file, "appos-calendar-vault-v1");
     const store = {
       get: (name: string) => this.#sql.exec(`SELECT value FROM sealed WHERE name = ?`, name).toArray()[0]?.value as string | undefined,
       set: (name: string, value: string) => void this.#sql.exec(`INSERT INTO sealed (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`, name, value),
       delete: (name: string) => void this.#sql.exec(`DELETE FROM sealed WHERE name = ?`, name),
     };
-    return new GoogleAccount(GOOGLE_CALENDAR, store, await this.#vault, publisherClient(this.env as Record<string, unknown>));
+    return new GoogleAccount(GOOGLE_CALENDAR, store, await this.#openVault(), publisherClient(this.env as Record<string, unknown>));
   }
 
   async status(): Promise<{ google: GoogleStatus }> {

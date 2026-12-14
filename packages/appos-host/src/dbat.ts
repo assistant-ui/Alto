@@ -8,7 +8,8 @@
 //     the foot of the page, where its own button takes the tap;
 //   - names itself to it (its CIMD URL, `clientId`): the broker serves apps only in a shell that did, and that the
 //     person let use their account on the host's own page (dbat_signin_endpoint, top-level, never framed);
-//   - tells each app where the broker is (embedApp's hello: its frame name and the host's origin).
+//   - tells each app where the broker is (embedApp's hello: its frame name and the host's origin). This page names the
+//     host only because it opens no file: in appOS an app's own calls go to the host its file names, never the page's.
 // An app asks the broker itself, window to window, on the host's origin exactly; the token comes back the same way. This
 // page never sees an app's token. The broker's answer to this page's own ask is a token for the site, which this page
 // drops: nothing takes one yet.

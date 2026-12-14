@@ -193,7 +193,7 @@ export function GoogleSetup({ worker, google, words, onChange, onDisconnected }:
   const relay = google?.relay ?? ownRelay;
   const redirectUri = google?.redirectUri ?? (ownRelay && `${ownRelay}/callback`);
 
-  if (google?.noVault) return <p className="py-3">This copy of {app} has no vault key from its publisher, so it can't keep a Google sign-in here.</p>;
+  if (google?.noVault) return <p className="py-3">This host can't seal secrets for {app} (no vault key from its publisher, and no sealing key from the host), so it can't keep a Google sign-in here.</p>;
   const publisher = !!google?.client?.publisher;
   if (google?.account)
     return (

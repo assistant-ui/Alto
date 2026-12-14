@@ -397,7 +397,7 @@ function makeAppos(state) {
     return state.platform;
   };
   // In a backend's constructor: every env.appos call that answers with a promise (schedule, cancelSchedule, notify,
-  // members, webhookUrl, signUrl, profiles, people) waits there until the platform attaches, which the host does
+  // members, webhookUrl, signUrl, sealKey, profiles, people) waits there until the platform attaches, which the host does
   // before its first call into the backend (worker.ts #withFacet), and then goes on as anywhere. The rest (identity,
   // instance, caller, blobs, connections, github, host) throw until then. So a constructor may start such a call, as
   // Harvest arms its schedule, but must not hold the object for it: awaited inside ctx.blockConcurrencyWhile, it never
@@ -610,6 +610,15 @@ function makeAppos(state) {
      */
     webhookUrl() {
       return later((p) => p.webhookUrl());
+    },
+    /**
+     * Experimental. This app's own sealing key on this host: 32 bytes, base64url, for sealing what the backend keeps
+     * that must not be readable at rest (a person's own OAuth client secret, tokens) when its publisher set no key of
+     * its own. The host derives it from its own master secret and the app's DID (and, on a host with many people, the
+     * file's owner): the same on every start, never another app's. Undefined on a host that gives none.
+     */
+    sealKey() {
+      return later(async (p) => (typeof p.sealKey === "function" ? (await p.sealKey()) ?? undefined : undefined));
     },
     /**
      * A URL of path under this file's address ("/pkg.tgz") that GET and HEAD reach with no sign-in until it expires:

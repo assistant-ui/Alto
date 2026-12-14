@@ -31,7 +31,6 @@ import { appVisible } from "./pwa";
 import { PROVIDER_REFUSALS } from "../../../cloud/connections";
 import { askToConnect, askToRaiseLimit, askToSetUpAi, frameAllowFor, grantsOf, isCapability, isProvider, mayAsk, PROVIDERS, refreshAccountGrants, requestPermission } from "./permissions";
 import { declares, notDeclared, type Api } from "./swbn/manifest";
-import { shownName } from "./shown-name";
 import { CapabilityError } from "./capabilities/errors";
 import { ConnectionError, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "./connections-account";
 import { serveAi } from "./capabilities/ai";
@@ -42,7 +41,7 @@ import { ask as askKept, askKey, forgetKept, keep, keepKey } from "./kept";
 import { bootTarget, runsOn } from "./origins";
 import { KEEP_LABEL } from "../../../sandbox/src/config";
 import { serveEmbeds, type EmbedOf, type EmbedShell } from "./embeds";
-import { addShellPart } from "./dbcr";
+import { addShellPart, askToLeave, signInWith } from "./dbcr";
 import { brokerHello } from "./dbat";
 
 /**
@@ -1277,17 +1276,24 @@ export function launch(
           post({ type: "appos:sign-in-redirect:reply", id, error: "bad-request", message: "A sign-in page is https, off appOS's own origin." });
           break;
         }
-        // appOS's own words, in the browser's own dialog: the question is where the tab goes, first and alone, so an app
-        // can't send the person to a look-alike page unseen. The app's name comes last, one quoted line as appOS shows
-        // it everywhere (shownName: no control or bidi characters, 40 at most), so it can't pass for the question.
-        if (!window.confirm(`Go to ${url.host} to sign in?\n\nThis tab leaves appOS for ${url.origin}, and comes back after.\n\nAsked by the app “${shownName(app.name)}”.`)) {
-          post({ type: "appos:sign-in-redirect:reply", id, error: "declined", message: "The person stayed." });
-          break;
-        }
-        // Back to this very address: the app's window on the same file.
-        addShellPart(url, location.href);
-        post({ type: "appos:sign-in-redirect:reply", id });
-        location.assign(url.href);
+        // appOS's own question, in the shell's own dialog (PermissionPrompts): the host the tab goes to, so an app can't
+        // send the person to a look-alike page unseen, and who the sign-in is with only when the shell checked it
+        // (signInWith). Continue's own click takes the tab there.
+        void signInWith(url, app.bundleId).then((provider) => askToLeave({
+          appName: app.name,
+          icon: app.icon,
+          appKey: app.key,
+          ...(provider ? { provider } : {}),
+          host: url.host,
+          go: () => {
+            // Back to this very address: the app's window on the same file.
+            addShellPart(url, location.href);
+            post({ type: "appos:sign-in-redirect:reply", id });
+            location.assign(url.href);
+          },
+        })).then((went) => {
+          if (!went) post({ type: "appos:sign-in-redirect:reply", id, error: "declined", message: "The person stayed." });
+        });
         break;
       }
       case "appos:open-settings": {

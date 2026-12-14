@@ -75,7 +75,7 @@ export { BLOB_KEY, BLOB_LIMITS, BlobError, Blobs, memoryBlobObjects, type BlobEx
 export { fileBlobObjects } from "./file-blobs";
 
 /** Bumped when the kit's API or wire changes; a host may check it. */
-export const KIT_VERSION = 19;
+export const KIT_VERSION = 20;
 
 /**
  * The cloud's deploy checks, plus one of a host's own: it refuses an app whose backend may reach any public host

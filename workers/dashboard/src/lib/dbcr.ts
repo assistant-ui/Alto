@@ -5,6 +5,10 @@
 // passes on how it went. Nothing here is secret: the relay never tells the shell the code.
 
 import { DBCR_CALLBACK } from "../../client-metadata";
+import { promptQueue } from "./prompt-queue";
+import { shownName } from "./shown-name";
+import { browserDidFetch } from "./swbn/did-fetch";
+import { parseDid, RELAY_SUFFIX, relayLabel, relayProviders, relayServiceOf } from "./swbn/identity";
 
 const KEY = "appos:dbcr:";
 /** As long as the relay keeps a sign-in in progress. */
@@ -55,4 +59,65 @@ export function dbcrReturn(search: string): string {
   if (error !== null) to.searchParams.set("dbcr_error", /^[a-z_]{1,64}$/.test(error) ? error : "invalid_request");
   else if (q.get("dbcr") === "ok") to.searchParams.set("dbcr", "ok");
   return to.pathname + to.search + to.hash;
+}
+
+/** Sign-in services people know by name, by their sign-in host. */
+const PROVIDER_NAMES: Record<string, string> = {
+  "accounts.google.com": "Google",
+  "github.com": "GitHub",
+  "login.microsoftonline.com": "Microsoft",
+  "appleid.apple.com": "Apple",
+  "www.facebook.com": "Facebook",
+  "x.com": "X",
+  "twitter.com": "X",
+  "discord.com": "Discord",
+  "slack.com": "Slack",
+  "www.dropbox.com": "Dropbox",
+  "bsky.social": "Bluesky",
+};
+
+/**
+ * Who the sign-in is with, for the shell's question, only when the shell can check it: the tab goes to the app's own
+ * relay (`<relayLabel(did)>.relay.auiusercontent.com`, for this app's DID), and its `authorize` is on a provider the app's
+ * own DID document lists (AppOSRelay), so that relay takes no other. By name when it's a known one, else its host.
+ * Undefined otherwise (another host, a did:key, no document or no list): the question then names only where the tab goes.
+ */
+export async function signInWith(url: URL, did: string): Promise<string | undefined> {
+  try {
+    if (url.protocol !== "https:" || url.searchParams.get("did") !== did || url.host !== `${await relayLabel(did)}.${RELAY_SUFFIX}`) return undefined;
+    const provider = new URL(url.searchParams.get("authorize") ?? "");
+    if (parseDid(did)?.method === "key") return undefined;
+    const res = await browserDidFetch(`/__appos/did?id=${encodeURIComponent(did)}`);
+    if (!res.ok) return undefined;
+    if (!relayProviders(relayServiceOf(await res.json(), did)?.serviceEndpoint).includes(provider.origin)) return undefined;
+    return PROVIDER_NAMES[provider.host] ?? provider.host;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface LeavePrompt {
+  id: number;
+  appName: string;
+  icon?: string;
+  appKey: string;
+  /** Who the sign-in is with, when the shell checked it (signInWith). */
+  provider?: string;
+  /** Where the tab goes. */
+  host: string;
+  /** Takes the tab there: run from Continue's own click. */
+  go: () => void;
+  answer: (went: boolean) => void;
+}
+
+const leavePrompts = promptQueue<LeavePrompt>();
+export const currentLeavePrompt = leavePrompts.current;
+export const onLeavePrompts = leavePrompts.on;
+/** The dialog's answer; called by PermissionPrompts. Dismissed is a no. */
+export const answerLeavePrompt = leavePrompts.answer;
+
+/** "Mail wants to sign you in with Google": asks before the tab leaves appOS for a sign-in; true once it went. */
+export async function askToLeave(prompt: Omit<LeavePrompt, "id" | "answer">): Promise<boolean> {
+  const [went] = await leavePrompts.ask({ ...prompt, appName: shownName(prompt.appName) });
+  return went;
 }

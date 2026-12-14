@@ -12,6 +12,8 @@
       "ColorScheme",
       "ColorSchemePreference",
       "DEFAULT_SANDBOX",
+      "DbatBroker",
+      "DbatBrokerOptions",
       "Embed",
       "EmbedError",
       "EmbedOptions",
@@ -36,7 +38,8 @@
       "embedApp",
       "keepSalt",
       "loadBundle",
-      "stageApp"
+      "stageApp",
+      "unstable_dbatBroker"
     ],
     "./loader": [
       "AppSource",
@@ -65,12 +68,5 @@
       "aiResponse",
       "readErrorReports"
     ]
-  },
-  "pending": {
-    ".": {
-      "DbatBroker": "AUI-942 step 15: Simon's approval of the experimental DBAT broker for sites",
-      "DbatBrokerOptions": "AUI-942 step 15: Simon's approval of the experimental DBAT broker for sites",
-      "unstable_dbatBroker": "AUI-942 step 15: Simon's approval of the experimental DBAT broker for sites"
-    }
   }
 }

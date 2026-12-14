@@ -16,6 +16,8 @@ import { currentOwnerPrompt, onOwnerPrompts } from "./lib/owner-prompts";
 import { currentInstallPrompt, onInstallPrompts } from "./lib/app-install";
 import { currentUrlInstallPrompt, onUrlInstallPrompts } from "./lib/install-question";
 import { currentConnectionPrompt, onConnectionPrompts } from "./lib/connections-account";
+import { currentLeavePrompt, onLeavePrompts } from "./lib/dbcr";
+import { currentNetworkPrompt, onNetworkPrompts } from "./lib/network-question";
 import { currentPick, onPicks } from "./lib/picker";
 import { AppHost, activeAppId, markOpened } from "./pages/AppView";
 import { withParam } from "./lib/app-url";
@@ -36,11 +38,13 @@ const hasActivePrompt = () =>
       currentOwnerPrompt() ||
       currentInstallPrompt() ||
       currentUrlInstallPrompt() ||
-      currentConnectionPrompt(),
+      currentConnectionPrompt() ||
+      currentLeavePrompt() ||
+      currentNetworkPrompt(),
   );
 
 function subscribePrompts(fn: () => void) {
-  const offs = [onPrompts(fn), onOwnerPrompts(fn), onInstallPrompts(fn), onUrlInstallPrompts(fn), onConnectionPrompts(fn)];
+  const offs = [onPrompts(fn), onOwnerPrompts(fn), onInstallPrompts(fn), onUrlInstallPrompts(fn), onConnectionPrompts(fn), onLeavePrompts(fn), onNetworkPrompts(fn)];
   return () => offs.forEach((off) => off());
 }
 

@@ -39,7 +39,7 @@ import {
 } from "../lib/tabs";
 import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
 import { can } from "../lib/wm";
-import { appForOpen } from "../lib/updates";
+import { appForHostFile, appForOpen } from "../lib/updates";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
@@ -417,7 +417,9 @@ function AppPane({ id, active, side, behind }: PaneProps) {
         if (cancelled) return;
         if (!g) return keep(undefined);
         appId = g.app;
-        const base = raw;
+        // A host's file of an app with no update feed: the build the host names first (appForHostFile).
+        const base = raw && g.kind === "cloud" && g.actor && !g.actors ? await appForHostFile(raw, g.actor) : raw;
+        if (cancelled) return;
         if (base?.updates?.pending) {
           setLiveFile(g);
           setInstalled(base);

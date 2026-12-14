@@ -28,7 +28,7 @@
 // script on the relay ever reads a code.
 import { DurableObject } from "cloudflare:workers";
 import { fetchDidDocument } from "../dashboard/src/lib/swbn/did-fetch.ts";
-import { allowedKeys, isChain, keysFromDidDocument, labelInChain, parseDid, relayLabel } from "../dashboard/src/lib/swbn/identity.ts";
+import { allowedKeys, isChain, keysFromDidDocument, labelInChain, parseDid, relayLabel, relayProviders, relayServiceOf } from "../dashboard/src/lib/swbn/identity.ts";
 import { verifyOne } from "../dashboard/src/lib/swbn/integrity.ts";
 import { fromBase64, parseKey } from "../dashboard/src/lib/swbn/keys.ts";
 import { cleanText, shownName } from "../dashboard/src/lib/shown-name.ts";
@@ -146,19 +146,11 @@ const shown = (v: unknown) => {
 };
 
 function relayService(raw: unknown): AppDoc {
-  const services = (raw as { service?: unknown } | null)?.service;
-  for (const e of Array.isArray(services) ? services : []) {
-    const types = Array.isArray(e?.type) ? e.type : [e?.type];
-    if (!types.includes("AppOSRelay")) continue;
-    const ends = Array.isArray(e.serviceEndpoint) ? e.serviceEndpoint : [e.serviceEndpoint];
-    const providers = ends.flatMap((u: unknown) => {
-      const p = typeof u === "string" ? URL.parse(u) : null;
-      return p?.protocol === "https:" && (u === p.origin || u === `${p.origin}/`) ? [p.origin] : [];
-    });
-    const name = shown(e.name);
-    return { ...(name && { name }), ...(providers.length && { providers }) };
-  }
-  return {};
+  const e = relayServiceOf(raw);
+  if (!e) return {};
+  const providers = relayProviders(e.serviceEndpoint);
+  const name = shown(e.name);
+  return { ...(name && { name }), ...(providers.length && { providers }) };
 }
 
 /**

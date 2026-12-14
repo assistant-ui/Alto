@@ -10,7 +10,7 @@
 // in this app and goes nowhere else. status(), folders(), list(query, { limit }), message(id), and for Google
 // googleClient(id, secret), googleStart() (a sign-in through appOS Relay), googleFinish({ code, state, authorize_hash }), googleDisconnect().
 //
-// Offline first: every list and message read is kept here (sealed when the publisher gives a vault key), so the page still has
+// Offline first: every list and message read is kept here (sealed: shared/google/vault.ts), so the page still has
 // what was read when the source can't answer (the account signed out, Google down, offline); the page keeps
 // its own copy for when this file can't be reached. Errors carry a code and a message with no mail in them; nothing
 // logs mail.
@@ -34,7 +34,7 @@ export interface Status {
 export type Kept<T> = T & { at: number; stale?: string };
 
 type Caller = { role?: string; via?: string; web?: boolean; signed?: boolean };
-type Appos = { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string } };
+type Appos = { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string }; sealKey?(): Promise<string | undefined> };
 
 const MAX_LIMIT = 50;
 const KEEP_LISTS = 40;
@@ -48,7 +48,6 @@ export class Mail extends DurableObject {
     sql.exec(`CREATE TABLE IF NOT EXISTS kept (key TEXT PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL)`);
     return sql;
   })();
-  #vault: Promise<Vault | undefined> | undefined;
 
   get #appos(): Appos | undefined {
     return (this.env as { appos?: Appos }).appos;
@@ -60,13 +59,12 @@ export class Mail extends DurableObject {
     if (c?.role !== "owner" || c.via || c.web || c.signed) throw new MailError("forbidden", "Only this file's owner reads its mail, in the Mail app.");
   }
 
-  #openVault() {
+  #openVault = Vault.kept(() => {
     // Bound to this file: its instance (class, key, owner) as the platform names it.
     const i = this.#appos?.instance;
     const file = i?.name ? `${i.className ?? "Mail"}:${i.name}:${i.owner ?? ""}` : String(this.ctx.id ?? "");
-    this.#vault ??= Vault.open((this.env as Record<string, unknown>).MAIL_VAULT_KEY, file, "appos-mail-vault-v1");
-    return this.#vault;
-  }
+    return Vault.forApp((this.env as Record<string, unknown>).MAIL_VAULT_KEY, this.#appos, file, "appos-mail-vault-v1");
+  });
 
   async #google() {
     const store = {

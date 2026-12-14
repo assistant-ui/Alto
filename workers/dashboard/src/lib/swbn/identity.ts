@@ -218,6 +218,32 @@ export async function relayLabel(id: string): Promise<string> {
   return base32(await sha256(new TextEncoder().encode(`appos:relay\n${id}`))).slice(0, LABEL_CHARS);
 }
 
+/** An app's relays are `<relayLabel(did)>.<RELAY_SUFFIX>`. */
+export const RELAY_SUFFIX = "relay.auiusercontent.com";
+
+/**
+ * The sign-in providers an app's DID document lists in its service entry `{ "type": "AppOSRelay", "serviceEndpoint":
+ * ["https://<provider origin>", …] }`: the origins its relay takes `authorize` on (workers/relay). Bare https origins only.
+ */
+export function relayProviders(serviceEndpoint: unknown): string[] {
+  const ends = Array.isArray(serviceEndpoint) ? serviceEndpoint : [serviceEndpoint];
+  return ends.flatMap((u: unknown) => {
+    const p = typeof u === "string" ? URL.parse(u) : null;
+    return p?.protocol === "https:" && (u === p.origin || u === `${p.origin}/`) ? [p.origin] : [];
+  });
+}
+
+/** The AppOSRelay service entry of `did`'s own DID document, or undefined. */
+export function relayServiceOf(doc: unknown, did?: string): { name?: unknown; serviceEndpoint?: unknown } | undefined {
+  const d = doc as { id?: unknown; service?: unknown } | null;
+  if (!d || typeof d !== "object" || (did !== undefined && d.id !== did) || !Array.isArray(d.service)) return undefined;
+  for (const e of d.service as { type?: unknown; name?: unknown; serviceEndpoint?: unknown }[]) {
+    const types = Array.isArray(e?.type) ? e.type : [e?.type];
+    if (types.includes("AppOSRelay")) return e;
+  }
+  return undefined;
+}
+
 /** What an app on a salted origin shows to prove which app it is. */
 export interface OriginProof {
   did: string;

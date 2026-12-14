@@ -742,6 +742,9 @@ export class InstanceApi extends WorkerEntrypoint<Env> {
   webhookUrl() {
     return this.#runner().platformWebhookUrl();
   }
+  sealKey() {
+    return this.#runner().platformSealKey();
+  }
   connections(ticket: unknown, op: unknown, input: unknown) {
     return this.#runner().platformConnections(ticket, op, input);
   }
