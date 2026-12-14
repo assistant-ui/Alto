@@ -67,8 +67,25 @@ export function Settings() {
     load();
     return onAiSettingsChanged(load);
   }, []);
+  // A link to a section (/settings#roles, as quick open's) goes to it, each time it's followed. The sections fill in as
+  // their data loads, which moves it, so it's kept in view as the page grows until the person scrolls or types.
+  const { hash, key } = useLocation();
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const section = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    if (!section || !page.current) return;
+    const keep = new ResizeObserver(() => section.scrollIntoView({ block: "start" }));
+    keep.observe(page.current);
+    const stop = () => keep.disconnect();
+    const asked = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    for (const e of asked) window.addEventListener(e, stop, { once: true, passive: true });
+    return () => {
+      stop();
+      for (const e of asked) window.removeEventListener(e, stop);
+    };
+  }, [hash, key]);
   return (
-    <div className="page settings">
+    <div ref={page} className="page settings">
       <h1>Settings</h1>
       <section aria-labelledby="ai-voice">
         <h2 id="ai-voice">AI &amp; voice</h2>
