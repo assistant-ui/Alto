@@ -43,13 +43,17 @@ export async function brokerHelloFor(actor: string | undefined): Promise<{ frame
       return undefined;
     }
     remote.set(host, broker);
+    framedAt.set(broker, Date.now());
   }
   const hello = await hostBrokerHello(broker);
   if (!hello) {
     // Still loading (its metadata or its page): kept, so a late load serves the next ask. A host that said it has no
-    // broker isn't asked again for a while, in any window; one that gave no answer (offline, 5xx) after a minute.
+    // broker isn't asked again for a while, in any window; one that gave no answer (offline, 5xx), or whose broker
+    // never loaded, after a minute.
     const named = await Promise.race([brokerNamed(broker), new Promise<"pending">((done) => setTimeout(() => done("pending"), 0))]);
-    if (named === false || named === undefined) {
+    // One still not loaded after a while loaded broken: dropped, and tried again after the retry wait.
+    const stale = Date.now() - (framedAt.get(broker) ?? 0) > STALE_MS;
+    if (named === false || named === undefined || stale) {
       broker.destroy();
       remote.delete(host);
       if (named === false) noteMiss(host);
@@ -58,6 +62,10 @@ export async function brokerHelloFor(actor: string | undefined): Promise<{ frame
   }
   return hello;
 }
+
+/** When each kept broker was framed: one that hasn't loaded STALE_MS later counts as broken. */
+const framedAt = new WeakMap<HostBroker, number>();
+const STALE_MS = 30_000;
 
 /** A host that gave no answer to go by (offline, 5xx) is looked up again after RETRY_MS, in this window. */
 const retryAfter = new Map<string, number>();

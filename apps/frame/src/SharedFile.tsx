@@ -94,7 +94,8 @@ export function SharedFile({ worker, viewport, moveIn }: { worker: LiveWorker; v
   const { state, commands } = useStatewire<State | undefined, Commands>({ transport, optimistic });
   const saved = useSavedViewport(viewport);
 
-  // This device's design goes into the file once, when the file is empty; the copy here goes once all of it is in.
+  // This device's design goes into the file (what of it the file lacks, after a move cut short); the copy here goes
+  // once all of it is in.
   const moving = useRef(false);
   const loaded = state !== undefined;
   useEffect(() => {

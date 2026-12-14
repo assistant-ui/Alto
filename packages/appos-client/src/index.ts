@@ -1801,14 +1801,14 @@ export const appos = {
   },
   /**
    * Moves the file this frame runs from this device to the person's host: the host where appOS puts their new files
-   * (the app has no say). appOS makes a LiveWorker of `kind` (the app's first class in appos.actors) there, and this
-   * file is that LiveWorker from then on, under the same liveFile().id. Answers its LiveWorker id: move what this frame
+   * (the app has no say). appOS makes a LiveWorker of the app's first class in appos.actors there, and this file is
+   * that LiveWorker from then on, under the same liveFile().id. Answers its LiveWorker id: move what this frame
    * kept for the file into it, then delete it here. A frame's own storage is only a cache (Safari wipes it at every
    * quit), so an app with LiveWorkers moves a file on this device as soon as it can. Null while no host can take it
    * (signed out, offline): the file stays on this device. A file already on a host answers its LiveWorker.
    */
-  async moveLiveFile({ kind }: { kind?: string } = {}): Promise<{ actor: string } | null> {
-    const { actor } = await ask<{ actor?: string }>("appos:move-file", kind ? { kind } : {}, 30_000);
+  async moveLiveFile(): Promise<{ actor: string } | null> {
+    const { actor } = await ask<{ actor?: string }>("appos:move-file", {}, 30_000);
     if (!actor) return null;
     const grain = (await getHello()).grain;
     if (grain) {

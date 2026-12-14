@@ -43,14 +43,17 @@ export function createBatches(nodes: readonly SceneNode[]): Op[][] {
 }
 
 /**
- * Moves this device's design into the file, when the file is still empty: its nodes, a batch at a time, through the
- * file's own `apply`. Answers the viewport to keep once every batch is in, or undefined when nothing moved (the file
- * has a design already, or the one here can't be read): then the copy here stays.
+ * Moves this device's design into the file: the nodes the file doesn't have yet, a batch at a time, through the file's
+ * own `apply`. A move cut short (the page closed between batches) finishes on the next open: the file then holds only
+ * nodes of this design, and the rest go in. A file with anything else in it (worked on since, elsewhere) is left as it
+ * is, and so is the copy here. Answers the viewport to keep once the file holds every node of the design, so the copy
+ * here can go; undefined when it stays (the file has other work, or the copy here can't be read).
  */
 export async function moveDesign(json: string, fileNodes: Readonly<Record<string, SceneNode>>, apply: (ops: Op[]) => Promise<unknown>): Promise<Viewport | undefined> {
-  if (Object.keys(fileNodes).length) return undefined;
   const design = designToMove(json);
   if (!design) return undefined;
-  for (const batch of createBatches(design.nodes)) await apply(batch);
+  const ids = new Set(design.nodes.map((n) => n.id));
+  if (Object.keys(fileNodes).some((id) => !ids.has(id))) return undefined;
+  for (const batch of createBatches(design.nodes.filter((n) => !(n.id in fileNodes)))) await apply(batch);
   return design.viewport;
 }

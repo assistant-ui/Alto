@@ -13,12 +13,12 @@ export const RESERVED = new Set(
 );
 
 export class HandleError extends Error {
-  constructor(
-    message: string,
-    readonly code: string,
-    readonly status = 400,
-  ) {
+  readonly code: string;
+  readonly status: number;
+  constructor(message: string, code: string, status = 400) {
     super(message);
+    this.code = code;
+    this.status = status;
   }
 }
 

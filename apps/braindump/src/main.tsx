@@ -286,14 +286,49 @@ function LiveDump({ worker, moveIn = [] }: { worker: LiveWorker; moveIn?: string
     transport,
   });
   const moving = useRef(false);
+  // Dumps that didn't fit in the file: they stay in this browser, and the person can copy them out.
+  const [left, setLeft] = useState<string[]>([]);
   useEffect(() => {
     if (!state || moving.current || !moveIn.length) return;
     moving.current = true;
-    void moveKept(moveIn, state, commands).catch((e: unknown) =>
-      console.error("[braindump] couldn't move this browser's dump into the file; it stays here:", e),
+    void moveKept(moveIn, state, commands).then(setLeft, (e: unknown) =>
+      console.error("[braindump] couldn't move this browser's dump into the file; it stays here, and moves on the next open:", e),
     );
   }, [state, commands, moveIn]);
-  return <Dump state={state} commands={commands} />;
+  return (
+    <>
+      {left.map((text, i) => (
+        <LeftOver key={i} text={text} />
+      ))}
+      <Dump state={state} commands={commands} />
+    </>
+  );
+}
+
+/** A dump this browser kept that is too long to go into the file: it stays here, and Copy takes it out. */
+function LeftOver({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div role="status" className="mx-auto mt-3 flex max-w-2xl items-center gap-3 rounded-md border px-3 py-2 text-meta">
+      <span className="min-w-0 flex-1">
+        A dump kept in this browser ({text.length.toLocaleString()} characters) doesn't fit in this file, which holds {MAX_CHARS.toLocaleString()}. It stays
+        here; copy it to keep it elsewhere.
+      </span>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() =>
+          void navigator.clipboard.writeText(text).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          })
+        }
+      >
+        <Copy />
+        {copied ? "Copied" : "Copy"}
+      </Button>
+    </div>
+  );
 }
 
 /** The longest dump a file takes (the host's MAX_CHARS). */
@@ -302,21 +337,34 @@ const MAX_CHARS = 100_000;
 /**
  * Moves the dumps this browser kept (a file on this device before it moved to the person's host, or the dump made
  * signed out with no file) into the file: its text after the file's own (or as it, when the file has none), and its
- * outputs. Each leaves this browser once it is in the file; one that won't fit stays.
+ * outputs. Each leaves this browser once it is in the file; one that won't fit stays. Run again after a move cut
+ * short, it adds only what the file lacks.
  */
-async function moveKept(keys: string[], state: State, commands: Source["commands"]) {
+async function moveKept(keys: string[], state: State, commands: Source["commands"]): Promise<string[]> {
+  const left: string[] = [];
   let text = state.text;
+  const has = new Set(state.outputs.map((o) => JSON.stringify([o.kind, o.title, o.items])));
   for (const key of keys) {
     const dump = kept(key);
     if (!dump) continue;
     const joined = !dump.text.trim() || text.includes(dump.text) ? text : text.trim() ? `${text.trimEnd()}\n\n${dump.text}` : dump.text;
-    if (joined.length > MAX_CHARS) continue;
+    if (joined.length > MAX_CHARS) {
+      left.push(dump.text);
+      continue;
+    }
     if (joined !== text) await commands.write(joined);
     text = joined;
-    // Oldest first, so the newest ends up on top as it was.
-    for (const o of [...dump.outputs].reverse()) await commands.add(o.kind, o.title, o.items);
+    // Oldest first, so the newest ends up on top as it was. One the file has already (a move cut short, run again)
+    // isn't added twice.
+    for (const o of [...dump.outputs].reverse()) {
+      const same = JSON.stringify([o.kind, o.title, o.items]);
+      if (has.has(same)) continue;
+      await commands.add(o.kind, o.title, o.items);
+      has.add(same);
+    }
     localStorage.removeItem(key);
   }
+  return left;
 }
 
 /** Where a file on this device keeps its dump: all of the app's files share this browser's storage, so each has its own key. */
@@ -708,9 +756,11 @@ async function start(): Promise<{
       // when one takes it, and its dump with it. Signed out, its dump stays in this browser.
       const moved = file.kind === "local" ? await appos.moveLiveFile().catch(() => null) : null;
       if (!moved) return { local: localKey(file.id) };
-      moveIn.push(localKey(file.id));
       id = moved.actor;
     } else id = file?.actor ?? (await appos.files.open({ kind: "BrainDump" }))?.ids[0];
+    // What this browser kept for the file while it was on this device: moved in now, or on a later open when a move
+    // failed or was cut short. It stays here until it is in the file.
+    if (file) moveIn.push(localKey(file.id));
   } catch (e) {
     if (signedOut(e)) return { local: localKey() };
     return { problem: `Open Brain Dump from appOS. (${errorText(e)})` };

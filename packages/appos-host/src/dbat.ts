@@ -44,7 +44,7 @@ export interface DbatBroker {
   destroy(): void;
 }
 
-/** Where an app finds the broker (its hello's `dbat`), once the broker's page loaded; undefined when it never did. */
+/** Where an app finds the broker (its hello's `dbat`), once the broker's page loaded and spoke; undefined until it has. */
 const hellos = new WeakMap<DbatBroker, () => Promise<{ frame: string; host: string } | undefined>>();
 export const brokerHello = (broker: DbatBroker) => hellos.get(broker)?.() ?? Promise.resolve(undefined);
 
@@ -110,9 +110,12 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
   let signinUrl: URL | undefined;
   let loaded!: () => void;
   const loadedOnce = new Promise<void>((done) => (loaded = done));
+  /** The broker's page loaded and spoke (ready, a token or an error): only then do apps get its hello. */
+  let answered = false;
   const onMessage = (e: MessageEvent) => {
     if (e.source !== frame.contentWindow || e.origin !== host || destroyed) return;
     const d = e.data as { type?: unknown; error?: unknown } | null;
+    answered = true;
     loaded();
     if (d?.type === "dbat:ready") {
       show(false);
@@ -165,7 +168,7 @@ export function unstable_dbatBroker(options: DbatBrokerOptions): DbatBroker {
   named.set(broker, found);
   hellos.set(broker, async () => {
     await Promise.race([loadedOnce, new Promise((done) => setTimeout(done, LOAD_WAIT_MS))]);
-    return !destroyed && frame.isConnected ? { frame: name, host } : undefined;
+    return !destroyed && answered && frame.isConnected ? { frame: name, host } : undefined;
   });
   return broker;
 }

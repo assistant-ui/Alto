@@ -27,8 +27,8 @@
 // appos_always_on: the host is a server that stays up (a home server, a VPS), not a computer that sleeps; the New
 // dialog's server-or-device rule reads it (hosts.ts, isServerHost).
 // appos_local_network: the host is on the person's own network (a LAN, a tailnet), which browsers guard (Chrome's
-// Local Network Access): an app opened on one of its files gets the local network delegated to its frame, so its own
-// calls reach the host (hosts.ts, onLocalNetwork).
+// Local Network Access): once the person connected it here, an app opened on one of its files gets the local network
+// delegated to its frame, so its own calls reach the host (hosts.ts, onLocalNetwork).
 //
 // Then an authorization code flow with PKCE (S256) and DPoP:
 //

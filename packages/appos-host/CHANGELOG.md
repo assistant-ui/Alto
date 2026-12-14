@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An app gets `unstable_dbat`'s broker only once the broker's page has loaded and answered: a broker frame that never
+  loads isn't handed to apps (their token asks fail with `no-broker` instead of waiting on it).
 - A `did:plc` app is signed by the one Ed25519 key `<did>#appos` in its document's `verificationMethod` (plc.directory
   writes no `assertionMethod`), as the spec says; without it the app is refused because the document has no Ed25519
   key at `#appos`. A `did:web` still lists its keys in `assertionMethod`.

@@ -21,9 +21,9 @@
 //
 // An app presents its token to this host's app backends itself (verifyDbatToken; workers/cloud/app-entry.ts), from the
 // origin it was handed to, so its calls never pass through the shell.
-import { toBase64Url, fromBase64 } from "../dashboard/src/lib/swbn/keys";
-import { parseDid } from "../dashboard/src/lib/swbn/identity";
-import { TokenError, signPlatformJwt, verifyPlatformJwt, type SigningKey, type VerifyingKey } from "./token";
+import { toBase64Url, fromBase64 } from "../dashboard/src/lib/swbn/keys.ts";
+import { parseDid } from "../dashboard/src/lib/swbn/identity.ts";
+import { TokenError, signPlatformJwt, verifyPlatformJwt, type SigningKey, type VerifyingKey } from "./token.ts";
 
 export const DBAT_TOKEN_TYPE = "appos-dbat+jwt";
 /** A token's lifetime: at most 10 minutes (the spec's cap). */

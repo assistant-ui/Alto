@@ -1,30 +1,31 @@
-// What PR Summaries keeps, in its own origin's localStorage on this device: the summaries written so far (newest
-// first, at most MAX), and a GitHub token only if the person pasted one (the fallback while appOS has no GitHub).
-export type Saved = {
-  key: string;
-  /** owner/repo#n as first typed; the same PR in other capitals is the same summary (sameRef). */
-  ref: string;
-  title: string;
-  url: string;
-  headSha: string;
-  markdown: string;
-  /** When it was written. */
-  at: number;
-  /** When the read it came from started (none in summaries written before this was kept). */
-  read?: number;
-};
+// Where PR Summaries keeps the person's summaries and the GitHub token they pasted (the fallback while appOS has no
+// GitHub): their file's LiveWorker on their host (backend/index.ts), the token sealed there. This origin's storage is
+// only a cache (Safari wipes it at every quit), so a file on this device moves to the person's host as soon as one takes
+// it (appos.moveLiveFile), and what this browser kept from before moves into it, then leaves here. Signed out, the
+// summaries stay in this browser's localStorage, and a token pasted then is kept in memory only: a secret is never
+// kept in plain storage.
+import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
+import { sameRef, type Saved } from "./saved";
 
-/** Whether two refs name one PR: GitHub ignores capitals in owner and repo names. */
-export const sameRef = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+export { sameRef, type Saved };
 
 const TOKEN = "prsummary:github-token";
 const SUMMARIES = "prsummary:summaries";
 const MAX = 100;
 
-export const loadToken = () => localStorage.getItem(TOKEN) ?? "";
-export const saveToken = (token: string) => localStorage.setItem(TOKEN, token);
+export interface Store {
+  /** Every summary, newest first. */
+  summaries(): Promise<Saved[]>;
+  /** Keeps `entry` in place of its PR's, unless a later read's is there (not `replacing`). Answers the list. */
+  put(entry: Saved, replacing?: Saved): Promise<Saved[]>;
+  remove(key: string): Promise<Saved[]>;
+  token(): Promise<string>;
+  setToken(token: string): Promise<void>;
+  /** Calls `onChange` with the list when another window changes it; answers the unsubscribe. */
+  watch(onChange: (list: Saved[]) => void): () => void;
+}
 
-export function loadSummaries(): Saved[] {
+function kept(): Saved[] {
   try {
     const list = JSON.parse(localStorage.getItem(SUMMARIES) ?? "[]");
     return Array.isArray(list) ? list.filter((s): s is Saved => typeof s?.key === "string" && typeof s?.markdown === "string") : [];
@@ -33,19 +34,82 @@ export function loadSummaries(): Saved[] {
   }
 }
 
-/**
- * Changes the summaries as saved now, not as this window last read them, so two windows can't undo each other's
- * saves and removals. Answers the list as saved.
- */
-export function updateSummaries(change: (list: Saved[]) => Saved[]): Saved[] {
-  const next = change(loadSummaries()).slice(0, MAX);
-  localStorage.setItem(SUMMARIES, JSON.stringify(next));
-  return next;
+const newer = (entry: Saved, replacing: Saved | undefined) => (p: Saved) =>
+  sameRef(p.ref, entry.ref) && (p.read ?? p.at) > (entry.read ?? entry.at) && !(replacing && p.key === replacing.key && p.at === replacing.at);
+
+/** Signed out: the summaries in this browser, the token in memory for this launch (an old one kept here is read). */
+function browserStore(): Store {
+  let token = localStorage.getItem(TOKEN) ?? "";
+  const change = (fn: (list: Saved[]) => Saved[]) => {
+    const next = fn(kept()).slice(0, MAX);
+    localStorage.setItem(SUMMARIES, JSON.stringify(next));
+    return next;
+  };
+  return {
+    summaries: async () => kept(),
+    put: async (entry, replacing) => change((list) => (list.some(newer(entry, replacing)) ? list : [entry, ...list.filter((p) => !sameRef(p.ref, entry.ref))])),
+    remove: async (key) => change((list) => list.filter((p) => p.key !== key)),
+    token: async () => token,
+    setToken: async (t) => void (token = t),
+    watch(onChange) {
+      const listener = (e: StorageEvent) => e.key === SUMMARIES && onChange(kept());
+      window.addEventListener("storage", listener);
+      return () => window.removeEventListener("storage", listener);
+    },
+  };
 }
 
-/** Calls `onChange` with the list when another window changes it; answers the unsubscribe. */
-export function watchSummaries(onChange: (list: Saved[]) => void): () => void {
-  const listener = (e: StorageEvent) => e.key === SUMMARIES && onChange(loadSummaries());
-  window.addEventListener("storage", listener);
-  return () => window.removeEventListener("storage", listener);
+/** Tells this app's other windows the file's summaries changed. */
+const channel = new BroadcastChannel("prsummary");
+
+/** The person's file on their host. */
+function fileStore(worker: LiveWorker): Store {
+  const said = (list: Saved[]) => (channel.postMessage("changed"), list);
+  return {
+    summaries: () => worker.call<Saved[]>("list"),
+    put: async (entry, replacing) => said(await worker.call<Saved[]>("put", entry, replacing && { key: replacing.key, at: replacing.at })),
+    remove: async (key) => said(await worker.call<Saved[]>("remove", key)),
+    token: () => worker.call<string>("token"),
+    setToken: (t) => worker.call<void>("setToken", t),
+    watch(onChange) {
+      const changed = () => void worker.call<Saved[]>("list").then(onChange, () => {});
+      channel.addEventListener("message", changed);
+      // Changed on another device while this one looked away.
+      const shown = () => document.visibilityState === "visible" && changed();
+      document.addEventListener("visibilitychange", shown);
+      return () => {
+        channel.removeEventListener("message", changed);
+        document.removeEventListener("visibilitychange", shown);
+      };
+    },
+  };
+}
+
+/** What this browser kept from before the file moved to a host goes into it (oldest first), then leaves here. */
+async function moveIn(store: Store) {
+  const list = kept();
+  for (const s of [...list].reverse()) await store.put(s);
+  if (list.length) localStorage.removeItem(SUMMARIES);
+  const token = localStorage.getItem(TOKEN);
+  if (token) {
+    if (!(await store.token())) await store.setToken(token);
+    localStorage.removeItem(TOKEN);
+  }
+}
+
+/** The store of the file this frame runs: its LiveWorker once it's on a host, else this browser. */
+export async function openStore(): Promise<Store> {
+  let file;
+  try {
+    file = await appos.liveFile();
+  } catch (e) {
+    // Outside appOS (vite dev): this browser.
+    if (e instanceof CloudError && e.code === "no-shell") return browserStore();
+    throw e;
+  }
+  const actor = file?.actor ?? (file?.kind === "local" ? (await appos.moveLiveFile().catch(() => null))?.actor : undefined);
+  if (!actor) return browserStore();
+  const store = fileStore(await appos.liveWorkers.open(actor));
+  await moveIn(store).catch((e: unknown) => console.error("[prsummary] couldn't move this browser's summaries into the file; they stay here:", e));
+  return store;
 }
