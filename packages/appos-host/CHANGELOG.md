@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A copy runs no build below the `minimumBuild` its app's DID document sets on its `AppOSUpdates` entry, read from the
+  publisher (never from your page): opening one below it fails with code `below-floor`, and a copy running when the
+  floor rises stops until it gets a newer build.
 - `unstable_dbatBroker({ host, clientId, redirectUri, onSignInRequired?, onReady? })` (experimental) and `embedApp`'s
   `unstable_dbat`: the person's appOS host's DBAT broker on your page, so each app you embed gets a token of its own
   from it (`appos.dbat.token()` in @assistant-ui/appos), which your page never holds. The page reads the host's

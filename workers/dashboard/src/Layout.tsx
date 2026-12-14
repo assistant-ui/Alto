@@ -11,13 +11,7 @@ import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTa
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
 import { OPEN_HISTORY, OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
-import { currentLimitNotice, currentPrompt, currentSetupNotice, onPrompts } from "./lib/permissions";
-import { currentOwnerPrompt, onOwnerPrompts } from "./lib/owner-prompts";
-import { currentInstallPrompt, onInstallPrompts } from "./lib/app-install";
-import { currentUrlInstallPrompt, onUrlInstallPrompts } from "./lib/install-question";
-import { currentConnectionPrompt, onConnectionPrompts } from "./lib/connections-account";
-import { currentLeavePrompt, onLeavePrompts } from "./lib/dbcr";
-import { currentNetworkPrompt, onNetworkPrompts } from "./lib/network-question";
+import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { currentPick, onPicks } from "./lib/picker";
 import { AppHost, activeAppId, markOpened } from "./pages/AppView";
 import { withParam } from "./lib/app-url";
@@ -29,24 +23,6 @@ const HistorySheet = lazy(() => import("./components/HistorySheet").then((m) => 
 const PermissionPrompts = lazy(() => import("./components/PermissionPrompts").then((m) => ({ default: m.PermissionPrompts })));
 const VoiceNotice = lazy(() => import("./components/VoiceNotice").then((m) => ({ default: m.VoiceNotice })));
 const AgentBridge = lazy(() => import("./components/AgentBridge").then((m) => ({ default: m.AgentBridge })));
-
-const hasActivePrompt = () =>
-  Boolean(
-    currentPrompt() ||
-      currentSetupNotice() ||
-      currentLimitNotice() ||
-      currentOwnerPrompt() ||
-      currentInstallPrompt() ||
-      currentUrlInstallPrompt() ||
-      currentConnectionPrompt() ||
-      currentLeavePrompt() ||
-      currentNetworkPrompt(),
-  );
-
-function subscribePrompts(fn: () => void) {
-  const offs = [onPrompts(fn), onOwnerPrompts(fn), onInstallPrompts(fn), onUrlInstallPrompts(fn), onConnectionPrompts(fn), onLeavePrompts(fn), onNetworkPrompts(fn)];
-  return () => offs.forEach((off) => off());
-}
 
 export function Layout() {
   const location = useLocation();
@@ -120,7 +96,7 @@ export function Layout() {
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
   const [history, setHistory] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
-  const prompting = useSyncExternalStore(subscribePrompts, hasActivePrompt, hasActivePrompt);
+  const prompting = useSyncExternalStore(onAnyPrompt, anyPrompt, anyPrompt);
   const [voiceShown, setVoiceShown] = useState(false);
   const [bridgeReady, setBridgeReady] = useState(false);
   useEffect(() => {

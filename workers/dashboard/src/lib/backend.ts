@@ -164,11 +164,41 @@ export async function uploadedBuild(app: BackendApp, again = false): Promise<str
   await checkSignedIn();
   if (again) forgetUploaded(app.did, await hashOf(app));
   const hash = await ensureUploaded(app.did, uploadOf(app));
-  // The build installed here is one the person allowed (updates.ts holds one that adds hosts till they do): the cloud
-  // runs the app's server for its own calls only within what they allowed (workers/cloud/server-network.ts).
-  const res = await sendToCloud(app, new URL(`${BASE}/network`, location.origin), "POST", new Headers(), undefined, AbortSignal.timeout(15_000)).catch(() => undefined);
-  if (!res?.ok) console.warn("appOS: the cloud didn't take this build's network; the app's own server calls to a wider build are refused.");
+  await allowBuildNetwork(app, hash);
   return hash;
+}
+
+/** The builds whose network the cloud hasn't taken yet, by `${did} ${hash}`: each keeps trying (allowBuildNetwork). */
+const networkTries = new Map<string, Promise<boolean>>();
+
+/**
+ * Tells the cloud this build runs here (POST /network): the build installed on this device is one the person allowed
+ * (updates.ts holds one that adds hosts till they do), and the cloud runs the app's server for the app's own calls
+ * only within what they allowed (workers/cloud/server-network.ts). Waits for the first try; one that fails keeps
+ * trying in the background (the app keeps the build it was handed and doesn't ask again), and a later ask for the
+ * same build joins it.
+ */
+async function allowBuildNetwork(app: BackendApp, hash: string): Promise<void> {
+  const key = `${app.did} ${hash}`;
+  let tries = networkTries.get(key);
+  if (!tries) {
+    const once = () =>
+      sendToCloud(app, new URL(`${BASE}/network`, location.origin), "POST", new Headers(), undefined, AbortSignal.timeout(15_000)).then(
+        (res) => res.ok,
+        () => false,
+      );
+    const first = once();
+    tries = first;
+    networkTries.set(key, first);
+    void first.then(async (ok) => {
+      for (let wait = 5_000; !ok; wait = Math.min(wait * 2, 300_000)) {
+        await new Promise((done) => setTimeout(done, wait));
+        ok = await once();
+      }
+      networkTries.delete(key);
+    });
+  }
+  await tries;
 }
 
 /** The app as the backend handle sees it. */

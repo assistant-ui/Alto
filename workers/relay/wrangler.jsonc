@@ -16,7 +16,9 @@
   "vars": {
     // The web shims apps run on: a result goes only to an origin here whose label is the bound DID's on the claim's chain.
     "SANDBOXES": "https://{key}.apps.auiusercontent.com",
-    "RELAY_SUFFIX": "relay.auiusercontent.com"
+    "RELAY_SUFFIX": "relay.auiusercontent.com",
+    // appOS's own shells: the start page warns when another site asked for a sign-in.
+    "SHELLS": "https://appos.assistant-ui.workers.dev"
   },
   // Names' records (a developer's own domain, Google site verification): one object per host name.
   "durable_objects": { "bindings": [{ "name": "NAMES", "class_name": "Names" }] },

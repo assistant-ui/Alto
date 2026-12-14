@@ -15,7 +15,7 @@ import {
 import { parseLiveWorkerId, type Role } from "./live-workers/model";
 import { fileAppErrorReport, fileAppPerfReport, noLongerOpens, reportOpenRefusal } from "./error-filing";
 import { ackRemoved, getLiveFile, liveFilesOf, peekRemoved, takeRemoved, updateLiveFile, type LiveFile } from "./live-files";
-import { newFromDialog, openHomeFile } from "./files";
+import { DEVICE, hostLabel, newFromDialog, openHomeFile } from "./files";
 import { listOwn, loadOwnFiles, ownAt, recentOwn } from "./app-files";
 import { createFile, pickFiles } from "./picker";
 import { allFiles, closeOpenWebOf, filesChange, liveFileToOpen, mayListFiles } from "./files-app";
@@ -897,7 +897,9 @@ export function launch(
     bootGen++;
     let moved = false;
     const code = data.code;
-    if (code === "gone") {
+    // Gone from its host, or below the floor its publisher's DID document sets now (boot.ts keepFloor): its newest build.
+    // One that doesn't move shows AppView's TooOld, whose Update asks again.
+    if (code === "gone" || code === "below-floor") {
       // Off the boot page first: the relaunch on the new build sets the same URL, which wouldn't load it again.
       frame.clear("about:blank");
       moved = await moveOn();
@@ -925,7 +927,8 @@ export function launch(
     }
     pushLog(app.id, { level: "error", text: problem, time: Date.now() });
     // App info shows what's kept: for an app that can no longer open, the words the person gets, not the check's.
-    if (persist) void updateApp(app.id, { problem: noLongerOpens(code) ? `${app.name} can no longer open.` : problem, sandbox: undefined });
+    const shownProblem = noLongerOpens(code) ? `${app.name} can no longer open.` : code === "below-floor" ? `This version of ${app.name} is too old to open. Update it.` : problem;
+    if (persist) void updateApp(app.id, { problem: shownProblem, sandbox: undefined });
     onError(problem, code);
     reveal();
   };
@@ -1279,11 +1282,19 @@ export function launch(
         // appOS's own question, in the shell's own dialog (PermissionPrompts): the host the tab goes to, so an app can't
         // send the person to a look-alike page unseen, and who the sign-in is with only when the shell checked it
         // (signInWith). Continue's own click takes the tab there.
-        void signInWith(url, app.bundleId).then((provider) => askToLeave({
+        // And the file the sign-in is for, on its host, as the connection dialog names it.
+        const forFile = async () => {
+          if (!liveFile) return undefined;
+          const name = (await getLiveFile(liveFile.id))?.title || liveFile.title || app.name;
+          const host = liveFile.actor ? parseLiveWorkerId(liveFile.actor)?.host : DEVICE;
+          return host ? { name, host: host === DEVICE ? "this device" : hostLabel(host) } : undefined;
+        };
+        void Promise.all([signInWith(url, app.bundleId), forFile().catch(() => undefined)]).then(([provider, file]) => askToLeave({
           appName: app.name,
           icon: app.icon,
           appKey: app.key,
           ...(provider ? { provider } : {}),
+          ...(file ? { file } : {}),
           host: url.host,
           go: () => {
             // Back to this very address: the app's window on the same file.

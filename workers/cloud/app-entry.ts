@@ -488,6 +488,8 @@ export class AppEntry extends WorkerEntrypoint<Env> {
       return known ? fail("no-server", "This app declares no appos.server.", 404) : fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
     }
     const { record, code } = stored;
+    // The shell's call names the build on the person's device, which they allowed: theirs from now on, too.
+    if (fromShell) await store.allowServerNetwork(claims.sub, record.network);
     const added: string[] = fromShell ? [] : await store.unallowedServerHosts(claims.sub, record.network);
     if (added.length) {
       return fail(

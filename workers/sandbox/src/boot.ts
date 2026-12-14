@@ -14,6 +14,7 @@ import {
   clearBundle,
   openStore,
   parseBundle,
+  raiseFloor,
   readKeptSalt,
   readOriginMeta,
   readBundleBytes,
@@ -27,7 +28,8 @@ import {
   type OriginBinding,
   type RangeMeta,
 } from "./store";
-import { asRelease, ranAfter, ranRefuses, type RanBuilds, type Release } from "../../dashboard/src/lib/swbn/release";
+import { asRelease, ranAfter, ranRefuses, withFloor, type RanBuilds, type Release } from "../../dashboard/src/lib/swbn/release";
+import { keepFloor } from "./floor";
 import { identitySummary, verifyRangeHead, verifyStoredHead, VerifyError } from "../../dashboard/src/lib/swbn/verify";
 import { FILES_ATTRIBUTE, HEAD_READ, HttpRangeSource, KeptSource, RangeBundle, rangeHash, rangeManifest, readHead, seedParts, wholeHead, BundleRangeError, type KeptPart, type RangeHead } from "../../dashboard/src/lib/swbn/range";
 import { hex, sha256Hex, sha512Hex } from "../../dashboard/src/lib/swbn/digest";
@@ -305,7 +307,14 @@ function fail(origin: string, error: unknown) {
  * The page cannot renew the sandbox's clock, nor can the app renew the page's. Either expired record, or an
  * explicit revocation check, requires a live publisher. Only a stored head with these same signers gets a grace period.
  */
-async function recheck(db: IDBDatabase, stored: RangeMeta, head: RangeHead, previous: VerifiedIdentity, force: boolean): Promise<VerifiedIdentity> {
+async function recheck(
+  db: IDBDatabase,
+  stored: RangeMeta,
+  head: RangeHead,
+  previous: VerifiedIdentity,
+  force: boolean,
+  release: Release,
+): Promise<VerifiedIdentity> {
   const id = head.signed.webBundleId;
   const signers = head.signed.signatures.map((sig) => formatKey(sig.key));
   const fresh = (identity: VerifiedIdentity) =>
@@ -315,6 +324,8 @@ async function recheck(db: IDBDatabase, stored: RangeMeta, head: RangeHead, prev
     await labelFor(id);
     const next = await checkIdentity(id, signers, { previous });
     await writeIdentity(db, stored, next);
+    // A floor raised since this build was stored stops it here: the parent then moves the app to its newest build.
+    await keepFloor((f) => raiseFloor(db, f), next, release);
     return next;
   } catch (error) {
     if (error instanceof IdentityError && !(error instanceof KeysChangedError)) await clearBundle(db, stored);
@@ -402,7 +413,6 @@ async function labelFor(id: string): Promise<string | undefined> {
 async function owns(id: unknown): Promise<boolean> {
   return typeof id === "string" && !!(await labelFor(id).catch(() => undefined));
 }
-
 
 /**
  * Refuses a build this copy may not run: below its floor, another bundle as a build that ran, or none once one ran. `ran` is
@@ -518,7 +528,7 @@ async function loadRange(
       await labelFor(previous.id);
       const head = await verifyStoredHead(kept.block, previous);
       const release = keptBuild(head, ran, pin);
-      const identity = await recheck(db, kept, head, previous, forceRecheck);
+      const identity = await recheck(db, kept, head, previous, forceRecheck, release);
       const loaded = { hash: kept.hash, primaryPath: head.list.primary, identity: identitySummary(identity), ...release, bundleHash: hex(head.list.wbn) };
       return { loaded: { ...loaded, ...(trust ? { trust: nextTrust(identity, release) } : {}) }, known, head };
     };
@@ -585,6 +595,8 @@ async function loadRange(
       persisted = true;
     }
     const release = verified.release;
+    await keepFloor((f) => raiseFloor(db, f), verified.identity, release);
+    ran = withFloor(ran, verified.identity.floor);
     checkRan(ran, release, verified.bundleHash);
     await storeVerified(db, ran, verified, hash, url, bindingDelta(origin, known));
     const loaded = { hash, primaryPath: head.list.primary, identity: identitySummary(verified.identity), ...release, bundleHash: verified.bundleHash };
@@ -763,7 +775,7 @@ async function handle(origin: string, message: unknown) {
           : undefined;
       if (stored && kept && previous) {
         const { head, release } = kept;
-        const identity = await recheck(db, stored, head, previous, forceRecheck).finally(() => db.close());
+        const identity = await recheck(db, stored, head, previous, forceRecheck, release).finally(() => db.close());
         const loaded = { hash: stored.hash, primaryPath: head.list.primary, identity: identitySummary(identity), bundleHash: hex(head.list.wbn) };
         await navigate(origin, { ...loaded, ...(trust ? { trust: nextTrust(identity, release) } : {}) }, path, known, undefined, head);
       } else {
@@ -804,8 +816,9 @@ async function handle(origin: string, message: unknown) {
         verifyWholeSigned(bytes, { previous, newerThan: current }),
         readOriginMeta(db),
       ]);
-      const ran = originMeta.ran;
       const release = verified.release;
+      await keepFloor((f) => raiseFloor(opened, f), verified.identity, release);
+      const ran = withFloor(originMeta.ran, verified.identity.floor);
       checkRan(ran, release, verified.bundleHash);
       if (data.apply === true) {
         await bundle.storeAll(bytes, cacheStorageBytes());
@@ -894,6 +907,8 @@ async function handle(origin: string, message: unknown) {
       ran = undefined;
     }
     const release = res.verified.release;
+    await keepFloor((f) => raiseFloor(db!, f), res.verified.identity, release);
+    ran = withFloor(ran, res.verified.identity.floor);
     checkRan(ran, release, res.verified.bundleHash);
     say("Installing…");
     await res.bundle.storeAll(bytes, cacheStorageBytes());

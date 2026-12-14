@@ -5,8 +5,8 @@
 //
 //   GET  /start      Go: the tab, from the shell. did, claim_state, authorize (the provider's whole sign-in URL), and the
 //                    shell's part: shell (its CIMD URL), redirect_uri (one of its dbcr_redirect_uris), state. "<app> by
-//                    <developer> wants to sign in with <provider's host>", named from the DID and its document (which
-//                    must resolve), and the one real click, with a token in its form and in __Host-dbcr-go
+//                    <developer> wants to sign in with <provider's host>", named from the DID, whose document must resolve,
+//                    and the one real click, with a token in its form and in __Host-dbcr-go
 //   POST /go         that click (the token must match): the flow in __Host-dbcr-flow, with a hash of the authorize URL,
 //                    then the provider, with this relay's /callback and state
 //   GET  /callback   Hold: the provider's return. The result in __Host-dbcr-result (5 minutes, once), and Return: the tab
@@ -42,6 +42,8 @@ interface Env {
   SANDBOXES: string;
   /** Apps' relays are `<relayLabel(did)>.<RELAY_SUFFIX>`. */
   RELAY_SUFFIX: string;
+  /** appOS's own shells' origins, comma-separated: the start page warns when any other site asked. */
+  SHELLS?: string;
 }
 
 /** How long a sign-in may take between Continue and the provider's return, and a result waits to be claimed. */
@@ -128,11 +130,10 @@ async function mustServe(host: string, did: string, env: Env) {
 
 /**
  * What the relay takes from the app's DID document, besides that it resolves and lists a signing key: an optional
- * service entry `{ "type": "AppOSRelay", "name": "<the app's name>", "serviceEndpoint": ["https://<provider origin>", …] }`.
- * `name` is what the start page calls the app; `serviceEndpoint` the providers' origins `authorize` may be on.
+ * service entry `{ "type": "AppOSRelay", "serviceEndpoint": ["https://<provider origin>", …] }` (identity.ts
+ * RELAY_SERVICE_TYPE), the providers' origins `authorize` may be on. The start page names the app from its DID (named).
  */
 interface AppDoc {
-  name?: string;
   providers?: string[];
 }
 
@@ -146,17 +147,14 @@ const shown = (v: unknown) => {
 };
 
 function relayService(raw: unknown): AppDoc {
-  const e = relayServiceOf(raw);
-  if (!e) return {};
-  const providers = relayProviders(e.serviceEndpoint);
-  const name = shown(e.name);
-  return { ...(name && { name }), ...(providers.length && { providers }) };
+  const providers = relayProviders(relayServiceOf(raw)?.serviceEndpoint);
+  return providers.length ? { providers } : {};
 }
 
 /**
  * The app's DID document, read from its publisher (did-fetch.ts, as appOS's cloud does) and kept five minutes. The relay
  * vouches for no app whose document is missing, isn't the DID's, or lists no key to sign its code. A did:key is its own
- * document, with no name.
+ * document, with no providers.
  */
 async function appDoc(did: string): Promise<AppDoc> {
   const id = parseDid(did);
@@ -174,13 +172,13 @@ async function appDoc(did: string): Promise<AppDoc> {
   return doc;
 }
 
-/** Who the app is: its document's name, else its DID's last part, and the DID's host. Never words the request sends. */
-function named(did: string, doc: AppDoc): { app: string; by: string } {
+/** Who the app is: its DID's last part and its host. Never words the request or the document send. */
+function named(did: string): { app: string; by: string } {
   const id = parseDid(did);
   if (id?.method === "web") {
     const last = id.path.at(-1);
-    let app = doc.name;
-    if (!app && last) {
+    let app: string | undefined;
+    if (last) {
       try {
         app = shown(decodeURIComponent(last));
       } catch {
@@ -189,7 +187,7 @@ function named(did: string, doc: AppDoc): { app: string; by: string } {
     }
     return { app: app ?? id.host, by: id.host };
   }
-  return { app: doc.name ?? "An app", by: did.length > 40 ? `${did.slice(0, 24)}…${did.slice(-8)}` : did };
+  return { app: "An app", by: did.length > 40 ? `${did.slice(0, 24)}…${did.slice(-8)}` : did };
 }
 
 // ---- The shell's CIMD
@@ -397,6 +395,7 @@ h1{font-size:1.25rem;line-height:1.35;margin:0 0 .75rem}
 p{margin:.5rem 0}.muted{color:var(--muted);font-size:13px}code{font-size:12px;word-break:break-all}
 button,.button{font:inherit;font-weight:600;padding:.55rem 1rem;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);cursor:pointer;text-decoration:none;display:inline-block}
 .secondary{background:transparent;color:var(--fg);border-color:var(--line)}
+.warn{border:1px solid #c33;border-radius:8px;padding:.6rem .8rem;color:#c33}@media (prefers-color-scheme:dark){.warn{color:#f77;border-color:#f77}}
 button:disabled{opacity:.5;cursor:default}.row{display:flex;gap:.5rem;align-items:center;margin-top:1.25rem;flex-wrap:wrap}
 body.frame main{margin:0;padding:6px 2px;max-width:none}body.frame .row{margin:0}
 </style></head><body${frame ? ' class="frame"' : ""}><main>${body}</main>${script ? `<script nonce="${nonce}">${script}</script>` : ""}</body></html>`;
@@ -433,9 +432,23 @@ const json = (body: unknown, status = 200, setCookies: string[] = []) => {
   return new Response(JSON.stringify(body), { status, headers: h });
 };
 
-function startPage(ask: Ask): Response {
-  const { app, by } = named(ask.did, ask.doc);
+/**
+ * Who asked: the shell's site, as the relay checked it (its CIMD lists redirect_uri on its own origin). That site runs
+ * the app and carries what it sends to its backend, so the person sees it, and a warning when it isn't appOS's own.
+ */
+function askedFrom(ask: Ask, env: Env): string {
+  const origin = new URL(ask.shell).origin;
+  const site = new URL(origin).host;
+  const known = (env.SHELLS ?? "").split(",").some((s) => s.trim() === origin);
+  return `<p id="shell">Asked from <strong id="site">${esc(site)}</strong><br><span class="muted">${esc(origin)}</span></p>${
+    known ? "" : `<p id="unknown" class="warn"><strong>This site, not appOS, will receive the sign-in.</strong> Continue only if you trust ${esc(site)}.</p>`
+  }`;
+}
+
+function startPage(ask: Ask, env: Env): Response {
+  const { app, by } = named(ask.did);
   const to = ask.authorize.host;
+  const site = new URL(ask.shell).host;
   // Double-submit: the form's token must match this cookie, which a cross-site page (or a sandboxed frame, whose Origin
   // is "null" too) neither sends nor reads.
   const go = randomToken();
@@ -446,7 +459,8 @@ function startPage(ask: Ask): Response {
   return page(
     `Sign in with ${to}`,
     `<h1><span id="app">${esc(app)}</span> by <span id="by">${esc(by)}</span> wants to sign in with <span id="to">${esc(to)}</span></h1>
-<p>Only this app gets the sign-in: the relay hands it only to the origin where <code id="did">${esc(ask.did)}</code>'s signed code runs, and to nobody else. The page you came from learns only whether it worked.</p>${scope ? `<p class="muted">It asks for: <code>${esc(scope)}</code></p>` : ""}
+${askedFrom(ask, env)}
+<p>The relay hands the sign-in only to this app, where <code id="did">${esc(ask.did)}</code>'s signed code runs, inside the page at ${esc(site)}. The app reaches its own backend through that site.</p>${scope ? `<p class="muted">It asks for: <code>${esc(scope)}</code></p>` : ""}
 <form method="post" action="/go">${fields}<div class="row"><button id="continue" type="submit">Continue to ${esc(to)}</button><a class="button secondary" id="cancel" href="${esc(returnTo(ask.redirectUri, ask.state, "access_denied"))}">Cancel</a></div></form>
 <p class="muted" style="margin-top:2rem">appOS Relay: this app's own, run by no host or shell. <a href="${SOURCE}">Source</a></p>`,
     { headers: { "set-cookie": setCookie(GO, go, FLOW_MS, "Strict") } },
@@ -518,7 +532,7 @@ const claimPage = () =>
 async function start(req: Request, env: Env, form?: URLSearchParams): Promise<Response> {
   const url = new URL(req.url);
   const ask = await askOf(form ?? url.searchParams, url.hostname, env);
-  if (!form) return startPage(ask);
+  if (!form) return startPage(ask, env);
   // Continue, from the page above only: a real click here, so browsers don't take the relay for a bounce tracker.
   // (Its no-referrer policy makes the form's Origin "null": Sec-Fetch-Site says where it came from.)
   const site = req.headers.get("sec-fetch-site");

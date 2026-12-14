@@ -20,6 +20,13 @@
       "id": "did:web:appos.assistant-ui.workers.dev:apps:mail#updates",
       "type": "AppOSUpdates",
       "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/mail/updates.json"
+    },
+    {
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:mail#relay",
+      "type": "AppOSRelay",
+      "serviceEndpoint": [
+        "https://accounts.google.com"
+      ]
     }
   ]
 }

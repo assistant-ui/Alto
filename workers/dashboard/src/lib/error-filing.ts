@@ -82,6 +82,7 @@ const shellBuild = () => document.querySelector<HTMLMetaElement>('meta[name="app
  * Why an installed app can't open that no retry or person fixes: its publisher retired it (its DID lists no keys,
  * "identity"; its host keeps no build of it, "gone") or its signature can't be checked ("verify"). The shell says it can
  * no longer open and offers Remove (AppView); the check's own words are a developer's (developer mode, the app's log).
+ * A build below its DID document's floor ("below-floor") is AppView's TooOld instead: an update fixes it.
  */
 export const noLongerOpens = (code: unknown): boolean => code === "verify" || code === "identity" || code === "gone";
 

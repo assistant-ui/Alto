@@ -29,7 +29,9 @@ redeem it with its own PKCE secret. `/start` computes the label from the DID and
    name nobody checked (a did:key is its own document). Then "<app> by <developer> wants to sign in with <provider's
    host>": the app is the document's name (below), else the DID's last part (`did:web:simonfarshid.com:apps:mail`:
    "mail by simonfarshid.com"), on one line with no control or bidi characters, 40 at most; the developer is the DID's
-   host. Continue is the person's one real click on the relay, so browsers don't take it for a bounce tracker (and
+   host. Under it, "Asked from <shell's site>": the origin of the shell's CIMD, which the relay just checked. That
+   site frames the app and carries what it sends its backend, so when it isn't one of appOS's own shells (`SHELLS`),
+   the page says so: "This site, not appOS, will receive the sign-in." Continue is the person's one real click on the relay, so browsers don't take it for a bounce tracker (and
    it's what makes Safari offer storage access later). The page can't be framed. Cancel goes back with
    `error=access_denied`.
 3. **Hold.** `POST /go` comes only from that page: `Sec-Fetch-Site: same-origin`, and the page's token in both its
@@ -67,14 +69,15 @@ backend refuses it.
 
 ## The app's DID document
 
-An app may say more in a service entry of its DID document:
+An app may list the providers it signs in with in a service entry of its DID document:
 
 ```json
-{ "id": "<did>#relay", "type": "AppOSRelay", "name": "Mail", "serviceEndpoint": ["https://accounts.google.com"] }
+{ "id": "<did>#relay", "type": "AppOSRelay", "serviceEndpoint": ["https://accounts.google.com"] }
 ```
 
-`name` is what the relay's page calls the app. `serviceEndpoint` lists the origins of the providers it signs in with
-(https): with it, `/start` refuses an `authorize` anywhere else. Without the entry, any https provider.
+`serviceEndpoint` lists the providers' origins (https): with it, `/start` refuses an `authorize` anywhere else, and
+appOS's shell names the provider when the tab leaves for the relay. Without the entry, any https provider. The page
+names the app from its DID alone ("mail by example.com"), never from words in a document or a request.
 
 The spec keeps the cookies in the relay's own script so the relay could be a static page. This relay is a Worker and
 keeps them HttpOnly instead: it fetches the shell's CIMD server side (shells don't need CORS on it), checks the

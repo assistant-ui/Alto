@@ -1,7 +1,7 @@
 import type { VerifiedIdentity } from "../../dashboard/src/lib/swbn/identity";
 import { bundlePaths, rangeAnswer } from "../../dashboard/src/lib/swbn/range";
 import { sha256Hex } from "../../dashboard/src/lib/swbn/digest";
-import { asRanBuilds, type RanBuilds } from "../../dashboard/src/lib/swbn/release";
+import { asRanBuilds, withFloor, type RanBuilds } from "../../dashboard/src/lib/swbn/release";
 import { primaryPath, readWbn } from "../../dashboard/src/lib/swbn/wbn";
 
 /** One HTTP response from an unsigned bundle, keyed by its URL path. */
@@ -458,6 +458,20 @@ export async function writeIdentity(db: IDBDatabase, checked: RangeMeta, identit
   const range = (await req(store.get(RANGE_KEY))) as RangeMeta | undefined;
   if (stillChecking(range, checked)) store.put({ ...range, identity } satisfies RangeMeta, RANGE_KEY);
   return commit(db, tx);
+}
+
+/**
+ * Raises this copy's floor (HIGHEST_KEY) to the DID document's, `floor`, when that is higher (release.ts withFloor), in
+ * one transaction with its read, so it only goes up. Returns the record as kept.
+ */
+export async function raiseFloor(db: IDBDatabase, floor: number | undefined): Promise<RanBuilds | undefined> {
+  const tx = db.transaction(META, "readwrite");
+  const store = tx.objectStore(META);
+  const ran = asRanBuilds(await req(store.get(HIGHEST_KEY)));
+  const next = withFloor(ran, floor);
+  if (next && next !== ran) store.put(next, HIGHEST_KEY);
+  await commit(db, tx);
+  return next;
 }
 
 /**

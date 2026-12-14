@@ -39,7 +39,9 @@ import {
 } from "../lib/tabs";
 import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
 import { can } from "../lib/wm";
-import { appForHostFile, appForOpen } from "../lib/updates";
+import { appForHostFile, appForOpen, checkForUpdate, updateNow } from "../lib/updates";
+import { browserDidFetch } from "../lib/swbn/did-fetch";
+import { buildFloorFromDidDocument, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
 import { getLiveFile, liveFileTitle, listLiveFiles, onLiveFilesChanged, removeAppConfirm, removeAppWithFiles, updateLiveFile, type LiveFile } from "../lib/live-files";
@@ -610,6 +612,8 @@ function AppPane({ id, active, side, behind }: PaneProps) {
             Close tab
           </Link>
         </div>
+      ) : error && app && errorCode === "below-floor" ? (
+        <TooOld app={app} detail={error} onUpdated={() => setGeneration((g) => g + 1)} />
       ) : error && app && noLongerOpens(errorCode) ? (
         <NoLongerOpens app={app} detail={error} />
       ) : error ? (
@@ -701,6 +705,72 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
       {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={() => void remove()} />}
     </div>
   );
+}
+
+/**
+ * An installed app whose build is below the floor its DID document sets now (boot.ts keepFloor, code "below-floor"). When
+ * its feed or host has a build at or above that floor, the person updates it (installed, then opened); only when no
+ * build reaches the floor does it read as an app that can no longer open, with Remove (NoLongerOpens).
+ */
+function TooOld({ app, detail, onUpdated }: { app: InstalledApp; detail: string; onUpdated: () => void }) {
+  const [state, setState] = useState<"checking" | "update" | "updating" | "none">("checking");
+  const [failed, setFailed] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    void updateReaching(app).then((r) => {
+      if (!live) return;
+      setState(r === "updated" ? "updating" : r ? "update" : "none");
+      if (r === "updated") onUpdated();
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.id]);
+  if (state === "none") return <NoLongerOpens app={app} detail={detail} />;
+  const update = async () => {
+    setState("updating");
+    setFailed(undefined);
+    const r = await updateNow(app.id).catch((e: unknown): { status: "failed"; error: string } => ({ status: "failed", error: errorMessage(e) }));
+    if (r.status === "updated") return onUpdated();
+    setFailed(r.status === "failed" ? r.error : `${app.name} didn't update. Try again in a moment.`);
+    setState("update");
+  };
+  return (
+    <div className="app-message" role="status" data-too-old>
+      <h2>This version of {app.name} is too old to open</h2>
+      <p>Update it to keep using it.</p>
+      {failed && <p role="alert">{failed}</p>}
+      <button disabled={state !== "update"} aria-busy={state !== "update"} onClick={() => void update()}>
+        {state === "checking" ? "Checking for updates…" : state === "updating" ? `Updating ${app.name}…` : "Update"}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Whether `app`'s feed (or host) has a build at or above the floor its DID document sets: "updated" when the check
+ * installed it already (an app that updates on its own), true when one is there to install. Unknown floor: any newer build.
+ */
+async function updateReaching(app: InstalledApp): Promise<boolean | "updated"> {
+  const [found, floor] = await Promise.all([
+    checkForUpdate(app.id, { manual: true }).catch(() => ({ status: "failed" as const })),
+    didFloor(app.bundleId),
+  ]);
+  if (found.status === "updated") return "updated";
+  if (found.status !== "available" && found.status !== "ready" && found.status !== "held") return false;
+  return floor === undefined || (found.build ?? 0) >= floor;
+}
+
+/** The floor `did`'s document sets (buildFloorFromDidDocument), read from its publisher as the sandbox reads it. */
+async function didFloor(did: string): Promise<number | undefined> {
+  try {
+    if (parseDid(did)?.method !== "web" && parseDid(did)?.method !== "plc") return undefined;
+    const res = await browserDidFetch(`/__appos/did?id=${encodeURIComponent(did)}`);
+    return res.ok ? buildFloorFromDidDocument(await res.json(), did) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

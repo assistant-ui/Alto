@@ -103,6 +103,8 @@ export interface LeavePrompt {
   appKey: string;
   /** Who the sign-in is with, when the shell checked it (signInWith). */
   provider?: string;
+  /** The file the app runs, and its host: the sign-in is for it. */
+  file?: { name: string; host: string };
   /** Where the tab goes. */
   host: string;
   /** Takes the tab there: run from Continue's own click. */
@@ -118,6 +120,7 @@ export const answerLeavePrompt = leavePrompts.answer;
 
 /** "Mail wants to sign you in with Google": asks before the tab leaves appOS for a sign-in; true once it went. */
 export async function askToLeave(prompt: Omit<LeavePrompt, "id" | "answer">): Promise<boolean> {
-  const [went] = await leavePrompts.ask({ ...prompt, appName: shownName(prompt.appName) });
+  const file = prompt.file && { name: shownName(prompt.file.name), host: prompt.file.host };
+  const [went] = await leavePrompts.ask({ ...prompt, appName: shownName(prompt.appName), ...(file ? { file } : {}) });
   return went;
 }

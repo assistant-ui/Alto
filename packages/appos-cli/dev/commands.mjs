@@ -31,7 +31,7 @@ import { packFiles, withBuild } from "../../../workers/dashboard/src/lib/pack.ts
 import { isBuildOutput, packPath, packWalk } from "../../appos-client/src/pack-walk.ts";
 import { manifestPath } from "../../../workers/dashboard/src/lib/swbn/boot-manifest.ts";
 import { readWbn, wbnText } from "../../../workers/dashboard/src/lib/swbn/wbn.ts";
-import { didKeyFor, labelIn, parseDid } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
+import { buildFloorFromDidDocument, didKeyFor, labelIn, parseDid } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
 import { isSigned, isWebBundle, parseSignedBundle, signBundle as signSwbn } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
 import { toMultikey } from "../../../workers/dashboard/src/lib/swbn/keys.ts";
 import { CHANNEL_NAME } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
@@ -632,7 +632,7 @@ async function publish(target, opts) {
   }
   const key = readKey(pathArg(opts.key));
   const did = resolveDid(opts.did, key, declared);
-  await checkDidCors(did);
+  const floor = await checkDidCors(did);
   const name = String(slot).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "app";
   const outDir = pathArg(opts.out);
   mkdirSync(outDir, { recursive: true });
@@ -650,6 +650,7 @@ async function publish(target, opts) {
     bytes = stamped(bytes, build);
     console.error(`Build ${build} (1 + the highest build its feeds list)`);
   }
+  checkDidFloor(did, floor, build);
   const top = sortEntries(list.versions.filter((v) => isBuild(v?.build)))[0];
   if (top && top.build > build) die(`${basename(listFile)} already has build ${top.build}. Builds only go up: use ${top.build + 1} or more.`);
   if (top && top.build === build) die(`${basename(listFile)} already has build ${build}: a build number names one bundle. Use ${build + 1}.`);
@@ -855,7 +856,8 @@ function keygen(target, opts) {
 /**
  * A did:web or did:plc document must be readable from a browser: the app's sandbox reads it there, straight from its
  * host, so no server of appOS's learns which app runs (workers/dashboard/src/lib/swbn/did-fetch.ts). Refuses a host that doesn't send
- * the header; warns when nothing is served there yet.
+ * the header; warns when nothing is served there yet. Returns the document's build floor (an AppOSUpdates entry's
+ * minimumBuild, identity.ts buildFloorFromDidDocument), for checkDidFloor.
  */
 async function checkDidCors(did) {
   const parsed = parseDid(did);
@@ -871,13 +873,25 @@ async function checkDidCors(did) {
   } catch (e) {
     die(`Could not read ${parsed.url} (${e instanceof Error ? e.message : e}). appOS reads it from the browser: it must be reachable over https, with no redirects, and send\n\n  ${header}\n`);
   }
-  await res.body?.cancel().catch(() => {});
   if (res.status === 404) {
+    await res.body?.cancel().catch(() => {});
     console.error(`Warning: nothing is served at ${parsed.url} yet. Serve ${did}'s DID document there, with the header\n\n  ${header}\n`);
-    return;
+    return undefined;
   }
   if (res.headers.get("access-control-allow-origin") !== "*") {
+    await res.body?.cancel().catch(() => {});
     die(`${parsed.url} must send the header\n\n  ${header}\n\nThe app's sandbox reads it from the browser to check who may sign ${did}: without it, the app doesn't install.`);
+  }
+  return buildFloorFromDidDocument(await res.json().catch(() => undefined), did);
+}
+
+/**
+ * Refuses build `build` of `did` below its DID document's floor (checkDidCors): every copy would refuse it, and while no
+ * build at or above the floor is published, the app opens nowhere. A floor goes in the document only after such a build.
+ */
+function checkDidFloor(did, floor, build) {
+  if (floor !== undefined && (build ?? 0) < floor) {
+    die(`${did}'s DID document sets minimumBuild ${floor}, above this build (${build ?? "none"}): every copy would refuse it. Publish build ${floor} or higher, or lower the floor in the document.`);
   }
 }
 
@@ -918,10 +932,7 @@ async function signFor(path, bytes, declared, opts, variant) {
   if (isSigned(bytes)) return bytes;
   const key = opts.key ? readKey(pathArg(opts.key)) : devKey(path, variant);
   const did = resolveDid(opts.did, key, declared);
-  if (!corsChecked.has(did)) {
-    await checkDidCors(did);
-    corsChecked.add(did);
-  }
+  if (!corsChecked.has(did)) corsChecked.set(did, await checkDidCors(did));
   const manifest = wbnManifest(bytes);
   checkBuilds(manifest?.json, manifest?.path ?? path);
   const own = manifest?.json.appos?.build;
@@ -930,12 +941,16 @@ async function signFor(path, bytes, declared, opts, variant) {
   if (manifest && (own === undefined || !opts.key)) {
     const build = counterBuild(did, own);
     bytes = stamped(bytes, build);
+    checkDidFloor(did, corsChecked.get(did), build);
     console.error(`Signed as ${did}, build ${build}`);
-  } else console.error(`Signed as ${did}`);
+  } else {
+    if (manifest) checkDidFloor(did, corsChecked.get(did), own);
+    console.error(`Signed as ${did}`);
+  }
   return signBundle(bytes, key, did);
 }
-/** DIDs whose document's host checkDidCors found readable (appos dev signs on every change). */
-const corsChecked = new Set();
+/** DIDs whose document's host checkDidCors found readable (appos dev signs on every change), with their floors. */
+const corsChecked = new Map();
 
 async function push(target, opts) {
   const url = appUrl(opts);

@@ -49,7 +49,7 @@ import {
 } from "./keys.ts";
 import { browserDidFetch } from "./did-fetch.ts";
 import { sha256 } from "./digest.ts";
-import { asRelease, type Release } from "./release.ts";
+import { asRelease, parseBuild, type Release } from "./release.ts";
 
 type DidMethod = "key" | "web" | "plc";
 
@@ -221,9 +221,13 @@ export async function relayLabel(id: string): Promise<string> {
 /** An app's relays are `<relayLabel(did)>.<RELAY_SUFFIX>`. */
 export const RELAY_SUFFIX = "relay.auiusercontent.com";
 
+/** The type of the DID document's service entry that lists an app's sign-in providers (relayServiceOf). */
+export const RELAY_SERVICE_TYPE = "AppOSRelay";
+
 /**
  * The sign-in providers an app's DID document lists in its service entry `{ "type": "AppOSRelay", "serviceEndpoint":
- * ["https://<provider origin>", …] }`: the origins its relay takes `authorize` on (workers/relay). Bare https origins only.
+ * ["https://<provider origin>", …] }` (RELAY_SERVICE_TYPE): the origins its relay takes `authorize` on (workers/relay).
+ * Bare https origins only.
  */
 export function relayProviders(serviceEndpoint: unknown): string[] {
   const ends = Array.isArray(serviceEndpoint) ? serviceEndpoint : [serviceEndpoint];
@@ -233,13 +237,13 @@ export function relayProviders(serviceEndpoint: unknown): string[] {
   });
 }
 
-/** The AppOSRelay service entry of `did`'s own DID document, or undefined. */
-export function relayServiceOf(doc: unknown, did?: string): { name?: unknown; serviceEndpoint?: unknown } | undefined {
+/** The RELAY_SERVICE_TYPE service entry of `did`'s own DID document, or undefined. */
+export function relayServiceOf(doc: unknown, did?: string): { serviceEndpoint?: unknown } | undefined {
   const d = doc as { id?: unknown; service?: unknown } | null;
   if (!d || typeof d !== "object" || (did !== undefined && d.id !== did) || !Array.isArray(d.service)) return undefined;
-  for (const e of d.service as { type?: unknown; name?: unknown; serviceEndpoint?: unknown }[]) {
+  for (const e of d.service as { type?: unknown; serviceEndpoint?: unknown }[]) {
     const types = Array.isArray(e?.type) ? e.type : [e?.type];
-    if (types.includes("AppOSRelay")) return e;
+    if (types.includes(RELAY_SERVICE_TYPE)) return e;
   }
   return undefined;
 }
@@ -350,10 +354,31 @@ export function updateFeedsFromDidDocument(doc: unknown, did: string): string[] 
   return [...new Set(out)].slice(0, 4);
 }
 
+/**
+ * The build floor a DID document sets on every copy of its app: the highest `minimumBuild` on its AppOSUpdates entries
+ * (`{ "type": "AppOSUpdates", "serviceEndpoint": "…/updates.json", "minimumBuild": 50 }`), or undefined. A copy runs no
+ * build below it (workers/sandbox/src/boot.ts): the publisher's way to stop a bad build everywhere, the ones already
+ * running too. Only `did`'s own document counts.
+ */
+export function buildFloorFromDidDocument(doc: unknown, did: string): number | undefined {
+  const d = doc as { id?: unknown; service?: unknown } | null;
+  if (!d || typeof d !== "object" || d.id !== did || !Array.isArray(d.service)) return undefined;
+  let floor: number | undefined;
+  for (const s of d.service as unknown[]) {
+    const e = s as { type?: unknown; minimumBuild?: unknown } | null;
+    const types = Array.isArray(e?.type) ? e.type : [e?.type];
+    const min = types.includes("AppOSUpdates") ? parseBuild(e?.minimumBuild) : undefined;
+    if (min !== undefined && min > (floor ?? 0)) floor = min;
+  }
+  return floor;
+}
+
 interface PublisherKeys {
   keys: string[];
   /** False when the publisher could not be asked (offline, down). */
   reached: boolean;
+  /** The document's build floor (buildFloorFromDidDocument), from the same read. */
+  floor?: number;
 }
 
 /**
@@ -368,7 +393,9 @@ export async function allowedKeys(identity: AppIdentity, fetcher: (url: string) 
     // 5xx: the publisher could not be asked. 4xx (no document) is an answer.
     if (res.status >= 500) return { keys: [], reached: false };
     if (!res.ok) return { keys: [], reached: true };
-    return { keys: keysFromDidDocument(await res.json(), identity.id), reached: true };
+    const doc = await res.json();
+    const floor = buildFloorFromDidDocument(doc, identity.id);
+    return { keys: keysFromDidDocument(doc, identity.id), reached: true, ...(floor !== undefined ? { floor } : {}) };
   } catch {
     return { keys: [], reached: false };
   }
@@ -389,6 +416,11 @@ export interface VerifiedIdentity {
   /** The current key list differs from the pinned one. */
   keysChanged: boolean;
   verifiedAt: number;
+  /**
+   * The DID document's build floor as read at verifiedAt (buildFloorFromDidDocument), when it sets one. Only a read of
+   * the publisher's sets it: asTrust drops it, so a parent's Trust never carries one in.
+   */
+  floor?: number;
 }
 
 /** How long a read of an app's DID holds before it is read again: an open's (sandbox-frame.ts), the sandbox's service worker's. */
@@ -505,7 +537,7 @@ export async function checkIdentity(
   const found = await allowedKeys(did, fetcher);
   // An outage, not a removed key: nothing is decided without the publisher.
   if (!found.reached) throw new PublisherUnavailableError(id);
-  const { keys } = found;
+  const { keys, floor } = found;
   if (!signers.some((s) => keys.includes(s))) {
     throw new IdentityError(
       did.method === "key"
@@ -542,6 +574,7 @@ export async function checkIdentity(
     pinnedKeys,
     keysChanged,
     verifiedAt: now,
+    ...(floor !== undefined ? { floor } : {}),
   };
 }
 
