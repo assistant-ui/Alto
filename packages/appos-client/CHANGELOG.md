@@ -2,6 +2,85 @@
 
 ## Unreleased
 
+- Experimental: forks. "Fork…" in an app's menu makes the build on this device your own app: signed with a new key
+  made here, so a new `did:key` on a new origin, with none of the original's storage, tokens, sign-ins or grants. The
+  fork's signed manifest gets `appos.heritage` (`[{ did, name?, version?, build?, forked? }]`, oldest first): credit
+  only, shown as "Forked from Mail by example.com" with no check mark, and never trusted for anything.
+- Experimental: `POST /actor/<id>/_fork` on the appOS cloud copies a file's database and blobs into a new file, of the
+  same app or of a fork of it. Owner only, from appOS's own page; the vault, sharing, links, web access and schedules
+  are never copied.
+- `backend.fetch` sends the app's data straight to its file's host with the app's own token (DBAT), never through the
+  shell; appOS's controls (`/actors`, `/trash`, a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite`,
+  `_join`, and the calls only the shell makes) still go through it. With nobody signed in, or a host without a broker,
+  it rejects with CloudError `no-broker` (and appOS shows Sign in) instead of answering a 401.
+- `backend.connect` answers a real `WebSocket`, opened straight to the host the same way, not the shell's
+  `BackendSocket`. Its `protocol` is `""` when the backend chose none.
+- `backend.token()`: the app's own token, `{ token, expires_in }`.
+- Each direct call goes to the host of what it reaches, with that host's token: a file on another host to that host,
+  and the app's server (`/server/…`, `/whoami`) to appOS's own, whichever file the frame runs.
+- `BackendSocket` is now only a deprecated name for `WebSocket`. The shell still relays sockets for apps built on 0.0.34 and older, until Jan 14, 2027.
+- Deprecated: `appos.dbat.token`, `.fetch` and `.connect`, now `backend.token`, `.fetch` and `.connect`. They stay
+  one more release.
+- Experimental: `appos.dbat.connect(path, protocols?)`, a WebSocket to the app's backend straight from its origin with
+  its own token (in the `appos.bearer.` subprotocol), so live connections don't pass through the shell either. The host
+  checks it as it checks `appos.dbat.fetch`.
+- Copies of a `did:web` or `did:plc` app follow the feed its DID document names (the `AppOSUpdates` entry), re-read
+  with every identity check, over the manifest's `appos.update`. `appos.update` is the feed of a `did:key` app, and the
+  fallback when the document names none; `appos publish` warns when the two differ.
+- `appos.dbat.fetch()` shows the same sheets as `backend.fetch` for what the person can act on: Sign in when they're
+  signed out of the host, and a file's pending or denied upgrade.
+- `appos.dbat.fetch()` and `.token()` for a file on another host whose broker wants the person first (sign in
+  there, or let this appOS use their account): the shell shows "Connect <host>", opens that host's sign-in in a window
+  of its own, and the call asks again once the host hands out tokens.
+- Experimental: host-owned sign-in. `liveWorker.oauth(client)` answers where the file's sign-in to a provider stands
+  (`OAuthState`: `needs-client` with the host's `redirectUri` and `setClient`, `signed-out` with `signIn()` and the
+  last try's `error`, or `signed-in` with `signOut()`); `client` (`OAuthClient`) names the provider's endpoints, scopes
+  and the config names of its client id and secret, never the values. Google's code goes to the host's
+  `https://<host>/dbcr/<app DID>/callback` and on to the file's backend, which redeems it; the backend asks for a
+  token with `env.appos.oauth(client).token()`. The page never sees a code or a token, and no frame or third-party
+  cookie is involved, so it works in Safari.
+- Deprecated `appos.relay` and `appos.signInRedirect` (experimental): `liveWorker.oauth` replaces them, and they go in
+  the next release after this one. The manifest's `"sign-in"` covers `liveWorker.oauth` too.
+
+## 0.0.34
+
+- `LanguageModelCallUsage.finishReason`: why each model call ended, as the AI SDK's `FinishReason` (`"stop"`,
+  `"length"`, `"content-filter"`, `"tool-calls"`, `"error"`, `"interrupted"` or `"other"`), on the session's `"usage"`
+  event. `"length"` means the answer was cut off at its output limit, which may be below `maxOutputTokens` when the
+  shell shortened the call to fit the app's AI spend limit: check it instead of comparing `outputTokens` with the limit.
+
+- `appos.dbat.token()` (experimental): a DID-bound token from the host this app runs on, `{ token, expires_in }`, for
+  this app only (`aud` its DID, `origin` its origin, 10 minutes), from the host's broker frame window to window; the
+  shell never holds it. A backend checks it with the host's `/.well-known/openid-configuration` `jwks_uri`. Rejects
+  with `"no-broker"` on a shell without one, else with the broker's error.
+- `appos.dbat.fetch(path, init?)` (experimental): a call to the app's backend on the host (`/actors`, `/actor/<id>/…`,
+  `/server/…`, as `backend.fetch` takes them), sent straight from the app's origin with its DBAT token, so the shell
+  never sees it or what it carries. The host takes the token only from the origin it was handed to. Not for live files
+  on other hosts or live connections, and Trash, deleting, sharing, opening to the web and agents answer 403
+  `"shell-only"`. `backend.fetch` is unchanged. The calls go to the host the app's file names (a cloud file's, or with
+  none, the shell's own origin as the browser says it), never to a host the page names: a page whose broker is on
+  another host rejects with `"wrong-host"`. On a site (appos-host), which opens no file, they go to the site's host.
+- `appos.relay.claim()` also resolves with `authorize_hash`: the relay's base64url SHA-256 of the `authorize` URL it
+  sent the person to. Compare it with the one you made, since a shell could swap in another sign-in page.
+
+## 0.0.33
+
+- `appos.relay.url()`'s label is the whole SHA-256 of `"appos:relay\n" + DID`, 52 base32 characters, as every appOS
+  label now is: each app's relay has a new address, so register its new `/callback` with the provider.
+  `appos.relay.claim()` sends `{ did, chain }`, and the relay checks both before the person's tap reaches its storage.
+
+- `appos.relay` (experimental) follows the DID-Bound Code Relay (DBCR): every app has a relay of its own,
+  `appos.relay.url()` (async: `https://<label>.relay.auiusercontent.com`, from the app's DID), and there is no shared
+  relay. `appos.relay.start(relay, { authorize, claimState })` takes the provider's whole sign-in URL and the app's own
+  state; `appos.relay.returned()` reads how the tab came back (`{ ok: true }` or `{ error }`); `appos.relay.claim(relay,
+  iframe)` resolves with `{ did, claim_state, result: { code } }`, and rejects with `"none"`, `"wrong_origin"` or
+  `"expired"`. The relay's claim frame hands the code, on the person's tap and with storage access, to this app's
+  origin only.
+- `appos.signInRedirect(url)` (experimental): DBCR's Go. Takes the whole tab to a relay's `/start` once the person says
+  yes to appOS's question naming its origin; appOS adds its own part (`shell`, `redirect_uri`, `state`), and reopens
+  the app with `dbcr=ok` or `dbcr_error` in its address. No `return` any more.
+- `appos.onLiveFileRemoved`: the shell keeps the removed files' ids until the callback's promise resolves, so a launch
+  closed before its deletes ran (or a callback that rejects) gets the same ids again next launch. Up to 5000 wait, not 200.
 - `appos.files.delete(key, { expect })` (the Files app only): `expect` is what the caller showed the person, `"trash"`,
   `"delete"` or `"remove"`. When the shell would now do something else (the file's app was installed in another tab
   while the menu was open, say), it does nothing and rejects with CloudError `"changed"`, whose `details.kind` is what

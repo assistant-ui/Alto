@@ -240,6 +240,25 @@ export class Blobs {
     return rows.map((r) => ({ key: r.key as string, size: r.size as number, type: r.type as string, parts: r.parts as number, at: r.at as number }));
   }
 
+  /**
+   * A fork's copy (AppRunner platformForkBlobs): one part's bytes as they are in the file forked from, then the blob's
+   * row once every part is there. The host's own calls, never the app's: nothing is checked against the room, which
+   * the fork has from that file too.
+   */
+  async adoptPart(key: string, part: number, bytes: Uint8Array): Promise<void> {
+    await this.#ready();
+    await this.#objects.put(`${key}/${part}`, bytes);
+  }
+  adopt(info: BlobInfo): void {
+    if (this.#row(info.key)) return;
+    this.#exec(`INSERT INTO blobs (key, size, type, parts, at) VALUES (?, ?, ?, ?, ?)`, info.key, info.size, info.type, info.parts, info.at);
+    this.#addToTotals(info.size, 1);
+  }
+  /** Drops parts written for a blob that never got its row (its original went while it was copied). */
+  async dropParts(key: string, parts: number): Promise<void> {
+    if (!this.#row(key) && parts > 0) await this.#objects.delete(Array.from({ length: parts }, (_, i) => `${key}/${i}`));
+  }
+
   /** Deletes every blob and its room (the LiveWorker was deleted for good). */
   async clear(): Promise<void> {
     await this.#ready();

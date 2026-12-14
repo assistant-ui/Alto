@@ -21,4 +21,4 @@ scripts/    the repo's tooling: the appos signing CLI, app tooling, deploys
 ```
 
 Most apps and packages say more in their own README; the rest in the comments at the top of their code. Example apps and the docs for app authors are
-assistant-ui/appos-examples (https://appos-examples.assistant-ui.workers.dev).
+apps/examples, the gallery at https://appos-examples.assistant-ui.workers.dev.

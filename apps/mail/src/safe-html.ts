@@ -42,15 +42,11 @@ export function safeMailHtml(raw: string): SafeMail {
   let blocked = 0;
   for (const img of [...frag.querySelectorAll("img")]) {
     const src = img.getAttribute("src") ?? "";
-    // nomOS holds a remote image back as data-remote-src; any other source that isn't data: goes too.
-    if (img.hasAttribute("data-remote-src") || !DATA_IMAGE.test(src)) {
+    // Any source that isn't an inline data: image goes.
+    if (!DATA_IMAGE.test(src)) {
       blocked++;
       img.remove();
     }
-  }
-  for (const el of [...frag.querySelectorAll("[data-remote-src],[data-remote-srcset]")]) {
-    el.removeAttribute("data-remote-src");
-    el.removeAttribute("data-remote-srcset");
   }
   for (const el of [...frag.querySelectorAll("[style]")]) {
     const q = quietCss(el.getAttribute("style") ?? "");

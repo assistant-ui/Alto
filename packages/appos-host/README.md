@@ -33,6 +33,34 @@ export async function POST(request: Request) {
 }
 ```
 
+
+## Host tokens (experimental)
+
+An app can get a token of its own from the visitor's appOS host, for its own backend: `backend.token()` (DBAT,
+DID-bound app tokens). The host hands it to the app through one frame of the host's on your page, the broker, so your
+page never holds it. Give your page the broker and each embed its place:
+
+```ts
+import { embedApp, unstable_dbatBroker } from "@assistant-ui/appos-host";
+
+const broker = unstable_dbatBroker({
+  host: "https://appos.assistant-ui.workers.dev",
+  clientId: "https://example.com/appos-client.json", // your client metadata, on your origin
+  redirectUri: "https://example.com/apps", // listed in its redirect_uris
+  onSignInRequired: () => showButton(() => broker.signIn()),
+});
+embedApp(iframe, { src, unstable_dbat: broker });
+```
+
+The client metadata document is JSON at `clientId`: `{ "client_id": <that URL>, "client_name": "Example",
+"redirect_uris": [<redirectUri>] }`. The host fetches it to know your site, and asks the visitor, on its own page, whether
+your site may open their apps. The broker stays hidden until it needs a tap (Safari, or a first visit with third-party
+cookies off): then it shows as a bar at the foot of the page, and the tap lands on its own button.
+
+`host` is yours to name here only because your page opens no file: the app's own calls (`backend.fetch()`) go to
+it, from your page's own copy of the app. In appOS an app takes its host from the file it runs, whose address names
+it, never from the page, and refuses a page whose broker is elsewhere.
+
 ## Signed or unsigned
 
 `src` takes either:
@@ -348,7 +376,9 @@ A report carries what failed, never what people wrote. Without
   the origin's label, and that the copy may run that build. The service worker checks again before serving a byte. A
   host can only run what the app's key or publisher signed, on that app's origin.
 - **The copy keeps its builds.** Each copy's origin keeps a floor that only goes up: the highest `appos.minimumBuild`
-  of the builds stored there, or their own build when they declare none. It runs no build below it, and no other
+  of the builds stored there, or their own build when they declare none, and the `minimumBuild` on the `AppOSUpdates`
+  entry of the app's DID document, read from its publisher (a copy already running below it stops, and `embedApp`
+  fails with code `below-floor`, until it gets a newer build). It runs no build below it, and no other
   bundle under a build number that already ran there. Your page can't move it, with or without its records. Erasing the
   copy resets it, with the copy's data.
 - **Your page keeps the identity.** What the boot page checks your copy's keys against (the keys it pinned, when it
@@ -385,7 +415,7 @@ may open, load, update (`stageApp`), erase and take over (`onKeysChanged`) an ap
 copy only.
 
 **Its own copy.** An app runs on an origin made for the page right around its frame:
-`labelIn(id, the page's origin)`, 26 base32 characters of SHA-256 of `[id, origin]`. The sandbox checks it against the
+`labelIn(id, the page's origin)`, 52 base32 characters, all of SHA-256 of `[id, origin]`. The sandbox checks it against the
 origin the browser names for the page's messages (`event.origin`), never against anything the page says. So two pages
 never share a copy, same-site ones included (two `localhost` ports, `a.example.com` and `b.example.com`), and a page
 can't open, erase or take over another's. Takeover only goes through when the app's DID really lists new keys, and it

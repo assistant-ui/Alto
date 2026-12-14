@@ -1,0 +1,6 @@
+{
+  "name": "Without a bundler",
+  "version": "0.0.1",
+  "start_url": "/",
+  "display": "standalone"
+}

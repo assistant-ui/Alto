@@ -324,7 +324,8 @@ const BakeoffHost = resource((file: BakeoffFile) => {
   /** A run as another file had it, checked: ended, with what a run may hold. */
   const copiedRun = (id: number, run: Run): Run => {
     if (!run || typeof run !== "object" || run.id !== id) reject("run is the run being copied, with its id.", "bad-run");
-    if (file.runs.get(id)) reject(`This file has a run ${id} already.`, "exists");
+    // A copy of it that stopped partway (still copying) is the one exception: it starts over (Store.copyIn).
+    if (file.runs.get(id) && !file.runs.copying(id)) reject(`This file has a run ${id} already.`, "exists");
     if (run.status !== "done" && run.status !== "failed") reject(`Run ${id} is ${String(run.status)}; only ended runs are copied.`, "not-ended");
     text(run.prompt, LIMITS.prompt, "A prompt");
     if (!isAgent(run.agent)) reject(`No agent ${String(run.agent)}. Bakeoff runs ${Object.keys(AGENTS).join(", ")}.`, "bad-agent");
@@ -383,6 +384,7 @@ const BakeoffHost = resource((file: BakeoffFile) => {
       if (run.from !== undefined) reject(`Run ${run.id} makes an app already; play it from its page.`, "convert");
       if (run.craft !== undefined) reject(`Run ${run.id} made a signed app already; open it from its page.`, "craft");
       if (run.status !== "done") reject(`Run ${run.id} is ${run.status}; only a finished run can be played.`, "not-done");
+      if (run.copying) reject(`Run ${run.id} is still being copied in; copy it again to finish it.`, "copying");
       // The build's agent converts it, unless the runners run others but not it now: then one they run, so the
       // convert run doesn't wait for good. A queued convert run its agent no runner runs moves to that one too.
       const offered = file.runs.agents();

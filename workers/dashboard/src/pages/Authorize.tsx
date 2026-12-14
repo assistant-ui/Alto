@@ -135,7 +135,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
     body = (
       <>
         <h1>Allowed</h1>
-        <p className="consent-note">The program goes on by itself. You can close this page. Accounts (appOS's menu, Manage accounts) lists it, where you can sign it out.</p>
+        <p className="consent-note">The program goes on by itself. You can close this page. Accounts (the avatar's menu, Manage accounts) lists it, where you can sign it out.</p>
       </>
     );
   } else if (state.step === "checking" || state.step === "sending") {
@@ -238,7 +238,7 @@ export function Authorize({ device = false }: { device?: boolean }) {
           </button>
           <AllowButton onClick={() => answer(req, true)} />
         </div>
-        <p className="consent-note">You can see and end it any time in the file's Share sheet, or in Accounts (appOS's menu, Manage accounts).</p>
+        <p className="consent-note">You can see and end it any time in the file's Share sheet, or in Accounts (the avatar's menu, Manage accounts).</p>
       </>
     );
   }

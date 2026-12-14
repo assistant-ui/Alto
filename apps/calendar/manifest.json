@@ -1,14 +1,16 @@
 {
   "name": "Calendar",
   "short_name": "Calendar",
-  "description": "Today's and upcoming events from your Google Calendar, read through Google Calendar Connector: this app never sees your Google sign-in.",
+  "description": "Today's and upcoming events from your Google Calendar, read-only. You sign in to Google once in Calendar; your events go from Google to your file and nowhere else.",
   "start_url": "/",
   "display": "standalone",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }],
   "appos": {
+    "apis": ["files", "sign-in"],
     "did": "did:web:appos.assistant-ui.workers.dev:apps:calendar",
     "update": "https://appos.assistant-ui.workers.dev/apps/calendar/updates.json",
-    "apis": [],
-    "server": { "main": "_appos/server.js", "routes": ["/api/events", "/api/event"] }
+    "home": true,
+    "actors": { "Calendar": { "main": "backend.js" } },
+    "network": ["oauth2.googleapis.com", "www.googleapis.com"]
   }
 }

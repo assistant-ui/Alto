@@ -85,6 +85,8 @@ export interface Run {
   craft?: Craft;
   /** Where it runs; absent: on a runner of the owner's. */
   on?: Place;
+  /** A run copied in from another file that hasn't all arrived yet (an interrupted copy): not finished here. */
+  copying?: true;
 }
 
 /**
@@ -213,6 +215,7 @@ const runOf = (r: Record<string, unknown>): Run => ({
   ...(r.app != null && { app: JSON.parse(String(r.app)) as App }),
   ...(r.craft != null && { craft: JSON.parse(String(r.craft)) as Craft }),
   ...(r.place != null && { on: String(r.place) as Place }),
+  ...(r.copying === 1 && { copying: true as const }),
 });
 /** Which kind of run a row is, in SQL. */
 const KIND_SQL = "(CASE WHEN craft IS NOT NULL THEN 'craft' WHEN source IS NULL THEN 'build' ELSE 'convert' END)";
@@ -451,6 +454,8 @@ export class Store {
    * stays copying, taking its output, files, trace and app's bundle as they arrive, until endCopy.
    */
   copyIn(run: Run, commits: readonly Commit[]): Run {
+    // A copy of it that stopped partway (still copying) starts over: what arrived of it goes.
+    if (this.copying(run.id)) for (const table of ["log", "files", "trace", "images", "runs"]) this.#sql(`DELETE FROM ${table} WHERE ${table === "runs" ? "id" : "run"} = ?`, run.id);
     const [r] = this.#sql(
       `INSERT INTO runs (id, prompt, agent, model, effort, status, created, started, finished, runner, error, commits, source, app, files, lines, craft, place, copying)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING *`,

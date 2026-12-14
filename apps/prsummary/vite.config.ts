@@ -9,4 +9,4 @@
 // Signed and published with `pnpm app publish prsummary` (scripts/app-publish.mjs).
 import { staticApp } from "../static-app.vite.ts";
 
-export default staticApp(import.meta.dirname, 10074);
+export default staticApp(import.meta.dirname, 10074, { backend: "backend/index.ts" });

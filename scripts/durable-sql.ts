@@ -9,7 +9,7 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 const DO_MAX_BINDINGS = 100;
 
 interface DurableSql {
-  exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[]; rowsRead: number; rowsWritten: number };
+  exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[]; one(): Record<string, unknown>; rowsRead: number; rowsWritten: number };
 }
 
 /** `db` as a Durable Object's `ctx.storage.sql`. `cache`: each query prepared once (the bench's statements are many). */
@@ -30,7 +30,12 @@ export function durableSql(db: DatabaseSync, opts: { cache?: boolean } = {}): Du
       if (st.columns().length) rows = st.all(...(bindings as never[])) as Record<string, unknown>[];
       else rowsWritten = Number(st.run(...(bindings as never[])).changes);
       for (const row of rows) for (const k in row) if (row[k] instanceof Uint8Array) row[k] = (row[k] as Uint8Array).slice().buffer;
-      return { toArray: () => rows, rowsRead: rows.length, rowsWritten };
+      const one = () => {
+        // As a Durable Object's cursor: exactly one row, else an error.
+        if (rows.length !== 1) throw new Error(rows.length ? "Expected exactly one result from SQL query, but got multiple results." : "Expected exactly one result from SQL query, but got no results.");
+        return rows[0]!;
+      };
+      return { toArray: () => rows, one, rowsRead: rows.length, rowsWritten };
     },
   };
 }

@@ -31,7 +31,7 @@ import { packFiles, withBuild } from "../../../workers/dashboard/src/lib/pack.ts
 import { isBuildOutput, packPath, packWalk } from "../../appos-client/src/pack-walk.ts";
 import { manifestPath } from "../../../workers/dashboard/src/lib/swbn/boot-manifest.ts";
 import { readWbn, wbnText } from "../../../workers/dashboard/src/lib/swbn/wbn.ts";
-import { didKeyFor, labelIn, parseDid } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
+import { buildFloorFromDidDocument, didKeyFor, labelIn, parseDid, updateFeedsFromDidDocument } from "../../../workers/dashboard/src/lib/swbn/identity.ts";
 import { isSigned, isWebBundle, parseSignedBundle, signBundle as signSwbn } from "../../../workers/dashboard/src/lib/swbn/integrity.ts";
 import { toMultikey } from "../../../workers/dashboard/src/lib/swbn/keys.ts";
 import { CHANNEL_NAME } from "../../../workers/dashboard/src/lib/swbn/manifest.ts";
@@ -82,6 +82,10 @@ const USAGE =
   "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
   "             the app's server env (not NEXT_PUBLIC_*), for its server Worker and LiveWorkers in the appOS\n" +
   "             cloud: a Next app's .env files, else <dir>/.env or --env\n" +
+  "  appos relay [<domain>] --key <keyfile> [--did <did>] [--google <token>] [--suffix <domain>]\n" +
+  "             experimental: prints the app's own DBCR relay, https://<label>.relay.auiusercontent.com, and its\n" +
+  "             redirect URI; with --google, signs its Google Search Console verification. With <domain> (the DID's\n" +
+  "             host or a name under it, pointed at the relay), signs the record that ties it to the app (workers/relay)\n" +
   "  appos git-setup [<appOS origin>]\n" +
   "             git signs in to appOS's files (git clone <appOS>/<handle>/<name>.git) through appos git-credential\n" +
   "  appos git-credential --origin <appOS origin> <get|store|erase>\n" +
@@ -520,8 +524,10 @@ async function sign(target, opts) {
   const out = opts.out ? pathArg(opts.out) : `${path.replace(/\.wbn$/i, "").replace(/\/+$/, "")}.swbn`;
   writeFileSync(out, await signBundle(bytes, key, did));
   console.log(`Signed as ${did} → ${relative(typedIn, out) || out}`);
-  if (!did.startsWith("did:key:")) {
-    console.log(`The DID document must list ${multikey(rawPublicKey(key))} (Ed25519 Multikey).`);
+  if (did.startsWith("did:plc:")) {
+    console.log(`The DID document must list ${multikey(rawPublicKey(key))} (Ed25519 Multikey) at ${did}#appos: set verificationMethods.appos to ${didKeyFor(rawPublicKey(key))} in a PLC operation.`);
+  } else if (!did.startsWith("did:key:")) {
+    console.log(`The DID document must list ${multikey(rawPublicKey(key))} (Ed25519 Multikey) in its assertionMethod.`);
   }
 }
 
@@ -628,7 +634,11 @@ async function publish(target, opts) {
   }
   const key = readKey(pathArg(opts.key));
   const did = resolveDid(opts.did, key, declared);
-  await checkDidCors(did);
+  const { floor, feeds = [] } = (await checkDidCors(did)) ?? {};
+  // Copies follow the DID document's feed (identity.ts followedFeed): appos.update only when it names none.
+  if (feeds.length && update !== undefined && feeds[0] !== update) {
+    console.error(`Warning: ${did}'s DID document names the feed ${feeds[0]}, which copies follow, not appos.update (${update}). List the same one in both, or upload to the DID's.`);
+  }
   const name = String(slot).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "app";
   const outDir = pathArg(opts.out);
   mkdirSync(outDir, { recursive: true });
@@ -646,6 +656,7 @@ async function publish(target, opts) {
     bytes = stamped(bytes, build);
     console.error(`Build ${build} (1 + the highest build its feeds list)`);
   }
+  checkDidFloor(did, floor, build);
   const top = sortEntries(list.versions.filter((v) => isBuild(v?.build)))[0];
   if (top && top.build > build) die(`${basename(listFile)} already has build ${top.build}. Builds only go up: use ${top.build + 1} or more.`);
   if (top && top.build === build) die(`${basename(listFile)} already has build ${build}: a build number names one bundle. Use ${build + 1}.`);
@@ -851,7 +862,8 @@ function keygen(target, opts) {
 /**
  * A did:web or did:plc document must be readable from a browser: the app's sandbox reads it there, straight from its
  * host, so no server of appOS's learns which app runs (workers/dashboard/src/lib/swbn/did-fetch.ts). Refuses a host that doesn't send
- * the header; warns when nothing is served there yet.
+ * the header; warns when nothing is served there yet. Returns the document's build floor (an AppOSUpdates entry's
+ * minimumBuild, identity.ts buildFloorFromDidDocument), for checkDidFloor, and its feeds (updateFeedsFromDidDocument).
  */
 async function checkDidCors(did) {
   const parsed = parseDid(did);
@@ -867,13 +879,26 @@ async function checkDidCors(did) {
   } catch (e) {
     die(`Could not read ${parsed.url} (${e instanceof Error ? e.message : e}). appOS reads it from the browser: it must be reachable over https, with no redirects, and send\n\n  ${header}\n`);
   }
-  await res.body?.cancel().catch(() => {});
   if (res.status === 404) {
+    await res.body?.cancel().catch(() => {});
     console.error(`Warning: nothing is served at ${parsed.url} yet. Serve ${did}'s DID document there, with the header\n\n  ${header}\n`);
-    return;
+    return undefined;
   }
   if (res.headers.get("access-control-allow-origin") !== "*") {
+    await res.body?.cancel().catch(() => {});
     die(`${parsed.url} must send the header\n\n  ${header}\n\nThe app's sandbox reads it from the browser to check who may sign ${did}: without it, the app doesn't install.`);
+  }
+  const doc = await res.json().catch(() => undefined);
+  return { floor: buildFloorFromDidDocument(doc, did), feeds: updateFeedsFromDidDocument(doc, did) };
+}
+
+/**
+ * Refuses build `build` of `did` below its DID document's floor (checkDidCors): every copy would refuse it, and while no
+ * build at or above the floor is published, the app opens nowhere. A floor goes in the document only after such a build.
+ */
+function checkDidFloor(did, floor, build) {
+  if (floor !== undefined && (build ?? 0) < floor) {
+    die(`${did}'s DID document sets minimumBuild ${floor}, above this build (${build ?? "none"}): every copy would refuse it. Publish build ${floor} or higher, or lower the floor in the document.`);
   }
 }
 
@@ -914,10 +939,7 @@ async function signFor(path, bytes, declared, opts, variant) {
   if (isSigned(bytes)) return bytes;
   const key = opts.key ? readKey(pathArg(opts.key)) : devKey(path, variant);
   const did = resolveDid(opts.did, key, declared);
-  if (!corsChecked.has(did)) {
-    await checkDidCors(did);
-    corsChecked.add(did);
-  }
+  if (!corsChecked.has(did)) corsChecked.set(did, await checkDidCors(did));
   const manifest = wbnManifest(bytes);
   checkBuilds(manifest?.json, manifest?.path ?? path);
   const own = manifest?.json.appos?.build;
@@ -926,12 +948,16 @@ async function signFor(path, bytes, declared, opts, variant) {
   if (manifest && (own === undefined || !opts.key)) {
     const build = counterBuild(did, own);
     bytes = stamped(bytes, build);
+    checkDidFloor(did, corsChecked.get(did)?.floor, build);
     console.error(`Signed as ${did}, build ${build}`);
-  } else console.error(`Signed as ${did}`);
+  } else {
+    if (manifest) checkDidFloor(did, corsChecked.get(did)?.floor, own);
+    console.error(`Signed as ${did}`);
+  }
   return signBundle(bytes, key, did);
 }
-/** DIDs whose document's host checkDidCors found readable (appos dev signs on every change). */
-const corsChecked = new Set();
+/** DIDs whose document's host checkDidCors found readable (appos dev signs on every change), with their floors and feeds. */
+const corsChecked = new Map();
 
 async function push(target, opts) {
   const url = appUrl(opts);
@@ -1162,6 +1188,54 @@ async function secrets(target, opts) {
   if (!res.ok) die(`The cloud refused the secrets: ${res.status} ${body.message ?? body.error ?? ""}`);
   const names = Object.keys(values);
   console.log(`${did}: ${names.length ? names.join(", ") : "no secrets"} set (revision ${body.rev}).`);
+}
+
+// --- appOS Relay: the app's own DBCR relay and a domain of the developer's own (workers/relay/README.md)
+
+/** The label of a DID's relay: lowercase base32 of SHA-256("appos:relay\n" + DID), all 52 characters. */
+function relayLabel(did) {
+  const hash = crypto.createHash("sha256").update(`appos:relay\n${did}`).digest();
+  const abc = "abcdefghijklmnopqrstuvwxyz234567";
+  let bits = 0, value = 0, out = "";
+  for (const b of hash) {
+    value = ((value << 8) | b) & 0xffff;
+    bits += 8;
+    while (bits >= 5) {
+      out += abc[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += abc[(value << (5 - bits)) & 31];
+  return out;
+}
+
+/**
+ * The key's app's relay. Without a domain it prints the app's own name and, with --google, signs its Google
+ * verification there; with one, signs the record that ties that domain to the app.
+ */
+async function relayName(domain, opts) {
+  if (!opts.key) die("appos relay needs --key <keyfile>: the key that signs the app.");
+  const key = readKey(pathArg(opts.key));
+  const did = resolveDid(opts.did, key, undefined);
+  if (domain !== undefined && !/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(domain)) die(`${domain} isn't a domain name: lowercase letters, digits, hyphens and dots.`);
+  const host = domain ?? `${relayLabel(did)}.${opts.suffix ?? "relay.auiusercontent.com"}`;
+  const origin = `https://${host}`;
+  if (domain === undefined && !opts.google) {
+    console.log(`${did}'s relay: ${origin}`);
+    console.log(`Its OAuth redirect URI: ${origin}/callback`);
+    return;
+  }
+  const payload = Buffer.from(JSON.stringify({ type: "appos-relay-name", name: host, did, iat: Date.now(), ...(opts.google && { google: opts.google }) }));
+  const b64 = (b) => Buffer.from(b).toString("base64url");
+  const res = await fetch(`${origin}/_relay/name`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ payload: b64(payload), sig: b64(crypto.sign(null, payload, key)) }),
+  }).catch((e) => die(`Could not reach ${origin}: ${e.cause?.message ?? e.message}`));
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) die(`The relay refused: ${res.status} ${body.error ?? ""}`);
+  console.log(`${origin} is ${did}'s relay${body.google ? `; Google verification ${body.google}` : ""}.`);
+  console.log(`Its OAuth redirect URI: ${origin}/callback`);
 }
 
 // --- git's credential helper
@@ -1793,6 +1867,7 @@ export async function devCommand(argv) {
   else if (cmd === "keygen" && opts._.length <= 1) keygen(opts._[0], opts);
   else if (cmd === "origin" && opts._.length === 1) await origin(opts._[0], opts);
   else if (cmd === "secrets" && opts._.length === 1) await secrets(opts._[0], opts);
+  else if (cmd === "relay" && opts._.length <= 1) await relayName(opts._[0], opts);
   else if (cmd === "git-credential" && opts._.length === 1) await gitCredential(opts._[0], opts);
   else if (cmd === "git-setup" && opts._.length <= 1) gitSetup(opts._[0]);
   else usage();

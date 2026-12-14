@@ -42,6 +42,8 @@ export interface Deployed {
   /** appos.server, if the app has one. */
   server?: { main: string; routes: string[]; codeHash: string };
   update?: string;
+  /** appos.heritage: the apps this one says it was forked from. Credit only. */
+  heritage?: { did: string; name?: string; version?: string; build?: number; forked?: string }[];
   /** appos.network: the hosts listed, or "public" (any public host). */
   network: "public" | string[];
   /** appos.openWeb: its files' owners may open one to the open web, with this largest body. */
@@ -60,6 +62,10 @@ export interface Deployed {
    * the service ignores it.
    */
   connections?: { github?: { scopes: ("read" | "write")[] }; atproto?: { scopes: string[] }; custom?: true };
+  /** appos.apis: the appOS APIs the build may use; absent means every API. */
+  apis?: ("ai" | "microphone" | "files" | "install" | "sign-in")[];
+  /** appos.roles: the OS roles the build can fill. */
+  roles?: "ai-gateway"[];
   /** SHA-256 of the actor module, hex ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -167,10 +173,12 @@ export interface ErrorReport {
 export interface LiveWorkerHost {
   readonly id: string;
   readonly alwaysOn?: boolean;
+  readonly localNetwork?: boolean;
   create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
   list(app: HostedApp): Promise<LiveWorkerEntry[]>;
   files(): Promise<HostFile[]>;
   fetch(app: HostedApp, ref: LiveWorkerRef, req: LiveWorkerHostRequest): Promise<Response>;
+  holdBuild?(app: HostedApp, again: boolean): Promise<string>;
   errorReports?(app: HostedApp, reports: ErrorReport[]): Promise<void>;
   prepareErrorReports?(batches?: number): void;
 }
@@ -212,6 +220,8 @@ export interface HostSignIn {
   iss: boolean;
   /** It says it's always on (appos_always_on): New counts it as a server. */
   alwaysOn: boolean;
+  /** It says it's on the person's own network (appos_local_network): its apps' frames get the local network. */
+  localNetwork: boolean;
 }
 export interface HostAccount {
   name?: string;
@@ -242,6 +252,7 @@ export declare class LiveWorkerHostClient implements LiveWorkerHost {
   /** The host's name in actor ids: its URL's host. */
   readonly id: string;
   alwaysOn: boolean;
+  localNetwork: boolean;
   constructor(config: { url: string; token: string; key: CryptoKeyPair }, deps?: { fetch?: typeof fetch });
   readonly origin: string;
   create(app: HostedApp, name: string, opts?: { home?: boolean | "if-free" }): Promise<{ id: string }>;
@@ -484,4 +495,167 @@ export declare function fileBlobObjects(dir: string): BlobObjects;
 /** The DID a signed bundle says it is, not yet verified: what a host finds the app's newest kept build by before verifyDeploy. Kit 17. */
 export declare function signedBundleId(bytes: Uint8Array): string;
 
+// --- DBAT (workers/cloud/dbat-record.ts, workers/dashboard/dbat.ts, app-direct.ts): a host's broker and app tokens. Kit 21; sessions checked at each mint, kit 22.
+export declare const DBAT_TOKEN_TYPE: "appos-dbat+jwt";
+/** A token's lifetime (s): at most 10 minutes. */
+export declare const DBAT_TOKEN_S: number;
+/** The record's tables, as SQL a host runs once (its migrations). */
+export declare const DBAT_TABLES: readonly string[];
+export interface DbatSql {
+  exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
+}
+export type MintError = "no_refresh" | "login_required" | "consent_required" | "wrong_origin" | "invalid_request";
+/** Who asks the broker: an app (its DID, proved by its chain on `origin`) or a shell (its CIMD URL, on `origin`). */
+export type Requester = { did: string; chain: string; origin: string; shell: string } | { client_id: string; origin: string };
+export type MintResult = { ok: true; token: string; expires_in: number; refresh: string } | { ok: false; error: MintError };
+/** One person's broker cookies, refresh families and approved shells over `sql` (with DBAT_TABLES). Override `approved` for shells the person let in another way. */
+export declare class DbatRecord {
+  protected readonly sql: DbatSql;
+  constructor(sql: DbatSql);
+  open(hash: string, sid: string, now?: number): void;
+  close(hash: string): void;
+  approve(origin: string, now?: number): void;
+  approved(origin: string): boolean;
+  useRefresh(family: string, hash: string, next: string, shell: string, ownShell: boolean, now?: number): { ok: true } | { ok: false; error: MintError };
+  useBroker(hash: string, family: string, next: string, shell: string, ownShell: boolean, now?: number): { ok: true } | { ok: false; error: MintError };
+  /** The sign-in a broker cookie (its secret's hash) or a refresh family was made from. */
+  sidOf(kind: "broker" | "family", key: string): string | null;
+  /** The sign-in ended: its broker cookies and refresh families end. */
+  endSession(sid: string): void;
+}
+export type DbatStoreLike = {
+  open(hash: string, sid: string): void | Promise<void>;
+  close(hash: string): void | Promise<void>;
+  approve(origin: string): void | Promise<void>;
+  approved(origin: string): boolean | Promise<boolean>;
+  useRefresh(family: string, hash: string, next: string, shell: string, ownShell: boolean): { ok: true } | { ok: false; error: MintError } | Promise<{ ok: true } | { ok: false; error: MintError }>;
+  useBroker(hash: string, family: string, next: string, shell: string, ownShell: boolean): { ok: true } | { ok: false; error: MintError } | Promise<{ ok: true } | { ok: false; error: MintError }>;
+};
+export type DbatSessionStore = DbatStoreLike & {
+  sidOf(kind: "broker" | "family", key: string): string | null | Promise<string | null>;
+  endSession(sid: string): void | Promise<void>;
+};
+/** `store` with each mint checking its cookie's sign-in with `live`: one no longer good ends, and the mint is login_required. */
+export declare function checkingSessions(store: DbatSessionStore, live: (sid: string) => Promise<boolean>): DbatStoreLike;
+export declare function openBroker(store: (sub: string) => DbatStoreLike, sub: string, sid: string, now?: number): Promise<string>;
+export declare function closeBroker(store: (sub: string) => DbatStoreLike, value: string): Promise<void>;
+export declare function mintFor(
+  store: (sub: string) => DbatStoreLike,
+  key: SigningKey,
+  input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean },
+  now?: number,
+): Promise<MintResult>;
+export interface DbatClaims {
+  iss: string;
+  aud: string;
+  sub: string;
+  origin: string;
+  scope: "app";
+  iat: number;
+  exp: number;
+}
+/** An app's token, checked: the DBAT type, signed by one of `keys`, issued by one of `issuers`, an app's, unexpired. Throws TokenError. */
+export declare function verifyDbatToken(token: string, keys: VerifyingKey[], issuers: readonly string[], now?: number): Promise<DbatClaims>;
+export declare const BROKER_COOKIE: "__Host-dbat_session";
+export declare const REFRESH_COOKIE: "__Host-dbat_refresh";
+export interface DbatCloud {
+  dbatJwks(): Promise<{ keys: JsonWebKey[] }>;
+  dbatOpen(accessToken: string, sid: string, members?: string): Promise<string | undefined>;
+  dbatClose(value: string): Promise<void>;
+  dbatApprove(accessToken: string, origin: string, members?: string): Promise<boolean>;
+  dbatApproved(accessToken: string, origin: string, members?: string): Promise<boolean>;
+  /** The sign-in `sid` whose access token this is proved live now (a top-level visit). */
+  dbatSeen?(accessToken: string, sid: string, members?: string): Promise<void>;
+  /** `current`: the sign-in the request carried in the host's own shell (null: none); undefined in another site's. */
+  dbatMint(input: { via: "refresh" | "broker"; cookie: string; requester: Requester; issuer: string; ownShell: boolean; current?: string | null }): Promise<MintResult>;
+}
+export interface DbatSession {
+  accessToken: string;
+  sid: string;
+}
+export interface DbatDeps {
+  cloud: DbatCloud;
+  /** `unsure`: no session, but not for certain (it couldn't be renewed now): a token then fails retryably, and nothing ends. */
+  session(): Promise<{ session: DbatSession | null; setCookies: string[]; refusal?: Response | null; unsure?: boolean }>;
+  sandboxes: string[];
+  members?: string;
+  fetch?: typeof fetch;
+  /** This host's name as its pages show it (the broker's button, the sign-in's question): "appOS" by default. */
+  hostName?: string;
+  loginUrl?: (back: string) => string;
+}
+export declare const isDbatPath: (p: string) => boolean;
+/** The broker's routes (/.well-known/openid-configuration, /.well-known/jwks.json, /dbat/*), or null for any other path. */
+export declare function dbatRoute(request: Request, deps: DbatDeps): Promise<Response | null>;
+/** The broker cookie next to the sign-in on a top-level or same-origin request: the cookies to set. */
+export declare function syncBrokerCookie(request: Request, session: DbatSession | null, cloud: DbatCloud, members?: string): Promise<string[]>;
+export declare function endBrokerCookie(request: Request, cloud: DbatCloud): Promise<string[]>;
+export declare function onSandbox(origin: string, templates: readonly string[]): boolean;
+export declare function directAppOrigin(request: Request, templates: readonly string[]): string | undefined;
+export declare function appPreflight(request: Request, templates: readonly string[]): Response;
+export declare function withAppCors(res: Response, origin: string): Response;
+/** The backend calls only appOS's shell makes, never an app's own token. */
+export declare const shellOnlyCall: (path: string, method: string) => boolean;
+export declare const APP_SANDBOXES: readonly ["https://{key}.apps.auiusercontent.com"];
+
 export declare const KIT_VERSION: number;
+
+// --- Host-owned sign-in (workers/cloud/oauth-signin.ts). Kit 23.
+/** How long a sign-in waits for its code, from its start. */
+export declare const OAUTH_FLOW_MS: number;
+/** The flow cookie: which flow this browser started (set at /start, read at /callback). */
+export declare const FLOW_COOKIE: string;
+/** An app's description of a provider (OAuthClient in @assistant-ui/appos), checked. */
+export interface OAuthDefinition {
+  authorize: string;
+  token: string;
+  revoke?: string;
+  scopes: string[];
+  params: Record<string, string>;
+  clientId: string;
+  clientSecret?: string;
+}
+/** A client the owner gave, bound to the token URL and authorize origin it was given for. */
+export interface KeptClient {
+  id: string;
+  secret?: string;
+  token: string;
+  authorize: string;
+}
+export interface Flow {
+  owner: string;
+  state: string;
+  url: string;
+  at: number;
+  started?: true;
+  back?: { to: string; state: string };
+}
+export interface FlowStore {
+  get<T>(key: string): T | undefined;
+  put(key: string, value: unknown): void;
+  delete(key: string): void;
+}
+/** The definition a call carries, checked; a string says what's wrong. */
+export declare function oauthDefinition(raw: unknown): OAuthDefinition | string;
+/** Why the app may not use this definition (its token and revoke hosts are https and in appos.network), or undefined. */
+export declare function networkRefusal(def: OAuthDefinition, network: "public" | readonly string[] | undefined): string | undefined;
+export declare const keptClient: (def: OAuthDefinition, client: { id: string; secret?: string }) => KeptClient;
+export declare function clientFor(def: OAuthDefinition, kept: KeptClient | undefined): { id: string; secret?: string } | undefined;
+export declare function clientInput(def: OAuthDefinition, raw: unknown): { id: string; secret?: string } | string;
+/** The host's redirect URI for an app: `${host}/dbcr/${did}/callback`. */
+export declare const redirectUriFor: (host: string, did: string) => string;
+export declare function dbcrRoute(pathname: string): { app: string; route: "start" | "callback" } | undefined;
+/** "<LiveWorker id>.<random>": a flow's or a state's, naming the file. */
+export declare const oauthFileRef: (file: string, nonce: string) => string;
+export declare function parseOauthFileRef(raw: unknown): { file: string; nonce: string } | undefined;
+export declare const oauthNonce: () => string;
+export declare const oauthErrorCode: (raw: unknown) => string;
+export declare function shellReturn(q: URLSearchParams, shells: readonly string[]): { to: string; state: string } | undefined;
+export declare function backToShell(back: { to: string; state: string }, outcome: string): Response;
+export declare function keepFlow(kv: FlowStore, flowNonce: string, flow: Flow, stateNonce: string): void;
+export declare function startFlow(kv: FlowStore, flowNonce: string, user: string | undefined, back: Flow["back"]): { url: string } | { refused: string };
+export declare function takeFlow(kv: FlowStore, stateNonce: string, cookie: string | undefined, user: string | undefined): { flow: Flow; flowNonce: string } | { refused: string; back?: Flow["back"] };
+export declare const flowCookie: (value: string | null) => string;
+export declare function cookieOf(header: string | null, name: string): string | undefined;
+/** A page for the person when there is no shell to send them back to. */
+export declare function callbackPage(outcome: string): Response;

@@ -6,15 +6,13 @@ import { ErrorBoundary, errorText } from "./components/ErrorBoundary";
 import { DropToInstall } from "./components/DropToInstall";
 import { InstallLink } from "./components/InstallLink";
 import { PwaPrompts } from "./components/PwaPrompts";
+import { DbatBroker } from "./lib/dbat";
 import { closeTab, getTabs, lastUsedTab, openTab, reorderTabs, useIsAwake, useTabInfo, useTabs } from "./lib/tabs";
 import { closeSide, isWide, openFromApp, pruneSide, setMain, sideId, useWindows } from "./lib/windows";
 import { HomeTab } from "./components/HomeTab";
+import { HeaderMenus } from "./components/HeaderMenus";
 import { OPEN_LIVE_FILE, OPEN_SETTINGS, OPEN_SHARE } from "./lib/sandbox";
-import { currentLimitNotice, currentPrompt, currentSetupNotice, onPrompts } from "./lib/permissions";
-import { currentOwnerPrompt, onOwnerPrompts } from "./lib/owner-prompts";
-import { currentInstallPrompt, onInstallPrompts } from "./lib/app-install";
-import { currentUrlInstallPrompt, onUrlInstallPrompts } from "./lib/install-question";
-import { currentConnectionPrompt, onConnectionPrompts } from "./lib/connections-account";
+import { anyPrompt, onAnyPrompt } from "./lib/prompt-kinds";
 import { currentPick, onPicks } from "./lib/picker";
 import { AppHost, activeAppId, markOpened } from "./pages/AppView";
 import { withParam } from "./lib/app-url";
@@ -25,22 +23,6 @@ const ShareSheet = lazy(() => import("./components/ShareSheet").then((m) => ({ d
 const PermissionPrompts = lazy(() => import("./components/PermissionPrompts").then((m) => ({ default: m.PermissionPrompts })));
 const VoiceNotice = lazy(() => import("./components/VoiceNotice").then((m) => ({ default: m.VoiceNotice })));
 const AgentBridge = lazy(() => import("./components/AgentBridge").then((m) => ({ default: m.AgentBridge })));
-
-const hasActivePrompt = () =>
-  Boolean(
-    currentPrompt() ||
-      currentSetupNotice() ||
-      currentLimitNotice() ||
-      currentOwnerPrompt() ||
-      currentInstallPrompt() ||
-      currentUrlInstallPrompt() ||
-      currentConnectionPrompt(),
-  );
-
-function subscribePrompts(fn: () => void) {
-  const offs = [onPrompts(fn), onOwnerPrompts(fn), onInstallPrompts(fn), onUrlInstallPrompts(fn), onConnectionPrompts(fn)];
-  return () => offs.forEach((off) => off());
-}
 
 export function Layout() {
   const location = useLocation();
@@ -109,7 +91,7 @@ export function Layout() {
   }, [navigate]);
   const [share, setShare] = useState<{ appId: string; liveWorker: string; title?: string } | null>(null);
   const picking = Boolean(useSyncExternalStore(onPicks, currentPick, currentPick));
-  const prompting = useSyncExternalStore(subscribePrompts, hasActivePrompt, hasActivePrompt);
+  const prompting = useSyncExternalStore(onAnyPrompt, anyPrompt, anyPrompt);
   const [voiceShown, setVoiceShown] = useState(false);
   const [bridgeReady, setBridgeReady] = useState(false);
   useEffect(() => {
@@ -123,6 +105,7 @@ export function Layout() {
       <header className="header">
         <HomeTab />
         <AppTabs />
+        <HeaderMenus />
       </header>
       <main className={`main${inApp ? " in-app" : ""}`}>
         {/* A page that fails (a lazy page whose download failed) stops alone: the open apps beside it stay. Going elsewhere clears it. */}
@@ -145,6 +128,7 @@ export function Layout() {
       <DropToInstall />
       <InstallLink />
       <PwaPrompts />
+      <DbatBroker />
       {prompting && (
         <Suspense fallback={null}>
           <PermissionPrompts />
@@ -266,6 +250,11 @@ function AppTab({ id, active, reorder }: { id: string; active: boolean; reorder:
         onClick={(e) => {
           // The click that ends a drag doesn't select the tab.
           if (reorder.consumeClick(e.detail)) {
+            e.preventDefault();
+            return;
+          }
+          // The selected tab is where the person is: clicking it again leaves the URL and its Forward history alone.
+          if (active && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
             e.preventDefault();
             return;
           }

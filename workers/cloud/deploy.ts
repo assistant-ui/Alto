@@ -6,9 +6,8 @@ import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
 import { allowedKeys, checkIdentity, labelForId, parseDid, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
 import { parseSignedBundle, verifyOne } from "../dashboard/src/lib/swbn/integrity";
 import { parseKey } from "../dashboard/src/lib/swbn/keys";
-import { manifestInfo, type Api, type BackendInfo, type ConnectionsInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
+import { manifestInfo, type Api, type BackendInfo, type Heritage, type ConnectionsInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
 import type { RoleName } from "../dashboard/src/lib/roles";
-import type { ServiceInfo } from "../dashboard/src/lib/services";
 import { BundleRangeError, RangeBundle, rangeManifest, readHead, truncated, verifyHead, type RangeHead, type RangeSource } from "../dashboard/src/lib/swbn/range";
 import { hex } from "../dashboard/src/lib/swbn/digest";
 import { asRelease, compareReleases, type Release } from "../dashboard/src/lib/swbn/release";
@@ -47,6 +46,8 @@ export interface Deployed {
   server?: ServerInfo & { codeHash: string };
   /** appos.update of this version: the feed the host reads for upgrades. */
   update?: string;
+  /** appos.heritage: the apps this one says it was forked from. Credit only; a file's fork into it also asks its owner (AppRunner #forkCall). */
+  heritage?: Heritage[];
   /** appos.network: the hosts listed, or "public" (any public host): workers/cloud/egress.ts. */
   network: "public" | string[];
   /**
@@ -61,16 +62,14 @@ export interface Deployed {
   mcp?: true;
   /** appos.storage: its files' owners may give a file more room for blobs. */
   storage?: true;
-  /** appos.home: the app has a home file (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files"), its first class's. Kit 17; a build kept before reads as none. */
+  /** appos.home: the app has a home file (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"), its first class's. Kit 17; a build kept before reads as none. */
   home?: true;
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path (workers/dashboard/src/lib/embeds.ts). */
   embeddable?: string[];
-  /** appos.connections: what the build uses through env.appos.connections (workers/cloud/connections.ts, appos-examples/gallery/docs/01-spec/10-connections.md). */
+  /** appos.connections: what the build uses through env.appos.connections (workers/cloud/connections.ts, apps/examples/gallery/docs/01-spec/10-connections.md). */
   connections?: ConnectionsInfo;
   /** appos.roles: the OS roles the build can fill (workers/dashboard/src/lib/roles.ts). */
   roles?: RoleName[];
-  /** appos.service: the apps that may call this build's actions, by DID (workers/cloud/services.ts). */
-  service?: ServiceInfo;
   /** SHA-256 of the LiveWorkers' module text, hex; checked again before it runs ("" without LiveWorkers). */
   codeHash: string;
   deployedAt: number;
@@ -299,6 +298,7 @@ async function deployed(
       ...(manifest.backend ? { backend: manifest.backend } : {}),
       ...(manifest.server && server ? { server: { ...manifest.server, codeHash: await sha256Hex(server.file) } } : {}),
       ...(manifest.update ? { update: manifest.update } : {}),
+      ...(manifest.heritage ? { heritage: manifest.heritage } : {}),
       ...(manifest.openWeb ? { openWeb: manifest.openWeb } : {}),
       ...(manifest.mcp ? { mcp: true as const } : {}),
       ...(manifest.storage ? { storage: true as const } : {}),
@@ -306,7 +306,6 @@ async function deployed(
       ...(manifest.embeddable ? { embeddable: manifest.embeddable } : {}),
       ...(manifest.connections ? { connections: manifest.connections } : {}),
       ...(manifest.roles ? { roles: manifest.roles } : {}),
-      ...(manifest.service ? { service: manifest.service } : {}),
       network: manifest.network ?? [],
       ...(manifest.apis ? { apis: manifest.apis } : {}),
       codeHash: liveWorkers ? await sha256Hex(liveWorkers.file) : "",

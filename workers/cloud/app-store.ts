@@ -23,6 +23,7 @@ import { FILES_ATTRIBUTE, MAX_HEAD, wholeHead } from "../dashboard/src/lib/swbn/
 import { parseSignedBundle } from "../dashboard/src/lib/swbn/integrity";
 import { hex } from "../dashboard/src/lib/swbn/digest";
 import { compareReleases, releaseLabel } from "../dashboard/src/lib/swbn/release";
+import { allowNetwork, unallowedHosts } from "./server-network";
 import { instanceName, type InstanceTarget } from "./routing";
 import { liveWorkerId, purgeAt, trashExpired, type GrantRole, type Role } from "../dashboard/src/lib/live-workers/model";
 import { loggedAlarm } from "./alarm-error";
@@ -95,7 +96,7 @@ export class AppStore extends DurableObject<Env> {
     // Who else holds a role in each LiveWorker, for appos.liveWorkers.list().
     sql.exec(`CREATE TABLE IF NOT EXISTS grants (class TEXT, name TEXT, user TEXT, role TEXT, PRIMARY KEY (class, name, user))`);
     sql.exec(`CREATE INDEX IF NOT EXISTS grants_user ON grants (user)`);
-    // Each user's home file of this app (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files").
+    // Each user's home file of this app (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files").
     sql.exec(`CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, class TEXT, name TEXT)`);
     // Who accepted an invite from whom (acceptInvite): what makes a later share between them instant.
     sql.exec(`CREATE TABLE IF NOT EXISTS accepted (owner TEXT, user TEXT, PRIMARY KEY (owner, user))`);
@@ -443,6 +444,16 @@ export class AppStore extends DurableObject<Env> {
     if (typeof minimumBuild === "number" && minimumBuild > (this.ctx.storage.kv.get<number>("server-floor") ?? 0)) this.ctx.storage.kv.put("server-floor", minimumBuild);
   }
 
+  /** The person's shell runs a build with this appos.network: allowed for their server calls from now on (server-network.ts). */
+  allowServerNetwork(user: string, network: "public" | string[]): void {
+    allowNetwork(this.ctx.storage.kv, user, network);
+  }
+
+  /** The hosts a build with this appos.network adds to what the person allowed: a direct server call to it is refused (server-network.ts). */
+  unallowedServerHosts(user: string, network: "public" | string[]): string[] {
+    return unallowedHosts(this.ctx.storage.kv, user, network);
+  }
+
   /**
    * The app server's secrets (workers/cloud/secrets.ts) and their revision, which names the loaded code. They are
    * AES-GCM sealed with APPOS_AI_KEYS_SECRET (ai-keys.ts), bound to this store.
@@ -480,6 +491,32 @@ export class AppStore extends DurableObject<Env> {
     const rev = (prev?.rev ?? 0) + 1;
     kv.put("secrets", { rev, iat, sealed } satisfies StoredSecrets);
     return { rev, names: Object.keys(values) };
+  }
+
+  /**
+   * The OAuth client `owner` gave this app on this host for host-owned sign-in (oauth-signin.ts), under the config name
+   * its definition gives the client id (`name`, "GOOGLE_CLIENT_ID"): { id, secret? }, sealed as the secrets are, bound to
+   * this store, the person and the name, with the token URL and authorize origin it was given for. Undefined when none
+   * was given.
+   */
+  async oauthConfig(owner: string, name: string): Promise<{ id: string; secret?: string; token: string; authorize: string } | undefined> {
+    const row = this.ctx.storage.kv.get<{ iv: string; ct: string }>(this.#oauthKey(owner, name));
+    if (!row) return undefined;
+    return JSON.parse(await openKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), this.#oauthKey(owner, name), row)) as { id: string; secret?: string; token: string; authorize: string };
+  }
+
+  /** Keeps (or, with null, forgets) the OAuth client `owner` gives this app under `name`. */
+  async setOauthConfig(owner: string, name: string, client: { id: string; secret?: string; token: string; authorize: string } | null): Promise<void> {
+    const key = this.#oauthKey(owner, name);
+    if (!client) {
+      this.ctx.storage.kv.delete(key);
+      return;
+    }
+    this.ctx.storage.kv.put(key, await sealKey(await keysKey(this.env.APPOS_AI_KEYS_SECRET), key, JSON.stringify(client)));
+  }
+
+  #oauthKey(owner: string, name: string): string {
+    return `oauth-client:${this.ctx.id.toString()}\n${owner}\n${name}`;
   }
 
   /** What the secrets are bound to: this store (one per DID), so they open nowhere else. */

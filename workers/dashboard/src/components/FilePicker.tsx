@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { composing } from "appos-ui/keys";
 import { AppIcon } from "./AppIcon";
 import type { InstalledApp } from "../lib/apps";
 import type { CloudFolder } from "../lib/cloud";
@@ -517,7 +518,7 @@ function PickerDialog({ pick }: { pick: PickRequest }) {
                       onFocus={(e) => e.currentTarget.select()}
                       onKeyDown={(e) => {
                         // Enter and Esc while an input method composes are its own.
-                        if (e.nativeEvent.isComposing) return;
+                        if (composing(e)) return;
                         if (e.key === "Enter") (e.preventDefault(), void makeFolder(e.currentTarget.value));
                         if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), (e.currentTarget.dataset.dropped = "1"), setMaking(false));
                       }}

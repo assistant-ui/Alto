@@ -1,13 +1,10 @@
-// Home's apps grid, menus and sheets: Trash, built-ins, Open by URL and a
-// confirm dialog. Native <dialog>s, styled like App info.
+// Home's apps grid, menus and sheets: Trash, built-ins and a confirm dialog;
+// and the header's Open by URL. Native <dialog>s, styled like App info.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AppIcon } from "./AppIcon";
 import { type TrashFile } from "../lib/files";
 import { daysLeft, TRASH_DAYS } from "../lib/live-workers/model";
-
-/** Asks Home to show "Open by URL" (appOS's menu sends it). */
-export const OPEN_URL = "appos:open-url";
 
 export interface MenuItem {
   label: string;
@@ -17,8 +14,22 @@ export interface MenuItem {
   separator?: boolean;
 }
 
-/** A context menu at (x, y), kept on screen. */
-export function Menu({ label, items, x, y, onClose }: { label: string; items: MenuItem[]; x: number; y: number; onClose: () => void }) {
+/** A context menu at (x, y), kept on screen; with `alignRight`, its right edge is at x (a button's menu, under it). */
+export function Menu({
+  label,
+  items,
+  x,
+  y,
+  alignRight,
+  onClose,
+}: {
+  label: string;
+  items: MenuItem[];
+  x: number;
+  y: number;
+  alignRight?: boolean;
+  onClose: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
 
@@ -26,7 +37,7 @@ export function Menu({ label, items, x, y, onClose }: { label: string; items: Me
     const el = ref.current!;
     const { width, height } = el.getBoundingClientRect();
     setPos({
-      left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+      left: Math.max(8, Math.min(alignRight ? x - width : x, window.innerWidth - width - 8)),
       top: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
     });
     el.querySelector("button")?.focus();
@@ -142,13 +153,13 @@ export function useLongPress() {
 }
 
 /**
- * Home's apps: every app here, the built-ins and the App
- * Store. Opening one goes into it, or to its start page for a file-based app (src/lib/files.ts, openApp).
+ * Home's apps, and its dock (`label` "Dock"). Opening an app goes into it, or to its start page for a file-based
+ * app (src/lib/files.ts, openApp).
  */
-export function AppGrid({ items, className = "" }: { items: AppsItem[]; className?: string }) {
+export function AppGrid({ items, className = "", label = "Apps" }: { items: AppsItem[]; className?: string; label?: string }) {
   const longPress = useLongPress();
   return (
-    <ul className={`app-grid ${className}`.trim()} aria-label="Apps">
+    <ul className={`app-grid ${className}`.trim()} aria-label={label}>
       {items.map((a) => {
         const lp = longPress.handlers(a.menu);
         return (
@@ -282,7 +293,7 @@ export function ConfirmDialog({
   );
 }
 
-/** "Open by URL": an app a server hosts, with a Web App Manifest. */
+/** "Open by URL" (New's menu, src/components/HeaderMenus.tsx): an app a server hosts, with a Web App Manifest. */
 export function OpenUrlSheet({ onClose, onOpen }: { onClose: () => void; onOpen: (url: string) => Promise<void> }) {
   const sheet = useSheet(onClose);
   const [url, setUrl] = useState("");

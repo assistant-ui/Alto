@@ -1,4 +1,4 @@
-// Files (appos-examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
+// Files (apps/examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
 // file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app.
 // The owner renames, moves, shares and deletes a file; Delete moves it to its host's Trash where it has one.
 // It reads only what appos.files.*() gives, which the shell gives this app alone, and never a file's data.
@@ -25,6 +25,7 @@ import {
   SEGMENT,
   SEGMENT_ON,
   SEGMENTS,
+  Select,
 } from "appos-ui";
 import { ArrowUpDown, Cloud, Ellipsis, FilePlus, Folder, FolderPlus, LayoutGrid, List, Monitor, Server, Trash2, Users } from "lucide-react";
 import { useSyncExternalStore, type ReactNode } from "react";
@@ -693,17 +694,13 @@ function AskDialog({ a }: { a: NonNullable<typeof shown.asking> | undefined }) {
             </DialogHeader>
             {a.name !== undefined && <Input name="value" onFocus={(e) => e.currentTarget.select()} defaultValue={a.name} aria-label="Name" maxLength={120} required autoComplete="off" className="h-control-lg" />}
             {a.targets && (
-              <select
-                name="value"
-                aria-label="Move to"
-                className="h-control-lg w-full rounded-lg border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-              >
+              <Select name="value" aria-label="Move to" className="h-control-lg w-full">
                 {a.targets.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.path}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => answer(null)}>

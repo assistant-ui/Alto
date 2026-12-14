@@ -1,0 +1,36 @@
+# On demand (Actions tab, or `gh workflow run examples-e2e.yml -R assistant-ui/appOS`): every example in a real embed,
+# against appOS's hosted sandbox (apps/examples/tests/examples.spec.ts). Browser tests cost runner minutes, so they run
+# when asked. base_url tests a gallery already deployed instead of a build of this commit.
+name: Examples E2E
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "A deployed gallery to test (empty: build and serve this commit's)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm -C apps/examples exec playwright install --with-deps chromium webkit
+      - run: pnpm -C apps/examples test:e2e --reporter=line
+        env:
+          CI: "1"
+          BASE_URL: ${{ inputs.base_url }}
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results
+          path: apps/examples/test-results/
+          retention-days: 7

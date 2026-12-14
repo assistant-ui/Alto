@@ -9,6 +9,7 @@
     "apis": ["ai"],
     "did": "did:key:z6MkphCSiNbuFPvgykkCGAQa2tnw7MqWx3P9y7Y2h7dWER6E",
     "update": "https://appos.assistant-ui.workers.dev/apps/prsummary/updates.json",
-    "connections": { "github": { "scopes": ["read"] } }
+    "connections": { "github": { "scopes": ["read"] } },
+    "actors": { "Summaries": { "main": "backend.js" } }
   }
 }

@@ -18,10 +18,11 @@
 // into the person's typing first (main.tsx, rebase), and a save over a stale revision is refused here, so the page
 // merges the newer deck and saves again. An agent's change to another part of the deck stays; where both changed the
 // same stretch, the person's typing wins and the agent hears `changed`. A save that wins that way says so (write's
-// `replacing`, the revision its typing was laid over): the version it replaced is kept (the last one only) with the one
-// that won, and the state names the revisions in between, so a page that wrote one tells its person and can put back
-// just their lines (the replaced version laid over the deck as it is then), and an agent reads it whole. That is why the one-slide commands change only their slide's part of the
-// deck. Its events live in the file's SQLite too (appos-statewire's fileEvents), so a cursor resumes after the
+// `replacing`: the revisions whose lines it replaced, and its text on just those lines): the version it replaced is
+// kept (the last one only) with those lines as the save wrote them (`won`), and the state names those revisions, so a
+// page that wrote one tells its person and can put back just their lines (where `won` differs from the replaced
+// version) into the deck as it is then, and an agent reads it whole. That is why the one-slide commands change only
+// their slide's part of the deck. Its events live in the file's SQLite too (appos-statewire's fileEvents), so a cursor resumes after the
 // LiveWorker restarts or upgrades. A command names its caller (`by`), so the MCP session that made a change doesn't
 // hear it back. Hooks come from "react", which this package's build
 // (apps/static-app.vite.ts) and scripts/app-stub.mjs read as tap's react-shim, so a hook inside the resource below runs as tap's.
@@ -35,17 +36,27 @@ import { SEPARATOR, split, titleOf } from "./deck";
 
 /**
  * The last version a save replaced (a page's typing won over a change made meanwhile): its revision, the one over it,
- * and the revision the typing was laid over (`from`): the changes after it, up to `rev`, are the ones replaced.
+ * and the revisions whose lines it replaced (`revs`). One kept before those were named has the revision the typing was
+ * laid over (`from`) instead: the changes after it, up to `rev`, may be the ones replaced. `from` stays for pages from
+ * before `revs`.
  */
-export type Replaced = { rev: number; over: number; from: number; at: number };
+export type Replaced = { rev: number; over: number; from: number; revs?: number[]; at: number };
+/**
+ * What a replacing save replaced: the revisions that wrote the lines its typing won over, and its text on just those
+ * lines, each a stretch of the deck it was saved over (`from` to `to`, in order, apart) and what the save has there.
+ */
+export type Replacing = { revs: number[]; hunks: { from: number; to: number; text: string }[] };
 export type State = { text: string; rev: number; at: number; replaced?: Replaced };
 export type Commands = {
   /**
-   * `replacing`: the page's typing overrode changes made since revision `replacing` (main.tsx, rebase), so the deck's
-   * version is kept. `true` (a page from before) is the last revision's change only.
+   * `replacing`: the page's typing overrode others' lines (main.tsx, rebase), so the deck's version is kept (Replacing).
+   * From pages before that: a number, changes made since that revision; `true`, the last revision's change only.
    */
-  write(text: string, rev?: number, replacing?: number | boolean): { rev: number };
-  /** The version the last replacing save replaced, whole, and the deck that save wrote (`won`; none on one kept before). */
+  write(text: string, rev?: number, replacing?: Replacing | number | boolean): { rev: number };
+  /**
+   * The version the last replacing save replaced, whole, and that version with the replacing save's text on just the
+   * lines it replaced (`won`; on one kept before, the whole deck that save wrote, or none).
+   */
   replaced(): { rev: number; text: string; won?: string };
   setSlide(slide: number, markdown: string): { rev: number };
   addSlide(markdown: string, after?: number): { rev: number; slide: number };
@@ -65,20 +76,28 @@ export class Store {
     this.#sql = sql;
     sql(`CREATE TABLE IF NOT EXISTS deck (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, rev INTEGER NOT NULL, at INTEGER NOT NULL)`);
     sql(`CREATE TABLE IF NOT EXISTS replaced (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, rev INTEGER NOT NULL, over INTEGER NOT NULL, at INTEGER NOT NULL)`);
-    // Files from before a replaced version kept where the typing began and the deck that won.
+    // Files from before a replaced version kept where the typing began and the deck that won, then the revisions it replaced.
     try {
       sql(`SELECT won FROM replaced LIMIT 0`);
     } catch {
       sql(`ALTER TABLE replaced ADD COLUMN won TEXT`);
       sql(`ALTER TABLE replaced ADD COLUMN from_rev INTEGER`);
     }
+    try {
+      sql(`SELECT revs FROM replaced LIMIT 0`);
+    } catch {
+      sql(`ALTER TABLE replaced ADD COLUMN revs TEXT`);
+    }
   }
 
   get(): State {
     const [row] = this.#sql(`SELECT text, rev, at FROM deck WHERE id = 1`);
     const state: State = row ? { text: String(row.text), rev: Number(row.rev), at: Number(row.at) } : { text: "", rev: 0, at: 0 };
-    const [r] = this.#sql(`SELECT rev, over, from_rev, at FROM replaced WHERE id = 1`);
-    if (r) state.replaced = { rev: Number(r.rev), over: Number(r.over), from: r.from_rev == null ? Number(r.rev) - 1 : Number(r.from_rev), at: Number(r.at) };
+    const [r] = this.#sql(`SELECT rev, over, from_rev, revs, at FROM replaced WHERE id = 1`);
+    if (r) {
+      state.replaced = { rev: Number(r.rev), over: Number(r.over), from: r.from_rev == null ? Number(r.rev) - 1 : Number(r.from_rev), at: Number(r.at) };
+      if (r.revs != null) state.replaced.revs = JSON.parse(String(r.revs)) as number[];
+    }
     return state;
   }
 
@@ -89,20 +108,21 @@ export class Store {
   }
 
   /**
-   * Keeps `text`, revision `rev`, as the version a save (revision `over`, `won` its deck) replaced, typed over revision
-   * `from`: the last one only.
+   * Keeps `text`, revision `rev`, as the version a save (revision `over`) replaced, `won` the lines it replaced as that
+   * save has them: the last one only. `revs` wrote the lines replaced; none, any revision after `from`.
    */
-  keepReplaced(text: string, rev: number, over: number, won: string, from: number, now = Date.now()): Replaced {
+  keepReplaced(text: string, rev: number, over: number, won: string, from: number, revs?: number[], now = Date.now()): Replaced {
     this.#sql(
-      `INSERT INTO replaced (id, text, rev, over, won, from_rev, at) VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET text = excluded.text, rev = excluded.rev, over = excluded.over, won = excluded.won, from_rev = excluded.from_rev, at = excluded.at`,
+      `INSERT INTO replaced (id, text, rev, over, won, from_rev, revs, at) VALUES (1, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET text = excluded.text, rev = excluded.rev, over = excluded.over, won = excluded.won, from_rev = excluded.from_rev, revs = excluded.revs, at = excluded.at`,
       text,
       rev,
       over,
       won,
       from,
+      revs ? JSON.stringify(revs) : null,
       now,
     );
-    return { rev, over, from, at: now };
+    return { rev, over, from, ...(revs && { revs }), at: now };
   }
 
   put(text: string, now = Date.now()): State {
@@ -143,6 +163,25 @@ function oneSlide(markdown: unknown): string {
 /** `deck` with its characters from `from` to `to` replaced by `text`. */
 const splice = (deck: string, from: number, to: number, text: string) => deck.slice(0, from) + text + deck.slice(to);
 
+/**
+ * A replacing save's word on what it replaced (Replacing), checked against `was`, the deck it was saved over: the
+ * revisions (up to `was`'s), and `was` with the save's text on just those lines. Undefined when it doesn't fit `was`.
+ */
+export function replacedLines(replacing: unknown, was: { text: string; rev: number }): { revs: number[]; won: string } | undefined {
+  const r = replacing as Partial<Replacing> | null;
+  if (typeof r !== "object" || !r || !Array.isArray(r.revs) || !Array.isArray(r.hunks) || !r.hunks.length) return undefined;
+  const revs = [...new Set(r.revs)].filter((v): v is number => Number.isSafeInteger(v) && v >= 1 && v <= was.rev).sort((a, b) => a - b);
+  let won = "";
+  let at = 0;
+  for (const h of r.hunks) {
+    if (typeof h !== "object" || !h || typeof h.text !== "string" || !Number.isSafeInteger(h.from) || !Number.isSafeInteger(h.to)) return undefined;
+    if (h.from < at || h.to < h.from || h.to > was.text.length) return undefined;
+    won += was.text.slice(at, h.from) + h.text;
+    at = h.to;
+  }
+  return revs.length ? { revs, won: won + was.text.slice(at) } : undefined;
+}
+
 /** The index of slide number `slide` (1 is the first) in a deck of `count`. */
 function indexOf(slide: unknown, count: number): number {
   if (!Number.isSafeInteger(slide) || (slide as number) < 1 || (slide as number) > count) {
@@ -172,7 +211,7 @@ const SlidesHost = resource((file: SlidesFile) => {
   useEffect(() => file.events.attach({ changed: emit }), [file, emit]);
 
   /** Every change goes through here, as `ctx`'s caller: checked, kept, shown and announced. */
-  function save(ctx: StatewireHost.Ctx, text: string, rev?: number, replacing?: number | boolean): { rev: number } {
+  function save(ctx: StatewireHost.Ctx, text: string, rev?: number, replacing?: Replacing | number | boolean): { rev: number } {
     mustWrite(ctx);
     if (typeof text !== "string") reject("Send the deck's Markdown as `text`.", "invalid");
     if (text.length > MAX_CHARS) reject(`A deck is at most ${MAX_CHARS} characters. Split it into two files.`, "too-long");
@@ -183,16 +222,24 @@ const SlidesHost = resource((file: SlidesFile) => {
     state.text = saved.text;
     state.rev = saved.rev;
     state.at = saved.at;
-    const from = typeof replacing === "number" && Number.isFinite(replacing) ? Math.min(Math.max(0, Math.floor(replacing)), was.rev - 1) : replacing === true ? was.rev - 1 : undefined;
+    // Its lines are offsets in the deck it was saved over, so they hold only with `rev` (and a deck the page reads as it is).
+    const lines = rev !== undefined && !was.text.includes("\r") ? replacedLines(replacing, was) : undefined;
+    const from = lines
+      ? lines.revs[0]! - 1
+      : typeof replacing === "number" && Number.isFinite(replacing)
+        ? Math.min(Math.max(0, Math.floor(replacing)), was.rev - 1)
+        : replacing === true || (typeof replacing === "object" && replacing)
+          ? was.rev - 1
+          : undefined;
     const replaced = from !== undefined && was.rev > 0;
-    if (replaced) state.replaced = file.deck.keepReplaced(was.text, was.rev, saved.rev, saved.text, from, saved.at);
+    if (replaced) state.replaced = file.deck.keepReplaced(was.text, was.rev, saved.rev, lines?.won ?? saved.text, from, lines?.revs, saved.at);
     file.events.emit("changed", { rev: saved.rev, slides: split(text).length, ...(replaced ? { replaced: was.rev } : {}) }, ctx.caller);
     return { rev: saved.rev };
   }
 
   const commands = useStatewireCommands({
-    write(text: string, rev?: number, replacing?: number | boolean) {
-      return save(this, text, rev, typeof replacing === "number" || replacing === true ? replacing : undefined);
+    write(text: string, rev?: number, replacing?: Replacing | number | boolean) {
+      return save(this, text, rev, typeof replacing === "number" || replacing === true || (typeof replacing === "object" && replacing) ? replacing : undefined);
     },
     replaced() {
       const r = file.deck.replaced();
