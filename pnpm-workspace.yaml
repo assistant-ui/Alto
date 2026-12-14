@@ -5,6 +5,10 @@ packages:
   - "apps/riff"
   # An app's backend, a package of its own with its own dependencies (apps/static-app.vite.ts bundles its src/), as the baseline app's is.
   - "apps/*/backend"
+  # The examples gallery (apps/examples), and each example's app and host page, each a package of its own.
+  - "apps/examples"
+  - "apps/examples/examples/*/*/app"
+  - "apps/examples/examples/*/*/host"
 # wrangler works without these install scripts; skip them.
 allowBuilds:
   esbuild: false

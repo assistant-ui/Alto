@@ -60,11 +60,11 @@ export interface Deployed {
   mcp?: true;
   /** appos.storage: its files' owners may give a file more room for blobs. */
   storage?: true;
-  /** appos.home: the app has a home file (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files"), its first class's. Kit 17; a build kept before reads as none. */
+  /** appos.home: the app has a home file (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"), its first class's. Kit 17; a build kept before reads as none. */
   home?: true;
   /** appos.embeddable: the pages of the app other apps may show inside theirs (appos.embed), by path (workers/dashboard/src/lib/embeds.ts). */
   embeddable?: string[];
-  /** appos.connections: what the build uses through env.appos.connections (workers/cloud/connections.ts, appos-examples/gallery/docs/01-spec/10-connections.md). */
+  /** appos.connections: what the build uses through env.appos.connections (workers/cloud/connections.ts, apps/examples/gallery/docs/01-spec/10-connections.md). */
   connections?: ConnectionsInfo;
   /** appos.roles: the OS roles the build can fill (workers/dashboard/src/lib/roles.ts). */
   roles?: RoleName[];

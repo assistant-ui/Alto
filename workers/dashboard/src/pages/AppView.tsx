@@ -40,7 +40,7 @@ import {
 } from "../lib/tabs";
 import { closeSide, sideBack, sideForward, useWindows } from "../lib/windows";
 import { can } from "../lib/wm";
-import { appForHostFile, appForOpen, checkForUpdate, updateNow } from "../lib/updates";
+import { appForHostFile, appForOpen, checkForUpdate, feedUrl, updateNow } from "../lib/updates";
 import { allowedKeys, parseDid } from "../lib/swbn/identity";
 import { takeStoreBoot } from "../lib/store-boot";
 import { opened, ready, useOpenings } from "../lib/opening";
@@ -719,10 +719,12 @@ function TooOld({ app, detail, onUpdated }: { app: InstalledApp; detail: string;
     let live = true;
     void updateReaching(app).then((r) => {
       if (!live) return;
-      setState(r === "updated" ? "updating" : r ? "update" : "none");
+      setState(r === "updated" ? "updating" : r === false ? "none" : "update");
+      if (r === "unknown") setFailed(`Couldn't check for an update to ${app.name}. Try again in a moment.`);
       if (r === "updated") onUpdated();
-      // App info keeps what this found: an update to take, or an app that can no longer open.
-      else void updateApp(app.id, { problem: r ? `This version of ${app.name} is too old to open. Update it.` : `${app.name} can no longer open.` }).catch(() => {});
+      // App info keeps what this found: an update to take, or an app that can no longer open. A check that failed or
+      // didn't run leaves it as the boot said ("too old to open"): the next open asks again.
+      else if (r !== "unknown") void updateApp(app.id, { problem: r ? `This version of ${app.name} is too old to open. Update it.` : `${app.name} can no longer open.` }).catch(() => {});
     });
     return () => {
       live = false;
@@ -752,14 +754,21 @@ function TooOld({ app, detail, onUpdated }: { app: InstalledApp; detail: string;
 
 /**
  * Whether `app`'s feed (or host) has a build at or above the floor its DID document sets: "updated" when the check
- * installed it already (an app that updates on its own), true when one is there to install. Unknown floor: any newer build.
+ * installed it already (an app that updates on its own), true when one is there to install, false only when the check
+ * answered and no build reaches the floor (or the app has no feed to update from), "unknown" when it failed (offline,
+ * the feed down).
+ * Unknown floor: any newer build.
  */
-async function updateReaching(app: InstalledApp): Promise<boolean | "updated"> {
+async function updateReaching(app: InstalledApp): Promise<boolean | "updated" | "unknown"> {
   const [found, floor] = await Promise.all([
     checkForUpdate(app.id, { manual: true }).catch(() => ({ status: "failed" as const })),
     didFloor(app.bundleId),
   ]);
   if (found.status === "updated") return "updated";
+  // No feed to update from: no build will ever reach the floor. Failed (offline, the feed down) or skipped (another
+  // window's check took over) only didn't get an answer this time.
+  if (!feedUrl(app)) return false;
+  if (found.status === "failed" || found.status === "skipped") return "unknown";
   if (found.status !== "available" && found.status !== "ready" && found.status !== "held") return false;
   return floor === undefined || (found.build ?? 0) >= floor;
 }

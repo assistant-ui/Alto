@@ -1,5 +1,5 @@
 // appos-client: what an app's frame uses to reach its LiveWorkers
-// (appos-examples/gallery/docs/01-spec/08-live-workers.md), and to know its own version.
+// (apps/examples/gallery/docs/01-spec/08-live-workers.md), and to know its own version.
 //
 //   import { appos } from "@assistant-ui/appos";
 //   const { id } = await appos.liveWorkers.create("Board"); // on the user's default host
@@ -898,7 +898,7 @@ function launchLinkOnce(): { actor: string; key: string } | undefined {
   return { actor: decodeURIComponent(m[1]), key: m[2] };
 }
 
-// --- LiveWorkers (appos-examples/gallery/docs/01-spec/08-live-workers.md)
+// --- LiveWorkers (apps/examples/gallery/docs/01-spec/08-live-workers.md)
 //
 // An actor is one instance of a class the manifest lists in appos.actors,
 // with its own state, addressed by an id. The app asks for one; appOS puts
@@ -1432,10 +1432,10 @@ const permissions = {
   },
 };
 
-// --- Connections (appos-examples/gallery/docs/01-spec/10-connections.md)
+// --- Connections (apps/examples/gallery/docs/01-spec/10-connections.md)
 //
 // The person's accounts at other services, held by appOS: GitHub and their Atmosphere account ("atproto", to publish
-// records: appos-examples/gallery/docs/01-spec/11-atproto.md), each connected once in appOS Settings, and servers they choose (an MCP server, an
+// records: apps/examples/gallery/docs/01-spec/11-atproto.md), each connected once in appOS Settings, and servers they choose (an MCP server, an
 // API), connected in appOS's own dialog when the app asks. The app sends requests without
 // credentials and appOS adds the token or key on the way out, only to the connection's own server. The app never
 // sees one. Declared in the manifest: appos.connections { github: { scopes }, atproto: { scopes }, custom: true }.
@@ -1503,7 +1503,7 @@ const connections = {
   },
 };
 
-// --- GitHub: the "github" connection (appos-examples/gallery/docs/01-spec/09-github.md)
+// --- GitHub: the "github" connection (apps/examples/gallery/docs/01-spec/09-github.md)
 
 const GITHUB_API = "https://api.github.com";
 

@@ -1088,7 +1088,7 @@ export function launch(
         break;
       }
       case "appos:connections": {
-        // Connections (appos-examples/gallery/docs/01-spec/10-connections.md): the cloud makes each call with the person's token or key, under
+        // Connections (apps/examples/gallery/docs/01-spec/10-connections.md): the cloud makes each call with the person's token or key, under
         // what the app's signed manifest declares; the frame never sees one. { op, ... } in, the answer or
         // { error } out:
         //   fetch { id, request }   the connection's { answer }. For a provider ("github", "atproto") the permission

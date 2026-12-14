@@ -72,11 +72,11 @@ backend refuses it.
 An app may list the providers it signs in with in a service entry of its DID document:
 
 ```json
-{ "id": "<did>#relay", "type": "AppOSRelay", "serviceEndpoint": ["https://accounts.google.com"] }
+{ "id": "<did>#sign-in", "type": "AppOSSignIn", "serviceEndpoint": ["https://accounts.google.com"] }
 ```
 
 `serviceEndpoint` lists the providers' origins (https): with it, `/start` refuses an `authorize` anywhere else, and
-appOS's shell names the provider when the tab leaves for the relay. Without the entry, any https provider. The page
+appOS's shell names the provider when the tab leaves for the relay. Without the entry (or with a misnamed one), it takes none. The page
 names the app from its DID alone ("mail by example.com"), never from words in a document or a request.
 
 The spec keeps the cookies in the relay's own script so the relay could be a static page. This relay is a Worker and

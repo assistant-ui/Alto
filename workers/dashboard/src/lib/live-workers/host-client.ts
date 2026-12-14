@@ -1,5 +1,5 @@
 // The shell's client for one host: a backend the user signed this
-// shell in to, like nomOS (appos-examples/gallery/docs/01-spec/08-live-workers.md, "Hosts"). The shell
+// shell in to, like nomOS (apps/examples/gallery/docs/01-spec/08-live-workers.md, "Hosts"). The shell
 // registers one per account the user adds on a host (Manage accounts → Add
 // account → Custom), each with its own token and DPoP key.
 //
@@ -98,7 +98,7 @@ export const HOST_API = "/appos-host/v1";
  */
 const REPORT_PROOF_FRESH_MS = 60_000;
 /**
- * One older than this isn't sent: a new one is signed. Hosts accept a proof up to 5 minutes old (appos-examples/gallery/docs/01-spec/08-live-workers.md,
+ * One older than this isn't sent: a new one is signed. Hosts accept a proof up to 5 minutes old (apps/examples/gallery/docs/01-spec/08-live-workers.md,
  * "Requests"); the 2 minutes left are for a shell whose clock runs behind the host's.
  */
 const REPORT_PROOF_USE_MS = 180_000;

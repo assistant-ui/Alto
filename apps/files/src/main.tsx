@@ -1,4 +1,4 @@
-// Files (appos-examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
+// Files (apps/examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): the user's hosts, then a host's folders and files, as a
 // file manager shows them. Double-click a host to open it, a folder to go in, a file to open it in its app.
 // The owner renames, moves, shares and deletes a file; Delete moves it to its host's Trash where it has one.
 // It reads only what appos.files.*() gives, which the shell gives this app alone, and never a file's data.

@@ -22,8 +22,8 @@
       "serviceEndpoint": "https://appos.assistant-ui.workers.dev/apps/calendar/updates.json"
     },
     {
-      "id": "did:web:appos.assistant-ui.workers.dev:apps:calendar#relay",
-      "type": "AppOSRelay",
+      "id": "did:web:appos.assistant-ui.workers.dev:apps:calendar#sign-in",
+      "type": "AppOSSignIn",
       "serviceEndpoint": [
         "https://accounts.google.com"
       ]

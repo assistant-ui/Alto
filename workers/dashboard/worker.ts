@@ -420,11 +420,13 @@ async function cliFile(did: string, hash: string, path: string): Promise<Respons
  * programs fetch is served to anyone, unless the path named no file and fell back to the shell's page.
  */
 async function shellFile(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-  if (!env.APPOS_MEMBERS_ONLY) return appFile(request, env);
   const { pathname } = new URL(request.url);
+  // The landing page at its own path, for anyone: with its own Link header, never the shell's.
+  if (pathname === LANDING && (request.method === "GET" || request.method === "HEAD")) return landingPage(request, env);
+  if (!env.APPOS_MEMBERS_ONLY) return appFile(request, env);
   if (isProgramFile(pathname) || isLandingFile(pathname)) {
     const res = await appFile(request, env);
-    if (!(res.headers.get("Content-Type") ?? "").startsWith("text/html") || pathname === LANDING) return res;
+    if (!(res.headers.get("Content-Type") ?? "").startsWith("text/html")) return res;
   }
   // Before the Worker has its key (a new Worker's first deploy), nobody is signed in.
   const { session, setCookies } = signInReady(env) ? await sessionOf(request, env, ctx) : { session: null, setCookies: [] };

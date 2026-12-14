@@ -1,4 +1,4 @@
-// The appOS host kit: what a host (appos-examples/gallery/docs/01-spec/08-live-workers.md,
+// The appOS host kit: what a host (apps/examples/gallery/docs/01-spec/08-live-workers.md,
 // "Hosts") needs from appOS, as one self-contained ES module for Node.
 // `pnpm host:kit` builds it into dist-host/; a host vendors that file (nomOS
 // keeps it in apps/web/server/appos-host/kit.js), so the checks run as the

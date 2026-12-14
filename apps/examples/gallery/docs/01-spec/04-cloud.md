@@ -1,0 +1,176 @@
+# Cloud backends
+
+An app can carry LiveWorkers in its signed bundle ([LiveWorkers](08-live-workers.md)). appOS runs each one in the cloud with its own SQLite, sandboxed: it reaches only the hosts the app declares, and other apps and users can't read its data. Cloud LiveWorkers need a sign-in with assistant-ui. Without one, apps run as before, on the device only.
+
+## Declare it
+
+```json
+{
+  "name": "Draw",
+  "version": "0.0.1",
+  "appos": {
+    "did": "did:web:simonfarshid.com:apps:draw",
+    "build": 5,
+    "actors": { "Board": { "main": "backend.js" } },
+    "network": ["api.example.com"]
+  }
+}
+```
+
+- `main` is one bundled ES module in the bundle. It may import only `cloudflare:workers` and `node:*`.
+- Each name in `actors` is a Durable Object class `main` exports.
+- `network` is a list of hosts the LiveWorkers may reach over https, or `"public"` for any public host (App info tells the person). Without it they reach no host; an older manifest's `"none"` means the same. Private networks and addresses stay out of reach either way.
+
+## Write it
+
+```js
+import { DurableObject } from "cloudflare:workers";
+
+export class Notes extends DurableObject {
+  async add(text) {
+    const { user } = this.env.appos.identity;
+    const notes = [...(this.ctx.storage.kv.get("notes") ?? []), { text, user }];
+    this.ctx.storage.kv.put("notes", notes);
+    return notes.length;
+  }
+  list() {
+    return this.ctx.storage.kv.get("notes") ?? [];
+  }
+}
+```
+
+- `env.appos.identity` is `{ app, user, roles }`: the app's DID, the user the cloud verified, and their roles in this LiveWorker (`owner`, `editor` or `viewer`). Apps never handle keys or sign-in tokens.
+- `env.appos.passport` is the same user as a Passport-style auth provider: `await env.appos.passport.validate(request)` answers `{ provider: "appos", sub, scopes, claims: { app, roles, via?, agent? } }` (`scopes` are the roles), or `null` when nobody the platform vouches for sent it. `env.appos.origins` lists the shell origins whose pages reach the LiveWorker.
+- Agents reach the same LiveWorker at its file's address, `https://…/<handle>/<file>/…`. They sign in through appOS's own OAuth server, and the person allows each agent for each file. The LiveWorker then sees that person, with `caller().via` set to `"mcp"`, `"cli"` or `"git"`, and never a token.
+- An app's server (`appos.server`: a Next.js app's route handlers, or a Vite app's `server.main`) runs in the cloud, one stateless Worker per build. Inside appOS it runs only there: signed out, its routes answer 401 `{ "error": "sign-in-required" }` and appOS shows "Sign in to use this app"; with the cloud unreachable, 503 `{ "error": "cloud-unavailable" }`. Only with no appOS shell (the page in a tab of its own, or embedded in a site with appos-host) does the page run `/_appos/server.js` itself.
+- To make each file an MCP server, declare `"mcp": true` and write `onMcp(request)` ([LiveWorkers](08-live-workers.md#mcp)).
+- A person's workspace, `https://…/<handle>/mcp`, is one MCP server for every file they attach to an agent. Its calls reach each file's `onMcp` as at the file's own address: the same person, the same role ([Your workspace](05-agents.md#your-workspace-over-mcp)).
+- `env.appos.schedule(ms, data)` runs `onSchedule(data)` later. `env.appos.notify({ title })` shows a notification in the account menu.
+- `await env.appos.sealKey()` (experimental) is the app's own sealing key on this host: 32 bytes, base64url, for sealing what the LiveWorker keeps that must not be readable at rest, like a person's own OAuth client secret (bring your own client). Every host gives one, derived from its own master secret and the app's DID (in the cloud, the file's owner too): the same on every start, never another app's, never in the bundle. An app may still use a key of its publisher's from its server secrets (`appos secrets`) instead; a value opens only with the key that sealed it, so an app that has both tries each. `undefined` on a host that gives none.
+- Methods are callable from the app. Names starting with `_`, and `fetch`, `alarm`, the `webSocket*` handlers, `onSchedule`, `onUpgrade`, `onWebhook`, `onAccess` and `onMcp`, are not.
+
+## Use it from the app
+
+```js
+import { appos } from "@assistant-ui/appos";
+
+const { id } = await appos.liveWorkers.create("Notes"); // on the default host, the cloud unless the user picked another
+const notes = await appos.liveWorkers.open(id);
+await notes.call("add", "milk");
+await appos.share(id); // appOS's Share sheet: invite people, make and copy links
+```
+
+- When a call needs the person to do something, the SDK shows its own sheet in the app's frame: sign in to the appOS cloud, "Update to join" a LiveWorker that runs a newer build, or a newer build waiting for the owner's Approve or Deny. The sheets name the app as appOS does: its manifest's `short_name` or `name`, else its page's `<title>`, or "this app". (`appos.setName(name)` is deprecated.)
+
+## The backend has no URL
+
+`fetch()` never reaches a LiveWorker, whatever URL it gets. A link, a message or another site can't be turned into a call to your app's private backend. LiveWorkers are reached through a handle:
+
+```js
+import { backend } from "@assistant-ui/appos";
+
+const res = await backend.fetch(`/actor/${id}/list`); // the class's fetch()
+const ws = await backend.connect(`/actor/${id}/live`);
+```
+
+- `backend` is also `appos.backend`. `appos.liveWorkers` and `cloudTransport()` use it for you.
+- `backend.fetch(path, init?)` takes a path, or a `Request` made from one on the page's own origin, and answers the backend's `Response` as it streams. Another site's URL throws a `TypeError`. `/actors` lists the person's LiveWorkers (`POST /actors/<Class>` makes one), and `/actor/<id>/<path>` reaches one. Request bodies are 1 MB at most (CloudError `too-big`). `init.signal` cancels it.
+- `backend.connect(path, protocols?)` answers a `BackendSocket`, which works like a `WebSocket`: `send`, `close`, and `open`, `message`, `close` and `error` events. Binary messages arrive as `ArrayBuffer`s.
+
+The handle is a channel to appOS, not a network request. appOS adds the app's token and its build, and sends the request on. The app never sees the token.
+
+LiveWorkers follow the same rule. They reach appOS through `env.appos`, never through a host name. `network` can't list appOS's own hosts.
+
+The exception is a public URL to a file: git at its address, its webhook URL ([LiveWorkers](08-live-workers.md#webhooks)), or a URL it signs. Each works only once the file's owner opened it to the web (below).
+
+## Open a file to the web
+
+Some apps serve programs that can't sign in to appOS, such as `git`, or services that call a URL, such as GitHub's webhooks. Such an app asks for one of its files to be open to the web. Until its owner says yes, the file has no public URL at all: no git at its address, no webhook URL, no signed URL.
+
+```json
+{ "appos": { "actors": { "Repo": { "main": "backend.js" } }, "openWeb": { "maxBody": 12582912 } } }
+```
+
+```js
+const { open, url } = await appos.requestOpenWeb(); // for the file this frame runs
+```
+
+- `appos.openWeb` says the app may ask. Declaring it opens nothing. `maxBody` is the largest request body at the address, in bytes: 1 MB unless set, 100 MB at most. An app that only needs a webhook URL declares `"openWeb": true`.
+- `appos.requestOpenWeb()` makes appOS ask the file's owner: "Allow connections from the open web to <file>?" The app never sets it. Only the owner opens a file, one file at a time. Already open, it answers at once.
+- Open, `url` is the file's address plus `.git` (`https://appos.assistant-ui.workers.dev/simon/new-repository.git`). Git's smart HTTP there (`<url>/info/refs`, `<url>/git-upload-pack`, `<url>/git-receive-pack`) reaches the LiveWorker's `fetch()` at that route, without an appOS sign-in. Rename or move the file and `url` changes with its address.
+- **Nothing to see for anyone else.** An address that names nothing and every refusal at one that does get the same 401 with a Basic challenge: a file not opened, no token, a wrong one, any 4xx your `fetch()` answers. Refuse a member in your protocol's own words with a 200 (git's `ERR` line) so they see why.
+- **No one the platform vouches for.** `env.appos.caller()` is `{ roles: [], web: true }` and `identity.user` is undefined. `Authorization` arrives untouched. The app decides who gets in, for example with access tokens it gives its members and checks against `env.appos.members()`.
+- Never from a page: a request with an `Origin`, fetch metadata or a cookie is refused, and so is an appOS token (a CLI calls its file's CLI URL instead). Only git's three routes are on the open web. At most 600 requests a minute per file.
+- The owner sees it in App info and the Files app, and closes it there. Closing ends the webhook URL and every URL the file signed for good, and any event stream open at one of them: opened again, the file gets a new webhook URL, and URLs signed before stay dead. Trash closes it too, so a restored file stays closed until its owner opens it again. `_info` (`liveWorker.info()`) answers `openWeb: { url, since }` while it is open.
+- Closed, or deleted, or a build without `appos.openWeb`: the same 401 as an address that names nothing. Files on other hosts have no address and can't be opened to the web yet.
+
+## More room for files
+
+A file's LiveWorker keeps up to 1 GB of blobs (`env.appos.blobs`), and 10,000 of them. An app that needs more for a file asks its owner, as it asks to open a file to the web.
+
+```json
+{ "appos": { "actors": { "Lake": { "main": "backend.js" } }, "storage": true } }
+```
+
+```js
+const { allowed, bytes } = await appos.requestStorage(8 * 1024 ** 3); // room for 8 GB in all, for the file this frame runs
+```
+
+- `appos.storage` says the app may ask. Declaring it gives nothing.
+- `appos.requestStorage(bytes)` asks for room for `bytes` in all. With that much already, it answers `{ allowed: true, bytes }` at once, the room the file has. Otherwise appOS asks the file's owner: "Let <app> keep up to 8 GB of files in <file>?" Allow answers the new room; Don't allow answers `{ allowed: false, bytes }` with the room it still has. Ask for what the file will need for a while, not one put at a time.
+- Each host gives up to its own most: the appOS cloud 20 GB, a personal host what its disk allows (nomOS 100 GB). More than that, or any more on a host that gives none, is refused with CloudError `host-limit` before anyone is asked; its `details.most` says the host's most when it gives any. Someone other than the owner gets `forbidden` when it would need the prompt.
+- The blob count grows with the room: 10,000 a GB. One blob is still at most 1 GB, and the LiveWorker's SQLite keeps its own limit.
+- A connection's `info()` has the room now as `storage`: `{ bytes, blobs, most }` (the bytes, how many blobs, and the host's most), or null on a host that keeps no blobs. Read it again after a grant rather than working it out.
+- The owner sees it in App info and takes it back there. Nothing is deleted: everything stays readable, and `blobs.put` fails with `full` until the app deletes enough. A put past the room always fails that way, so handle `full` by asking for more or telling the person.
+
+## Share
+
+- The owner grants roles by appOS ID (in the account menu), or shares a link ([LiveWorkers](08-live-workers.md#share)).
+- A share link opens the LiveWorker as a file, in a tab, for anyone: no install step. It is on Home from then on. Its invite key stays in the `#` part of the link. The app reads it from `appos.liveFile().actor` ([App files](01-app-files.md)).
+- New (in an app's file list, or `appos.newLiveFile()`) makes a LiveWorker on the default host. Signed out, with no other host, it makes a file on this device.
+- Only the owner deletes a LiveWorker. It goes to Trash for 30 days, off every member's list, then for good. Members remove it from their Home instead ([App files](01-app-files.md)).
+
+## Sync with Statewire
+
+For shared state, use Statewire through `appos-statewire`. Each file is one Statewire host: the page gets live state and typed commands, and agents get the same host's MCP server ([MCP](08-live-workers.md#mcp)). The data lives in the LiveWorker's own SQLite, and the host's state is what the page shows. The baseline app (`apps/baseline`) is built this way, and every new app starts as a copy of it (`pnpm app:new <name>`). Who may attach is already wired: the user `env.appos.passport` names, from a page on one of `env.appos.origins` or from no page at all (a CLI or an agent).
+
+```js
+// backend.js
+import { fileEvents, statewireFile } from "appos-statewire/server";
+const NotesHost = resource((file) => {
+  const [state] = useStatewireState(() => ({ notes: file.notes.all() }));
+  const added = useMcpEvent({ description: "A new note.", payload: NOTE });
+  useEffect(() => file.events.attach({ added: added.emit }), [file, added.emit]);
+  const commands = useStatewireCommands({
+    add(text) {
+      const note = file.notes.add(text);
+      state.notes.push(note);
+      file.events.emit("added", note, this.caller); // kept for agents, even before the host is built
+    },
+  });
+  const mcp = useMcpServer({ state, commands }, { name: "notes", tools: { /* … */ }, events: { added }, eventStore: file.events.store });
+  return { state, commands, mcp };
+});
+export class Notes extends DurableObject {
+  #file = { notes: new Store(this.ctx.storage.sql), events: fileEvents(this.ctx.storage.sql) };
+  #serve(request) { return (this.host ??= statewireFile(() => NotesHost(this.#file), this.env))(request); }
+  onMcp(request) { return this.#serve(request); }   // agents: <file>/mcp
+  fetch(request) { return this.#serve(request); }   // the page: /sw (any other path is 404)
+}
+
+// the app
+import { cloudTransport } from "appos-statewire/client";
+const { state, commands } = useStatewire({ transport: cloudTransport(notes) });
+```
+
+## Versions
+
+- Each LiveWorker runs one build. The build that creates it starts it. Older or equal builds of the app connect to it as they are.
+- When a newer build connects, the LiveWorker upgrades by itself if the publisher's stable feed lists that build ([Updates](03-updates.md), or an `AppOSUpdates` service in the DID document), or if it is the owner's. Otherwise the owner approves it.
+- With no client connected, the LiveWorker still follows its feeds: a new build they list reaches it within about a minute.
+- An upgrade must be signed by a key the LiveWorker already trusts, and must be a higher build. Then `onUpgrade(from, to)` runs once.
+- In the app, `appos.onUpgrade(from, to)` runs once on the first launch after an update. Use it to migrate local data (versioned IndexedDB, or a schema key in localStorage).
+
+## Limits
+
+1 MB requests, 5 s of CPU per call, 256 MB per LiveWorker, 50 LiveWorkers per user per app, 100 people per LiveWorker. Not yet: Web Push for notifications.

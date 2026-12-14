@@ -224,7 +224,7 @@ async function rolesRoute(request: Request, path: string, user: string, exports:
 }
 
 /**
- * The person's connections (appos-examples/gallery/docs/01-spec/10-connections.md), for the shell. The credentials never leave the user's
+ * The person's connections (apps/examples/gallery/docs/01-spec/10-connections.md), for the shell. The credentials never leave the user's
  * ConnectionsAccount.
  *
  * - GET /connections: each provider (configured?, who it's connected as, each app's decision) and the custom ones.

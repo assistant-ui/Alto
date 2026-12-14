@@ -1,4 +1,4 @@
-// The Files app (appos-examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): a real app from
+// The Files app (apps/examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): a real app from
 // the App Store, and the only one that may list the user's files across
 // apps. It sees where each file is (host, folder, app, name, size, when),
 // never its data, and can ask the shell to open one in its own app, rename,

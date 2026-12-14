@@ -1,4 +1,4 @@
-// The shell's hosts (appos-examples/gallery/docs/01-spec/08-live-workers.md). An app asks for an
+// The shell's hosts (apps/examples/gallery/docs/01-spec/08-live-workers.md). An app asks for an
 // LiveWorker; the shell picks the host it runs on and routes every request to it.
 //
 // Requests arrive on the backend handle (src/lib/backend.ts) as paths:
@@ -18,7 +18,7 @@ export interface LiveWorkerEntry {
   role: Role;
   /** A link that opens the app on this LiveWorker, for people who hold a role. */
   url?: string;
-  /** The app's home file on its host (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
+  /** The app's home file on its host (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
   home?: true;
   /** Its storage in bytes, when its host measures it (the appOS cloud does). */
   size?: number;
@@ -40,7 +40,7 @@ export interface LiveWorkerEntry {
 
 /**
  * The app a host's file belongs to, so a shell without it can show the file
- * and get the app (appos-examples/gallery/docs/01-spec/01-app-files.md, "Files from other devices").
+ * and get the app (apps/examples/gallery/docs/01-spec/01-app-files.md, "Files from other devices").
  */
 export interface AppRef {
   did: string;

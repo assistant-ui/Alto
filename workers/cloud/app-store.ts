@@ -96,7 +96,7 @@ export class AppStore extends DurableObject<Env> {
     // Who else holds a role in each LiveWorker, for appos.liveWorkers.list().
     sql.exec(`CREATE TABLE IF NOT EXISTS grants (class TEXT, name TEXT, user TEXT, role TEXT, PRIMARY KEY (class, name, user))`);
     sql.exec(`CREATE INDEX IF NOT EXISTS grants_user ON grants (user)`);
-    // Each user's home file of this app (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files").
+    // Each user's home file of this app (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files").
     sql.exec(`CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, class TEXT, name TEXT)`);
     // Who accepted an invite from whom (acceptInvite): what makes a later share between them instant.
     sql.exec(`CREATE TABLE IF NOT EXISTS accepted (owner TEXT, user TEXT, PRIMARY KEY (owner, user))`);

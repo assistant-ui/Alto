@@ -11,21 +11,29 @@
   "type": "module",
   "files": ["dist", "CHANGELOG.md"],
   "exports": {
-    ".": {
-      "types": "./dist/types/packages/appos-host/src/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./loader": {
-      "types": "./dist/types/packages/appos-host/src/loader.d.ts",
-      "default": "./dist/loader.js"
-    },
-    "./react": {
-      "types": "./dist/types/packages/appos-host/src/react.d.ts",
-      "default": "./dist/react.js"
-    },
-    "./server": {
-      "types": "./dist/types/packages/appos-host/src/server.d.ts",
-      "default": "./dist/server.js"
+    ".": "./src/index.ts",
+    "./loader": "./src/loader.ts",
+    "./react": "./src/react.ts",
+    "./server": "./src/server.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/types/packages/appos-host/src/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./loader": {
+        "types": "./dist/types/packages/appos-host/src/loader.d.ts",
+        "default": "./dist/loader.js"
+      },
+      "./react": {
+        "types": "./dist/types/packages/appos-host/src/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "./server": {
+        "types": "./dist/types/packages/appos-host/src/server.d.ts",
+        "default": "./dist/server.js"
+      }
     }
   },
   "peerDependencies": {

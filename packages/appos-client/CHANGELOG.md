@@ -1,6 +1,6 @@
 # @assistant-ui/appos
 
-## Unreleased
+## 0.0.34
 
 - `LanguageModelCallUsage.finishReason`: why each model call ended, as the AI SDK's `FinishReason` (`"stop"`,
   `"length"`, `"content-filter"`, `"tool-calls"`, `"error"`, `"interrupted"` or `"other"`), on the session's `"usage"`
@@ -18,6 +18,8 @@
   `"shell-only"`. `backend.fetch` is unchanged. The calls go to the host the app's file names (a cloud file's, or with
   none, the shell's own origin as the browser says it), never to a host the page names: a page whose broker is on
   another host rejects with `"wrong-host"`. On a site (appos-host), which opens no file, they go to the site's host.
+- `appos.relay.claim()` also resolves with `authorize_hash`: the relay's base64url SHA-256 of the `authorize` URL it
+  sent the person to. Compare it with the one you made, since a shell could swap in another sign-in page.
 
 ## 0.0.33
 
@@ -29,9 +31,8 @@
   `appos.relay.url()` (async: `https://<label>.relay.auiusercontent.com`, from the app's DID), and there is no shared
   relay. `appos.relay.start(relay, { authorize, claimState })` takes the provider's whole sign-in URL and the app's own
   state; `appos.relay.returned()` reads how the tab came back (`{ ok: true }` or `{ error }`); `appos.relay.claim(relay,
-  iframe)` resolves with `{ did, claim_state, authorize_hash, result: { code } }`, and rejects with `"none"`,
-  `"wrong_origin"` or `"expired"`. `authorize_hash` is the relay's base64url SHA-256 of the `authorize` URL it sent the
-  person to: compare it with the one you made, since a shell could swap in another sign-in page. The relay's claim frame hands the code, on the person's tap and with storage access, to this app's
+  iframe)` resolves with `{ did, claim_state, result: { code } }`, and rejects with `"none"`, `"wrong_origin"` or
+  `"expired"`. The relay's claim frame hands the code, on the person's tap and with storage access, to this app's
   origin only.
 - `appos.signInRedirect(url)` (experimental): DBCR's Go. Takes the whole tab to a relay's `/start` once the person says
   yes to appOS's question naming its origin; appOS adds its own part (`shell`, `redirect_uri`, `state`), and reopens
