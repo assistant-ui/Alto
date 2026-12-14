@@ -58,9 +58,11 @@ export function facetClass(env: Env, exports: any, spec: FacetSpec): unknown {
   return worker.getDurableObjectClass(spec.className);
 }
 
-/** The facet's supervisor-only calls (workers/cloud/runtime.ts wrap) AppRunner makes through call(). */
-export const FACET_CALLS = ["__apposRpc", "__apposScheduled", "__apposUpgrade", "__apposSize", "__apposWrites", "__apposAccess", "__apposCloseUser", "__apposCloseGrant"];
-const CALLS = new Set(FACET_CALLS);
+/**
+ * The facet's supervisor-only calls AppRunner makes through call(): workers/cloud/runtime.ts wrap names each one
+ * __appos*, so a new one reaches the facet with no list to keep in step. Attach has its own (attach()).
+ */
+export const isFacetCall = (method: string) => method.startsWith("__appos") && method !== "__apposAttach";
 
 /** What the restore ends this object with: AppRunner reads the outcome from the bookmarks, never from this message. */
 const RESTORED = "appos: this file's data was restored.";
@@ -96,7 +98,7 @@ export class AppData extends DurableObject<Env> {
 
   /** One of the facet's supervisor-only calls, as AppRunner makes it; unattached when no facet runs here yet. */
   async call(method: string, args: unknown[]): Promise<unknown> {
-    if (!CALLS.has(method)) throw new Error(`AppData: no call ${method}.`);
+    if (!isFacetCall(method)) throw new Error(`AppData: no call ${method}.`);
     const facet = this.#facet();
     if (!facet) return unattached();
     return facet[method](...args);

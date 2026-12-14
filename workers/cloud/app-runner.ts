@@ -19,7 +19,7 @@ import { configVersion, isUnattached } from "./runtime";
 import { Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
 import { FacetBudget } from "./facet-budget";
-import { FACET_CALLS, facetClass, facetConfig, type FacetSpec } from "./app-data";
+import { facetClass, facetConfig, isFacetCall, type FacetSpec } from "./app-data";
 import {
   DATA_SINCE,
   askedMoment,
@@ -1111,7 +1111,7 @@ export class AppRunner extends DurableObject<Env> {
   #dataFacetMemo?: FacetStub;
   #dataFacet(): FacetStub {
     if (this.#dataFacetMemo) return this.#dataFacetMemo;
-    const facet: FacetStub = {
+    const own: Record<string, unknown> = {
       fetch: (request: Request) => this.#data().fetch(request),
       // AppData makes the InstanceApi for this runner's name itself: the one #attach makes isn't sent across.
       __apposAttach: async (_platform: unknown, info: unknown) => {
@@ -1119,7 +1119,10 @@ export class AppRunner extends DurableObject<Env> {
         return true;
       },
     };
-    for (const method of FACET_CALLS) facet[method] = (...args: unknown[]) => this.#data().call(method, args);
+    // Every other supervisor call (runtime.ts's __appos* methods) goes to AppData's call().
+    const facet = new Proxy(own, {
+      get: (target, name) => (typeof name === "string" && isFacetCall(name) ? (...args: unknown[]) => this.#data().call(name, args) : target[name as string]),
+    }) as FacetStub;
     return (this.#dataFacetMemo = facet);
   }
 
