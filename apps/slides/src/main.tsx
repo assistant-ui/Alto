@@ -548,7 +548,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
             )}
           </div>
         )}
-        <footer className="pt-4 pb-8 text-meta text-muted-foreground">
+        <footer className={cn("pt-4 pb-8 text-meta text-muted-foreground", !slides.length && "text-center")}>
           <p>Agents reach this deck with the appOS CLI: appos attach &lt;this file's link, from Share&gt;.</p>
         </footer>
       </main>
