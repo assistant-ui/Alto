@@ -20,6 +20,21 @@ import { Schedules } from "./schedules";
 import { storageWarning } from "./storage-warning";
 import { FacetBudget } from "./facet-budget";
 import { FACET_CALLS, facetClass, facetConfig, type FacetSpec } from "./app-data";
+import {
+  DATA_SINCE,
+  askedMoment,
+  historyFrom,
+  historyRefusal,
+  pastRestoreRefusal,
+  pastRestores,
+  savePoint,
+  saveRestore,
+  savedPoints,
+  timeline,
+  updatePointDue,
+  type HistoryPoint,
+  type HistoryRefusal,
+} from "./history";
 import { FACET_RESTARTED, FACET_UPGRADED, RUNNER_RESET, isRestart, resetAnswer } from "./runner-reset";
 import { cappedStream, leaving, readRequestCapped } from "./bodies";
 import { MAX_AI_REQUEST } from "../dashboard/src/lib/ai-call";
@@ -115,21 +130,6 @@ class FacetUnattached extends Error {}
 
 /** The build that last ran a LiveWorker's facet (its onUpgrade done): the supervisor's "ran". */
 export type Ran = { bundleHash: string; version: string; build?: number };
-
-/** kv: since when the file's data has an AppData of its own (workers/cloud/app-data.ts), and with it a history. */
-const DATA_SINCE = "data-since";
-/** How far back a file's history goes: what Cloudflare keeps of a Durable Object's. */
-const HISTORY_MS = 30 * 86400_000;
-/** kv: the moments appOS saved in a file's history (#historyCall), newest first; at most MAX_POINTS. */
-const HISTORY_POINTS = "history-points";
-const MAX_POINTS = 50;
-/** A saved moment: before an update's onUpgrade ran, or before a restore (its Undo). */
-type HistoryPoint = { id: string; at: number; kind: "update" | "restore"; version?: string; bookmark: string };
-/** kv: the file's restores, each with where its data's history went on from (#historyCall's time lookups). */
-const HISTORY_RESTORES = "history-restores";
-type HistoryRestore = { at: number; after: string };
-/** A bookmark's first field, one higher after each restore (on Cloudflare, Dec 13: bookmarks sort in history order). */
-const timeline = (bookmark: string) => bookmark.split("-")[0] ?? "";
 
 const INVITE_MS = 30 * 86400_000;
 
@@ -1919,34 +1919,22 @@ export class AppRunner extends DurableObject<Env> {
    * the file, its links, its blobs and its schedules stay as they are. Only a file whose data has an AppData has one.
    */
   async #historyCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
-    if (!call.shell || call.via || call.agent) return fail("shell-only", "A file's history is restored in appOS itself.", 403);
-    if (!isOwner) return fail("forbidden", "Only the file's owner can restore it.", 403);
-    const since = this.#kv.get<number>(DATA_SINCE);
-    if (since === undefined) return fail("no-history", "This file was made before appOS kept version history, so it has none.", 409);
+    const refuse = (r: HistoryRefusal) => fail(r.error, r.message, r.status, r.extra);
+    const refused = historyRefusal(call, isOwner, this.#kv);
+    if (refused) return refuse(refused);
     const now = Date.now();
-    const from = Math.max(since, now - HISTORY_MS);
-    const points = this.#points(now);
+    const from = historyFrom(this.#kv, now);
+    const points = savedPoints(this.#kv, now);
     if (request.method === "GET") return json({ history: { from, points: points.map(({ bookmark: _, ...p }) => p) } });
     if (request.method !== "POST") return fail("method", "GET or POST.", 405);
-    const body = (await jsonBody(request)) as { at?: unknown; point?: unknown } | null | undefined;
-    if (typeof body?.point === "string") {
-      const point = points.find((p) => p.id === body.point);
-      if (!point) return fail("no-point", "That moment isn't in this file's history any more.", 404);
-      return this.#restoreTo(meta, point);
-    }
-    if (typeof body?.at !== "number" || !Number.isFinite(body.at)) return fail("bad-request", "Send { at: <ms since 1970> } or { point: <id> }.", 400);
-    const at = Math.floor(body.at);
-    if (at < from || at > now) return fail("out-of-range", "Pick a moment since the file was made, at most 30 days ago.", 400, { from });
-    const found = await this.#data().bookmarkAt(at);
+    const asked = askedMoment(await jsonBody(request), from, now, points);
+    if ("error" in asked) return refuse(asked);
+    if ("point" in asked) return this.#restoreTo(meta, asked.point);
+    const found = await this.#data().bookmarkAt(asked.at);
     if ("refused" in found) return fail("no-moment", `That moment can't be found: ${found.refused}`, 400);
-    // A time lookup past a restore found the history the restore left, not the one it started (on Cloudflare, Dec 13):
-    // restoring it would bring back what the restore undid. Refused; the saved moments still go back past it.
-    let last: HistoryRestore | undefined;
-    for (const r of this.#restores(now)) if (r.at <= at) last = r;
-    if (last && timeline(found.bookmark) < timeline(last.after)) {
-      return fail("after-restore", "That moment is after this file was restored, and appOS can't find it exactly. Pick a moment before the restore, or a saved one.", 409, { restored: last.at });
-    }
-    return this.#restoreTo(meta, { bookmark: found.bookmark, at });
+    const past = pastRestoreRefusal(found.bookmark, asked.at, pastRestores(this.#kv, now));
+    if (past) return refuse(past);
+    return this.#restoreTo(meta, { bookmark: found.bookmark, at: asked.at });
   }
 
   /**
@@ -1969,8 +1957,7 @@ export class AppRunner extends DurableObject<Env> {
       this.#writes = 0;
       const now = Date.now();
       const undo: HistoryPoint = { id: randomId(9), at: now, kind: "restore", bookmark: before };
-      this.#kv.put(HISTORY_POINTS, [undo, ...this.#points(now)].slice(0, MAX_POINTS));
-      this.#kv.put(HISTORY_RESTORES, [...this.#restores(now), { at: now, after } satisfies HistoryRestore]);
+      saveRestore(this.#kv, now, undo, after);
       this.#changedAt = now;
       this.#tellUpdated();
       log("history-restored", { app: meta.app, class: meta.className, ago: now - to.at });
@@ -1978,25 +1965,14 @@ export class AppRunner extends DurableObject<Env> {
     });
   }
 
-  /** The saved moments still in the file's history, newest first. */
-  #points(now: number): HistoryPoint[] {
-    return (this.#kv.get<HistoryPoint[]>(HISTORY_POINTS) ?? []).filter((p) => p.at > now - HISTORY_MS);
-  }
-
-  /** The file's restores still in its history, oldest first. */
-  #restores(now: number): HistoryRestore[] {
-    return (this.#kv.get<HistoryRestore[]>(HISTORY_RESTORES) ?? []).filter((r) => r.at > now - HISTORY_MS);
-  }
-
   /** A moment before an update's onUpgrade (#upgrade): once per version, though a hook that failed runs again. */
   async #saveUpdatePoint(version: string) {
     const now = Date.now();
-    const points = this.#points(now);
-    if (points[0]?.kind === "update" && points[0].version === version) return;
+    if (!updatePointDue(this.#kv, now, version)) return;
     const bookmark: string | undefined = await this.#data()
       .bookmark()
       .catch((e: unknown) => void log("history-point-error", { message: e instanceof Error ? e.message : String(e) }));
-    if (bookmark) this.#kv.put(HISTORY_POINTS, [{ id: randomId(9), at: now, kind: "update", version, bookmark } satisfies HistoryPoint, ...points].slice(0, MAX_POINTS));
+    if (bookmark) savePoint(this.#kv, now, { id: randomId(9), at: now, kind: "update", version, bookmark });
   }
 
   // --- More room for files
