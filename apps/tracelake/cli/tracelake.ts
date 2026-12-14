@@ -9,7 +9,8 @@
 // ~/.gemini/antigravity-cli), groups their files into sessions as packages/atif's converters do, newest activity first
 // (--since: only sessions active since then), and for each file asks what the Tracelake file holds of it. A file that
 // grew from what is held (the same last 4 KB at the held length) sends only the bytes past it; one that changed
-// otherwise (a SQLite store rewritten in place) is sent again whole. The bytes go as zstd frames of up to 8 MB, each one
+// otherwise is sent again whole. A file that isn't a log (a SQLite store, rewritten in place) is sent again whole
+// whenever its bytes aren't the ones this machine last sent (~/.cache/tracelake/sent.json). The bytes go as zstd frames of up to 8 MB, each one
 // request under appOS's 1 MB cap, cut at line ends where the file is a log, and only up to its last complete line,
 // so a line the agent is still writing waits for the next run. The file refuses a frame at any offset but the end of
 // what it holds, so a run that stopped partway resumes where it stopped, and running it again sends nothing new: it
@@ -173,6 +174,49 @@ function limitOf(file: LocalFile, again = false): number {
 
 const tailHash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
+/**
+ * What this machine last sent whole of each file that isn't a log (a SQLite store, rewritten in place), by
+ * `<agent>\n<path>`: its length, modified time and SHA-256. Such a file is never appended to: an unchanged last page
+ * doesn't say its earlier ones are unchanged, so it is sent again whole unless its bytes are the ones sent.
+ */
+type Wholes = Record<string, { size: number; mtime: number; hash: string }>;
+
+/** Where Wholes are kept, for each Tracelake file and machine: ~/.cache/tracelake/sent.json (XDG_CACHE_HOME moves it). */
+const wholesFile = () => join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tracelake", "sent.json");
+
+function readWholes(place: string): Wholes {
+  try {
+    const all = JSON.parse(readFileSync(wholesFile(), "utf8")) as Record<string, Wholes>;
+    return all[place] ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function keepWholes(place: string, wholes: Wholes) {
+  const path = wholesFile();
+  let all: Record<string, Wholes> = {};
+  try {
+    all = JSON.parse(readFileSync(path, "utf8")) as Record<string, Wholes>;
+  } catch {
+    // None yet.
+  }
+  all[place] = wholes;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${JSON.stringify(all)}\n`, { mode: 0o600 });
+  } catch {
+    // Not kept: the next run sends such files again whole, which is only slower.
+  }
+}
+
+/** The SHA-256 of a file's first `limit` bytes. */
+function wholeHash(abs: string, limit: number): string {
+  const hash = createHash("sha256");
+  for (let at = 0; at < limit; at += FRAME_RAW) hash.update(read(abs, at, Math.min(FRAME_RAW, limit - at)));
+  return hash.digest("hex");
+}
+
 /** Where to start sending a file from, given what the Tracelake file holds of it: past what is held, or 0 to send it whole. */
 function startOf(file: LocalFile, limit: number, held: { size: number; tail: string } | undefined): number {
   if (!held || held.size === 0 || held.size > limit) return 0;
@@ -181,7 +225,7 @@ function startOf(file: LocalFile, limit: number, held: { size: number; tail: str
 }
 
 /** The next frame of [start, limit): raw bytes cut at a line end where the file is a log, compressed under FRAME_MAX. */
-function nextFrame(file: LocalFile, start: number, limit: number): { raw: number; frame: Buffer } {
+function nextFrame(file: LocalFile, start: number, limit: number): { raw: number; frame: Buffer; bytes: Uint8Array } {
   let want = Math.min(FRAME_RAW, limit - start);
   for (;;) {
     const raw = read(file.abs, start, want);
@@ -191,7 +235,7 @@ function nextFrame(file: LocalFile, start: number, limit: number): { raw: number
       if (nl !== -1) cut = nl + 1;
     }
     const frame = zstdCompressSync(raw.subarray(0, cut), { params: { [constants.ZSTD_c_compressionLevel]: LEVEL, [constants.ZSTD_c_contentSizeFlag]: 1 } });
-    if (frame.length <= FRAME_MAX || cut <= 4096) return { raw: cut, frame };
+    if (frame.length <= FRAME_MAX || cut <= 4096) return { raw: cut, frame, bytes: raw.subarray(0, cut) };
     want = Math.max(4096, Math.floor(cut / 2));
   }
 }
@@ -229,7 +273,8 @@ function pendingRaw(files: LocalFile[], held: Map<string, { size: number }>, sin
  * Sends every file's new bytes, sessions newest first. Stops at the first refusal that says the Tracelake file is full
  * (Report.full); any other failure throws, and a rerun resumes.
  */
-async function importAll(remote: Remote, files: LocalFile[], options: { machine: string; since?: number; say?: (line: string) => void }): Promise<Report> {
+async function importAll(remote: Remote, files: LocalFile[], options: { machine: string; since?: number; say?: (line: string) => void; wholes?: Wholes }): Promise<Report> {
+  const wholes = options.wholes ?? {};
   const say = options.say ?? (() => {});
   const now = Date.now();
   const { files: heldList } = await remote.held(options.machine);
@@ -250,10 +295,20 @@ async function importAll(remote: Remote, files: LocalFile[], options: { machine:
       // sending it whole, which would put the older bytes back.
       if (was && was.size > limit) limit = limitOf(file, true);
       let start = startOf(file, limit, was);
+      const key = `${file.agent}\n${file.path}`;
+      if (!file.log && start > 0) {
+        // Held whole and as sent (its time, else its bytes, the same): nothing to send. Otherwise all of it again.
+        const sent = wholes[key];
+        const same = start === limit && sent?.size === limit && (sent.mtime === file.mtime || sent.hash === wholeHash(file.abs, limit));
+        if (same && sent.mtime !== file.mtime) wholes[key] = { ...sent, mtime: file.mtime };
+        start = same ? limit : 0;
+      }
       if (start >= limit) continue;
       report.changed++;
+      // The bytes of a file sent whole, as sent.
+      let whole = start === 0 && !file.log ? createHash("sha256") : undefined;
       for (let guard = 0; start < limit && guard < 100_000; guard++) {
-        const { raw, frame } = nextFrame(file, start, limit);
+        const { raw, frame, bytes } = nextFrame(file, start, limit);
         let answer;
         try {
           answer = await remote.append(options.machine, file, start, frame);
@@ -268,12 +323,18 @@ async function importAll(remote: Remote, files: LocalFile[], options: { machine:
         if ("offset" in answer) {
           // The file holds another length than asked after (another run, or a frame it lost): go from what it holds.
           if (answer.offset > limit) limit = limitOf(file, true);
-          start = startOf(file, limit, answer.offset ? { size: answer.offset, tail: await heldTail(remote, options.machine, file) } : undefined);
+          // A file that isn't a log goes again whole.
+          start = file.log && answer.offset ? startOf(file, limit, { size: answer.offset, tail: await heldTail(remote, options.machine, file) }) : 0;
+          if (!file.log) whole = createHash("sha256");
           continue;
         }
         start += raw;
+        whole?.update(bytes);
+        if (whole && start >= limit) {
+          wholes[key] = { size: limit, mtime: file.mtime, hash: whole.digest("hex") };
+          whole = undefined;
+        }
         // What the file holds now, so what is still to send (pendingRaw) counts from it, a file sent again from 0 too.
-        const key = `${file.agent}\n${file.path}`;
         held.set(key, { agent: file.agent, path: file.path, tail: "", ...held.get(key), size: start });
         report.frames++;
         report.raw += raw;
@@ -444,13 +505,17 @@ async function run(flags: Record<string, string>) {
   const started = Date.now();
   const say = (line: string) => process.stdout.write(`${line}\n`);
   const remote = own ? remoteOfFile(file) : remoteAt(file);
+  const place = `${file}\n${machine}`;
+  const wholes = readWholes(place);
   let report: Report;
   try {
-    report = await importAll(remote, local, { machine, ...(flags.since && { since: sinceOf(flags.since) }), say });
+    report = await importAll(remote, local, { machine, ...(flags.since && { since: sinceOf(flags.since) }), say, wholes });
   } catch (error) {
+    keepWholes(place, wholes);
     if (error instanceof SignedOut || error instanceof FileSignedOut) die(signInFirst(again));
     die(`Import stopped (run it again to resume): ${error instanceof Error ? error.message : String(error)}`);
   }
+  keepWholes(place, wholes);
   const { stored, blobs } = await remote.held(machine);
   say(
     `${report.sessions} sessions, ${report.files} files on ${machine}: ${report.changed} had new bytes, ${mb(report.raw)} raw sent as ${mb(report.sent)} in ${report.frames} frames, ${Math.round((Date.now() - started) / 1000)} s.` +

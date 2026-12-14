@@ -1,6 +1,6 @@
-// Mail's vault: what this file keeps that must not be readable at rest (the Google client's secret, the OAuth tokens,
-// the mail it cached on a cloud host) sealed with AES-256-GCM. The key is derived (HKDF-SHA-256) from the app's own
-// secret MAIL_VAULT_KEY (set with `appos secrets`, never in the bundle) and this file's id, so a sealed value opens
+// Mail's vault: what this file keeps that must not be readable at rest (the person's Google client secret, the OAuth
+// tokens, the mail it cached) sealed with AES-256-GCM. The key is derived (HKDF-SHA-256) from the app's own
+// secret MAIL_VAULT_KEY (its publisher's, `appos secrets`, never in the bundle) and this file's id, so a sealed value opens
 // only in the file that sealed it. No key, no vault: Mail then keeps nothing secret here and says so.
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -15,7 +15,7 @@ const unb64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(
 export class Vault {
   private constructor(private readonly key: CryptoKey) {}
 
-  /** The vault for this file, or undefined when the app has no MAIL_VAULT_KEY on this host. */
+  /** The vault for this file, or undefined when the app's publisher set no MAIL_VAULT_KEY. */
   static async open(secret: unknown, fileId: string): Promise<Vault | undefined> {
     if (typeof secret !== "string" || secret.length < 32) return undefined;
     const base = await crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, ["deriveKey"]);

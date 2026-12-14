@@ -60,7 +60,8 @@ What it proves: the code on that origin is `did`'s. What it doesn't say: which p
 ## Sign in without a popup (the fallback)
 
 1. "Sign in by redirect": the app keeps a PKCE secret, and asks the host to take the tab to the developer's
-   `/start` with the challenge. The host adds where to come back to.
+   `/start` with the challenge. The host adds where to come back to. In appOS that is `appos.signInRedirect(url)`
+   (experimental), from the person's tap, offered when the proxy answers `blocked` (the browser blocked its popup).
 2. `/start` is a page on the developer's site, top-level, naming the app: "Continue to Dummy IdP" is the person's one
    real click there, so browsers don't take the site for a bounce tracker.
 3. The IdP signs the person in and sends the code to the developer's `/back`, which keeps it in its own cookie
@@ -94,7 +95,8 @@ what the app's code asks for. A host can refuse or break sign-in. It can't act a
 - The proxy is one fixed appOS origin, `https://appos-auth.apps.auiusercontent.com/__appos/auth.html` (a hyphen, so
   it's never an app's origin; `http://appos-auth.localhost:10032/__appos/auth.html` on the local sandbox). Here it's
   localhost:4101. It takes `label` beside the proof (the button's words, "Connect Google"), and names the provider's
-  host under it. apps/gcal signs in through it, with examples/calendar.
+  host under it. apps/gcal signs in through it, with examples/calendar, and so does apps/mail on nomOS, whose sign-in
+  pages are nomOS's (its `apps/web/server/appos-signin.ts`, at its Google client's one redirect address).
 - `SANDBOXES` in `src/config.ts` lists the sandbox origins a verifier accepts as apps': the hosted one and the local
   one. A developer's server checks the proof with `provesOrigin`, or the same two hashes in any language.
 - The developer's site and its provider are on their own https domains, with their own OAuth client.

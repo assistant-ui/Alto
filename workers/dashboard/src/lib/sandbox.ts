@@ -96,6 +96,21 @@ function mayAct(appId: string, now = Date.now()): boolean {
 }
 
 const NEEDS_GESTURE = "Settings opens only from the person's click or key press in the app, within a few seconds of it.";
+const NEEDS_REDIRECT_GESTURE = "A sign-in takes the tab only from the person's click or key press in the app, within a few seconds of it.";
+
+/** A page appos.signInRedirect may take the tab to: https (http on a loopback host), with no credentials or fragment, off appOS's own origin. */
+function signInPage(raw: unknown): URL | undefined {
+  if (typeof raw !== "string" || raw.length > 8192) return undefined;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (url.username || url.password || url.hash || url.origin === location.origin) return undefined;
+  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  return url.protocol === "https:" || (url.protocol === "http:" && loopback) ? url : undefined;
+}
 const NEEDS_SHARE_GESTURE = "The Share sheet opens only from the person's click or key press in the app, within a few seconds of it.";
 
 /**
@@ -417,6 +432,7 @@ async function eraseOrigin(app: Pick<InstalledApp, "id" | "key" | "runsOn" | "re
   // app it names (workers/sandbox/src/boot.ts).
   const { url } = await bootTarget(app);
   // Its companion origin may take 10 s (workers/sandbox/src/companion.ts), a database held open 5 s more.
+  // Its error keeps the frame's code ("no-sandbox": no answer in time; else the sandbox's refusal), for the remove's report.
   await hiddenBootFrame(url, (post) => post({ type: "appos:erase", id: app.bundleId }), ["appos:erased"], { timeoutMs: 30_000 }).done;
 }
 
@@ -1227,6 +1243,30 @@ export function launch(
             (key) => post({ type: "appos:keep-key-ask:reply", id, key }),
             () => post({ type: "appos:keep-key-ask:reply", id, error: "unavailable", message: "This device's storage can't keep it." }),
           );
+        break;
+      }
+      case "appos:sign-in-redirect": {
+        // appos.signInRedirect(url): the sign-in without a popup (examples/sign-in, "Sign in without a popup"). The whole
+        // tab goes to the app's sign-in page, from the person's tap in the app only, with `return` (where it is now) for
+        // that site to send them back to; the app's page opens again there.
+        const msg = event.data as { id?: unknown; url?: unknown };
+        const id = typeof msg.id === "string" ? msg.id : "";
+        if (!clickedIn(iframe)) {
+          post({ type: "appos:sign-in-redirect:reply", id, error: "needs-user-gesture", message: NEEDS_REDIRECT_GESTURE });
+          break;
+        }
+        if (!mayAct(app.id)) {
+          post({ type: "appos:sign-in-redirect:reply", id, error: "rate-limited", message: RATE_LIMITED });
+          break;
+        }
+        const url = signInPage(msg.url);
+        if (!url) {
+          post({ type: "appos:sign-in-redirect:reply", id, error: "bad-request", message: "A sign-in page is https, off appOS's own origin." });
+          break;
+        }
+        url.searchParams.set("return", location.href);
+        post({ type: "appos:sign-in-redirect:reply", id });
+        location.assign(url.href);
         break;
       }
       case "appos:open-settings": {

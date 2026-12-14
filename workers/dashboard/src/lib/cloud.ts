@@ -437,9 +437,9 @@ export function dropCloudTreeCache(): void {
 
 /**
  * The signed-in person's cloud LiveWorkers of every app, each with its app (src: its newest build here), its name
- * and folder, and their folders.
+ * and folder, and their folders. Throws when it can't be read (ownCloudTree's empty tree is no answer to a lookup).
  */
-async function cloudTree(user: string): Promise<CloudTree> {
+export async function cloudTree(user: string): Promise<CloudTree> {
   const copy = (t: CloudTree): CloudTree => ({ files: t.files.slice(), folders: t.folders.slice(), trash: t.trash.slice() });
   if (cachedCloudTree?.user === user && Date.now() - cachedCloudTree.at < CLOUD_TREE_TTL_MS) return copy(cachedCloudTree);
   if (pendingCloudTree?.user === user) return copy(await pendingCloudTree.promise);
@@ -459,7 +459,8 @@ async function cloudTree(user: string): Promise<CloudTree> {
 }
 
 /**
- * The signed-in person's cloud tree, or an empty one (signed out, or when it can't be read just now), with each file's
+ * The signed-in person's cloud tree, or an empty one (signed out, or when it can't be read just now: a lookup that must
+ * tell "not there" from "not reached" reads cloudTree instead), with each file's
  * name, folder and address there by id, and its folders as a host's.
  */
 export async function ownCloudTree(): Promise<{

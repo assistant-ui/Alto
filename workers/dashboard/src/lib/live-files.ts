@@ -228,13 +228,15 @@ const localIds = (files: LiveFile[]) => files.filter((f) => f.kind === "local").
 export async function removeAppWithFiles(appId: string, erase: Eraser, confirmed?: string[]): Promise<void> {
   const app = (await listApps()).find((a) => a.id === appId);
   if (confirmed && localIds(await liveFilesOf(appId)).join("\n") !== [...confirmed].sort().join("\n")) {
-    throw new Error(`${app?.name ?? "The app"}'s files on this device changed since you were asked. Nothing was removed; remove it again to see what goes.`);
+    throw Object.assign(new Error(`${app?.name ?? "The app"}'s files on this device changed since you were asked. Nothing was removed; remove it again to see what goes.`), { code: "files-changed" });
   }
   // Its data first, once: if that fails, nothing is gone. Then its files' rows, and the note of removed files that
   // only the app itself would have read.
   if (app) {
     await erase(app).catch((e: unknown) => {
-      throw new Error(`Couldn't delete ${app.name}'s data on this device, so it wasn't removed: ${e instanceof Error ? e.message : String(e)}`);
+      // The erase's code goes with it (sandbox.ts eraseOrigin): a timeout or the sandbox's refusal.
+      const code = (e as { code?: unknown } | null)?.code;
+      throw Object.assign(new Error(`Couldn't delete ${app.name}'s data on this device, so it wasn't removed: ${e instanceof Error ? e.message : String(e)}`, { cause: e }), { code: typeof code === "string" ? code : "erase" });
     });
   }
   const ids = (await liveFilesOf(appId)).map((g) => g.id);

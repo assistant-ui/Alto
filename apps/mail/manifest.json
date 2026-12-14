@@ -1,7 +1,7 @@
 {
   "name": "Mail",
   "short_name": "Mail",
-  "description": "Your mail, read-only: inbox, threads, search and labels across your accounts. On nomOS it reads the mail nomOS already syncs; elsewhere it uses your own Google OAuth client.",
+  "description": "Your Gmail, read-only: inbox, threads, search and labels. You sign in to Google once in Mail; your mail goes from Google to your file and nowhere else.",
   "start_url": "/",
   "display": "standalone",
   "icons": [

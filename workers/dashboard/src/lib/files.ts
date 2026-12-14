@@ -203,7 +203,7 @@ const bundlePath = (url: string) => /(\.swbn|\/bundles\/[^/]+\/[0-9a-f]{128})$/i
  * Gets the app a host named for one of its files: the build the host keeps, its bundle, or the newest build its update
  * feed lists. Read by range where it is served (src/lib/hosted.ts), so nothing is downloaded; else installed whole.
  */
-async function installRef(ref: AppRef): Promise<AppSummary> {
+export async function installRef(ref: AppRef): Promise<AppSummary> {
   // Only the app the host named: its file runs under that DID.
   if (ref.bundle && servedFrom(ref.bundle)) return installFrom(ref.bundle, { did: ref.did });
   const src = ref.src;

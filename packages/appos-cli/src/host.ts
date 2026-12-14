@@ -10,6 +10,10 @@
  *                               a new file of the app (files:create): an app the host keeps, by its DID or name, or an
  *                               app's signed bundle (a .swbn URL, an install link, or a file), which goes to the host
  *                               first, so a file can be made of an app the host has never run
+ *   appos host push <host> <bundle>
+ *                               a newer build of an app (files:create, the same POST bundles `new` sends first): a signed
+ *                               bundle the host checks as the shell's upload and keeps, making no file; the app's files
+ *                               there move to it when appOS opens them
  *   appos host logout <host>    ends the sign-in on the host and forgets it here
  *   appos hosts                 the hosts this machine has a host sign-in for
  *
@@ -158,6 +162,9 @@ export const HOST_HELP = `  appos host login <host>         Sign this machine's 
                                   A new file of the app on the host, and its link in appOS. <app> is one the host keeps
                                   (its DID or name), or the app's signed bundle (a .swbn URL, an install link or a
                                   file), which goes to the host first.
+  appos host push <host> <bundle> [--json]
+                                  Send a newer build of an app to the host (a .swbn URL, an install link or a file),
+                                  making no file: its files there move to it when appOS opens them.
   appos host logout <host>        End the host sign-in there and forget it here.
   appos hosts                     The hosts this machine has a host sign-in for.`;
 
@@ -203,6 +210,14 @@ export async function hostCommand(command: "host" | "hosts", argv: string[], io:
       const className = flag(parsed, "class");
       const made = await newFile(host, args[1], { ...(className && { className }) });
       io.out(json ? JSON.stringify(made) : `Made ${made.id} on ${host}${made.home ? ", its home file there" : ""}. Open it: ${made.link}`);
+      return 0;
+    }
+    case "push": {
+      const host = hostOrigin(args[0]);
+      const source = args[1] ? bundleSource(args[1]) : undefined;
+      if (!source) throw new Usage("Usage: appos host push <host> <bundle>: the app's signed bundle (a .swbn URL, an install link or a file).");
+      const kept = (await call(host, "POST", "/bundles", (await readBundle(source)) as BodyInit, { "content-type": "application/webbundle" })) as { did: string; hash: string };
+      io.out(json ? JSON.stringify(kept) : `${host} keeps ${kept.did}'s build ${kept.hash.slice(0, 12)}.`);
       return 0;
     }
     default:

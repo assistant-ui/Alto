@@ -8,6 +8,9 @@
   changes in an app's code: a restore rewinds the LiveWorker's whole storage (SQL and KV), ends its running instance
   and closes its sockets, so pages reconnect and read the data as it was. Blobs (`env.appos.blobs`) and schedules stay
   as they are. Restored to before an update, the LiveWorker's `onUpgrade` runs again on that data.
+- `appos.signInRedirect(url)` (experimental): sign in without a popup. When appOS's auth proxy says the browser blocked
+  the sign-in window (`blocked`, new), the app's tap takes the whole tab to its sign-in page, with `return` added for
+  the way back; the app opens again there and finishes from a frame of that site (examples/sign-in).
 - `appos.onLiveFileRemoved`: the shell keeps the removed files' ids until the callback's promise resolves, so a launch
   closed before its deletes ran (or a callback that rejects) gets the same ids again next launch. Up to 5000 wait, not 200.
 - `appos.files.delete(key, { expect })` (the Files app only): `expect` is what the caller showed the person, `"trash"`,

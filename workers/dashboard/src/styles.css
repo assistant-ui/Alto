@@ -1375,7 +1375,8 @@ input.sharing-manual {
   overflow-wrap: anywhere;
 }
 
-.app-message[role="alert"] p {
+.app-message[role="alert"] p,
+.app-message p[role="alert"] {
   color: var(--danger);
 }
 

@@ -90,7 +90,8 @@ function useNow(on: boolean): number {
 
 /** A run's status; a running one says how long it has run, to the second. */
 function Status({ run }: { run: Run }) {
-  const s = STATUS[run.status];
+  // A copy that stopped partway is no finished run here: it says so until a copy finishes it.
+  const s = run.copying ? { ...STATUS.queued, label: "Copy unfinished" } : STATUS[run.status];
   const now = useNow(run.status === "running");
   return (
     <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-meta font-medium", s.pill)}>
@@ -385,7 +386,7 @@ function Runs({ client, runs }: { client: Client; runs: Run[] }) {
                 <span>{makerOf(run)}</span>
                 {run.craft?.target && <span>{hostOf(run.craft.target)}</span>}
                 {run.model && <span>{run.model}</span>}
-                {run.status === "done" || run.status === "failed" ? <span>{`${plural(run.files, "file")}, ${plural(run.lines, "line")}`}</span> : null}
+                {(run.status === "done" || run.status === "failed") && !run.copying ? <span>{`${plural(run.files, "file")}, ${plural(run.lines, "line")}`}</span> : null}
                 <span>{ago(run.created)}</span>
               </span>
             </a>
@@ -434,7 +435,8 @@ function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorke
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const made = run.from === undefined && !run.craft ? conversionOf(run, runs) : run;
-  if (run.status !== "done") return null;
+  // A copy still arriving (Copy unfinished), or whose app run is, has nothing to play yet.
+  if (run.status !== "done" || run.copying || made?.copying) return null;
   const act = (work: () => Promise<unknown>) => {
     setBusy(true);
     setProblem(undefined);

@@ -104,14 +104,15 @@ export async function startHosts(): Promise<void> {
 /**
  * Starts adding an account on a host, from what the user typed (an address,
  * or you@host): reads the host's sign-in metadata, then off to its
- * authorization endpoint. Throws with a message for the accounts page.
+ * authorization endpoint. Throws with a message for the accounts page. `then`: the page to go back to once it's added
+ * (a file's link on that host, src/pages/LiveWorkerOpen.tsx).
  */
-export async function addHost(raw: string): Promise<void> {
+export async function addHost(raw: string, then?: string): Promise<void> {
   const typed = parseHostInput(raw);
   if (!typed) throw new Error("Type the host's address, like home.example.com (https; http only on localhost or 127.0.0.1).");
   const signIn = await discoverHost(typed.origin);
   const { verifier, challenge, state } = await newAuthorization();
-  sessionStorage.setItem(PENDING, JSON.stringify({ url: typed.origin, verifier, state, iss: signIn.iss }));
+  sessionStorage.setItem(PENDING, JSON.stringify({ url: typed.origin, verifier, state, iss: signIn.iss, ...(then && { then }) }));
   location.assign(authorizeUrl(signIn, { clientId: clientId(), redirectUri: redirectUri(), challenge, state, loginHint: typed.loginHint }));
 }
 
@@ -121,13 +122,13 @@ export async function addHost(raw: string): Promise<void> {
  * replaces it. Undefined when the page wasn't opened by a host; throws with
  * a message when it went wrong.
  */
-export async function finishAddHost(search: string): Promise<SavedHost | undefined> {
+export async function finishAddHost(search: string): Promise<{ host: SavedHost; then?: string } | undefined> {
   const q = new URLSearchParams(search);
   if (!q.has("state") || (!q.has("code") && !q.has("error"))) return undefined;
   history.replaceState(history.state, "", location.pathname);
   const raw = sessionStorage.getItem(PENDING);
   sessionStorage.removeItem(PENDING);
-  const pending = raw ? (JSON.parse(raw) as { url: string; verifier: string; state: string; iss?: boolean }) : undefined;
+  const pending = raw ? (JSON.parse(raw) as { url: string; verifier: string; state: string; iss?: boolean; then?: string }) : undefined;
   if (!pending || pending.state !== q.get("state")) throw new Error("That answer from the host doesn't match a request from here. Add the account again.");
   // RFC 9207: the host says who answered; another host's answer is refused, and so is none from a host that names itself.
   const iss = q.get("iss");
@@ -141,7 +142,8 @@ export async function finishAddHost(search: string): Promise<SavedHost | undefin
   const old = saved.hosts.find((h) => h.id === host.id);
   await save({ ...saved, hosts: [...saved.hosts.filter((h) => h.id !== host.id), host] });
   if (old) await revokeHostToken(old.url, old.token, old.key).catch(() => {});
-  return host;
+  // Only a page of this shell's own: a file's link.
+  return { host, ...(typeof pending.then === "string" && pending.then.startsWith("/apps/") && { then: pending.then }) };
 }
 
 /** Signs out of a host: forgets it here and revokes its token there. If it was the default, the cloud is. */

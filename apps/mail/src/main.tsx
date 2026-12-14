@@ -1,6 +1,7 @@
 // Mail's page: your mail, read-only. Folders and labels, a list, a search, and the message you open with its thread.
-// Everything comes through this app's LiveWorker (backend/src/index.ts), which reads the host's mail (nomOS) or your
-// own Gmail through your own Google OAuth client; this page never sees a sign-in. Nothing here sends, archives, labels
+// Everything comes through this app's LiveWorker (backend/src/index.ts), which reads your Gmail through its publisher's
+// Google OAuth client or your own; this page never sees a token. With the publisher's client, Sign in with Google is
+// appOS's federation sign-in (GoogleSignIn below): no address to copy. Nothing here sends, archives, labels
 // or marks mail read. What was shown is kept on this device too (kept.ts), so it opens offline.
 // Drawn with appos-ui, as nomOS and the Board are.
 import "./styles.css";
@@ -9,6 +10,7 @@ import { Button, Input } from "appos-ui";
 import { ago } from "appos-ui/ago";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
+import { AUTH_PROXY_URL, LOCAL_AUTH_PROXY_URL } from "../../../workers/sandbox/src/config";
 import type { GoogleStatus, Kept, MailFolder, MailList, MailMessage, MailSummary, Status } from "../backend/src/index";
 import { keptClear, keptGet, keptPut } from "./kept";
 import { safeMailHtml } from "./safe-html";
@@ -290,7 +292,7 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
             </div>
           )}
           <p className="px-gutter py-3 text-meta text-muted-foreground">
-            {status.source === "host" ? "Your accounts on this host, read-only." : `${status.google?.account ?? "Gmail"}, read-only.`}
+            {`${status.google?.account ?? "Gmail"}, read-only.`}
           </p>
         </section>
         {open ? <Reader worker={worker} id={open} onOpen={setOpen} onBack={() => setOpen(undefined)} /> : <div className="hidden flex-1 items-center justify-center text-muted-foreground md:flex">Pick a message.</div>}
@@ -299,7 +301,195 @@ function Mailbox({ worker, status, onSettings }: { worker: LiveWorker; status: S
   );
 }
 
-// ---- Accounts: the host's, or your own Google OAuth client
+// ---- Accounts: Gmail, through the publisher's Google OAuth client or your own
+
+/** appOS's auth proxy: the local sandbox's for a copy on the local one. */
+const AUTH_PROXY = location.hostname.endsWith(".localhost") ? LOCAL_AUTH_PROXY_URL : AUTH_PROXY_URL;
+const PROXY_ORIGIN = new URL(AUTH_PROXY).origin;
+/** Set while the tab is away at the publisher's sign-in page (a sign-in by redirect): on return, claim the code. */
+const REDIRECTED = "mail:signin-redirect";
+const stored = {
+  get: () => {
+    try {
+      return localStorage.getItem(REDIRECTED);
+    } catch {
+      return null;
+    }
+  },
+  set: (v: string | null) => {
+    try {
+      if (v === null) localStorage.removeItem(REDIRECTED);
+      else localStorage.setItem(REDIRECTED, v);
+    } catch {
+      // Without storage the redirect's return can't be told apart: the person signs in again.
+    }
+  },
+};
+
+type Proof = { did: string; chain: string };
+const proofOf = () =>
+  fetch("/__appos/proof")
+    .then((r) => (r.ok ? (r.json() as Promise<Proof>) : undefined))
+    .catch(() => undefined);
+
+/**
+ * Sign in with Google through the publisher's sign-in page (`redirect`, GoogleStatus.handBack), appOS's federation
+ * sign-in (appOS examples/sign-in):
+ *   - The popup: this page frames appOS's auth proxy with its origin proof. The proxy's button opens the publisher's
+ *     page as a popup, which goes to Google; the code comes back through the proxy to this page only, and the file
+ *     redeems it (googleFinish) with its PKCE secret and the client secret.
+ *   - When the browser blocks the popup: the tab goes to the publisher's page and back (appos.signInRedirect). The
+ *     code waits in that site's cookie; this page frames its claim page, which checks the proof and, on a tap (no tap
+ *     once granted), hands the code to this origin for this sign-in's PKCE secret.
+ */
+function GoogleSignIn({ worker, redirect, onChange }: { worker: LiveWorker; redirect: string; onChange: () => void }) {
+  const [round, setRound] = useState(0);
+  const [returning, setReturning] = useState(() => stored.get() !== null);
+  const again = () => {
+    stored.set(null);
+    setReturning(false);
+    setRound((r) => r + 1);
+  };
+  return returning ? <ClaimFrame key={round} worker={worker} redirect={redirect} onChange={onChange} onAgain={again} /> : <PopupSignIn key={round} worker={worker} redirect={redirect} onChange={onChange} onAgain={again} />;
+}
+
+type SignInProps = { worker: LiveWorker; redirect: string; onChange: () => void; onAgain: () => void };
+
+function PopupSignIn({ worker, redirect, onChange, onAgain }: SignInProps) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [note, setNote] = useState<string>();
+  const [blocked, setBlocked] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const f = frame.current!;
+    let port: MessagePort | undefined;
+    let live = true;
+    const connect = async () => {
+      const proof = await proofOf();
+      if (!live) return;
+      if (!proof) return setNote("This copy of Mail can't sign in: it isn't on an origin appOS can vouch for.");
+      let authorize: string;
+      try {
+        authorize = (await worker.call<{ url: string }>("googleStart")).url;
+      } catch (e) {
+        return live && setNote(errorText(e));
+      }
+      if (!live) return;
+      const q = (p: Record<string, string>) => `${redirect}?${new URLSearchParams(p)}`;
+      const channel = new MessageChannel();
+      port = channel.port1;
+      port.onmessage = async (e) => {
+        const d = e.data as { type?: string; result?: { code?: string; state?: string }; reason?: string };
+        if (d.type === "signed-in") {
+          setNote("Signing in…");
+          try {
+            await worker.call("googleFinish", { code: d.result?.code, state: d.result?.state });
+            onChange();
+          } catch (err) {
+            setNote(errorText(err));
+            setFailed(true);
+          }
+        } else if (d.type === "rejected") {
+          setNote("Not signed in: the sign-in was cancelled.");
+          setFailed(true);
+        } else if (d.type === "refused") setNote(`appOS's sign-in refused this copy: ${d.reason}`);
+        else if (d.type === "blocked") setBlocked(q({ appos: "start", did: proof.did, authorize }));
+      };
+      // To the proxy's origin only: it checks the proof against this frame's origin before it speaks for the app.
+      f.contentWindow?.postMessage({ type: "appos-auth:connect", ...proof, provider: q({ appos: "signin", authorize }), label: "Sign in with Google" }, PROXY_ORIGIN, [channel.port2]);
+    };
+    f.addEventListener("load", () => void connect(), { once: true });
+    f.src = AUTH_PROXY;
+    return () => {
+      live = false;
+      port?.close();
+    };
+  }, [worker, redirect, onChange]);
+  return (
+    <div className="flex flex-col gap-2 pt-2">
+      <iframe ref={frame} title="Sign in with Google" className="block h-12 w-full border-0" />
+      {blocked && (
+        <p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              stored.set(String(Date.now()));
+              appos.signInRedirect(blocked).catch((e) => {
+                stored.set(null);
+                setNote(errorText(e));
+              });
+            }}
+          >
+            Sign in in this tab instead
+          </Button>
+        </p>
+      )}
+      {note && <p className="text-meta text-muted-foreground">{note}</p>}
+      {failed && (
+        <Button variant="ghost" size="sm" className="self-start" onClick={onAgain}>
+          Try again
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function ClaimFrame({ worker, redirect, onChange, onAgain }: SignInProps) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [note, setNote] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const site = new URL(redirect).origin;
+  useEffect(() => {
+    const f = frame.current!;
+    let sent = false;
+    const fail = (text: string) => {
+      stored.set(null);
+      setNote(text);
+      setFailed(true);
+    };
+    const onMessage = async (e: MessageEvent) => {
+      if (e.source !== f.contentWindow || e.origin !== site) return;
+      const d = e.data as { type?: string; result?: { code?: string; state?: string }; reason?: string };
+      if (d?.type === "appos-claim:ready" && !sent) {
+        sent = true;
+        const proof = await proofOf();
+        if (!proof) return fail("This copy of Mail can't sign in: it isn't on an origin appOS can vouch for.");
+        let verifier: string;
+        try {
+          verifier = (await worker.call<{ verifier: string }>("googleClaimSecret")).verifier;
+        } catch (err) {
+          return fail(errorText(err));
+        }
+        // The secret goes to the publisher's origin only.
+        f.contentWindow?.postMessage({ type: "appos-claim", ...proof, verifier }, site);
+      } else if (d?.type === "appos-claim:result") {
+        setNote("Signing in…");
+        try {
+          await worker.call("googleFinish", { code: d.result?.code, state: d.result?.state });
+          stored.set(null);
+          onChange();
+        } catch (err) {
+          fail(errorText(err));
+        }
+      } else if (d?.type === "appos-claim:failed") fail(d.reason ?? "The sign-in didn't finish.");
+    };
+    addEventListener("message", onMessage);
+    f.src = `${redirect}?appos=claim`;
+    return () => removeEventListener("message", onMessage);
+  }, [worker, redirect, site, onChange]);
+  return (
+    <div className="flex flex-col gap-2 pt-2">
+      <iframe ref={frame} title="Finish signing in" className="block h-12 w-full border-0" />
+      {note && <p className="text-meta text-muted-foreground">{note}</p>}
+      {failed && (
+        <Button variant="ghost" size="sm" className="self-start" onClick={onAgain}>
+          Start again
+        </Button>
+      )}
+    </div>
+  );
+}
 
 function GoogleSetup({ worker, google, onChange }: { worker: LiveWorker; google?: GoogleStatus; onChange: () => void }) {
   const [id, setId] = useState("");
@@ -313,11 +503,15 @@ function GoogleSetup({ worker, google, onChange }: { worker: LiveWorker; google?
       (e) => setProblem(errorText(e)),
     );
 
-  if (google?.noVault) return <p className="py-3">This host keeps no secrets for Mail, so it can't hold a Google sign-in here. Open Mail on a host that has mail (nomOS) or one that keeps app secrets (appOS Cloud).</p>;
+  if (google?.noVault) return <p className="py-3">This copy of Mail has no vault key from its publisher, so it can't keep a Google sign-in here.</p>;
+  const publisher = !!google?.client?.publisher;
+  const redirect = google?.redirectUri ?? "http://127.0.0.1";
   if (google?.account)
     return (
       <div className="flex items-center gap-2 py-3">
-        <p className="flex-1">Reading {google.account} (Gmail, read-only), with your own OAuth client.</p>
+        <p className="flex-1">
+          Reading {google.account} (Gmail, read-only){publisher ? "" : ", with your own OAuth client"}.
+        </p>
         <Button variant="ghost" size="sm" onClick={() => run(() => worker.call("googleDisconnect").then(() => keptClear()).then(onChange))}>
           Disconnect
         </Button>
@@ -325,40 +519,50 @@ function GoogleSetup({ worker, google, onChange }: { worker: LiveWorker; google?
     );
   return (
     <div className="space-y-4 py-3">
-      <section>
-        <h3 className="font-medium">1. Your own Google OAuth client</h3>
-        <p className="text-meta text-muted-foreground">
-          Mail reads Gmail with an OAuth client from your own Google Cloud project, so your mail goes from Google to this file and nowhere else. In Google Cloud: turn on the Gmail API, set up the consent screen
-          (External, Testing, yourself as a test user), then Credentials → Create OAuth client ID → Desktop app. Mail asks only for gmail.readonly. The secret is kept sealed in this file.
-        </p>
-        {google?.client ? (
-          <p className="pt-2 text-meta">
-            Client {google.client.id.slice(0, 18)}… is set.{" "}
-            <button type="button" className="underline underline-offset-2" onClick={() => run(() => worker.call("googleDisconnect").then(onChange))}>
-              Use another
-            </button>
-          </p>
-        ) : (
-          <form
-            className="flex flex-col gap-2 pt-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(() => worker.call("googleClient", id, secret).then(onChange));
-            }}
-          >
-            <Input aria-label="Client ID" placeholder="Client ID (…apps.googleusercontent.com)" value={id} onChange={(e) => setId(e.target.value)} />
-            <Input aria-label="Client secret" placeholder="Client secret" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
-            <Button type="submit" variant="secondary" disabled={!id.trim() || !secret.trim()}>
-              Save client
-            </Button>
-          </form>
-        )}
-      </section>
-      {google?.client && (
+      {!publisher && (
         <section>
-          <h3 className="font-medium">2. Sign in to Google</h3>
+          <h3 className="font-medium">1. Your own Google OAuth client</h3>
           <p className="text-meta text-muted-foreground">
-            Google sends you back to http://127.0.0.1 after you agree, and that page won't load: that's expected. Copy its whole address from the address bar and paste it here.
+            Mail reads Gmail with an OAuth client from your own Google Cloud project, so your mail goes from Google to this file and nowhere else. In Google Cloud: turn on the Gmail API, set up the consent screen
+            (External, Testing, yourself as a test user), then Credentials → Create OAuth client ID → Desktop app. Mail asks only for gmail.readonly. The secret is kept sealed in this file.
+          </p>
+          {google?.client ? (
+            <p className="pt-2 text-meta">
+              Client {google.client.id.slice(0, 18)}… is set.{" "}
+              <button type="button" className="underline underline-offset-2" onClick={() => run(() => worker.call("googleDisconnect").then(onChange))}>
+                Use another
+              </button>
+            </p>
+          ) : (
+            <form
+              className="flex flex-col gap-2 pt-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                run(() => worker.call("googleClient", id, secret).then(onChange));
+              }}
+            >
+              <Input aria-label="Client ID" placeholder="Client ID (…apps.googleusercontent.com)" value={id} onChange={(e) => setId(e.target.value)} />
+              <Input aria-label="Client secret" placeholder="Client secret" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
+              <Button type="submit" variant="secondary" disabled={!id.trim() || !secret.trim()}>
+                Save client
+              </Button>
+            </form>
+          )}
+        </section>
+      )}
+      {google?.client && google.handBack && (
+        <section>
+          <h3 className="font-medium">Sign in to Google</h3>
+          <p className="text-meta text-muted-foreground">Mail asks only to read your Gmail. Google's sign-in opens in a window, and you come back here signed in.</p>
+          <GoogleSignIn worker={worker} redirect={redirect} onChange={onChange} />
+        </section>
+      )}
+      {google?.client && !google.handBack && (
+        <section>
+          <h3 className="font-medium">{publisher ? "Sign in to Google" : "2. Sign in to Google"}</h3>
+          <p className="text-meta text-muted-foreground">
+            A Desktop client sends you back only to http://127.0.0.1, where nothing answers, so this one step is by hand: after you agree, that page won't load (that's
+            expected). Copy its whole address from the address bar and paste it here.
           </p>
           <div className="flex flex-col gap-2 pt-2">
             <Button
@@ -388,7 +592,7 @@ function GoogleSetup({ worker, google, onChange }: { worker: LiveWorker; google?
                 run(() => worker.call("googleFinish", address).then(onChange));
               }}
             >
-              <Input aria-label="The address Google sent you to" placeholder="http://127.0.0.1/?state=…&code=…" value={address} className="flex-1" onChange={(e) => setAddress(e.target.value)} />
+              <Input aria-label="The address Google sent you to" placeholder={`${redirect}?state=…&code=…`} value={address} className="flex-1" onChange={(e) => setAddress(e.target.value)} />
               <Button type="submit" disabled={!address.trim()}>
                 Connect
               </Button>
@@ -413,23 +617,8 @@ function Accounts({ worker, status, onChange, onDone }: { worker: LiveWorker; st
         )}
       </header>
       <main className="mx-auto max-w-2xl px-gutter py-4">
-        {status.source === "host" ? (
-          <>
-            <p>This host gives Mail the accounts it already reads, read-only. Nothing to set up here.</p>
-            <ul className="py-3">
-              {status.accounts?.map((a) => (
-                <li key={a.account} className="border-b py-2">
-                  {a.account} <span className="text-meta text-muted-foreground">{a.kind === "microsoft" ? "Outlook" : a.kind === "google" ? "Gmail" : a.kind}</span>
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : (
-          <>
-            <p>Mail reads your mail, read-only. It never sends, archives, labels or marks anything read.</p>
-            <GoogleSetup worker={worker} google={status.google} onChange={onChange} />
-          </>
-        )}
+        <p>Mail reads your mail, read-only. It never sends, archives, labels or marks anything read.</p>
+        <GoogleSetup worker={worker} google={status.google} onChange={onChange} />
       </main>
     </div>
   );

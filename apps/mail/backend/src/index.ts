@@ -1,23 +1,21 @@
 // Mail's LiveWorker (appos.actors.Mail): the person's home file, and the page's only door to their mail. Read-only:
 // nothing here sends, drafts, labels, archives, deletes or marks mail read.
 //
-// Where the mail comes from (types.ts MailSource), decided per file:
-//   - the host's own mail, when the host offers it (nomOS: every account it already syncs; host.ts), with no sign-in;
-//   - else the person's own Gmail through their own Google OAuth client (google.ts), whose secret and tokens are sealed
-//     in this file (vault.ts);
-//   - else none yet: the page asks for that client.
+// Where the mail comes from (types.ts MailSource): the person's Gmail, signed in from this file (google.ts), its tokens
+// sealed here (vault.ts). The same code on every host: the Google OAuth client is the publisher's when its server
+// secrets give one (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI), else the person's own, which the page
+// asks for. Until a sign-in, none: the page asks for it.
 //
 // The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): mail is shown to the person
 // in this app and goes nowhere else. status(), folders(), list(query, { limit }), message(id), and for Google
-// googleClient(id, secret), googleStart(), googleFinish(address), googleDisconnect().
+// googleClient(id, secret), googleStart(), googleFinish(address or { code, state }), googleClaimSecret(), googleDisconnect().
 //
-// Offline first: every list and message read is kept here (sealed when the host gives a vault), so the page still has
-// what was read when the source can't answer (the account signed out, Google or the host's mail down); the page keeps
+// Offline first: every list and message read is kept here (sealed when the publisher gives a vault key), so the page still has
+// what was read when the source can't answer (the account signed out, Google down, offline); the page keeps
 // its own copy for when this file can't be reached. Errors carry a code and a message with no mail in them; nothing
 // logs mail.
 import { DurableObject } from "cloudflare:workers";
-import { GoogleAccount, GoogleSource, type GoogleStatus } from "./google";
-import { HostSource, hostHasMail, type Host } from "./host";
+import { GoogleAccount, GoogleSource, publisherClient, type GoogleStatus } from "./google";
 import { MailError, type MailFolder, type MailList, type MailMessage, type MailSource } from "./types";
 import { Vault } from "./vault";
 
@@ -26,7 +24,7 @@ export type { GoogleStatus } from "./google";
 
 export interface Status {
   /** Where this file reads mail from now. */
-  source: "host" | "google" | "none";
+  source: "google" | "none";
   google?: GoogleStatus;
   accounts?: { account: string; kind: string; label?: string }[];
 }
@@ -35,7 +33,7 @@ export interface Status {
 export type Kept<T> = T & { at: number; stale?: string };
 
 type Caller = { role?: string; via?: string; web?: boolean; signed?: boolean };
-type Appos = { caller(): Caller | undefined; host?: Host; instance?: { className?: string; name?: string; owner?: string } };
+type Appos = { caller(): Caller | undefined; instance?: { className?: string; name?: string; owner?: string } };
 
 const MAX_LIMIT = 50;
 const KEEP_LISTS = 40;
@@ -50,7 +48,6 @@ export class Mail extends DurableObject {
     return sql;
   })();
   #vault: Promise<Vault | undefined> | undefined;
-  #hostMail: Promise<boolean> | undefined;
 
   get #appos(): Appos | undefined {
     return (this.env as { appos?: Appos }).appos;
@@ -76,13 +73,10 @@ export class Mail extends DurableObject {
       set: (name: string, value: string) => void this.#sql.exec(`INSERT INTO sealed (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value`, name, value),
       delete: (name: string) => void this.#sql.exec(`DELETE FROM sealed WHERE name = ?`, name),
     };
-    return new GoogleAccount(store, await this.#openVault());
+    return new GoogleAccount(store, await this.#openVault(), publisherClient(this.env as Record<string, unknown>));
   }
 
   async #source(): Promise<MailSource | undefined> {
-    const host = this.#appos?.host;
-    this.#hostMail ??= hostHasMail(host);
-    if (await this.#hostMail) return new HostSource(host!);
     const google = await this.#google();
     if (await google.connected()) return new GoogleSource(google);
     return undefined;
@@ -139,14 +133,14 @@ export class Mail extends DurableObject {
   async status(): Promise<Status> {
     this.#person();
     const source = await this.#source();
-    const google = source?.kind === "host" ? undefined : await (await this.#google()).status();
+    const google = await (await this.#google()).status();
     let accounts: Status["accounts"];
     try {
       accounts = source ? await source.accounts() : undefined;
     } catch {
       accounts = undefined;
     }
-    return { source: source?.kind ?? "none", ...(google && { google }), ...(accounts && { accounts }) };
+    return { source: source?.kind ?? "none", google, ...(accounts && { accounts }) };
   }
 
   async folders(): Promise<MailFolder[]> {
@@ -183,12 +177,18 @@ export class Mail extends DurableObject {
     return (await this.#google()).start();
   }
 
-  async googleFinish(address: unknown): Promise<{ account: string }> {
+  async googleFinish(input: unknown): Promise<{ account: string }> {
     this.#person();
-    return (await this.#google()).finish(address);
+    return (await this.#google()).finish(input);
   }
 
-  /** Signs Gmail out (revoked at Google), forgets the client, and drops every list and message kept from it. */
+  /** The sign-in's PKCE secret, which the page shows the publisher's claim frame (a sign-in by redirect). */
+  async googleClaimSecret(): Promise<{ verifier: string }> {
+    this.#person();
+    return (await this.#google()).claimSecret();
+  }
+
+  /** Signs Gmail out (revoked at Google), forgets the person's client, and drops every list and message kept from it. */
   async googleDisconnect(): Promise<GoogleStatus> {
     this.#person();
     const google = await this.#google();

@@ -1,7 +1,7 @@
 import { setFileAddress, tabAt } from "../lib/file-addresses";
 import { fileShellError, noLongerOpens, reportOpenRefusal } from "../lib/error-filing";
 import { errorMessage } from "../lib/error-reports";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
   getApp,
@@ -97,12 +97,23 @@ async function readPaneRecord(id: string): Promise<{
   });
 }
 
+const LiveWorkerOpen = lazy(() => import("./LiveWorkerOpen").then((m) => ({ default: m.LiveWorkerOpen })));
+
 /** The /apps/:id route: selects (or opens) that live file's tab. `id` is a
  * live file id; an app's first live file has the app's id, so links from before
- * live files still open. The app itself runs in AppHost, outside the routes. */
+ * live files still open. A LiveWorker id (a host's file, as `appos host new` prints its link) opens that file
+ * (LiveWorkerOpen). The app itself runs in AppHost, outside the routes. */
 export function AppRoute({ tab }: { tab?: string } = {}) {
   const params = useParams();
   const id = tab ?? params.id;
+  if (!tab && id && parseLiveWorkerId(id)) {
+    const rest = params["*"];
+    return <LiveWorkerOpen key={id} id={id} page={rest ? `/${rest}` : undefined} />;
+  }
+  return <TabRoute id={id} />;
+}
+
+function TabRoute({ id }: { id?: string }) {
   // Before the route paints: its tab shows in the same frame as its pane.
   useLayoutEffect(() => {
     if (!id) return;
@@ -654,12 +665,27 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
     };
   }, []);
   const [asking, setAsking] = useState<{ title: string; text: string; action: string; local: string[] }>();
-  const ask = () => removeAppConfirm(app).then(setAsking, (e: Error) => setFailed(e.message));
+  // Removing erases the app's origin in a hidden sandbox frame first, which can take many seconds (its companion
+  // origin alone may take 10): the button says so meanwhile, or a closed dialog over an unchanged page reads as a
+  // Remove that did nothing.
+  const [removing, setRemoving] = useState(false);
+  const ask = () => removeAppConfirm(app).then(setAsking, (e: unknown) => setFailed(shownError(e)));
   const remove = async () => {
     const local = asking?.local;
     setAsking(undefined);
     setFailed(undefined);
-    await removeAppWithFiles(app.id, eraseAppData, local).catch((e: Error) => setFailed(e.message));
+    setRemoving(true);
+    const started = performance.now();
+    const seconds = () => Math.round((performance.now() - started) / 1000);
+    try {
+      await removeAppWithFiles(app.id, eraseAppData, local);
+      if (seconds() >= 5) fileShellError("remove-slow", `Removing an app that can no longer open took ${seconds()} s`);
+    } catch (e) {
+      setFailed(shownError(e));
+      fileShellError("remove-failed", `Removing an app that can no longer open failed (${removeFailure(e)}) after ${seconds()} s`);
+    } finally {
+      setRemoving(false);
+    }
   };
   return (
     <div className="app-message" role="status" data-no-longer-opens>
@@ -667,13 +693,28 @@ function NoLongerOpens({ app, detail }: { app: InstalledApp; detail: string }) {
       <p>Its publisher retired it, or this copy can't be checked anymore. You can remove it from this device.</p>
       {dev && <p>{detail}</p>}
       {failed && <p role="alert">{failed}</p>}
-      <button className="danger" onClick={() => void ask()}>
-        Remove {app.name}
+      <button className="danger" disabled={removing} aria-busy={removing} onClick={() => void ask()}>
+        {removing ? `Removing ${app.name}…` : `Remove ${app.name}`}
       </button>
       {asking && <ConfirmDialog title={asking.title} text={asking.text} action={asking.action} onClose={() => setAsking(undefined)} onConfirm={() => void remove()} />}
     </div>
   );
 }
+
+/**
+ * Why a remove failed, in the report's fixed words: "timeout" (the sandbox frame didn't answer in 30 s), "refused/<code>"
+ * (the sandbox answered with an error; codes are its own fixed strings), "files-changed", "erase" (the erase failed
+ * in the shell, before or after the frame), or "other".
+ */
+function removeFailure(e: unknown): string {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (code === "no-sandbox") return "timeout";
+  if (code === "files-changed" || code === "erase") return code;
+  return typeof code === "string" && /^[a-z][a-z-]{0,39}$/.test(code) ? `refused/${code}` : "other";
+}
+
+/** What a failed remove says: its error's words, or a sentence when it threw something else. */
+const shownError = (e: unknown) => (e instanceof Error && e.message ? e.message : "Couldn't remove it. Try again.");
 
 /**
  * Puts the app's page `path` in the URL in place of what's there (no history entry: the app's own move made one), while

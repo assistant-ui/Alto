@@ -1,9 +1,7 @@
-// What Mail reads, whatever it reads it from: one small interface, MailSource, with two sources today.
+// What Mail reads, whatever it reads it from: one small interface, MailSource, with one source today.
 //
-//   host.ts    the host's own mail (env.appos.host.call("mail.*")): nomOS offers it, every account it already syncs,
-//              with no sign-in in this app.
-//   google.ts  the person's own Gmail, through their own Google OAuth client (bring your own: its id and secret, from
-//              their own Google Cloud project), read-only (gmail.readonly), its tokens sealed in this file (vault.ts).
+//   google.ts  the person's Gmail, through the publisher's Google OAuth client or their own, read-only (gmail.readonly),
+//              its tokens sealed in this file (vault.ts).
 //
 // Every source only reads. None has a call that sends, drafts, labels, archives, deletes or marks mail read.
 
@@ -57,7 +55,7 @@ export interface MailList {
 }
 
 export interface MailSource {
-  readonly kind: "host" | "google";
+  readonly kind: "google";
   accounts(): Promise<MailAccount[]>;
   folders(): Promise<MailFolder[]>;
   /** Newest first. `query` is in the provider's search syntax ("in:inbox", "from:x", words). */
@@ -75,7 +73,7 @@ export class MailError extends Error {
   }
 }
 
-/** The places every source has: they read the same in Gmail's and Outlook's search (nomOS maps in: for Outlook). */
+/** The places every mailbox has, in Gmail's search syntax. */
 export const COMMON_FOLDERS: MailFolder[] = [
   { id: "inbox", name: "Inbox", query: "in:inbox" },
   { id: "starred", name: "Starred", query: "is:starred" },
