@@ -8,17 +8,17 @@ test("a slow sign-in isn't cut short: the wait for the broker starts once the wi
   try {
     let back!: (ok: boolean) => void;
     const signedIn = new Promise<boolean>((done) => (back = done));
-    let said: ((w: string) => void) | undefined;
-    const result = wordAfterSignIn<string>(signedIn, (done) => (said = done), 20_000);
+    const heard: { said?: (w: string) => void } = {};
+    const result = wordAfterSignIn<string>(signedIn, (done) => (heard.said = done), 20_000);
     // Five minutes on the host's sign-in page: nothing times out, nothing listens yet.
     mock.timers.tick(5 * 60_000);
-    assert.equal(said, undefined);
+    assert.equal(heard.said, undefined);
     back(true);
     await signedIn;
     await Promise.resolve();
-    assert.ok(said);
+    assert.ok(heard.said);
     mock.timers.tick(3_000);
-    said!("ready");
+    (heard.said as (w: string) => void)("ready");
     assert.equal(await result, "ready");
   } finally {
     mock.timers.reset();

@@ -1,11 +1,12 @@
 // The appos-client of a page that scripts/app-stub.mjs serves: the real one, with what would go through an appOS shell
 // stood in for, since no shell is around the page. The backend is the stub server's /__appos, the file the page runs
 // is the stub's LiveWorker, and the shell's chrome takes no room. Another app's page (appos.embed), what the page
-// says is selected (appos.setSelection) and each backend call, by the way it went (`calls`: "shell" for backend.fetch,
-// "direct" for appos.dbat.fetch), are kept on window.apposStub, for a check to read. A sign-in (liveWorker.oauth) takes
+// says is selected (appos.setSelection) and each backend call, by the way it would go (`calls`: "shell" for appOS's
+// controls, "direct" for the app's own data: controlCall), are kept on window.apposStub, for a check to read. A sign-in (liveWorker.oauth) takes
 // the tab to the stub's own /dbcr/<DID>/start, as outside appOS. Anything else that asks the shell fails as it does
 // outside appOS.
 import { appos, backend, LiveWorker, type LiveFile, type Selection } from "../packages/appos-client/src/index.ts";
+import { controlCall } from "../packages/appos-client/src/dbat.ts";
 
 export * from "../packages/appos-client/src/index.ts";
 export { default } from "../packages/appos-client/src/index.ts";
@@ -33,14 +34,13 @@ const stub = {
 };
 Object.assign(window, { apposStub: stub });
 
-const toStub = (via: "shell" | "direct") => async (path: string | Request, init: RequestInit = {}) => {
+// Every call goes to the stub, with no broker to ask for a token; `via` says which way it would go under appOS.
+backend.fetch = async (path: string | Request, init: RequestInit = {}) => {
   if (typeof path !== "string") throw new TypeError("The stub's backend.fetch takes a backend path.");
-  stub.calls.push({ via, method: (init.method ?? "GET").toUpperCase(), path, ...(typeof init.body === "string" ? { body: init.body } : {}) });
+  const method = (init.method ?? "GET").toUpperCase();
+  stub.calls.push({ via: controlCall(path, method) ? "shell" : "direct", method, path, ...(typeof init.body === "string" ? { body: init.body } : {}) });
   return fetch(`/__appos${path}`, init);
 };
-backend.fetch = toStub("shell");
-// The app's own calls to its host, with no broker to ask for a token: straight to the stub, as backend.fetch.
-appos.dbat.fetch = toStub("direct");
 appos.liveFile = async () => file;
 appos.files.open = (async () => ({ ids: [file.actor ?? file.id] })) as typeof appos.files.open;
 // The stub's LiveWorker takes the page's requests as its owner (app-stub.mjs), so the page holds that role, as open() says.

@@ -177,6 +177,13 @@ Where a fork came from, in its signed manifest, so it travels with the `.swbn`:
 - `did` (required) is the DID of the app forked from. `name`, `version` and `build` are that app's when it was forked, and `forked` is the day, `YYYY-MM-DD`. All four are optional. An entry without a `did` string is skipped.
 - **It is credit, nothing else.** Whoever signs a bundle writes its heritage, and anyone can write any. Nothing is granted on it, no check of an app's identity reads it, and it never gets a check mark. App info shows the last entry as "Forked from Mail by example.com".
 
+### A fork's files
+
+A file belongs to its app, so a fork starts with none. The original's files stay with the original, and open in it as before.
+
+- **Files on a host.** After a fork, appOS offers the files of the original that the person owns: "Also fork your 3 files?". Each one the person agrees to is copied on its host into a new file of the fork ([`_fork`](08-live-workers.md#forking-a-file-experimental)). The copy has the file's data: its database and its blobs. It never has the vault (the file's sign-ins, and the key that opens what the app sealed), and it isn't shared with anyone.
+- **Data on the device.** What the original kept in its origin's storage isn't copied.
+
 ## Who an app is by
 
 - `did:web`: "by simonfarshid.com ✓" once its origin verified it.

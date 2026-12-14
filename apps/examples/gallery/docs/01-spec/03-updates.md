@@ -166,3 +166,5 @@ If a check or an update fails, the installed build keeps running and its data st
 ## Apps without an update URL
 
 Apps made on this device, dev apps, and apps with no feed (none in their DID document, no `appos.update`) aren't checked. They update when you install or push them again.
+
+A [fork](02-signing.md#forks) is one of them. It leaves the original's feed (`appos.update` and `appos.channels` are removed as it is made) and never takes the original's updates: they are signed for another DID. The original keeps updating beside it.

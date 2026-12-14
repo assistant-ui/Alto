@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Experimental: forks. "Fork…" in an app's menu makes the build on this device your own app: signed with a new key
+  made here, so a new `did:key` on a new origin, with none of the original's storage, tokens, sign-ins or grants. The
+  fork's signed manifest gets `appos.heritage` (`[{ did, name?, version?, build?, forked? }]`, oldest first): credit
+  only, shown as "Forked from Mail by example.com" with no check mark, and never trusted for anything.
+- Experimental: `POST /actor/<id>/_fork` on the appOS cloud copies a file's database and blobs into a new file, of the
+  same app or of a fork of it. Owner only, from appOS's own page; the vault, sharing, links, web access and schedules
+  are never copied.
 - `backend.fetch` sends the app's data straight to its file's host with the app's own token (DBAT), never through the
   shell; appOS's controls (`/actors`, `/trash`, a file's `_info`, `_members`, `_profiles`, `_upgrade`, `_invite`,
   `_join`, and the calls only the shell makes) still go through it. With nobody signed in, or a host without a broker,
@@ -9,6 +16,9 @@
 - `backend.connect` answers a real `WebSocket`, opened straight to the host the same way, not the shell's
   `BackendSocket`. Its `protocol` is `""` when the backend chose none.
 - `backend.token()`: the app's own token, `{ token, expires_in }`.
+- Each direct call goes to the host of what it reaches, with that host's token: a file on another host to that host,
+  and the app's server (`/server/…`, `/whoami`) to appOS's own, whichever file the frame runs.
+- `BackendSocket` is now only a deprecated name for `WebSocket`. The shell still relays sockets for apps built on 0.0.34 and older, until Jan 14, 2027.
 - Deprecated: `appos.dbat.token`, `.fetch` and `.connect`, now `backend.token`, `.fetch` and `.connect`. They stay
   one more release.
 - In an app with LiveWorkers, appOS moves a file made on this device (signed out) to the person's host the next time

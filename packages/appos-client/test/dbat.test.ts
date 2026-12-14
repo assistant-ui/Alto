@@ -1,9 +1,9 @@
-// appos.dbat.fetch's host check (src/dbat.ts): the app's own calls go to the host its file names, never one the page
+// backend.fetch's routing (src/dbat.ts): each of the app's own calls goes to the host of what it reaches, never one the page
 // names.
 // Run: node --test packages/appos-client/test/dbat.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DbatError, controlCall, directFetch, directHost, directSocket, fileHost, onShellHost, withConnect } from "../src/dbat.ts";
+import { DbatError, callTarget, controlCall, directFetch, directHost, directSocket, fileHost, onShellHost, withConnect } from "../src/dbat.ts";
 
 const SHELL = "https://appos.example";
 
@@ -18,7 +18,7 @@ test("a file names its host; a cloud file, or none, is on the shell the browser 
 });
 
 test("the normal path: the shell's broker on the file's host, the call goes there with the app's token", async () => {
-  const to = directHost({ grain: cloudFile, dbat: { host: SHELL } }, SHELL);
+  const to = directHost(callTarget({}, "/actor/cloud-Board-abc/_rpc", SHELL)!, { host: SHELL });
   assert.deepEqual(to, { host: SHELL });
   const seen: { url: string; auth: string | null }[] = [];
   const realFetch = globalThis.fetch;
@@ -39,22 +39,34 @@ test("the normal path: the shell's broker on the file's host, the call goes ther
   assert.deepEqual(seen, [{ url: `${SHELL}/api/cloud/app/v1/actor/cloud-Board-abc/_rpc`, auth: "Bearer tok" }]);
 });
 
-test("a page naming another host is refused", () => {
-  // A cloud file in a page that names some other host for it.
-  assert.deepEqual(directHost({ grain: cloudFile, dbat: { host: "https://evil.example" } }, SHELL), { refused: "wrong-host" });
-  // A file on home.example.com in a page whose broker is elsewhere.
-  assert.deepEqual(
-    directHost({ grain: { id: "f2", actor: "home.example.com-Board-abc" }, dbat: { host: SHELL } }, SHELL),
-    { refused: "wrong-host" },
-  );
+test("a broker on another host than the call's is refused", () => {
+  const cloudCall = callTarget({}, "/actor/cloud-Board-abc/_rpc", SHELL)!;
+  // A cloud file's call, with the shell naming some other host's broker for it.
+  assert.deepEqual(directHost(cloudCall, { host: "https://evil.example" }), { refused: "wrong-host" });
+  // A file on home.example.com, with the shell naming its own broker.
+  assert.deepEqual(directHost(callTarget({}, "/actor/home.example.com-Board-abc/x", SHELL)!, { host: SHELL }), { refused: "wrong-host" });
   // A page that frames the app on its own origin but names the real host: the cloud file is the framing page's.
-  assert.deepEqual(directHost({ grain: cloudFile, dbat: { host: SHELL } }, "https://evil.example"), { refused: "wrong-host" });
+  assert.deepEqual(directHost(callTarget({}, "/actor/cloud-Board-abc/_rpc", "https://evil.example")!, { host: SHELL }), { refused: "wrong-host" });
   // No broker named: no host to ask at all.
-  assert.equal(directHost({ grain: cloudFile }, SHELL), undefined);
+  assert.equal(directHost(cloudCall, undefined), undefined);
+});
+
+test("each call goes to the host of what it reaches, not the frame's file's", () => {
+  // A frame on a cloud file calling a file on another host: that host, which the shell names by the file's id.
+  assert.deepEqual(callTarget({}, "/actor/home.example.com-Board-abc/api/board", SHELL), { to: "home.example.com-Board-abc", host: "https://home.example.com" });
+  assert.deepEqual(callTarget({}, "/actor/localhost%3A8787-Board-abc/x", SHELL), { to: "localhost:8787-Board-abc", host: "http://localhost:8787" });
+  // A frame on a connected host calling the app's server: the shell's own host, where the app's server lives.
+  assert.deepEqual(callTarget({}, "/server/hello", SHELL), { to: "server", host: SHELL });
+  assert.deepEqual(callTarget({}, "/whoami", SHELL), { to: "server", host: SHELL });
+  // A cloud file: the shell's own host.
+  assert.deepEqual(callTarget({}, "/actor/cloud-Board-abc/_rpc", SHELL), { to: "cloud-Board-abc", host: SHELL });
+  // A bad id: nowhere.
+  assert.equal(callTarget({}, "/actor/%E0%A4%A/x", SHELL), undefined);
 });
 
 test("a site opens no file: its own copy of the app goes to the host the site names", () => {
-  assert.deepEqual(directHost({ site: true, dbat: { host: SHELL } }, "https://site.example"), { host: SHELL });
+  assert.deepEqual(callTarget({ site: true, dbat: { host: SHELL } }, "/actor/home.example.com-Board-abc/x", "https://site.example"), { to: "site", host: SHELL });
+  assert.deepEqual(directHost(callTarget({ site: true, dbat: { host: SHELL } }, "/server/x", "https://site.example")!, { host: SHELL }), { host: SHELL });
 });
 
 test("onShellHost: a cloud file or none is the shell's host's (its signed-out sheet); another host's file isn't", () => {

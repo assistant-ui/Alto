@@ -8,12 +8,12 @@
 //   await board.fetch("/hello");                        // the class's fetch()
 //   await appos.share(id);                              // appOS's Share sheet: people and links
 //
-// The backend has no URL. `fetch()` never reaches it, whatever URL it is
-// given: requests go through the backend handle (`backend.fetch`,
-// `backend.connect`), a MessagePort to the appOS shell, which adds the app's
-// token and sends them on. The app never sees that token or a key. Experimental:
-// `appos.dbat.fetch` sends them itself, with the app's own DBAT token, so the
-// shell never sees them.
+// The backend has no URL of the app's own: `backend.fetch` and `backend.connect` reach it. The app's data (a file's
+// routes, its server's) goes straight from this frame to the host it reaches (callTarget: the file's host, or the
+// shell's own for the app's server), with the app's own token from that host's broker (DBAT), so appOS's shell never
+// carries it. appOS's controls (controlCall: the app's files, a file's info, people, room and upgrade, and what only
+// the shell does) go over a MessagePort to the shell, which answers or sends them on itself. `backend.token()` gives
+// the app its token, for a backend outside appOS.
 //
 // Light or dark comes from the shell too, as plain prefers-color-scheme (the
 // frame's CSS color-scheme): style with @media or light-dark(), read it with
@@ -27,7 +27,7 @@ import { upgradeSheet } from "./update-text.ts";
 import { cliInstallLine } from "./cli-line.ts";
 import { LanguageModel } from "./language-model.ts";
 import { parentOrigin } from "./parent-origin.ts";
-import { askBroker, controlCall, DbatError, directFetch, directHost, directSocket, onShellHost, withConnect, type BrokerInfo, type DirectBackend } from "./dbat.ts";
+import { askBroker, callTarget, controlCall, DbatError, directFetch, directHost, directSocket, hostOrigin, withConnect, type BrokerInfo, type CallTarget, type DirectBackend } from "./dbat.ts";
 import { oauthSnapshot, type OAuthClient, type OAuthState } from "./oauth.ts";
 
 export type { OAuthClient, OAuthState } from "./oauth.ts";
@@ -171,7 +171,7 @@ interface Hello {
   selection?: EmbeddedSelection | null;
   /** A site runs this frame (appos-host's embed), not appOS (appos.onSite). */
   site?: true;
-  /** Where the host's DBAT broker is (appos.dbat.token()): its frame name in the shell and the host's origin. */
+  /** Where the host's DBAT broker is (backend.token()): its frame name in the shell and the host's origin. */
   dbat?: BrokerInfo;
 }
 
@@ -316,100 +316,129 @@ async function openFiles(arg: string | { multiple?: boolean; kind?: string } = {
 }
 
 let hello: Promise<Hello> | undefined;
-/** This app's DBAT token (appos.dbat.token()), until a minute before it runs out. */
-let dbatKept: { token: string; until: number } | undefined;
-/** The build the cloud runs for this app's own calls (appos.dbat.fetch()), as the shell said once it held it. */
-let dbatBuild: Promise<string> | undefined;
+/**
+ * What this frame keeps per host its own calls reach (by CallTarget.to: a file, "server" or "site"): where that host's
+ * broker is, the app's token from it until a minute before it runs out, and the build that host runs for this app.
+ */
+interface TargetState {
+  broker?: Promise<BrokerInfo | undefined>;
+  kept?: { token: string; until: number };
+  build?: Promise<string>;
+  connect?: Promise<boolean>;
+}
+const targets = new Map<string, TargetState>();
+const stateOf = (t: CallTarget) => {
+  let st = targets.get(t.to);
+  if (!st) targets.set(t.to, (st = {}));
+  return st;
+};
+/** What names a target to the shell: the file, or the app's server; a site's calls ask nothing of a shell. */
+const targetAsk = (t: CallTarget) => ({ to: t.to });
+
+/** Where a call to `path` goes (callTarget), or "no-broker" when there is no host to go to. */
+async function targetOf(h: Hello, path: string): Promise<CallTarget> {
+  const t = callTarget(h, path, parentOrigin());
+  if (!t) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+  return t;
+}
 
 /**
- * Where this frame's own calls go (appos.dbat.fetch, .connect): the host its file names, never the page's word for it,
- * with the app's token and the build the host runs. Throws "no-broker" (with the Sign in sheet on the shell's own host)
- * or "wrong-host".
+ * Where one of this frame's own calls goes (backend.fetch's data, backend.connect): the host of what it reaches
+ * (callTarget), never the page's word for it, with the app's token from that host and the build that host runs.
+ * Throws "no-broker" (with the Sign in sheet on the shell's own host) or "wrong-host".
  */
 async function directBackend(h: Hello, path: string): Promise<DirectBackend> {
-  const to = directHost({ ...h, dbat: await brokerOf(h) }, parentOrigin());
+  const target = await targetOf(h, path);
+  const to = directHost(target, await brokerOf(h, target));
   if (!to) {
-    // The shell's own host names no broker while nobody is signed in: the same sheet as backend.fetch's.
-    if (onShellHost(h.grain?.actor) && !h.site) explain(new CloudError("signed-out", "Sign in to appOS Cloud first.", 401), liveWorkerPathOf(path));
+    // The shell's own host names no broker while nobody is signed in: the same sheet as the shell's.
+    if (target.host === hostOrigin(parentOrigin()) && !h.site) explain(new CloudError("signed-out", "Sign in to appOS Cloud first.", 401), liveWorkerPathOf(path));
     throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
   }
   if ("refused" in to) {
     appos.reportError("dbat-wrong-host");
-    throw new CloudError("wrong-host", "This page's host isn't the one this file is on, so the app's calls don't go to it.");
+    throw new CloudError("wrong-host", "The shell named a broker on another host than the one this call goes to, so the app doesn't send it there.");
   }
+  const st = stateOf(target);
   return {
     host: to.host,
-    token: async (fresh) => (await dbatToken(fresh)).token,
+    token: async (fresh) => (await dbatToken(fresh, target)).token,
     build: (again) => {
-      if (again || !dbatBuild) {
-        const asked = ask<{ hash: string }>("appos:dbat-build", again ? { again: true } : {}, 120_000).then((r) => r.hash);
-        asked.catch(() => dbatBuild === asked && (dbatBuild = undefined));
-        dbatBuild = asked;
+      if (again || !st.build) {
+        const asked = ask<{ hash: string }>("appos:dbat-build", { ...targetAsk(target), ...(again ? { again: true } : {}) }, 120_000).then((r) => r.hash);
+        asked.catch(() => st.build === asked && (st.build = undefined));
+        st.build = asked;
       }
-      return dbatBuild;
+      return st.build;
     },
     version: h.version,
     ...(h.build !== undefined ? { buildNumber: h.build } : {}),
   };
 }
 
-let brokerAsked: Promise<BrokerInfo | undefined> | undefined;
 /**
- * Where the broker of this frame's file's host is: the hello's (the shell's own host, or a site's), or for a file on
- * another host, the shell's answer the first time the app needs it (appos:dbat-broker): a host whose broker no app call
- * needs is never looked up. Undefined when there is none.
+ * Where the broker of a target's host is: the hello's for the shell's own host (or a site's), else the shell's
+ * answer the first time the app needs it (appos:dbat-broker): a host no call needs is never looked up. Undefined
+ * when there is none.
  */
-async function brokerOf(h: Hello): Promise<BrokerInfo | undefined> {
-  if (h.dbat || h.site || onShellHost(h.grain?.actor)) return h.dbat;
-  const asked = (brokerAsked ??= ask<{ dbat?: BrokerInfo }>("appos:dbat-broker", {}, 15_000).then(
+async function brokerOf(h: Hello, target: CallTarget): Promise<BrokerInfo | undefined> {
+  if (h.site) return h.dbat;
+  if (target.host === hostOrigin(parentOrigin()) && h.dbat) return h.dbat;
+  const st = stateOf(target);
+  const asked = (st.broker ??= ask<{ dbat?: BrokerInfo }>("appos:dbat-broker", targetAsk(target), 15_000).then(
     (r) => r.dbat,
     () => undefined,
   ));
   const info = await asked;
   // None this time: the next call asks again (the shell remembers a host that has none).
-  if (!info && brokerAsked === asked) brokerAsked = undefined;
+  if (!info && st.broker === asked) st.broker = undefined;
   return info;
 }
 
-/** This app's DBAT token from the host's broker: the kept one unless `fresh`. */
-async function dbatToken(fresh = false): Promise<{ token: string; expires_in: number }> {
+/** The app's token from `target`'s host (the frame's own file's when none is named: backend.token()). */
+async function dbatToken(fresh = false, target?: CallTarget): Promise<{ token: string; expires_in: number }> {
+  const h = await getHello();
+  const t = target ?? (await targetOf(h, h.grain?.actor ? `/actor/${encodeURIComponent(h.grain.actor)}/` : "/server/"));
+  const st = stateOf(t);
   const now = Date.now();
-  if (!fresh && dbatKept && dbatKept.until > now) return { token: dbatKept.token, expires_in: Math.floor((dbatKept.until - now) / 1000) + 60 };
-  const info = await brokerOf(await getHello());
-  if (!info) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+  if (!fresh && st.kept && st.kept.until > now) return { token: st.kept.token, expires_in: Math.floor((st.kept.until - now) / 1000) + 60 };
+  const ok = (b: BrokerInfo | undefined) => {
+    const to = b && directHost(t, b);
+    if (!to) throw new DbatError("no_broker");
+    if ("refused" in to) throw new DbatError("wrong_host");
+    return b!;
+  };
   const proof = await originProof();
   try {
-    // A file on another host that wants the person first: the shell asks them to connect it, then the ask goes again.
-    const t = await withConnect(
-      () => askBroker(info, proof),
-      connectedHost,
+    // A host that wants the person first: the shell asks them to connect it, then the ask goes again.
+    const got = await withConnect(
+      async () => askBroker(ok(await brokerOf(h, t)), proof),
+      () => connectedHost(h, t),
       async () => {
-        brokerAsked = undefined;
-        const again = await brokerOf(await getHello());
-        if (!again) throw new DbatError("no_broker");
-        return askBroker(again, proof);
+        st.broker = undefined;
+        return askBroker(ok(await brokerOf(h, t)), proof);
       },
     );
-    dbatKept = { token: t.token, until: Date.now() + Math.max(0, t.expires_in - 60) * 1000 };
-    return t;
+    st.kept = { token: got.token, until: Date.now() + Math.max(0, got.expires_in - 60) * 1000 };
+    return got;
   } catch (e) {
-    throw e instanceof DbatError ? new CloudError(e.code === "no_broker" ? "no-broker" : e.code, e.message) : e;
+    if (e instanceof DbatError) throw new CloudError(e.code === "no_broker" ? "no-broker" : e.code === "wrong_host" ? "wrong-host" : e.code, e.message);
+    throw e;
   }
 }
 
-let connectAsked: Promise<boolean> | undefined;
-/** For a file on another host: the shell's "Connect <host>" (appos:dbat-connect); true once that host hands out tokens. */
-async function connectedHost(): Promise<boolean> {
-  const h = await getHello();
-  if (h.site || onShellHost(h.grain?.actor)) return false;
-  const asked = (connectAsked ??= ask<{ connected?: boolean }>("appos:dbat-connect", {}, 15 * 60_000).then(
+/** For a target on another host: the shell's "Connect <host>" (appos:dbat-connect); true once that host hands out tokens. */
+async function connectedHost(h: Hello, target: CallTarget): Promise<boolean> {
+  if (h.site || target.host === hostOrigin(parentOrigin())) return false;
+  const st = stateOf(target);
+  const asked = (st.connect ??= ask<{ connected?: boolean }>("appos:dbat-connect", targetAsk(target), 15 * 60_000).then(
     (r) => r.connected === true,
     () => false,
   ));
   try {
     return await asked;
   } finally {
-    if (connectAsked === asked) connectAsked = undefined;
+    if (st.connect === asked) st.connect = undefined;
   }
 }
 
@@ -703,22 +732,18 @@ export function explain(error: CloudError, liveWorkerPath?: string) {
   }
 }
 
-// --- The backend handle: a MessagePort to the shell, never a URL
+// --- The shell's port: appOS's controls (controlCall) and what the shell hears of the app's own calls ("seen")
 
 type Wire =
   | { op: "head"; id: number; status: number; statusText: string; headers: [string, string][] }
   | { op: "chunk"; id: number; data: Uint8Array }
   | { op: "end"; id: number }
-  | { op: "error"; id: number; code: string; message: string }
-  | { op: "ws-open"; id: number; protocol: string }
-  | { op: "ws-message"; id: number; data: string | ArrayBuffer }
-  | { op: "ws-close"; id: number; code: number; reason: string; clean: boolean };
+  | { op: "error"; id: number; code: string; message: string };
 
 interface Pending {
   head?: (res: Response) => void;
   fail?: (e: Error) => void;
   stream?: ReadableStreamDefaultController<Uint8Array>;
-  socket?: BackendSocket;
 }
 
 let port: Promise<MessagePort> | undefined;
@@ -759,19 +784,8 @@ function onWire(e: MessageEvent) {
       const err = new CloudError(m.code, m.message);
       if (p.fail) p.fail(err);
       else p.stream?.error(err);
-      p.socket?._closed(1006, m.message, false);
       break;
     }
-    case "ws-open":
-      p.socket?._opened(m.protocol);
-      break;
-    case "ws-message":
-      p.socket?._message(m.data);
-      break;
-    case "ws-close":
-      pending.delete(m.id);
-      p.socket?._closed(m.code, m.reason, m.clean);
-      break;
   }
 }
 
@@ -791,7 +805,6 @@ function bridge(): Promise<MessagePort> {
         pending.delete(id);
         if (p.fail) p.fail(err);
         else p.stream?.error(err);
-        p.socket?._closed(1006, err.message, false);
       }
     });
   }
@@ -852,7 +865,7 @@ async function bodyBytes(
 const PLATFORM_HEADERS = ["x-appos-role", "x-appos-ai-refused", "x-appos-ai-since"];
 
 /**
- * One of the app's own calls (backend.fetch's data, appos.dbat.fetch): straight to the file's host with the app's token.
+ * One of the app's own calls (backend.fetch's data): straight to the host it reaches (callTarget) with the app's token from it.
  * The shell hears only what it shows the person (the access the answer says, an AI call it refused), and the same
  * sheets show for what the person can act on. Rejects with a CloudError when there is no host to ask ("no-broker"),
  * the host wants the person first, or the page's host isn't the file's ("wrong-host").
@@ -861,7 +874,7 @@ async function ownCall(path: string, init: { method: string; headers: Headers; b
   const h = await getHello();
   const res = await directFetch(await directBackend(h, path), path, init).catch((e: unknown) => {
     // Signed out of the host: the same sheet as the shell's, with its Sign in.
-    if (e instanceof CloudError && e.code === "login_required" && onShellHost(h.grain?.actor) && !h.site) explain(new CloudError("signed-out", e.message, 401), liveWorkerPathOf(path));
+    if (e instanceof CloudError && e.code === "login_required" && !h.site && callTarget(h, path, parentOrigin())?.host === hostOrigin(parentOrigin())) explain(new CloudError("signed-out", e.message, 401), liveWorkerPathOf(path));
     throw e;
   });
   const err = res.ok ? undefined : await errorOf(res.clone());
@@ -939,7 +952,7 @@ export const backend = {
   },
 
   /**
-   * A WebSocket to the backend, straight from the app's origin with its own token (appos.dbat.connect): the shell never
+   * A WebSocket to the backend, straight from the app's origin with its own token (backend.connect): the shell never
    * carries it. Live connections reach files in the appOS cloud; another host answers whether it takes them.
    */
   async connect(path: string, protocols: string | string[] = []): Promise<WebSocket> {
@@ -948,68 +961,13 @@ export const backend = {
     return directSocket(await directBackend(h, p), p, typeof protocols === "string" ? [protocols] : protocols);
   },
 
-  /** This app's own token from its file's host (appos.dbat.token): `{ token, expires_in }`. */
+  /** This app's own token from its file's host (backend.token): `{ token, expires_in }`. */
   token: (): Promise<{ token: string; expires_in: number }> => dbatToken(),
 
 };
 
-/** A WebSocket-like socket over the handle: send, close, open/message/close/error events. */
-export class BackendSocket extends EventTarget {
-  static readonly CONNECTING = 0;
-  static readonly OPEN = 1;
-  static readonly CLOSING = 2;
-  static readonly CLOSED = 3;
-  readyState = 0;
-  protocol = "";
-  binaryType: "arraybuffer" = "arraybuffer";
-  onopen: ((e: Event) => void) | null = null;
-  onmessage: ((e: MessageEvent) => void) | null = null;
-  onclose: ((e: CloseEvent) => void) | null = null;
-  onerror: ((e: Event) => void) | null = null;
-  constructor(
-    private readonly port: MessagePort,
-    private readonly id: number,
-  ) {
-    super();
-  }
-  send(data: string | ArrayBuffer | ArrayBufferView) {
-    if (this.readyState !== 1) throw new DOMException("The socket is not open.", "InvalidStateError");
-    const out =
-      typeof data === "string" || data instanceof ArrayBuffer
-        ? data
-        : (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
-    this.port.postMessage({ op: "ws-send", id: this.id, data: out });
-  }
-  close(code?: number, reason?: string) {
-    if (this.readyState >= 2) return;
-    this.readyState = 2;
-    this.port.postMessage({ op: "ws-close", id: this.id, code, reason });
-  }
-  #emit(e: Event) {
-    this.dispatchEvent(e);
-    const handler = (this as unknown as Record<string, ((e: Event) => void) | null>)[`on${e.type}`];
-    handler?.call(this, e);
-  }
-  /** @internal */
-  _opened(protocol: string) {
-    this.readyState = 1;
-    this.protocol = protocol;
-    this.#emit(new Event("open"));
-  }
-  /** @internal */
-  _message(data: string | ArrayBuffer) {
-    this.#emit(new MessageEvent("message", { data }));
-  }
-  /** @internal */
-  _closed(code: number, reason: string, clean: boolean) {
-    if (this.readyState === 3) return;
-    const wasOpen = this.readyState === 1 || this.readyState === 2;
-    this.readyState = 3;
-    pending.delete(this.id);
-    if (!clean && !wasOpen) this.#emit(new Event("error"));
-    this.#emit(new CloseEvent("close", { code, reason, wasClean: clean }));
-  }
-}
+/** @deprecated backend.connect answers a WebSocket, straight to the host; the shell's relay is gone. */
+export type BackendSocket = WebSocket;
 
 type Init = RequestInit & { json?: unknown };
 
@@ -1143,7 +1101,7 @@ export class LiveWorker {
   async oauth<C extends OAuthClient>(client: C): Promise<OAuthState<C>> {
     const def = { ...client, scopes: [...client.scopes] };
     const call = async (op: string, input?: unknown) => {
-      const res = await appos.dbat.fetch(`${this.path}/_oauth`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, client: def, ...(input !== undefined ? { input } : {}) }) });
+      const res = await backend.fetch(`${this.path}/_oauth`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, client: def, ...(input !== undefined ? { input } : {}) }) });
       if (res.ok) return res.json();
       const err = (await errorOf(res)) ?? new CloudError("error", `The sign-in call failed (${res.status}).`, res.status);
       throw err.code === "not-found" ? new CloudError("unsupported", "This file's host has no sign-in for apps.", res.status) : err;

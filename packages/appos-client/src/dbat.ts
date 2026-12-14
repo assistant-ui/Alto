@@ -3,7 +3,7 @@
 // says where the broker is (its frame name) and the host's origin. Both directions name an exact origin: the request
 // goes only to a frame on the host's origin, and only an answer from there counts. A shell that points elsewhere can
 // only keep the token from coming; it can't read or fake one (the host signs it). The app's own calls with it
-// (appos.dbat.fetch) go only to the host its file names (fileHost), never to one the shell names.
+// (backend.fetch) go only to the host of what they reach (callTarget), never to one the shell names.
 import { loopback, webOrigin } from "../../../workers/dashboard/src/lib/web-origin.ts";
 import { CLOUD, parseLiveWorkerId } from "../../../workers/dashboard/src/lib/live-workers/model.ts";
 import { shellOnlyCall } from "../../../workers/dashboard/src/lib/shell-calls.ts";
@@ -126,7 +126,7 @@ export function controlCall(path: string, method: string): boolean {
   );
 }
 
-// ---- The app's own calls to its backend on the host, with its token (appos.dbat.fetch())
+// ---- The app's own calls to its backend on the host, with its token (backend.fetch())
 
 /** Where the host serves app backends to an app's own calls (workers/dashboard/app-direct.ts). */
 const BACKEND_BASE = "/api/cloud/app/v1";
@@ -150,7 +150,7 @@ export const onShellHost = (actor: string | undefined): boolean => {
 };
 
 /**
- * The host an app's own calls go to (appos.dbat.fetch()), from the file this frame was opened on, never from the host the
+ * The host an app's own calls go to (backend.fetch()), from the file this frame was opened on, never from the host the
  * page names: a file names its host, as its address does (its id is "<host>-<Class>-<key>"). A file in the appOS cloud
  * ("cloud-…"), one on this device, or none lives on the host that runs the shell: the origin the browser says framed this
  * page (`framedBy`), which the page can't choose. A lying page can only hand the app another file, on its own host.
@@ -161,19 +161,45 @@ export function fileHost(actor: string | undefined, framedBy: string | undefined
   return hostOrigin(`${loopback(named.replace(/:\d+$/, "")) ? "http" : "https"}://${named}`);
 }
 
+/** Where one of an app's own calls goes: the host's origin, and what names it to the shell (`to`). */
+export interface CallTarget {
+  /** The LiveWorker id the path names, "server" for the app's server (/server/…, /whoami), or "site" on a site. */
+  to: string;
+  host: string;
+}
+
 /**
- * Where an app's own calls go for the hello this frame got (appos.dbat.fetch()): the host its file names (fileHost), or on
- * a site (appos-host), which opens no file, the site's. Refused when the page's broker is on another host
- * ("wrong-host"); undefined when the page names no broker. Which build may run is the sandbox's to hold, not this.
+ * Where an app's own call goes, by what it reaches, never by the frame it runs in: a file's routes (/actor/<id>/…) go
+ * to the host that file is on (fileHost: one on another host goes there, a cloud file to the shell's own host), and
+ * the app's server (/server/…, /whoami), which lives in appOS's cloud, to the shell's own host. On a site
+ * (appos-host), which opens no file, everything goes to the site's host. Undefined when there is none to go to.
  */
-export function directHost(
-  h: { site?: true; grain?: { id: string; actor?: string }; dbat?: { host: string } },
-  framedBy: string | undefined,
-): { host: string } | { refused: "wrong-host" } | undefined {
-  const named = hostOrigin(h.dbat?.host);
+export function callTarget(h: { site?: true; dbat?: { host: string } }, path: string, framedBy: string | undefined): CallTarget | undefined {
+  if (h.site) {
+    const host = hostOrigin(h.dbat?.host);
+    return host ? { to: "site", host } : undefined;
+  }
+  const id = /^\/actor\/([^/?#]+)/.exec(path)?.[1];
+  let actor: string | undefined;
+  if (id !== undefined) {
+    try {
+      actor = decodeURIComponent(id);
+    } catch {
+      return undefined;
+    }
+  }
+  const host = fileHost(actor, framedBy);
+  return host ? { to: actor ?? "server", host } : undefined;
+}
+
+/**
+ * Whether `broker` (where the shell says the target's token comes from) is on the target's host: refused when it is
+ * elsewhere ("wrong-host"), so a token goes only to the host that minted it; undefined when there is no broker.
+ */
+export function directHost(target: CallTarget, broker: { host: string } | undefined): { host: string } | { refused: "wrong-host" } | undefined {
+  const named = hostOrigin(broker?.host);
   if (!named) return undefined;
-  const host = h.site ? named : fileHost(h.grain?.actor, framedBy);
-  return host === named ? { host } : { refused: "wrong-host" };
+  return named === target.host ? { host: target.host } : { refused: "wrong-host" };
 }
 
 export interface DirectBackend {
@@ -200,9 +226,9 @@ const OWN_PROTOCOL = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
  */
 export async function directSocket(b: DirectBackend, path: string, protocols: readonly string[]): Promise<WebSocket> {
   const url = backendUrlAt(b.host, path);
-  if (!url) throw new TypeError(`appos.dbat.connect takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
+  if (!url) throw new TypeError(`backend.connect takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
   const own = protocols.filter((p) => typeof p === "string" && OWN_PROTOCOL.test(p) && !p.startsWith(APP_PROTOCOL));
-  if (own.length !== protocols.length) throw new TypeError("appos.dbat.connect: subprotocols are tokens, and appos… is the platform's.");
+  if (own.length !== protocols.length) throw new TypeError("backend.connect: subprotocols are tokens, and appos… is the platform's.");
   const [token, hash] = await Promise.all([b.token(false), b.build(false).catch(() => undefined)]);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("appos_v", encodeURIComponent(b.version));
@@ -223,7 +249,7 @@ export async function directSocket(b: DirectBackend, path: string, protocols: re
  */
 export async function directFetch(b: DirectBackend, path: string, init: { method: string; headers: Headers; body?: ArrayBuffer; signal?: AbortSignal | null }): Promise<Response> {
   const url = backendUrlAt(b.host, path);
-  if (!url) throw new TypeError(`appos.dbat.fetch takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
+  if (!url) throw new TypeError(`backend.fetch takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
   const go = async (fresh: boolean, again: boolean) => {
     const [token, hash] = await Promise.all([b.token(fresh), b.build(again).catch(() => undefined)]);
     const h = new Headers(init.headers);

@@ -11,7 +11,7 @@ import {
   type MenuItem,
 } from "../components/HomeSheets";
 import { downloadApp, getApp, listApps, onAppsChanged, type AppSummary } from "../lib/apps";
-import { forkApp, forkConfirm, forkRefusal } from "../lib/fork";
+import { filesForkConfirm, forkApp, forkConfirm, forkFiles, forkRefusal, ownedFiles } from "../lib/fork";
 import { loadCatalog, storeApp, useStoreAccess, type CatalogApp } from "../lib/catalog";
 import { FILES_APP_DID } from "../lib/files-app";
 import { useAccount, type CloudTrashed } from "../lib/cloud";
@@ -202,6 +202,22 @@ export function Dashboard() {
     setSheet({ kind: "confirm", ...ask, run });
   }
 
+  /** Fork: the app first, then its owner is asked about the original's files they own. */
+  async function runFork(app: AppSummary) {
+    const fork = await forkApp(app.id);
+    const original = await getApp(app.id);
+    const files = original ? await ownedFiles(original) : [];
+    if (!files.length) return;
+    setSheet({
+      kind: "confirm",
+      ...filesForkConfirm(files.length, fork),
+      run: async () => {
+        await forkFiles(app.id, files, fork.id);
+        setRelist((n) => n + 1);
+      },
+    });
+  }
+
   function appMenuItems(app: AppSummary): MenuItem[] {
     return [
       { label: "New", run: () => void makeNew(app.id).catch(fail) },
@@ -209,7 +225,7 @@ export function Dashboard() {
       ...(app.remote
         ? []
         : [{ label: "Download", run: () => void downloadApp(app.id).catch((e: Error) => setError(`Could not save ${app.name}: ${e.message}`)) }]),
-      ...(forkRefusal(app) ? [] : [{ label: "Fork…", run: () => setSheet({ kind: "confirm", ...forkConfirm(app), run: () => forkApp(app.id).then(() => {}) }) }]),
+      ...(forkRefusal(app) ? [] : [{ label: "Fork…", run: () => setSheet({ kind: "confirm", ...forkConfirm(app), run: () => runFork(app) }) }]),
       { separator: true, label: "Remove", danger: true, run: () => void confirmRemoveApp(app).catch(fail) },
     ];
   }

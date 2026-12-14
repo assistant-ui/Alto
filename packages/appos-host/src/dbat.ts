@@ -1,5 +1,5 @@
 // DBAT (DID-Bound App Tokens) on a site that embeds apps: the site is their shell, and the person's appOS host hands
-// each app a short token of its own (appos.dbat.token(), appos.dbat.fetch()) through one frame of the host's on this
+// each app a short token of its own (backend.token(), backend.fetch()) through one frame of the host's on this
 // page, the broker (the spec's Section 4; workers/dashboard/dbat.ts is the host's end, workers/dashboard/src/lib/dbat.ts
 // appOS's own shell's). This page:
 //   - reads the host's /.well-known/openid-configuration for its broker (dbat_frame_endpoint) and sign-in

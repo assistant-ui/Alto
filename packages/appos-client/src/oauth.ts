@@ -1,5 +1,5 @@
 // Host-owned sign-in, the page's side (workers/cloud/oauth-signin.ts in appOS): liveWorker.oauth(client) and the
-// snapshot it answers. Every call goes to the file's host from the app's own origin (appos.dbat.fetch), never through
+// snapshot it answers. Every call goes to the file's host from the app's own origin (backend.fetch), never through
 // the shell; the shell only takes the tab to the host's start page, which goes on to the provider.
 
 /**

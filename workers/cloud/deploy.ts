@@ -6,7 +6,7 @@ import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
 import { allowedKeys, checkIdentity, labelForId, parseDid, type VerifiedIdentity } from "../dashboard/src/lib/swbn/identity";
 import { parseSignedBundle, verifyOne } from "../dashboard/src/lib/swbn/integrity";
 import { parseKey } from "../dashboard/src/lib/swbn/keys";
-import { manifestInfo, type Api, type BackendInfo, type ConnectionsInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
+import { manifestInfo, type Api, type BackendInfo, type Heritage, type ConnectionsInfo, type OpenWebInfo, type ServerInfo } from "../dashboard/src/lib/swbn/manifest";
 import type { RoleName } from "../dashboard/src/lib/roles";
 import { BundleRangeError, RangeBundle, rangeManifest, readHead, truncated, verifyHead, type RangeHead, type RangeSource } from "../dashboard/src/lib/swbn/range";
 import { hex } from "../dashboard/src/lib/swbn/digest";
@@ -46,6 +46,8 @@ export interface Deployed {
   server?: ServerInfo & { codeHash: string };
   /** appos.update of this version: the feed the host reads for upgrades. */
   update?: string;
+  /** appos.heritage: the apps this one says it was forked from. Credit only; a file's fork into it also asks its owner (AppRunner #forkCall). */
+  heritage?: Heritage[];
   /** appos.network: the hosts listed, or "public" (any public host): workers/cloud/egress.ts. */
   network: "public" | string[];
   /**
@@ -296,6 +298,7 @@ async function deployed(
       ...(manifest.backend ? { backend: manifest.backend } : {}),
       ...(manifest.server && server ? { server: { ...manifest.server, codeHash: await sha256Hex(server.file) } } : {}),
       ...(manifest.update ? { update: manifest.update } : {}),
+      ...(manifest.heritage ? { heritage: manifest.heritage } : {}),
       ...(manifest.openWeb ? { openWeb: manifest.openWeb } : {}),
       ...(manifest.mcp ? { mcp: true as const } : {}),
       ...(manifest.storage ? { storage: true as const } : {}),

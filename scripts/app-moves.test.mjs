@@ -303,3 +303,60 @@ test("Riff: a parts upgrade that fails keeps the old state and runs again", asyn
     await close();
   }
 });
+
+/** A Draw stroke, as the page sends them. */
+const stroke = (id) => ({ id, color: "#111111", size: 0.009, points: [0.1, 0.1, 0.4, 0.3] });
+const strokeIds = (storage) => storage.sql.exec(`SELECT id FROM strokes ORDER BY seq`).toArray().map((r) => r.id);
+/** Whether Draw's canvas shows any ink. */
+const inked = (page) => page.evaluate(() => {
+  const c = document.querySelector("canvas");
+  return !!c && c.width > 0 && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0);
+});
+
+test("Draw: the board kept for a file on this device moves into the file's board", async () => {
+  const { url, storage, kept, close } = await startStub("draw");
+  try {
+    // The board Draw made for the file before the shell moved it: its id in localStorage, two strokes in it.
+    for (const id of ["old-1", "old-2"]) kept().sql.exec(`INSERT INTO strokes (id, by, stroke) VALUES (?, ?, ?)`, id, "simon", JSON.stringify(stroke(id)));
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=d1&signedout`);
+      await page.evaluate(() => localStorage.setItem("draw:board", "kept"));
+      await page.goto(`${url}/?local=d1`);
+      await page.waitForFunction(() => localStorage.getItem("draw:board") === null);
+      assert.deepEqual(strokeIds(storage), ["old-1", "old-2"]);
+      // The page shows them without a reload: they went in through the board's own state.
+      await page.waitForTimeout(300);
+      assert.equal(await inked(page), true);
+      // The kept board is as it was.
+      assert.deepEqual(strokeIds(kept()), ["old-1", "old-2"]);
+    });
+    // After a quit (the frame's storage gone) the file still has the drawing.
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=d1`);
+      await page.locator("canvas").waitFor();
+      await page.waitForTimeout(500);
+      assert.equal(await inked(page), true);
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("Draw: a file drawn on since keeps its own board, and the kept one stays", async () => {
+  const { url, storage, kept, close } = await startStub("draw");
+  try {
+    kept().sql.exec(`INSERT INTO strokes (id, by, stroke) VALUES (?, ?, ?)`, "old-1", "simon", JSON.stringify(stroke("old-1")));
+    storage.sql.exec(`INSERT INTO strokes (id, by, stroke) VALUES (?, ?, ?)`, "new-1", "simon", JSON.stringify(stroke("new-1")));
+    await inBrowser(async (page) => {
+      await page.goto(`${url}/?local=d2&signedout`);
+      await page.evaluate(() => localStorage.setItem("draw:board", "kept"));
+      await page.goto(`${url}/?local=d2`);
+      await page.locator("canvas").waitFor();
+      await page.waitForTimeout(1000);
+      assert.deepEqual(strokeIds(storage), ["new-1"]);
+      assert.equal(await page.evaluate(() => localStorage.getItem("draw:board")), "kept");
+    });
+  } finally {
+    await close();
+  }
+});

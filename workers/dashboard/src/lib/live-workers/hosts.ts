@@ -101,7 +101,7 @@ export interface LiveWorkerHost {
   files(): Promise<HostFile[]>;
   fetch(app: HostedApp, ref: LiveWorkerRef, req: LiveWorkerHostRequest): Promise<Response>;
   /**
-   * The build the app's own calls to this host name (appos.dbat.fetch(): x-appos-client-hash). `again`: the host said it
+   * The build the app's own calls to this host name (backend.fetch(): x-appos-client-hash). `again`: the host said it
    * lacks it, so it goes up first.
    */
   holdBuild?(app: HostedApp, again: boolean): Promise<string>;

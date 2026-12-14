@@ -122,6 +122,18 @@ A host other than the cloud is its own OAuth authorization server. Any shell con
 - `GET /trash`: the owner's Trash, `[{ id, name, title?, deleted }]`. 30 days after `deleted` it goes for good.
 - `POST /actor/<id>/_restore` and `POST /actor/<id>/_purge` (Delete now): the owner's, on a LiveWorker in Trash.
 
+## Forking a file (experimental)
+
+`POST /actor/<id>/_fork` copies a file into a new one, on the same host. It is a copy, never a move: the file forked from doesn't change, and keeps working for everyone in it.
+
+- `{}`: a duplicate, a file of the same app.
+- `{ app, hash }`: a copy that belongs to another app, a [fork](02-signing.md#forks) of this one. `hash` is the build of it the copy starts on, which the host must hold already (409 `bundle-unknown` otherwise). The app's signed `appos.heritage` must name this file's app, and its backend must have the file's class (409 `not-a-fork`, `no-class`).
+- The host answers 201 `{ id, name, app, role: "owner", title }` once the copy is whole. A big file takes several calls: the host answers 202 `{ fork }`, and the same call with `{ app?, fork }` goes on with it. Until it is whole the copy is no file: nothing lists or opens it, and one left unfinished for a day is deleted.
+- **Only the owner, and only from the host's own page.** A file's data can hold more than its app shows an editor or a viewer, so anyone else gets 403 `forbidden`. An app frame, a CLI or an agent gets 403 `shell-only`. For a copy into another app, the host's page asks the owner first and names that app: a page that isn't the host's must not hand a file to code it picked. `appos.heritage` is anyone's to write, so it allows nothing here. The owner's yes does.
+- **What is copied:** the file's database (its SQLite tables, indexes, triggers and views, and its key-value storage) and its blobs, with the room for blobs its owner gave it.
+- **What is never copied:** the vault (the host's record of the file's sign-ins; what the app sealed with `env.appos.sealKey()` arrives as bytes that only the original app's key opens), who the file is shared with, its links and invites, its place on the open web, its webhook address, its schedules, its connections and the agents allowed on it. The copy has one member, its owner.
+- The copy is named as the host names a second file of that name ("Plan (2)"), in the original's folder. The app's code doesn't run during the copy, and the original doesn't answer while its database is read.
+
 ## Claims
 
 ```js

@@ -142,7 +142,7 @@ export interface EmbedOptions {
   forwardErrors?: string | URL;
   /**
    * Experimental. The person's appOS host's DBAT broker on this page (unstable_dbatBroker): the app gets a token of its
-   * own from it (appos.dbat.token()), for its own backend, and this page never holds it. Missing: the app has none.
+   * own from it (backend.token()), for its own backend, and this page never holds it. Missing: the app has none.
    */
   unstable_dbat?: DbatBroker;
 }

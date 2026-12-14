@@ -213,7 +213,7 @@ async function cloudRequest(
       removed,
       // A page another app shows (src/lib/embeds.ts): which app, and what is selected there now.
       ...(embed ? { embedded: { app: embed.by }, selection: embed.selection.get() } : {}),
-      // DBAT: where this host's broker is (src/lib/dbat.ts), for the app's own token (appos.dbat.token()). A file on
+      // DBAT: where this host's broker is (src/lib/dbat.ts), for the app's own token (backend.token()). A file on
       // another host gets its host's broker only when the app first needs it (appos:dbat-broker): looking it up costs
       // that host a request, and most apps never make a direct call.
       ...(onShellHost(liveFile?.actor) && brokerHello() ? { dbat: brokerHello() } : {}),
@@ -393,20 +393,20 @@ async function cloudRequest(
       return { ...result };
     }
     case "appos:dbat-broker": {
-      // appos.dbat.token() or .fetch() for a file on another host: that host's broker, framed here the first time.
-      const dbat = await brokerHelloFor(liveFile?.actor);
+      // An app's own call to a file on another host, or to its server: that host's broker, framed here the first time.
+      const dbat = await brokerHelloFor(callActor(msg.to, liveFile?.actor));
       return dbat ? { dbat } : {};
     }
     case "appos:dbat-connect":
-      // An app whose file's host refused its token (login_required, consent_required): "Connect <host>", then its
+      // An app whose target's host refused its token (login_required, consent_required): "Connect <host>", then its
       // broker again. Only the shell's question and the host's own page: the app learns only whether to ask again.
-      return { connected: await connectHost(liveFile?.actor) };
+      return { connected: await connectHost(callActor(msg.to, liveFile?.actor)) };
     case "appos:dbat-build":
-      // appos.dbat.fetch(): the build the app's own calls to the cloud name, held by the cloud first. Only that: the
-      // calls themselves go from the app's origin with its own token, never through here.
+      // The build the app's own calls to a host name, held by that host first. Only that: the calls themselves go from
+      // the app's origin with its own token, never through here.
       {
         // A file on another host: that host holds the build (host-client.ts), not the cloud.
-        const named = parseLiveWorkerId(liveFile?.actor)?.host;
+        const named = parseLiveWorkerId(callActor(msg.to, liveFile?.actor))?.host;
         const other = named && named !== CLOUD ? liveWorkerHost(named) : undefined;
         if (other?.holdBuild) return { hash: await other.holdBuild(backendApp(current), msg.again === true) };
         return { hash: await uploadedBuild(backendApp(current), msg.again === true) };
@@ -1504,4 +1504,19 @@ export function launch(
       }, PAGEHIDE_FLUSH_MS);
     }
   };
+}
+
+/**
+ * The LiveWorker an app's own call goes to, as its page names it (`to`, appos-client's callTarget): a file id, or
+ * "server" for the app's server, on this shell's own host (undefined here). A page that names none (an older client)
+ * means its own file. The shell frames a broker only for a host it already knows: its own, the frame's own file's, or
+ * one the person saved; any other id is refused ("bad-target"), so a page can't make the shell frame a host of its choosing.
+ */
+export function callActor(to: unknown, own: string | undefined): string | undefined {
+  if (to === undefined) return own;
+  if (to === "server") return undefined;
+  const p = typeof to === "string" ? parseLiveWorkerId(to) : undefined;
+  if (!p) throw new CloudError("bad-target", "Name a file or the app's server.");
+  if (p.host === CLOUD || p.host === parseLiveWorkerId(own)?.host || liveWorkerHost(p.host)) return to as string;
+  throw new CloudError("bad-target", "This appOS doesn't know that file's host.");
 }

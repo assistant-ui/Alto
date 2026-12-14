@@ -4,6 +4,7 @@ import { appos, CloudError, type AppFile, type LiveWorker } from "@assistant-ui/
 import { cloudTransport } from "appos-statewire/client";
 import { ago } from "appos-ui/ago";
 import { COLORS, EDGE, MAX_POINTS, SIZES, type BoardCommands, type BoardState, type Stroke } from "./board";
+import { moveBoard } from "./move";
 
 const BOARD_KEY = "draw:board";
 
@@ -11,26 +12,33 @@ type Phase =
   | { kind: "connecting" }
   | { kind: "signed-out" }
   | { kind: "error"; message: string }
-  | { kind: "ready"; board: LiveWorker };
+  | ({ kind: "ready" } & Picked);
+
+/** The board to show, and `kept`: the board Draw made for this file while it was on this device, by its localStorage key. */
+type Picked = { board: LiveWorker; kept?: { key: string; id: string } };
 
 /** The board to show: a share link's, this file's, the last one, or a new one. */
-async function pickBoard(): Promise<LiveWorker> {
+async function pickBoard(): Promise<Picked> {
   const linked = await appos.liveWorkers.launched();
-  if (linked) return linked;
+  if (linked) return { board: linked };
   // A shared file is one board. A local file remembers the board it last
   // showed, under its own id.
   // Outside appOS there is no file; a lookup that failed inside it is asked again, and a second failure shows, rather
   // than opening the primary file's board in its place.
   const liveFile = await appos.liveFile().catch((e: unknown) => (e instanceof CloudError && e.code === "no-shell" ? undefined : appos.liveFile()));
-  if (liveFile?.actor) return appos.liveWorkers.open(liveFile.actor);
   const key = liveFile && !liveFile.primary ? `${BOARD_KEY}:${liveFile.id}` : BOARD_KEY;
+  if (liveFile?.actor) {
+    // appOS moved a file made on this device to a host: the board Draw made for it before moves into it (move.ts).
+    const id = localStorage.getItem(key);
+    return { board: await appos.liveWorkers.open(liveFile.actor), ...(id && id !== liveFile.actor ? { kept: { key, id } } : {}) };
+  }
   // Two tabs opening the same file for the first time make one board between them: the second waits, then finds it.
   const once = <T,>(fn: () => Promise<T>): Promise<T> => (navigator.locks ? navigator.locks.request(key, fn) : fn());
   return once(async () => {
     const last = localStorage.getItem(key);
     if (last) {
       try {
-        return await appos.liveWorkers.open(last);
+        return { board: await appos.liveWorkers.open(last) };
       } catch (e) {
         // Gone, or no longer ours: start a new one.
         if (!(e instanceof CloudError) || !["no-actor", "not-member"].includes(e.code)) throw e;
@@ -38,7 +46,7 @@ async function pickBoard(): Promise<LiveWorker> {
     }
     const { id } = await appos.liveWorkers.create("Board");
     localStorage.setItem(key, id);
-    return appos.liveWorkers.open(id);
+    return { board: await appos.liveWorkers.open(id) };
   });
 }
 
@@ -59,8 +67,8 @@ function useBoard(): Phase {
   useEffect(() => {
     let dead = false;
     (async () => {
-      const board = await pickBoard();
-      if (!dead) setPhase({ kind: "ready", board });
+      const picked = await pickBoard();
+      if (!dead) setPhase({ kind: "ready", ...picked });
     })().catch((e: unknown) => {
       if (dead) return;
       if (e instanceof CloudError && e.code === "signed-out") setPhase({ kind: "signed-out" });
@@ -77,7 +85,7 @@ function useBoard(): Phase {
 
 export function App() {
   const phase = useBoard();
-  if (phase.kind === "ready") return <Board key={phase.board.id} board={phase.board} />;
+  if (phase.kind === "ready") return <Board key={phase.board.id} board={phase.board} kept={phase.kept} />;
   return (
     <main className="center">
       {phase.kind === "connecting" && <p className="muted">Connecting…</p>}
@@ -98,10 +106,25 @@ export function App() {
 
 const canDraw = (roles: readonly string[]) => roles.includes("owner") || roles.includes("editor");
 
-function Board({ board }: { board: LiveWorker }) {
+function Board({ board, kept }: { board: LiveWorker; kept?: Picked["kept"] }) {
   const { state, commands, connection } = useStatewire<BoardState | undefined, BoardCommands>({
     transport: cloudTransport<BoardState, BoardCommands>(board),
   });
+  // The board kept for this file moves into it once, into the person's own file only; its id leaves this device when
+  // the file has every stroke, or when the kept board is gone. Anything else leaves both as they are, for the next open.
+  const loaded = !!state;
+  const moving = useRef(false);
+  useEffect(() => {
+    if (!kept || !loaded || moving.current || !board.roles.includes("owner")) return;
+    moving.current = true;
+    void (async () => {
+      const old = await appos.liveWorkers.open(kept.id);
+      if (await moveBoard((from) => old.call("strokes", from), state!.strokes, (strokes) => commands.takeIn(strokes))) localStorage.removeItem(kept.key);
+    })().catch((e: unknown) => {
+      if (e instanceof CloudError && ["no-actor", "not-member"].includes(e.code)) localStorage.removeItem(kept.key);
+      else console.error("[draw] couldn't move the board kept on this device into the file; it stays:", e);
+    });
+  }, [kept, loaded]);
   const [color, setColor] = useState(COLORS[0]);
   const [size, setSize] = useState(SIZES[1]);
   const [toast, setToast] = useState<string | null>(null);

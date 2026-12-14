@@ -1,10 +1,10 @@
 // A LiveWorker method call sent straight from the app's origin to its host, with the app's own token, so the shell
 // relays none of what it carries (a sign-in's code, a client secret, mail or events): Mail's and Calendar's every call
-// to their file. The one place that names the SDK's direct path, so its public name can change here alone.
+// to their file, through backend.fetch, which sends the app's data straight to the file's host.
 //
 // No fallback to the shell's port: where the shell names no broker for the file's host (a file on another host, appOS
 // signed out), the call fails with words that say so.
-import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
+import { backend, CloudError, type LiveWorker } from "@assistant-ui/appos";
 
 const UNREACHABLE: Record<string, string> = {
   "no-broker": "This appOS can't hand the app a token of its own for this file's host (signed out, or a host without direct calls), and the app doesn't send your data through appOS.",
@@ -15,7 +15,7 @@ const UNREACHABLE: Record<string, string> = {
 export async function callDirect<T = unknown>(worker: LiveWorker, method: string, ...args: unknown[]): Promise<T> {
   let res: Response;
   try {
-    res = await appos.dbat.fetch(`${worker.path}/_rpc`, {
+    res = await backend.fetch(`${worker.path}/_rpc`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ method, args }),

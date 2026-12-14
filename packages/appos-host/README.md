@@ -36,7 +36,7 @@ export async function POST(request: Request) {
 
 ## Host tokens (experimental)
 
-An app can get a token of its own from the visitor's appOS host, for its own backend: `appos.dbat.token()` (DBAT,
+An app can get a token of its own from the visitor's appOS host, for its own backend: `backend.token()` (DBAT,
 DID-bound app tokens). The host hands it to the app through one frame of the host's on your page, the broker, so your
 page never holds it. Give your page the broker and each embed its place:
 
@@ -57,7 +57,7 @@ The client metadata document is JSON at `clientId`: `{ "client_id": <that URL>, 
 your site may open their apps. The broker stays hidden until it needs a tap (Safari, or a first visit with third-party
 cookies off): then it shows as a bar at the foot of the page, and the tap lands on its own button.
 
-`host` is yours to name here only because your page opens no file: the app's own calls (`appos.dbat.fetch()`) go to
+`host` is yours to name here only because your page opens no file: the app's own calls (`backend.fetch()`) go to
 it, from your page's own copy of the app. In appOS an app takes its host from the file it runs, whose address names
 it, never from the page, and refuses a page whose broker is elsewhere.
 
