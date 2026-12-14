@@ -13,7 +13,8 @@
   ],
   "appos": {
     "apis": [
-      "files"
+      "files",
+      "sign-in"
     ],
     "did": "did:web:appos.assistant-ui.workers.dev:apps:mail",
     "update": "https://appos.assistant-ui.workers.dev/apps/mail/updates.json",

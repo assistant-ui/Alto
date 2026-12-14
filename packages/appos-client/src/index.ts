@@ -1854,10 +1854,10 @@ export const appos = {
     await ask("appos:open-external", { url });
   },
   /**
-   * Experimental. Takes the whole tab to the app's sign-in page (https), for a sign-in when the browser blocked the
-   * auth proxy's popup (appOS's proxy says `blocked`). appOS adds `return`, the address the person is at now, which the
-   * sign-in page sends them back to; the app opens again there and finishes the sign-in from a frame of that site
-   * (examples/sign-in, "Sign in without a popup"). Call it from the tap or click itself: without one it rejects with
+   * Experimental. Takes the whole tab to a sign-in page (https): appOS Relay's start page (`appos.relay.start`) or the
+   * app's own. appOS adds `return`, the address the person is at now, which the sign-in page sends them back to; the
+   * app opens again there and finishes the sign-in from a frame of that site. appOS first asks the person, naming the
+   * page's origin; a no rejects with code "declined". Call it from the tap or click itself: without one it rejects with
    * code "needs-user-gesture" and nothing moves. Outside appOS it goes there itself, with no `return`.
    */
   async signInRedirect(url: string): Promise<void> {
@@ -1866,6 +1866,54 @@ export const appos = {
       return;
     }
     await ask("appos:sign-in-redirect", { url });
+  },
+  /**
+   * Experimental. Sign in to an OAuth provider through appOS Relay (workers/relay in appOS): a neutral site that takes
+   * the provider's code and hands it only to this app's origin. The app keeps its PKCE verifier and redeems the code
+   * itself (its backend, with its client secret).
+   *   - `start(relay, params)`: from the person's tap. `relay` is the relay's origin (the shared one, appos.relay.url, or a
+   *     developer's own, https://<dev>.relay.auiusercontent.com); `params` are the provider's authorize parameters the
+   *     app sets (client_id, scope, code_challenge with code_challenge_method S256, access_type, prompt…) and its own
+   *     `state`, which comes back with the code. The relay's /callback is the client's redirect URI. The tab goes to
+   *     the relay (appos.signInRedirect, so the manifest lists "sign-in"), which names the app from its DID, and
+   *     comes back here with `signin=ok` or `signin=failed` in the page's address.
+   *   - `claim(relay, frame)`: back here, points `frame` (an iframe the app shows, about 48px high) at the relay's claim
+   *     page. Its "Complete sign-in" button asks the browser for storage access and resolves with `{ code, state }`;
+   *     it rejects with a CloudError ("none": nothing waiting, "origin", "expired") when the relay has nothing for this
+   *     origin.
+   */
+  relay: {
+    /** The shared relay: any app may sign in through it. Its redirect URI is `${url}/callback`. */
+    url: "https://appos-relay.apps.auiusercontent.com",
+    async start(relay: string, params: Record<string, string>): Promise<void> {
+      const base = new URL(relay).origin;
+      const proof = (await fetch("/__appos/proof")
+        .then((r) => (r.ok ? r.json() : undefined))
+        .catch(() => undefined)) as { did?: string; chain?: string } | undefined;
+      if (!proof?.did || !proof.chain) throw new CloudError("no-proof", "This copy of the app isn't on an origin appOS can vouch for, so it can't sign in through the relay.");
+      const q = new URLSearchParams({ provider: "google", ...params, did: proof.did, chain: proof.chain });
+      await appos.signInRedirect(`${base}/start?${q}`);
+    },
+    claim(relay: string, frame: HTMLIFrameElement): Promise<{ code: string; state: string }> {
+      const base = new URL(relay).origin;
+      return new Promise((resolve, reject) => {
+        const onMessage = (e: MessageEvent) => {
+          if (e.source !== frame.contentWindow || e.origin !== base) return;
+          const d = e.data as { type?: string; code?: string; state?: string; reason?: string } | null;
+          // Names this origin to the relay's frame: the browser says it, so it can't be anyone else's.
+          if (d?.type === "relay:ready") frame.contentWindow?.postMessage({ type: "relay:claim" }, base);
+          else if (d?.type === "relay:code" && typeof d.code === "string") {
+            removeEventListener("message", onMessage);
+            resolve({ code: d.code, state: d.state ?? "" });
+          } else if (d?.type === "relay:failed") {
+            removeEventListener("message", onMessage);
+            reject(new CloudError(d.reason ?? "failed", d.reason === "none" ? "No sign-in is waiting at the relay." : "The relay didn't hand over the sign-in."));
+          }
+        };
+        addEventListener("message", onMessage);
+        frame.src = `${base}/claim`;
+      });
+    },
   },
   /**
    * Hands appOS a signed app bundle (.swbn bytes) to install: appOS asks the person in its own prompt, then installs

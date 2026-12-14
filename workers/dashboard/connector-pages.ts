@@ -20,6 +20,7 @@
 // Cross-Origin-Opener-Policy, so the popup keeps its opener, the proxy. workers/dashboard/worker.ts serves them.
 
 import { AUTH_PROXY_URL, LOCAL_AUTH_PROXY_URL } from "../sandbox/src/config";
+import { handbackScript, scriptWith, signinScript } from "./src/lib/signin-popup";
 
 /** The apps this developer lets sign in here, by DID: the consent names them. */
 export const APPS: Record<string, string> = {
@@ -35,17 +36,11 @@ const SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
 /** The auth proxy's origins: the hosted one, and the local sandbox's for a page on localhost. */
 const PROXY = new URL(AUTH_PROXY_URL).origin;
 const LOCAL_PROXY = new URL(LOCAL_AUTH_PROXY_URL).origin;
-
-// The script, as the page runs it: plain JS, inline with the response's nonce.
-const SCRIPT = String.raw`
-const APPS = __APPS__;
-const SCOPE = __SCOPE__;
-const GOOGLE = __GOOGLE__;
-const local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
-const PROXIES = local ? [__PROXY__, __LOCAL_PROXY__] : [__PROXY__];
 const FLOW = "gcal:flow";
+
+// The page's own part, around the shared popup scripts (src/lib/signin-popup.ts): plain JS, inline with the nonce.
+const SIGNIN = String.raw`
 const $ = (id) => document.getElementById(id);
-const say = (t) => ($("status").textContent = t);
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 // The provider's sign-in page: Google's, or a dummy on this machine (examples/calendar) for testing.
 function authorizeUrl(raw) {
@@ -57,92 +52,47 @@ function authorizeUrl(raw) {
   } catch {}
   return undefined;
 }
-
-if (document.body.dataset.page === "signin") {
-  const q = new URLSearchParams(location.search);
-  const clientId = q.get("client_id") ?? "";
-  const challenge = q.get("challenge") ?? "";
-  const authorize = authorizeUrl(q.get("authorize"));
-  const opener = window.opener;
-  if (!opener) say("Open this page from the connector's Connect Google button.");
-  else if (!/^[A-Za-z0-9._-]{1,200}$/.test(clientId) || !/^[A-Za-z0-9_-]{43}$/.test(challenge) || !authorize) say("This sign-in link isn't one the connector made.");
-  else {
-    say("Waiting for appOS's sign-in proxy…");
-    addEventListener("message", (e) => {
-      // Only appOS's proxy, the window that opened this one: it checked the app's origin before it said this.
-      if (e.source !== opener || !PROXIES.includes(e.origin)) return;
-      const d = e.data;
-      if (d?.type !== "appos-auth:request" || typeof d.did !== "string") return;
-      const did = d.did;
-      const proxy = e.origin;
-      const name = APPS[did];
-      $("app").textContent = name ?? "An app appOS doesn't know";
-      $("did").textContent = did;
-      $("consent").hidden = false;
-      $("approve").disabled = !name;
-      say(name ? "" : "Only appOS's own Google Calendar connector signs in here.");
-      $("approve").onclick = () => {
-        const state = b64url(crypto.getRandomValues(new Uint8Array(24)));
-        sessionStorage.setItem(FLOW, JSON.stringify({ state, did, proxy }));
-        const p = new URLSearchParams({
-          response_type: "code",
-          client_id: clientId,
-          redirect_uri: location.origin + __CALLBACK__,
-          scope: SCOPE,
-          code_challenge: challenge,
-          code_challenge_method: "S256",
-          state,
-          access_type: "offline",
-          prompt: "consent",
-          include_granted_scopes: "true",
-        });
-        location.assign(authorize + "?" + p);
-      };
-      $("reject").onclick = () => {
-        opener.postMessage({ type: "appos-auth:result", did, error: "rejected" }, proxy);
-        window.close();
-      };
+const q = new URLSearchParams(location.search);
+const clientId = q.get("client_id") ?? "";
+const challenge = q.get("challenge") ?? "";
+const authorize = authorizeUrl(q.get("authorize"));
+const valid = /^[A-Za-z0-9._-]{1,200}$/.test(clientId) && /^[A-Za-z0-9_-]{43}$/.test(challenge) && !!authorize;
+function verified(did, proxy) {
+  if (!valid) return (document.getElementById("status").textContent = "This sign-in link isn't one the connector made.");
+  $("app").textContent = APPS[did];
+  $("did").textContent = did;
+  $("consent").hidden = false;
+  $("approve").onclick = () => {
+    const state = b64url(crypto.getRandomValues(new Uint8Array(24)));
+    const p = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: location.origin + CALLBACK,
+      scope: SCOPE,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state,
+      access_type: "offline",
+      prompt: "consent",
+      include_granted_scopes: "true",
     });
-    opener.postMessage({ type: "appos-auth:ready" }, "*");
-  }
-}
-
-if (document.body.dataset.page === "callback") {
-  const q = new URLSearchParams(location.search);
-  let flow = null;
-  try {
-    flow = JSON.parse(sessionStorage.getItem(FLOW) ?? "null");
-  } catch {}
-  sessionStorage.removeItem(FLOW);
-  // The code leaves the address bar at once.
-  history.replaceState(null, "", location.pathname);
-  const opener = window.opener;
-  if (!flow || q.get("state") !== flow.state) say("This sign-in wasn't started here. Go back to the app and try again.");
-  else if (!opener) say("The window that asked is gone. Go back to the app and try again.");
-  else if (q.get("error")) {
-    opener.postMessage({ type: "appos-auth:result", did: flow.did, error: q.get("error") === "access_denied" ? "rejected" : "provider-error" }, flow.proxy);
-    say("Google said no. You can close this window.");
-    setTimeout(() => window.close(), 600);
-  } else if (!q.get("code")) say("Google sent no code. Go back to the app and try again.");
-  else {
-    // To appOS's proxy only, which hands it to the app it checked.
-    opener.postMessage({ type: "appos-auth:result", did: flow.did, result: { code: q.get("code"), redirectUri: location.origin + location.pathname } }, flow.proxy);
-    say("Connected. You can close this window.");
-    setTimeout(() => window.close(), 300);
-  }
+    continueTo(did, proxy, state, authorize + "?" + p);
+  };
+  $("reject").onclick = () => {
+    window.opener.postMessage({ type: "appos-auth:result", did, error: "rejected" }, proxy);
+    window.close();
+  };
 }
 `;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const js = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
-function html(page: "signin" | "callback", nonce: string): string {
-  const script = SCRIPT.replace("__APPS__", js(APPS))
-    .replace("__SCOPE__", js(SCOPE))
-    .replace("__GOOGLE__", js(GOOGLE_AUTHORIZE))
-    .replaceAll("__PROXY__", js(PROXY))
-    .replace("__LOCAL_PROXY__", js(LOCAL_PROXY))
-    .replace("__CALLBACK__", js(CONNECTOR_PAGES.callback));
+function html(page: "signin" | "callback", nonce: string, origin: string): string {
+  const local = ["localhost", "127.0.0.1"].includes(new URL(origin).hostname);
+  const script =
+    page === "signin"
+      ? scriptWith(SIGNIN + signinScript, { APPS, SCOPE, GOOGLE: GOOGLE_AUTHORIZE, CALLBACK: CONNECTOR_PAGES.callback, FLOW, PROXIES: local ? [PROXY, LOCAL_PROXY] : [PROXY] })
+      : scriptWith(handbackScript, { FLOW, CALLBACK: origin + CONNECTOR_PAGES.callback });
   const body =
     page === "signin"
       ? `<h1>Connect Google Calendar</h1><p class="muted" id="status"></p>
@@ -157,13 +107,14 @@ code{font-size:12px;word-break:break-all}.muted{opacity:.7;font-size:13px}button
 <body data-page="${page}">${body}<script nonce="${nonce}">${script}</script></body></html>`;
 }
 
-/** The page at `pathname`, or undefined when it is none of these. */
-export function connectorPage(pathname: string, method: string): Response | undefined {
+/** The page at `url`, or undefined when it is none of these. */
+export function connectorPage(url: URL, method: string): Response | undefined {
+  const { pathname } = url;
   const page = pathname === CONNECTOR_PAGES.signin ? "signin" : pathname === CONNECTOR_PAGES.callback ? "callback" : undefined;
   if (!page) return undefined;
   if (method !== "GET" && method !== "HEAD") return new Response("Not found\n", { status: 404 });
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-  return new Response(html(page, nonce), {
+  return new Response(html(page, nonce, url.origin), {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",

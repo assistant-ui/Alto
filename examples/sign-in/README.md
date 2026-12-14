@@ -95,8 +95,9 @@ what the app's code asks for. A host can refuse or break sign-in. It can't act a
 - The proxy is one fixed appOS origin, `https://appos-auth.apps.auiusercontent.com/__appos/auth.html` (a hyphen, so
   it's never an app's origin; `http://appos-auth.localhost:10032/__appos/auth.html` on the local sandbox). Here it's
   localhost:4101. It takes `label` beside the proof (the button's words, "Connect Google"), and names the provider's
-  host under it. apps/gcal signs in through it, with examples/calendar, and so does apps/mail on nomOS, whose sign-in
-  pages are nomOS's (its `apps/web/server/appos-signin.ts`, at its Google client's one redirect address).
+  host under it. apps/gcal signs in through it, with examples/calendar.
+- To sign in to a provider like Google without a developer site of its own, an app uses appOS Relay (workers/relay,
+  `appos.relay`), the same redirect and claim as above on a neutral appOS-run site: apps/mail does.
 - `SANDBOXES` in `src/config.ts` lists the sandbox origins a verifier accepts as apps': the hosted one and the local
   one. A developer's server checks the proof with `provesOrigin`, or the same two hashes in any language.
 - The developer's site and its provider are on their own https domains, with their own OAuth client.

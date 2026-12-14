@@ -82,6 +82,9 @@ const USAGE =
   "  appos secrets <dir> --key <keyfile> [--did <did>] [--env <file>] [--cloud <dashboard-url>]\n" +
   "             the app's server env (not NEXT_PUBLIC_*), for its server Worker and LiveWorkers in the appOS\n" +
   "             cloud: a Next app's .env files, else <dir>/.env or --env\n" +
+  "  appos relay <name> --key <keyfile> [--did <did>] [--apps <did,did…>] [--google <token>] [--suffix <domain>]\n" +
+  "             experimental: claims or updates your own appOS Relay, https://<name>.relay.auiusercontent.com, for\n" +
+  "             the app's DID (and --apps), with Google Search Console's verification token (workers/relay)\n" +
   "  appos git-setup [<appOS origin>]\n" +
   "             git signs in to appOS's files (git clone <appOS>/<handle>/<name>.git) through appos git-credential\n" +
   "  appos git-credential --origin <appOS origin> <get|store|erase>\n" +
@@ -1164,6 +1167,29 @@ async function secrets(target, opts) {
   console.log(`${did}: ${names.length ? names.join(", ") : "no secrets"} set (revision ${body.rev}).`);
 }
 
+// --- appOS Relay: a developer's own name (workers/relay/README.md)
+
+/** Claims or updates <name>.relay.auiusercontent.com for the key's app: its other apps and its Google verification. */
+async function relayName(name, opts) {
+  if (!opts.key) die("appos relay needs --key <keyfile>: the key that signs the app.");
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) die(`${name} isn't a DNS label: lowercase letters, digits and hyphens.`);
+  const key = readKey(pathArg(opts.key));
+  const did = resolveDid(opts.did, key, undefined);
+  const apps = opts.apps ? opts.apps.split(",").map((a) => a.trim()).filter(Boolean) : [];
+  const payload = Buffer.from(JSON.stringify({ type: "appos-relay-name", name, did, iat: Date.now(), ...(apps.length && { apps }), ...(opts.google && { google: opts.google }) }));
+  const b64 = (b) => Buffer.from(b).toString("base64url");
+  const origin = `https://${name}.${opts.suffix ?? "relay.auiusercontent.com"}`;
+  const res = await fetch(`${origin}/_relay/name`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ payload: b64(payload), sig: b64(crypto.sign(null, payload, key)) }),
+  }).catch((e) => die(`Could not reach ${origin}: ${e.cause?.message ?? e.message}`));
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) die(`The relay refused: ${res.status} ${body.error ?? ""}`);
+  console.log(`${origin} is ${did}'s${body.apps?.length ? `, with ${body.apps.join(", ")}` : ""}${body.google ? `; Google verification ${body.google}` : ""}.`);
+  console.log(`Its OAuth redirect URI: ${origin}/callback`);
+}
+
 // --- git's credential helper
 //
 // `git clone <appOS>/<handle>/<folders>/<name>.git` for a file shared with you: appOS answers 401, git asks this
@@ -1793,6 +1819,7 @@ export async function devCommand(argv) {
   else if (cmd === "keygen" && opts._.length <= 1) keygen(opts._[0], opts);
   else if (cmd === "origin" && opts._.length === 1) await origin(opts._[0], opts);
   else if (cmd === "secrets" && opts._.length === 1) await secrets(opts._[0], opts);
+  else if (cmd === "relay" && opts._.length === 1) await relayName(opts._[0], opts);
   else if (cmd === "git-credential" && opts._.length === 1) await gitCredential(opts._[0], opts);
   else if (cmd === "git-setup" && opts._.length <= 1) gitSetup(opts._[0]);
   else usage();

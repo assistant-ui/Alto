@@ -8,7 +8,7 @@
 //
 // The page's calls (RPC), the file's owner only and never an agent's CLI (caller().via): mail is shown to the person
 // in this app and goes nowhere else. status(), folders(), list(query, { limit }), message(id), and for Google
-// googleClient(id, secret), googleStart(), googleFinish(address or { code, state }), googleClaimSecret(), googleDisconnect().
+// googleClient(id, secret), googleStart() (a sign-in through appOS Relay), googleFinish({ code, state }), googleDisconnect().
 //
 // Offline first: every list and message read is kept here (sealed when the publisher gives a vault key), so the page still has
 // what was read when the source can't answer (the account signed out, Google down, offline); the page keeps
@@ -172,7 +172,7 @@ export class Mail extends DurableObject {
     return google.status();
   }
 
-  async googleStart(): Promise<{ url: string; redirectUri: string }> {
+  async googleStart(): Promise<{ relay: string; params: Record<string, string> }> {
     this.#person();
     return (await this.#google()).start();
   }
@@ -180,12 +180,6 @@ export class Mail extends DurableObject {
   async googleFinish(input: unknown): Promise<{ account: string }> {
     this.#person();
     return (await this.#google()).finish(input);
-  }
-
-  /** The sign-in's PKCE secret, which the page shows the publisher's claim frame (a sign-in by redirect). */
-  async googleClaimSecret(): Promise<{ verifier: string }> {
-    this.#person();
-    return (await this.#google()).claimSecret();
   }
 
   /** Signs Gmail out (revoked at Google), forgets the person's client, and drops every list and message kept from it. */

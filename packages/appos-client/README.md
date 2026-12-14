@@ -118,6 +118,7 @@ and appOS asks the person nothing.
 | `"microphone"` | `appos.voice.transcribe` | the first time it listens |
 | `"files"` | `appos.files` (the Open and New dialogs, `list`, `recent`, the Files app's calls), `newLiveFile`, `openLiveFile`, `shareFile` | never: declared is enough |
 | `"install"` | `appos.install` | appOS's install prompt, as before |
+| `"sign-in"` | `appos.signInRedirect` and `appos.relay.start` (experimental) | each time: appOS names the sign-in page's origin before the tab goes there |
 
 What has a field of its own is declared there, as before: `appos.network`
 (what its server and LiveWorkers may fetch), `appos.actors` (LiveWorkers, and
@@ -125,7 +126,7 @@ sharing their files), `appos.server`, `appos.connections`, `appos.storage`,
 `appos.openWeb`, `appos.mcp`, and `appos.permissions` (`clipboard-read`,
 `local-network`). What every app has needs no entry: the file it runs
 (`liveFile`, `liveText`), `setTitle`, `reportError`, updates, `restart`,
-`openSettings`, `openExternal`, `signInRedirect` and `embed`.
+`openSettings`, `openExternal` and `embed`.
 
 A manifest without `appos.apis` is from before it: appOS leaves every API open
 to it. `appos()` and `withAppOS` fill the list in the built manifest: they add

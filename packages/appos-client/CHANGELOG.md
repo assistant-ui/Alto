@@ -2,15 +2,13 @@
 
 ## Unreleased
 
-- `appos.files.history(key)` (the Files app only) opens appOS's History sheet on a file, where its owner restores
-  the file's data to a moment in the last 30 days, then can undo it. `appos.files.all()` marks a host that keeps
-  history with `history: true`; today that's the appOS cloud, for files made since it started keeping it. Nothing
-  changes in an app's code: a restore rewinds the LiveWorker's whole storage (SQL and KV), ends its running instance
-  and closes its sockets, so pages reconnect and read the data as it was. Blobs (`env.appos.blobs`) and schedules stay
-  as they are. Restored to before an update, the LiveWorker's `onUpgrade` runs again on that data.
-- `appos.signInRedirect(url)` (experimental): sign in without a popup. When appOS's auth proxy says the browser blocked
-  the sign-in window (`blocked`, new), the app's tap takes the whole tab to its sign-in page, with `return` added for
-  the way back; the app opens again there and finishes from a frame of that site (examples/sign-in).
+- `appos.relay.start(relay, params)` and `appos.relay.claim(relay, iframe)` (experimental), with `appos.relay.url`, the shared relay: sign in to
+  an OAuth provider (Google) through appOS Relay (workers/relay), on any host. The app keeps its PKCE verifier; the tab
+  goes to the relay, which names the app from its DID and takes the person's Continue, and comes back with
+  `signin=ok`; the relay's claim frame hands the code, on the person's tap and with storage access, to this app's
+  origin only.
+- `appos.signInRedirect(url)` (experimental): takes the whole tab to a sign-in page (the relay's) once the person says
+  yes to appOS's question naming that page's origin, with `return` added for the way back to the same file.
 - `appos.onLiveFileRemoved`: the shell keeps the removed files' ids until the callback's promise resolves, so a launch
   closed before its deletes ran (or a callback that rejects) gets the same ids again next launch. Up to 5000 wait, not 200.
 - `appos.files.delete(key, { expect })` (the Files app only): `expect` is what the caller showed the person, `"trash"`,
@@ -24,6 +22,12 @@
   `{ role, app }`, naming the app that called. Nothing changes for apps that call AI: `appos.LanguageModel` and the AI
   SDK in an app's server keep working, served by the person's AI gateway app when they picked one, else by appOS's
   own. A gateway app's missing setup fails a call with `not-configured`.
+- `appos.files.history(key)` (the Files app only) opens appOS's History sheet on a file, where its owner restores
+  the file's data to a moment in the last 30 days, then can undo it. `appos.files.all()` marks a host that keeps
+  history with `history: true`; today that's the appOS cloud, for files made since it started keeping it. Nothing
+  changes in an app's code: a restore rewinds the LiveWorker's whole storage (SQL and KV), ends its running instance
+  and closes its sockets, so pages reconnect and read the data as it was. Blobs (`env.appos.blobs`) and schedules stay
+  as they are. Restored to before an update, the LiveWorker's `onUpgrade` runs again on that data.
 
 ## 0.0.32
 

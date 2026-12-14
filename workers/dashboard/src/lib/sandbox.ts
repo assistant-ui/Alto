@@ -31,6 +31,7 @@ import { appVisible } from "./pwa";
 import { PROVIDER_REFUSALS } from "../../../cloud/connections";
 import { askToConnect, askToRaiseLimit, askToSetUpAi, frameAllowFor, grantsOf, isCapability, isProvider, mayAsk, PROVIDERS, refreshAccountGrants, requestPermission } from "./permissions";
 import { declares, notDeclared, type Api } from "./swbn/manifest";
+import { shownName } from "./shown-name";
 import { CapabilityError } from "./capabilities/errors";
 import { ConnectionError, connectionCall, connectionList, loadCloudProvider, removeConnection, requestConnection } from "./connections-account";
 import { serveAi } from "./capabilities/ai";
@@ -1246,11 +1247,15 @@ export function launch(
         break;
       }
       case "appos:sign-in-redirect": {
-        // appos.signInRedirect(url): the sign-in without a popup (examples/sign-in, "Sign in without a popup"). The whole
-        // tab goes to the app's sign-in page, from the person's tap in the app only, with `return` (where it is now) for
-        // that site to send them back to; the app's page opens again there.
+        // appos.signInRedirect(url): a sign-in in the tab, appOS Relay's (workers/relay; appos.relay.start). The whole
+        // tab goes to the sign-in page, from the person's tap in the app only, with `return` (where it is now) for that
+        // site to send them back to; the app's page opens again there.
         const msg = event.data as { id?: unknown; url?: unknown };
         const id = typeof msg.id === "string" ? msg.id : "";
+        if (!declares(app.apis, "sign-in")) {
+          post({ type: "appos:sign-in-redirect:reply", id, error: "not-declared", message: notDeclared("sign-in") });
+          break;
+        }
         if (!clickedIn(iframe)) {
           post({ type: "appos:sign-in-redirect:reply", id, error: "needs-user-gesture", message: NEEDS_REDIRECT_GESTURE });
           break;
@@ -1264,6 +1269,14 @@ export function launch(
           post({ type: "appos:sign-in-redirect:reply", id, error: "bad-request", message: "A sign-in page is https, off appOS's own origin." });
           break;
         }
+        // appOS's own words, in the browser's own dialog: the question is where the tab goes, first and alone, so an app
+        // can't send the person to a look-alike page unseen. The app's name comes last, one quoted line as appOS shows
+        // it everywhere (shownName: no control or bidi characters, 40 at most), so it can't pass for the question.
+        if (!window.confirm(`Go to ${url.host} to sign in?\n\nThis tab leaves appOS for ${url.origin}, and comes back after.\n\nAsked by the app “${shownName(app.name)}”.`)) {
+          post({ type: "appos:sign-in-redirect:reply", id, error: "declined", message: "The person stayed." });
+          break;
+        }
+        // Back to this very address: the app's window on the same file.
         url.searchParams.set("return", location.href);
         post({ type: "appos:sign-in-redirect:reply", id });
         location.assign(url.href);

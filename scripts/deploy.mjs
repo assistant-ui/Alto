@@ -6,9 +6,9 @@
 //                                          No secret.
 //   node scripts/deploy.mjs sign <dir>     signs the CLI's release: APPOS_CLI_RELEASE_KEY. Runs only site.mjs --sign,
 //                                          no installed package.
-//   node scripts/deploy.mjs deploy <dir>   CLOUDFLARE_API_TOKEN: uploads new versions of cloud, sandbox (each only when
+//   node scripts/deploy.mjs deploy <dir>   CLOUDFLARE_API_TOKEN: uploads new versions of cloud, sandbox, relay (each only when
 //                                          it changed: deploy-worker.mjs) and the dashboard, none live yet; then puts
-//                                          cloud and sandbox live, then the dashboard, since it calls them.
+//                                          cloud, sandbox and relay live, then the dashboard, since it calls them.
 // APPOS_DEPLOY_SHA is the commit (each Worker version's message, which nomOS's prod watcher reads).
 //
 // Newest wins: the CLI's release build and the dashboard version's tag are the commit's time, and before deploying
@@ -165,6 +165,7 @@ if (step === "sign") {
 const uploads = () => [
   ["cloud upload", "node", ["scripts/deploy-worker.mjs", "workers/cloud/wrangler.jsonc", "upload", plan("cloud")]],
   ["sandbox upload", "node", ["scripts/deploy-worker.mjs", "workers/sandbox/wrangler.jsonc", "upload", plan("sandbox")]],
+  ["relay upload", "node", ["scripts/deploy-worker.mjs", "workers/relay/wrangler.jsonc", "upload", plan("relay")]],
   ["dashboard upload", "node", ["scripts/deploy-dashboard.mjs", "upload", versions, "--cli", cli]],
 ];
 
@@ -189,6 +190,7 @@ async function promoteAll(uploaded) {
   const w = await parts([
     ["cloud", "node", ["scripts/deploy-worker.mjs", "workers/cloud/wrangler.jsonc", "promote", plan("cloud")]],
     ["sandbox", "node", ["scripts/deploy-worker.mjs", "workers/sandbox/wrangler.jsonc", "promote", plan("sandbox")]],
+    ["relay", "node", ["scripts/deploy-worker.mjs", "workers/relay/wrangler.jsonc", "promote", plan("relay")]],
   ]);
   const all = { ...uploaded, ...w.parts };
   if (!w.ok) {

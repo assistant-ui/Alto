@@ -812,9 +812,10 @@ export default {
 };
 
 async function answer(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const requestUrl = new URL(request.url);
+  const { pathname } = requestUrl;
   // The Google Calendar connector's developer site (connector-pages.ts): its own headers, no session, no shell.
-  const developer = connectorPage(pathname, request.method);
+  const developer = connectorPage(requestUrl, request.method);
   if (developer) return developer;
   let res: Response;
   // An answer app code wrote (a file's address, an app backend, a file, a hook, a CLI call), or the cloud's refusal of
