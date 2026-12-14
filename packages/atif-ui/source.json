@@ -1,7 +1,7 @@
 {
   "registry": "a local registry build",
-  "commit": "9ea78e3e5987371e8ebdf89c8c51ed8073fec9d0",
-  "synced": "2026-12-07",
+  "commit": "971d74a04c61c0e9384ddc298d271fd60565cf8d",
+  "synced": "2026-12-14",
   "items": [
     "atif-ui-core",
     "atif-ui-trace",
@@ -15,7 +15,7 @@
   ],
   "dependencies": [
     "lucide-react",
-    "tw-shimmer@^0.4.14"
+    "tw-shimmer@^0.4.15"
   ],
   "files": [
     "atif-ui/atif.ts",

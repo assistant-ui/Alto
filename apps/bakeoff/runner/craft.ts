@@ -92,9 +92,10 @@ function activityParser(): (lines: readonly string[]) => Sent[] {
         return [{ kind: "tool", text, call }];
       }
       if (verb === "done" || verb === "FAIL") {
-        // Its end names the step again ("web site open (31 s)", "Writing index.html: ok"): the newest that it starts with.
-        let i = open.length - 1;
-        while (i >= 0 && !text.startsWith(open[i]!.text)) i--;
+        // Its end names the step again ("web site open (31 s)", "Writing index.html: ok"): the longest that it starts
+        // with (style.css.map's end starts with style.css too), the newest of the same name.
+        let i = -1;
+        for (const [j, o] of open.entries()) if (text.startsWith(o.text) && (i < 0 || o.text.length >= open[i]!.text.length)) i = j;
         if (i < 0) return [{ kind: "note", text: verb === "FAIL" ? `Failed: ${text}` : text }];
         const { call } = open.splice(i, 1)[0]!;
         return [{ kind: "result", text, call, ...(verb === "FAIL" && { error: true as const }) }];
@@ -258,8 +259,9 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
     let seen = 0;
     let missed = 0;
     let shown: Shown | undefined;
-    /** Answers that didn't reach Craft Anything yet. */
+    /** Answers that didn't reach Craft Anything yet, and the cards whose answers did (the file hands the rest again). */
     let retry: (Answer & { id: string })[] = [];
+    const delivered = new Set<string>();
     for (;; await sleep(POLL_MS)) {
       let status: Status;
       let activity: { lines: string[]; total_lines_read: number };
@@ -304,19 +306,21 @@ export async function runCraft(file: Pick<Bakeoff, "call">, run: Run, token: str
       // Every word of it is the builder's or the target's, which could repeat a secret: redacted, as the output is,
       // before reportOf cuts any of it.
       const clean = <T>(value: T) => JSON.parse(redact(JSON.stringify(value))) as T;
-      const { answers } = await file.call<{ answers: (Answer & { id: string })[] }>("progress", { id: run.id, ...reportOf(clean(status), clean(shown), images) });
+      const { answers } = await file.call<{ answers: (Answer & { id: string })[] }>("progress", { id: run.id, ...reportOf(clean(status), clean(shown), images), delivered: [...delivered].slice(-CRAFT_LIMITS.cards) });
       // The file counts an answer sent once it hands it over, so one that fails is kept here and tried again at each
       // look while Craft Anything still waits on its question.
       const waiting = new Set(shown.questions.map((q) => q.id));
-      const sending = [...retry.filter((a) => waiting.has(a.id) && !answers.some((b) => b.id === a.id)), ...answers];
+      const tried = new Set(retry.map((a) => a.id));
+      const sending = [...retry.filter((a) => !answers.some((b) => b.id === a.id)), ...answers].filter((a) => waiting.has(a.id) && !delivered.has(a.id));
       retry = [];
       for (const answer of sending) {
         try {
           const { shown: said } = await call<{ shown: string }>("project_inbox_answer", { project, ...answer });
           pending.push({ kind: "note", text: `Answered: ${said}` });
+          delivered.add(answer.id);
         } catch (e) {
           retry.push(answer);
-          if (answers.includes(answer)) pending.push({ kind: "note", text: `Your answer didn't reach Craft Anything, trying again: ${e instanceof Error ? e.message : String(e)}` });
+          if (!tried.has(answer.id)) pending.push({ kind: "note", text: `Your answer didn't reach Craft Anything, trying again: ${e instanceof Error ? e.message : String(e)}` });
         }
       }
 

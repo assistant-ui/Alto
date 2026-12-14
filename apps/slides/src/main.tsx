@@ -7,12 +7,12 @@ import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, cn } from "appos-ui";
 import { Markdown } from "appos-ui/markdown";
-import { findAgain } from "appos-ui/find-again";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { StatewireSendError, useStatewire } from "statewire";
 import { isTitle, slideAt, split, titleOf } from "../backend/src/deck";
 import type { Commands, State } from "../backend/src/host";
+import { conflicts, holds, kept, lineRanges, rebase, restore, shiftRanges, type Range } from "./merge";
 
 const SAVE_MS = 400;
 
@@ -20,64 +20,6 @@ const SAVE_MS = 400;
 const lf = (text: string) => text.replace(/\r\n?/g, "\n");
 
 const errorText = (e: unknown) => (e instanceof CloudError || e instanceof Error ? e.message : String(e));
-
-/** Where `b` differs from `a`, as one stretch: from `from` in both, to `to` in `a` and `toB` in `b`. */
-function stretch(a: string, b: string) {
-  const n = Math.min(a.length, b.length);
-  let from = 0;
-  while (from < n && a[from] === b[from]) from++;
-  let end = 0;
-  while (end < n - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  return { from, to: a.length - end, toB: b.length - end };
-}
-
-/**
- * Where a selection in `was` is in `now`, which someone else changed: outside what changed, with the text around it;
- * inside, found again by the text it had and around it (findAgain). Not found once, it closes up where the change ends.
- */
-function kept(was: string, now: string, start: number, end: number): [number, number] {
-  const d = stretch(was, now);
-  const outside = (i: number) => (i <= d.from ? i : i >= d.to ? i + d.toB - d.to : undefined);
-  const [from, to] = [outside(start), outside(end)];
-  if (from !== undefined && to !== undefined) return [from, to];
-  const found = findAgain(was, now, start, end);
-  if (found !== undefined) return [found, found + end - start];
-  const at = Math.min(start, d.toB);
-  return [at, at];
-}
-
-/**
- * The person's typing (`mine`, over `base`) laid over the file as it is now (`theirs`, which someone else changed since
- * `base`): both changes, when they touch different parts of the deck, on one side of the typing or both. Where they
- * overlap, the person's typing wins, as it is what they see. `move` takes an offset in `mine` to the merged deck, for the
- * caret: exactly within the typing, else by the stretch that changed.
- */
-function rebase(base: string, mine: string, theirs: string): { text: string; move: (offset: number) => number } {
-  const m = stretch(base, mine);
-  const merged = (text: string, at = m.from) => {
-    const d = stretch(mine, text);
-    return { text, move: (i: number) => (i >= m.from && i <= m.toB ? at + i - m.from : i >= d.to ? i + d.toB - d.to : Math.min(i, d.toB)) };
-  };
-  if (theirs === base || mine === base) return merged(theirs === base ? mine : theirs);
-  const t = stretch(base, theirs);
-  if (m.to <= t.from) return merged(mine.slice(0, m.toB) + base.slice(m.to, t.from) + theirs.slice(t.from));
-  if (t.to <= m.from) return merged(theirs.slice(0, t.toB) + base.slice(t.to, m.from) + mine.slice(m.from), t.toB + m.from - t.to);
-  // Their changes on both sides of the typing: find what the person changed, with the text around it, once in theirs.
-  const at = findAgain(base, theirs, m.from, m.to);
-  if (at !== undefined) return merged(theirs.slice(0, at) + mine.slice(m.from, m.toB) + theirs.slice(at + m.to - m.from), at);
-  return merged(mine);
-}
-
-/**
- * Whether `now`, a newer deck, holds a save of `sent` (typed over `was`) whose answer never came (lost with a restart):
- * it does when what changed from `sent` to `now` keeps clear of the typing, and it doesn't when what changed from `was`
- * does. When neither tells, it does: typing kept once is safer than typing laid in twice.
- */
-function holds(was: string, sent: string, now: string): boolean {
-  const m = stretch(was, sent);
-  const apart = (d: { from: number; to: number }, from: number, to: number) => d.to <= from || d.from >= to;
-  return apart(stretch(sent, now), m.from, m.toB) || !apart(stretch(was, now), m.from, m.to);
-}
 
 /** The LiveWorker refused a save over a revision that isn't the deck's any more (host.ts, `conflict`). */
 const isConflict = (e: unknown) => e instanceof StatewireSendError && "code" in e.failure && e.failure.code === "conflict";
@@ -219,6 +161,8 @@ function Deck({ worker }: { worker: LiveWorker }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const editor = useRef<HTMLTextAreaElement>(null);
   const selection = useRef<[number, number]>([0, 0]);
+  /** Someone else's change moved the remembered selection while the text box didn't have the focus: put back on focus. */
+  const moved = useRef(false);
   /**
    * The file's deck the draft is typed over, and its revision: the newest the page knows. Each change the page hears is
    * merged into the draft as it comes and becomes the base, so a merge only ever lays a few keystrokes over one change.
@@ -236,9 +180,30 @@ function Deck({ worker }: { worker: LiveWorker }) {
   const latest = useRef(state);
   /** A save whose answer never came: the file may hold it, which the next deck heard tells (holds). */
   const unsure = useRef<string>(undefined);
+  /**
+   * Others' lines the draft overrode (rebase's `lost`), or that Put yours back puts back over: the revisions that wrote
+   * them, and where those lines are in the base. Its next save names just the lines it replaced there (conflicts), and
+   * the deck keeps their version.
+   */
+  const replacing = useRef<{ revs: number[]; ranges: Range[] }>(undefined);
+  /** The revisions this page saved: one a later save replaced is this person's edit, lost, to tell them of. */
+  const wrote = useRef(new Set<number>());
+  /** The replacing save whose notice the person closed (its revision). */
+  const [heardOf, setHeardOf] = useState<number>();
+  /** Their replaced version, shown to copy from. */
+  const [yours, setYours] = useState<string>();
 
   const known = state && state.rev > base.current.rev ? lf(state.text) : base.current.text;
   const text = draft ?? known;
+  // A text box holds its own undo steps, which a change that isn't this person's typing (someone else's, a merge) would
+  // leave stale: Undo then Redo replayed them over the new text. Such a change gets a fresh text box (its key), the
+  // focus, selection and scroll carried over below; not while an input method composes, which a new box would end.
+  const box = useRef({ key: 0, focused: false, scroll: 0 });
+  const composing = useRef(false);
+  const shownBox = editor.current;
+  if (shownBox && shownBox.value !== text && !composing.current) {
+    box.current = { key: box.current.key + 1, focused: document.activeElement === shownBox, scroll: shownBox.scrollTop };
+  }
   const parts = useMemo(() => split(text), [text]);
   const slides = useMemo(() => parts.map((p) => p.text), [parts]);
   const current = slideAt(parts, caret);
@@ -259,9 +224,17 @@ function Deck({ worker }: { worker: LiveWorker }) {
     const sent = unsure.current;
     unsure.current = undefined;
     const was = sent !== undefined && holds(base.current.text, sent, now) ? sent : base.current.text;
+    const over = base.current.rev;
+    shiftRanges(replacing.current?.ranges ?? [], base.current.text, now);
     base.current = { text: now, rev: s.rev };
     if (mine.current === undefined) return;
     const merged = rebase(was, mine.current, now);
+    if (merged.lost) {
+      // The typing wins over every line the revisions heard now changed: those are what it replaces, by whoever wrote them.
+      const r = (replacing.current ??= { revs: [], ranges: [] });
+      for (let v = over + 1; v <= s.rev; v++) if (!r.revs.includes(v)) r.revs.push(v);
+      r.ranges.push(...lineRanges(was, now));
+    }
     if (merged.text === mine.current) return;
     moveCaret.current = merged.move;
     edit(merged.text);
@@ -291,15 +264,28 @@ function Deck({ worker }: { worker: LiveWorker }) {
       return;
     }
     again.current = false;
-    const { rev } = base.current;
+    const { rev, text: over } = base.current;
     sending.current = value;
+    // Only the lines of the others' that this typing still replaces: the ones it left as they were stay theirs.
+    const pending = replacing.current && { revs: [...replacing.current.revs], ranges: [...replacing.current.ranges] };
+    const hunks = pending ? conflicts(over, value, pending.ranges) : [];
     let landed = false;
     commands
-      .write(value, rev)
+      .write(value, rev, hunks.length ? { revs: pending!.revs, hunks } : undefined)
       .then(
         (saved) => {
           landed = true;
-          if (saved.rev > base.current.rev) base.current = { text: value, rev: saved.rev };
+          const r = replacing.current;
+          if (r && pending) {
+            r.revs = r.revs.filter((v) => !pending.revs.includes(v));
+            r.ranges = r.ranges.filter((x) => !pending.ranges.includes(x));
+            if (!r.ranges.length) replacing.current = undefined;
+          }
+          wrote.current.add(saved.rev);
+          if (saved.rev > base.current.rev) {
+            shiftRanges(replacing.current?.ranges ?? [], base.current.text, value);
+            base.current = { text: value, rev: saved.rev };
+          }
           setProblem(undefined);
           if (mine.current === value && !timer.current) edit(undefined);
         },
@@ -346,15 +332,28 @@ function Deck({ worker }: { worker: LiveWorker }) {
     const t = editor.current;
     const [start, end] = selection.current;
     if (was === text && !move) return;
-    const [from, to] = move ? [move(start), move(end)] : kept(was, text, start, end);
+    // A fresh text box (box above): where the last one was.
+    const fresh = box.current;
+    if (t && fresh.key && t.dataset.box !== String(fresh.key)) {
+      t.dataset.box = String(fresh.key);
+      t.scrollTop = fresh.scroll;
+      if (fresh.focused) t.focus({ preventScroll: true });
+    }
+    const range: [number, number] | undefined = move ? [move(start), move(end)] : kept(was, text, start, end);
+    // The selected text changed under it: typing goes nowhere until the person picks again.
+    const lostRange = !range;
+    if (lostRange) setProblem("Someone else changed the text you had selected. Select it again.");
+    const [from, to] = range ?? [Math.min(start, text.length), Math.min(start, text.length)];
     // Not in the text box (the deck shows, or the focus is elsewhere): the remembered selection moves with its text,
     // for Edit to put back.
     if (!t || document.activeElement !== t) {
       selection.current = [from, to];
+      moved.current = true;
       return;
     }
-    if (!move && t.selectionStart === start && t.selectionEnd === end) return;
+    if (!move && !lostRange && t.selectionStart === start && t.selectionEnd === end) return;
     t.setSelectionRange(from, to);
+    if (lostRange) t.blur();
     // The slide shown follows the caret.
     track();
   }, [text]);
@@ -364,9 +363,19 @@ function Deck({ worker }: { worker: LiveWorker }) {
     const t = editor.current;
     if (!editing || !t) return;
     const [start, end] = selection.current;
+    moved.current = false;
     t.setSelectionRange(start, end);
     track();
   }, [editing]);
+
+  // Back in the text box without leaving Edit (Tab from Present or Done): the selection someone else's change moved.
+  function onFocus() {
+    const t = editor.current;
+    if (!moved.current || !t) return;
+    moved.current = false;
+    t.setSelectionRange(...selection.current);
+    track();
+  }
 
   useEffect(() => {
     addEventListener("pagehide", flush);
@@ -379,6 +388,66 @@ function Deck({ worker }: { worker: LiveWorker }) {
   }, [slides.length]);
 
   if (!state) return null;
+
+  // This person's edit, replaced by someone else's typing over the same lines at the same time: say so, and offer it back.
+  // The replacing save names the revisions whose lines it replaced; one kept from before names where its typing began,
+  // and any revision after that, up to the one replaced, may be in it.
+  const was = state.replaced;
+  const replacedRevs = was && (was.revs ?? [...wrote.current].filter((w) => w > (was.from ?? was.rev - 1) && w <= was.rev));
+  const lost = was && heardOf !== was.over && !wrote.current.has(was.over) && replacedRevs!.some((w) => wrote.current.has(w)) ? was : undefined;
+  const close = () => {
+    setHeardOf(lost?.over);
+    setYours(undefined);
+  };
+  const putBack = () =>
+    commands.replaced().then(
+      (r) => {
+        if (r.rev !== lost?.rev) return;
+        // Just the lines the winning save replaced (where its `won` differs from yours), put back into the deck as it is
+        // now: what changed since stays, and the person's own typing goes over it. That save replaces the winning lines
+        // in turn, and says so.
+        const deck = base.current.text;
+        const back = r.won === undefined ? undefined : restore(lf(r.won), lf(r.text), deck);
+        const merged = back && mine.current !== undefined ? rebase(deck, mine.current, back.text) : undefined;
+        if (!back || merged?.lost) {
+          setYours(r.text);
+          setProblem("Those lines changed again since, so yours can't go back on their own: copy what you need from your version below.");
+          return;
+        }
+        const pending = (replacing.current ??= { revs: [], ranges: [] });
+        if (!pending.revs.includes(lost!.over)) pending.revs.push(lost!.over);
+        pending.ranges.push(...back.ranges);
+        if (merged) moveCaret.current = merged.move;
+        edit(merged?.text ?? back.text);
+        save();
+        close();
+      },
+      (e: unknown) => setProblem(errorText(e)),
+    );
+  const show = () =>
+    commands.replaced().then(
+      (r) => r.rev === lost?.rev && setYours(r.text),
+      (e: unknown) => setProblem(errorText(e)),
+    );
+  const notice = lost && (
+    <div role="alert" className="mx-gutter mt-3 grid gap-2 rounded-lg border px-3 py-2.5 text-meta">
+      <p>Someone else changed the same lines while you edited, and their edit replaced yours. Yours is kept.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" onClick={() => (yours === undefined ? void show() : setYours(undefined))}>
+          {yours === undefined ? "Show yours" : "Hide yours"}
+        </Button>
+        {canEdit && (
+          <Button size="sm" variant="secondary" onClick={() => void putBack()}>
+            Put yours back
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={close}>
+          Dismiss
+        </Button>
+      </div>
+      {yours !== undefined && <textarea readOnly aria-label="Your version" value={yours} className="h-48 resize-y rounded-md border bg-transparent px-2 py-1.5 font-mono text-meta leading-5" />}
+    </div>
+  );
 
   if (presenting !== undefined && slides.length) {
     return (
@@ -428,6 +497,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
       <div className="flex h-dvh flex-col text-body">
         {header}
         {problem && <p className="px-gutter pt-2 text-meta text-destructive">{problem}</p>}
+        {notice}
         <main className="grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-3 p-gutter md:grid-cols-2 md:grid-rows-1">
           <section aria-label={`Slide ${current + 1}`} className="md:order-2">
             <div className="overflow-hidden rounded-lg border">
@@ -435,13 +505,18 @@ function Deck({ worker }: { worker: LiveWorker }) {
             </div>
           </section>
           <textarea
+            key={box.current.key}
             ref={editor}
-            autoFocus
+            autoFocus={!box.current.key}
+            onCompositionStart={() => (composing.current = true)}
+            onCompositionEnd={() => (composing.current = false)}
             aria-label="Deck"
             spellCheck
             value={text}
             onChange={onInput}
-            onSelect={track}
+            onFocus={onFocus}
+            // Only the person's own selection: setting the text while the focus is elsewhere moves the browser's.
+            onSelect={() => document.activeElement === editor.current && track()}
             placeholder={"# Title\n\nA subtitle\n\n---\n\n## The next slide\n\n- A point\n- Another"}
             className="min-h-48 resize-none rounded-lg border bg-transparent px-3 py-2.5 font-mono text-meta leading-5 outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:order-1"
           />
@@ -453,6 +528,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
   return (
     <div className="text-body">
       {header}
+      <div className="mx-auto max-w-6xl">{notice}</div>
       <main className="mx-auto max-w-6xl px-gutter">
         {problem && <p className="pt-3 text-meta text-destructive">{problem}</p>}
         {slides.length ? (
@@ -472,7 +548,7 @@ function Deck({ worker }: { worker: LiveWorker }) {
             )}
           </div>
         )}
-        <footer className="pt-4 pb-8 text-meta text-muted-foreground">
+        <footer className={cn("pt-4 pb-8 text-meta text-muted-foreground", !slides.length && "text-center")}>
           <p>Agents reach this deck with the appOS CLI: appos attach &lt;this file's link, from Share&gt;.</p>
         </footer>
       </main>

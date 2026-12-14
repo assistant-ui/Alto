@@ -315,6 +315,10 @@ async function writeApp(
   const routeBodies = new Set<string>();
   /** Route handlers that still run for some path: a response a file can't carry, or params Next builds on request. */
   const stillRun = new Set<string>();
+  /** Routes whose params Next builds on request (dynamicParams): their handler runs for any path they match. */
+  const openParams = new Set<string>();
+  /** The paths a route handler still runs for, per route: of a closed route (dynamicParams = false), only these. */
+  const runsFor = new Map<string, Set<string>>();
   for (const p of outputs.prerenders) {
     const file = p.fallback?.filePath;
     if (!file || p.pathname.startsWith("/_global-error")) continue;
@@ -322,9 +326,14 @@ async function writeApp(
     // A handler with a source runs for the params Next didn't build ahead (dynamicParams), and for a response a file
     // can't carry: a bundle file answers 200 (with the type its name gives; the bundle keeps no other headers).
     const runnable = !!route?.sourcePage && !!routeSource(projectDir, route.sourcePage, extensions);
-    if (runnable && /\[/.test(route!.pathname) && p.parentFallbackMode !== false) stillRun.add(route!.id);
+    if (runnable && /\[/.test(route!.pathname) && p.parentFallbackMode !== false) {
+      stillRun.add(route!.id);
+      openParams.add(route!.id);
+    }
     if (runnable && (p.fallback!.initialStatus ?? 200) !== 200) {
       stillRun.add(route!.id);
+      if (!runsFor.has(route!.id)) runsFor.set(route!.id, new Set());
+      runsFor.get(route!.id)!.add(p.pathname);
       continue;
     }
     const path = putBuilt(p.pathname, file);
@@ -347,13 +356,24 @@ async function writeApp(
   const isServed = (o: Output) => served.has(o.pathname) || served.has(o.id) || fromPublic.has(o.pathname);
 
   // Route handlers with no static answer run in the app's server module.
-  const routes: { pathname: string; file: string }[] = [];
+  /** `only`: a closed route's paths that need its handler; any other path of it is 404, as in Next. */
+  const routes: { pathname: string; file: string; only?: string[] }[] = [];
+  /** Closed routes whose every path is a file: no path loads their handler (only: []), but they still win over a catch-all. */
+  const closed: typeof routes = [];
   for (const r of outputs.appRoutes) {
-    if (r.pathname.endsWith(".rsc") || isServed(r) || routes.some((x) => x.pathname === r.pathname)) continue;
+    if (r.pathname.endsWith(".rsc") || routes.some((x) => x.pathname === r.pathname)) continue;
     const file = r.sourcePage && routeSource(projectDir, r.sourcePage, extensions);
-    if (file) routes.push({ pathname: r.pathname, file });
+    if (isServed(r)) {
+      if (file && /\[/.test(r.pathname) && !closed.some((x) => x.pathname === r.pathname)) closed.push({ pathname: r.pathname, file, only: [] });
+      continue;
+    }
+    const only = openParams.has(r.id) || !/\[/.test(r.pathname) ? undefined : runsFor.get(r.id);
+    if (file) routes.push({ pathname: r.pathname, file, ...(only && { only: [...only].sort() }) });
     else warnings.push(`${r.pathname}: no source for this route handler (metadata routes must be static).`);
   }
+  // With a server, a closed route reserves its pattern there: a path it didn't generate is 404, not a catch-all's, as in
+  // Next. Without one, nothing else answers it anyway.
+  if (routes.length) routes.push(...closed.filter((c) => !routes.some((x) => x.pathname === c.pathname)));
   for (const p of outputs.appPages) {
     if (p.pathname.endsWith(".rsc") || p.pathname.startsWith("/_") || isServed(p)) continue;
     warnings.push(`${p.pathname}: a dynamic page. appOS serves prerendered pages only; make it static.`);
@@ -408,7 +428,7 @@ async function writeApp(
     const entry = [
       `import { serve } from ${JSON.stringify(sibling("runtime"))};`,
       // Each route's module loads on its first request (serve()); esbuild keeps it in this one file.
-      `export default serve([${routes.map((r) => `{ pathname: ${JSON.stringify(r.pathname)}, load: () => import(${JSON.stringify(r.file)}) }`).join(", ")}]);`,
+      `export default serve([${routes.map((r) => `{ pathname: ${JSON.stringify(r.pathname)}${r.only ? `, only: ${JSON.stringify(r.only)}` : ""}, load: ${r.only?.length === 0 ? "() => Promise.reject()" : `() => import(${JSON.stringify(r.file)})`} }`).join(", ")}]);`,
     ].join("\n");
     const tsconfig = join(projectDir, "tsconfig.json");
     await build({

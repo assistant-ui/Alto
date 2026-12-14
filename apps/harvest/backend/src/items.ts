@@ -151,6 +151,8 @@ export interface Item {
   size: number;
   from: From;
   mark?: Mark;
+  /** When a post last replaced its text and facts (ms); none while it was never replaced. */
+  updated?: number;
   /** When its status last changed (ms), and who changed it; none while it was never triaged. */
   changed?: number;
   changedBy?: By;
@@ -618,6 +620,7 @@ function itemOf(r: Record<string, unknown>): Item {
     ...(facts && { facts }),
     ...(typeof r.came_back_at === "number" && { cameBack: { times: Number(r.came_back ?? 1), at: r.came_back_at } }),
     ...(mark && { mark }),
+    ...(typeof r.updated_at === "number" && { updated: r.updated_at }),
     ...(typeof r.state_at === "number" && { changed: r.state_at }),
     ...(by && { changedBy: by }),
     ...(typeof r.back_at === "number" && { until: r.back_at }),

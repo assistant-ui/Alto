@@ -25,6 +25,7 @@ import { bundleUrl } from "../lib/bundle-url";
 import { backendApp, noteShellJoin, shareCall } from "../lib/backend";
 import { signIn } from "../lib/cloud";
 import { useArmed } from "../components/useArmed";
+import { cleanAppPath } from "../lib/app-url";
 
 // A share link: /a/<app DID>/<LiveWorker id>?h=<bundle hash>#k=<invite key>
 //
@@ -41,6 +42,9 @@ import { useArmed } from "../components/useArmed";
 // A file link, /a/<app DID>/<name>#d=<data>, is a local file instead of an
 // LiveWorker: this device's file for <name> (made on first open, in Recent), and
 // the app gets <data> at launch to fill it (appos.launchData()).
+//
+// An app link, /a/<app DID>, opens the app on this device's file for it (made on first open); with #/<page>, on that
+// page of the app (its own hash route: /a/<gallery's DID>#/agents opens the examples gallery's Agents page).
 
 /**
  * The DID document's AppOSUpdates feeds, and the highest build they list: read by range from its URL where it can be
@@ -141,7 +145,13 @@ export function ShareOpen() {
 
   const hint = new URLSearchParams(location.search).get("h") ?? undefined;
   // From a file's own address (PathOpen): the app's page it named, if any.
-  const [fromAddress] = useState(() => location.state as { address?: true; page?: string } | null);
+  const [fromAddress] = useState(() => {
+    const state = location.state as { address?: true; page?: string } | null;
+    if (state || id || !window.location.hash.startsWith("#/")) return state;
+    // An app link's page: the app's own hash route.
+    const page = cleanAppPath(`/${window.location.hash}`);
+    return page ? { address: true as const, page } : null;
+  });
   // Back from sign-in, main.tsx has already put back the #k the redirect dropped.
   const [{ key, data, link }] = useState(() => {
     return {

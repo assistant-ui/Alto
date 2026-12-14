@@ -8,6 +8,15 @@
   --danger: #d1242f;
   --tile-edge: rgb(0 0 0 / 0.08);
   --badge: #0b6bde;
+  /* Form controls, from assistant-cloud's theme (packages/theme/tokens.css): lines and fills are the foreground over
+     the ground, so they hold on any surface, and floating lists are lifted by a ring, not a shadow. */
+  --input: color-mix(in srgb, var(--fg) 12%, transparent);
+  --fill: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  --fill-hover: color-mix(in srgb, var(--fg) 6%, transparent);
+  --ring: color-mix(in srgb, var(--fg) 55%, transparent);
+  --popover: #ffffff;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6b6b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
   /* Safe-area insets (notch, status bar, home indicator), as variables so
      they can be emulated. */
   --safe-top: env(safe-area-inset-top, 0px);
@@ -31,6 +40,12 @@
     --danger: #ff6369;
     --tile-edge: rgb(255 255 255 / 0.1);
     --badge: #3b8eff;
+    --input: color-mix(in srgb, var(--fg) 14%, transparent);
+    --fill: color-mix(in srgb, var(--fg) 5%, transparent);
+    --fill-hover: color-mix(in srgb, var(--fg) 8%, transparent);
+    --ring: color-mix(in srgb, var(--fg) 60%, transparent);
+    --popover: #171717;
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 }
 
@@ -95,31 +110,88 @@ body {
   overflow: hidden;
 }
 
-/* appOS's own tab (src/components/HomeTab.tsx): Home, and on Home its menu. */
+/* appOS's own tab (src/components/HomeTab.tsx): the link to Home, shaped like an app tab. */
 .home-tab {
   margin-left: -8px;
+  gap: 8px;
+  padding: 0 8px;
+  text-decoration: none;
+  outline: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
-.home-tab-button {
-  /* An app-tab-link that's a button, not a link. */
+.home-tab:focus-visible {
+  box-shadow: 0 0 0 2px var(--muted);
+}
+
+/* New and the avatar, last in the header (src/components/HeaderMenus.tsx), and their menus. */
+.header-menus {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+button.ghost.header-new {
+  height: 30px;
+  gap: 6px;
+  border-color: var(--border);
+  border-radius: 8px;
+  color: var(--fg);
+}
+
+button.ghost.header-new[aria-expanded="true"] {
+  background: var(--subtle);
+}
+
+.header-avatar {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: none;
+  border-radius: 50%;
   background: transparent;
-  font: inherit;
-  cursor: pointer;
 }
 
-/* The chevron sits in the close button's slot (.app-tab-close) and follows
-   the same show/hide rules, so the tab never changes width. */
-.home-tab-chevron {
-  cursor: pointer;
+.header-avatar .avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
 }
 
-.home-menu {
+.header-avatar:hover .avatar,
+.header-avatar[aria-expanded="true"] .avatar {
+  box-shadow: 0 0 0 2px var(--subtle);
+}
+
+.header-avatar:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--muted);
+}
+
+.avatar-blank {
+  color: var(--muted);
+}
+
+.header-menu {
   z-index: 30;
+  max-width: min(300px, calc(100vw - 24px));
+  max-height: calc(100dvh - 72px - var(--safe-top));
+  overflow-y: auto;
+}
+
+/* appOS's menu, under the avatar: as wide as its notifications need. */
+.header-avatar + .header-menu {
   width: min(300px, calc(100vw - 24px));
 }
 
-.home-menu-version {
+.header-menu-version {
   margin: 4px 0 0;
   padding: 6px 10px 2px;
   border-top: 1px solid var(--border);
@@ -127,16 +199,16 @@ body {
   font-size: 12px;
 }
 
-.home-account {
+.header-menu-notes {
   padding: 8px 10px 0;
 }
 
-.home-account hr {
+.header-menu-notes hr {
   margin: 8px -6px 4px;
 }
 
-/* Manage accounts, first in appOS's menu: the accounts' faces and a summary. */
-.menu button.home-menu-accounts {
+/* Manage accounts, first in the avatar's menu: the accounts' faces and a summary. */
+.header-menu > button:has(.header-menu-accounts) {
   height: auto;
   min-height: 44px;
   display: flex;
@@ -145,12 +217,12 @@ body {
   padding: 6px 10px;
 }
 
-.home-menu-accounts-text {
+.header-menu-accounts {
   display: grid;
   min-width: 0;
 }
 
-.home-menu-accounts-text small {
+.header-menu-accounts small {
   color: var(--muted);
   font-size: 12px;
   overflow: hidden;
@@ -363,6 +435,15 @@ body {
   .app-tab-name {
     max-width: 96px;
   }
+  /* New is its plus alone. */
+  button.ghost.header-new {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .header-new span {
+    display: none;
+  }
 }
 
 .main {
@@ -424,6 +505,125 @@ button.ghost:hover,
 a.ghost:hover {
   color: var(--fg);
   background: var(--subtle);
+}
+
+/* Select: assistant-cloud's Select (apps/web/components/ui/select.tsx) on a native <select>, so keyboards, screen
+   readers and phone pickers keep the platform's behavior. Every browser gets the field; a browser with customizable
+   select also gets the list, and the others open their own. */
+select {
+  appearance: none;
+  height: 32px;
+  min-width: 0;
+  padding: 0 32px 0 10px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
+  background: var(--fill) var(--chevron) no-repeat right 10px center / 14px 14px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+select:hover:not(:disabled) {
+  background-color: var(--fill-hover);
+}
+
+select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@supports (appearance: base-select) {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+
+  select {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  select::picker-icon {
+    display: none;
+  }
+
+  select:open {
+    background-color: var(--fill-hover);
+  }
+
+  ::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: none;
+    border-radius: 10px;
+    background: var(--popover);
+    color: var(--fg);
+    box-shadow: 0 0 0 1px var(--border);
+    opacity: 0;
+    scale: 0.96;
+    transform-origin: top center;
+    transition-property: opacity, scale, overlay, display;
+    transition-duration: 100ms;
+    transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  select:open::picker(select) {
+    opacity: 1;
+    scale: 1;
+    transition-duration: 150ms;
+  }
+
+  @starting-style {
+    select:open::picker(select) {
+      opacity: 0;
+      scale: 0.96;
+    }
+  }
+
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 20px;
+    cursor: default;
+  }
+
+  select option:hover,
+  select option:focus-visible {
+    outline: none;
+    background: var(--fill-hover);
+  }
+
+  select option::checkmark {
+    order: 1;
+    display: block;
+    width: 14px;
+    height: 14px;
+    margin-left: auto;
+    content: "";
+    background: var(--muted);
+    mask: var(--check) center / 14px 14px no-repeat;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::picker(select) {
+    transition: none;
+  }
 }
 
 .error {
@@ -1100,14 +1300,9 @@ input.sharing-manual {
   margin-top: 8px;
 }
 
-.app-updates-mode select,
-.app-updates-feed input {
-  font: inherit;
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px 8px;
+/* One width for every picker here, so they line up whatever their options are. */
+.app-updates-mode select {
+  width: 168px;
 }
 
 .app-updates-feed {
@@ -1116,9 +1311,15 @@ input.sharing-manual {
   margin-top: 8px;
 }
 
+/* The feed URL takes the select's field look, since it opens from the channel picker. */
 .app-updates-feed input {
   flex: 1;
   min-width: 0;
+  padding: 0 10px;
+  border-color: var(--input);
+  border-radius: 8px;
+  background: var(--fill);
+  font-size: 13px;
 }
 
 .app-updates-status,
@@ -1327,7 +1528,8 @@ input.sharing-manual {
   overflow-wrap: anywhere;
 }
 
-.app-message[role="alert"] p {
+.app-message[role="alert"] p,
+.app-message p[role="alert"] {
   color: var(--danger);
 }
 
@@ -1749,8 +1951,8 @@ button.ghost.danger:hover {
   vertical-align: -2px;
 }
 
-/* --- The account, in appOS's menu */
-.home-account p {
+/* --- The notifications, in the avatar's menu */
+.header-menu-notes p {
   margin: 0 0 6px;
 }
 .account-name {
@@ -2198,8 +2400,7 @@ button.file-row-open {
   min-width: 0;
 }
 
-.settings-saved input,
-.settings-row select {
+.settings-saved input {
   height: 32px;
   padding: 0 8px;
   border: 1px solid var(--border);
@@ -2209,10 +2410,6 @@ button.file-row-open {
   font: inherit;
   min-width: 0;
   width: min(260px, 50vw);
-}
-
-.settings-row select {
-  width: auto;
 }
 
 .grant-list {

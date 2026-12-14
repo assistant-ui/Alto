@@ -6,7 +6,7 @@ import "./styles.css";
 import { appos, CloudError, type LiveWorker } from "@assistant-ui/appos";
 import { cloudTransport } from "appos-statewire/client";
 import { Button, Input } from "appos-ui";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { useStatewire, type Statewire } from "statewire";
 import type { Commands, ShownConnection, State } from "../backend/src/host";
@@ -154,6 +154,9 @@ function ConnectionRow({ c, worker, run, commands }: { c: ShownConnection; worke
 function AddConnection({ worker, run, commands }: { worker: LiveWorker; run: Run; commands: Sent }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  /** What the fields hold now: an add that answers clears only the words it sent, never a next one typed meanwhile. */
+  const now = useRef({ name, url });
+  now.current = { name, url };
   function add(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || !url.trim()) return;
@@ -161,8 +164,10 @@ function AddConnection({ worker, run, commands }: { worker: LiveWorker; run: Run
       const id = await connect(worker, url.trim(), name.trim());
       if (!id) return;
       const r = await commands.add({ name, url, connection: id }).catch((e) => forget(id).then(() => Promise.reject(e)));
-      setName("");
-      setUrl("");
+      if (now.current.name === name && now.current.url === url) {
+        setName("");
+        setUrl("");
+      }
       return r;
     });
   }

@@ -9,7 +9,7 @@
 //   - a craft run starts from an empty repository too, and Run again's base is the last craft run of the same request
 //     and target, never a build run of the same words.
 import { lineCounts } from "appos-ui/diff-counts";
-import type { File, Run } from "../backend/src/store";
+import { LIMITS, type File, type Run } from "../backend/src/store";
 
 /** The snapshot a run is compared with: another run's files, or the empty repository every build run starts from. */
 export type Base = number | "empty";
@@ -48,8 +48,12 @@ export interface Compared {
    */
   add?: number;
   del?: number;
-  /** A removed file a convert run never had: the run it converts kept it without its text, so seed.mjs left it out. */
-  omitted?: true;
+  /**
+   * A base file the run has no match for that it may still have: "seed", a convert run never had it (the run it converts
+   * kept it without its text, so seed.mjs left it out); "cut", the run holds as many files as a run keeps (collect.mjs),
+   * so it may be one of those past the limit.
+   */
+  omitted?: "seed" | "cut";
 }
 
 /** Whether a file is binary: on either side, as git counts it, so it has no lines. */
@@ -58,6 +62,7 @@ export const isBinary = (file: File, was?: File) => file.skipped === "binary" ||
 /** The run's files against its base's, every path of either, by path. `seeded`: the base is the run a convert run started from. */
 export function compare(files: readonly File[], base: readonly File[], seeded = false): Compared[] {
   const before = new Map(base.map((f) => [f.path, f]));
+  const cut = files.length >= LIMITS.files;
   const out: Compared[] = files.map((file) => {
     const was = before.get(file.path);
     before.delete(file.path);
@@ -75,14 +80,14 @@ export function compare(files: readonly File[], base: readonly File[], seeded = 
     return { path: file.path, change: "changed", file, before: was };
   });
   for (const was of before.values()) {
-    out.push({ path: was.path, change: "removed", file: was, before: was, add: 0, del: was.lines, ...(seeded && was.text === undefined && { omitted: true as const }) });
+    out.push({ path: was.path, change: "removed", file: was, before: was, add: 0, del: was.lines, ...(seeded && was.text === undefined ? { omitted: "seed" as const } : cut ? { omitted: "cut" as const } : {}) });
   }
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /**
- * How many files changed each way, the lines added and removed, and how many files' lines weren't counted. A file a
- * convert run never had (omitted) isn't one it removed: it counts nowhere here, and its card says why.
+ * How many files changed each way, the lines added and removed, and how many files' lines weren't counted. A file the
+ * run may still have (omitted) isn't one it removed: it counts nowhere here, and its card says why.
  */
 export function totals(compared: readonly Compared[]): Record<Change, number> & { add: number; del: number; uncounted: number } {
   const t = { added: 0, changed: 0, removed: 0, same: 0, add: 0, del: 0, uncounted: 0 };

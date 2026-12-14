@@ -32,7 +32,6 @@
 // No DOMParser: this runs in the sandbox's boot page, workers and Node.
 import { bootManifestInfo, findWbnManifest, type BootManifestInfo, type ManifestJson } from "./boot-manifest.ts";
 import { parseRoles, type RoleName } from "../roles.ts";
-import { parseService, type ServiceInfo } from "../services.ts";
 
 export { manifestPath, manifestPaths } from "./boot-manifest.ts";
 
@@ -63,7 +62,7 @@ export interface ManifestInfo extends BootManifestInfo {
   channels?: Record<string, string>;
   /** appos.update: the update manifest URL, if it is a string. */
   update?: string;
-  /** appos.home: true when the app has a home file (appos-examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
+  /** appos.home: true when the app has a home file (apps/examples/gallery/docs/01-spec/01-app-files.md, "Home files"). */
   home?: true;
   /** appos.multiple: true when the app opens several files at once (a workspace). */
   multiple?: true;
@@ -88,10 +87,8 @@ export interface ManifestInfo extends BootManifestInfo {
   embeddable?: string[];
   /** appos.roles: the OS roles the app can fill (src/lib/roles.ts), which the person may give it in Settings. */
   roles?: RoleName[];
-  /** appos.service: the app serves other apps through fixed actions, to the apps it lists by DID (src/lib/services.ts). */
-  service?: ServiceInfo;
   /**
-   * appos.connections: the person's accounts at other services the app uses through appOS (appos-examples/gallery/docs/01-spec/10-connections.md),
+   * appos.connections: the person's accounts at other services the app uses through appOS (apps/examples/gallery/docs/01-spec/10-connections.md),
    * which holds each credential and makes the calls; the app never sees one. `github`: their GitHub, with these
    * scopes ("read", and "write" for an app that changes things). `atproto`: their Atmosphere account, to publish
    * records of the kinds it names. `custom`: servers the person chooses.
@@ -130,7 +127,8 @@ export interface ManifestInfo extends BootManifestInfo {
  * not a grant: a call to an API it doesn't list fails at once with code "not-declared" (notDeclared), and the shell
  * asks nothing. Each is one of two kinds, by whether there is anything for the person to judge:
  *   "declared"  a capability the app has once it lists it, with no prompt, as appos.network, appos.actors,
- *               appos.server and appos.storage are: "files" (the Open and New dialogs, the app's own list of its
+ *               appos.server and appos.storage are: "sign-in" (liveWorker.oauth's signIn: the tab to the file's host's sign-in start,
+ *               after appOS's question naming the app and the file), "files" (the Open and New dialogs, the app's own list of its
  *               files, the Files app's every-file calls) and "install" (handing appOS an app to install, which asks
  *               the person itself).
  *   "asked"     an optional permission, asked the first time a feature needs it: "ai" (appos.LanguageModel, and the app's
@@ -140,7 +138,7 @@ export interface ManifestInfo extends BootManifestInfo {
  * What every app has needs no entry: its own file (appos.liveFile, liveText), its title, errors, updates, restart,
  * Settings, external links and embeds.
  */
-export const APIS = { ai: "asked", microphone: "asked", files: "declared", install: "declared" } as const;
+export const APIS = { ai: "asked", microphone: "asked", files: "declared", install: "declared", "sign-in": "declared" } as const;
 export type Api = keyof typeof APIS;
 
 /** appos.apis: the names it knows, once each; anything else is ignored (a newer appOS may know it). One that isn't a list declares none. */
@@ -435,8 +433,6 @@ export function manifestInfo(m: ManifestJson | undefined): ManifestInfo {
     if (connections) out.connections = connections;
     const roles = parseRoles(appos.roles);
     if (roles) out.roles = roles;
-    const service = parseService(appos.service);
-    if (service) out.service = service;
   }
   const description = typeof m.description === "string" ? m.description.replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX) : "";
   if (description) out.description = description;

@@ -124,6 +124,24 @@ export interface FileSummary {
 
 export const emptySummary = (): FileSummary => ({ usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, models: {}, open: [], lines: 0 });
 
+/**
+ * A timestamp as one instant spelled one way (ISO 8601 in UTC, with milliseconds), so its text sorts as its time does:
+ * agents write offsets and precisions that don't ("18:00:00+01:00" is before "17:01:00Z"). Undefined when not a time.
+ */
+export function isoTime(at: string | undefined): string | undefined {
+  const t = at === undefined ? NaN : Date.parse(at);
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
+}
+
+/** Widens a summary's first and last to take in a line's timestamp. */
+export function stretchTimes(s: FileSummary, at: string | undefined) {
+  const iso = isoTime(at);
+  if (!iso) return;
+  // Kept ones may predate isoTime, so they are read as times too.
+  if (!s.first || iso < (isoTime(s.first) ?? s.first)) s.first = iso;
+  if (!s.last || iso > (isoTime(s.last) ?? s.last)) s.last = iso;
+}
+
 /** A summary's usage with its open messages counted in. */
 export function usageOf(s: FileSummary): Usage {
   const u = { ...s.usage };

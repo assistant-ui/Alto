@@ -24,6 +24,7 @@ import { baseOfQuery, defaultBase, type Base } from "./compare";
 import { CraftPanel } from "./craft";
 import { EMPTY, Files } from "./files";
 import { ago } from "appos-ui/ago";
+import { keep, kept } from "appos-ui/kept";
 import { errorText, hostOf, makerOf, plural, size, titleOf, took } from "./words";
 
 /** The output's code (assistant-ui and Markdown), loaded when a run's output is first shown. */
@@ -89,7 +90,8 @@ function useNow(on: boolean): number {
 
 /** A run's status; a running one says how long it has run, to the second. */
 function Status({ run }: { run: Run }) {
-  const s = STATUS[run.status];
+  // A copy that stopped partway is no finished run here: it says so until a copy finishes it.
+  const s = run.copying ? { ...STATUS.queued, label: "Copy unfinished" } : STATUS[run.status];
   const now = useNow(run.status === "running");
   return (
     <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-meta font-medium", s.pill)}>
@@ -213,6 +215,11 @@ const offeredAgents = (said: readonly Agent[] | undefined): Partial<Record<Agent
 type Job = "build" | "craft";
 const JOBS: Record<Job, { label: string; icon: typeof Bot }> = { build: { label: "Build", icon: Bot }, craft: { label: "Craft", icon: Hammer } };
 
+/** The file open here, for the composer's kept words (appos-ui/kept): one for a new run, one per run to run again. */
+let fileId = "";
+const composerKey = (from?: number) => `bakeoff:new-run:${fileId}:${from ?? "new"}`;
+type KeptRun = { prompt: string; job: Job; target: string };
+
 /**
  * The composer: the job, the prompt, growing with it, and under it the agent, model and effort pickers (for a craft
  * run, a web address to study and the mode; it runs here, `on`) and the send button.
@@ -221,12 +228,15 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
   const offered = offeredAgents(client.state?.agents);
   const first = (from && from.agent in offered ? from.agent : (Object.keys(offered)[0] as Agent)) ?? "claude-code";
   const same = from?.agent === first;
-  const [prompt, setPrompt] = useState(from?.prompt ?? "");
+  // What was typed and not run yet comes back after appOS put the tab to sleep; running it drops it.
+  const key = composerKey(from?.id);
+  const [left] = useState(() => kept<KeptRun>(key));
+  const [prompt, setPrompt] = useState(left?.prompt ?? from?.prompt ?? "");
   const [agent, setAgent] = useState<Agent>(first);
   const [model, setModel] = useState(same ? askedOf(from!) : defaultModel(first));
   const [effort, setEffort] = useState(same && from?.effort ? from.effort : EFFORTS[first].default);
-  const [job, setJob] = useState<Job>(from?.craft ? "craft" : "build");
-  const [target, setTarget] = useState(from?.craft?.target ?? "");
+  const [job, setJob] = useState<Job>(left?.job ?? (from?.craft ? "craft" : "build"));
+  const [target, setTarget] = useState(left?.target ?? from?.craft?.target ?? "");
   const [mode, setMode] = useState<Mode>(from?.craft?.mode ?? "clean");
   const on: RunsOn = "local";
   const [problem, setProblem] = useState<string>();
@@ -238,16 +248,41 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [prompt]);
-  const ready = !!prompt.trim();
+  const sent = useRef(false);
+  useEffect(() => {
+    if (sent.current) return;
+    const typed = prompt !== (from?.prompt ?? "") || target !== (from?.craft?.target ?? "");
+    keep(key, typed && (prompt.trim() || target.trim()) ? { prompt, job, target } : undefined);
+  }, [key, prompt, job, target]);
+  // An agent no runner runs any more (its runner came back without it) waits for another pick, never a stuck run.
+  const gone = job === "build" && !(agent in offered);
+  // One run per send: a second click or ⌘↵ while it's on its way doesn't queue another.
+  const [sending, setSending] = useState(false);
+  const sendingNow = useRef(false);
+  const ready = !!prompt.trim() && !gone && !sending;
   function start(e: FormEvent) {
     e.preventDefault();
-    if (!ready) return;
+    if (!ready || sendingNow.current) return;
+    sendingNow.current = true;
+    setSending(true);
+    setProblem(undefined);
     // A bare host (example.com) is taken as https, as an address bar takes it.
     const address = target.trim() && !/^[a-z][\w+.-]*:\/\//i.test(target.trim()) ? `https://${target.trim()}` : target.trim();
-    (job === "craft" ? client.commands.craft(prompt, address || undefined, mode, on) : client.commands.start(prompt, agent, model, effort)).then(
-      ({ id }) => go({ run: id }),
-      (err: unknown) => setProblem(errorText(err)),
-    );
+    // The new run opens only if the page is still where it was sent from: one moved on since keeps what's open there.
+    const at = location.pathname + location.search;
+    (job === "craft" ? client.commands.craft(prompt, address || undefined, mode, on) : client.commands.start(prompt, agent, model, effort))
+      .then(
+        ({ id }) => {
+          sent.current = true;
+          keep(key, undefined);
+          if (location.pathname + location.search === at) go({ run: id });
+        },
+        (err: unknown) => setProblem(errorText(err)),
+      )
+      .finally(() => {
+        sendingNow.current = false;
+        setSending(false);
+      });
   }
   return (
     <form aria-label="New run" className="flex flex-col gap-3 py-4" onSubmit={start}>
@@ -314,6 +349,7 @@ function NewRun({ client, from }: { client: Client; from?: Run }) {
         </div>
       </div>
       {problem && <p className="px-1 text-meta text-destructive">{problem}</p>}
+      {gone && <p className="px-1 text-meta text-muted-foreground">{`No runner runs ${AGENTS[agent] ?? agent} now: pick an agent.`}</p>}
       {!prompt && job === "build" && (
         <ul aria-label="Examples" className="flex flex-wrap gap-2">
           {EXAMPLES.map((text) => (
@@ -350,7 +386,7 @@ function Runs({ client, runs }: { client: Client; runs: Run[] }) {
                 <span>{makerOf(run)}</span>
                 {run.craft?.target && <span>{hostOf(run.craft.target)}</span>}
                 {run.model && <span>{run.model}</span>}
-                {run.status === "done" || run.status === "failed" ? <span>{`${plural(run.files, "file")}, ${plural(run.lines, "line")}`}</span> : null}
+                {(run.status === "done" || run.status === "failed") && !run.copying ? <span>{`${plural(run.files, "file")}, ${plural(run.lines, "line")}`}</span> : null}
                 <span>{ago(run.created)}</span>
               </span>
             </a>
@@ -399,7 +435,8 @@ function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorke
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const made = run.from === undefined && !run.craft ? conversionOf(run, runs) : run;
-  if (run.status !== "done") return null;
+  // A copy still arriving (Copy unfinished), or whose app run is, has nothing to play yet.
+  if (run.status !== "done" || run.copying || made?.copying) return null;
   const act = (work: () => Promise<unknown>) => {
     setBusy(true);
     setProblem(undefined);
@@ -409,7 +446,10 @@ function Play({ client, worker, run, runs }: { client: Client; worker: LiveWorke
       })
       .finally(() => setBusy(false));
   };
-  if (made && made !== run && made.status !== "done") {
+  // A queued convert run whose agent no runner runs now waits for good: Play again moves it to one they run (play).
+  const said = client.state?.agents ?? [];
+  const stuck = made !== undefined && made !== run && made.status === "queued" && said.length > 0 && !said.includes(made.agent);
+  if (made && made !== run && made.status !== "done" && !stuck) {
     return (
       <Button asChild variant="outline" size="sm">
         <a href={`/runs/${made.id}/output`}>
@@ -538,7 +578,8 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
   const client = useStatewire<State | undefined, Commands>({ transport });
   const place = usePlace();
   const [again, setAgain] = useState(false);
-  useEffect(() => setAgain(false), [place.run]);
+  // Open again on its run when words typed into it were kept (the tab slept).
+  useEffect(() => setAgain(place.run !== undefined && !!kept(composerKey(place.run))), [place.run]);
   const runs = client.state?.runs;
   const run = place.run === undefined ? undefined : runs?.find((r) => r.id === place.run);
   return (
@@ -557,7 +598,18 @@ function Bakeoff({ worker }: { worker: LiveWorker }) {
           <h1 className="min-w-0 flex-1 truncate text-title">{`Run ${place.run}`}</h1>
           {run && runs && <Play client={client} worker={worker} run={run} runs={runs} />}
           {run && run.from === undefined && (
-            <Button variant="outline" size="sm" aria-expanded={again} aria-label="Run again" title="Run again" onClick={() => setAgain((a) => !a)}>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={again}
+              aria-label="Run again"
+              title="Run again"
+              onClick={() => {
+                // Closed, what was typed in it goes, as before.
+                if (again) keep(composerKey(run.id), undefined);
+                setAgain(!again);
+              }}
+            >
               <RotateCcw />
               <span className="max-sm:hidden">Run again</span>
             </Button>
@@ -655,6 +707,7 @@ async function start(): Promise<{ worker?: LiveWorker; problem?: string }> {
     return { problem: `Open ${NAME} from appOS. (${errorText(e)})` };
   }
   if (!id) return { problem: `Open a ${NAME} file from appOS's Home.` };
+  fileId = id;
   try {
     return { worker: await appos.liveWorkers.open(id) };
   } catch (e) {

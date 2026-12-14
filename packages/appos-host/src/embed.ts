@@ -25,7 +25,8 @@
 // Booting it is the loader's (loader.ts: the bundle read, the direct open, trust, the build pin, the reveal at
 // first paint); what is here is the embed's half, its answers to the app:
 //   app  -> host  appos:ai [port], appos:permission { id, cap, request? }, appos:log …
-//   app  -> host  appos:hello   answered with the app and `site: true` (no file, no shell chrome)
+//   app  -> host  appos:hello   answered with the app and `site: true` (no file, no shell chrome), and where the
+//                 host's DBAT broker is with `unstable_dbat` (dbat.ts)
 //   app  -> host  appos:error-report { report }   filed to `forwardErrors`, when set (workers/dashboard/src/lib/error-reports.ts)
 //   app  -> host  appos:open-settings, appos:voice
 //   host -> frame appos:pinch-in { x, y, deltaY, deltaMode }  a trackpad pinch
@@ -38,6 +39,7 @@ import { aiBudget, browserSpendStore, serveAiPort, type AiService, type SpendSto
 import { DEFAULT_LIMIT, parseLimit, type SpendLimit } from "../../../workers/dashboard/src/lib/ai-spend.ts";
 import { errorFiler, type ErrorDest, type ErrorReport } from "../../../workers/dashboard/src/lib/error-reports.ts";
 import { withKeepalive } from "../../../workers/dashboard/src/lib/keepalive.ts";
+import { brokerHello, type DbatBroker } from "./dbat.ts";
 
 export { loadBundle, type EmbeddedApp, type LoadedBundle, type RemoteSrc } from "./loader.ts";
 export { DEFAULT_SANDBOX, EmbedError, keepSalt, type KeepSaltOptions, type StageOptions, type TrustStore } from "./copies.ts";
@@ -138,6 +140,11 @@ export interface EmbedOptions {
    * `readErrorReports` (@assistant-ui/appos-host/server) checks a body.
    */
   forwardErrors?: string | URL;
+  /**
+   * Experimental. The person's appOS host's DBAT broker on this page (unstable_dbatBroker): the app gets a token of its
+   * own from it (appos.dbat.token()), for its own backend, and this page never holds it. Missing: the app has none.
+   */
+  unstable_dbat?: DbatBroker;
 }
 
 /** What embedApp's handle can change without reloading the app. */
@@ -303,10 +310,15 @@ export function embedApp(iframe: HTMLIFrameElement, options: EmbedOptions): Embe
       const id = typeof data.id === "string" ? data.id : "";
       const declaresClipboard = !!declared?.includes("clipboard-read");
       switch (type) {
-        case "appos:hello":
+        case "appos:hello": {
           // A site's frame: no file, no shell chrome (markSpace 0), and the app can tell where it runs (appos.onSite).
-          post({ type: "appos:hello:reply", id, did: current.id, ...(current.name !== "This app" && { name: current.name }), version: "0", site: true });
+          const reply = { type: "appos:hello:reply", id, did: current.id, ...(current.name !== "This app" && { name: current.name }), version: "0", site: true };
+          // An app on this page's own app (nested) has no broker here: its token is its shell's to give, above.
+          const broker = nested ? undefined : live.unstable_dbat;
+          if (!broker) post(reply);
+          else void brokerHello(broker).then((dbat) => !destroyed && post({ ...reply, ...(dbat && { dbat }) }));
           return;
+        }
         case "appos:error-report": {
           const to = live.forwardErrors;
           if (to) reports.file({ host: new URL(to, location.href).href, app: current.id }, data.report);

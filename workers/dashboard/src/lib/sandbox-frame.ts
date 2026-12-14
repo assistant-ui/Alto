@@ -345,7 +345,8 @@ export function hiddenBootFrame(
 ): { done: Promise<Record<string, unknown>>; cancel: () => void } {
   const origin = new URL(url).origin;
   const timeoutMs = options.timeoutMs ?? DEFAULT_HIDDEN_TIMEOUT_MS;
-  const makeError = options.makeError ?? ((_code: string, message: string) => new Error(message));
+  // By default an error keeps the frame's code: "no-sandbox" (no answer in time), "cancelled", or the sandbox's own.
+  const makeError = options.makeError ?? ((code: string, message: string) => Object.assign(new Error(message), { code }));
   const iframe = document.createElement("iframe");
   let cancel = () => {};
   const done = new Promise<Record<string, unknown>>((resolve, reject) => {

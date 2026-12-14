@@ -1,4 +1,4 @@
-// A copy of assistant-ui/board packages/cli/src/protocol.ts at 0c446355f4bd071e4b0cc58010ad26b697abf11f: change it there, then pnpm -C packages/appos-cli sync:board.
+// A copy of assistant-ui/board packages/cli/src/protocol.ts at 69acaad0e8585a29173394fb6de4ea4663cbdc20: change it there, then pnpm -C packages/appos-cli sync:board.
 /**
  * The parts of the `board` protocol this client reads and writes (the target schema: tasks, steps, agents, events,
  * commands, refusals). Only target-schema shapes: nothing here reads the older card shape.

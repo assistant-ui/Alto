@@ -14,8 +14,10 @@ const startupHash = btoa(String.fromCharCode(...await sha256(new TextEncoder().e
  * this origin's /api/auth/logout that redirects to accounts' end-session and
  * back. Browsers check a form's redirects against form-action too, so the
  * issuer's origin is listed; nothing else is.
+ *
+ * `broker`: this host's DBAT broker (dbat.ts, /dbat/frame), the one page of its own the shell frames.
  */
-export function csp(apps: string, issuer?: string): string {
+export function csp(apps: string, issuer?: string, broker?: string): string {
   let accounts = "";
   try {
     if (issuer) accounts = ` ${new URL(issuer).origin}`;
@@ -33,7 +35,7 @@ export function csp(apps: string, issuer?: string): string {
     // host-client.ts). The voice capability streams to ElevenLabs' realtime
     // socket (src/lib/capabilities).
     `connect-src 'self' https: http://localhost:* http://127.0.0.1:* wss://api.elevenlabs.io ${apps}`,
-    `frame-src ${apps}`,
+    `frame-src ${apps}${broker ? ` ${broker}` : ""}`,
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'none'",

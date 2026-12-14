@@ -917,6 +917,25 @@ export class Repo<F extends GitFs = GitFs> {
     await this.fs.flush();
   }
 
+  /** Which of `wanted` the history of `tips` holds (their commits and their parents', tags followed); stops once all are found. */
+  async reachedFrom(tips: string[], wanted: string[]): Promise<Set<string>> {
+    const want = new Set(wanted);
+    const found = new Set<string>();
+    if (!want.size) return found;
+    const seen = new Set<string>();
+    const stack = [...tips];
+    while (stack.length && found.size < want.size) {
+      const oid = stack.pop()!;
+      if (seen.has(oid)) continue;
+      seen.add(oid);
+      if (want.has(oid)) found.add(oid);
+      const obj = await git.readObject({ ...this.o, oid, format: "parsed" }).catch(() => undefined);
+      if (obj?.type === "commit") stack.push(...(obj.object as CommitObject).parent);
+      else if (obj?.type === "tag") stack.push((obj.object as TagObject).object);
+    }
+    return found;
+  }
+
   /** Fills an empty repository from a git bundle (`git bundle create x.bundle --all`): its branches, tags and history. */
   async importBundle(bytes: Uint8Array): Promise<void> {
     const { refs, pack } = parseBundle(bytes);
@@ -933,12 +952,19 @@ export class Repo<F extends GitFs = GitFs> {
     // A clone's other branches are only under refs/remotes/<remote>/: each becomes a branch of its name, unless the
     // bundle has one by that name. And a HEAD on a commit no branch is at (a detached checkout) gets a branch, so
     // neither its commits nor the checkout git clone would give are lost.
-    // One of a clone's remote branches that is a kept ref's folder, or has one as its folder, is left out: the bundle's
-    // own branches and tags come first, and both can't be refs.
+    // One of a clone's remote branches that is a kept ref's folder, or has one as its folder, doesn't take its name: the
+    // bundle's own branches and tags come first, and both can't be refs. Its commit is kept under another name when
+    // nothing else reaches it.
     const named = new Set(kept.map(([, r]) => r));
+    /** Remote branches left out for a name taken: kept under another name below, when nothing kept reaches them. */
+    const aside: [string, string, string][] = [];
     for (const [oid, r] of refs) {
-      const name = /^refs\/remotes\/[^/]+\/(.+)$/.exec(r)?.[1];
-      if (!name || name === "HEAD" || named.has(`refs/heads/${name}`) || folderClash(`refs/heads/${name}`, named)) continue;
+      const [, remote, name] = /^refs\/remotes\/([^/]+)\/(.+)$/.exec(r) ?? [];
+      if (!remote || !name || name === "HEAD") continue;
+      if (named.has(`refs/heads/${name}`) || folderClash(`refs/heads/${name}`, named)) {
+        aside.push([oid, remote, name]);
+        continue;
+      }
       named.add(`refs/heads/${name}`);
       kept.push([oid, `refs/heads/${name}`]);
     }
@@ -961,6 +987,22 @@ export class Repo<F extends GitFs = GitFs> {
       const type = await this.typeOf(oid);
       if (!type) throw new Error(`The bundle's ${ref} names ${oid.slice(0, 7)}, which its pack lacks.`);
       if (ref.startsWith("refs/heads/") && type !== "commit") throw new Error(`The bundle's branch ${ref.slice(11)} names a ${type}, not a commit.`);
+    }
+    // A fetched commit only a left-out remote branch names (a fetch not merged into the branch of that name) would be
+    // lost: it becomes a branch of its own, <remote>-<name>, or with its folders flattened (<remote>-a-b for a/b) when a
+    // branch is one of those folders.
+    const reached = await this.reachedFrom(
+      kept.map(([oid]) => oid),
+      aside.map(([oid]) => oid),
+    );
+    for (const [oid, remote, name] of aside) {
+      if (reached.has(oid) || (await this.typeOf(oid)) !== "commit") continue;
+      reached.add(oid);
+      const stems = [`refs/heads/${remote}-${name}`, `refs/heads/${remote}-${name.replaceAll("/", "-")}`];
+      const ref = stems.flatMap((stem) => Array.from({ length: 99 }, (_, n) => (n ? `${stem}-${n + 1}` : stem))).find((r) => validRef(r) && !names.has(r) && !folderClash(r, names));
+      if (!ref) throw new Error(`No branch name is free for ${remote}/${name}, whose commits nothing else in the bundle reaches.`);
+      names.add(ref);
+      kept.push([oid, ref]);
     }
     for (const [oid, ref] of kept) await git.writeRef({ fs: this.fs, gitdir: GITDIR, ref, value: oid, force: true });
     const pick =

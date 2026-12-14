@@ -1,4 +1,4 @@
-// The Files app (appos-examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): a real app from
+// The Files app (apps/examples/gallery/docs/01-spec/01-app-files.md, "The Files app"): a real app from
 // the App Store, and the only one that may list the user's files across
 // apps. It sees where each file is (host, folder, app, name, size, when),
 // never its data, and can ask the shell to open one in its own app, rename,
@@ -7,7 +7,7 @@
 // The DID is a did:web on appOS's own domain, so only appOS's key signs a
 // bundle that passes as it.
 import { getApp } from "./apps";
-import { CloudError, driveChange } from "./cloud";
+import { CloudError, driveChange, dropCloudTreeCache } from "./cloud";
 import { liveWorkerHosts } from "./live-workers/hosts";
 import { CLOUD, purgeAt } from "./live-workers/model";
 import { DEVICE, deleteFile, deleteKind, fileIndex, liveFileForLiveWorker, loadAllFiles, loadFileTree, openHomeFile, purgeFile, restoreFile, type HomeFile } from "./files";
@@ -87,8 +87,14 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
       return { files: list };
     }
     if (op === "empty") {
-      // Empty Trash: every file in it, for good.
-      for (const t of trash) if (t.app.bundleId !== self) await purgeFile(t);
+      // Empty Trash: every file in it, for good. `files`: the ones the person was shown (key and when deleted); only
+      // those go, and none when one of them changed since (restored, or deleted again).
+      const all = trash.filter((t) => t.app.bundleId !== self);
+      const shown = Array.isArray(msg.files) ? (msg.files as { key?: unknown; deleted?: unknown }[]) : undefined;
+      if (shown && shown.some((s) => !all.some((t) => t.key === s?.key && t.deleted === s?.deleted))) {
+        throw new CloudError("changed", "Trash changed since it was listed. Nothing was deleted.");
+      }
+      for (const t of all) if (!shown || shown.some((s) => s.key === t.key)) await purgeFile(t);
       return {};
     }
     const t = trash.find((x) => x.key === msg.key);
@@ -114,9 +120,15 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
     ops.open(await liveFileForLiveWorker(made.app, made.id, "new", made.title));
     return {};
   }
+  // The name the Files app showed is checked against the cloud's names now, not a listing from moments ago.
+  if (typeof msg.from === "string") dropCloudTreeCache();
   const all = await loadAllFiles();
   const f = all.find((x) => x.key === msg.key && x.app.bundleId !== self);
   if (!f) throw gone();
+  // The Files app says what it showed: the name it asked about, and when the file was opened (a file on this device).
+  // When that's no longer this file (renamed elsewhere, or a new file that took a deleted one's id), nothing happens.
+  if (typeof msg.from === "string" && msg.from !== f.title) throw new CloudError("changed", `That file is called ${f.title} now. Nothing was done.`);
+  if (typeof msg.at === "number" && !f.liveWorker && f.liveFile && f.liveFile.createdAt > msg.at) throw gone();
   switch (op) {
     case "rename": {
       if (!f.liveWorker && f.liveFile && !f.workspace) {
@@ -129,14 +141,15 @@ export async function filesChange(self: string, msg: Record<string, unknown>, op
         return { title: name };
       }
       const id = owned(f, "renamed");
-      const r = await driveChange({ op, app: f.app.bundleId, id, name: msg.name });
+      // The Drive checks the name again as it writes: another change may have landed since the read above.
+      const r = await driveChange({ op, app: f.app.bundleId, id, name: msg.name, ...(typeof msg.from === "string" ? { from: msg.from } : {}) });
       // Its tab and Home show the new name too.
       if (f.liveFile && r.file) await updateLiveFile(f.liveFile.id, { title: r.file.name });
       return { title: r.file?.name };
     }
     case "move": {
       const id = owned(f, "moved");
-      await driveChange({ op, app: f.app.bundleId, id, folder: str(msg.folder) ?? "" });
+      await driveChange({ op, app: f.app.bundleId, id, folder: str(msg.folder) ?? "", ...(typeof msg.from === "string" ? { from: msg.from } : {}) });
       return {};
     }
     case "delete": {

@@ -20,7 +20,10 @@ import { cloudTransport } from "appos-statewire/client";
 import { Button, Textarea } from "appos-ui";
 import { History } from "lucide-react";
 import { DiffRows, LineCounts, lineDiff, patchLines, tally, type DiffLine } from "appos-ui/diff";
+import { keep, kept } from "appos-ui/kept";
+import { composing } from "appos-ui/keys";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { useStatewire } from "statewire";
 import type { Proposal } from "../backend/src/store";
@@ -36,10 +39,28 @@ let setShown: (s: Shown) => void = () => {};
 let reread: () => void = () => {};
 /** The blueprint on screen, changed by `patch` (the review bar's field, a constraint, an action, its failure). */
 function patch(p: Partial<BlueprintShown>) {
-  if (shown?.name === "blueprint") setShown({ ...shown, ...p });
+  if (shown?.name !== "blueprint") return caughtUp();
+  // What's typed to send back or reject with is kept until it's sent or cancelled: appOS may put the tab to sleep.
+  if ("asking" in p && shown.front) keep(askKey(shown.front.proposal.id), p.asking?.text.trim() ? p.asking : undefined);
+  setShown({ ...shown, ...p });
+  caughtUp();
+}
+
+/** The file open here, for what's kept of a reply (appos-ui/kept), by proposal. */
+let fileId = "";
+const askKey = (proposal: number) => `blueprints:ask:${fileId}:${proposal}`;
+
+/** `s` with the reply kept for its change in front, when it still takes one: what was typed before the tab slept. */
+function withKept(s: Shown): Shown {
+  if (s.name !== "blueprint" || !s.front || s.asking) return s;
+  const p = s.front.proposal;
+  const asking = kept<Asking>(askKey(p.id));
+  const open = p.status === "pending" || (p.edit && p.status === "applied" && asking?.kind === "comment");
+  return asking && open ? { ...s, asking } : s;
 }
 function patchHistory(p: Partial<HistoryShown>) {
   if (shown?.name === "history") setShown({ ...shown, ...p });
+  caughtUp();
 }
 
 /**
@@ -51,6 +72,15 @@ function patchHistory(p: Partial<HistoryShown>) {
 let reading = false;
 let again = false;
 let missed = false;
+/** A change heard while the screen held still (held): read once it doesn't, before the next decision is made on it. */
+let held = false;
+const holding = (s: Shown) => s.name === "problem" || (s.name === "blueprint" && !!(s.busy || s.asking || s.rule)) || (s.name === "history" && !!(s.busy || s.removing));
+function caughtUp() {
+  if (held && shown && !holding(shown)) {
+    held = false;
+    void refresh();
+  }
+}
 async function refresh() {
   if (reading) {
     again = true;
@@ -72,7 +102,10 @@ async function readIn() {
     missed = true;
     return;
   }
-  if (s.name === "problem" || (s.name === "blueprint" && (s.busy || s.asking || s.rule)) || (s.name === "history" && (s.busy || s.removing))) return;
+  if (holding(s)) {
+    held = s.name !== "problem";
+    return;
+  }
   let next: Shown;
   try {
     next = await liveRead(s, routeOf(location));
@@ -209,7 +242,12 @@ async function act(p: Proposal, path: string, body: unknown) {
   patch({ busy: true, failed: undefined });
   try {
     await post(`/proposals/${p.id}/${path}`, body);
-    const { waiting } = await call<{ waiting: Summary[] }>("/blueprints");
+    keep(askKey(p.id), undefined);
+    // Decided: it moves on even when reading what waits now fails (then, by what waited before), so it's never sent twice.
+    const waiting = await call<{ waiting: Summary[] }>("/blueprints").then(
+      (r) => r.waiting,
+      () => was.filter((w) => w.id !== p.id),
+    );
     if (!here()) return;
     const next = nextOf(was, waiting, p.id);
     if (next) open(next);
@@ -256,6 +294,8 @@ function AskForm({ p, field, busy }: { p: Proposal; field: Asking; busy?: boolea
         value={field.text}
         onChange={(e) => patch({ asking: { ...field, text: e.target.value } })}
         onKeyDown={(e) => {
+          // Enter and Esc while an input method composes are its own.
+          if (composing(e)) return;
           if (e.key === "Escape") patch({ asking: undefined });
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
         }}
@@ -409,7 +449,6 @@ async function saveRule(id: string, r: { id?: number; text?: string; remove?: bo
   patch({ busy: true, failed: undefined });
   try {
     await post("/constraints", { blueprint: id, ...(r.id !== undefined && { id: r.id, was: r.was }), ...(r.remove ? { remove: true } : { text: r.text }) });
-    setShown(await blueprintShown(id));
   } catch (e) {
     const failed = errorText(e);
     // Changed meanwhile: read again, the words typed kept, now against the rule as it is (said in the failure).
@@ -421,6 +460,19 @@ async function saveRule(id: string, r: { id?: number; text?: string; remove?: bo
       setShown({ ...fresh, rule: rule.id !== undefined && !now ? undefined : { ...rule, ...(now && { was: now.text }) }, failed });
     } catch {
       patch({ busy: false, failed });
+    }
+    return;
+  }
+  // Saved: the form closes even when reading it back fails (a read after shows it), so it is never sent twice.
+  // Gone elsewhere meanwhile (Back, another blueprint, even back here anew): that page, and any draft on it, stay.
+  const here = () => shown?.name === "blueprint" && shown.page.id === id && shown.busy;
+  try {
+    const fresh = await blueprintShown(id);
+    if (here()) setShown(fresh);
+  } catch {
+    if (here()) {
+      patch({ busy: false, rule: undefined });
+      void refresh();
     }
   }
 }
@@ -444,8 +496,10 @@ function RuleForm({ s }: { s: BlueprintShown }) {
         rows={2}
         maxLength={500}
         value={rule.text}
+        readOnly={s.busy}
         onChange={(e) => patch({ rule: { ...rule, text: e.target.value.replace(/\n/g, " ") } })}
         onKeyDown={(e) => {
+          if (composing(e)) return;
           if (e.key === "Escape") patch({ rule: undefined, failed: undefined });
           if (e.key === "Enter") {
             e.preventDefault();
@@ -516,9 +570,15 @@ function BlueprintScreen({ s }: { s: BlueprintShown }) {
   const showing = front && (front.since && !s.whole ? front.since : front.diff);
   const lines = useMemo(() => patchLines(showing ?? ""), [showing]);
   useEffect(() => void (hunkAt.current = -1), [front?.proposal.id, showing]);
-  // Each hunk's header in turn, of those drawn (DiffRows draws DIFF_ROWS rows at first).
+  // Each hunk's header in turn. DiffRows draws DIFF_ROWS rows at first: past the last hunk drawn, it draws more first.
   const nextHunk = () => {
-    const hunks = diff.current?.querySelectorAll<HTMLElement>('[data-kind="hunk"]') ?? [];
+    const drawn = () => diff.current?.querySelectorAll<HTMLElement>('[data-kind="hunk"]') ?? [];
+    const more = () => diff.current?.querySelector<HTMLButtonElement>(":scope > div > button");
+    let hunks = drawn();
+    for (let button = more(); button && hunkAt.current + 1 >= hunks.length; button = more()) {
+      flushSync(() => button!.click());
+      hunks = drawn();
+    }
     if (!hunks.length) return;
     hunkAt.current = (hunkAt.current + 1) % hunks.length;
     hunks[hunkAt.current]!.scrollIntoView({ block: "center" });
@@ -697,7 +757,7 @@ function App() {
       const route = routeOf(location);
       let next: Shown;
       try {
-        next = await load(route);
+        next = withKept(await load(route));
       } catch (e) {
         next = { name: "problem", text: errorText(e), ...(route.name !== "list" && { back: "/" }) };
       }
@@ -769,6 +829,7 @@ async function start() {
     return root.render(<Problem text={`Open Blueprints from appOS. (${errorText(e)})`} />);
   }
   if (!id) return root.render(<Problem text="Open a Blueprints file from appOS's Home." />);
+  fileId = id;
   try {
     setWorker(await appos.liveWorkers.open(id));
   } catch (e) {

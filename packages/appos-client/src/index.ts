@@ -1,5 +1,5 @@
 // appos-client: what an app's frame uses to reach its LiveWorkers
-// (appos-examples/gallery/docs/01-spec/08-live-workers.md), and to know its own version.
+// (apps/examples/gallery/docs/01-spec/08-live-workers.md), and to know its own version.
 //
 //   import { appos } from "@assistant-ui/appos";
 //   const { id } = await appos.liveWorkers.create("Board"); // on the user's default host
@@ -11,7 +11,9 @@
 // The backend has no URL. `fetch()` never reaches it, whatever URL it is
 // given: requests go through the backend handle (`backend.fetch`,
 // `backend.connect`), a MessagePort to the appOS shell, which adds the app's
-// token and sends them on. The app never sees a token or a key.
+// token and sends them on. The app never sees that token or a key. Experimental:
+// `appos.dbat.fetch` sends them itself, with the app's own DBAT token, so the
+// shell never sees them.
 //
 // Light or dark comes from the shell too, as plain prefers-color-scheme (the
 // frame's CSS color-scheme): style with @media or light-dark(), read it with
@@ -25,6 +27,10 @@ import { upgradeSheet } from "./update-text.ts";
 import { cliInstallLine } from "./cli-line.ts";
 import { LanguageModel } from "./language-model.ts";
 import { parentOrigin } from "./parent-origin.ts";
+import { askBroker, DbatError, directFetch, directHost, onShellHost, withConnect, type BrokerInfo } from "./dbat.ts";
+import { oauthSnapshot, type OAuthClient, type OAuthState } from "./oauth.ts";
+
+export type { OAuthClient, OAuthState } from "./oauth.ts";
 
 export { LanguageModel } from "./language-model.ts";
 export type {
@@ -63,6 +69,47 @@ function fromShell(e: MessageEvent, origin = parentOrigin()): boolean {
 }
 
 let seq = 0;
+
+/** This app's origin proof (the sandbox's /__appos/proof): its DID and chain. */
+async function originProof(): Promise<{ did: string; chain: string }> {
+  const proof = (await fetch("/__appos/proof")
+    .then((r) => (r.ok ? r.json() : undefined))
+    .catch(() => undefined)) as { did?: string; chain?: string } | undefined;
+  if (!proof?.did || !proof.chain) throw new CloudError("no-proof", "This copy of the app isn't on an origin appOS can vouch for, so it can't sign in through its relay.");
+  return { did: proof.did, chain: proof.chain };
+}
+
+/** RFC 4648 base32, lowercase, no padding. */
+function base32(bytes: Uint8Array): string {
+  const abc = "abcdefghijklmnopqrstuvwxyz234567";
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const b of bytes) {
+    value = ((value << 8) | b) & 0xffff;
+    bits += 8;
+    while (bits >= 5) {
+      out += abc[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += abc[(value << (5 - bits)) & 31];
+  return out;
+}
+
+/**
+ * Takes the whole tab to a sign-in's start (liveWorker.oauth's signIn: the host's /dbcr/<DID>/start). appOS adds its
+ * way back (its /dbcr/callback and which window to reopen), after asking the person; a no rejects with "declined".
+ * From the tap itself, else "needs-user-gesture". Outside appOS it goes there itself.
+ */
+async function signInRedirect(url: string): Promise<void> {
+  if (window.parent === window) {
+    location.assign(url);
+    return;
+  }
+  await ask("appos:sign-in-redirect", { url });
+}
+
 /** Asks the appOS shell; it answers only frames it opened, on their own origin. */
 function ask<T>(
   type: string,
@@ -124,6 +171,8 @@ interface Hello {
   selection?: EmbeddedSelection | null;
   /** A site runs this frame (appos-host's embed), not appOS (appos.onSite). */
   site?: true;
+  /** Where the host's DBAT broker is (appos.dbat.token()): its frame name in the shell and the host's origin. */
+  dbat?: BrokerInfo;
 }
 
 /** What is selected in an app (appos.setSelection): the words, and where they are. */
@@ -266,6 +315,70 @@ async function openFiles(arg: string | { multiple?: boolean; kind?: string } = {
 }
 
 let hello: Promise<Hello> | undefined;
+/** This app's DBAT token (appos.dbat.token()), until a minute before it runs out. */
+let dbatKept: { token: string; until: number } | undefined;
+/** The build the cloud runs for this app's own calls (appos.dbat.fetch()), as the shell said once it held it. */
+let dbatBuild: Promise<string> | undefined;
+
+let brokerAsked: Promise<BrokerInfo | undefined> | undefined;
+/**
+ * Where the broker of this frame's file's host is: the hello's (the shell's own host, or a site's), or for a file on
+ * another host, the shell's answer the first time the app needs it (appos:dbat-broker): a host whose broker no app call
+ * needs is never looked up. Undefined when there is none.
+ */
+async function brokerOf(h: Hello): Promise<BrokerInfo | undefined> {
+  if (h.dbat || h.site || onShellHost(h.grain?.actor)) return h.dbat;
+  const asked = (brokerAsked ??= ask<{ dbat?: BrokerInfo }>("appos:dbat-broker", {}, 15_000).then(
+    (r) => r.dbat,
+    () => undefined,
+  ));
+  const info = await asked;
+  // None this time: the next call asks again (the shell remembers a host that has none).
+  if (!info && brokerAsked === asked) brokerAsked = undefined;
+  return info;
+}
+
+/** This app's DBAT token from the host's broker: the kept one unless `fresh`. */
+async function dbatToken(fresh = false): Promise<{ token: string; expires_in: number }> {
+  const now = Date.now();
+  if (!fresh && dbatKept && dbatKept.until > now) return { token: dbatKept.token, expires_in: Math.floor((dbatKept.until - now) / 1000) + 60 };
+  const info = await brokerOf(await getHello());
+  if (!info) throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+  const proof = await originProof();
+  try {
+    // A file on another host that wants the person first: the shell asks them to connect it, then the ask goes again.
+    const t = await withConnect(
+      () => askBroker(info, proof),
+      connectedHost,
+      async () => {
+        brokerAsked = undefined;
+        const again = await brokerOf(await getHello());
+        if (!again) throw new DbatError("no_broker");
+        return askBroker(again, proof);
+      },
+    );
+    dbatKept = { token: t.token, until: Date.now() + Math.max(0, t.expires_in - 60) * 1000 };
+    return t;
+  } catch (e) {
+    throw e instanceof DbatError ? new CloudError(e.code === "no_broker" ? "no-broker" : e.code, e.message) : e;
+  }
+}
+
+let connectAsked: Promise<boolean> | undefined;
+/** For a file on another host: the shell's "Connect <host>" (appos:dbat-connect); true once that host hands out tokens. */
+async function connectedHost(): Promise<boolean> {
+  const h = await getHello();
+  if (h.site || onShellHost(h.grain?.actor)) return false;
+  const asked = (connectAsked ??= ask<{ connected?: boolean }>("appos:dbat-connect", {}, 15 * 60_000).then(
+    (r) => r.connected === true,
+    () => false,
+  ));
+  try {
+    return await asked;
+  } finally {
+    if (connectAsked === asked) connectAsked = undefined;
+  }
+}
 
 async function readBootHello(): Promise<Hello | undefined> {
   if (typeof window === "undefined") return undefined;
@@ -284,10 +397,10 @@ async function readBootHello(): Promise<Hello | undefined> {
 }
 
 const getHello = () =>
-  (hello ??= (async () => (await readBootHello()) ?? (await ask<Hello>("appos:hello")))().then(
+  (hello ??= (async () => (await readBootHello()) ?? (await ask<Hello>("appos:hello", removedListeners.length ? { acks: true } : {})))().then(
     (h) => {
       if (h.name && !named) appName = h.name;
-      if (h.removed?.length) for (const fn of removedListeners) void fn(h.removed);
+      if (h.removed?.length) void deliverRemoved(removedListeners, h.removed);
       removedSeen = h.removed ?? [];
       if (h.embedded) shownBy(h.selection ?? null);
       return h;
@@ -297,6 +410,15 @@ const getHello = () =>
 
 const removedListeners: ((ids: string[]) => void | Promise<void>)[] = [];
 let removedSeen: string[] | undefined;
+
+/**
+ * Hands removed files to the app's listeners, and once each has finished (its deletes done), tells the shell to forget
+ * them (appos:removed-done). Until then the shell keeps them, and hands them over again at the next launch.
+ */
+async function deliverRemoved(fns: readonly ((ids: string[]) => void | Promise<void>)[], ids: string[]) {
+  const done = await Promise.allSettled(fns.map(async (fn) => fn(ids)));
+  if (fns.length && done.every((r) => r.status === "fulfilled")) tell("appos:removed-done", { ids });
+}
 
 /** "0.0.1 (12)" for apps with builds, else the version. */
 const labelOf = (h: Pick<Hello, "version" | "build">) => (h.build === undefined ? h.version : `${h.version} (${h.build})`);
@@ -836,7 +958,7 @@ function launchLinkOnce(): { actor: string; key: string } | undefined {
   return { actor: decodeURIComponent(m[1]), key: m[2] };
 }
 
-// --- LiveWorkers (appos-examples/gallery/docs/01-spec/08-live-workers.md)
+// --- LiveWorkers (apps/examples/gallery/docs/01-spec/08-live-workers.md)
 //
 // An actor is one instance of a class the manifest lists in appos.actors,
 // with its own state, addressed by an id. The app asks for one; appOS puts
@@ -926,6 +1048,24 @@ export class LiveWorker {
       if (err) explain(err, this.path);
     }
     return res;
+  }
+
+  /**
+   * Experimental. Where this file's sign-in to the provider `client` describes stands, as a snapshot whose shape is the
+   * next step (OAuthState): needs-client, signed-out (signIn()) or signed-in. Its actions answer the next snapshot. The
+   * calls go to the file's host from this app's origin with its own token, never through appOS's shell; the provider's
+   * code goes to the host and on to the file's backend, never to this page. Reading it is for anyone who may call the
+   * file; the actions are its owner's. Rejects with a CloudError, "unsupported" on a host without it.
+   */
+  async oauth<C extends OAuthClient>(client: C): Promise<OAuthState<C>> {
+    const def = { ...client, scopes: [...client.scopes] };
+    const call = async (op: string, input?: unknown) => {
+      const res = await appos.dbat.fetch(`${this.path}/_oauth`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, client: def, ...(input !== undefined ? { input } : {}) }) });
+      if (res.ok) return res.json();
+      const err = (await errorOf(res)) ?? new CloudError("error", `The sign-in call failed (${res.status}).`, res.status);
+      throw err.code === "not-found" ? new CloudError("unsupported", "This file's host has no sign-in for apps.", res.status) : err;
+    };
+    return oauthSnapshot<C>({ call, redirect: signInRedirect }, await call("state"));
   }
 
   /** Calls a method of the LiveWorker's class. Throws CloudError on failure. */
@@ -1370,10 +1510,10 @@ const permissions = {
   },
 };
 
-// --- Connections (appos-examples/gallery/docs/01-spec/10-connections.md)
+// --- Connections (apps/examples/gallery/docs/01-spec/10-connections.md)
 //
 // The person's accounts at other services, held by appOS: GitHub and their Atmosphere account ("atproto", to publish
-// records: appos-examples/gallery/docs/01-spec/11-atproto.md), each connected once in appOS Settings, and servers they choose (an MCP server, an
+// records: apps/examples/gallery/docs/01-spec/11-atproto.md), each connected once in appOS Settings, and servers they choose (an MCP server, an
 // API), connected in appOS's own dialog when the app asks. The app sends requests without
 // credentials and appOS adds the token or key on the way out, only to the connection's own server. The app never
 // sees one. Declared in the manifest: appos.connections { github: { scopes }, atproto: { scopes }, custom: true }.
@@ -1441,7 +1581,7 @@ const connections = {
   },
 };
 
-// --- GitHub: the "github" connection (appos-examples/gallery/docs/01-spec/09-github.md)
+// --- GitHub: the "github" connection (apps/examples/gallery/docs/01-spec/09-github.md)
 
 const GITHUB_API = "https://api.github.com";
 
@@ -1610,24 +1750,26 @@ export const appos = {
     },
     /**
      * The Files app only: renames a file. Names are unique in a folder by name alone; a taken one rejects with
-     * CloudError "name-taken". Resolves to the name it has now.
+     * CloudError "name-taken". Resolves to the name it has now. `from`: the name the caller showed the person; when the
+     * file is called something else now, nothing changes and it rejects with CloudError "changed".
      */
-    async rename(key: string, name: string): Promise<string> {
-      return (await ask<{ title: string }>("appos:files-do", { op: "rename", key, name }, 60_000)).title;
+    async rename(key: string, name: string, { from }: { from?: string } = {}): Promise<string> {
+      return (await ask<{ title: string }>("appos:files-do", { op: "rename", key, name, ...(from !== undefined ? { from } : {}) }, 60_000)).title;
     },
-    /** The Files app only: moves a file into a folder on its host ("" for the top). */
-    async move(key: string, folder: string): Promise<void> {
-      await ask("appos:files-do", { op: "move", key, folder }, 60_000);
+    /** The Files app only: moves a file into a folder on its host ("" for the top). `from`: as for rename(). */
+    async move(key: string, folder: string, { from }: { from?: string } = {}): Promise<void> {
+      await ask("appos:files-do", { op: "move", key, folder, ...(from !== undefined ? { from } : {}) }, 60_000);
     },
     /**
      * The Files app only: deletes a file. Its owner's goes to Trash where its host has one ("trash") and for good
      * elsewhere ("delete"); anyone else's leaves their view on this device ("remove") and stays for its owner.
      * `expect`: what the caller showed the person. When the shell would now do something else (the file's app was
      * installed meanwhile, say), it does nothing and rejects with CloudError "changed", whose `details.kind` is what
-     * it would do now.
+     * it would do now. `at`: the file's `at` as listed; a file on this device made since under the same key (another
+     * one) stays, and it rejects with CloudError "no-file". `from`: as for rename().
      */
-    async delete(key: string, { expect }: { expect?: "trash" | "delete" | "remove" } = {}): Promise<"trash" | "delete" | "remove"> {
-      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key, ...(expect ? { expect } : {}) }, 60_000)).kind;
+    async delete(key: string, { expect, at, from }: { expect?: "trash" | "delete" | "remove"; at?: number; from?: string } = {}): Promise<"trash" | "delete" | "remove"> {
+      return (await ask<{ kind: "trash" | "delete" | "remove" }>("appos:files-do", { op: "delete", key, ...(expect ? { expect } : {}), ...(at !== undefined ? { at } : {}), ...(from !== undefined ? { from } : {}) }, 60_000)).kind;
     },
     /** The Files app only: opens the shell's Share sheet on a file (its people, roles and links). */
     async share(key: string): Promise<void> {
@@ -1655,9 +1797,12 @@ export const appos = {
         throw e;
       }
     },
-    /** The Files app only: deletes every file in Trash for good. */
-    async emptyTrash(): Promise<void> {
-      await ask("appos:files-do", { op: "empty" }, 300_000);
+    /**
+     * The Files app only: deletes every file in Trash for good. `files`: the ones the caller showed (trash() entries);
+     * only those go, and none when one of them changed since (CloudError "changed").
+     */
+    async emptyTrash(files?: Pick<TrashedFile, "key" | "deleted">[]): Promise<void> {
+      await ask("appos:files-do", { op: "empty", ...(files ? { files: files.map(({ key, deleted }) => ({ key, deleted })) } : {}) }, 300_000);
     },
     /** The Files app only: a host's folders. Folders only organize; sharing is per file. */
     folders: {
@@ -1689,6 +1834,24 @@ export const appos = {
       if (e instanceof CloudError && e.code === "cancelled") return null;
       throw e;
     }
+  },
+  /**
+   * Moves the file this frame runs from this device to the person's host: the host where appOS puts their new files
+   * (the app has no say). appOS makes a LiveWorker of the app's first class in appos.actors there, and this file is
+   * that LiveWorker from then on, under the same liveFile().id. Answers its LiveWorker id: move what this frame
+   * kept for the file into it, then delete it here. A frame's own storage is only a cache (Safari wipes it at every
+   * quit), so an app with LiveWorkers moves a file on this device as soon as it can. Null while no host can take it
+   * (signed out, offline): the file stays on this device. A file already on a host answers its LiveWorker.
+   */
+  async moveLiveFile(): Promise<{ actor: string } | null> {
+    const { actor } = await ask<{ actor?: string }>("appos:move-file", {}, 30_000);
+    if (!actor) return null;
+    const grain = (await getHello()).grain;
+    if (grain) {
+      grain.kind = "cloud";
+      grain.actor = actor;
+    }
+    return { actor };
   },
   /**
    * Opens another of this app's files (its id from liveFile()) in its own tab, as App info does: an app that
@@ -1723,11 +1886,13 @@ export const appos = {
   },
   /**
    * Local live files the user deleted since the app last ran: delete their data
-   * (it shares this origin). Called once per launch with the ids.
+   * (it shares this origin). Called once per launch with the ids; return a promise that settles once they're deleted.
+   * Until it resolves (a launch closed first, or it rejects), the next launch hands the same ids again. That holds
+   * for a callback set before the app's first appOS call (at its module's top, say); the ids go to a later one once.
    */
   onLiveFileRemoved(fn: (ids: string[]) => void | Promise<void>) {
     removedListeners.push(fn);
-    if (removedSeen?.length) void fn(removedSeen);
+    if (removedSeen?.length) void deliverRemoved([fn], removedSeen);
     else void getHello().catch(() => {});
   },
   /**
@@ -1828,6 +1993,163 @@ export const appos = {
       return;
     }
     await ask("appos:open-external", { url });
+  },
+  /**
+   * @deprecated liveWorker.oauth replaces it; it goes in the next release after this one.
+   * Experimental. DBCR's Go (the DID-Bound Code Relay, workers/relay in appOS): takes the whole tab to a relay's
+   * `/start` (https), normally through `appos.relay.start`. appOS adds the shell's part: `shell` (its client metadata
+   * URL), `redirect_uri` (its /dbcr/callback, which its metadata lists as a dbcr_redirect_uri) and `state` (which window
+   * to reopen). Back there, appOS reopens this page with `dbcr=ok`, or `dbcr_error=<OAuth error>`, in its address
+   * (`appos.relay.returned()`). appOS first asks the person, naming the relay's origin; a no rejects with code
+   * "declined". Call it from the tap or click itself: without one it rejects with code "needs-user-gesture" and
+   * nothing moves. Outside appOS it goes there itself, with no shell's part.
+   */
+  async signInRedirect(url: string): Promise<void> {
+    await signInRedirect(url);
+  },
+  /**
+   * @deprecated liveWorker.oauth replaces it (no claim frame, so Safari needs no storage access); it goes in the next
+   * release after this one.
+   * Experimental. Sign in to an OAuth provider through this app's own relay (DBCR, workers/relay in appOS): it takes the
+   * provider's code and hands it only to this app's origin, so the shell never sees it. The app keeps its PKCE verifier
+   * and redeems the code itself (its backend, with its client secret).
+   *   - `url()`: this app's own relay, `https://<label>.relay.auiusercontent.com` (label: lowercase base32 of SHA-256 of
+   *     "appos:relay\n" + its DID, all 52 characters). Its `/callback` is the redirect URI to register with the provider.
+   *     A relay serves one app; a developer may serve it from a domain of their own instead.
+   *   - `start(relay, { authorize, claimState })`: from the person's tap. `authorize` is the provider's whole sign-in
+   *     URL (client_id, scope, code_challenge…); the relay sets its redirect_uri and state. `claimState` is the app's
+   *     own, handed back only in the claim. The tab goes to the relay (appos.signInRedirect, so the manifest lists
+   *     "sign-in"), which names the app from its DID, and comes back here (`returned()`).
+   *   - `returned()`: how the last sign-in came back, read once from this page's address and taken out of it:
+   *     `{ ok: true }`, `{ error }` (an OAuth error: access_denied, invalid_request, expired…), or undefined.
+   *   - `claim(relay, frame)`: after `{ ok: true }`, points `frame` (an iframe the app shows, about 48px high) at the
+   *     relay's claim page. Its "Complete sign-in" button asks the browser for storage access and resolves with
+   *     `{ did, claim_state, authorize_hash, result }` (`result.code`: the provider's code); check claim_state is the
+   *     one you sent, and `authorize_hash` (base64url SHA-256 of the `authorize` URL the relay sent the person to) is
+   *     that of the one you made: a shell could have swapped in another sign-in page. It
+   *     rejects with a CloudError ("none": nothing waiting, "wrong_origin", "expired") when the relay has nothing for
+   *     this origin.
+   */
+  relay: {
+    async url(): Promise<string> {
+      const { did } = await originProof();
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`appos:relay\n${did}`)));
+      return `https://${base32(hash)}.relay.auiusercontent.com`;
+    },
+    async start(relay: string, { authorize, claimState }: { authorize: string; claimState: string }): Promise<void> {
+      const base = new URL(relay).origin;
+      const { did } = await originProof();
+      const q = new URLSearchParams({ did, claim_state: claimState, authorize: new URL(authorize).href });
+      await appos.signInRedirect(`${base}/start?${q}`);
+    },
+    returned(): { ok: true } | { error: string } | undefined {
+      const q = new URLSearchParams(location.search);
+      const ok = q.get("dbcr");
+      const error = q.get("dbcr_error");
+      if (ok === null && error === null) return undefined;
+      q.delete("dbcr");
+      q.delete("dbcr_error");
+      history.replaceState(history.state, "", `${location.pathname}${q.size ? `?${q}` : ""}${location.hash}`);
+      return error !== null ? { error: /^[a-z_]{1,64}$/.test(error) ? error : "invalid_request" } : ok === "ok" ? { ok: true } : undefined;
+    },
+    claim(relay: string, frame: HTMLIFrameElement): Promise<{ did: string; claim_state: string; authorize_hash: string; result: { code: string } & Record<string, unknown> }> {
+      const base = new URL(relay).origin;
+      return originProof().then(
+        ({ did, chain }) =>
+          new Promise((resolve, reject) => {
+            const onMessage = (e: MessageEvent) => {
+              if (e.source !== frame.contentWindow || e.origin !== base) return;
+              const d = e.data as { type?: string; did?: string; claim_state?: string; authorize_hash?: string; result?: { code?: unknown }; error?: string } | null;
+              // The browser names this origin to the relay's frame; the DID and chain prove it's this app's.
+              if (d?.type === "dbcr:ready") frame.contentWindow?.postMessage({ type: "dbcr:claim", did, chain }, base);
+              else if (d?.type === "dbcr:result" && typeof d.result?.code === "string") {
+                removeEventListener("message", onMessage);
+                resolve({ did: String(d.did), claim_state: String(d.claim_state ?? ""), authorize_hash: String(d.authorize_hash ?? ""), result: d.result as { code: string } });
+              } else if (d?.type === "dbcr:error") {
+                removeEventListener("message", onMessage);
+                const error = d.error ?? "failed";
+                reject(new CloudError(error, error === "none" ? "No sign-in is waiting at the relay." : error === "expired" ? "That sign-in ran out." : "The relay didn't hand over the sign-in."));
+              }
+            };
+            addEventListener("message", onMessage);
+            frame.src = `${base}/claim`;
+          }),
+      );
+    },
+  },
+  /**
+   * Experimental. DBAT (DID-Bound App Tokens): a short token from the person's host for this app alone, which the app
+   * presents to its own backend (one outside appOS too). The host's broker, a frame the shell shows beside the app,
+   * hands it straight to this app's origin after checking it against the app's DID, so the shell never holds it.
+   *   - `token()`: `{ token, expires_in }`, a JWT whose `aud` is this app's DID, `iss` the host's origin, `sub` the
+   *     person there and `origin` this app's origin, signed with a key at the host's
+   *     `/.well-known/openid-configuration` jwks_uri. Kept until a minute before it runs out. When the broker needs a
+   *     tap (Safari, a new shell), it shows its own button and this waits for it. Rejects with a CloudError: "no-broker"
+   *     (this appOS has no host to ask, or it's signed out), "login_required", "consent_required", "wrong_origin",
+   *     "timeout".
+   */
+  dbat: {
+    token: (): Promise<{ token: string; expires_in: number }> => dbatToken(),
+    /**
+     * Experimental. A call to this app's backend on the host (a path as `backend.fetch` takes it: "/actors",
+     * "/actor/<id>/…", "/server/…", "/whoami"), sent straight from this app's origin with its own token, so the shell
+     * never sees it, nor what it carries. The host checks the token is for
+     * this app and was handed to this origin. Only the build goes through the shell: it makes sure the cloud holds the
+     * one this page runs. Unlike `backend.fetch`, live files on other hosts and live connections aren't reached this
+     * way, appOS doesn't see the answer (your role in a file, an AI call it refused), and Trash, deleting, sharing,
+     * opening to the web and agents are refused (403 "shell-only"). The calls go to the host the file this frame runs
+     * names (an appOS cloud file, or none: the shell's own origin as the browser says it), never to one the page names:
+     * a page whose broker is elsewhere rejects with "wrong-host". On a site (appos-host), which opens no file, they go to
+     * the site's host.
+     * Rejects as `token()` does; else resolves to the host's answer, whatever its status.
+     */
+    async fetch(path: string, init: RequestInit = {}): Promise<Response> {
+      const method = (init.method ?? "GET").toUpperCase();
+      const headers = new Headers(init.headers);
+      const encoded = await bodyBytes(init.body, init.signal);
+      if (encoded.type && !headers.has("content-type")) headers.set("content-type", encoded.type);
+      const h = await getHello();
+      // The host the file names, never the page's word for it.
+      const to = directHost({ ...h, dbat: await brokerOf(h) }, parentOrigin());
+      if (!to) {
+        // The shell's own host names no broker while nobody is signed in: the same sheet as backend.fetch's.
+        if (onShellHost(h.grain?.actor) && !h.site) explain(new CloudError("signed-out", "Sign in to appOS Cloud first.", 401), liveWorkerPathOf(path));
+        throw new CloudError("no-broker", "This appOS has no host to ask for a token, or nobody is signed in.");
+      }
+      if ("refused" in to) {
+        appos.reportError("dbat-wrong-host");
+        throw new CloudError("wrong-host", "This page's host isn't the one this file is on, so the app's calls don't go to it.");
+      }
+      const { host } = to;
+      const res = await directFetch(
+        {
+          host,
+          token: async (fresh) => (await dbatToken(fresh)).token,
+          build: (again) => {
+            if (again || !dbatBuild) {
+              const asked = ask<{ hash: string }>("appos:dbat-build", again ? { again: true } : {}, 120_000).then((r) => r.hash);
+              asked.catch(() => dbatBuild === asked && (dbatBuild = undefined));
+              dbatBuild = asked;
+            }
+            return dbatBuild;
+          },
+          version: h.version,
+          ...(h.build !== undefined ? { buildNumber: h.build } : {}),
+        },
+        path,
+        { method, headers, ...(encoded.bytes && method !== "GET" && method !== "HEAD" ? { body: encoded.bytes } : {}), signal: init.signal },
+      ).catch((e: unknown) => {
+        // Signed out of the host: the same sheet as backend.fetch's, with its Sign in.
+        if (e instanceof CloudError && e.code === "login_required" && onShellHost(h.grain?.actor) && !h.site) explain(new CloudError("signed-out", e.message, 401), liveWorkerPathOf(path));
+        throw e;
+      });
+      // What the person can act on (signed out, a pending or denied upgrade) gets the same sheets as backend.fetch's.
+      if (!res.ok) {
+        const err = await errorOf(res.clone());
+        if (err) explain(err, liveWorkerPathOf(path));
+      }
+      return res;
+    },
   },
   /**
    * Hands appOS a signed app bundle (.swbn bytes) to install: appOS asks the person in its own prompt, then installs

@@ -85,6 +85,8 @@ export interface Run {
   craft?: Craft;
   /** Where it runs; absent: on a runner of the owner's. */
   on?: Place;
+  /** A run copied in from another file that hasn't all arrived yet (an interrupted copy): not finished here. */
+  copying?: true;
 }
 
 /**
@@ -213,6 +215,7 @@ const runOf = (r: Record<string, unknown>): Run => ({
   ...(r.app != null && { app: JSON.parse(String(r.app)) as App }),
   ...(r.craft != null && { craft: JSON.parse(String(r.craft)) as Craft }),
   ...(r.place != null && { on: String(r.place) as Place }),
+  ...(r.copying === 1 && { copying: true as const }),
 });
 /** Which kind of run a row is, in SQL. */
 const KIND_SQL = "(CASE WHEN craft IS NOT NULL THEN 'craft' WHEN source IS NULL THEN 'build' ELSE 'convert' END)";
@@ -233,8 +236,9 @@ export class Store {
     // Build 7: a convert run's source (the run it converts) and its app.
     // Build 8: whether a run copied in from another file (copy) is still arriving.
     // Build 11: a craft run's job, where a run runs, and a craft run's progress.
-    // Later: the ticket of the claim that took a run, so a claim sent again after a lost answer gets the same run.
-    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"], ["runs", "ticket TEXT"]]) {
+    // Later: the ticket of the claim that took a run, so a claim sent again after a lost answer gets the same run; and
+    // of the log call that added an entry (on its first), so one sent again after a lost answer adds nothing twice.
+    for (const [table, column] of [["runs", "model TEXT"], ["log", "call TEXT"], ["log", "error INTEGER"], ["runs", "effort TEXT"], ["log", "title TEXT"], ["runs", "source INTEGER"], ["runs", "app TEXT"], ["runs", "copying INTEGER"], ["runs", "craft TEXT"], ["runs", "place TEXT"], ["runs", "progress TEXT"], ["runs", "ticket TEXT"], ["log", "ticket TEXT"]]) {
       try {
         sql(`ALTER TABLE ${table} ADD COLUMN ${column}`);
       } catch {
@@ -325,6 +329,12 @@ export class Store {
     return runOf(r!);
   }
 
+  /** A queued run's agent, model and effort, changed before a runner takes it; undefined once one has. */
+  setAgent(id: number, agent: Agent, model: string, effort: string): Run | undefined {
+    const [r] = this.#sql(`UPDATE runs SET agent = ?, model = ?, effort = ? WHERE id = ? AND status = 'queued' RETURNING *`, agent, model, effort, id);
+    return r && runOf(r);
+  }
+
   /** The model the agent says the run runs on. */
   setModel(id: number, model: string): Run {
     const [r] = this.#sql(`UPDATE runs SET model = ? WHERE id = ? RETURNING *`, model, id);
@@ -343,7 +353,14 @@ export class Store {
       if (same) return { run: runOf(same), abandoned: [] };
     }
     this.#sql(`INSERT OR REPLACE INTO runners (name, agents, seen) VALUES (?, ?, ?)`, runner, JSON.stringify(agents), now);
-    const abandoned = this.#sql(`UPDATE runs SET status = 'failed', finished = ?, error = 'The runner stopped during this run.' WHERE status = 'running' AND runner = ? RETURNING *`, now, runner).map(runOf);
+    // Counted as finish counts them: the files it sent before it stopped stay.
+    const abandoned = this.#sql(
+      `UPDATE runs SET status = 'failed', finished = ?, error = 'The runner stopped during this run.',
+        files = (SELECT count(*) FROM files WHERE files.run = runs.id), lines = (SELECT coalesce(sum(lines), 0) FROM files WHERE files.run = runs.id)
+       WHERE status = 'running' AND runner = ? RETURNING *`,
+      now,
+      runner,
+    ).map(runOf);
     if (!agents.length) return { abandoned };
     const [r] = this.#sql(
       `UPDATE runs SET status = 'running', started = ?, runner = ?, ticket = ? WHERE id = (SELECT id FROM runs WHERE status = 'queued' AND agent IN (SELECT value FROM json_each(?)) AND ${KIND_SQL} IN (SELECT value FROM json_each(?)) AND coalesce(place, 'local') = ? ORDER BY id LIMIT 1) RETURNING *`,
@@ -406,12 +423,21 @@ export class Store {
     return Number(this.#sql(`SELECT count(*) AS n FROM log WHERE run = ?`, id)[0]!.n);
   }
 
-  log(id: number, entries: readonly Omit<Entry, "at">[]): Entry[] {
+  /** Whether a log call with this ticket added entries to the run already. */
+  logged(id: number, ticket: string): boolean {
+    return this.#sql(`SELECT 1 FROM log WHERE run = ? AND ticket = ? LIMIT 1`, id, ticket).length > 0;
+  }
+
+  /** Adds entries to a run's output, now, the call's ticket on the first (logged). */
+  log(id: number, entries: readonly Omit<Entry, "at">[], ticket?: string): Entry[] {
+    const first = this.entries(id);
     const now = Date.now();
-    return this.append(
+    const added = this.append(
       id,
       entries.map((e) => ({ ...e, at: now })),
     );
+    if (ticket && added.length) this.#sql(`UPDATE log SET ticket = ? WHERE run = ? AND seq = ?`, ticket, id, first);
+    return added;
   }
 
   /** Appends entries as they are, each with its own time. */
@@ -428,6 +454,8 @@ export class Store {
    * stays copying, taking its output, files, trace and app's bundle as they arrive, until endCopy.
    */
   copyIn(run: Run, commits: readonly Commit[]): Run {
+    // A copy of it that stopped partway (still copying) starts over: what arrived of it goes.
+    if (this.copying(run.id)) for (const table of ["log", "files", "trace", "images", "runs"]) this.#sql(`DELETE FROM ${table} WHERE ${table === "runs" ? "id" : "run"} = ?`, run.id);
     const [r] = this.#sql(
       `INSERT INTO runs (id, prompt, agent, model, effort, status, created, started, finished, runner, error, commits, source, app, files, lines, craft, place, copying)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING *`,

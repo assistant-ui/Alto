@@ -64,7 +64,7 @@ export interface InstalledApp {
   network?: "public" | string[];
   /** The signed manifest's appos.embeddable: its pages other apps may show inside theirs (src/lib/embeds.ts). */
   embeddable?: string[];
-  /** The signed manifest's appos.connections: what the app uses through appOS (appos-examples/gallery/docs/01-spec/10-connections.md). */
+  /** The signed manifest's appos.connections: what the app uses through appOS (apps/examples/gallery/docs/01-spec/10-connections.md). */
   connections?: ConnectionsInfo;
   /** The signed manifest's appos.roles: the OS roles it can fill, which Settings offers it for (src/lib/roles.ts). */
   roles?: RoleName[];
@@ -104,8 +104,8 @@ export interface InstalledApp {
   manifest?: ManifestInfo;
   /**
    * The label of the origin the app runs on in this appOS: labelInSalted(bundleId, appOS's origin, this install's salt),
-   * or labelIn(bundleId, appOS's origin) for an app that doesn't salt (src/lib/origins.ts). Missing or 52 characters: an
-   * old label, from before AUI-856, which bootTarget places anew before the app boots.
+   * or labelIn(bundleId, appOS's origin) for an app that doesn't salt (src/lib/origins.ts). Missing or any other: an old
+   * label, which bootTarget places anew before the app boots.
    */
   runsOn?: string;
   /**
@@ -137,6 +137,8 @@ export interface UpdateState {
   mode?: UpdateMode;
   /** When the update manifest was last fetched, successful or not. */
   lastCheck?: number;
+  /** The feed check that started last, in any window (updates.ts checkForUpdate): only its answer is kept. */
+  check?: string;
   /** Why the last check or update failed; the installed version stays. */
   lastError?: string;
   /**
@@ -152,6 +154,11 @@ export interface UpdateState {
   pending?: { version: string; build?: number; hash: string; src?: string };
   /** The last update that was applied. */
   updated?: { from?: string; fromBuild?: number; version: string; build?: number; at: number };
+  /**
+   * A newer build whose appos.network lists hosts the installed one doesn't (`hosts`, "public" for any): held until
+   * the person allows it as the app opens (updates.ts askHeld). `from` and `src` say where it is installed from then.
+   */
+  held?: { version: string; build?: number; hash: string; hosts: string[]; from: "feed" | "host" | "cloud"; src: string; allowed?: true };
 }
 
 /** What the sandbox origin verified, as it reported it. */

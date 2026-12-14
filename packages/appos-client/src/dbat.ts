@@ -1,0 +1,196 @@
+// DBAT's requester side (workers/dashboard/dbat.ts in appOS): an app asks its host's broker, a frame of the host's that
+// its shell shows beside it, for a token of its own, window to window, so the shell never holds it. The shell only
+// says where the broker is (its frame name) and the host's origin. Both directions name an exact origin: the request
+// goes only to a frame on the host's origin, and only an answer from there counts. A shell that points elsewhere can
+// only keep the token from coming; it can't read or fake one (the host signs it). The app's own calls with it
+// (appos.dbat.fetch) go only to the host its file names (fileHost), never to one the shell names.
+import { loopback, webOrigin } from "../../../workers/dashboard/src/lib/web-origin.ts";
+import { CLOUD, parseLiveWorkerId } from "../../../workers/dashboard/src/lib/live-workers/model.ts";
+
+export interface BrokerInfo {
+  /** The broker's frame name in the shell. */
+  frame: string;
+  /** The host's origin. */
+  host: string;
+}
+
+export interface DbatToken {
+  token: string;
+  /** Seconds it lasts from when it came. */
+  expires_in: number;
+}
+
+export class DbatError extends Error {
+  constructor(readonly code: string) {
+    super(
+      code === "login_required"
+        ? "Sign in to your appOS host first."
+        : code === "consent_required"
+          ? "Let this appOS use your host's account first."
+          : code === "wrong_origin"
+            ? "The host's broker didn't take this app's origin."
+            : code === "timeout"
+              ? "The host's broker didn't answer."
+              : `The host's broker refused: ${code}.`,
+    );
+    this.name = "DbatError";
+  }
+}
+
+/** The host's origin as the shell gave it: https (http on this machine), an origin and nothing more. */
+export const hostOrigin = (raw: unknown): string | undefined => webOrigin(raw, 2048);
+
+/** The windows that may be the broker: the shell's frame of that name, else each of the shell's frames. */
+function candidates(frame: string): Window[] {
+  const shell = window.parent;
+  try {
+    const named = (shell as unknown as Record<string, Window | undefined>)[frame];
+    if (named && named !== window && typeof named.postMessage === "function") return [named];
+  } catch {
+    /* not exposed across origins here */
+  }
+  const out: Window[] = [];
+  for (let i = 0; i < shell.frames.length; i++) if (shell.frames[i] !== window) out.push(shell.frames[i]!);
+  return out;
+}
+
+/**
+ * Asks the broker for this app's token: `{ did, chain }` (the app's proof of its origin) to the host's origin exactly.
+ * interaction_required means the broker shows its own button; the broker says dbat:ready after the tap, and the ask
+ * goes again. Rejects with a DbatError: wrong_origin, login_required, consent_required, timeout, or another of the
+ * broker's errors.
+ */
+export function askBroker(info: BrokerInfo, proof: { did: string; chain: string }, timeoutMs = 120_000): Promise<DbatToken> {
+  const host = hostOrigin(info.host);
+  if (!host || window.parent === window) return Promise.reject(new DbatError("no_broker"));
+  const targets = candidates(info.frame);
+  return new Promise((resolve, reject) => {
+    const send = () => {
+      for (const w of targets) {
+        try {
+          w.postMessage({ type: "dbat:token", did: proof.did, chain: proof.chain }, host);
+        } catch {
+          /* gone */
+        }
+      }
+    };
+    const done = () => {
+      clearTimeout(timer);
+      removeEventListener("message", onMessage);
+    };
+    const timer = setTimeout(() => (done(), reject(new DbatError("timeout"))), timeoutMs);
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== host || !targets.includes(e.source as Window)) return;
+      const d = e.data as { type?: unknown; token?: unknown; expires_in?: unknown; error?: unknown } | null;
+      if (d?.type === "dbat:token" && typeof d.token === "string") {
+        done();
+        resolve({ token: d.token, expires_in: typeof d.expires_in === "number" ? d.expires_in : 0 });
+      } else if (d?.type === "dbat:ready") send();
+      else if (d?.type === "dbat:error" && d.error !== "interaction_required") {
+        done();
+        reject(new DbatError(typeof d.error === "string" ? d.error : "failed"));
+      }
+    };
+    addEventListener("message", onMessage);
+    send();
+  });
+}
+
+/**
+ * A token ask that a host wanting the person first (login_required, consent_required) doesn't end: `connect` asks the
+ * shell to connect that host ("Connect <host>"), and once it says it did, `again` asks once more. Any other refusal, a
+ * connect that didn't happen, or a second refusal is the caller's.
+ */
+export async function withConnect<T>(first: () => Promise<T>, connect: () => Promise<boolean>, again: () => Promise<T>): Promise<T> {
+  try {
+    return await first();
+  } catch (e) {
+    if (!(e instanceof DbatError) || (e.code !== "login_required" && e.code !== "consent_required") || !(await connect())) throw e;
+    return again();
+  }
+}
+
+// ---- The app's own calls to its backend on the host, with its token (appos.dbat.fetch())
+
+/** Where the host serves app backends to an app's own calls (workers/dashboard/app-direct.ts). */
+const BACKEND_BASE = "/api/cloud/app/v1";
+
+/** The URL a backend path goes to on `host`, or undefined if it leaves the backend's paths (dot segments, %2e resolved). */
+export function backendUrlAt(host: string, path: unknown): URL | undefined {
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || path.length > 4096 || /[\\\u0000-\u001f]/.test(path)) return undefined;
+  let url: URL;
+  try {
+    url = new URL(BACKEND_BASE + path, host);
+  } catch {
+    return undefined;
+  }
+  return url.origin === new URL(host).origin && url.pathname.startsWith(`${BACKEND_BASE}/`) ? url : undefined;
+}
+
+/** Whether a file is on the host that runs the shell: an appOS cloud file, one on this device, or none. */
+export const onShellHost = (actor: string | undefined): boolean => {
+  const named = parseLiveWorkerId(actor)?.host;
+  return !named || named === CLOUD;
+};
+
+/**
+ * The host an app's own calls go to (appos.dbat.fetch()), from the file this frame was opened on, never from the host the
+ * page names: a file names its host, as its address does (its id is "<host>-<Class>-<key>"). A file in the appOS cloud
+ * ("cloud-…"), one on this device, or none lives on the host that runs the shell: the origin the browser says framed this
+ * page (`framedBy`), which the page can't choose. A lying page can only hand the app another file, on its own host.
+ */
+export function fileHost(actor: string | undefined, framedBy: string | undefined): string | undefined {
+  const named = parseLiveWorkerId(actor)?.host;
+  if (!named || named === CLOUD) return hostOrigin(framedBy);
+  return hostOrigin(`${loopback(named.replace(/:\d+$/, "")) ? "http" : "https"}://${named}`);
+}
+
+/**
+ * Where an app's own calls go for the hello this frame got (appos.dbat.fetch()): the host its file names (fileHost), or on
+ * a site (appos-host), which opens no file, the site's. Refused when the page's broker is on another host
+ * ("wrong-host"); undefined when the page names no broker. Which build may run is the sandbox's to hold, not this.
+ */
+export function directHost(
+  h: { site?: true; grain?: { id: string; actor?: string }; dbat?: { host: string } },
+  framedBy: string | undefined,
+): { host: string } | { refused: "wrong-host" } | undefined {
+  const named = hostOrigin(h.dbat?.host);
+  if (!named) return undefined;
+  const host = h.site ? named : fileHost(h.grain?.actor, framedBy);
+  return host === named ? { host } : { refused: "wrong-host" };
+}
+
+export interface DirectBackend {
+  /** The host's origin: the one the file names (fileHost), and the broker's, whose token this is. */
+  host: string;
+  /** The app's token (`fresh`: not a kept one). */
+  token(fresh: boolean): Promise<string>;
+  /** The build the cloud runs for this app (x-appos-client-hash), held by it first; `again`: it lost it. Undefined: none known. */
+  build(again: boolean): Promise<string | undefined>;
+  version: string;
+  buildNumber?: number;
+}
+
+/**
+ * One call to the app's backend, straight from this origin with the app's token: the shell never sees it. Once more with a
+ * new token when the host refused the token, and once more after the shell put the build in the cloud again when the
+ * host said it lost it. `body` is bytes, so it can go twice.
+ */
+export async function directFetch(b: DirectBackend, path: string, init: { method: string; headers: Headers; body?: ArrayBuffer; signal?: AbortSignal | null }): Promise<Response> {
+  const url = backendUrlAt(b.host, path);
+  if (!url) throw new TypeError(`appos.dbat.fetch takes a path like "/actor/<id>/x", not ${JSON.stringify(path)}.`);
+  const go = async (fresh: boolean, again: boolean) => {
+    const [token, hash] = await Promise.all([b.token(fresh), b.build(again).catch(() => undefined)]);
+    const h = new Headers(init.headers);
+    h.set("authorization", `Bearer ${token}`);
+    h.set("x-appos-client-version", encodeURIComponent(b.version));
+    if (b.buildNumber !== undefined) h.set("x-appos-client-build", String(b.buildNumber));
+    if (hash) h.set("x-appos-client-hash", hash);
+    return fetch(url, { method: init.method, headers: h, body: init.body, signal: init.signal ?? null, mode: "cors", credentials: "omit", cache: "no-store", redirect: "manual" });
+  };
+  const errorOf = async (res: Response) => ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error;
+  let res = await go(false, false);
+  if (res.status === 401 && (await errorOf(res)) === "bad-token") res = await go(true, false);
+  if (res.status === 409 && (await errorOf(res)) === "bundle-unknown") res = await go(false, true);
+  return res;
+}

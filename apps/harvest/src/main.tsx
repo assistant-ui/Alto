@@ -392,11 +392,13 @@ function Harvest({ startProblem }: { startProblem?: string }) {
   function row(item: Item) {
     const isOpen = open.has(item.id);
     // Its whole text only while it is open (opening reads it again), and only while it is the text the list has now (an
-    // older read, from before a post replaced it, isn't): otherwise the row says what the list says.
+    // older read, from before a post replaced it, isn't: the post's time tells, even past the preview): otherwise the
+    // row says what the list says.
     const read = isOpen ? whole.get(item.id) : undefined;
-    const full = read && read.size === item.size && read.text.startsWith(item.text) ? read : undefined;
+    const full = read && read.updated === item.updated && read.size === item.size && read.text.startsWith(item.text) ? read : undefined;
     const { title, rest } = split(full?.text ?? item.text);
-    const cut = !full && item.size > item.text.length;
+    // size counts code points, as the preview is cut: an emoji is one, not two of JavaScript's length.
+    const cut = !full && item.size > [...item.text].length;
     const from = item.source === "review" ? fromLine(item) : factsLine(item);
     const severity = item.facts?.severity;
     const Chevron = isOpen ? ChevronDown : ChevronRight;

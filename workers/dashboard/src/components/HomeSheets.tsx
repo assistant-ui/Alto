@@ -1,13 +1,10 @@
-// Home's apps grid, menus and sheets: Trash, built-ins, Open by URL and a
-// confirm dialog. Native <dialog>s, styled like App info.
+// Home's apps grid, menus and sheets: Trash, built-ins and a confirm dialog;
+// and the header's Open by URL. Native <dialog>s, styled like App info.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AppIcon } from "./AppIcon";
 import { type TrashFile } from "../lib/files";
 import { daysLeft, TRASH_DAYS } from "../lib/live-workers/model";
-
-/** Asks Home to show "Open by URL" (appOS's menu sends it). */
-export const OPEN_URL = "appos:open-url";
 
 export interface MenuItem {
   label: string;
@@ -282,7 +279,7 @@ export function ConfirmDialog({
   );
 }
 
-/** "Open by URL": an app a server hosts, with a Web App Manifest. */
+/** "Open by URL" (New's menu, src/components/HeaderMenus.tsx): an app a server hosts, with a Web App Manifest. */
 export function OpenUrlSheet({ onClose, onOpen }: { onClose: () => void; onOpen: (url: string) => Promise<void> }) {
   const sheet = useSheet(onClose);
   const [url, setUrl] = useState("");

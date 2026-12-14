@@ -46,7 +46,14 @@ function client(token: string, signal?: AbortSignal) {
     // Calls through appOS can finish after Stop. Don't start another page or batch with their result.
     signal?.throwIfAborted();
     const res = await fetch(path.startsWith("http") ? path : API + path, { signal, headers: accept ? { ...headers, accept } : headers });
-    if (!res.ok) throw new Error(`GitHub ${res.status} for ${path}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) {
+      const text = (await res.text()).slice(0, 200);
+      // A rate limit is temporary, whatever its status: said apart from a 4xx about the file itself.
+      if (res.status === 429 || (res.status === 403 && (res.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(text)))) {
+        throw new Error(`GitHub rate limit (${res.status}) for ${path}: ${text}`);
+      }
+      throw new Error(`GitHub ${res.status} for ${path}: ${text}`);
+    }
     return (accept?.includes("raw") ? await res.text() : await res.json()) as T;
   }
   /** Every page, up to 30 of 100: the most GitHub lists of a PR's files (3,000). */
@@ -83,7 +90,9 @@ export const clean = (text: string | null | undefined) =>
 
 const who = (u: User) => (u ? `@${u.login}` : "@ghost");
 
-export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal, tries = 3): Promise<{ files: PrFiles; meta: PrMeta }> {
+/** `read`: when the read that returned began (a read started over after the PR changed is a later one). */
+export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal, tries = 3): Promise<{ files: PrFiles; meta: PrMeta; read: number }> {
+  const read = Date.now();
   const gh = client(token, signal);
   const base = `/repos/${ref.owner}/${ref.repo}`;
   const pr = await gh.get<{
@@ -109,8 +118,7 @@ export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal, t
         `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){closingIssuesReferences(first:10){nodes{number title body url repository{nameWithOwner}}}}}}`,
         { o: ref.owner, r: ref.repo, n: ref.pr },
       )
-      .then((d) => d.repository.pullRequest.closingIssuesReferences.nodes)
-      .catch(() => []),
+      .then((d) => d.repository.pullRequest.closingIssuesReferences.nodes),
   ]);
   const files: PrFiles = {};
   const state = pr.merged_at ? "merged" : pr.state;
@@ -152,9 +160,11 @@ export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal, t
           const text = await gh.get<string>(`${base}/contents/${f.filename.split("/").map(encodeURIComponent).join("/")}?ref=${pr.head.sha}`, "application/vnd.github.raw+json");
           if (text.length <= MAX_FILE_BYTES) files[`/pr/after/${f.filename}`] = text;
           else files[`/pr/after/${f.filename}`] = text.slice(0, MAX_FILE_BYTES) + `\n… (truncated at ${MAX_FILE_BYTES} bytes)\n`;
-        } catch {
+        } catch (e) {
           signal?.throwIfAborted();
-          /* submodules, symlinks: the patch is enough */
+          // Submodules, symlinks and the like answer 4xx: the patch is enough. Anything else (5xx, a lost connection,
+          // a rate limit) fails the read, rather than let a summary pass as made from the whole file.
+          if (!/^GitHub 4(?!29)\d\d /.test(e instanceof Error ? e.message : "")) throw e;
         }
       }),
     );
@@ -192,5 +202,5 @@ export async function fetchPr(ref: PrRef, token: string, signal?: AbortSignal, t
     if (tries <= 1) throw new Error(`${ref.owner}/${ref.repo}#${ref.pr} kept changing while it was read. Try again in a moment.`);
     return fetchPr(ref, token, signal, tries - 1);
   }
-  return { files, meta: { title: pr.title, headSha: pr.head.sha, url: pr.html_url } };
+  return { files, meta: { title: pr.title, headSha: pr.head.sha, url: pr.html_url }, read };
 }

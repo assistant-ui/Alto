@@ -14,6 +14,13 @@ import { APPOS_GATEWAY_KEY } from "../../../../workers/dashboard/src/lib/ai-gate
 
 type Handler = (request: Request, context: { params: Promise<unknown> }) => unknown;
 type RouteModule = Record<string, unknown>;
+const decoded = (path: string) => {
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
+};
 
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
@@ -23,14 +30,14 @@ const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
  * that request's secrets are in process.env, so a module's top-level reads see
  * them. A module that fails to load answers 500 on each request to its route.
  */
-export function serve(table: { pathname: string; load: () => Promise<RouteModule> }[]) {
+export function serve(table: { pathname: string; load: () => Promise<RouteModule>; only?: string[] }[]) {
   const g = globalThis as { process?: { env?: Record<string, string | undefined> } };
   g.process ??= {};
   // In place: a host's own process.env (Node's, where the app runs on one) stays the object it is.
   g.process.env ??= {};
   g.process.env.AI_GATEWAY_API_KEY ??= APPOS_GATEWAY_KEY;
   // The first match answers, so the most specific route goes first, as in Next.
-  const routes = [...table].sort((a, b) => byPriority(a.pathname, b.pathname)).map((r) => ({ match: compile(r.pathname), load: r.load, mod: undefined as Promise<RouteModule> | undefined }));
+  const routes = [...table].sort((a, b) => byPriority(a.pathname, b.pathname)).map((r) => ({ match: compile(r.pathname), load: r.load, only: r.only && new Set(r.only), mod: undefined as Promise<RouteModule> | undefined }));
 
   return {
     /** `secrets`: the cloud's env for this app (its server secrets); none in the page. */
@@ -42,6 +49,8 @@ export function serve(table: { pathname: string; load: () => Promise<RouteModule
       for (const route of routes) {
         const params = route.match(path);
         if (!params) continue;
+        // A closed route (dynamicParams = false) answers only the params it generated; the rest are files or 404.
+        if (route.only && !route.only.has(path) && !route.only.has(decoded(path))) return new Response("Not Found", { status: 404 });
         let mod: RouteModule;
         try {
           mod = await (route.mod ??= route.load());

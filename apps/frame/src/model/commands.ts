@@ -42,7 +42,7 @@ function nodeWorldMatrixIn(doc: Doc, parentId: string | null): Matrix {
 }
 
 /** x, y and rotation that keep `node` where it is on screen once its parent is `parentId`. */
-function placementIn(doc: Doc, node: SceneNode, parentId: string | null, world: Matrix = worldMatrix(doc, node)) {
+export function placementIn(doc: Doc, node: SceneNode, parentId: string | null, world: Matrix = worldMatrix(doc, node)) {
   const local = multiply(invert(nodeWorldMatrixIn(doc, parentId)), world);
   const center = transformPoint(local, { x: node.width / 2, y: node.height / 2 });
   return { ...positionForCenter(node, center), rotation: normalizeAngle(matrixRotation(local)) };

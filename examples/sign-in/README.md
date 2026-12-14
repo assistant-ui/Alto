@@ -30,7 +30,7 @@ The host brings a salt, as appOS does. The app's origin's label is
 
 ```
 chain = chainOf(host origin, copyKey(salt, did))     base64url SHA-256 of ["appos:chain", parent, key]
-label = labelInChain(did, chain)                     base32 SHA-256 of ["appos:chained", chain, did], 26 characters
+label = labelInChain(did, chain)                     base32 SHA-256 of ["appos:chained", chain, did], all 52 characters
 ```
 
 (`workers/dashboard/src/lib/swbn/identity.ts`). The sandbox's boot page checks that label before it stores the app,
@@ -60,7 +60,8 @@ What it proves: the code on that origin is `did`'s. What it doesn't say: which p
 ## Sign in without a popup (the fallback)
 
 1. "Sign in by redirect": the app keeps a PKCE secret, and asks the host to take the tab to the developer's
-   `/start` with the challenge. The host adds where to come back to.
+   `/start` with the challenge. The host adds where to come back to (appOS no longer offers this to apps: they
+   sign in with `liveWorker.oauth`, below), from the person's tap, offered when the proxy answers `blocked`.
 2. `/start` is a page on the developer's site, top-level, naming the app: "Continue to Dummy IdP" is the person's one
    real click there, so browsers don't take the site for a bounce tracker.
 3. The IdP signs the person in and sends the code to the developer's `/back`, which keeps it in its own cookie
@@ -94,7 +95,11 @@ what the app's code asks for. A host can refuse or break sign-in. It can't act a
 - The proxy is one fixed appOS origin, `https://appos-auth.apps.auiusercontent.com/__appos/auth.html` (a hyphen, so
   it's never an app's origin; `http://appos-auth.localhost:10032/__appos/auth.html` on the local sandbox). Here it's
   localhost:4101. It takes `label` beside the proof (the button's words, "Connect Google"), and names the provider's
-  host under it. apps/gcal signs in through it, with examples/calendar.
+  host under it.
+- To sign in to a provider like Google without a developer site of its own, an app uses its file's host:
+  `liveWorker.oauth(client)` (host-owned sign-in, workers/cloud/oauth-signin.ts). The provider sends the code to
+  `https://<host>/dbcr/<app DID>/callback`, first-party, and the host hands it to the file's backend, which redeems it:
+  no claim frame and no third-party cookie. apps/mail and apps/calendar do.
 - `SANDBOXES` in `src/config.ts` lists the sandbox origins a verifier accepts as apps': the hosted one and the local
   one. A developer's server checks the proof with `provesOrigin`, or the same two hashes in any language.
 - The developer's site and its provider are on their own https domains, with their own OAuth client.

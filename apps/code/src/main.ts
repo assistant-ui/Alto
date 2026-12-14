@@ -9,7 +9,7 @@ import { askForClipboardOnPaste } from "./clipboard";
 import { devHostOf } from "./devhost";
 import { DEV_HOST_FOLDER } from "./options/store-port";
 import { serveEmbed } from "./seed";
-import { ensureDirectory, openStore, remove } from "./store";
+import { ensureDirectory, openStore, remove, StoreError } from "./store";
 import { startWorkbench, type Workbench } from "./workbench";
 
 const DEFAULT_FOLDER = "Workspace";
@@ -24,7 +24,14 @@ async function shell(): Promise<"site" | LiveFile | undefined> {
   return appos.liveFile().catch(() => undefined);
 }
 
-const db = await openStore();
+const opening = openStore();
+// A file deleted in appOS takes its workspace with it. Deleting the app's last file erases the whole origin anyway.
+// Set before any other appOS call, so the shell keeps the ids until these deletes are done (onLiveFileRemoved).
+appos.onLiveFileRemoved(async (ids) => {
+  const store = await opening;
+  for (const id of ids) await remove(store, `/${id}`).catch(() => {});
+});
+const db = await opening;
 const devHost = await devHostOf();
 const file = devHost ? undefined : await shell();
 
@@ -53,12 +60,20 @@ if (devHost) {
     post: (message) => parent && window.parent.postMessage(message, parent),
   });
 } else {
-  // A file deleted in appOS takes its workspace with it. Deleting the app's last file erases the whole origin anyway.
-  appos.onLiveFileRemoved(async (ids) => {
-    for (const id of ids) await remove(db, `/${id}`).catch(() => {});
-  });
   // Under the id, so the Explorer and the title show a name rather than the id.
-  const folder = new URL(location.href).searchParams.get("folder") || (file ? `${file.id}/${DEFAULT_FOLDER}` : DEFAULT_FOLDER);
-  await ensureDirectory(db, `/${folder}`);
-  await startWorkbench(db, folder);
+  const url = new URL(location.href);
+  const asked = url.searchParams.get("folder");
+  const folder = asked || (file ? `${file.id}/${DEFAULT_FOLDER}` : DEFAULT_FOLDER);
+  const ready = await ensureDirectory(db, `/${folder}`).then(
+    () => true,
+    (error: unknown) => {
+      // A folder from Open Recent whose path is a file now (moved away, and a file took its name): this page's own
+      // workspace instead.
+      if (!asked || !(error instanceof StoreError && error.code === "FileNotADirectory")) throw error;
+      url.searchParams.delete("folder");
+      location.replace(url);
+      return false;
+    },
+  );
+  if (ready) await startWorkbench(db, folder);
 }

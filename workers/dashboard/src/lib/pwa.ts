@@ -191,7 +191,8 @@ async function claimed(sw: ServiceWorker) {
   // Already its version (the first install, or a page loaded after the deploy): nothing to move to.
   if (await runsThisPage(sw)) return pending(null);
   moved = true;
-  if (reload) return location.reload();
+  // Decided again after the worker answered: an app opened or work started meanwhile keeps the page, with the banner.
+  if (reload && !inUseNow()) return location.reload();
   pending(sw);
   watchQuiet();
   if (document.visibilityState === "hidden") whenIdle();

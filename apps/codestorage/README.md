@@ -56,10 +56,12 @@ in 1 MB parts (`backend/sqlfs.ts`), written through isomorphic-git
   queries behind these (each row's last commit, a path's history, activity,
   languages) are in `src/git.ts` and run on the server. Uploads past the 1 MB a request
   through appOS carries go up in parts. A file from v1 keeps its repository
-  on this device (IndexedDB, `src/store.ts`) and moves to the server the first
-  time it is opened (after that, Move to server): a new file on the server takes
-  in its history (a bundle, uploaded in parts), name and draft, reads it back
-  (`src/move.ts`), and only then the old file empties; a move that fails keeps
+  on this device (IndexedDB, `src/store.ts`, only a cache: Safari wipes it at
+  every quit). Opened signed in, the file itself moves to the person's host
+  (`appos.moveLiveFile`, same id) and, if they own it and it's empty, takes in
+  its history (a bundle, uploaded in parts) and name, reads it back
+  (`src/move.ts`), and only then the copy here goes, again on each open until
+  that's done; signed out, it stays here. A move that fails keeps
   it here and reports `move-to-server-failed` with only the step that failed
   (`send`, `read-back`, `mismatch-branch-count`, `mismatch-commit`,
   `mismatch-default-branch`, `finish`). The v1 path goes Jan 12, 2027.

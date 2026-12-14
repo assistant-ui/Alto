@@ -8,6 +8,7 @@ import { releaseLess, releaseOf, type Deployed, storedDeployed } from "./deploy"
 import { sha256Hex } from "../dashboard/src/lib/swbn/digest";
 import { ROLE_HEADER } from "../dashboard/src/lib/cloud-headers";
 import { compareReleases, releaseLabel, sameRelease, type Release } from "../dashboard/src/lib/swbn/release";
+import { addedHosts, hostsText } from "../dashboard/src/lib/swbn/network";
 import { instanceName } from "./routing";
 import { GrantError, liveWorkerId, parseLiveWorkerId, applyGrant, grantsFrom, isGrantRole, rolesOf, type GrantRole, type Grants, type Role } from "../dashboard/src/lib/live-workers/model";
 import { AgentGrants, isRefusal, type AgentGrant, type AgentView, type Refusal as AgentRefusal } from "./agents";
@@ -28,6 +29,8 @@ import { CUSTOM_REFUSALS, MAX_CUSTOM_PER_FILE, type ConnectionInfo, type Connect
 import { providerOf } from "./providers";
 import { type DriveFile } from "./drive";
 import { addressPath } from "../dashboard/src/lib/address";
+import { appSealKey } from "./seal-key";
+import { OAUTH_FLOW_MS, clientInput, errorCode, fileRef, keepFlow, keptClient, networkRefusal, newNonce, oauthDefinition, redirectUriFor, startFlow, takeFlow, type Flow, type KeptClient } from "./oauth-signin";
 import { SIG_PARAM, canonicalPath, signPath, signedUrlLifetime } from "./signed-url";
 import { drop, endable, isLongLived } from "./streams";
 import { cleanImage, cleanName } from "./token";
@@ -71,7 +74,7 @@ function agentRefused(): Response {
  */
 async function bodyBytes(request: Request): Promise<BodyInit | null | undefined> {
   if (request.body === null) return null;
-  return (await readRequestCapped(request, LIMITS.requestBytes)) as BodyInit | undefined;
+  return await readRequestCapped(request, LIMITS.requestBytes);
 }
 
 /** A LiveWorker reads its feeds on a request at most this often (in memory; the store's poll is the rest). */
@@ -83,19 +86,20 @@ const SECRETS_RECHECK_MS = 60_000;
 const SECRETS_RETRY_MAX_MS = 60 * 60_000;
 
 /**
- * The feeds a build trusts: its own appos.update and its DID document's
- * AppOSUpdates entries. `strict`: a DID document that can't be read throws
- * (the caller tries again later) instead of counting as no feed.
+ * The feeds a build follows: its DID document's AppOSUpdates entries, the publisher's say now (identity.ts
+ * followedFeed), else its own appos.update (a did:key app, or a document that names none). `strict`: a DID document
+ * that can't be read throws (the caller tries again later) instead of counting as no feed.
  */
 async function trustedFeeds(env: Env, exports: any, record: Deployed, strict = false): Promise<string[]> {
-  const feeds = record.update ? [record.update] : [];
   const did = parseDid(record.did);
   if (did && did.method !== "key") {
     const res = await didFetcher(env, exports)(`/__appos/did?id=${encodeURIComponent(did.id)}`);
-    if (res.ok) feeds.push(...updateFeedsFromDidDocument(await res.json(), did.id));
-    else if (strict) throw new Error(`the DID document of ${did.id} answered ${res.status}`);
+    if (res.ok) {
+      const feeds = updateFeedsFromDidDocument(await res.json(), did.id);
+      if (feeds.length) return feeds;
+    } else if (strict) throw new Error(`the DID document of ${did.id} answered ${res.status}`);
   }
-  return [...new Set(feeds)];
+  return record.update ? [record.update] : [];
 }
 
 /** A feed's bundle that isn't what the feed says (unsigned, another build, another hash): not tried again. */
@@ -169,6 +173,8 @@ interface Pending {
   build?: number;
   by: string;
   denied?: boolean;
+  /** The hosts it may reach that the running build may not (appos.network): the owner's approval names them. */
+  reaches?: string[];
 }
 
 /** kv: when the file's live links that never expire were rotated (AppRunner #links), once. */
@@ -288,10 +294,13 @@ export class AppRunner extends DurableObject<Env> {
       return fail("bad-call", "Missing call.", 400);
     }
     const res = await this.#handle(request, call).catch((e) => {
+      // A deploy reset this object, Cloudflare dropped its connection, or its facet was replaced for a new build,
+      // mid-request: the edge tries a read again (workers/cloud/runner-reset.ts). Not an error of the code's.
+      if (isRestart(e)) {
+        log("runner-cut", { app: call.app, message: (e as Error).message.slice(0, 200) });
+        return resetAnswer();
+      }
       log("runner-error", { app: call.app, message: e instanceof Error ? e.stack : String(e) });
-      // A deploy reset this object, or its facet was replaced for a new build, mid-request: the edge tries a read again
-      // (workers/cloud/runner-reset.ts).
-      if (isRestart(e)) return resetAnswer();
       return fail(e instanceof UpgradeFailed ? "upgrade-failed" : "backend-error", e instanceof Error ? e.message : String(e), 500);
     });
     // A person's call hears their role now (none: not on it), whatever the app's answer says: the shell tells the app's
@@ -445,6 +454,7 @@ export class AppRunner extends DurableObject<Env> {
     await this.#deliverAccess();
     const via = agent ? agent.via : call.via;
     if (request.method !== "GET" && request.method !== "HEAD") await this.#measure();
+    if (target.call === "_oauth") return this.#oauthCall(request, meta, call, isOwner);
     if (target.call === "_rpc") {
       const body = (await jsonBody(request)) as { method?: unknown; args?: unknown } | null | undefined;
       if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
@@ -498,8 +508,8 @@ export class AppRunner extends DurableObject<Env> {
       body = await this.#streamIn(request, pushLimit);
       if (body === "over") return tooBig(pushLimit);
     } else if (call.serving) {
-      // An AI call or a service call (roles.ts aiByRole, services.ts serviceCall read it, capped, already).
-      body = (await readRequestCapped(request, MAX_AI_REQUEST)) as BodyInit | undefined;
+      // An OS role's call (roles.ts aiByRole read it, capped, already).
+      body = await readRequestCapped(request, MAX_AI_REQUEST);
       if (body === undefined) return tooBig(MAX_AI_REQUEST);
     } else {
       body = await bodyBytes(request);
@@ -725,7 +735,7 @@ export class AppRunner extends DurableObject<Env> {
           return false;
         })) ||
         // The owner's own newer client is the owner's approval (a DID document that can't be read: asked again next time).
-        (isOwner && (await this.#upgradeTo(hash, "owner").catch((e) => {
+        (isOwner && (await this.#upgradeTo(hash, "owner", true).catch((e) => {
           if (e instanceof IdentityOffline) return false;
           throw e;
         })));
@@ -734,19 +744,29 @@ export class AppRunner extends DurableObject<Env> {
       const pending = this.#pending();
       if (!upgraded && hash !== running.bundleHash && releaseLess(releaseOf(running), client)) {
         if (!pending || pending.hash !== hash) {
-          if (!(await store.get(hash))) {
+          const record: Deployed | null = await store.get(hash);
+          if (!record) {
             return fail("bundle-unknown", "Upload this bundle to the cloud first.", 409, { hash });
           }
-          this.#kv.put("pending", { hash, version, build, by: call.user } satisfies Pending);
+          const reaches = addedHosts(running.network, storedDeployed(record).network);
+          this.#kv.put("pending", { hash, version, build, by: call.user, ...(reaches.length ? { reaches } : {}) } satisfies Pending);
         }
         const now = this.#kv.get<Pending>("pending")!;
         const runs = releaseLabel(releaseOf(running));
         const wants = releaseLabel(client);
+        const reaching = now.reaches?.length ? `, which wants to reach ${hostsText(now.reaches)}` : "";
         return fail(
           now.denied ? "upgrade-denied" : "upgrade-pending",
-          now.denied ? `This live file runs ${runs}; its owner declined ${wants}.` : `This live file runs ${runs}; its owner must approve ${wants}.`,
+          now.denied ? `This live file runs ${runs}; its owner declined ${wants}.` : `This live file runs ${runs}; its owner must approve ${wants}${reaching}.`,
           409,
-          { running: running.version, runningBuild: running.build, requested: version, requestedBuild: build, canApprove: isOwner },
+          {
+            running: running.version,
+            runningBuild: running.build,
+            requested: version,
+            requestedBuild: build,
+            canApprove: isOwner,
+            ...(now.reaches?.length ? { reaches: now.reaches } : {}),
+          },
         );
       }
     }
@@ -878,14 +898,21 @@ export class AppRunner extends DurableObject<Env> {
   /**
    * Switches the instance to a stored bundle: the DID's current keys must
    * include a signer the instance already trusts (pinned, or endorsed by a
-   * pinned key), and the version must be higher. Its onUpgrade runs before
-   * the next call into the facet (#upgraded), whichever call that is. False when refused; throws IdentityOffline when
-   * the DID document can't be read, so no caller counts that as a refusal.
+   * pinned key), and the version must be higher. A build whose appos.network lists a host the running one doesn't
+   * moves it only when the owner said so (`ownerSaid`: their own newer client, which their device installed only once
+   * they allowed those hosts, or their approval): a feed alone never widens what the file's backend may reach. Its
+   * onUpgrade runs before the next call into the facet (#upgraded), whichever call that is. False when refused; throws
+   * IdentityOffline when the DID document can't be read, so no caller counts that as a refusal.
    */
-  async #upgradeTo(hash: string, reason: string): Promise<boolean> {
+  async #upgradeTo(hash: string, reason: string, ownerSaid = false): Promise<boolean> {
     const running = this.#running()!;
-    const record: Deployed | null = await this.#store(running.did).get(hash);
+    const stored: Deployed | null = await this.#store(running.did).get(hash);
+    const record = stored && storedDeployed(stored);
     if (!record || !releaseLess(running.highest, releaseOf(record))) return false;
+    if (!ownerSaid && addedHosts(running.network, record.network).length) {
+      log("upgrade-held", { app: record.did, version: record.version, build: record.build, reason, hosts: addedHosts(running.network, record.network).length });
+      return false;
+    }
     let identity;
     try {
       identity = await checkIdentity(record.did, record.identity.signers, {
@@ -930,7 +957,7 @@ export class AppRunner extends DurableObject<Env> {
     if (body?.approve === true) {
       let ok: boolean;
       try {
-        ok = await this.#upgradeTo(pending.hash, "approved");
+        ok = await this.#upgradeTo(pending.hash, "approved", true);
       } catch (e) {
         if (e instanceof IdentityOffline) return fail("identity-offline", "The app's identity couldn't be checked just now; try again.", 503);
         throw e;
@@ -2093,6 +2120,117 @@ export class AppRunner extends DurableObject<Env> {
   }
 
   /**
+   * Host-owned sign-in (oauth-signin.ts): POST { op, client, input? } from the app's own origin with its DBAT token,
+   * never through the shell. The state is for anyone who may call the file; the rest is the owner's, in person (not a
+   * CLI or an agent). A client the owner gives is kept by AppStore, sealed, and never handed back, its id included.
+   */
+  async #oauthCall(request: Request, meta: Meta, call: Call, isOwner: boolean): Promise<Response> {
+    if (request.method !== "POST") return fail("method", "POST.", 405);
+    if (!call.direct) return fail("direct-only", "A sign-in is the app's own call from its origin, with its own token, never through the shell.", 403);
+    const body = (await jsonBody(request)) as { op?: unknown; client?: unknown; input?: unknown } | null | undefined;
+    if (body === undefined) return fail("too-big", "Request bodies are capped at 1 MB.", 413);
+    const def = oauthDefinition(body?.client);
+    if (typeof def === "string") return fail("bad-client", def, 400);
+    const refused = networkRefusal(def, this.#running()?.network);
+    if (refused) return fail("bad-client", refused, 400);
+    const op = body?.op;
+    if (op !== "state" && !(isOwner && !call.via && !call.agent)) return fail("owner-only", "Only the file's owner, in the app, signs it in.", 403);
+    const host = shellOrigins(this.env)[0] ?? "";
+    const redirectUri = redirectUriFor(host, meta.app);
+    const store = this.#store(meta.app);
+    const state = async () => {
+      const r = (await this.#withFacet((facet) => facet.__apposOAuth("state", def, {}))) as { status: string; own?: boolean; error?: string };
+      return json(r.status === "needs-client" ? { status: r.status, redirectUri } : r);
+    };
+    switch (op) {
+      case "state":
+        return state();
+      case "set-client": {
+        const client = clientInput(def, body?.input);
+        if (typeof client === "string") return fail("bad-request", client, 400);
+        // Bound to this token URL and authorize origin: the runtime gives it to no other.
+        await store.setOauthConfig(meta.owner, def.clientId, keptClient(def, client));
+        log("oauth-client", { app: meta.app, set: true });
+        return state();
+      }
+      case "forget-client":
+        await store.setOauthConfig(meta.owner, def.clientId, null);
+        await this.#withFacet((facet) => facet.__apposOAuth("sign-out", def, {}));
+        log("oauth-client", { app: meta.app, set: false });
+        return state();
+      case "sign-out":
+        await this.#withFacet((facet) => facet.__apposOAuth("sign-out", def, {}));
+        return state();
+      case "start": {
+        const flowNonce = newNonce();
+        const stateValue = fileRef(this.#id(meta), newNonce());
+        const r = (await this.#withFacet((facet) => facet.__apposOAuth("start", def, { state: stateValue, redirectUri }))) as { url?: string; error?: string };
+        if (!r.url) return fail("needs-client", "Give this app an OAuth client on this host first.", 409, { redirectUri });
+        this.#pruneFlows();
+        keepFlow(this.#kv, flowNonce, { owner: meta.owner, state: stateValue, url: r.url, at: Date.now() }, stateValue.slice(stateValue.lastIndexOf(".") + 1));
+        return json({ startUrl: `${host}/dbcr/${meta.app}/start?${new URLSearchParams({ flow: fileRef(this.#id(meta), flowNonce) })}` });
+      }
+    }
+    return fail("bad-op", "op is state, set-client, forget-client, sign-out or start.", 400);
+  }
+
+  /** Drops flows past their time. */
+  #pruneFlows() {
+    for (const [key, r] of this.#kv.list<{ at: number }>({ prefix: "oauth-" })) {
+      if (Date.now() - r.at > OAUTH_FLOW_MS) this.#kv.delete(key);
+    }
+  }
+
+  /** ShellEntry's GET /dbcr/<app DID>/start for one of this file's flows: where to send the person, or why not. */
+  async oauthStart(input: { user: string | undefined; app: string; flow: string; back?: Flow["back"] }): Promise<{ url: string } | { refused: string }> {
+    const meta = this.#meta();
+    if (!meta || meta.deleted !== undefined || meta.app !== input.app) return { refused: "not-found" };
+    return startFlow(this.#kv, input.flow, input.user, input.back);
+  }
+
+  /**
+   * ShellEntry's GET /dbcr/<app DID>/callback for one of this file's sign-ins: when this browser started it (its flow
+   * cookie) and the person signed in to the host is the file's owner, the code (or the provider's error) goes to the
+   * file's runtime, which redeems it. Answers how it went ("done", or a reason) and the shell's way back.
+   */
+  async oauthCallback(input: { user: string | undefined; app: string; state: string; cookie?: string; code?: string; error?: string }): Promise<{ outcome: string; back?: Flow["back"] }> {
+    const meta = this.#meta();
+    if (!meta || meta.deleted !== undefined || meta.app !== input.app) return { outcome: "not-found" };
+    const taken = takeFlow(this.#kv, input.state.slice(input.state.lastIndexOf(".") + 1), input.cookie, input.user);
+    if ("refused" in taken) return { outcome: taken.refused, ...(taken.back ? { back: taken.back } : {}) };
+    if (taken.flow.state !== input.state) return { outcome: "expired", ...(taken.flow.back ? { back: taken.flow.back } : {}) };
+    const code = typeof input.code === "string" && input.code.length > 0 && input.code.length <= 4096 ? input.code : undefined;
+    const r = (await this.#withFacet((facet) =>
+      facet.__apposOAuth("finish", null, code && input.error === undefined ? { state: input.state, code } : { state: input.state, error: errorCode(input.error) }),
+    )) as { ok?: true; error?: string };
+    const outcome = r.ok ? "done" : r.error === "denied" ? "access_denied" : "failed";
+    log("oauth-callback", { app: meta.app, outcome });
+    return { outcome, ...(taken.flow.back ? { back: taken.flow.back } : {}) };
+  }
+
+  /**
+   * env.appos.oauth(): the client the file's owner gave this app on this host under the config name `name`, with the
+   * token URL and authorize origin it was given for (the runtime uses it for those only).
+   */
+  async platformOauthClient(name: unknown): Promise<KeptClient | undefined> {
+    this.#budget.charge();
+    const meta = this.#meta()!;
+    return typeof name === "string" ? this.#store(meta.app).oauthConfig(meta.owner, name) : undefined;
+  }
+
+  /**
+   * env.appos.sealKey(): this app's sealing key for its owner's files here (seal-key.ts), from the cloud's
+   * APPOS_AI_KEYS_SECRET; undefined while that isn't set.
+   */
+  async platformSealKey(): Promise<string | undefined> {
+    this.#budget.charge();
+    const meta = this.#meta()!;
+    const secret = this.env.APPOS_AI_KEYS_SECRET;
+    if (!secret) return undefined;
+    return appSealKey(Uint8Array.from(atob(secret), (c) => c.charCodeAt(0)), meta.app, meta.owner);
+  }
+
+  /**
    * env.appos.webhookUrl(): <shell origin>/api/cloud/hook/<app DID>/<LiveWorker id>/<key>, only while the file's owner
    * has it open to the web (#openWebGrant); otherwise it throws NOT_OPEN. The key is made on first use and lasts until
    * the owner closes the file; it is in the path because a webhook sender can't carry a fragment or a header of ours,
@@ -2200,12 +2338,13 @@ export class AppRunner extends DurableObject<Env> {
     let res: Response;
     try {
       res = await this.#withFacet((facet) =>
-        facet.fetch(new Request("https://actor.invalid/_webhook", { method: "POST", headers, body: body as BodyInit })),
+        facet.fetch(new Request("https://actor.invalid/_webhook", { method: "POST", headers, body })),
       );
     } catch (e) {
-      log("webhook-error", { app: meta.app, message: e instanceof Error ? e.message : String(e) });
-      // A deploy's reset: the sender retries a 503 (workers/cloud/runner-reset.ts).
-      res = isRestart(e) ? resetAnswer() : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
+      // A deploy's reset or a dropped connection: the sender retries a 503 (workers/cloud/runner-reset.ts).
+      const cut = isRestart(e);
+      log(cut ? "webhook-cut" : "webhook-error", { app: meta.app, message: e instanceof Error ? e.message.slice(0, cut ? 200 : undefined) : String(e) });
+      res = cut ? resetAnswer() : fail("backend-error", "The LiveWorker's webhook handler failed.", 500);
     }
     log("request", { app: meta.app, kind: "webhook", class: meta.className, status: res.status, ms: Date.now() - started });
     // The sender learns the status and a short body; nothing the app set in headers goes out.

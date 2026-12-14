@@ -17,7 +17,7 @@
 // after a failure picks up where the file is, and two runs at once can't interleave. The blob part goes first and the
 // row after: if the LiveWorker stops between them, the blob has a frame the row doesn't count; the next append finds
 // the blob's parts and the row's frames apart, and starts that file over from 0.
-import { agentFiles, emptySummary, modelsOf, usageOf, type FileSummary } from "atif";
+import { agentFiles, emptySummary, isoTime, modelsOf, usageOf, type FileSummary } from "atif";
 import { decompress } from "fzstd";
 
 /** The most raw bytes one frame may hold: the CLI's frames are at most 8 MB, so a frame's summary fits in one call. */
@@ -61,6 +61,9 @@ export interface Session {
   /** Raw bytes of all its files, and what they take stored. */
   bytes: number;
   stored: number;
+  /** When an import last changed one of its files (ms): a page showing it reads it again then, even when nothing else
+   * in the row moved (a text edit of the same size). */
+  updated?: number;
 }
 
 /** A file as the CLI asks after it: how much is held, and a hash of its last raw bytes. */
@@ -141,7 +144,10 @@ export class Store {
   }
 
   sessions(): Session[] {
-    return this.#sql(`SELECT * FROM sessions ORDER BY last DESC`).map(toSession);
+    return this.#sql(
+      `SELECT s.*, (SELECT max(updated) FROM files f WHERE f.machine = s.machine AND f.agent = s.agent AND f.session = s.session) AS updated
+       FROM sessions s ORDER BY julianday(s.last) DESC`,
+    ).map(toSession);
   }
 
   /** What the file holds from one machine: each file's size and the hash of its last raw bytes. */
@@ -246,8 +252,9 @@ export class Store {
 
   /** The session's row, from its files. */
   #refresh(machine: string, agent: string, session: string) {
-    const rows = this.#sql(`SELECT path, role, size, stored, summary FROM files WHERE machine = ? AND agent = ? AND session = ?`, machine, agent, session);
+    const rows = this.#sql(`SELECT path, role, size, stored, summary, updated FROM files WHERE machine = ? AND agent = ? AND session = ?`, machine, agent, session);
     const s: Session = { machine, agent, session, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, files: rows.length, bytes: 0, stored: 0 };
+    for (const r of rows) s.updated = Math.max(s.updated ?? 0, Number(r.updated));
     const models: Record<string, number> = {};
     let mainModels: Record<string, number> | undefined;
     for (const r of rows) {
@@ -260,8 +267,11 @@ export class Store {
       s.output += u.output;
       s.cacheRead += u.cacheRead;
       s.cacheWrite += u.cacheWrite;
-      if (f.first && (!s.first || f.first < s.first)) s.first = f.first;
-      if (f.last && (!s.last || f.last > s.last)) s.last = f.last;
+      // As instants: a summary kept before isoTime may spell its times another way.
+      const first = isoTime(f.first);
+      const last = isoTime(f.last);
+      if (first && (!s.first || first < s.first)) s.first = first;
+      if (last && (!s.last || last > s.last)) s.last = last;
       const m = modelsOf(f);
       for (const [k, v] of Object.entries(m)) models[k] = (models[k] ?? 0) + v;
       if (r.role === "main") {
@@ -298,6 +308,7 @@ function toSession(r: Record<string, unknown>): Session {
     files: Number(r.files),
     bytes: Number(r.bytes),
     stored: Number(r.stored),
+    ...(r.updated != null && { updated: Number(r.updated) }),
   };
   for (const [k, col] of [["cwd", "cwd"], ["title", "title"], ["model", "model"], ["first", "first"], ["last", "last"]] as const) {
     const v = opt(col);
